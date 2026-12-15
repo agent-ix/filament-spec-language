@@ -274,7 +274,7 @@ impl World {
         Self::build(
             domain,
             body,
-            ("", "", CheckMode::Linked, |_| {}),
+            ("", "model-steps", "", CheckMode::Linked, |_| {}),
             profile,
             clauses,
             start,
@@ -287,13 +287,14 @@ impl World {
         body: &str,
         profile: &str,
         profiles: &str,
+        clock: &str,
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
     ) -> Self {
         Self::build(
             domain,
             body,
-            (profiles, "", CheckMode::Linked, |_| {}),
+            (profiles, clock, "", CheckMode::Linked, |_| {}),
             profile,
             clauses,
             start,
@@ -314,7 +315,7 @@ impl World {
         Self::build(
             domain,
             body,
-            ("", "", CheckMode::Linked, edit),
+            ("", "model-steps", "", CheckMode::Linked, edit),
             profile,
             clauses,
             start,
@@ -335,7 +336,7 @@ impl World {
         Self::build(
             domain,
             body,
-            ("", functions, CheckMode::Kernel, |_| {}),
+            ("", "model-steps", functions, CheckMode::Kernel, |_| {}),
             profile,
             clauses,
             start,
@@ -345,18 +346,28 @@ impl World {
     fn build(
         domain: Domain,
         body: &str,
-        (profiles, functions, mode, edit): (&str, &str, CheckMode, fn(&mut SourceCheckedGraph)),
+        (profiles, clock, functions, mode, edit): (
+            &str,
+            &str,
+            &str,
+            CheckMode,
+            fn(&mut SourceCheckedGraph),
+        ),
         profile: &str,
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
     ) -> Self {
         let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+        let profiles = if profiles.is_empty() {
+            String::new()
+        } else {
+            format!("{profiles}\n")
+        };
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
              profile t = \"{profile}\";\n\
-             {profiles}\n\
-             model M = \"{}\";\n{body}{functions}",
+             {profiles}model M = \"{}\";\n{body}{functions}",
             domain.package
         );
         let declared = clauses
@@ -364,7 +375,7 @@ impl World {
             .enumerate()
             .fold(String::new(), |text, (index, clause)| {
                 text + &format!(
-                    "temporal C{index} using t over (c: M::{}) clock \"model-steps\" {} {{ {} }}\n",
+                    "temporal C{index} using t over (c: M::{}) clock \"{clock}\" {} {{ {} }}\n",
                     domain.object, clause.activation, clause.formula
                 )
             });

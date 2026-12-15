@@ -1785,12 +1785,12 @@ fn timed_empty_policy_world(activation: &str, formula: &str, invariant: &str) ->
              post Go using p on M::Machine::go {{ self.done }}\n\
              {invariant}\n\
              type Lengths = Int[0,0];\n\
-             synthesis Reach using t grammar M::Machine domain Lengths satisfies {{ true }};\n\
-             temporal Keep using timedPolicy over (c: M::Machine) clock \"model-time\" {activation} {{ {formula} }}\n"
+             synthesis Reach using planProfile grammar M::Machine domain Lengths satisfies {{ true }};\n"
         ),
-        "filament.temporal.complete/v1",
-        "profile p = \"filament.model.complete/v1\";\nprofile timedPolicy = \"filament.temporal.timed/v1\";",
-        &[],
+        "filament.temporal.timed/v1",
+        "profile p = \"filament.model.complete/v1\";\nprofile planProfile = \"filament.temporal.complete/v1\";",
+        "model-time",
+        &[model_world::Clause { activation, formula }],
         &[("c", json!({"done":{"boolean":false}}))],
     )
 }
