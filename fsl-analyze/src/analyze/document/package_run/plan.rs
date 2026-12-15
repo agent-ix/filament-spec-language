@@ -34,7 +34,7 @@ pub(crate) fn settle_plan_step(
     limits: AnalyzeLimits,
     cancel: &Cancel,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<TerminalRecord, PackageRunError> {
+) -> Result<Option<TerminalRecord>, PackageRunError> {
     let PlanStep {
         input,
         bytes,
@@ -118,10 +118,17 @@ pub(crate) fn settle_plan_step(
                 .map_or(DeclarationFamily::Value, Route::family);
             (*claim, route, family)
         }
-        Resolution::Settled(ResolvedItem::Settled { record, .. }) => return Ok(*record),
-        Resolution::Settled(ResolvedItem::SettledClaim { record, .. }) => return Ok(*record),
+        Resolution::Settled(ResolvedItem::Settled { record, .. }) => return Ok(Some(*record)),
+        Resolution::Settled(ResolvedItem::SettledClaim { record, .. }) => return Ok(Some(*record)),
         Resolution::Settled(_) => return Err(AnalyzeDocumentError::Fault.into()),
     };
+    let requested = capability_from_wire(&node.method.kind)
+        .ok_or(AnalyzeDocumentError::Fault)?;
+    if resolved.item.kind != requested
+        || !capability_applies_to_declaration(requested, family)
+    {
+        return Ok(None);
+    }
     resolved.item.extent = if bound.is_some() {
         ExtentClassification::Bounded
     } else {
@@ -197,6 +204,7 @@ pub(crate) fn settle_plan_step(
     records
         .into_iter()
         .next()
+        .map(Some)
         .ok_or_else(|| AnalyzeDocumentError::Fault.into())
 }
 

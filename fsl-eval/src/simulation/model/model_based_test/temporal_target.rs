@@ -2,10 +2,10 @@
 //! Temporal metadata for the single native trace oracle.
 
 use super::*;
-use ix_trace_rs::implements;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNode, FormulaNodeId};
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::ClauseBinder;
+use ix_trace_rs::implements;
 
 #[derive(Clone)]
 pub(super) enum TemporalTarget<'a> {
@@ -21,21 +21,11 @@ impl<'a> TemporalTarget<'a> {
     #[implements("FR-1039-AC-20", "FR-752-AC-26")]
     pub(super) fn prepare_package(
         input: &super::super::PackageModelInput<'_>,
-        identity: &NodeKey,
+        bare: &fsl_package_read::BarePackage<'_>,
+        claim: &OccurrenceKey,
         positions: u64,
-    ) -> Result<Option<Self>, ModelBasedTestError> {
-        let bare = input.package();
-        let Some(row) = bare
-            .clause_names()
-            .iter()
-            .find(|row| bare.node_key(&row.declaration).as_ref() == Some(identity))
-        else {
-            return Ok(None);
-        };
-        let claim = OccurrenceKey::new(
-            identity.clone(),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-        );
+    ) -> Result<Self, ModelBasedTestError> {
+        let identity = claim.node();
         let clause_failure = |failure| ModelBasedTestError::PackageClause {
             node: identity.clone(),
             failure: Box::new(failure),
@@ -45,7 +35,7 @@ impl<'a> TemporalTarget<'a> {
             failure: Box::new(failure),
         };
         let (clause, _) = input
-            .temporal_run_clause_with_source(&claim, positions)
+            .temporal_run_clause_for_owner(bare, claim, positions)
             .map_err(clause_failure)?;
         let mut capture_atoms = std::collections::BTreeSet::new();
         if !clause.captures().is_empty() {
@@ -115,11 +105,11 @@ impl<'a> TemporalTarget<'a> {
                 }
             }
         }
-        Ok(Some(Self::Package {
+        Ok(Self::Package {
             clause: std::sync::Arc::new(clause),
-            claim: std::sync::Arc::new(claim),
+            claim: std::sync::Arc::new(claim.clone()),
             capture_atoms: std::sync::Arc::new(capture_atoms),
-        }))
+        })
     }
 
     pub(super) fn clause(&self) -> &CheckedTemporalClause {

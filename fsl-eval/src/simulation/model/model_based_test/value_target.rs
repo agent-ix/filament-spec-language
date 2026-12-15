@@ -2,10 +2,10 @@
 //! Selected value metadata; generation and shrinking stay in the one tester.
 
 use super::*;
-use ix_trace_rs::implements;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
+use ix_trace_rs::implements;
 
 #[derive(Clone)]
 enum Owner<'a> {
@@ -50,131 +50,96 @@ impl<'a> ValueTarget<'a> {
     #[implements("FR-1039-AC-20", "FR-752-AC-26")]
     pub(super) fn prepare_package(
         input: &super::super::PackageModelInput<'_>,
-        identity: &NodeKey,
+        bare: &fsl_package_read::BarePackage<'_>,
+        function: &fsl_package_read::ValueFunction,
+        declaration: &OccurrenceKey,
         max_value_bits: Option<u64>,
-    ) -> Result<Option<Self>, ModelBasedTestError> {
-        for bare in std::iter::once(input.package()).chain(input.package().dependency_views()) {
-            let Some(node) = bare
-                .package()
-                .resolved_graph()
-                .nodes
-                .iter()
-                .find(|node| bare.node_key(&node.node_id).as_ref() == Some(identity))
-            else {
-                continue;
-            };
-            let Some(declaration) = &node.declaration else {
-                return Ok(None);
-            };
-            let qualified = declaration
-                .qualified_name
-                .iter()
-                .map(AsRef::as_ref)
-                .collect::<Vec<&str>>()
-                .join("::");
-            let Some(function) = bare
-                .value_function(&qualified)
-                .filter(|function| function.node == node.node_id)
-            else {
-                return Ok(None);
-            };
-            let declaration = OccurrenceKey::new(
-                identity.clone(),
-                filament_exact::Origin::new(
-                    filament_exact::Role::new(function.declaration.role.as_wire()),
-                    function.declaration.ordinal,
-                ),
+    ) -> Result<Self, ModelBasedTestError> {
+        let identity = declaration.node();
+        let parameters = input
+            .value_parameters_for(bare, function, declaration)
+            .map_err(|failure| ModelBasedTestError::PackageValueInput {
+                node: identity.clone(),
+                failure: Box::new(failure),
+            })?
+            .ok_or(ModelBasedTestError::Unspelled)?;
+        super::validate_value_bound(
+            parameters.iter().map(|parameter| &parameter.value_type),
+            max_value_bits,
+        )
+        .map_err(super::entry_error)?;
+        let world = input.value_world_for(bare).map_err(|failure| {
+            ModelBasedTestError::PackageValueInput {
+                node: identity.clone(),
+                failure: Box::new(failure),
+            }
+        })?;
+        let projection = {
+            let (original, _) = input
+                .model_test_reference_budget()
+                .ok_or_else(|| super::request_error(super::refuse_binding("package")))?;
+            let mut budget = original.lock().map_err(|original| {
+                ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
+                    "reference-budget",
+                    original,
+                ))
+            })?;
+            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+                Some(&mut budget),
+                input.model_test_cancel(),
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "model-test-value-body",
+                },
             );
-            let parameters = input
-                .value_parameters_for(bare, &function, &declaration)
+            let projection = bare
+                .project_value_function_in_world(function, declaration, &world, &mut preparation)
                 .map_err(|failure| ModelBasedTestError::PackageValueInput {
                     node: identity.clone(),
-                    failure: Box::new(failure),
+                    failure: Box::new(match failure {
+                        fsl_package_read::CallableReadFailure::InvalidBinding => {
+                            super::super::PendingPackageForm::InvalidBinding
+                        }
+                        fsl_package_read::CallableReadFailure::Preparation(original) => {
+                            super::super::PendingPackageForm::from(original)
+                        }
+                        fsl_package_read::CallableReadFailure::Selection(original) => {
+                            super::super::PendingPackageForm::World(Box::new(original))
+                        }
+                    }),
                 })?
                 .ok_or(ModelBasedTestError::Unspelled)?;
-            super::validate_value_bound(
-                parameters.iter().map(|parameter| &parameter.value_type),
-                max_value_bits,
-            )
-            .map_err(super::entry_error)?;
-            let world = input.value_world_for(bare).map_err(|failure| {
-                ModelBasedTestError::PackageValueInput {
-                    node: identity.clone(),
-                    failure: Box::new(failure),
-                }
-            })?;
-            let projection = {
-                let (original, _) = input
-                    .model_test_reference_budget()
-                    .ok_or_else(|| super::request_error(super::refuse_binding("package")))?;
-                let mut budget = original.lock().map_err(|original| {
-                    ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
-                        "reference-budget",
-                        original,
-                    ))
-                })?;
-                let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                    Some(&mut budget),
-                    input.model_test_cancel(),
-                    filament_contract_model::NativeJoinLocus {
-                        source: filament_contract_model::NativeJoinLocusSource::Package,
-                        form: "model-test-value-body",
+            projection
+                .selected_function()
+                .ok_or(ModelBasedTestError::Unspelled)?;
+            let bytes =
+                std::mem::size_of::<ReaderProtocolProjection>() + 2 * std::mem::size_of::<usize>();
+            let retain = preparation.storage(1, bytes as u128).and_then(|()| {
+                filament_contract_model::CheckedTraversalBudget::charge(
+                    &mut preparation,
+                    filament_contract_model::CheckedTraversalCharge::AllocationReservation {
+                        bytes,
+                        locus: filament_contract_model::NativeJoinLocus {
+                            source: filament_contract_model::NativeJoinLocusSource::Package,
+                            form: "model-test-value-body",
+                        },
                     },
-                );
-                let projection = bare
-                    .project_value_function_in_world(
-                        &function,
-                        &declaration,
-                        &world,
-                        &mut preparation,
-                    )
-                    .map_err(|failure| ModelBasedTestError::PackageValueInput {
-                        node: identity.clone(),
-                        failure: Box::new(match failure {
-                            fsl_package_read::CallableReadFailure::InvalidBinding => {
-                                super::super::PendingPackageForm::InvalidBinding
-                            }
-                            fsl_package_read::CallableReadFailure::Preparation(original) => {
-                                super::super::PendingPackageForm::from(original)
-                            }
-                            fsl_package_read::CallableReadFailure::Selection(original) => {
-                                super::super::PendingPackageForm::World(Box::new(original))
-                            }
-                        }),
-                    })?
-                    .ok_or(ModelBasedTestError::Unspelled)?;
-                projection
-                    .selected_function()
-                    .ok_or(ModelBasedTestError::Unspelled)?;
-                let bytes = std::mem::size_of::<ReaderProtocolProjection>()
-                    + 2 * std::mem::size_of::<usize>();
-                let retain =
-                    preparation.storage(1, bytes as u128).and_then(|()| {
-                        filament_contract_model::CheckedTraversalBudget::charge(&mut preparation,
-                        filament_contract_model::CheckedTraversalCharge::AllocationReservation {
-                            bytes,
-                            locus: filament_contract_model::NativeJoinLocus {
-                                source: filament_contract_model::NativeJoinLocusSource::Package,
-                                form: "model-test-value-body",
-                            },
-                        })
-                    });
-                retain.map_err(|failure| ModelBasedTestError::PackageValueInput {
-                    node: identity.clone(),
-                    failure: Box::new(super::super::PendingPackageForm::from(
-                        fsl_package_read::input_preparation::InputPreparationFailure::from(failure),
-                    )),
-                })?;
-                std::sync::Arc::new(projection)
-            };
-            return Ok(Some(Self {
-                name: String::new(),
-                parameters: Vec::new(),
-                parameter_nodes: Vec::new(),
-                owner: Owner::Package { world, projection },
-            }));
-        }
-        Ok(None)
+                )
+            });
+            retain.map_err(|failure| ModelBasedTestError::PackageValueInput {
+                node: identity.clone(),
+                failure: Box::new(super::super::PendingPackageForm::from(
+                    fsl_package_read::input_preparation::InputPreparationFailure::from(failure),
+                )),
+            })?;
+            std::sync::Arc::new(projection)
+        };
+        Ok(Self {
+            name: String::new(),
+            parameters: Vec::new(),
+            parameter_nodes: Vec::new(),
+            owner: Owner::Package { world, projection },
+        })
     }
 
     pub(super) fn name(&self) -> &str {

@@ -258,8 +258,12 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
     let emitted = emitted_plan(root);
     std::fs::remove_file(root.join("program.native")).unwrap();
     for (index, suffix, replacement) in [
+        (2, "/claim/node/package", json!("foreign-package")),
+        (2, "/claim/node/path", json!(["absent-node"])),
+        (2, "/claim/occurrence/role", json!("anchor")),
         (1, "/claim/occurrence/ordinal", json!(9_007_199_254_740_991_u64)),
         (2, "/claim/occurrence/ordinal", json!(9_007_199_254_740_991_u64)),
+        (2, "/domain/package", json!("foreign-package")),
         (2, "/domain/node", json!("ix://absent/Counter")),
         (2, "/method/kind", json!("value-validity")),
         (2, "/bound", json!("0")),
@@ -278,7 +282,8 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
         assert_eq!(actual.0, 20, "{actual:?}");
         assert_eq!(actual.1["code"], "invalid_runtime_input");
         assert_eq!(actual.1["cause"], "invalid-value");
-        assert!(actual.1.to_string().contains(&format!("/request/verification_plan/document{at}")), "{actual:?}");
+        let pointed = if suffix == "/claim/node/path" { "/claim/node" } else { suffix };
+        assert_eq!(actual.1["details"]["path"], format!("/request/verification_plan/document/nodes/{index}{pointed}"), "{actual:?}");
         assert_eq!(count.0.get(), 0);
     }
 }

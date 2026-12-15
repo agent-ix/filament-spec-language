@@ -8,6 +8,33 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::trace;
 
+#[trace("FR-752-AC-26")]
+#[test]
+fn authenticated_late_callable_preparation_never_rebuilds_an_ordinary_graph() {
+    let mut declarations = String::new();
+    for index in 0..32 {
+        declarations.push_str(&format!("function Earlier{index} using v(x: Int[0,2]): Boolean pure {{ x >= 0 }}\n"));
+    }
+    declarations.push_str("function Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n");
+    let complete = with_callable_source(u64::MAX, &declarations, |input, request, budget| {
+        let selected = select(&input, &request).unwrap();
+        fsl_package_read::internal::read::reset_wire_graph_build_count();
+        input.prepare_selected_model_based_target(&request, &selected).unwrap();
+        assert_eq!(fsl_package_read::internal::read::wire_graph_build_count(), 0,
+            "cold preparation must reuse the validated owner and callable metadata");
+        assert_eq!(input.model_test_preparation.lock().unwrap().entries.len(), 1);
+        budget.lock().unwrap().consumed().work
+    });
+    with_callable_source(complete - 1, &declarations, |input, request, budget| {
+        let selected = select(&input, &request).unwrap();
+        fsl_package_read::internal::read::reset_wire_graph_build_count();
+        native_denial(input.prepare_selected_model_based_target(&request, &selected).unwrap_err());
+        assert_eq!(fsl_package_read::internal::read::wire_graph_build_count(), 0);
+        assert!(input.model_test_preparation.lock().unwrap().entries.is_empty());
+        assert!(budget.lock().unwrap().first_unpaid().is_some());
+    });
+}
+
 fn with_callable<T>(
     work: u64,
     run: impl FnOnce(

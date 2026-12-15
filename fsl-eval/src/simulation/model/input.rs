@@ -2123,15 +2123,24 @@ impl<'p> PackageModelInput<'p> {
         claim: &OccurrenceKey,
         position_limit: u64,
     ) -> Result<fsl_semantics::source::ClauseCheck, PendingClauseForm> {
+        self.temporal_run_clause_for_owner(self.package, claim, position_limit)
+    }
+
+    pub(in crate::simulation::model) fn temporal_run_clause_for_owner(
+        &self,
+        declaring: &BarePackage<'_>,
+        claim: &OccurrenceKey,
+        position_limit: u64,
+    ) -> Result<fsl_semantics::source::ClauseCheck, PendingClauseForm> {
         let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
             let mut budget = shared
                 .lock()
                 .map_err(|_| PendingClauseForm::BudgetUnavailable)?;
-            self.package
+            declaring
                 .temporal_clause_run_form_for_use(claim, &mut budget)
                 .map_err(PendingClauseForm::Use)?
         } else {
-            self.package
+            declaring
                 .temporal_clause_run_form(claim)
                 .map_err(PendingClauseForm::Read)?
         };

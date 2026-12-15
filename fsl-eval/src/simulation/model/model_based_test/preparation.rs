@@ -67,9 +67,12 @@ pub(in crate::simulation::model) struct PreparationCache {
 pub(super) enum Selection {
     Value {
         claim: OccurrenceKey,
+        owner: usize,
+        function: fsl_package_read::ValueFunction,
     },
     Temporal {
         claim: OccurrenceKey,
+        owner: usize,
     },
     State {
         claim: OccurrenceKey,
@@ -80,7 +83,7 @@ pub(super) enum Selection {
 impl Selection {
     fn claim(&self) -> &OccurrenceKey {
         match self {
-            Self::Value { claim } | Self::Temporal { claim } | Self::State { claim, .. } => claim,
+            Self::Value { claim, .. } | Self::Temporal { claim, .. } | Self::State { claim, .. } => claim,
         }
     }
 }
@@ -96,13 +99,14 @@ pub(super) fn select(
     }
     let owners = std::iter::once(package.package()).chain(package.package().dependency_views());
     let mut selected = None;
-    for owner in owners {
+    for (owner_index, owner) in owners.enumerate() {
         if let Some(row) = owner
             .clause_names()
             .iter()
             .find(|row| owner.node_key(&row.declaration).as_ref() == Some(identity))
         {
             selected = Some(Selection::Temporal {
+                owner: owner_index,
                 claim: OccurrenceKey::new(
                     identity.clone(),
                     filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
@@ -182,6 +186,7 @@ pub(super) fn select(
                 .filter(|function| function.node == node.node_id)
             {
                 selected = Some(Selection::Value {
+                    owner: owner_index,
                     claim: OccurrenceKey::new(
                         identity.clone(),
                         filament_exact::Origin::new(
@@ -189,6 +194,7 @@ pub(super) fn select(
                             function.declaration.ordinal,
                         ),
                     ),
+                    function,
                 });
                 break;
             }
@@ -260,6 +266,14 @@ impl super::super::PackageModelInput<'_> {
         request: &ModelBasedTestRequest<'_>,
     ) -> Result<(), ModelBasedTestError> {
         let selected = select(self, request)?;
+        self.prepare_selected_model_based_target(request, &selected)
+    }
+
+    fn prepare_selected_model_based_target(
+        &self,
+        request: &ModelBasedTestRequest<'_>,
+        selected: &Selection,
+    ) -> Result<(), ModelBasedTestError> {
         if !self.original_binding_valid() {
             return Err(request_error(refuse_binding("package")));
         }
@@ -310,11 +324,11 @@ impl super::super::PackageModelInput<'_> {
                 }
                 entry.target
             }
-            None => match &selected {
-                Selection::Value { .. } => {
+            None => match selected {
+                Selection::Value { owner, function, .. } => {
+                    let bare = self.prepared_owner(*owner, key.node())?;
                     let target =
-                        ValueTarget::prepare_package(self, key.node(), request.max_value_bits)?
-                            .ok_or(ModelBasedTestError::Unspelled)?;
+                        ValueTarget::prepare_package(self, bare, function, key, request.max_value_bits)?;
                     self.fund_cache_access(key.node(), "model-based-target", |preparation| {
                         let bytes = std::mem::size_of::<ValueTarget<'_>>()
                             + 2 * std::mem::size_of::<usize>();
@@ -330,9 +344,8 @@ impl super::super::PackageModelInput<'_> {
                     })?;
                     PreparedTarget::Value(std::sync::Arc::new(target))
                 }
-                Selection::Temporal { .. } => PreparedTarget::Temporal(
-                    TemporalTarget::prepare_package(self, key.node(), request.position_limit)?
-                        .ok_or(ModelBasedTestError::Unspelled)?,
+                Selection::Temporal { owner, .. } => PreparedTarget::Temporal(
+                    TemporalTarget::prepare_package(self, self.prepared_owner(*owner, key.node())?, key, request.position_limit)?,
                 ),
                 Selection::State { .. } => PreparedTarget::State,
             },
@@ -372,6 +385,17 @@ impl super::super::PackageModelInput<'_> {
             target,
         });
         Ok(())
+    }
+
+    fn prepared_owner(&self, index: usize, node: &NodeKey)
+        -> Result<&fsl_package_read::BarePackage<'_>, ModelBasedTestError> {
+        self.fund_cache_access(node, "model-based-owner", |preparation| {
+            preparation.work(index as u128 + 1)?;
+            Ok(())
+        })?;
+        std::iter::once(self.package()).chain(self.package().dependency_views())
+            .nth(index)
+            .ok_or_else(|| request_error(refuse_binding("package")))
     }
 
     #[implements("FR-752-AC-25", "FR-752-AC-26")]

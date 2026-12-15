@@ -136,12 +136,7 @@ impl<'a> ResolvedPlan<'a> {
             }
             let resolved = match &owner {
                 PlanPackage::Source(package) => {
-                    let occurrence = super::claim(package, node).ok_or_else(|| {
-                        malformed(
-                            &format!("{pointer}/claim/occurrence/ordinal"),
-                            "the exact selected claim occurrence is absent",
-                        )
-                    })?;
+                    let occurrence = source_claim(package, node, &pointer)?;
                     let clause = std::iter::once(*package).chain(package.dependencies().values().map(std::sync::Arc::as_ref))
                         .flat_map(|declaring| declaring.checker_record().semantic_graph().nodes())
                         .find(|declaration| {
@@ -198,6 +193,20 @@ impl<'a> ResolvedPlan<'a> {
                     }
                 }
             };
+            let domain_package_known = model.types.object_types().any(|declaration|
+                declaration.key().original().package() == node.domain.package)
+                || match &owner {
+                    PlanPackage::Source(package) => std::iter::once(*package)
+                        .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+                        .any(|declaring| declaring.checked().package_name() == node.domain.package),
+                    PlanPackage::Package(package) => std::iter::once(package.model.package())
+                        .chain(package.model.package().dependency_views())
+                        .any(|declaring| declaring.package().name() == node.domain.package),
+                };
+            if !domain_package_known {
+                return Err(malformed(&format!("{pointer}/domain/package"),
+                    "the selected domain package is absent"));
+            }
             let model_domain = model.types.object_types().any(|declaration| {
                 let key = declaration.key();
                 key.original().package() == node.domain.package
@@ -315,18 +324,61 @@ fn package_claim<'p>(
     package: &PackagePlanInput<'p>, node: &VerificationPlanNode, pointer: &str,
 ) -> Result<(&'p fsl_package::BarePackage<'p>, &'p filament_contract_model::CheckedSemanticNodeV2, OccurrenceKey, (usize, usize)), StageFailure<PlanRefusal>> {
     let root = package.model.package();
+    let mut package_found = false;
     for (owner, declaring) in std::iter::once(root).chain(root.dependency_views()).enumerate() {
         for (index, candidate) in declaring.package().resolved_graph().nodes.iter().enumerate() {
+            if candidate.node_id.package.as_ref() != node.claim.node.package.as_str() {
+                continue;
+            }
+            package_found = true;
             let key = package.model.prepare_node_key(declaring, &candidate.node_id)
                 .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
-            if node.claim.node.matches_structural(&fsl_package_base::wire_id::structural_id(&key))
-                && candidate.occurrences.contains(&node.claim.occurrence) {
+            if node.claim.node.matches_structural(&fsl_package_base::wire_id::structural_id(&key)) {
+                if !candidate.occurrences.iter().any(|occurrence|
+                    occurrence.role == node.claim.occurrence.role) {
+                    return Err(malformed(&format!("{pointer}/claim/occurrence/role"),
+                        "the selected claim role is absent"));
+                }
+                if !candidate.occurrences.contains(&node.claim.occurrence) {
+                    return Err(malformed(&format!("{pointer}/claim/occurrence/ordinal"),
+                        "the selected claim ordinal is absent"));
+                }
                 return Ok((declaring, candidate, OccurrenceKey::new(key, filament_exact::Origin::new(
                     filament_exact::Role::new(node.claim.occurrence.role.as_wire()), node.claim.occurrence.ordinal)), (owner, index)));
             }
         }
     }
-    Err(malformed(&format!("{pointer}/claim/occurrence/ordinal"), "the exact selected claim occurrence is absent"))
+    let member = if package_found { "node" } else { "node/package" };
+    Err(malformed(&format!("{pointer}/claim/{member}"), "the selected claim node is absent"))
+}
+
+fn source_claim(
+    package: &CheckedPackage,
+    node: &VerificationPlanNode,
+    pointer: &str,
+) -> Result<OccurrenceKey, StageFailure<PlanRefusal>> {
+    let mut package_found = false;
+    let mut node_found = false;
+    let mut role_found = false;
+    for declaring in std::iter::once(package)
+        .chain(package.dependencies().values().map(std::sync::Arc::as_ref)) {
+        package_found |= declaring.checked().package_name() == node.claim.node.package;
+        for (key, origin, _) in declaring.checker_record().occurrences() {
+            let identity = fsl_package_base::wire_id::structural_id(&key);
+            package_found |= identity.package.as_ref() == node.claim.node.package.as_str();
+            if !node.claim.node.matches_structural(&identity) { continue }
+            node_found = true;
+            if origin.role().as_str() != node.claim.occurrence.role.as_wire() { continue }
+            role_found = true;
+            if origin.ordinal() == node.claim.occurrence.ordinal {
+                return Ok(OccurrenceKey::new(key, origin));
+            }
+        }
+    }
+    let member = if !package_found { "node/package" } else if !node_found {
+        "node"
+    } else if !role_found { "occurrence/role" } else { "occurrence/ordinal" };
+    Err(malformed(&format!("{pointer}/claim/{member}"), "the selected claim component is absent"))
 }
 
 #[implements("FR-753-AC-8", "FR-752-AC-26")]

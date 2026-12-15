@@ -23,6 +23,8 @@ use crate::model_world::World;
 
 #[path = "plan/fault_ownership.rs"]
 mod fault_ownership;
+#[path = "plan/review_controls.rs"]
+mod review_controls;
 
 fn execute_plan(
     package: &fsl_package::CheckedPackage, document: &VerificationPlan,

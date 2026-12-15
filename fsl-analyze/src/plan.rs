@@ -802,6 +802,18 @@ impl Execution<'_> {
                 },
             );
         }
+        let unsettled = |status, code, cause, member| PlanDisposition {
+            status,
+            method: node.method.name.clone(),
+            evidence: None,
+            blocked_by: None,
+            result: Some(PlanResult::NotRun {
+                code,
+                cause,
+                member,
+                details: None,
+            }),
+        };
         if let PlanPackage::Package(package) = &self.plan.owner {
             let (declaring, declaration, callable) = self.plan.package_selection(node)
                 .ok_or_else(|| plan_fault("package-plan-selection"))?;
@@ -817,24 +829,18 @@ impl Execution<'_> {
                 }, engines, registry, negotiate, *limits, cancel, output_owner,
             );
             return Ok(match record {
-                Ok(record) => analysis_disposition(node, record),
+                Ok(Some(record)) => analysis_disposition(node, record),
+                Ok(None) => unsettled(
+                    PlanStatus::Unsupported,
+                    "invalid_capability",
+                    "inapplicable-kind",
+                    "method",
+                ),
                 Err(failure) => package_disposition(node, RequestIndex::new(index), failure),
             });
         }
         let PlanPackage::Source(package) = &self.plan.owner else { return Err(plan_fault("source-plan-owner")) };
         let package = *package;
-        let unsettled = |status, code, cause, member| PlanDisposition {
-            status,
-            method: node.method.name.clone(),
-            evidence: None,
-            blocked_by: None,
-            result: Some(PlanResult::NotRun {
-                code,
-                cause,
-                member,
-                details: None,
-            }),
-        };
         let (kind, mut form, evidence) = match node.method.name.as_str() {
             "model_check" => (
                 Capability::TemporalSatisfaction,
