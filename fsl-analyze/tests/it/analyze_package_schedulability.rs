@@ -193,7 +193,9 @@ fn a_package_schedulability_claim_rejects_a_backend_outside_its_requirements() {
 
 /// FR-246-AC-5, FR-075-AC-23: the package's admitted release relation
 /// reaches candidate resolution, admitting EN-6 for a named task-product
-/// request; a response claim remains unbacked.
+/// request; a response claim remains unbacked. The closed interval-demand
+/// search has no accepted certificate and retains the same incomplete
+/// outcome on the source and package routes (FR-249-AC-19).
 #[trace("TC-3009", "FR-246-AC-5")]
 #[trace("TC-3009", "FR-075-AC-23")]
 #[test]
@@ -233,6 +235,7 @@ fn package_release_backing_admits_task_product_candidates() {
     ));
     let source_document = source.document();
     let (_, bytes) = package_selection(&ws, &request["request"]);
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove the source");
     let package: Value = serde_json::from_slice(&bytes).expect("checked package JSON");
     let rows = package["schedulability_claims"]
         .as_array()
@@ -403,41 +406,36 @@ fn package_release_backing_admits_task_product_candidates() {
         capture.claim.borrow(),
         capture.backend.borrow()
     );
-    let source_item = &source_document["items"][0];
-    eprintln!(
-        "RELEASE_SOURCE exit={} record={} exploration={} certificate_present={} task_search_present={} diagnostics={}",
-        source.exit,
-        source_item["record"],
-        source_item["exploration"],
-        source_item.get("certificate").is_some(),
-        source_item["record"].get("task_search").is_some(),
-        source_document["diagnostics"]
+    let run = result.expect("the release-backed package item is admitted");
+    assert_eq!(source.exit, 22, "{source_document}");
+    assert_eq!(run.exit_code, 22, "{settled}");
+    assert_eq!(source_document["diagnostics"], json!([]));
+    assert_eq!(
+        source_document["items"].as_array().expect("source items"),
+        &run.items,
+        "complete source and package items retain the same limits and outcome"
     );
-    if let Ok(run) = &result {
-        if let Some(item) = run.items.first() {
-            eprintln!(
-                "RELEASE_PACKAGE exit={} record={} exploration={} certificate_present={} task_search_present={}",
-                run.exit_code,
-                item["record"],
-                item["exploration"],
-                item.get("certificate").is_some(),
-                item["record"].get("task_search").is_some()
-            );
-        } else {
-            eprintln!("RELEASE_PACKAGE exit={} item_count=0", run.exit_code);
-        }
-    }
-    assert!(
-        matches!(
-            &result,
-            Err(fsl_analyze::analyze::document::PackageRunError::Pending(pending))
-                if pending.family
-                    == fsl_analyze::analyze::document::PendingFamily::TaskProduct
-        ),
-        "the named EN-6 item reaches the later task-product refusal: {settled}; source_exit={}; source_record={}",
-        source.exit,
-        source_item["record"]
+    let [item] = run.items.as_slice() else {
+        panic!("one named task-product item: {settled}");
+    };
+    assert_eq!(item["category"], "incomplete", "{item}");
+    // Omitted BCET gives interval demand 0..1, outside the fixed-work gate.
+    // FR-249's closed-search rule requires this result without an accepted
+    // certificate; it makes no assertion about source-release reachability.
+    assert_eq!(
+        item["record"],
+        json!({
+            "backend": "en-6",
+            "cause": {"kind": "bounded-search-incomplete", "reason": "certificate-unchecked"},
+            "result": "incomplete",
+            "settled_by": "result"
+        }),
+        "{item}"
     );
+    assert!(item.get("certificate").is_none(), "{item}");
+    assert!(item.get("task_search").is_none(), "{item}");
+    assert!(item["record"].get("task_search").is_none(), "{item}");
+    assert!(item["accounting"].get("reached").is_none(), "{item}");
 }
 
 /// FR-850-AC-3 (negative): package bytes missing the claim rows or nodes
