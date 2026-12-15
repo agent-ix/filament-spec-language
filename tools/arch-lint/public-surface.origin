@@ -795,6 +795,8 @@ origin	fsl-analyze	method	provider::ProviderRequest::manifest
 origin	fsl-analyze	method	provider::ProviderRequest::package
 origin	fsl-analyze	method	provider::ProviderRequest::scalar_query_selection
 origin	fsl-analyze	method	provider::ProviderRequest::targets
+# QSL-4821 coordinator ruling 3cf30116; consumer filament-driver fsl-cli/src/analyze_provider.rs:282 (#291 head 0a716a15, open PR, not Driver main)
+origin	fsl-analyze	method	provider::ProviderResultArrayOffset::new
 origin	fsl-analyze	method	provider::ProviderResults::document
 origin	fsl-analyze	method	provider::ProviderTarget::claim
 origin	fsl-analyze	method	provider::ScalarQuerySelection::item
@@ -872,6 +874,8 @@ origin	fsl-analyze	struct	provider::ProviderAnswer
 origin	fsl-analyze	struct	provider::ProviderItemInput
 origin	fsl-analyze	struct	provider::ProviderRegistrationRefusal
 origin	fsl-analyze	struct	provider::ProviderRequest
+# QSL-4821 coordinator ruling 3cf30116; consumer filament-driver fsl-cli/src/analyze_provider.rs:282 (#291 head 0a716a15, open PR, not Driver main)
+origin	fsl-analyze	struct	provider::ProviderResultArrayOffset
 origin	fsl-analyze	struct	provider::ScalarQuerySelection
 origin	fsl-analyze	struct	provider::ScalarSmtInvocation
 origin	fsl-analyze	struct	statistical::provider::RoutedItem
