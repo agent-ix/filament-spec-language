@@ -110,6 +110,11 @@ exactly as they were.
 - An update SHALL read a history field outside `pre(...)` as the value the
   step started from: the pre-state's history value, or the initial literal
   for an object the step creates.
+- Both source and package evaluation SHALL visit history rows in ascending
+  order of the concrete object's declaration key, then the field name in
+  UTF-8 byte order, for initialization and updates. This order SHALL decide
+  which of multiple undefined or undetermined updates of the same kind is
+  reported under FR-141's failure precedence.
 - If an update evaluates `Undefined`, then `step_history` SHALL return
   `MappingFailure::Undefined` naming the history field, the object, the
   step and the evaluator's undefined cause (ADR-020 AX-3, RE-5).
@@ -117,6 +122,11 @@ exactly as they were.
   the declared type, then `step_history` SHALL return
   `MappingFailure::Undetermined(MappingUndetermined)` naming the history
   field, the object and the step.
+- The raw evaluator location retained for a native allocation refusal SHALL
+  identify the authored expression on source and the refinement, concrete
+  type, history field, operation and expression path on package input. The
+  package SHALL use a semantic expression owner. The analyze result,
+  diagnostic and certificate decision SHALL agree across both routes.
 - Either way the step SHALL remain a step of the behaviour (ADR-020 AX-3).
 - If an update returns `Undetermined`, then a post-state row that reads that
   history field SHALL NOT be evaluated at any stand-in value: the read is
@@ -155,6 +165,8 @@ and not its range, so the range is left only at run time.
 | FR-138-AC-7 | Over a `Register` universe `{r, s}` with the history fields `last` and `writes`, the product key of the history values lists `r.last`, `r.writes`, `s.last`, `s.writes` in that order, and two states that differ only in one history value have different keys. | Test (TC-543) |
 | FR-138-AC-8 | With `writes: Int[0, 1] = 0 { on Impl::Register::write: pre(self.writes) + 2; }` (out of type) and `prev = if 1 mod (1 - self.value + self.writes) = 0 then self.last else self.last`, `check_step` on `write(r, 1)` returns `Undetermined(MappingUndetermined)` naming the `writes` update, never `Undefined`: the `prev` row reads the failed field and is not evaluated at any stand-in. | Test (TC-546) |
 | FR-138-AC-9 | A history row typed `Decimal[0, 100; 0, 2; nearest-even]` with initial `decimal(0, 0)` checks and is computed like an integer row (FR-630); the same row typed as an enum, and typed `Option` of that enum, checks and is computed the same way. `Int[0, 1]`, a Boolean and `Option<Int[0, 1]>` rows check. | Test (TC-543) |
+| FR-138-AC-10 | When two updates of the same operation are both undefined, `step_history` reports the first field in declaration key and UTF-8 field name order on both source and package input, in either authored row order. | Test |
+| FR-138-AC-11 | A physical allocation refusal at the same history update retains the authored expression location on source and the semantic expression location on package input. Both routes produce equal analysis results, diagnostics and certificate decisions. | Test |
 
 ## Dependencies
 
