@@ -7,7 +7,7 @@ use filament_semantic_value::location::ExpressionLocation;
 
 use super::node_source::NodeSource;
 pub use super::plan_classification::{is_step_sum, reads_field, step_sum_node};
-pub use super::reader_source::ReaderNode;
+pub use super::reader_source::{ReaderChildren, ReaderNode};
 
 /// The original evaluator term operations needed by plan readers.
 /// Both implementations borrow admitted nodes; they construct no terms.
