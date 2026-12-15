@@ -777,61 +777,12 @@ fn expected_reward_infinite_states(
         .collect::<BTreeSet<_>>();
     match objective {
         ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => {
-            // A minimum can stay forever at no cost, or reach a target with
-            // probability one. First find the greatest set in which each
-            // state has a closed zero-cost action; this includes zero-cost
-            // end components and dead ends. Then compute the almost-sure
-            // attractor of targets and those safe recurrent states.
-            let zero = rational(0);
-            let mut zero_cost_closed = graph
-                .states
-                .keys()
-                .filter(|key| !targets.contains(*key))
-                .cloned()
-                .collect::<BTreeSet<_>>();
-            loop {
-                let mut changed = false;
-                for (key, state) in &graph.states {
-                    cx.tick(CyclicMdpProbabilityPhase::Rows)?;
-                    if targets.contains(key) || !zero_cost_closed.contains(key) {
-                        continue;
-                    }
-                    let has_closed_zero_cost_choice = if state.choices.is_empty() {
-                        true
-                    } else {
-                        state
-                            .choices
-                            .iter()
-                            .enumerate()
-                            .any(|(choice_index, choice)| {
-                                let Some(costs) = reward
-                                    .costs
-                                    .get(key)
-                                    .and_then(|choices| choices.get(choice_index))
-                                else {
-                                    return false;
-                                };
-                                costs.len() == choice.len()
-                                    && choice.iter().enumerate().all(|(edge_index, edge)| {
-                                        edge.probability == zero
-                                            || costs[edge_index] == zero
-                                                && zero_cost_closed.contains(&edge.target)
-                                    })
-                            })
-                    };
-                    if !has_closed_zero_cost_choice {
-                        zero_cost_closed.remove(key);
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
-                }
-            }
+            // FR-198 assigns infinity to nonreachability even when every
+            // reward is zero. Only a policy reaching B almost surely is finite.
             let mut region = graph.states.keys().cloned().collect::<BTreeSet<_>>();
             loop {
                 let mut attractor = targets
-                    .union(&zero_cost_closed)
+                    .iter()
                     .filter(|key| region.contains(*key))
                     .cloned()
                     .collect::<BTreeSet<_>>();
@@ -844,8 +795,13 @@ fn expected_reward_infinite_states(
                         }
                         if state.choices.iter().any(|choice| {
                             !choice.is_empty()
-                                && choice.iter().all(|edge| region.contains(&edge.target))
-                                && choice.iter().any(|edge| attractor.contains(&edge.target))
+                                && choice.iter().all(|edge| {
+                                    edge.probability == rational(0) || region.contains(&edge.target)
+                                })
+                                && choice.iter().any(|edge| {
+                                    edge.probability > rational(0)
+                                        && attractor.contains(&edge.target)
+                                })
                         }) {
                             attractor.insert(key.clone());
                             changed = true;
@@ -1023,7 +979,6 @@ fn check_expected_reward_exact(
         bytes,
         cx,
     } = input;
-    let infinite = expected_reward_infinite_states(graph, objective, reward, cx)?;
     let markers = infinity_rows.iter().cloned().collect::<BTreeSet<_>>();
     let mut ranks = BTreeMap::new();
     for (key, rank) in ranking_rows {
@@ -1047,6 +1002,14 @@ fn check_expected_reward_exact(
         values.insert(row.state.clone(), row.value.clone());
         check_scalar(&row.value, cx.limits)?;
     }
+    if markers
+        .iter()
+        .any(|key| !graph.states.contains_key(key) || values.contains_key(key))
+        || values.len().saturating_add(markers.len()) != graph.states.len()
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+    let infinite = expected_reward_infinite_states(graph, objective, reward, cx)?;
     for key in graph.states.keys() {
         cx.tick(CyclicMdpProbabilityPhase::Rows)?;
         let derived_infinite = infinite.contains(key);
@@ -1056,14 +1019,6 @@ fn check_expected_reward_exact(
                 key.clone(),
             ));
         }
-        if !derived_infinite && !values.contains_key(key) {
-            return Err(ProbabilityDocumentError::MalformedMember("values"));
-        }
-    }
-    if markers.iter().any(|key| !graph.states.contains_key(key))
-        || values.len().saturating_add(markers.len()) != graph.states.len()
-    {
-        return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
 
     for (key, state) in &graph.states {
@@ -1862,7 +1817,8 @@ fn check_with_context(
             ranking_rows: &document.ranking,
             bytes,
             cx: &mut cx,
-        });
+        })
+        .or_else(document_admission_error);
     }
     if let (Some(side), Some(captured)) = (offer.side, captured) {
         // FR-1042 value bounds currently cover cyclic reward only on a
