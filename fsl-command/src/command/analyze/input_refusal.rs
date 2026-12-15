@@ -4,6 +4,37 @@
 use super::*;
 use ix_trace_rs::implements;
 
+#[implements("FR-620-AC-21")]
+#[implements("FR-940-AC-83", "FR-254-AC-16", "FR-254-AC-17")]
+pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
+    match failure {
+        PackageRunError::Policy(policy) => RunCause::AnalyzeNotYetImplemented {
+            member: "package",
+            detail: format!(": {policy}"),
+            locus: None,
+            item: None,
+        },
+        PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
+        PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
+        PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::InvalidPackage,
+            cause: refusal.operation_effect_cause().map(str::to_owned),
+            pointer: None,
+            message: refusal.to_string(),
+        },
+        PackageRunError::Pending(pending) => RunCause::AnalyzeNotYetImplemented {
+            member: "package",
+            detail: pending.detail(),
+            locus: pending.locus(),
+            item: pending.item.map(Box::new),
+        },
+        PackageRunError::Document(error) => document_cause(error),
+        PackageRunError::Composition { node, refusal } => {
+            package_composition_cause(&node, &refusal)
+        }
+    }
+}
+
 /// Retain the original admission, limit or invariant class of an input that
 /// could not rebuild from the admitted package.
 #[implements("FR-1044-AC-16", "FR-940-AC-76")]
