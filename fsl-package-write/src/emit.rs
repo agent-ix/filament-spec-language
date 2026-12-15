@@ -1261,6 +1261,7 @@ fn nominal_term(
     Ok(CheckedTerm::NominalBody(Box::new(body.map_err(encoding)?)))
 }
 
+#[implements("FR-383-AC-70")]
 fn checked_term(ids: &StructuralIds, term: &BodyTerm) -> Result<CheckedTerm, EmitRefusal> {
     match term {
         BodyTerm::Leaf(leaf) => leaf_term(ids, leaf),
@@ -9049,6 +9050,7 @@ fn agent_ix_selection(role: CheckedSelectionRole, identity: &str) -> CheckedSele
 /// The profile selections and laws the lock names: each selected composition,
 /// temporal, clock-control, probability, trace-set and assurance profile.
 #[implements("FR-530-AC-11")]
+#[implements("FR-383-AC-70")]
 fn lock_profile_selections(
     graph: &SourceCheckedGraph,
     order: &[&Candidate<'_>],

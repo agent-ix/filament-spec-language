@@ -131,6 +131,7 @@ impl Lowering<'_> {
     /// layouts"), each declared at `P`, `run` and the names from the root
     /// down, with the root's key and the binders readable after it.
     #[implements("FR-1048-AC-2")]
+    #[implements("FR-383-AC-70")]
     pub(super) fn run_nodes(
         &mut self,
         protocol: &ProtocolInput<'_>,

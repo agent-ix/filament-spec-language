@@ -887,7 +887,7 @@ fn a_timed_protocol_clock_selection_is_checked_and_writes_no_row() {
 /// compensation's clock-configured `temporal_profile` selection determines,
 /// whatever other `temporal_profile` selection the lock carries for the clause
 /// (FR-322 `lock`: lock order supplies no association).
-#[trace("FR-383-AC-70", "FR-322-AC-294", "FR-322-AC-305")]
+#[trace("FR-383-AC-70", "FSpec-FR-322-AC-294", "FSpec-FR-322-AC-305")]
 #[test]
 fn a_compensation_beside_an_infinite_trace_clause_reads_back() {
     let unit = unit_text(

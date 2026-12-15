@@ -377,6 +377,7 @@ impl DebugWith for MemberTerm {
 }
 
 impl DebugWith for ApplicationTerm {
+    #[implements("FR-383-AC-70")]
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         f.debug_struct("ApplicationTerm")
             .field("operator", &self.operator)
@@ -1088,6 +1089,7 @@ impl BodyTerm {
 
     /// `{term: "application", operator, operation, result_type,
     /// arguments}` as a body.
+    #[implements("FR-383-AC-70")]
     pub(crate) fn application(
         operator: Operator,
         operation: Operation,
@@ -1104,6 +1106,7 @@ impl BodyTerm {
     }
 
     /// An await or compensation with its own checked governing selection.
+    #[implements("FR-383-AC-70")]
     pub(crate) fn temporal_application(
         operation: Operation,
         result_type: NodeKey,
@@ -1120,6 +1123,7 @@ impl BodyTerm {
     }
 
     /// An application typed by an admitted identity or pending handle.
+    #[implements("FR-383-AC-70")]
     pub(crate) fn application_node(
         operator: Operator,
         operation: Operation,
@@ -1381,6 +1385,7 @@ impl BodyTerm {
         }
     }
 
+    #[implements("FR-383-AC-70")]
     fn map_refs_in(
         &self,
         map: &mut impl FnMut(&NodeRef) -> NodeRef,
