@@ -303,7 +303,29 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 #[ix_trace_rs::string_edge]
 #[implements("FR-286-AC-21", "FR-286-AC-43", "FR-286-AC-45")]
+#[implements("FR-255-AC-68")]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
+    // Reuse the operation owner's diagnostic for both command representations.
+    let admission = match &error.cause {
+        RunCause::PlanOutputAdmission(_)
+        | RunCause::AnalyzeAccounting(_)
+        | RunCause::AnalyzeRefused(_)
+        | RunCause::ReplayOutput { .. }
+        | RunCause::ClauseOutput(_)
+            if error.cause.code() == fsl_foundation::Code::StageLimitExceeded =>
+        {
+            Some(error.outcome_document())
+        }
+        _ => None,
+    };
+    let owner_diagnostic = match &error.cause {
+        RunCause::Replay(failure) if failure.refusal.output_admission_failure().is_some() => {
+            failure.outcome.diagnostics().first()
+        }
+        _ => admission
+            .as_ref()
+            .and_then(|document| document.diagnostics().first()),
+    };
     let (stage, details) = match &error.cause {
         RunCause::Io { path, error } => (
             types::Stage::File,
@@ -357,6 +379,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     location.as_ref(),
                 )),
             )
+        }
+        RunCause::ClauseOutput(_) if owner_diagnostic.is_some() => {
+            (types::Stage::Output, types::Details::Empty {})
         }
         RunCause::ClauseOutput(_) if let Some(original) = error.cause.codec_failure() => {
             let diagnostic = fsl_replay::OutcomeDiagnostic::from_cause_codec_error(original);
@@ -707,7 +732,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
         ),
         RunCause::TlFault(_) => (types::Stage::Output, types::Details::Empty {}),
-        RunCause::AnalyzeFault | RunCause::MonitorFault | RunCause::MonitorCancelled => {
+        RunCause::AnalyzeFault | RunCause::MonitorFault => {
             (types::Stage::Output, types::Details::Empty {})
         }
         RunCause::ReplayRequest(_) | RunCause::ReplayBytes { .. } => {
@@ -824,6 +849,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         stage,
         code: error.cause.code().as_str(),
         cause: match &error.cause {
+            _ if let Some(owner) = owner_diagnostic => owner.cause(),
             // FSpec FR-500 "One edition": every route's edition refusal has
             // this one cause, whichever layer found it.
             _ if error.cause.code() == fsl_foundation::Code::UnknownEdition => {
@@ -925,8 +951,12 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
             _ => None,
         },
-        message: error.to_string(),
-        details,
+        message: owner_diagnostic
+            .map_or_else(|| error.to_string(), |owner| owner.message().to_owned()),
+        details: owner_diagnostic
+            .and_then(|owner| owner.details())
+            .cloned()
+            .map_or(details, types::Details::Object),
         basis: "unavailable",
     };
     // FR-267: the one `null` is an `unsupported_projection`/`unbounded-extent`
@@ -1628,7 +1658,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-286-AC-21", "FR-621-AC-37")]
+    #[trace("FR-255-AC-68")]
     fn projected_item_denials_keep_the_original_codec_classification_and_counters() {
         use fsl_foundation::budget::{
             OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
@@ -1663,7 +1693,7 @@ mod tests {
                 .output_admission_failure()
                 .expect("original policy denial");
             let pointer = std::ptr::from_ref(original_failure);
-            let (code, cause, kind, limit, consumed) = if bytes {
+            let (code, cause, setting, limit, consumed) = if bytes {
                 assert!(matches!(
                     original_failure,
                     OutputAdmissionFailure::OutputBytes {
@@ -1675,7 +1705,7 @@ mod tests {
                 (
                     "stage_limit_exceeded",
                     "output-bytes-exceeded",
-                    "output_bytes",
+                    "emit.output_bytes",
                     5,
                     4,
                 )
@@ -1689,9 +1719,9 @@ mod tests {
                     }
                 ));
                 (
-                    "resource_exhausted",
-                    "insufficient-next-charge",
-                    "work",
+                    "stage_limit_exceeded",
+                    "work-budget-exceeded",
+                    "accounting.work_units",
                     3,
                     2,
                 )
@@ -1703,7 +1733,10 @@ mod tests {
             assert_eq!(rendered["cause"], cause);
             assert_eq!(
                 rendered["details"],
-                serde_json::json!({"limit_kind": kind, "limit": limit, "consumed": consumed})
+                serde_json::json!({
+                    "setting": setting,
+                    "kind": cause, "bound": limit.to_string(), "actual": (consumed + 2).to_string(),
+                })
             );
             let document =
                 crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
@@ -1712,6 +1745,10 @@ mod tests {
             assert_eq!(document["diagnostics"][0]["code"], code);
             assert_eq!(document["diagnostics"][0]["cause"], cause);
             assert_eq!(document["diagnostics"][0]["details"], rendered["details"]);
+            let bytes =
+                crate::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
+            let read = fsl_replay::read_outcome_document(&bytes).expect("output owner wire");
+            assert_eq!(read.diagnostics()[0]["details"], rendered["details"]);
             let Some(original) = error.cause.codec_failure() else {
                 unreachable!()
             };
@@ -1719,6 +1756,69 @@ mod tests {
                 original.output_admission_failure().unwrap(),
                 pointer
             ));
+        }
+    }
+
+    #[test]
+    #[trace("FR-255-AC-68")]
+    fn output_owner_limits_agree_across_command_and_outcome_documents() {
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+        use fsl_replay::Operation;
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let failure = owner.admit_work(1).unwrap_err();
+        assert!(matches!(
+            failure,
+            fsl_foundation::budget::OutputAdmissionFailure::Work {
+                limit: 0,
+                consumed: 0,
+                requested: 1
+            }
+        ));
+        for (operation, cause) in [
+            (
+                Operation::Analyze,
+                RunCause::AnalyzeRefused(Box::new(
+                    fsl_analyze::analyze::AnalyzeRefusal::ModelSettlement(
+                        fsl_replay::ModelCheckSettlementError::RunEndAdmission { failure },
+                    ),
+                )),
+            ),
+            (
+                Operation::Analyze,
+                RunCause::AnalyzeAccounting(
+                    fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure),
+                ),
+            ),
+            (
+                Operation::Replay,
+                RunCause::ReplayOutput {
+                    error: Box::pin(fsl_replay::CauseCodecError::OutputAdmission(failure)),
+                    row_position: 0,
+                },
+            ),
+        ] {
+            let error = RunError::new(operation, cause, crate::Sources::default());
+            assert_eq!(error.category().exit_code(), 22);
+            let command = error.value().unwrap();
+            assert_eq!(command["code"], "stage_limit_exceeded", "{command}");
+            assert_eq!(command["cause"], "work-budget-exceeded", "{command}");
+            assert_eq!(
+                command["details"],
+                serde_json::json!({
+                    "kind": "work-budget-exceeded", "setting": "accounting.work_units",
+                    "bound": "0", "actual": "1",
+                })
+            );
+            let bytes =
+                crate::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
+            let read = fsl_replay::read_outcome_document(&bytes).expect("closed stage-limit wire");
+            let diagnostic = &read.diagnostics()[0];
+            assert_eq!(diagnostic["details"], command["details"]);
+            assert_eq!(diagnostic["message"], command["message"]);
+            assert!(!diagnostic["message"].as_str().unwrap().contains("Work {"));
         }
     }
 
@@ -2340,7 +2440,6 @@ mod tests {
             (RunCause::EmptyCompileProgram, serde_json::json!({})),
             (RunCause::AnalyzeFault, serde_json::json!({})),
             (RunCause::MonitorFault, serde_json::json!({})),
-            (RunCause::MonitorCancelled, serde_json::json!({})),
             (RunCause::ItemsFault, serde_json::json!({})),
             (
                 RunCause::TlFault("broken".to_owned()),

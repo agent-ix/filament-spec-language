@@ -72,11 +72,12 @@ pub enum PlanRefusal {
         step: String,
     },
     /// The simulation output owner refused a path, field or trace charge.
-    #[error("plan simulation output admission failed: {0:?}")]
+    #[error("plan simulation output admission failed: {0}")]
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
 }
 
 impl CatalogCoded for PlanRefusal {
+    #[implements("FR-255-AC-68")]
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
             Self::MissingMember { member, step } => Some(BTreeMap::from([
@@ -90,43 +91,7 @@ impl CatalogCoded for PlanRefusal {
                 ]))
             }
             Self::Reader(VerificationPlanRefusal::InvalidDocument { .. }) => None,
-            Self::OutputAdmission(failure) => Some(BTreeMap::from([
-                (
-                    "limit",
-                    match failure {
-                        fsl_foundation::budget::OutputAdmissionFailure::Work { .. } => {
-                            "accounting.work_units".to_owned()
-                        }
-                        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => {
-                            "emit.output_bytes".to_owned()
-                        }
-                    },
-                ),
-                (
-                    "consumed",
-                    match failure {
-                        fsl_foundation::budget::OutputAdmissionFailure::Work {
-                            consumed, ..
-                        }
-                        | fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                            consumed,
-                            ..
-                        } => consumed.to_string(),
-                    },
-                ),
-                (
-                    "requested",
-                    match failure {
-                        fsl_foundation::budget::OutputAdmissionFailure::Work {
-                            requested, ..
-                        }
-                        | fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                            requested,
-                            ..
-                        } => requested.to_string(),
-                    },
-                ),
-            ])),
+            Self::OutputAdmission(failure) => failure.catalog_fields(),
             Self::Initial(failure) => match failure {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
@@ -141,15 +106,14 @@ impl CatalogCoded for PlanRefusal {
             },
         }
     }
+    #[implements("FR-255-AC-68")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::MissingMember { .. } => {
                 CatalogCode::new("invalid_runtime_input", "missing-member")
             }
             Self::Reader(_) => CatalogCode::new("invalid_runtime_input", "invalid-value"),
-            Self::OutputAdmission(_) => {
-                CatalogCode::new("resource_exhausted", "insufficient-next-charge")
-            }
+            Self::OutputAdmission(failure) => failure.catalog_code(),
             Self::Initial(failure) => match failure {
                 fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                 | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {

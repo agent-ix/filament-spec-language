@@ -1500,10 +1500,7 @@ fn whole_request_failure(cause: &RunCause) -> bool {
             refusal.as_ref(),
             fsl_replay::spine::RunRefusal::Cancelled(_) | fsl_replay::spine::RunRefusal::Fault(_)
         ),
-        RunCause::MonitorFault
-        | RunCause::MonitorCancelled
-        | RunCause::AnalyzeFault
-        | RunCause::ItemsFault => true,
+        RunCause::MonitorFault | RunCause::AnalyzeFault | RunCause::ItemsFault => true,
         _ => cause.category().exit_code() == 30,
     }
 }

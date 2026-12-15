@@ -20,8 +20,8 @@ fn value_materialization_preserves_funding_failure_kind() {
             requested: 2,
         },
     ));
-    assert_eq!(policy.code(), Code::ResourceExhausted);
-    assert_eq!(policy.cause(), Some("insufficient-next-charge"));
+    assert_eq!(policy.code(), Code::StageLimitExceeded);
+    assert_eq!(policy.cause(), Some("work-budget-exceeded"));
     assert!(matches!(
         policy.output_admission_failure(),
         Some(OutputAdmissionFailure::Work {
@@ -37,12 +37,13 @@ fn value_materialization_preserves_funding_failure_kind() {
     let [policy_diagnostic] = policy_document.diagnostics() else {
         panic!("one policy diagnostic");
     };
-    assert_eq!(policy_diagnostic.code(), "resource_exhausted");
-    assert_eq!(policy_diagnostic.cause(), Some("insufficient-next-charge"));
+    assert_eq!(policy_diagnostic.code(), "stage_limit_exceeded");
+    assert_eq!(policy_diagnostic.cause(), Some("work-budget-exceeded"));
     assert_eq!(
         policy_diagnostic.details(),
         serde_json::json!({
-            "limit_kind": "work", "limit": 17, "consumed": 16,
+            "setting": "accounting.work_units", "actual": "18",
+            "kind": "work-budget-exceeded", "bound": "17",
         })
         .as_object()
     );

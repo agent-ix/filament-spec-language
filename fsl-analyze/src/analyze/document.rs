@@ -7827,7 +7827,7 @@ mod funded_projection_error_tests {
         let original_failure = std::ptr::from_ref(failure);
         let (code, cause) = fsl_replay::output_admission_catalog(failure);
         let diagnostic =
-            fsl_replay::OutcomeDiagnostic::new(Some(cause), code.as_str(), None, error.to_string())
+            fsl_replay::OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "graph retention")
                 .with_output_admission_details(failure);
         let diagnostic = serde_json::to_value(diagnostic).expect("canonical typed diagnostic");
         assert_eq!(diagnostic["code"], "stage_limit_exceeded");
@@ -7835,7 +7835,8 @@ mod funded_projection_error_tests {
         assert_eq!(
             diagnostic["details"],
             serde_json::json!({
-                "limit_kind": "output_bytes", "limit": limit, "consumed": consumed,
+                "setting": "emit.output_bytes",
+                "kind": "output-bytes-exceeded", "bound": limit.to_string(), "actual": required.to_string(),
             })
         );
         let AnalyzeDocumentError::OutputAdmission(original) = &error else {
