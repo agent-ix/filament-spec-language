@@ -17,6 +17,8 @@ use fsl_replay::{CounterexampleKind, TemporalCounterexample};
 use ix_trace_rs::implements;
 
 use super::conformance_system;
+use super::AccountingCapture;
+use crate::analyze::ModelCheckSearchOptions;
 
 /// What the pending-delivery search found.
 #[derive(Debug)]
@@ -63,12 +65,15 @@ impl PendingFinishError {
     }
 }
 
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-621-AC-37")]
 pub(super) fn pending_finish_counterexample(
     subject: &ProtocolSubject<'_>,
     limits: fsl_replay::ModelCheckLimits,
     max_messages: Option<u64>,
     max_live_instances: Option<u64>,
     cancel: &Cancel,
+    options: ModelCheckSearchOptions,
+    accounting: &mut AccountingCapture,
 ) -> Result<PendingFinish, PendingFinishError> {
     let live = live_instance_bound(max_live_instances);
     let Ok(model) = ModelSystem::new(subject.model.simulation.clone()) else {
@@ -84,7 +89,7 @@ pub(super) fn pending_finish_counterexample(
             let system = system
                 .with_channel_message_bound(message_bound)
                 .with_max_live_instances(live);
-            pending_finish_in::<Sc>(&system, limits, cancel)
+            pending_finish_in::<Sc>(&system, limits, cancel, options, accounting)
         }
         SubjectMemory::Tso(memory) => {
             let Ok(system) = conformance_system(model, subject, memory) else {
@@ -93,7 +98,7 @@ pub(super) fn pending_finish_counterexample(
             let system = system
                 .with_channel_message_bound(message_bound)
                 .with_max_live_instances(live);
-            pending_finish_in::<Tso>(&system, limits, cancel)
+            pending_finish_in::<Tso>(&system, limits, cancel, options, accounting)
         }
         SubjectMemory::Ra(memory) => {
             let channel_bound = memory.max_messages();
@@ -103,7 +108,7 @@ pub(super) fn pending_finish_counterexample(
             let system = system
                 .with_channel_message_bound(channel_bound)
                 .with_max_live_instances(live);
-            pending_finish_in::<Ra>(&system, limits, cancel)
+            pending_finish_in::<Ra>(&system, limits, cancel, options, accounting)
         }
     }
 }
@@ -178,6 +183,24 @@ impl<S, E> PendingSearch<S, E> {
     }
 }
 
+/// Count the original attempt before looking up a duplicate. Reconstruction
+/// and replay compare exact keys without going through this operation.
+#[implements("FR-621-AC-37", "FR-126-AC-33")]
+fn lookup_identity(
+    bytes: &[u8],
+    search: ModelCheckSearchOptions,
+    accounting: &mut AccountingCapture,
+) -> Option<Vec<u8>> {
+    let fingerprint = search.fingerprint?;
+    crate::analyze::accounting::update(accounting, |record| {
+        record.add_fingerprint_key_inputs(fingerprint.bits.get(), &fingerprint.seed.bytes(), 1)
+    });
+    Some(fsl_engine_kernel::model_check::fingerprint::fingerprint(
+        fingerprint,
+        bytes,
+    ))
+}
+
 /// The first state, breadth first, that offers `finish` while an
 /// exactly-once-premise delivery is pending, as a deadlock counterexample.
 ///
@@ -194,13 +217,30 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     limits: fsl_replay::ModelCheckLimits,
     cancel: &Cancel,
+    options: ModelCheckSearchOptions,
+    accounting: &mut AccountingCapture,
 ) -> Result<PendingFinish, PendingFinishError> {
+    crate::analyze::accounting::update(accounting, |record| {
+        if let Some(bytes) = options.spill_memory_ceiling_bytes {
+            record.set_spill_memory_ceiling(bytes)?;
+        }
+        if let Some(fp) = options.fingerprint {
+            record.add_fingerprint_key_inputs(fp.bits.get(), &fp.seed.bytes(), 0)?;
+        }
+        Ok(())
+    });
     let mut search = PendingSearch::new();
     for (initial_state, state) in system.initial_iter().enumerate() {
         let state = state.map_err(|refusal| PendingFinishError::Initial(Box::new(refusal)))?;
         let (bytes, _) = system.state_key(&state).map_err(PendingFinishError::Key)?;
+        let identity = lookup_identity(&bytes, options, accounting);
         search
-            .discover(&bytes, state, initial_state, None)
+            .discover(
+                identity.as_deref().unwrap_or(&bytes),
+                state,
+                initial_state,
+                None,
+            )
             .map_err(PendingFinishError::Storage)?;
     }
     let max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
@@ -263,8 +303,14 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
                 post_state: key,
                 delay: None,
             };
+            let identity = lookup_identity(&bytes, options, accounting);
             search
-                .discover(&bytes, next, initial_state, Some((handle, step)))
+                .discover(
+                    identity.as_deref().unwrap_or(&bytes),
+                    next,
+                    initial_state,
+                    Some((handle, step)),
+                )
                 .map_err(PendingFinishError::Storage)?;
         }
     }
@@ -308,6 +354,7 @@ pub(super) fn with_pending_finish(
             limit,
             stats,
         }),
+        Err(error @ PendingFinishError::Storage(_)) => Err(Box::new(error.into_refusal())),
         Err(error) if holding => Err(Box::new(error.into_refusal())),
         Ok(PendingFinish::Cut { .. } | PendingFinish::Absent) | Err(_) => Ok(outcome),
     }
@@ -359,6 +406,13 @@ mod tests {
     use super::super::clone_protocol_subject;
     use super::*;
     use crate::counter::CounterStarts as _;
+
+    fn capture() -> AccountingCapture {
+        super::super::ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            super::super::AccountingSettlement::Result,
+        )
+    }
 
     #[trace("FR-126-AC-32", "FR-896-AC-15", "TC-2532")]
     #[test]
@@ -439,6 +493,8 @@ mod tests {
                 None,
                 None,
                 &Cancel::new(),
+                ModelCheckSearchOptions::default(),
+                &mut capture(),
             )
         };
         assert!(matches!(search(), Ok(PendingFinish::Absent)));
@@ -528,7 +584,15 @@ mod tests {
                 0,
             ),
         ] {
-            let cut = pending_finish_counterexample(&subject, limits, None, None, &Cancel::new());
+            let cut = pending_finish_counterexample(
+                &subject,
+                limits,
+                None,
+                None,
+                &Cancel::new(),
+                ModelCheckSearchOptions::default(),
+                &mut capture(),
+            );
             assert!(matches!(
                 with_pending_finish(check(), cut),
                 Ok(fsl_replay::ModelCheckOutcome::Stopped {
@@ -547,6 +611,8 @@ mod tests {
             None,
             None,
             &cancel,
+            ModelCheckSearchOptions::default(),
+            &mut capture(),
         );
         assert!(matches!(
             with_pending_finish(bounded(), cut),

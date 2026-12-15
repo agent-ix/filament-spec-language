@@ -188,6 +188,14 @@ pub struct FingerprintAccounting {
     key_inputs: fsl_foundation::scalar_wire::U64String,
 }
 
+impl FingerprintAccounting {
+    /// Original key attempts accumulated across every search for the item.
+    #[implements("FR-621-AC-37")]
+    pub fn key_inputs(&self) -> u64 {
+        self.key_inputs.0
+    }
+}
+
 /// One shared FR-331 accounting core. `W` is the existing warning owner.
 /// A granted diagnostic stream composes through [`AccountingDiagnostics`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

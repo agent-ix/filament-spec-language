@@ -66,7 +66,7 @@ pub use check::{
 #[doc(hidden)]
 pub use check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing_with_accounting,
+    check_protocol_finalizing_with_accounting, check_protocol_with_accounting,
 };
 #[cfg(feature = "test-support")]
 pub use check::{
