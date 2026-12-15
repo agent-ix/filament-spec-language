@@ -9,22 +9,26 @@ use filament_contract_model::CheckedNodePathSegment;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use fsl_replay_spine::spine::{ProtocolAnalysisSettlement, ProtocolAnalysisRecord, NativeRunReadError, ProtocolAnalysisKind, ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry};
-use fsl_replay_engine::protocol_analysis::{ProtocolAnalysisKey, SettleProtocolAnalysis as _};
-use fsl_replay_base::result::SeparatingWitnessRecord;
+use super::map::SettleProtocolAnalysis as _;
+use filament_contract_model::CheckedNodeId;
+use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::proof_result::SettlementBasis;
-use filament_contract_model::CheckedNodeId;
 use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::result::SeparatingWitnessRecord;
+use fsl_replay_base::shared_wire::node_id_text::node_text;
+use fsl_replay_engine::protocol_analysis::ProtocolAnalysisKey;
 use fsl_replay_engine::protocol_analysis::{
     AnalysisOutcome, AnalyzerIdentity, AssessedRoot, AssessedRootDraft, BoundsDraft, MissingMember,
-    ProjectionBoundsDraft, ProjectionKeyDraft, ProtocolAnalysisResult, RealizabilityKeyDraft,
-    RunLimit, UnsupportedCause, UnsupportedSlug,
+    ProjectionBoundsDraft, ProjectionKeyDraft, RealizabilityKeyDraft, RunLimit, UnsupportedCause,
+    UnsupportedSlug,
 };
-use fsl_replay_base::shared_wire::node_id_text::node_text;
 use fsl_replay_spine::spine::{read_native_run_result, NativeRunResult};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use filament_semantic_value::value_path::ObservationIdentity;
+use fsl_replay_spine::spine::{
+    NativeRunReadError, ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolAnalysisSettlement,
+    ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry,
+};
 
 fn id(name: &str) -> CheckedNodeId {
     CheckedNodeId {
@@ -87,10 +91,7 @@ type Outcome = AnalysisOutcome<(), ()>;
 
 fn record(key: &ProtocolAnalysisKey, outcome: Outcome) -> ProtocolAnalysisRecord {
     let witness = matches!(outcome, AnalysisOutcome::Refuted(())).then(witness);
-    let settlement = ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
-        key: key.clone(),
-        outcome,
-    });
+    let settlement = ProtocolAnalysisSettlement::of(&key, &outcome);
     ProtocolAnalysisRecord::new(key.clone(), &settlement, witness.as_ref()).unwrap()
 }
 
@@ -410,10 +411,7 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
         for sharing in 0..4 {
             for (outcome, _, _, _) in rows(realizable) {
                 let witness = matches!(&outcome, AnalysisOutcome::Refuted(())).then(witness);
-                let native = ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
-                    key: key.clone(),
-                    outcome,
-                });
+                let native = ProtocolAnalysisSettlement::of(&key, &outcome);
                 let expected = ProtocolAnalysisRecord::new(key.clone(), &native, witness.as_ref())
                     .unwrap()
                     .to_bytes()
@@ -454,10 +452,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
     use std::sync::Arc;
 
     for key in [projection(), realizability()] {
-        let expected = ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
-            key: key.clone(),
-            outcome: AnalysisOutcome::<(), ()>::Proved(()),
-        });
+        let expected = ProtocolAnalysisSettlement::of(&key, &AnalysisOutcome::<(), ()>::Proved(()));
         let expected_bytes = ProtocolAnalysisRecord::new(key.clone(), &expected, None)
             .unwrap()
             .to_bytes()
@@ -485,10 +480,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
             let held_sources = Arc::strong_count(&source);
             let settlement = ProtocolAnalysisSettlement {
                 value: capped,
-                ..ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
-                    key: key.clone(),
-                    outcome: AnalysisOutcome::<(), ()>::Proved(()),
-                })
+                ..ProtocolAnalysisSettlement::of(&key, &AnalysisOutcome::<(), ()>::Proved(()))
             };
             let actual = ProtocolAnalysisRecord::new(key.clone(), &settlement, None)
                 .expect("the existing protocol codec accepts an effective proof view")
@@ -517,7 +509,17 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
     });
     let capped = TerminalValue::Shared(unsupported_basis).cap_certification_from_bytes();
     assert!(matches!(
-        ProtocolAnalysisRecord::new(projection(), &ProtocolAnalysisSettlement { value: capped, label: ResultLabel::Proved, execution: Execution::Completed, truth: Truth::Satisfied, basis: SettlementBasis::ClosedScope }, None),
+        ProtocolAnalysisRecord::new(
+            projection(),
+            &ProtocolAnalysisSettlement {
+                value: capped,
+                label: ResultLabel::Proved,
+                execution: Execution::Completed,
+                truth: Truth::Satisfied,
+                basis: SettlementBasis::ClosedScope
+            },
+            None
+        ),
         Err(ProtocolRecordError::NotProtocolSettlement)
     ));
 }

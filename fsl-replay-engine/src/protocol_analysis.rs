@@ -47,6 +47,13 @@ pub use native_result::ProtocolAnalysisResult;
 pub mod profile;
 pub mod project;
 pub mod realize;
+pub mod native_prefix;
+pub use native_prefix::{with_producer_native_protocol_prefix, ProducerNativeProtocolPrefixView};
+pub mod obligation_order;
+pub mod recording;
+pub mod recording_input;
+pub mod recording_request;
+pub mod recording_workflow_bindings;
 
 /// Charge producer-owned native protocol work or storage against the original
 /// operation. Certificate replay retains its independent admission path.

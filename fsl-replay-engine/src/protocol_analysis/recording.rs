@@ -315,20 +315,51 @@ pub struct RecordingGlobalResult {
 }
 
 /// An owned assessment of a protocol recording.
+/// Its observations do not expose a replacement native decision.
+///
+/// ```compile_fail,E0616
+/// use fsl_replay_engine::protocol_analysis::recording::RecordingAssessment;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn relabel(assessment: &mut RecordingAssessment) {
+///     assessment.global.label = "refuted".into();
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_engine::protocol_analysis::recording::{
+///     RecordingAssessment, RecordingClosure, RecordingGlobalResult,
+/// };
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn synthetic(closure: RecordingClosure, global: RecordingGlobalResult) {
+///     let _ = RecordingAssessment::from_test_parts(vec![], closure, vec![], global, None);
+/// }
+/// ```
+///
+/// ```
+/// use fsl_replay_engine::protocol_analysis::recording::RecordingAssessment;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn read(assessment: &RecordingAssessment) {
+///     let _ = (assessment.obligations(), assessment.closure(), assessment.facts());
+///     let _ = (assessment.global(), assessment.trace_position());
+/// }
+/// ```
 #[derive(Clone, Debug, Serialize)]
 pub struct RecordingAssessment {
     /// One result per obligation represented by this recording assessment.
-    pub obligations: Vec<RecordingObligation>,
+    obligations: Vec<RecordingObligation>,
     /// The closure record copied from the recording.
-    pub closure: RecordingClosure,
+    closure: RecordingClosure,
     /// Attempt, recovery and duplicate-effect facts retained from the run.
-    pub facts: Vec<RecordingFact>,
+    facts: Vec<RecordingFact>,
     /// The raw arithmetic result from obligation rows and closure. Native proof
     /// publication additionally requires this assessment's original coverage facts.
-    pub global: RecordingGlobalResult,
+    global: RecordingGlobalResult,
     /// The observation index of the first violating observation, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub trace_position: Option<usize>,
+    trace_position: Option<usize>,
     #[serde(skip)]
     pub(super) decisive_obligation: Option<usize>,
     #[serde(skip)]
@@ -337,15 +368,15 @@ pub struct RecordingAssessment {
     pub(super) decisive_finish_absence: bool,
     /// Original admission and native coverage; wire output cannot supply or replace it.
     #[serde(skip)]
-    pub(crate) native: Option<std::sync::Arc<RecordingNativeFacts>>,
+    native: Option<std::sync::Arc<RecordingNativeFacts>>,
     #[serde(skip)]
-    pub(crate) safe_output: Option<std::sync::Arc<RecordingConformanceOutput>>,
+    safe_output: Option<std::sync::Arc<RecordingConformanceOutput>>,
 }
 
 impl RecordingAssessment {
-    /// Constructs a synthetic assessment for analyzer adapter tests.
-    #[cfg(feature = "test-support")]
-    pub fn from_test_parts(
+    /// Constructs an observation-only folding fixture inside its owner.
+    #[cfg(test)]
+    fn from_test_parts(
         obligations: Vec<RecordingObligation>,
         closure: RecordingClosure,
         facts: Vec<RecordingFact>,
@@ -364,6 +395,31 @@ impl RecordingAssessment {
             native: None,
             safe_output: None,
         }
+    }
+
+    /// Borrow the original ordered obligation observations.
+    pub fn obligations(&self) -> &[RecordingObligation] {
+        &self.obligations
+    }
+
+    /// Borrow the original recording closure observations.
+    pub fn closure(&self) -> &RecordingClosure {
+        &self.closure
+    }
+
+    /// Borrow the recorded attempt and recovery observations.
+    pub fn facts(&self) -> &[RecordingFact] {
+        &self.facts
+    }
+
+    /// Borrow the computed global observation without relabelling it.
+    pub fn global(&self) -> &RecordingGlobalResult {
+        &self.global
+    }
+
+    /// The original first violating observation, when present.
+    pub fn trace_position(&self) -> Option<usize> {
+        self.trace_position
     }
 
     /// Return the retained decisive obligation, when its index is present.
@@ -1378,10 +1434,7 @@ fn present_raw_evidence<'de, D: serde::Deserializer<'de>>(
 fn present_recording_identity<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<fsl_semantics::model::observation::DocumentRef>, D::Error> {
-    let selected =
-        fsl_engine_kernel::engine_kernel::document_selection::DocumentSelection::deserialize(
-            decoder,
-        )?;
+    let selected = crate::document_selection::DocumentSelection::deserialize(decoder)?;
     if selected.authority.is_empty() || selected.identity.is_empty() {
         return Err(serde::de::Error::custom(
             "recording identity requires nonempty labels",

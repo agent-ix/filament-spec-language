@@ -579,7 +579,7 @@ impl Requirement<'_> {
 }
 
 /// Why a package requirement clause could not be resolved.
-pub(super) enum RequiredRefusal {
+pub enum RequiredRefusal {
     /// The admitted package does not hold the node's key or subject.
     Broken,
     /// The package form the clause needs is not read.
@@ -587,7 +587,7 @@ pub(super) enum RequiredRefusal {
 }
 
 /// A required clause resolved from the admitted package's own nodes.
-pub(super) struct PackageRequirement {
+pub struct PackageRequirement {
     pub clause: Box<filament_checked::model::temporal::CheckedTemporalClause>,
     pub occurrence: filament_semantic_value::provenance::OccurrenceKey,
 }
@@ -596,7 +596,7 @@ pub(super) struct PackageRequirement {
 /// key, its name row, its occurrence and its run form. Finite replay and the
 /// recording assessment read a required clause through this one function.
 #[implements("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-2", "FR-850-AC-17")]
-pub(super) fn package_required_clause(
+pub fn package_required_clause(
     model: &fsl_eval::simulation::model::PackageModelInput<'_>,
     node: &filament_contract_model::CheckedNodeId,
 ) -> Result<PackageRequirement, RequiredRefusal> {

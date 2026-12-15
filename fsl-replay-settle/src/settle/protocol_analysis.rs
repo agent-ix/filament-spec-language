@@ -37,6 +37,8 @@ mod map;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wire_tests;
 
 #[derive(Debug)]
 enum Observations {
