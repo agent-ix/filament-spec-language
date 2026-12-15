@@ -15,6 +15,8 @@ use super::admission::ProjectionStop;
 use super::values::{NativeValues, ValueConstructionStop};
 use crate::simulation::model::{DiagnosticValueAdmission, ModelKeyExpansionError};
 
+mod text_equality;
+
 const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
     held: 0,
@@ -63,7 +65,7 @@ fn with_package(
     });
 }
 
-fn with_bare(
+pub(super) fn with_bare(
     source: &fsl_package::CheckedPackage,
     models: &fsl_semantics::model::intake::ModelPackageInput,
     run: impl FnOnce(&BarePackage<'_>, &BareWorld, &BareWorld),

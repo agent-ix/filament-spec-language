@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
 
     use fsl_package_read::equality_file::EqualityWitnessRefusal;
     use fsl_package_base::wire_id::WireGraphPreparationError;
@@ -86,6 +86,14 @@ mod tests {
             walker.index.equality_refusal(&function.node_id),
             Some(EqualityWitnessRefusal::Missing)
         );
+        assert_paid_precheck(&walker, &function.node_id, Some(EqualityWitnessRefusal::Missing));
+    }
+
+    pub(crate) fn assert_paid_precheck(
+        walker: &fsl_package_read::reader_protocol_projection::BareWalker<'_>,
+        root: &filament_contract_model::CheckedNodeId,
+        expected: Option<EqualityWitnessRefusal>,
+    ) {
         let run = |retained, work| {
             let cancel = filament_exact::Cancel::new();
             let _counting = cancel.count_charges();
@@ -112,12 +120,12 @@ mod tests {
             };
             let result = walker
                 .index
-                .equality_refusal_with(&function.node_id, &mut caller);
+                .equality_refusal_with(root, &mut caller);
             assert_eq!(cancel.charges(), 0);
             (result, owner.usage(), caller.stopped)
         };
         let (result, measured, stopped) = run(1_000_000, 1_000_000);
-        assert_eq!(result.unwrap(), Some(EqualityWitnessRefusal::Missing));
+        assert_eq!(result.unwrap(), expected);
         assert!(stopped.is_none());
         assert!(measured.retained_bytes > 0);
         assert!(measured.work_units > 0);
@@ -140,7 +148,7 @@ mod tests {
                 assert_eq!(original.configured_bound(), retained);
                 assert!(used.retained_bytes <= retained);
             } else {
-                assert_eq!(result.unwrap(), Some(EqualityWitnessRefusal::Missing));
+                assert_eq!(result.unwrap(), expected);
                 assert!(stopped.is_none());
                 assert_eq!(used, measured);
             }
@@ -161,7 +169,7 @@ mod tests {
                 assert_eq!(original.limit, work);
                 assert!(used.work_units <= work);
             } else {
-                assert_eq!(result.unwrap(), Some(EqualityWitnessRefusal::Missing));
+                assert_eq!(result.unwrap(), expected);
                 assert!(stopped.is_none());
                 assert_eq!(used, measured);
             }
