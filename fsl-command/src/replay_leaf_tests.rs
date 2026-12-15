@@ -277,7 +277,7 @@ fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
             |v| matches!(v, WitnessValue::Quantity { magnitude: fsl_replay::QuantityMagnitude::Rational { numerator, denominator }, .. } if numerator.to_string() == "1" && denominator.to_string() == "3"),
         ),
         (
-            json!({"kind":"reference","universe":declaration,"object_type":declaration,"identity":[0,1,255]}),
+            json!({"kind":"reference","universe":declaration,"object_type":declaration,"identity":"0001ff"}),
             |v| matches!(v, WitnessValue::Reference { identity, .. } if identity == &[0,1,255]),
         ),
     ];

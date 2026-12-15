@@ -15,6 +15,10 @@ fn fixture() -> ReplayRequestWire {
 }
 
 fn fixture_from(source: &str, model: &[u8]) -> ReplayRequestWire {
+    fixture_with_package(source, model).0
+}
+
+fn fixture_with_package(source: &str, model: &[u8]) -> (ReplayRequestWire, Vec<u8>) {
     let models = fsl_model_intake::package_input([model]).unwrap();
     let operation = OperationName {
         model: Identifier::new("Config").unwrap(),
@@ -31,7 +35,7 @@ fn fixture_from(source: &str, model: &[u8]) -> ReplayRequestWire {
         &operation,
     )
     .unwrap();
-    ReplayRequestWire {
+    let wire = ReplayRequestWire {
         certificate: None,
         package: ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap(),
         profile_selections: vec![],
@@ -55,7 +59,8 @@ fn fixture_from(source: &str, model: &[u8]) -> ReplayRequestWire {
             source.as_bytes().to_vec(),
         )],
         documents: vec![model.to_vec()],
-    }
+    };
+    (wire, site.package)
 }
 
 #[test]
@@ -190,6 +195,43 @@ fn frame_preparation_validates_each_native_sentinel_and_full_obligation() {
 }
 
 #[test]
+fn frame_preparation_rejects_wrong_owners_operation_pairs_and_absent_proved_items() {
+    let mut wire = fixture();
+    wire.replay_target.members.frame_operation.as_mut().unwrap().object = QualifiedName::new(vec![
+        Identifier::new("Config").unwrap(), Identifier::new("VersionNumber").unwrap(),
+    ]).unwrap();
+    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Selection(error)) if matches!(*error, CallSiteRefusal::NotAnOperationOwner { .. })));
+    let mut wire = fixture();
+    wire.replay_target.members.frame_operation.as_mut().unwrap().operation = Identifier::new("absent").unwrap();
+    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Selection(error)) if matches!(*error, CallSiteRefusal::UnknownOperation { .. })));
+
+    let mut model: serde_json::Value = serde_json::from_slice(MODEL).unwrap();
+    let operations = model["types"][1]["operations"].as_array_mut().unwrap();
+    let mut probe = operations[0].clone();
+    probe["identity"] = serde_json::json!("ix://example/config-version/ConfigVersion/probe");
+    probe["name"] = serde_json::json!("probe");
+    operations.push(probe);
+    let source = format!("{SOURCE}pre ProbeGuard using v on Config::ConfigVersion::probe {{ true }}\n");
+    let mut wire = fixture_from(&source, &serde_json::to_vec(&model).unwrap());
+    wire.replay_target.members.frame_operation.as_mut().unwrap().operation = Identifier::new("probe").unwrap();
+    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Association { reason: FrameReplayAssociationReason::Obligation, requested, selected: Some(selected), .. }) if requested != selected));
+
+    let (mut wire, package) = fixture_with_package(SOURCE, MODEL);
+    let mut missing: serde_json::Value = serde_json::from_slice(&package).unwrap();
+    let nodes = missing["semantic_graph"]["nodes"].as_array_mut().unwrap();
+    let frame = nodes.iter().position(|node| node["semantic_form"] == "frame").unwrap();
+    nodes.remove(frame);
+    if let Some(rows) = missing["semantic_graph"]["operand_rows"].as_array_mut() { rows.remove(frame); }
+    wire.package = ReplayPackage::read(&serde_json::to_vec(&missing).unwrap(), ReplayLimits::default().input_bytes).unwrap();
+    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::PackageWithIdentity { .. } | ReplayRefusal::Package(_))),
+        "a source-derived frame cannot replace its absent original proved item");
+}
+
+#[test]
 fn frame_preparation_admits_original_document_bytes_before_parsing() {
     let mut wire = fixture();
     wire.documents.push(b"unread malformed document".to_vec());
@@ -235,6 +277,20 @@ fn frame_preparation_duplicates_and_unselected_semantics_remain_distinct() {
         matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
         Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::Request(ReplayRequestRefusal::IdentityContentConflict)))
     );
+    let state = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"state","identity":"current"}}"#.to_vec();
+    let mut wire = fixture();
+    wire.documents.push(state.clone());
+    wire.byte_provision.push(("state".into(), "current".into(), state.clone()));
+    assert!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).is_ok(),
+        "a two-label state channel is not a package.identity model channel");
+    wire.documents.push(state.clone());
+    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::Request(ReplayRequestRefusal::IdentityContentConflict))));
+    wire.documents.pop();
+    wire.byte_provision.last_mut().unwrap().0 = "different".into();
+    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::Request(ReplayRequestRefusal::IdentityContentConflict))),
+        "a state document cannot be relabelled through its outer provision key");
 }
 
 #[test]
@@ -483,7 +539,7 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
     let (conflicting, _) = clocked_fixture("shared", "shared");
     assert!(
         matches!(prepare_frame_replay_selection(&conflicting, &CallerLimits::default(), &Cancel::new()),
-        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error,
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(&*error,
             ReplayRefusal::PackageWithIdentity { refusal: ReplayPackageAdmissionRefusal::Refused { refusal, .. }, .. }
                 if refusal.cause == Some(filament_contract_model::CheckedPackageRefusalCause::ConflictingDefinition))),
         "the original strict reader rejects conflicting configurations under one clock name"
@@ -525,7 +581,7 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|node| node["semantic_form"] == "function")
+        .find(|node| node["semantic_form"] == "pure_function")
         .expect("the temporal/state package emits functions");
     function["check_mode"] = serde_json::json!("invalid-mode");
     wire.package = ReplayPackage::read(
