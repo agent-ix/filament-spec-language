@@ -49,6 +49,8 @@ pub enum PlanCertificateCheckFailure {
     Temporal(fsl_eval::temporal::TemporalRefusal),
     /// The original independent checked call or consuming-use preparation.
     NativeUse(fsl_eval::value::TemporalUseFailure),
+    /// Original native numeric capacity/allocation failure, retained whole.
+    NativeCopy(filament_exact::IdentityCopyError<std::convert::Infallible>),
     /// The original independent native clause binding refusal.
     Letters(fsl_eval::simulation::model::LettersRefusal),
     /// The original independent temporal settlement without a policy truth.

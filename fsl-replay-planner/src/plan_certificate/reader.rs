@@ -1065,6 +1065,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn policy_stop(&mut self, error: PolicyStateError) -> RuleStop {
         match error {
+            PolicyStateError::NativeCopy(original) => RuleStop::NativeCopy(original),
             PolicyStateError::Invalid => RuleStop::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "plan-policy", "the-original-policy-representation-is-valid",
@@ -1473,8 +1474,24 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         &mut self,
         policy: usize,
         mut prefix: Vec<ModelSimState>,
+        mut stamps: Vec<Rational>,
         state: &ModelSimState,
+        elapsed: Option<&Rational>,
     ) -> Result<MonitorStep, RuleStop> {
+        if self
+            .policies
+            .get(policy)
+            .is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
+        {
+            let zero = Rational::from_integer(Integer::zero());
+            let appended = fsl_eval::automaton::append_policy_stamp(
+                self.system,
+                &mut stamps,
+                elapsed.unwrap_or(&zero),
+                &mut self.system.evaluation_meter(),
+            );
+            appended.map_err(|error| self.policy_stop(error))?;
+        }
         let appended = fsl_eval::automaton::append_policy_state(
             self.system,
             &mut prefix,
@@ -1489,6 +1506,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             self.system,
             policy,
             prefix,
+            stamps,
             &mut self.traces,
             &mut self.trace_ids,
             &mut self.system.evaluation_meter(),
@@ -1942,8 +1960,41 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             }
             self.canonical_policy(policy, None, state, false)
         } else {
-            self.advance(policy, Vec::new(), state)
+            self.advance(policy, Vec::new(), Vec::new(), state, None)
         }
+    }
+
+    fn policy_elapsed<'step>(
+        &mut self,
+        policy: usize,
+        step: &'step PlanStep,
+    ) -> Result<Cow<'step, Rational>, RuleStop> {
+        let reads_time = self
+            .policies
+            .get(policy)
+            .is_some_and(|node| node.clause().profile() == TemporalProfile::Timed);
+        if !reads_time
+            || !matches!(
+                self.time_source.map(|source| source.source()),
+                Some(filament_checked::model::temporal::TimeSourceKind::Tick { .. })
+            )
+        {
+            return Ok(Cow::Borrowed(step.delay()));
+        }
+        let timed = self.timed.as_ref().ok_or_else(|| {
+            RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "plan-policy",
+                "timed-policy-retains-original-time-source",
+            ))
+        })?;
+        let elapsed = fsl_eval::automaton::policy_tick_duration(
+            timed,
+            step.invocation().operation(),
+            &mut self.system.evaluation_meter(),
+        );
+        elapsed
+            .map(Cow::Owned)
+            .map_err(|error| self.policy_stop(error))
     }
 
     #[implements(
@@ -1956,13 +2007,30 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         &mut self,
         policy: usize,
         monitor: &[u8],
+        elapsed: &Rational,
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop> {
         if self.canonical_policies {
             return self.canonical_policy(policy, Some(monitor), state, false);
         }
         let prefix = self.prefix(monitor)?;
-        self.advance(policy, prefix, state)
+        let stamps = if self
+            .policies
+            .get(policy)
+            .is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
+        {
+            let copied = fsl_eval::automaton::copy_policy_stamps(
+                self.system,
+                policy,
+                monitor,
+                &self.trace_ids,
+                &mut self.system.evaluation_meter(),
+            );
+            copied.map_err(|error| self.policy_stop(error))?
+        } else {
+            Vec::new()
+        };
+        self.advance(policy, prefix, stamps, state, Some(elapsed))
     }
 
     #[implements(

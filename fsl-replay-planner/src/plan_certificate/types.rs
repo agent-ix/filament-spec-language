@@ -265,6 +265,8 @@ pub enum RuleStop {
     Temporal(fsl_eval::temporal::TemporalRefusal),
     /// Original checked call or consuming-use preparation, kept whole.
     NativeUse(fsl_eval::value::TemporalUseFailure),
+    /// Original native numeric capacity/allocation failure, retained whole.
+    NativeCopy(filament_exact::IdentityCopyError<std::convert::Infallible>),
     /// The original refusal of native clause bindings.
     Letters(fsl_eval::simulation::model::LettersRefusal),
     /// A native temporal settlement that supplies no Boolean policy decision.
@@ -473,14 +475,28 @@ pub trait PlanRules {
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop>;
 
-    /// Policy `policy`'s monitor after reading `state` from `monitor`.
+    /// The increment from the original prepared step, on this policy's clock.
+    /// Model-step policies do not read time; timed rules override tick handling.
     ///
     /// # Errors
-    /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
+    /// The original time-source selection, accounting or cancellation stop.
+    fn policy_elapsed<'step>(
+        &mut self,
+        _policy: usize,
+        step: &'step PlanStep,
+    ) -> Result<std::borrow::Cow<'step, Rational>, RuleStop> {
+        Ok(std::borrow::Cow::Borrowed(step.delay()))
+    }
+
+    /// Policy `policy`'s monitor after the actual elapsed increment and state.
+    ///
+    /// # Errors
+    /// The original native evaluation, accounting or cancellation stop.
     fn policy_advance(
         &mut self,
         policy: usize,
         monitor: &[u8],
+        elapsed: &Rational,
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop>;
 

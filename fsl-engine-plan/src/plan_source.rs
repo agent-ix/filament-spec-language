@@ -115,6 +115,7 @@ pub trait PlanOperations<R> {
         rules: &mut R,
         policy: usize,
         monitor: &[u8],
+        step: &Self::Step,
         state: &ModelSimState,
     ) -> Result<MonitorStep, Self::Stop>;
     /// Read terminal-stutter acceptance.
