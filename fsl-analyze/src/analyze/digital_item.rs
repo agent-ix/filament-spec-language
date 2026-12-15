@@ -188,8 +188,7 @@ pub(super) fn digital_clause_item<'a>(
                     }
                 };
                 let over = record
-                    .counterexample
-                    .as_ref()
+                    .counterexample()
                     .and_then(|found| found.over_binding.as_ref())
                     .and_then(|instance| letters.instance_reference(instance));
                 Ok(super::reference_output::clause(

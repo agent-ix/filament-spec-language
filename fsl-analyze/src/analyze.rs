@@ -1992,19 +1992,19 @@ impl ItemDetail {
             recording_identity: record.recording_identity.clone(),
             recording_refusal: record.recording_refusal.clone(),
             exploration: model
-                .and_then(|model| model.exploration)
-                .or_else(|| refinement.and_then(|record| record.exploration))
+                .and_then(|model| model.exploration())
+                .or_else(|| refinement.and_then(|record| record.exploration()))
                 .or_else(|| {
                     record
                         .hyper_check
                         .as_ref()
                         .and_then(|hyper| hyper.exploration)
                 })
-                .or_else(|| protocol.and_then(|protocol| protocol.exploration))
+                .or_else(|| protocol.and_then(|protocol| protocol.exploration()))
                 .or_else(|| record.state_graph.as_ref().map(|graph| graph.exploration)),
             checker: model
-                .and_then(|model| model.checker)
-                .or_else(|| refinement.and_then(|record| record.checker))
+                .and_then(|model| model.checker())
+                .or_else(|| refinement.and_then(|record| record.checker()))
                 .or_else(|| {
                     record
                         .task_product
@@ -2027,7 +2027,7 @@ impl ItemDetail {
                     })
                 })
                 .or_else(|| record.state_graph.as_ref().and_then(|graph| graph.checker))
-                .or_else(|| protocol.and_then(|protocol| protocol.checker)),
+                .or_else(|| protocol.and_then(|protocol| protocol.checker())),
             replayed_steps: record.replayed_steps,
             non_zeno: record.non_zeno.or_else(|| {
                 record
@@ -2035,7 +2035,7 @@ impl ItemDetail {
                     .as_deref()
                     .and_then(|zone| zone.non_zeno())
             }),
-            memory_bound: protocol.and_then(|protocol| protocol.memory_bound),
+            memory_bound: protocol.and_then(|protocol| protocol.memory_bound()),
             finite_replay: record.finite_replay.take().map(|detail| *detail),
             unusable_counterexample: record.unusable_counterexample,
             item_admission_diagnostic: record.item_admission_diagnostic.as_deref().cloned(),
@@ -5068,15 +5068,15 @@ impl AnalyzeRecord {
         }
         if let Some(found) = self
             .refinement_check
-            .as_mut()
-            .and_then(|record| record.counterexample.take())
+            .take()
+            .and_then(|record| record.into_counterexample())
         {
             return Some(Counterexample::Refinement(found));
         }
         if let Some(found) = self
             .model_check
-            .as_mut()
-            .and_then(|record| record.counterexample.take())
+            .take()
+            .and_then(|record| record.into_counterexample())
         {
             return Some(Counterexample::Temporal {
                 counterexample: found,
@@ -5098,8 +5098,8 @@ impl AnalyzeRecord {
         }
         if let Some(found) = self
             .protocol_check
-            .as_mut()
-            .and_then(|record| record.counterexample.take())
+            .take()
+            .and_then(|record| record.into_counterexample())
         {
             // Without a subject the item has no spelling; `spell` reports
             // that, and `split_records` settles the item `failed`.
@@ -5159,7 +5159,7 @@ impl AnalyzeRecord {
     pub fn counterexample(&self) -> Option<&TemporalCounterexample> {
         self.model_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_deref())
+            .and_then(|record| record.counterexample())
             .or_else(|| {
                 self.zone_check
                     .as_ref()
@@ -5174,14 +5174,14 @@ impl AnalyzeRecord {
     ) -> Option<&TemporalCounterexample<fsl_replay::ConcreteTransition>> {
         self.refinement_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_deref())
+            .and_then(|record| record.counterexample())
     }
 
     /// The counterexample a `refuted` item over a protocol subject carries.
     pub fn protocol_counterexample(&self) -> Option<&TemporalCounterexample<ProtocolTransition>> {
         self.protocol_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_deref())
+            .and_then(|record| record.counterexample())
     }
 
     /// The outcome item (FR-286) this record writes, with its counterexample
@@ -5286,7 +5286,7 @@ impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
         self.resolve_diagnostic_source(
             self.model_check
                 .as_ref()
-                .and_then(|model| model.load_buffering_diagnostics.as_ref()),
+                .and_then(|model| model.load_buffering_diagnostics()),
         )
     }
     /// Borrow the protocol's original diagnostic stream from its canonical owning terminal.
@@ -5300,7 +5300,7 @@ impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
         self.resolve_diagnostic_source(
             self.protocol_check
                 .as_ref()
-                .and_then(|model| model.load_buffering_diagnostics.as_ref()),
+                .and_then(|model| model.load_buffering_diagnostics()),
         )
     }
 }
@@ -6264,8 +6264,8 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RetainedModelRecord<T>, NativeModelRetention<T>> {
     // Preserve the canonical evidence-validation precedence over materialization.
-    if matches!(model.value.native_value(), TerminalValue::Refuted)
-        && model.counterexample.is_none()
+    if matches!(model.value().native_value(), TerminalValue::Refuted)
+        && model.counterexample().is_none()
     {
         return Err(NativeModelRetention::Terminal(Box::new(
             fsl_replay::ModelCheckTerminalRetentionError::Terminal {
@@ -6675,7 +6675,7 @@ fn settle(
                 }
                 FiniteReplayReport::UndefinedStep { refuted, at } => {
                     let undefined_cause =
-                        refuted.record.counterexample.as_ref().and_then(|found| {
+                        refuted.record.counterexample().and_then(|found| {
                             match &found.kind {
                                 CounterexampleKind::UndefinedEvaluation(evaluation) => {
                                     Some(evaluation.cause.clone())

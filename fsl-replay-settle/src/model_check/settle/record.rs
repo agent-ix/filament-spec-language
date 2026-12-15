@@ -63,8 +63,9 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = Recorded
     pub(crate) execution: Execution,
     /// The truth.
     pub(crate) truth: Truth,
-    /// The settlement method, optionally naming the selected state constraint.
-    pub(crate) method: String,
+    /// Producer display annotation, optionally naming its selected constraint.
+    /// Checkers never read this annotation as claim or verdict evidence.
+    pub method: String,
     /// The search horizon a V-5 record states.
     pub(crate) depth: Option<u64>,
     /// Each limit of the run with the value it used.
@@ -105,6 +106,24 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = Recorded
 }
 
 impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
+    /// Move only the diagnostic link, retaining this exact record's verdict,
+    /// evidence and identity. Returning the previous field allocates nothing.
+    pub fn replace_diagnostics(&mut self, replacement: Option<D>) -> Option<D> {
+        std::mem::replace(&mut self.load_buffering_diagnostics, replacement)
+    }
+    /// Consume the original canonical failure instead of cloning its native
+    /// fields or giving a caller mutable access to this record.
+    pub fn into_canonical(mut self) -> Result<Self, fsl_foundation::diagnostic::EncodingRefusal> {
+        match self.canonical_refusal.take() {
+            Some(original) => Err(original),
+            None => Ok(self),
+        }
+    }
+    /// Consume this owner into its original reproduced counterexample.
+    /// The emptied record cannot subsequently be reused for terminal promotion.
+    pub fn into_counterexample(self) -> Option<Box<TemporalCounterexample<T>>> {
+        self.counterexample
+    }
     /// Original canonical refusal, unchanged by output projection.
     pub fn canonical_refusal(&self) -> Option<&fsl_foundation::diagnostic::EncodingRefusal> {
         self.canonical_refusal.as_ref()

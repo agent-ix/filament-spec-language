@@ -356,8 +356,7 @@ impl<'a> ClauseSubject<'a> {
                 Ok(report.map_report(|report| match report {
                     EngineReport::Model(model) => {
                         let over = model
-                            .counterexample
-                            .as_ref()
+                            .counterexample()
                             .and_then(|found| found.over_binding.as_ref())
                             .and_then(|instance| letters.instance_reference(instance));
                         super::reference_output::clause(
@@ -1669,8 +1668,7 @@ impl<'a> PackageClauseSubject<'a> {
                 Ok(report.map_report(|report| match report {
                     EngineReport::Model(model) => {
                         let over = model
-                            .counterexample
-                            .as_ref()
+                            .counterexample()
                             .and_then(|found| found.over_binding.as_ref())
                             .and_then(|instance| letters.instance_reference(instance));
                         super::reference_output::clause(

@@ -285,7 +285,7 @@ impl Run<'_, '_> {
         );
         let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
         let on_each = self.protocol_activates_on_each();
-        let wire = record.counterexample.as_deref().and_then(|_| {
+        let wire = record.counterexample().and_then(|_| {
             over_reference(self.subject.simulation(), self.protocol.name(), &over).map(|over| {
                 ProtocolWire {
                     protocol: self.protocol.name().to_owned(),

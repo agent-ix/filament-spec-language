@@ -2691,10 +2691,10 @@ fn behavior_report(
     use fsl_replay::outcome::ProtocolConformanceOutput;
     use fsl_replay::{ConformanceClosureOutput, ConformanceGlobalOutput, TerminalRecord};
 
-    let label = if record.value.incomplete_cause().is_some() {
+    let label = if record.value().incomplete_cause().is_some() {
         "incomplete"
     } else {
-        record.label.as_str()
+        record.label().as_str()
     };
     let closed = label == "proved";
     let refuted = label == "refuted";
@@ -2717,22 +2717,22 @@ fn behavior_report(
         reported_counterexample.unwrap_or_else(|| serde_json::json!({"kind": "deadlock"}))
     });
     let message_bound = record
-        .memory_bound
+        .memory_bound()
         .filter(|bound| bound.bound.member == fsl_replay::MemoryBoundMember::MaxMessages)
         .map(|bound| fsl_replay::ConformanceMessageBoundOutput {
             value: bound.bound.value,
             reached: bound.reached
                 || record
-                    .exploration
+                    .exploration()
                     .is_some_and(|stats| stats.message_bound_limited > 0),
         })
         .or_else(|| {
             (!protocol.channels.is_empty()).then_some(fsl_replay::ConformanceMessageBoundOutput {
                 value: max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
-                reached: record.limit_reached.is_some_and(|limit| {
+                reached: record.limit_reached().is_some_and(|limit| {
                     limit.limit == fsl_replay::ModelCheckLimit::ProtocolMaxMessages
                 }) || record
-                    .exploration
+                    .exploration()
                     .is_some_and(|stats| stats.message_bound_limited > 0),
             })
         });
@@ -2997,14 +2997,14 @@ fn every_behavior_result(
         crate::analyze::settlement::accounting::model_metadata(
             accounting,
             &record,
-            crate::analyze::settlement::accounting::exploration_method(&record.value),
+            crate::analyze::settlement::accounting::exploration_method(record.value()),
             output_owner,
         )
     });
     // FR-896-AC-11: the closure check reads neither a requirement nor the
     // exactly-once-premise channel premise, so a proof over a protocol with
     // either is `uncertified`; FR-1052 then settles it by policy.
-    let counterexample = record.counterexample.as_ref().and_then(|counterexample| {
+    let counterexample = record.counterexample().and_then(|counterexample| {
         let over = fsl_eval::simulation::protocol::over_reference(
             wire_simulation,
             &wire_protocol,
