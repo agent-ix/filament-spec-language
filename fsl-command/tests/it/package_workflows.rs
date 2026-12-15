@@ -36,7 +36,8 @@ fn assert_json_equal(actual: &Value, expected: &Value) {
         format!("{name}: {}", json!({"status":step["status"], "code":step["result"]["code"],
             "cause":step["result"]["cause"], "diagnostic":step["result"]["diagnostic"],
             "outcome":step["result"]["outcome"], "result":step["result"]["result"],
-            "refusal":step["result"]["refusal"], "keys":step["result"].as_object().map(|object| object.keys().collect::<Vec<_>>())}).to_string().chars().take(600).collect::<String>()))
+            "refusal":step["result"]["refusal"], "native_diagnostic":step["result"]["diagnostics"],
+            "item_cause":step["result"]["items"][0]["cause"]}).to_string().chars().take(1200).collect::<String>()))
         .collect::<Vec<_>>());
     assert!(difference.is_none(), "{}; actual settlements: {settlements:?}", difference.unwrap_or_default());
 }
