@@ -78,7 +78,7 @@ fn original_population() -> AbstractionKey {
 }
 
 #[test]
-#[trace("FR-307-AC-1", "FR-306-AC-1", "FSpec-FR-353-AC-3")]
+#[trace("FR-307-AC-1", "FSpec-FR-353-AC-3")]
 fn config_version_full_and_partial_relations_keep_the_bound_sibling() {
     let full = config_version_package(true);
     let partial = config_version_package(false);

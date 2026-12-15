@@ -460,7 +460,7 @@ fn controlled_witness_requests_keep_agreement_and_disagreement_distinct() {
 }
 
 #[test]
-#[trace("FR-070-AC-2", "FR-071-AC-33", "FR-098-AC-4", "FSpec-FR-197-AC-3")]
+#[trace("FR-070-AC-2", "FR-071-AC-33", "FR-098-AC-4")]
 fn controlled_witness_requests_refuse_malformed_and_substituted_sources() {
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let (path, request) = controlled_witness_request(&fixture);
@@ -525,7 +525,7 @@ fn controlled_witness_requests_refuse_malformed_and_substituted_sources() {
 /// The closed request wire admits a real frame target, but generic replay
 /// reads functions. A frame's separate typed family envelope is not inferred.
 #[test]
-#[trace("FR-071-AC-14", "FSpec-FR-323-AC-18")]
+#[trace("FR-071-AC-14", "FR-098-AC-21", "FSpec-FR-323-AC-18")]
 fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
     #[path = "../../../examples/config-version/spine_unit.rs"]
     mod config_version;

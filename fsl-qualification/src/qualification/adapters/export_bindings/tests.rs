@@ -473,7 +473,7 @@ fn malformed_ambiguous_and_unsafe_export_inputs_fail_closed() {
 }
 
 #[test]
-#[trace("FR-350-AC-81", "FR-255-AC-15")]
+#[trace("FR-350-AC-81")]
 fn effective_source_and_emission_limits_keep_the_original_stage_refusals() {
     let fixture = config_fixture(true);
     let inputs = Inputs::read(&fixture.vector, fixture.directory.path()).unwrap();
