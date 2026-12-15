@@ -50,6 +50,7 @@ pub(super) fn requires_host(vector: &super::Vector, root: &std::path::Path) -> b
 }
 
 #[implements("FR-350-AC-34")]
+#[implements("FR-563-AC-22")]
 #[ix_trace_rs::string_edge]
 pub(super) fn request<'a>(
     inputs: &'a Inputs<'_>,
@@ -153,6 +154,7 @@ pub(super) fn request<'a>(
     Ok(selected)
 }
 
+#[implements("FR-563-AC-22")]
 fn auxiliary_paths(file: &InputFile, document: &Value) -> std::collections::BTreeSet<String> {
     let base = Path::new(&file.path).parent().unwrap_or(Path::new(""));
     listed_references(document)

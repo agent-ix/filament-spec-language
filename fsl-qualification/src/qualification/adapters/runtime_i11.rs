@@ -12,6 +12,7 @@ use super::super::{ConsumerType, Expected, Operation, Vector};
 use super::{panic_to_tool, Execution, Failure, InputFile, InputKind, Inputs, Partition};
 
 #[implements("FR-1061-AC-6")]
+#[implements("FR-563-AC-22")]
 fn request<'a>(inputs: &'a Inputs<'_>) -> Result<Option<(&'a InputFile, &'a [u8])>, Failure> {
     // This named manifest selects only the host route. Native preparation is
     // the sole descriptor decoder and validates every policy fact afterward.
