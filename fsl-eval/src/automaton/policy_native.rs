@@ -381,6 +381,7 @@ pub fn copy_policy_stamps(
 ///
 /// # Errors
 /// Original identity, accounting, allocation or cancellation condition.
+#[implements("FR-1012-AC-19")]
 pub fn policy_states_equal(
     system: &ModelSystem<'_>,
     left: &ModelSimState,
@@ -404,6 +405,7 @@ pub fn policy_states_equal(
 ///
 /// # Errors
 /// Local funding failure remains separate from native initial construction.
+#[implements("FR-1012-AC-19")]
 pub fn policy_timed_initial(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
 ) -> Result<
@@ -437,6 +439,7 @@ pub fn policy_timed_initial(
 ///
 /// # Errors
 /// Native predicate stops are distinct from the original caller's funding stop.
+#[implements("FR-1012-AC-16", "FR-1012-AC-19")]
 pub fn policy_plan_tail_diverges(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
     state: &crate::simulation::model::TimedState,
@@ -469,6 +472,7 @@ pub fn policy_plan_tail_diverges(
 ///
 /// # Errors
 /// Native funding failure is distinct from original trace validation refusal.
+#[implements("FR-1012-AC-19")]
 pub fn policy_timed_trace(
     system: &ModelSystem<'_>,
     stamps: Vec<Rational>,
@@ -499,6 +503,7 @@ struct SystemAdmission<'s, 'a> {
     stopped: &'s std::cell::RefCell<Option<PolicyStateError>>,
 }
 impl<'s, 'a> SystemAdmission<'s, 'a> {
+    #[implements("FR-1012-AC-19")]
     fn new(
         system: &'s ModelSystem<'a>,
         stopped: &'s std::cell::RefCell<Option<PolicyStateError>>,
@@ -508,6 +513,7 @@ impl<'s, 'a> SystemAdmission<'s, 'a> {
         }
         Ok(Self { system, stopped })
     }
+    #[implements("FR-1012-AC-19")]
     fn with_original<T, E>(
         &mut self,
         operation: impl FnOnce(&mut Admission<'_, '_>) -> Result<T, E>,
@@ -522,6 +528,7 @@ impl<'s, 'a> SystemAdmission<'s, 'a> {
     }
 }
 impl Reservation for SystemAdmission<'_, '_> {
+    #[implements("FR-1012-AC-19")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         if self.stopped.borrow().is_some() {
             return Err(ReservationDenied);
@@ -530,6 +537,7 @@ impl Reservation for SystemAdmission<'_, '_> {
     }
 }
 impl IntegerDecimalBudget for SystemAdmission<'_, '_> {
+    #[implements("FR-1012-AC-19")]
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         if self.stopped.borrow().is_some() {
             return Err(ReservationDenied);
@@ -538,12 +546,14 @@ impl IntegerDecimalBudget for SystemAdmission<'_, '_> {
     }
 }
 impl ModelKeyBudget for SystemAdmission<'_, '_> {
+    #[implements("FR-1012-AC-19")]
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
         if self.stopped.borrow().is_some() {
             return Err(ReservationDenied);
         }
         self.with_original(|original| original.integer(value))
     }
+    #[implements("FR-1012-AC-19")]
     fn owned_storage(&mut self, units: u128) -> Result<(), ModelKeyError> {
         if self.stopped.borrow().is_some() {
             return Err(ModelKeyError::Denied);

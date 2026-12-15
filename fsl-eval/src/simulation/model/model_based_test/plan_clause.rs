@@ -197,6 +197,7 @@ pub(super) struct ModelTemporalLetters<'l, 's, 'a> {
 }
 
 impl ModelTemporalLetters<'_, '_, '_> {
+    #[implements("FR-1012-AC-17")]
     fn state(
         &self,
         position: crate::temporal::TemporalPosition,

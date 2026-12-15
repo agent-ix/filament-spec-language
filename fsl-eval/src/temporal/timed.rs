@@ -79,6 +79,7 @@ pub(super) struct TimedLoop {
 impl TimedTrace {
     /// The trace whose position `i` has the stamp `stamps[i]`, refusing an
     /// empty trace, a negative stamp and a stamp below its predecessor.
+    #[implements("FR-1012-AC-19")]
     pub fn new(stamps: Vec<Rational>) -> Result<Self, TemporalRefusal> {
         match Self::new_with_operations(stamps, |left, right| {
             Ok::<_, std::convert::Infallible>(left.cmp(right))
@@ -93,6 +94,7 @@ impl TimedTrace {
     ///
     /// # Errors
     /// Original native funding failure is separate from trace-shape refusal.
+    #[implements("FR-1012-AC-19")]
     pub fn new_with_funding<E>(
         stamps: Vec<Rational>,
         before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
@@ -102,6 +104,7 @@ impl TimedTrace {
         })
     }
 
+    #[implements("FR-1012-AC-19")]
     fn new_with_operations<E>(
         stamps: Vec<Rational>,
         compare: impl FnMut(&Rational, &Rational) -> Result<std::cmp::Ordering, E>,
@@ -157,6 +160,7 @@ impl TimedTrace {
     /// position, a non-positive delay (the behaviour would not be
     /// time-divergent), and a delay that puts the re-entered position before
     /// the last represented one.
+    #[implements("FR-1012-AC-19")]
     pub fn lasso(
         stamps: Vec<Rational>,
         loop_start: u64,
@@ -179,6 +183,7 @@ impl TimedTrace {
     ///
     /// # Errors
     /// Original funding failure remains separate from the original refusal.
+    #[implements("FR-1012-AC-19")]
     pub fn lasso_with_funding<E>(
         stamps: Vec<Rational>,
         loop_start: u64,
@@ -199,6 +204,7 @@ impl TimedTrace {
         )
     }
 
+    #[implements("FR-1012-AC-19")]
     fn lasso_with_operations<E>(
         trace: Self,
         loop_start: u64,
@@ -237,6 +243,7 @@ impl TimedTrace {
     }
 
     /// Recover ready original stamp storage after a borrowed clause reading.
+    #[implements("FR-1012-AC-19")]
     pub fn into_stamps(self) -> Vec<Rational> {
         self.stamps
     }
@@ -927,6 +934,7 @@ fn unrolled(
     Ok(stamps)
 }
 
+#[implements("FR-1012-AC-19")]
 fn validate_stamps_with<E>(
     stamps: &[Rational],
     mut compare: impl FnMut(&Rational, &Rational) -> Result<std::cmp::Ordering, E>,

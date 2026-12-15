@@ -212,6 +212,7 @@ pub(super) struct KeyScope<'a> {
 impl KeyScope<'_> {
     /// Mechanical numeric events on this existing model-key owner. Typed
     /// input preparation keeps its separate adapter and firststop custody.
+    #[implements("FR-1012-AC-19")]
     fn value_funding(
         &self,
         request: filament_exact::ValueFundingRequest,
@@ -248,6 +249,7 @@ impl KeyScope<'_> {
     }
 
     /// Reuse the numeric owner's exact comparison with original caller funding.
+    #[implements("FR-1012-AC-19")]
     pub(super) fn compare_rationals(
         &self,
         left: &filament_exact::Rational,
