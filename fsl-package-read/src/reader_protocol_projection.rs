@@ -2124,6 +2124,7 @@ impl<'wire> BareWalker<'wire> {
     pub(crate) fn function_parameters(
         &self,
         function: &CheckedNodeId,
+        declaration: &filament_contract_model::CheckedOccurrence,
     ) -> Result<Option<Vec<ReaderProtocolParameter>>, crate::CallableSignatureReadFailure> {
         use crate::CallableSignatureReadFailure as Failure;
         let builder = ReaderBuilder {
@@ -2134,6 +2135,19 @@ impl<'wire> BareWalker<'wire> {
         };
         let result = (|| {
             let Some(node) = builder.lookup_node(function)? else { return Ok(None) };
+            let mut admitted = false;
+            for occurrence in &node.occurrences {
+                builder.work(1)?;
+                admitted |= occurrence == declaration
+                    && occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration;
+            }
+            if !admitted {
+                return Err(fault("callable-signature-occurrence-is-admitted").into());
+            }
+            if !matches!(builder.node_kind(function)?,
+                Some(CheckedNodeKind::Function(FunctionForm::PureFunction | FunctionForm::Predicate))) {
+                return Ok(None);
+            }
             let Some((parameters, _)) = function_parts(&node.body) else { return Ok(None) };
             builder.read_parameters(parameters).map(Some)
         })();
@@ -2557,7 +2571,11 @@ impl<'wire> BareWalker<'wire> {
                 .id(key)
                 .and_then(|id| self.index.node(id))
                 .filter(|node| {
-                    matches!(self.index.admitted.node_kind(&node.node_id),
+                    let kind = match self.index.native {
+                        Some(native) => native.kind(self.index.admitted, &node.node_id).ok().flatten(),
+                        None => self.index.admitted.node_kind(&node.node_id),
+                    };
+                    matches!(kind,
                         Some(CheckedNodeKind::Function(FunctionForm::PureFunction | FunctionForm::Predicate)))
                 }),
         }
@@ -3384,7 +3402,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             Some(caller) => caller
                 .node_kind(self.index.admitted, id)
                 .map_err(|_| BuildError::Preparation),
-            None => Ok(self.index.admitted.node_kind(id)),
+            None => match self.index.native {
+                Some(native) => native.kind(self.index.admitted, id).map_err(|_| BuildError::Preparation),
+                None => Ok(self.index.admitted.node_kind(id)),
+            },
         }
     }
 

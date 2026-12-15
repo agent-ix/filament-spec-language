@@ -1598,7 +1598,7 @@ impl<'p> BarePackage<'p> {
         let walker = BareWalker::new_with_retained_graph(
             self.package(), identities, self.equality_decisions(), self.exact_type_projections(),
             self.dependency_views(), &graph, &lookup)?;
-        let result = walker.function_parameters(&function.node);
+        let result = walker.function_parameters(&function.node, &function.declaration);
         if let Some(original) = lookup.take_failure() {
             return Err(CallableSignatureReadFailure::Preparation(original));
         }
