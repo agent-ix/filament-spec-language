@@ -325,6 +325,9 @@ impl Restore<'_, '_, '_> {
         Ok(Value::Boolean(present))
     }
 
+    /// The canonical state-key wire spells each clock as the empty tuple
+    /// named "Clock". Validate that spelling before restoring a count.
+    #[ix_trace_rs::string_edge]
     #[implements("FR-230-AC-78")]
     fn clock_length(&mut self, clocks: &[NodeRef<'_>]) -> Result<Value, ModelRestoreError> {
         for clock in clocks {

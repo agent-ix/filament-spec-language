@@ -211,16 +211,14 @@ fn materialize(
             policy.integer(&n)?;
             Value::Integer(n)
         };
-        let field = &holder.field.key;
-        key_budget::admit_object_mut(&next, holder.population, holder.key, field, p)?;
-        let bytes = field
-            .package
-            .len()
-            .checked_add(field.node.len())
-            .ok_or_else(|| policy.fail(ModelKeyError::SizeOverflow))?;
-        visit(p, bytes)?;
-        policy.admit(bytes)?;
-        next.write_field(holder.population, holder.key, field, Some(value));
+        super::super::initial_domain::ranged::write_clock_field(
+            &mut next,
+            holder.population,
+            holder.key,
+            &holder.field.key,
+            value,
+            policy,
+        )?;
     }
     visit(p, dimension)?;
     policy.integer(&Integer::zero())?;
@@ -511,18 +509,21 @@ impl TimedSystem<'_, '_> {
             };
             // For supplied snapshots with no independent choices, borrow
             // the base until admission for the actual materialized state.
-            if !self.system.initial_domain && self.system.initial_stages.is_empty() {
-                for state in &self.system.initial_base {
-                    if let Err(done) = visit_base(state)? {
-                        return Ok(Err(done));
-                    }
-                }
-            } else {
-                for state in self.system.generated_initial() {
+            if self.system.initial_domain {
+                // The no-snapshot data product has no staged count or bit
+                // pulls. Its unbounded fields are refused by FR-120.
+                for state in super::super::initial_domain::states(self.system) {
                     if let Err(done) = visit_base(&state?)? {
                         return Ok(Err(done));
                     }
                 }
+            } else if let Err(done) = super::super::initial_domain::ranged::visit_staged(
+                self.system,
+                policy,
+                meter,
+                &mut visit_base,
+            )? {
+                return Ok(Err(done));
             }
             let Some(next) = later else {
                 return Ok(Ok(()));

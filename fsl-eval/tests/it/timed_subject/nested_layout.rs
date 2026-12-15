@@ -180,6 +180,138 @@ fn sparse_snapshot_guards_and_arguments_use_original_paths() {
 }
 
 #[test]
+fn a_late_bag_clock_keeps_its_age_only_after_funded_matching() {
+    use filament_exact::{CancelCause, ReservationDenied};
+    use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+
+    const ROWS: usize = 37;
+    // The used bitmap is the only ROWS-wide charge immediately followed
+    // by ROWS bytes of storage. Observe its prefix in the public expansion.
+    #[derive(Default)]
+    struct Budget {
+        last_work: u64,
+        matching: bool,
+        match_work: u64,
+        max_work: Option<u64>,
+        bitmap_bound: Option<usize>,
+        interrupt: Option<Cancel>,
+    }
+    impl filament_exact::Reservation for Budget {
+        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+            if bytes == ROWS && self.last_work == ROWS as u64 {
+                self.matching = true;
+                if self.bitmap_bound.is_some_and(|bound| bytes > bound) {
+                    return Err(ReservationDenied);
+                }
+            }
+            Ok(())
+        }
+    }
+    impl filament_exact::IntegerDecimalBudget for Budget {
+        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+            self.last_work = units;
+            if self.matching {
+                let next = self.match_work + units;
+                if self.max_work.is_some_and(|bound| next > bound) {
+                    return Err(ReservationDenied);
+                }
+                self.match_work = next;
+                if next > 2 {
+                    if let Some(signal) = self.interrupt.take() {
+                        signal.cancel(CancelCause::Deadline);
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    impl ModelKeyBudget for Budget {
+        fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+
+    let mut doc: Json = serde_json::from_slice(&document(false)).expect("document");
+    let hs = doc["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|field| field["name"] == "hs")
+        .unwrap();
+    hs["multiplicity"] = shape(None, false, false);
+    let mut counts = [0; ROWS];
+    counts[ROWS - 1] = 1;
+    let world = world_holding(
+        with_work_operation(
+            serde_json::to_vec(&doc).unwrap(),
+            &[("age", CLOCK)],
+            &[],
+            &[],
+            None,
+        ),
+        "",
+        &only(
+            &["work"],
+            "pre Old using v on M::Call::work { age >= 5 ms }",
+        ),
+        json!({"hs":{"bag": fields(&counts)["hs"]["sequence"]}}),
+    );
+    let held = system(&world);
+    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN).expect("one clock");
+    let initial = timed.initial().expect("snapshot").remove(0);
+    let aged = TimedState::new(
+        initial.discrete().clone(),
+        ClockValuation::new(vec![exact(7, 1)]),
+    );
+    assert_eq!(
+        slots(&names(&timed, &aged).remove(0).expect("clock")),
+        ["36", "0"]
+    );
+    let expand = |budget: &mut Budget, cancel: &Cancel| {
+        timed.steps_with_budget_and_findings(&aged, Default::default(), budget, cancel)
+    };
+    let cancel = Cancel::new();
+    let mut full = Budget::default();
+    let (Ok(Some(steps)), None) = expand(&mut full, &cancel).expect("admission") else {
+        panic!("complete steps")
+    };
+    assert!(full.match_work >= (ROWS * (ROWS + 1) / 2) as u64);
+    let [(_, next)] = steps.as_slice() else {
+        panic!("one step")
+    };
+    assert_eq!(next.clocks(), aged.clocks());
+
+    let mut short = Budget {
+        bitmap_bound: Some(ROWS - 1),
+        ..Budget::default()
+    };
+    assert!(matches!(
+        expand(&mut short, &cancel),
+        Err(ModelKeyError::Denied)
+    ));
+    assert!(short.matching && short.match_work == 0);
+    // After the first output row visit, the first candidate costs one more unit.
+    let mut probe = Budget {
+        max_work: Some(1),
+        ..Budget::default()
+    };
+    assert!(matches!(
+        expand(&mut probe, &cancel),
+        Err(ModelKeyError::Denied)
+    ));
+    assert_eq!(probe.match_work, 1);
+    let mut interrupted = Budget {
+        interrupt: Some(cancel.clone()),
+        ..Budget::default()
+    };
+    assert!(matches!(
+        expand(&mut interrupted, &cancel),
+        Err(ModelKeyError::Cancelled(CancelCause::Deadline))
+    ));
+    assert!(interrupted.match_work > 2 && interrupted.match_work < full.match_work);
+}
+
+#[test]
 #[trace("FR-230-AC-78")]
 fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
     let world = rows(&[1, 1], false);

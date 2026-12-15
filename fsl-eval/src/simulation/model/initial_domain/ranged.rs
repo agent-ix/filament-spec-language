@@ -9,6 +9,9 @@ use filament_exact::Value;
 use ix_trace_rs::implements;
 use std::convert::Infallible;
 
+mod timed;
+pub(in crate::simulation::model) use timed::{visit_staged, write_clock_field};
+
 trait Access {
     type Error;
     fn visit(&self) -> Result<(), Self::Error>;

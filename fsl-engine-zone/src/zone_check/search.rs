@@ -1414,8 +1414,8 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         })
     }
 
-    /// Admit each initial before generating the next shape. A conclusive
-    /// result or a stop from the consumer takes priority over later shapes.
+    /// Admit each initial before generating the next shape. Consumers may
+    /// stop for resources or a lookup, but must defer nested verdicts.
     #[implements("FR-230-AC-78")]
     pub(super) fn visit_starts<T>(
         &mut self,
@@ -1688,6 +1688,9 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         let mut roots = Vec::new();
         let mut graph_initials = Vec::new();
         let mut delayed_deadlock = false;
+        // A later nested shape can exceed the live-clock bound. Keep doing
+        // funded insertion in order, but judge only after the last shape.
+        let defer = self.timed.has_nested_banks() && !matches!(self.judged, Judged::StateGraph);
         self.visit_starts::<()>(|run, index, state| {
             if run.window.is_some() && run.limits.max_automaton_states == 0 {
                 return Err(
@@ -1719,10 +1722,18 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             } else if let Some(node) = run.insert(discrete, q, zone, Some(index), None)? {
                 roots.push(node);
                 queue.push_back(node);
-                delayed_deadlock |= run.judged(node)?;
+                if !defer {
+                    delayed_deadlock |= run.judged(node)?;
+                }
             }
             Ok(None)
         })?;
+        if defer {
+            for &node in &roots {
+                self.poll()?;
+                delayed_deadlock |= self.judged(node)?;
+            }
+        }
         if roots.is_empty() {
             return Err(self.undecided(TimedVacuity::NoInitialState.into()));
         }

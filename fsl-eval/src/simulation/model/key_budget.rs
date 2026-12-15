@@ -166,6 +166,11 @@ impl From<crate::simulation::protocol::ProtocolRefusal> for ModelKeyExpansionErr
 }
 
 pub(super) trait KeyPolicy {
+    fn row_key(
+        &self,
+        system: &super::ModelSystem<'_>,
+        value: &filament_exact::Value,
+    ) -> Result<Vec<u8>, crate::simulation::ExpansionStop>;
     fn integer(&self, value: &Integer) -> Result<(), crate::simulation::ExpansionStop>;
     fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionStop>;
     fn work(&self, units: u64) -> Result<(), crate::simulation::ExpansionStop>;
@@ -236,6 +241,21 @@ impl KeyScope<'_> {
     }
 }
 impl KeyPolicy for KeyScope<'_> {
+    fn row_key(
+        &self,
+        system: &super::ModelSystem<'_>,
+        value: &filament_exact::Value,
+    ) -> Result<Vec<u8>, crate::simulation::ExpansionStop> {
+        super::encode::bounded::value_bytes(
+            value,
+            system.typing(),
+            self.identity,
+            &mut super::encode::SingleOwnerRunBudget::new(&mut **self.budget.borrow_mut()),
+            self.cancel,
+        )
+        .map_err(|error| self.fail(error))
+    }
+
     #[implements("FR-204-AC-45")]
     fn integer(&self, value: &Integer) -> Result<(), crate::simulation::ExpansionStop> {
         self.cancel.poll();

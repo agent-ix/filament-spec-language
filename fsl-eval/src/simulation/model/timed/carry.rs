@@ -6,6 +6,12 @@ use super::super::encode;
 use super::*;
 use ix_trace_rs::implements;
 
+enum Origin {
+    Unreadable,
+    Fresh,
+    From(Vec<usize>),
+}
+
 impl TimedSystem<'_, '_> {
     /// The carries of the collections the step to `post` wrote whole on
     /// `receiver` (FR-230 "Collection-valued writes", FSpec FR-181-AC-25):
@@ -116,6 +122,28 @@ impl TimedSystem<'_, '_> {
         (before, after): (&Layout, &Layout),
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<(), ExpansionStop> {
+        if policy.is_none() && self.has_nested_banks() {
+            let cancel = self
+                .system
+                .plan_cancel_handle()
+                .or_else(|| self.system.probability_cancel.clone())
+                .unwrap_or_default();
+            return initial_nested::funded(
+                &mut self.system.evaluation_meter(),
+                &cancel,
+                |policy| {
+                    self.matched(
+                        receiver,
+                        state,
+                        post,
+                        resets,
+                        carries,
+                        (before, after),
+                        Some(policy),
+                    )
+                },
+            );
+        }
         let written: Vec<&str> = post
             .reached_by()
             .map(|effect| {
@@ -159,20 +187,16 @@ impl TimedSystem<'_, '_> {
             {
                 continue;
             }
-            if place.is_nested_bank() {
-                visit(policy, field.path().len())?;
-                super::local_admission::admit(policy, std::mem::size_of_val(tuple))?;
-            }
-            let source = match self.source_slots(place, state, post, tuple) {
-                Some(Some(slots)) if slots == tuple && before.slots(place) == Some(tuple) => {
+            let source = match self.source_slots(place, state, post, tuple, policy)? {
+                Origin::From(slots) if slots == tuple && before.slots(place) == Some(tuple) => {
                     continue
                 }
-                Some(Some(slots)) => index
+                Origin::From(slots) => index
                     .get(&(&place.object, place.clock, slots.as_slice()))
                     .copied(),
-                Some(None) => None,
-                None if place.is_nested_bank() => return Err(stop(BROKEN)),
-                None => continue,
+                Origin::Fresh => None,
+                Origin::Unreadable if place.is_nested_bank() => return Err(stop(BROKEN)),
+                Origin::Unreadable => continue,
             };
             match source {
                 Some(from) => {
@@ -193,8 +217,7 @@ impl TimedSystem<'_, '_> {
 
     /// The slots of the pre-state element whose clock `place` keeps at
     /// `post`, read collection by collection along the clock's path:
-    /// `Some(None)` when its element is fresh, `None` when the path cannot
-    /// be read.
+    /// a missing match is distinct from a refused comparison.
     #[implements("FR-230-AC-78")]
     fn source_slots(
         &self,
@@ -202,19 +225,25 @@ impl TimedSystem<'_, '_> {
         state: &ModelSimState,
         post: &ModelSimState,
         tuple: &[usize],
-    ) -> Option<Option<Vec<usize>>> {
-        let field = self.model?.clock(place.clock)?;
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<Origin, ExpansionStop> {
+        let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
+            return Ok(Origin::Unreadable);
+        };
         let path = field.path();
+        visit(policy, path.len())?;
         let through = path
             .iter()
             .rposition(|step| matches!(step, ClockPlaceStep::Slot(_)))
             .map_or(0, |last| last + 1);
         let Some(ClockPlaceStep::Field(first)) = path.first() else {
-            return None;
+            return Ok(Origin::Unreadable);
         };
-        let after = place.stored(post)?;
+        let Some(after) = place.stored(post) else {
+            return Ok(Origin::Unreadable);
+        };
         let Some(before) = place.stored(state) else {
-            return Some(None);
+            return Ok(Origin::Fresh);
         };
         fn read<'v>(
             system: &ModelSystem<'_>,
@@ -228,56 +257,53 @@ impl TimedSystem<'_, '_> {
                 .and_then(|declared| stored.fields.get(&declared.key))
         }
         let typing = self.system.typing();
-        let equal = encode::values_equal;
-        let mut post_value = read(self.system, after, first)?;
+        let Some(mut post_value) = read(self.system, after, first) else {
+            return Ok(Origin::Unreadable);
+        };
         let mut pre_value = read(self.system, before, first);
         let mut slots = tuple.iter();
-        let mut source = Vec::with_capacity(tuple.len());
-        for step in path.get(1..through)? {
+        let mut source = Vec::new();
+        reserve(policy, &mut source, tuple.len())?;
+        let Some(steps) = path.get(1..through) else {
+            return Ok(Origin::Unreadable);
+        };
+        for step in steps {
             match step {
                 ClockPlaceStep::Field(name) => {
-                    post_value = typing.component(post_value, name)?;
+                    let Some(component) = typing.component(post_value, name) else {
+                        return Ok(Origin::Unreadable);
+                    };
+                    post_value = component;
                     pre_value = pre_value.and_then(|value| typing.component(value, name));
                 }
                 ClockPlaceStep::Union(case) => {
                     if !is_case(post_value, case) {
-                        return None;
+                        return Ok(Origin::Unreadable);
                     }
                     pre_value = pre_value.filter(|value| is_case(value, case));
                 }
                 ClockPlaceStep::Slot(shape) => {
-                    let slot = *slots.next()?;
+                    let Some(&slot) = slots.next() else {
+                        return Ok(Origin::Unreadable);
+                    };
                     let Some(pre) = pre_value else {
-                        return Some(None);
+                        return Ok(Origin::Fresh);
                     };
                     match (pre, post_value) {
                         (
                             filament_exact::Value::Collection(before),
                             filament_exact::Value::Collection(after),
                         ) => {
-                            let element = after.elements().get(slot)?;
+                            let Some(element) = after.elements().get(slot) else {
+                                return Ok(Origin::Unreadable);
+                            };
                             let from = if shape.ordered() && !shape.unique() {
                                 (slot < before.elements().len()).then_some(slot)
                             } else {
-                                // One to one, in ascending slot order.
-                                let mut used = vec![false; before.elements().len()];
-                                let mut found = None;
-                                for (at, held) in after.elements().iter().enumerate() {
-                                    let matched = before.elements().iter().enumerate().position(
-                                        |(index, candidate)| !used[index] && equal(candidate, held),
-                                    );
-                                    if let Some(index) = matched {
-                                        used[index] = true;
-                                    }
-                                    if at == slot {
-                                        found = matched;
-                                        break;
-                                    }
-                                }
-                                found
+                                self.match_row(before.elements(), after.elements(), slot, policy)?
                             };
                             let Some(from) = from else {
-                                return Some(None);
+                                return Ok(Origin::Fresh);
                             };
                             source.push(from);
                             post_value = element;
@@ -289,15 +315,60 @@ impl TimedSystem<'_, '_> {
                             filament_exact::Value::Integer(_),
                         ) => {
                             if Integer::from(slot as u64) >= *before {
-                                return Some(None);
+                                return Ok(Origin::Fresh);
                             }
                             source.push(slot);
                         }
-                        _ => return None,
+                        _ => return Ok(Origin::Unreadable),
                     }
                 }
             }
         }
-        Some(Some(source))
+        Ok(Origin::From(source))
+    }
+
+    /// One to one in ascending slot order. Even an already used row costs
+    /// one probe. Both sides of an unused pair have the same element type.
+    fn match_row(
+        &self,
+        before: &[Value],
+        after: &[Value],
+        slot: usize,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<Option<usize>, ExpansionStop> {
+        let mut used = Vec::new();
+        visit(policy, before.len())?;
+        reserve(policy, &mut used, before.len())?;
+        used.resize(before.len(), false);
+        for (at, held) in after.iter().enumerate() {
+            visit(policy, 1)?;
+            let mut found = None;
+            let mut held_key = None;
+            for (index, candidate) in before.iter().enumerate() {
+                visit(policy, 1)?;
+                if used[index] {
+                    continue;
+                }
+                let equal = if let Some(policy) = policy {
+                    let key = match &held_key {
+                        Some(key) => key,
+                        None => held_key.insert(policy.row_key(self.system, held)?),
+                    };
+                    let other = policy.row_key(self.system, candidate)?;
+                    policy.compare(key, &other)?.is_eq()
+                } else {
+                    encode::values_equal(candidate, held)
+                };
+                if equal {
+                    used[index] = true;
+                    found = Some(index);
+                    break;
+                }
+            }
+            if at == slot {
+                return Ok(found);
+            }
+        }
+        Ok(None)
     }
 }

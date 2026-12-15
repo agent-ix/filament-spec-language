@@ -925,7 +925,13 @@ impl Run<'_, '_, '_> {
     #[implements("FR-230-AC-78")]
     fn build(&mut self, live: &mut Live<'_>) -> Result<Option<TemporalCounterexample>, Halt> {
         let mut queue = VecDeque::new();
-        if let Some(found) = self.visit_starts(|run, index, initial| {
+        let mut deferred = None;
+        let found = self.visit_starts(|run, index, initial| {
+            // Keep the first witness, but finish nested initial admission
+            // before returning it. No more product vertices are needed.
+            if deferred.is_some() {
+                return Ok(None);
+            }
             let state = initial.discrete().clone();
             let zero = Dbm::zero(live.dim);
             let taken = match run.take(live, live.start, &None, &state, true)? {
@@ -935,6 +941,10 @@ impl Run<'_, '_, '_> {
                     if let Some(found) =
                         run.undefined(live, at, &state, &zero, locus.clone(), cause.clone())?
                     {
+                        if run.timed.has_nested_banks() {
+                            deferred = Some(found);
+                            return Ok(None);
+                        }
                         return Ok(Some(found));
                     }
                     past(live.start, locus, cause)
@@ -969,7 +979,8 @@ impl Run<'_, '_, '_> {
                 }
             }
             Ok(None)
-        })? {
+        })?;
+        if let Some(found) = found.or(deferred) {
             return Ok(Some(found));
         }
         while let Some(at) = queue.pop_front() {

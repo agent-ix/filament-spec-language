@@ -7,6 +7,8 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelKeyExpansionError};
 
 pub(super) struct Budget {
+    pub(super) requests: usize,
+    pub(super) deny_request: Option<usize>,
     storage: usize,
     work: u64,
     pub(super) storage_bound: usize,
@@ -17,6 +19,8 @@ pub(super) struct Budget {
 impl Budget {
     pub(super) fn admitting() -> Self {
         Self {
+            requests: 0,
+            deny_request: None,
             storage: 0,
             work: 0,
             storage_bound: usize::MAX,
@@ -28,6 +32,10 @@ impl Budget {
 }
 impl filament_exact::Reservation for Budget {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        self.requests += 1;
+        if self.deny_request == Some(self.requests) {
+            return Err(ReservationDenied);
+        }
         let next = self
             .storage
             .checked_add(bytes)

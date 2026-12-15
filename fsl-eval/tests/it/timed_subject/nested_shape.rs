@@ -41,6 +41,171 @@ fn number(value: &Value) -> u64 {
     length.to_u64().unwrap()
 }
 
+fn staged_world(sequence: bool) -> World {
+    let mut model: Json = serde_json::from_slice(&option_clock_document()).unwrap();
+    // The RPC spawn frame otherwise grants every field of a new Call,
+    // including the open rows. These snapshots vary only initial bits.
+    for operation in model["types"][1]["operations"].as_array_mut().unwrap() {
+        operation["frame"]["creates"] = json!([]);
+    }
+    let mut ticks = wire_type(&ident("Ticks"), "sequence", json!({"items":CLOCK}));
+    ticks["kind"] = json!("sequence");
+    model["types"].as_array_mut().unwrap().push(ticks);
+    let fields = model["types"][1]["fields"].as_array_mut().unwrap();
+    let mut g = wire_field("g", &ident("Ticks"));
+    g["multiplicity"] = shape(None, true, false);
+    fields.push(g);
+    if sequence {
+        let mut q = wire_field("q", CLOCK);
+        q["presence"] = json!("optional");
+        q["multiplicity"] = shape(Some(2), true, false);
+        fields.push(q);
+    }
+    world_over(
+        serde_json::to_vec(&model).unwrap(),
+        "",
+        &only(&["work"], ""),
+    )
+}
+
+#[test]
+fn nested_stages_admit_the_snapshot_and_presence_bits_before_pulling() {
+    use fsl_eval::simulation::model::TimedSubjectRefusal;
+    use fsl_eval::simulation::{ExpansionLimit, CANCELLED_STOP};
+    let world = staged_world(false);
+    // Without a selected snapshot the open sequence is itself a data
+    // generation root, so no ordinary product can reach staged pulls.
+    let mut request = model_request(&world, &["c"], 1_000_000, METER);
+    request.initial.clear();
+    let domain = ModelSystem::new_for_initial_domain(request).unwrap();
+    assert!(matches!(
+        TimedSystem::new(&domain, "M"),
+        Err(TimedSubjectRefusal::NotSimulated(
+            NotSimulated::RequiresBound(_)
+        ))
+    ));
+    let held = system(&world);
+    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(2).unwrap()).unwrap();
+    #[cfg(feature = "test-support")]
+    let before = held.generated_initial_count();
+    let mut denied = paid_initial::Budget::admitting();
+    // The first request admits the stack, the next starts the base copy.
+    denied.deny_request = Some(2);
+    assert!(matches!(
+        timed.initial_with_budget(IdentityLimits::default(), &mut denied, &Cancel::new()),
+        Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
+    ));
+    assert_eq!(denied.requests, 2);
+    let mut empty = Meter::new(ScalarLimits {
+        result_units: 0,
+        ..METER
+    });
+    assert!(
+        matches!(timed.visit_initials(&mut empty,&Cancel::new(),|_|Ok::<_,()>(())),
+        Err(TimedStop::Expansion(stop)) if stop.limit==Some(ExpansionLimit::EvaluationMeter(filament_exact::LimitKind::ResultUnits)))
+    );
+
+    for cause in [CancelCause::Deadline, CancelCause::Requested] {
+        let owner = std::sync::Arc::new(std::sync::OnceLock::<Cancel>::new());
+        let observer = std::sync::Arc::downgrade(&owner);
+        let polls = std::sync::atomic::AtomicUsize::new(0);
+        let cancel = Cancel::observing(move || {
+            // After layer entry and stack admission, during the base copy.
+            if polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 6 {
+                observer.upgrade().unwrap().get().unwrap().cancel(cause);
+            }
+        });
+        assert!(owner.set(cancel.clone()).is_ok());
+        if cause == CancelCause::Deadline {
+            let mut paid = paid_initial::Budget::admitting();
+            assert!(matches!(
+                timed.initial_with_budget(IdentityLimits::default(), &mut paid, &cancel),
+                Err(ModelKeyExpansionError::Key(ModelKeyError::Cancelled(
+                    CancelCause::Deadline
+                )))
+            ));
+            assert!(paid.requests > 0);
+        } else {
+            assert!(
+                matches!(timed.visit_initials(&mut Meter::new(METER),&cancel,|_| Ok::<_,()>(())),
+                Err(TimedStop::Expansion(stop)) if stop==CANCELLED_STOP)
+            );
+        }
+        assert_eq!(cancel.cause(), Some(cause));
+    }
+    #[cfg(feature = "test-support")]
+    assert_eq!(
+        held.generated_initial_count(),
+        before,
+        "no denied pull may deliver a staged base"
+    );
+    let mut seen = Vec::new();
+    let result = timed.visit_initials(&mut Meter::new(METER), &Cancel::new(), |state| {
+        seen.push((
+            lengths(&state),
+            matches!(field_of(&state, "c", "v"), Value::Boolean(true)),
+        ));
+        Ok::<_, ()>(())
+    });
+    assert!(matches!(
+        result,
+        Err(TimedStop::MaxClocks { max_clocks: 2 })
+    ));
+    assert_eq!(
+        seen,
+        [
+            (vec![], false),
+            (vec![], true),
+            (vec![0], false),
+            (vec![0], true),
+            (vec![1], false),
+            (vec![0, 0], false)
+        ]
+    );
+    let mut paid = paid_initial::Budget::admitting();
+    let all = timed
+        .initial_with_budget(IdentityLimits::default(), &mut paid, &Cancel::new())
+        .unwrap();
+    assert_eq!(all.len(), seen.len() + 1);
+    assert_eq!(lengths(all.last().unwrap()), [1]);
+    assert!(matches!(
+        field_of(all.last().unwrap(), "c", "v"),
+        Value::Boolean(true)
+    ));
+}
+
+#[test]
+fn nested_stages_preserve_the_order_of_independent_optional_sequences() {
+    let world = staged_world(true);
+    let held = system(&world);
+    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(4).unwrap()).unwrap();
+    let mut seen = Vec::new();
+    let result = timed.visit_initials(&mut Meter::new(METER), &Cancel::new(), |state| {
+        if !lengths(&state).is_empty() {
+            return Err(());
+        }
+        seen.push((
+            option_bits(&state),
+            matches!(field_of(&state, "c", "v"), Value::Boolean(true)),
+        ));
+        Ok(())
+    });
+    assert!(matches!(result, Ok(Err(()))));
+    let expected: Vec<_> = [
+        vec![],
+        vec![false],
+        vec![true],
+        vec![false, false],
+        vec![false, true],
+        vec![true, false],
+        vec![true, true],
+    ]
+    .into_iter()
+    .flat_map(|bits| [(bits.clone(), false), (bits, true)])
+    .collect();
+    assert_eq!(seen, expected);
+}
+
 fn lengths(state: &TimedState) -> Vec<u64> {
     let Value::Collection(rows) = field_of(state, "c", "g") else {
         panic!("expected rows")

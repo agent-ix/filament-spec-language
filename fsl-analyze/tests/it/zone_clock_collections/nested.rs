@@ -4,6 +4,7 @@
 use super::*;
 use crate::timed_world::{refining, renamed_package, wire_type};
 use crate::zone_search::{proved, Checkable, SUBJECT};
+use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::zone_check::{
     check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckRequest, ZoneStop,
 };
@@ -112,7 +113,98 @@ fn nested_abstract_clock_banks_cannot_use_static_refinement_blocks() {
     );
 }
 
+// As in ticker_with, the undefined atom needs a kernel-mode function.
+fn claim_world(model: &[u8], source: &str, extra: Value, mode: CheckMode) -> World {
+    if matches!(mode, CheckMode::Linked) {
+        return world_holding(model, INFINITE, source, &extra);
+    }
+    let source = format!(
+        "function mod_defined using v(n: Int[0, 3]): Boolean pure {{ 6 mod n >= 0 }}\n{source}"
+    );
+    let mut world = crate::timed_world::world_with_mode(model, INFINITE, &source, mode);
+    let bytes = world
+        .documents
+        .snapshots
+        .get_mut(&world.initial[0])
+        .unwrap();
+    let mut snapshot: Value = serde_json::from_slice(bytes).unwrap();
+    snapshot["populations"][0]["objects"][0]["fields"]
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    *bytes = snapshot.to_string().into_bytes();
+    world
+}
+
+#[test]
+fn nested_initial_excess_precedes_safety_and_liveness_refutations() {
+    use crate::zone_certificate::claim_within;
+    for (body, mode) in [
+        ("always holds(false)", CheckMode::Linked),
+        (
+            "always eventually holds(mod_defined(c.phase))",
+            CheckMode::Kernel,
+        ),
+    ] {
+        let open = claim_world(
+            &bare_rows(&document(&[], &[("work", &[])])),
+            &format!(
+                r#"{DENSE}pre Work using v on M::Call::work {{ true }}
+temporal Safe using inf over (c: M::Call) clock "model-steps" on origin {{ {body} }}
+"#
+            ),
+            json!({}),
+            mode,
+        );
+        let outcome = claim_within(&open, NonZeroU64::MIN);
+        assert!(
+            matches!(
+                outcome,
+                ZoneCheckOutcome::Stopped {
+                    cause: ZoneStop::LimitReached(ZoneCheckLimit::MaxClocks(1)),
+                    ..
+                }
+            ),
+            "{body}: {outcome:?}"
+        );
+        let finite = snapshots_with_claim(false, true, false, body, mode);
+        let witness = violated(claim_within(&finite, NonZeroU64::MIN));
+        assert_eq!(witness.initial_state, 0);
+        assert!(witness.prefix.is_empty());
+        if matches!(mode, CheckMode::Kernel) {
+            let CounterexampleKind::UndefinedEvaluation(read) = witness.kind else {
+                panic!("expected undefined initial reading")
+            };
+            assert_eq!(read.site.position, 0);
+            assert_eq!(
+                read.cause,
+                fsl_eval::temporal::UndefinedCause::Kernel(
+                    filament_exact::Undefined::DivisionByZero
+                )
+            );
+        } else {
+            assert!(matches!(witness.kind, CounterexampleKind::Formula));
+        }
+    }
+}
+
 fn snapshots(trailing: bool, all: bool, parameter: bool) -> World {
+    snapshots_with_claim(
+        trailing,
+        all,
+        parameter,
+        "always holds(true)",
+        CheckMode::Linked,
+    )
+}
+
+fn snapshots_with_claim(
+    trailing: bool,
+    all: bool,
+    parameter: bool,
+    body: &str,
+    mode: CheckMode,
+) -> World {
     let mut model: Value =
         serde_json::from_slice(&timers_document(1, &[("work", &[]), ("idle", &[])])).unwrap();
     let mut inner = model["types"][1]["fields"]
@@ -145,16 +237,16 @@ fn snapshots(trailing: bool, all: bool, parameter: bool) -> World {
     age["origin"]["generated"]["generatorIdentity"] = json!(identity);
     age["origin"]["generated"]["inputIdentities"] = json!([identity]);
     model["types"][1]["operations"][0]["params"] = json!([age]);
-    let mut world = world_holding(
+    let mut world = claim_world(
         model.to_string().as_bytes(),
-        INFINITE,
         &format!(
             r#"{DENSE}pre Work using v on M::Call::work {{ self.phase = 1 and size(self.hs) = 3 and age >= 5 ms }}
 pre Idle using v on M::Call::idle {{ self.phase = 0 and size(self.hs) = 3 }}
-temporal Safe using inf over (c: M::Call) clock "model-steps" on origin {{ always holds(true) }}
+temporal Safe using inf over (c: M::Call) clock "model-steps" on origin {{ {body} }}
 "#
         ),
-        &json!({"hs":{"sequence":[]}}),
+        json!({"hs":{"sequence":[]}}),
+        mode,
     );
     if all {
         world = world.with_initial_states(&[(i64::from(parameter), false, false, false); 3]);
