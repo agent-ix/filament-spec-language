@@ -2413,7 +2413,7 @@ impl RecordingFailureStorage {
                     },
                 ))
             })?;
-            for field in &RecordingHeaderStorage::FIELDS {
+            for field in RecordingHeaderStorage::FIELDS {
                 let capacity =
                     if matches!(*field, "pointer" | "locus" | "detail" | "member" | "path") {
                         pointer_capacity
