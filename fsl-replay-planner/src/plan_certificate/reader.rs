@@ -1080,6 +1080,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         Ok(())
     }
 
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn policy_capacity<V>(&mut self, values: &mut Vec<V>, extra: usize) -> Result<(), RuleStop> {
         let grown = {
             let mut meter = self.system.evaluation_meter();
