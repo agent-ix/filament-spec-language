@@ -890,6 +890,7 @@ mod tests {
         });
         let retained = SharedClauseOutcome::from_shared("goal".to_owned(), original);
         let error = super::super::RunError {
+            operation: fsl_replay::Operation::Execute,
             recording_retained: None,
             cause: plan_failure(PlanSearchError::RetainedNativeEvaluation(retained)),
             sources: crate::Sources::default(),
@@ -907,10 +908,8 @@ mod tests {
         assert_eq!(*requested, 8193);
         assert_eq!(location, &point);
         assert!(location.shares_chain_with(&point));
-        let document = crate::outcome_format::outcome_document_value(
-            &error.outcome_document(fsl_replay::Operation::Execute),
-        )
-        .expect("native error output");
+        let document = crate::outcome_format::outcome_document_value(&error.outcome_document())
+            .expect("native error output");
         assert_eq!(document["category"], "incomplete");
         assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
@@ -992,6 +991,7 @@ mod tests {
             };
             assert_eq!(cause.code(), Code::ResourceExhausted);
             let error = super::super::RunError {
+                operation: fsl_replay::Operation::Analyze,
                 recording_retained: None,
                 cause,
                 sources: crate::Sources::default(),
@@ -1014,10 +1014,8 @@ mod tests {
                 assert_eq!(location.depth(), 2);
                 assert_eq!(location.last_index(), Some(1));
             }
-            let document = crate::outcome_format::outcome_document_value(
-                &error.outcome_document(fsl_replay::Operation::Analyze),
-            )
-            .unwrap();
+            let document =
+                crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
             assert_eq!(document["last_stage"], serde_json::Value::Null);
             assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
             assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
@@ -1049,6 +1047,7 @@ mod tests {
             }
         ));
         let error = super::super::RunError {
+            operation: fsl_replay::Operation::Analyze,
             recording_retained: None,
             cause: RunCause::NativeConstructionRetained(source()),
             sources: crate::Sources::default(),
@@ -1059,10 +1058,8 @@ mod tests {
         };
         assert!(std::ptr::eq(&**actual, Arc::as_ptr(&original)));
         assert!(super::super::output::error(&error, false).is_err());
-        let document = crate::outcome_format::outcome_document_value(
-            &error.outcome_document(fsl_replay::Operation::Analyze),
-        )
-        .unwrap();
+        let document =
+            crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
         assert_eq!(document["category"], "internal-failure");
         assert_eq!(document["diagnostics"][0]["code"], "runtime_invariant");
         assert_eq!(

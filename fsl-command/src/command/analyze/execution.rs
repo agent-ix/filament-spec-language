@@ -73,6 +73,7 @@ impl super::AnalyzeExecution<'_> {
         let dependencies = self.composition_dependency_graphs(request_index)?;
         let fail = |refusal| {
             Box::new(crate::command::RunError::new(
+                fsl_replay::Operation::Analyze,
                 crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
                 self.sources.clone(),
             ))
@@ -119,6 +120,7 @@ impl super::AnalyzeExecution<'_> {
         };
         result.map_err(|refusal| {
             Box::new(crate::command::RunError::new(
+                fsl_replay::Operation::Analyze,
                 crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
                 self.sources.clone(),
             ))

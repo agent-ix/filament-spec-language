@@ -147,6 +147,7 @@ pub fn prove_with_providers_and_limits_and_certification(
     .map_err(prove_request_refusal)?;
     let bytes = crate::outcome_format::settled_run_bytes(&run).map_err(|_| {
         Box::new(RunError {
+            operation: fsl_replay::Operation::Prove,
             recording_retained: None,
             cause: super::RunCause::AnalyzeFault,
             sources: sources.clone(),
@@ -154,6 +155,7 @@ pub fn prove_with_providers_and_limits_and_certification(
     })?;
     let outcome = run.read_outcome(&bytes).map_err(|_| {
         Box::new(RunError {
+            operation: fsl_replay::Operation::Prove,
             recording_retained: None,
             cause: super::RunCause::AnalyzeFault,
             sources: sources.clone(),
@@ -188,12 +190,13 @@ mod tests {
     #[trace("FSpec-FR-833-AC-20")]
     fn a_typed_shared_analyze_refusal_keeps_the_prove_operation_and_root_members() {
         let error = RunError::new(
+            fsl_replay::Operation::Prove,
             super::super::RunCause::AnalyzeRefused(Box::new(
                 fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired,
             )),
             crate::Sources::default(),
         );
-        let document = error.outcome_document(fsl_replay::Operation::Prove);
+        let document = error.outcome_document();
         let bytes = crate::outcome_format::outcome_document_bytes(&document).unwrap();
         let read = read_outcome_document(&bytes).expect("the prove refusal matches the schema");
         assert_eq!(read.operation(), fsl_replay::Operation::Prove);

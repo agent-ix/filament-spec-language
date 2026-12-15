@@ -407,8 +407,8 @@ pub fn check_outcome(source_path: &Path, inputs: &CheckInputs) -> CheckOutcome {
         Ok((document, sources)) => CheckOutcome { document, sources },
         Err(failure) => {
             let (cause, sources) = *failure;
-            let document = RunError::new(cause, sources.clone())
-                .outcome_document(fsl_replay::Operation::Check);
+            let document = RunError::new(fsl_replay::Operation::Check, cause, sources.clone())
+                .outcome_document();
             CheckOutcome { document, sources }
         }
     }
@@ -811,6 +811,17 @@ impl std::ops::DerefMut for PreparedClauseRun {
 }
 
 impl PreparedRun {
+    fn operation(&self) -> fsl_replay::Operation {
+        match self {
+            Self::Clause(_) => fsl_replay::Operation::Monitor,
+            Self::Package(package) => package.operation(),
+            Self::Function(_)
+            | Self::TlLowering(_)
+            | Self::ModelBasedTest(_)
+            | Self::RefinementTransfer(_) => fsl_replay::Operation::Execute,
+        }
+    }
+
     fn admitted_sources(&self) -> crate::Sources {
         match self {
             Self::Function(prepared) => crate::Sources::from_sources(
@@ -2013,6 +2024,7 @@ fn recording_canonical_limit_details(
 #[derive(Debug, thiserror::Error)]
 #[error("{cause}")]
 pub struct RunError {
+    operation: fsl_replay::Operation,
     recording_retained: Option<analyze::persisted::RetainedRecordingResult>,
     /// Original typed failure.
     #[source]
@@ -2031,13 +2043,18 @@ fn native_header_selection_cause(code: Code) -> Option<&'static str> {
 }
 
 impl RunError {
-    /// Preserve an original typed failure and its admitted source provisions.
-    pub fn new(cause: RunCause, sources: crate::Sources) -> Self {
+    /// Bind the producing operation to its typed failure and admitted sources.
+    pub fn new(operation: fsl_replay::Operation, cause: RunCause, sources: crate::Sources) -> Self {
         Self {
+            operation,
             cause,
             sources,
             recording_retained: None,
         }
+    }
+
+    fn unlocated(operation: fsl_replay::Operation, cause: RunCause) -> Box<Self> {
+        Box::new(Self::new(operation, cause, crate::Sources::default()))
     }
 
     /// Sources admitted while producing this failure (FR-865).
@@ -2052,13 +2069,8 @@ impl RunError {
     /// Project the typed command failure through the core's outcome producers.
     /// Intake failures have no reached compiler stage. This operation reads no
     /// file and never reads back the native result's JSON.
-    pub fn outcome_document(
-        &self,
-        operation: fsl_replay::Operation,
-    ) -> fsl_replay::OutcomeDocument {
-        let document = self
-            .refusal_document(operation)
-            .with_empty_lifecycle_members();
+    pub fn outcome_document(&self) -> fsl_replay::OutcomeDocument {
+        let document = self.refusal_document().with_empty_lifecycle_members();
         match &self.recording_retained {
             Some(retained) => document.with_retained_recording_items(retained.items().clone()),
             None => document,
@@ -2077,9 +2089,10 @@ impl RunError {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     #[implements("FR-286-AC-21", "FR-286-AC-43")]
     #[implements("FR-862-AC-3")]
-    fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
+    fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
+        let operation = self.operation;
         match &self.cause {
             RunCause::NativeConstruction {
                 requested,
@@ -2958,13 +2971,19 @@ pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunEr
         #[cfg(feature = "test-support")]
         plan_fault,
     } = *request;
+    let entry = if export.is_some() {
+        fsl_replay::Operation::Export
+    } else {
+        fsl_replay::Operation::Execute
+    };
+    let unlocated = |cause| RunError::unlocated(entry, cause);
     if let Some(selected) = execution {
-        selected.check_supply().map_err(execution::unlocated)?;
+        selected.check_supply().map_err(unlocated)?;
     }
     if let Some(selection) = export {
-        require_interpreter(execution.map(|selected| selected.backend))
-            .map_err(execution::unlocated)?;
+        require_interpreter(execution.map(|selected| selected.backend)).map_err(unlocated)?;
         return with_checked_request(
+            entry,
             path,
             limits.request_bytes,
             |bytes| export::check_selected(bytes, selection),
@@ -3029,8 +3048,9 @@ fn run_configured(
     // registry, then fixes the registry before any stage runs.
     // FR-865: the sources an items request admitted locate its refusal.
     let mut item_sources = crate::Sources::default();
+    let maximum = limits.request_bytes;
     let special_request_outcome =
-        execution::with_input(execution, path, limits.request_bytes, |directory, bytes| {
+        execution::with_input(execution, path, maximum, |directory, bytes, operation| {
             let engines = analyze::engines_with(providers, options)?;
             let settle = Settle {
                 negotiate,
@@ -3090,7 +3110,7 @@ fn run_configured(
                 {
                     return Ok((Some(result), engines));
                 }
-                if let Some(result) = check_argv(directory, bytes, overrides)? {
+                if let Some(result) = check_argv(directory, bytes, overrides, operation)? {
                     Ok((Some(result), engines))
                 } else if let Some(result) = synthesis::run_bytes(
                     directory,
@@ -3142,9 +3162,10 @@ fn run_configured(
         cancel,
     };
     let prepared = prepare_selected(path, limits, overrides)?;
+    let operation = prepared.operation();
     let sources = prepared.admitted_sources();
     execute_prepared(prepared, &settle, execution, execution_cancel)
-        .map_err(|cause| Box::new(RunError::new(cause, sources)))
+        .map_err(|cause| Box::new(RunError::new(operation, cause, sources)))
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -3213,6 +3234,7 @@ fn check_argv(
     directory: &Path,
     bytes: &[u8],
     overrides: &RequestOverrides<'_>,
+    operation: &mut fsl_replay::Operation,
 ) -> Result<Option<RunResult>> {
     let value: serde_json::Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
@@ -3238,6 +3260,9 @@ fn check_argv(
     if arguments.first().copied() != Some("check") {
         return Ok(None);
     }
+    // Argument documents bypass envelope admission. This is the first
+    // point at which the command knows the selected verb.
+    *operation = fsl_replay::Operation::Check;
     overrides::admit(overrides::RunRoute::CheckArgv, overrides)?;
     let mut markdown = false;
     let mut fences = false;
@@ -3871,18 +3896,22 @@ fn prepare_selected(
     overrides: &RequestOverrides<'_>,
 ) -> std::result::Result<PreparedRun, Box<RunError>> {
     let mut sources = crate::Sources::default();
-    with_request_limits(path, limits.request_bytes, |directory, bytes| {
-        request_shape::admit(request_shape::Family::RunReader, bytes)?;
-        prepare_run_bytes_with_sources(
-            directory,
-            bytes,
-            limits.dependent_bytes,
-            overrides,
-            &mut sources,
-            None,
-            fsl_replay::ExecutionBackendChoice::Interpreter,
-        )
-    })
+    execution::with_run_input(
+        path,
+        limits.request_bytes,
+        request_shape::Family::RunReader,
+        |directory, bytes, _| {
+            prepare_run_bytes_with_sources(
+                directory,
+                bytes,
+                limits.dependent_bytes,
+                overrides,
+                &mut sources,
+                None,
+                fsl_replay::ExecutionBackendChoice::Interpreter,
+            )
+        },
+    )
     .map_err(|mut error| {
         error.sources = sources;
         error
@@ -4265,7 +4294,9 @@ fn compile_outcome_inner(
         &mut dyn fsl_package::test_support::EmitProbe,
     >,
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    let result = with_request_limits(path, run_limits.request_bytes, move |directory, bytes| {
+    let operation = fsl_replay::Operation::Package;
+    let maximum = run_limits.request_bytes;
+    let result = with_request_limits(operation, path, maximum, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
         let request: wire::CompileRequest = request_with_overrides(bytes, overrides)?;
@@ -5602,38 +5633,47 @@ fn with_request<T>(
     path: &Path,
     action: impl FnOnce(&Path, &[u8]) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
-    with_request_limits(path, REQUEST_BYTES, action).map_err(|mut error| {
-        if let RunCause::Limit(IntakeLimitKind::RequestBytes { maximum }) = &error.cause {
-            error.cause = RunCause::Limit(IntakeLimitKind::FixedRequestBytes { maximum: *maximum });
-        }
-        error
-    })
+    with_request_limits(fsl_replay::Operation::Monitor, path, REQUEST_BYTES, action).map_err(
+        |mut error| {
+            if let RunCause::Limit(IntakeLimitKind::RequestBytes { maximum }) = &error.cause {
+                error.cause =
+                    RunCause::Limit(IntakeLimitKind::FixedRequestBytes { maximum: *maximum });
+            }
+            error
+        },
+    )
 }
 
 fn with_request_limits<T>(
+    operation: fsl_replay::Operation,
     path: &Path,
     request_bytes: usize,
     action: impl FnOnce(&Path, &[u8]) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
-    with_checked_request(path, request_bytes, |_| Ok(()), action)
+    with_checked_request(operation, path, request_bytes, |_| Ok(()), action)
 }
 
 /// [`with_request_limits`] with an entry's own check of the bytes, run before
 /// the shared provision validation.
 fn with_checked_request<T>(
+    operation: fsl_replay::Operation,
     path: &Path,
     request_bytes: usize,
     check: impl FnOnce(&[u8]) -> Result<()>,
     action: impl FnOnce(&Path, &[u8]) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
-    let bytes = read_request(path, request_bytes)?;
+    let bytes = read_request(operation, path, request_bytes)?;
     check(&bytes)
         .and_then(|()| runtime_sources::validate_bytes(&bytes))
         .and_then(|()| action(path.parent().unwrap_or(Path::new(".")), &bytes))
-        .map_err(execution::unlocated)
+        .map_err(|cause| RunError::unlocated(operation, cause))
 }
 
-fn read_request(path: &Path, request_bytes: usize) -> std::result::Result<Vec<u8>, Box<RunError>> {
+fn read_request(
+    operation: fsl_replay::Operation,
+    path: &Path,
+    request_bytes: usize,
+) -> std::result::Result<Vec<u8>, Box<RunError>> {
     read_file(path, request_bytes).map_err(|cause| {
         let cause = match cause {
             RunCause::Limit(IntakeLimitKind::FileBytes) => {
@@ -5643,7 +5683,7 @@ fn read_request(path: &Path, request_bytes: usize) -> std::result::Result<Vec<u8
             }
             cause => cause,
         };
-        Box::new(RunError::new(cause, crate::Sources::default()))
+        RunError::unlocated(operation, cause)
     })
 }
 
@@ -6618,7 +6658,13 @@ pub fn execute_tl_lowering(
     prepared: PreparedLowering,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let sources = prepared.sources.clone();
-    execute_lowering(prepared).map_err(|cause| Box::new(RunError::new(cause, sources)))
+    execute_lowering(prepared).map_err(|cause| {
+        Box::new(RunError::new(
+            fsl_replay::Operation::Execute,
+            cause,
+            sources,
+        ))
+    })
 }
 
 /// Execute a prepared FR-1039 package call and retain the standard run error
@@ -6631,7 +6677,9 @@ pub fn execute_package_run(
     prepared: PreparedPackageRun,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let sources = prepared.sources();
-    package_run::execute(prepared).map_err(|cause| Box::new(RunError::new(cause, sources)))
+    let operation = prepared.operation();
+    package_run::execute(prepared)
+        .map_err(|cause| Box::new(RunError::new(operation, cause, sources)))
 }
 
 #[implements("FR-931-AC-15")]
@@ -7266,12 +7314,13 @@ mod tests {
         ));
         assert_eq!(cause.code(), Code::StageLimitExceeded);
         let clock = RunError::new(
+            fsl_replay::Operation::Analyze,
             identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
                 Box::new(fsl_package::clock_claim_unnamed()),
             ))),
             crate::Sources::default(),
         );
-        let clock_document = clock.outcome_document(fsl_replay::Operation::Analyze);
+        let clock_document = clock.outcome_document();
         let outcome = crate::outcome_format::outcome_document_value(&clock_document)
             .expect("the typed clock refusal serializes");
         assert_eq!(outcome["diagnostics"][0]["code"], "unsupported_construct");
@@ -7300,6 +7349,7 @@ mod tests {
 
     fn fault_error(stage: &'static str, invariant: &'static str) -> RunError {
         RunError::new(
+            fsl_replay::Operation::Execute,
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                 InternalFault::new(stage, invariant),
             ))),
@@ -7313,13 +7363,14 @@ mod tests {
         for row_position in [0, 1, 17] {
             let codec = fsl_replay::CauseCodecError::Empty("result row");
             let error = RunError::new(
+                fsl_replay::Operation::Replay,
                 RunCause::ReplayOutput {
                     row_position,
                     error: Box::pin(codec),
                 },
                 crate::Sources::default(),
             );
-            let replay_document = error.outcome_document(fsl_replay::Operation::Replay);
+            let replay_document = error.outcome_document();
             let outcome = crate::outcome_format::outcome_document_value(&replay_document)
                 .expect("failure outcome JSON");
             assert_eq!(error.category().exit_code(), 30);
@@ -7348,6 +7399,7 @@ mod tests {
     #[trace("FR-286-AC-2")]
     fn a_refused_analyze_package_keeps_its_own_code_cause_pointer_and_exit() {
         let error = RunError::new(
+            fsl_replay::Operation::Analyze,
             RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(
                 fsl_package::PackageAdmissionRefusal {
                     limit: None,
@@ -7360,7 +7412,7 @@ mod tests {
             ))),
             crate::Sources::default(),
         );
-        let refusal_document = error.outcome_document(fsl_replay::Operation::Analyze);
+        let refusal_document = error.outcome_document();
         let outcome = crate::outcome_format::outcome_document_value(&refusal_document)
             .expect("refusal outcome JSON");
         assert_eq!(error.cause.code(), Code::InvalidPackage);
@@ -7595,6 +7647,7 @@ mod filament_fence_route_tests {
             root,
             request.to_string().as_bytes(),
             &RequestOverrides::default(),
+            &mut fsl_replay::Operation::Execute,
         )
         .expect("fence command parses")
         .expect("check route matches");
@@ -7616,6 +7669,7 @@ mod filament_fence_route_tests {
             root,
             request.to_string().as_bytes(),
             &RequestOverrides::default(),
+            &mut fsl_replay::Operation::Execute,
         )
         .expect("fence command parses")
         .expect("the named artifact's Filament clause checks");
@@ -7673,6 +7727,7 @@ mod filament_fence_route_tests {
             root,
             mixed.to_string().as_bytes(),
             &RequestOverrides::default(),
+            &mut fsl_replay::Operation::Execute,
         )
         .expect_err("--markdown and --fences are distinct routes");
         assert!(matches!(refusal, RunCause::ClauseRequest { member, .. } if member == "--fences"));

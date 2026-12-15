@@ -66,8 +66,19 @@ impl<'a> RunExecution<'a> {
     }
 }
 
-pub(super) fn unlocated(cause: RunCause) -> Box<RunError> {
-    Box::new(RunError::new(cause, crate::Sources::default()))
+fn before_admission(cause: RunCause) -> Box<RunError> {
+    RunError::unlocated(fsl_replay::Operation::Execute, cause)
+}
+
+fn read_run_input(
+    path: &Path,
+    maximum: usize,
+    family: request_shape::Family,
+) -> std::result::Result<(Vec<u8>, fsl_replay::Operation), Box<RunError>> {
+    let bytes = super::read_request(fsl_replay::Operation::Execute, path, maximum)?;
+    super::runtime_sources::validate_bytes(&bytes).map_err(before_admission)?;
+    let operation = request_shape::admit(family, &bytes).map_err(before_admission)?;
+    Ok((bytes, operation))
 }
 
 /// Resolve the linked backend before reading other inputs or configuring
@@ -91,12 +102,15 @@ pub fn preflight_execution(
         },
         input: None,
     };
-    linked.execution().check_supply().map_err(unlocated)?;
+    linked
+        .execution()
+        .check_supply()
+        .map_err(before_admission)?;
     if backend != ExecutionBackendChoice::Interpreter {
-        let bytes = super::read_request(path, limits.request_bytes)?;
-        super::runtime_sources::validate_bytes(&bytes).map_err(unlocated)?;
-        request_shape::admit(request_shape::Family::Run, &bytes).map_err(unlocated)?;
-        request_shape::require_source_call(backend, &bytes).map_err(unlocated)?;
+        let (bytes, operation) =
+            read_run_input(path, limits.request_bytes, request_shape::Family::Run)?;
+        request_shape::require_source_call(backend, &bytes)
+            .map_err(|cause| RunError::unlocated(operation, cause))?;
         linked.input = Some(AdmittedInput {
             path: path.to_owned(),
             bytes,
@@ -105,34 +119,62 @@ pub fn preflight_execution(
     Ok(linked)
 }
 
+/// Bind failures before admission to run, and later failures to the route
+/// selected by the same bytes passed to the command reader.
+pub(super) fn with_run_input<T>(
+    path: &Path,
+    maximum: usize,
+    family: request_shape::Family,
+    action: impl FnOnce(&Path, &[u8], &mut fsl_replay::Operation) -> Result<T>,
+) -> std::result::Result<T, Box<RunError>> {
+    let (bytes, mut operation) = read_run_input(path, maximum, family)?;
+    action(
+        path.parent().unwrap_or(Path::new(".")),
+        &bytes,
+        &mut operation,
+    )
+    .map_err(|cause| RunError::unlocated(operation, cause))
+}
+
 #[implements("FR-296-AC-8")]
 pub(super) fn with_input<T>(
     execution: Option<RunExecution<'_>>,
     path: &Path,
     maximum: usize,
-    action: impl FnOnce(&Path, &[u8]) -> Result<T>,
+    action: impl FnOnce(&Path, &[u8], &mut fsl_replay::Operation) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
     let Some(input) = execution.and_then(|selection| selection.input) else {
-        return super::with_request_limits(path, maximum, |directory, bytes| {
-            request_shape::admit(request_shape::Family::Run, bytes)?;
-            if let Some(selected) = execution
-                .filter(|selection| selection.backend != ExecutionBackendChoice::Interpreter)
-            {
-                request_shape::require_source_call(selected.backend, bytes)?;
-            }
-            action(directory, bytes)
-        });
+        return with_run_input(
+            path,
+            maximum,
+            request_shape::Family::Run,
+            |directory, bytes, operation| {
+                if let Some(selected) = execution
+                    .filter(|selection| selection.backend != ExecutionBackendChoice::Interpreter)
+                {
+                    request_shape::require_source_call(selected.backend, bytes)?;
+                }
+                action(directory, bytes, operation)
+            },
+        );
     };
     if input.path != path {
-        return Err(unlocated(RunCause::ClauseRequest {
+        return Err(before_admission(RunCause::ClauseRequest {
             member: "path".to_owned(),
             reason: "run path differs from the preflight request".to_owned(),
         }));
     }
     if input.bytes.len() > maximum {
-        return Err(unlocated(RunCause::Limit(IntakeLimitKind::RequestBytes {
-            maximum,
-        })));
+        return Err(before_admission(RunCause::Limit(
+            IntakeLimitKind::RequestBytes { maximum },
+        )));
     }
-    action(path.parent().unwrap_or(Path::new(".")), &input.bytes).map_err(unlocated)
+    // A retained input can only be the admitted source call required above.
+    let mut operation = fsl_replay::Operation::Execute;
+    action(
+        path.parent().unwrap_or(Path::new(".")),
+        &input.bytes,
+        &mut operation,
+    )
+    .map_err(|cause| RunError::unlocated(operation, cause))
 }

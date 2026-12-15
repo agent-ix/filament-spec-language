@@ -277,6 +277,7 @@ impl<'a> AnalyzeCompute<'a> {
         let (result, owner) = self.execute_owned(false)?;
         session.completion.set(owner).map_err(|_| {
             Box::new(RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(AnalyzeReadError::Context("/recording-owner-reuse")),
                 result.sources().clone(),
             ))
@@ -368,6 +369,7 @@ impl<'a> AnalyzeCompute<'a> {
                 )
                 .map_err(|failure| {
                     Box::new(RunError::new(
+                        fsl_replay::Operation::Analyze,
                         RunCause::RecordingResultRead(AnalyzeReadError::NativePrefix(failure)),
                         self.sources.clone(),
                     ))
@@ -384,6 +386,7 @@ impl<'a> AnalyzeCompute<'a> {
                 })
                 .map_err(|error| {
                     Box::new(RunError::new(
+                        fsl_replay::Operation::Analyze,
                         RunCause::RecordingResultRead(error),
                         self.sources.clone(),
                     ))
@@ -399,6 +402,7 @@ impl<'a> AnalyzeCompute<'a> {
             })
             .map_err(|error| {
                 Box::new(RunError::new(
+                    fsl_replay::Operation::Analyze,
                     RunCause::RecordingResultRead(error),
                     self.sources.clone(),
                 ))
@@ -409,7 +413,8 @@ impl<'a> AnalyzeCompute<'a> {
         let settled = match (self.execute)() {
             Ok(settled) => settled,
             Err(cause) => {
-                let mut failure = RunError::new(cause, self.sources.clone());
+                let mut failure =
+                    RunError::new(fsl_replay::Operation::Analyze, cause, self.sources.clone());
                 if let (
                     RunCause::RecordingResultRead(
                         error @ AnalyzeReadError::RecordingPreparation(_),
@@ -755,6 +760,7 @@ fn retain_bound_recording_read_error(
     )
     .ok();
     Box::new(RunError {
+        operation: fsl_replay::Operation::Analyze,
         cause: RunCause::RecordingResultRead(error),
         sources: sources.clone(),
         recording_retained: items.map(|items| RetainedRecordingResult {
@@ -1086,6 +1092,7 @@ impl<'a> AnalyzeReadContext<'a> {
             return retain_bound_recording_read_error(&self.session, &self.sources, error);
         }
         Box::new(RunError::new(
+            fsl_replay::Operation::Analyze,
             RunCause::RecordingResultRead(error),
             self.sources.clone(),
         ))
