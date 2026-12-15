@@ -6,7 +6,7 @@ use fsl_engine_explicit::model_check::observe_discoveries_for_test;
 use fsl_eval::simulation::SubjectTransition;
 use fsl_replay::{ModelCheckOutcome, ProofCertificate};
 
-type Discovery = (Vec<u8>, usize, Option<usize>, usize);
+pub(crate) type Discovery = (Vec<u8>, usize, Option<usize>, usize);
 
 thread_local! {
     static DISCOVERIES: std::cell::RefCell<Vec<Discovery>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -20,18 +20,22 @@ fn capture(key: &[u8], initial: usize, parent: Option<usize>, depth: usize) {
     });
 }
 
+pub(crate) fn observed<T: SubjectTransition>(
+    run: impl FnOnce() -> ModelCheckOutcome<T>,
+) -> (ModelCheckOutcome<T>, Vec<Discovery>) {
+    observe_discoveries_for_test(Some(capture));
+    let outcome = run();
+    observe_discoveries_for_test(None);
+    let ordered = DISCOVERIES.with(|events| events.take());
+    assert!(!ordered.is_empty());
+    assert_eq!(ordered.len() as u64, outcome.stats().product_states);
+    (outcome, ordered)
+}
+
 pub(crate) fn assert_clean<T: SubjectTransition>(
     check: impl Fn(Option<FingerprintOptions>, Option<u64>) -> ModelCheckOutcome<T>,
-) {
-    let run = |fp, ceiling| {
-        observe_discoveries_for_test(Some(capture));
-        let outcome = check(fp, ceiling);
-        observe_discoveries_for_test(None);
-        let ordered = DISCOVERIES.with(|events| events.take());
-        assert!(!ordered.is_empty());
-        assert_eq!(ordered.len() as u64, outcome.stats().product_states);
-        (outcome, ordered)
-    };
+) -> Vec<Discovery> {
+    let run = |fp, ceiling| observed(|| check(fp, ceiling));
     let bytes = |outcome: &ModelCheckOutcome<T>| {
         let ModelCheckOutcome::Holds {
             certificate: ProofCertificate::Closure(closure),
@@ -69,6 +73,7 @@ pub(crate) fn assert_clean<T: SubjectTransition>(
         };
         assert_eq!(seeded(None), seeded(Some(1024)));
     }
+    order
 }
 
 pub(crate) fn assert_protocol<'a>(

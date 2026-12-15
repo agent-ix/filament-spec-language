@@ -2,32 +2,8 @@
 //! Observe admitted nodes before their queue insertion. A sorted closure
 //! alone cannot distinguish different discovery orders or first parents.
 use super::*;
+use crate::model_settle_support::search::{assert_clean, observed, Discovery};
 use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
-use fsl_engine_explicit::model_check::observe_discoveries_for_test;
-use std::cell::RefCell;
-
-#[derive(Debug, Eq, PartialEq)]
-struct Discovery {
-    key: Vec<u8>,
-    root: usize,
-    parent: Option<usize>,
-    depth: usize,
-}
-
-thread_local! {
-    static ORDER: RefCell<Vec<Discovery>> = const { RefCell::new(Vec::new()) };
-}
-
-fn observe(key: &[u8], root: usize, parent: Option<usize>, depth: usize) {
-    ORDER.with(|order| {
-        order.borrow_mut().push(Discovery {
-            key: key.to_vec(),
-            root,
-            parent,
-            depth,
-        })
-    });
-}
 
 fn parity(
     world: &World,
@@ -36,9 +12,8 @@ fn parity(
     item: ModelCheckItem<'_>,
     refutation: Option<CounterexampleKind>,
 ) -> Vec<Discovery> {
-    let run = |fingerprint, spill_memory_ceiling_bytes| {
-        observe_discoveries_for_test(Some(observe));
-        let result = check_model(
+    let check = |fingerprint, spill_memory_ceiling_bytes| {
+        check_model(
             ModelCheckRequest {
                 fingerprint,
                 spill_memory_ceiling_bytes,
@@ -59,62 +34,26 @@ fn parity(
                 reductions: Reductions::default(),
             },
             &Cancel::new(),
-        );
-        observe_discoveries_for_test(None);
-        let order = ORDER.with(RefCell::take);
-        let outcome = result.expect("admitted Counter search");
-        assert!(order.len() > 1, "{outcome:?}");
-        assert_eq!(order.len() as u64, outcome.stats().product_states);
-        (outcome, order)
+        )
+        .expect("admitted Counter search")
     };
     let seed = FingerprintSeed::from_hex(&"6a".repeat(32)).unwrap();
-    let (ordinary, discoveries) = run(None, None);
-    if let Some(kind) = &refutation {
-        assert_eq!(&violated(&ordinary).kind, kind);
-    } else {
-        assert!(
-            matches!(ordinary, ModelCheckOutcome::Holds { .. }),
-            "{ordinary:?}"
-        );
-    }
+    let Some(kind) = refutation else {
+        return assert_clean(check);
+    };
+    let (ordinary, discoveries) = observed(|| check(None, None));
+    assert_eq!(violated(&ordinary).kind, kind);
     for bits in [
         None,
         Some(FingerprintBits::Bits64),
         Some(FingerprintBits::Bits128),
     ] {
         let options = bits.map(|bits| FingerprintOptions { bits, seed });
-        let mut attempts = None;
         for ceiling in [None, Some(1024)] {
-            let (actual, order) = run(options, ceiling);
+            let (actual, order) = observed(|| check(options, ceiling));
             assert_eq!(order, discoveries, "{bits:?} {ceiling:?}");
             assert_eq!(actual.stats(), ordinary.stats(), "{bits:?} {ceiling:?}");
-            match (bits, &refutation, &actual) {
-                (_, Some(_), ModelCheckOutcome::Violated { counterexample, .. }) => {
-                    assert_eq!(counterexample.as_ref(), violated(&ordinary));
-                }
-                (None, None, ModelCheckOutcome::Holds { .. }) => {
-                    assert_eq!(certificate_bytes(&actual), certificate_bytes(&ordinary));
-                }
-                (
-                    Some(width),
-                    None,
-                    ModelCheckOutcome::FingerprintComplete {
-                        fingerprint_bits,
-                        fingerprint_seed,
-                        fingerprint_key_inputs,
-                        ..
-                    },
-                ) => {
-                    assert_eq!(*fingerprint_bits, width.get());
-                    assert_eq!(*fingerprint_seed, seed.bytes());
-                    assert!(*fingerprint_key_inputs > 0);
-                    assert_eq!(
-                        *attempts.get_or_insert(*fingerprint_key_inputs),
-                        *fingerprint_key_inputs
-                    );
-                }
-                _ => panic!("unexpected Counter result for {bits:?}, {ceiling:?}: {actual:?}"),
-            }
+            assert_eq!(violated(&actual), violated(&ordinary));
         }
     }
     discoveries
@@ -135,10 +74,10 @@ fn deadlock_spill_preserves_discoveries_statistics_and_evidence() {
         );
         assert_eq!(order.len(), pairs.len());
         assert_eq!((order.len(), edges), (16, 96));
-        for (node, pair) in order.iter().zip(&pairs) {
-            assert_eq!(node.root, 0);
+        for ((_, root, parent, _), pair) in order.iter().zip(&pairs) {
+            assert_eq!(*root, 0);
             assert_eq!(
-                node.parent,
+                *parent,
                 parents
                     .get(pair)
                     .map(|parent| pairs.iter().position(|p| p == parent).unwrap())
@@ -179,9 +118,9 @@ fn clause_spill_preserves_discoveries_statistics_and_evidence() {
             },
             violation,
         );
-        for (index, node) in order.iter().enumerate() {
-            assert_eq!(node.depth, index);
-            assert_eq!(node.parent, index.checked_sub(1));
+        for (index, (_, _, parent, depth)) in order.iter().enumerate() {
+            assert_eq!(*depth, index);
+            assert_eq!(*parent, index.checked_sub(1));
         }
     }
 }
