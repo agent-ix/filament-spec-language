@@ -151,7 +151,8 @@ fn request_format(bytes: &[u8]) -> Option<String> {
     "FR-862-AC-5",
     "FR-862-AC-6",
     "FR-862-AC-7",
-    "FR-862-AC-8"
+    "FR-862-AC-8",
+    "FR-862-AC-16"
 )]
 pub(super) fn run_bytes(
     directory: &Path,

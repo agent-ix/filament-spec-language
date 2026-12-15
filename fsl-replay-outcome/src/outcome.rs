@@ -6956,6 +6956,7 @@ impl OutcomeDocument {
         })])
     }
 
+    #[implements("FR-862-AC-16")]
     fn from_replay_row(
         arm: &ReplayResult,
         row_position: usize,
