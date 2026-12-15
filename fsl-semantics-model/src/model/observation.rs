@@ -2215,14 +2215,19 @@ pub(crate) fn model_views<'a>(
     model_views_retaining(model_selections, packages, limits, SnapshotProvenance::Omit)
 }
 
+/// An observation fixture's underlying admission was refused.
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub struct ObservationFixtureRefusal;
+
 /// Test-support wrapper used by the checker-owned observation regressions.
 #[cfg(feature = "test-support")]
 pub fn model_views_for_test<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
-) -> Result<Vec<ModelView>, ()> {
-    model_views(model_selections, packages, limits).map_err(|_| ())
+) -> Result<Vec<ModelView>, ObservationFixtureRefusal> {
+    model_views(model_selections, packages, limits).map_err(|_| ObservationFixtureRefusal)
 }
 
 /// Retain the owners produced by ordinary model preparation, without

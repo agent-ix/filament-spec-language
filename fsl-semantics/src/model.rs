@@ -187,13 +187,14 @@ pub mod observation {
     };
     #[cfg(any(test, feature = "test-support"))]
     pub use fsl_semantics_model::model::observation::{
-        admit_leaf_for_test, admit_leaf_using_for_test, model_views_for_test, RawObject,
-        RawPopulation, RawTypeIdentity, References,
+        admit_leaf_for_test, admit_leaf_using_for_test, model_views_for_test,
+        ObservationFixtureRefusal, RawObject, RawPopulation, RawTypeIdentity, References,
     };
     pub mod document {
         #[cfg(any(test, feature = "test-support"))]
         pub use fsl_semantics_model::model::observation::document::{
             admit_leaf_for_test, admit_leaf_using_for_test, admit_parameters_for_test,
+            ObservationFixtureRefusal,
         };
         pub use fsl_semantics_model::model::observation::document::{
             admit_record_sample, unit_id_named, unit_name_of, ObservationRole,

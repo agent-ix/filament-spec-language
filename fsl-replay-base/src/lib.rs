@@ -375,7 +375,9 @@ pub mod value_check {
 #[cfg(test)]
 use fsl_foundation::task_transition::{TaskTransitionAction};
 #[cfg(any(test, feature = "test-support"))]
-use shared_wire::{DiagnosticStreamReservation, RecordedDiagnosticStream};
+use shared_wire::DiagnosticStreamReservation;
+#[cfg(test)]
+use shared_wire::RecordedDiagnosticStream;
 #[cfg(test)]
 use shared_wire::{DiagnosticItemContext, DiagnosticReadContext, DiagnosticReadError};
 #[cfg(test)]

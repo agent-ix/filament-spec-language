@@ -4,6 +4,8 @@
 //! resolving `self`, `parameters` and `result` (checks 9 and 10).
 
 use super::{admission_record, AdmissionRecordExt};
+#[cfg(feature = "test-support")]
+pub use super::ObservationFixtureRefusal;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_exact::{
@@ -1400,8 +1402,8 @@ impl<'a> References<'a> {
         views: &'a [ModelView],
         types: &'a TypeEnvironment,
         populations: &'a [RawPopulation],
-    ) -> Result<Self, ()> {
-        Self::over(views, types, populations).map_err(|_| ())
+    ) -> Result<Self, ObservationFixtureRefusal> {
+        Self::over(views, types, populations).map_err(|_| ObservationFixtureRefusal)
     }
 
     fn take_origins(&mut self) -> ReferenceOrigins {
@@ -6006,8 +6008,8 @@ pub fn admit_parameters_for_test(
     references: &mut References<'_>,
     operation: &OperationDeclaration,
     parameters: &[(String, SnapshotValue)],
-) -> Result<Vec<(String, Value)>, ()> {
-    admit_parameters(references, operation, parameters).map_err(|_| ())
+) -> Result<Vec<(String, Value)>, ObservationFixtureRefusal> {
+    admit_parameters(references, operation, parameters).map_err(|_| ObservationFixtureRefusal)
 }
 
 /// FR-106 check 10 over an invocation's result: `None` for an operation
