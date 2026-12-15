@@ -348,9 +348,9 @@ fn package_callable(
         let function = fsl_package::ValueFunction {
             node: candidate.node_id.clone(), name: String::new(), declaration: occurrence.clone(),
         };
-        let parameters = package.model.value_parameters_for(declaring, &function, &declaration)
-            .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
         let world = package.model.value_world_for(declaring)
+            .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
+        let parameters = package.model.value_parameters_for(declaring, &function, &declaration)
             .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
         let bits = match parameters {
             Some(parameters) => super::types_consume_value_bits(parameters.iter().map(|parameter| parameter.value_type.clone()).collect(), world.types())?,

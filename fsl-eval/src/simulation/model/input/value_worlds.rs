@@ -73,6 +73,10 @@ impl PackageModelInput<'_> {
         Ok(Some(parameters))
     }
 
+    /// Borrow the existing world of this admitted declaring document.
+    ///
+    /// # Errors
+    /// Retains original binding, native preparation or world-read failures.
     pub fn value_world_for(
         &self,
         package: &BarePackage<'_>,

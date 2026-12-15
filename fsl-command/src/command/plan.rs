@@ -144,7 +144,7 @@ pub(super) fn run_bytes(
                     unit.source().text().as_bytes().to_vec(),
                 );
             }
-            let mut inputs = PlanInputs {
+            let inputs = PlanInputs {
                 backend: requirements.call.backend.clone(),
                 backend_options: requirements.call.options.clone(),
                 bindings: std::collections::BTreeMap::new(),

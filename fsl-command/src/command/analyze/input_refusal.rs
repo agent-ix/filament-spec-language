@@ -143,7 +143,10 @@ pub(in crate::command) fn preparation_cause(
             "stage_limit_exceeded: {}: {limit:?}; {failure:?}",
             limit.setting()
         ),
-        None => failure.to_string(),
+        None => match failure.stop() {
+            Some(original) => format!("{failure}; {original:?}"),
+            None => failure.to_string(),
+        },
     };
     RunCause::AnalyzePackage {
         code,
