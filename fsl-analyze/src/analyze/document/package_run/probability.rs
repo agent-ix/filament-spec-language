@@ -77,7 +77,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             };
         if probability.evidence == EvidenceKind::Statistical {
             return Err(PackageRunError::Pending(super::PendingPackageFamily {
-                request_index: Some(index),
+                item: Some(super::PendingPackageItem::new(index, name, kind)),
                 family: super::PendingFamily::ProbabilityForm("missing-claim-profile"),
                 node: Some(declaration.clone()),
                 note: None,
@@ -97,7 +97,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     fsl_package::ProbabilityReadFailure::Form(
                         fsl_package::BareClauseRefusal::Pending { fact, node },
                     ) => PackageRunError::Pending(super::PendingPackageFamily {
-                        request_index: Some(index),
+                        item: Some(super::PendingPackageItem::new(index, name, kind)),
                         family: super::PendingFamily::ProbabilityForm(fact),
                         node: Some(node),
                         note: None,

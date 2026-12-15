@@ -215,7 +215,6 @@ baseline	fsl-analyze	field	analyze::document::effect_decision::SelectorRefusal::
 baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::family
 baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::node
 baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::note
-baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::request_index
 baseline	fsl-analyze	field	analyze::items::ModelItem::certificate
 baseline	fsl-analyze	field	analyze::items::ModelItem::engines
 baseline	fsl-analyze	field	analyze::items::ModelItem::replay
@@ -4290,7 +4289,6 @@ baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::from_parse
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::has_result
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::with_empty_analyze_members
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::with_empty_lifecycle_members
-baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::with_items
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocumentRead::accounting
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocumentRead::prove
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::accounting
