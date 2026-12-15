@@ -143,6 +143,7 @@ struct RefinementTarget<'a> {
 #[implements("FR-630-AC-12", "FR-630-AC-14")]
 #[implements("FR-1030-AC-13")]
 #[implements("FR-136-AC-15", "FR-940-AC-81")]
+#[implements("FR-255-AC-49")]
 fn run(
     index: RequestIndex,
     target: RefinementTarget<'_>,

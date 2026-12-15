@@ -113,6 +113,7 @@ pub(super) fn deadlock_item<'a>(
 #[implements("FR-1051-AC-4")]
 #[implements("FR-128-AC-20")]
 #[implements("FR-1051-AC-4", "FR-071-AC-34")]
+#[implements("FR-255-AC-49")]
 pub fn deadlock_model_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -338,6 +339,7 @@ impl<'a> PackageDeadlockSubject<'a> {
     /// `max_depth`, since a derived item is an exhaustive search (FSpec
     /// FR-368-AC-20).
     #[implements("FR-1051-AC-4")]
+    #[implements("FR-255-AC-49")]
     pub fn model_item(self) -> ModelItem<'a> {
         let subject = || ModelSubject {
             simulation: self.simulation(),

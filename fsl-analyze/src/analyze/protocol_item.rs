@@ -224,6 +224,7 @@ pub(super) fn has_non_atomic_access(
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
 #[implements("FR-621-AC-31")]
+#[implements("FR-255-AC-49")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
