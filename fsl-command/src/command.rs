@@ -1357,9 +1357,6 @@ pub enum RunCause {
     /// FR-644: a monitor run faulted.
     #[error("the monitor run faulted")]
     MonitorFault,
-    /// FR-644: the caller cancelled a monitor run.
-    #[error("the monitor run was cancelled")]
-    MonitorCancelled,
     /// FR-862: a `native-replay/1` request member is outside FSpec
     /// FR-336's replay request mapping, missing, or does not decode.
     #[error("invalid replay request: {0}")]
@@ -1660,7 +1657,6 @@ impl RunCause {
                 _ => Code::RuntimeInvariant,
             },
             Self::PlanOutputAdmission(_) => Code::ResourceExhausted,
-            Self::MonitorCancelled => Code::Cancelled,
             Self::AnalyzeFault | Self::MonitorFault | Self::ItemsFault => Code::RuntimeInvariant,
             Self::ReplayRequest(_) => Code::InvalidRequest,
             Self::ReplayBytes { cause, .. } => cause.code(),
@@ -1708,7 +1704,6 @@ impl RunCause {
             Self::AnalyzeFault => filament_semantic_value::catalog::Category::InternalFailure,
             Self::MonitorFault => filament_semantic_value::catalog::Category::InternalFailure,
             Self::ItemsFault => filament_semantic_value::catalog::Category::InternalFailure,
-            Self::MonitorCancelled => filament_semantic_value::catalog::Category::Incomplete,
             Self::ReplayBytes { cause, .. } => cause.category(),
             Self::Replay(failure) => failure.outcome.category(),
             Self::ReplayOutput { .. } => {
@@ -2511,7 +2506,6 @@ impl RunError {
             | RunCause::PlanOutputAdmission(_)
             | RunCause::AnalyzeFault
             | RunCause::MonitorFault
-            | RunCause::MonitorCancelled
             | RunCause::ReplayRequest(_)
             | RunCause::ReplayBytes { .. }
             | RunCause::UnknownRequirementClaim { .. }

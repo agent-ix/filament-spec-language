@@ -1596,10 +1596,6 @@ mod tests {
                 Some(super::cancel_cause(cause))
             );
         }
-        assert_eq!(
-            super::RunCause::MonitorCancelled.code().as_str(),
-            "cancelled"
-        );
     }
 
     #[trace("TC-769", "FR-285-AC-2")]

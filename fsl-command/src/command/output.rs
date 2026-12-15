@@ -707,7 +707,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
         ),
         RunCause::TlFault(_) => (types::Stage::Output, types::Details::Empty {}),
-        RunCause::AnalyzeFault | RunCause::MonitorFault | RunCause::MonitorCancelled => {
+        RunCause::AnalyzeFault | RunCause::MonitorFault => {
             (types::Stage::Output, types::Details::Empty {})
         }
         RunCause::ReplayRequest(_) | RunCause::ReplayBytes { .. } => {
@@ -2340,7 +2340,6 @@ mod tests {
             (RunCause::EmptyCompileProgram, serde_json::json!({})),
             (RunCause::AnalyzeFault, serde_json::json!({})),
             (RunCause::MonitorFault, serde_json::json!({})),
-            (RunCause::MonitorCancelled, serde_json::json!({})),
             (RunCause::ItemsFault, serde_json::json!({})),
             (
                 RunCause::TlFault("broken".to_owned()),
