@@ -5866,6 +5866,8 @@ fn read_outcome_document_owned_in_context(
     wire: serde_json::Value,
     context: Option<&DiagnosticReadContext<'_>>,
 ) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    use fsl_replay_base::outcome::recording;
+
     let mut accounting_omissions = Vec::new();
     if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
         for (index, item) in items.iter().enumerate() {
