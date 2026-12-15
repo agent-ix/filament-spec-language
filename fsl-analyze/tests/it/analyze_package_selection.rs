@@ -281,6 +281,49 @@ fn an_unknown_claim_over_a_package_settles_unknown_claim() {
     assert_eq!(run.exit, 20);
 }
 
+/// Without a recording, the invalid execution instance takes precedence even
+/// over an unknown name. A unique temporal declaration still supplies scope.
+#[trace("FSpec-FR-520-AC-22", "FSpec-FR-521-AC-2")]
+#[test]
+fn invalid_execution_instance_preserves_inferred_scope_on_both_routes() {
+    let ws = Workspace::new("package-execution-instance-axes");
+    let instance = json!({"authority": "runtime-B", "kind": "workflow-instance",
+        "identity": [0, 255, 128]});
+    let items = json!([
+        {"claim": "Bounded", "execution_instance": instance},
+        {"claim": "Bounded", "kind": "temporal-satisfaction", "execution_instance": instance},
+        {"claim": "CanInc", "execution_instance": instance},
+        {"claim": "Missing", "execution_instance": instance}
+    ]);
+    let source = analyze(&counter_request(&ws, &bounded(), items.clone()));
+    let (members, _) = package_request(&ws, &bounded(), items);
+    let package = analyze_members(&ws, "analyze-execution-instance.json", &members);
+    for run in [&source, &package] {
+        assert_eq!(run.exit, 20, "{}", run.document());
+        for index in 0..4 {
+            let item = run.item(index);
+            let diagnostic = &item["record"]["diagnostic"];
+            assert_eq!(diagnostic["code"], "invalid_runtime_input", "{item}");
+            assert_eq!(diagnostic["cause"], "invalid-value", "{item}");
+            assert_eq!(
+                diagnostic["detail"]["member"], "execution_instance",
+                "{item}"
+            );
+            assert!(item["request"].is_null(), "{item}");
+            if index < 2 {
+                assert_eq!(
+                    item["axes"],
+                    json!({"activation": "unavailable", "execution": null,
+                        "truth": null, "settlement": "unavailable"}),
+                    "{item}"
+                );
+            } else {
+                assert!(item.get("axes").is_none(), "{item}");
+            }
+        }
+    }
+}
+
 /// The same unpublished option prevents either request from being echoed.
 /// Only the inferred temporal capability has an activation scope.
 #[trace("FSpec-FR-521-AC-2")]
