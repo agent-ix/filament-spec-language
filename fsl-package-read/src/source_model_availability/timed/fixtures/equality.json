@@ -1,0 +1,55 @@
+{
+  "format": "filament.checked-handoff.equality/1",
+  "applications": [],
+  "facts": [],
+  "source_units": [
+    {
+      "structural_node": {
+        "package": "owner-retention",
+        "path": [
+          "ms"
+        ],
+        "ordinal": 2
+      },
+      "source_authority": "test",
+      "source_identity": "owner-retention",
+      "qualified_declaration": [
+        "ms"
+      ],
+      "unit_id": {
+        "kind": "declared",
+        "node": {
+          "package": "owner-retention",
+          "path": [
+            "ms"
+          ],
+          "ordinal": 2
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "owner-retention",
+        "path": [
+          "s"
+        ],
+        "ordinal": 2
+      },
+      "source_authority": "test",
+      "source_identity": "owner-retention",
+      "qualified_declaration": [
+        "s"
+      ],
+      "unit_id": {
+        "kind": "declared",
+        "node": {
+          "package": "owner-retention",
+          "path": [
+            "s"
+          ],
+          "ordinal": 2
+        }
+      }
+    }
+  ]
+}

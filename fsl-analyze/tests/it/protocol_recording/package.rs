@@ -141,7 +141,20 @@ fn with_subject_package_input<R>(
                             timestamp_unit: "ms".into(),
                         }
                     }
-                    _ => return None,
+                    TemporalProfile::FixedSampleFalseExtension => {
+                        use fsl_package::ClockExactNumber::Integer;
+                        ClockConfiguration::FixedSample {
+                            epoch: Integer {
+                                decimal: "0".into(),
+                            },
+                            period: Integer {
+                                decimal: "1".into(),
+                            },
+                            unit: "sample".into(),
+                        }
+                    }
+                    TemporalProfile::Timed => ClockConfiguration::Timed { unit: "s".into() },
+                    TemporalProfile::InfiniteTrace => return None,
                 };
                 Some(fsl_package::temporal_clock_selection(
                     graph.source().clone(),
@@ -908,5 +921,170 @@ fn admitted_package_await_keeps_actual_clock_bounds_and_empty_missing_reading_wi
             (rows[2].verdict, rows[2].witness.as_slice()),
             (RecordingVerdict::Pending, [].as_slice())
         );
+    });
+}
+
+fn sample_requirement(profile: &str, formula: &str) -> crate::protocol_system::Case {
+    let mut case = crate::protocol_system::Case::new(&flow(), &[0]);
+    let protocol = flow()
+        .replacen("record Ack { ok: Boolean; }\n", "", 1)
+        .replacen(
+            "run sequence Main {",
+            "requires temporal Seen;\nrun sequence Main {",
+            1,
+        );
+    let units = if profile == "timed" {
+        "dimension Time;\nunit s : Time = rational(1, 1);\n"
+    } else {
+        ""
+    };
+    let profiles = format!(
+        "{}profile t = \"filament.temporal.{profile}/v1\";\n",
+        crate::fill::PROTOCOL_PROFILE
+    );
+    let body = format!(
+        "{units}record Ack {{ ok: Boolean; }}\n\
+         temporal Seen using t over (a: Ack) clock \"events\" on origin {{ {formula} }}\n\
+         {protocol}"
+    );
+    case.checked = if profile == "timed" {
+        timed_requirement(&crate::fill::unit_text_with(&profiles, &body))
+    } else {
+        crate::fill::package_with(&profiles, &body)
+    };
+    case
+}
+
+// Bind the timed clock at checking as well as emission so only the recording
+// lacks progress evidence, and the temporal declaration itself is valid.
+fn timed_requirement(text: &str) -> fsl_package::CheckedPackage {
+    use crate::shared_world::{declarations, OperationClauses, UnitSource};
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    let packages = fsl_model_intake::package_input([crate::fill::document().as_slice()]).unwrap();
+    let source = UnitSource {
+        authority: "test",
+        identity: "flow",
+        path: "flow.fsl",
+    };
+    let clocks = std::collections::BTreeMap::from([(
+        "events".to_owned(),
+        fsl_package::ClockConfiguration::Timed { unit: "s".into() },
+    )]);
+    let checked = declarations(
+        text,
+        &source,
+        "package",
+        &packages,
+        OperationClauses::Parsed,
+        Vec::new(),
+    )
+    .expect("assemble timed Flow")
+    .with_clock_configurations(&clocks)
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("Seen has a timed clock");
+    fsl_package::CheckedPackage::link(checked)
+}
+
+fn sample_run(closure: &str) -> Value {
+    recording(
+        complete_observations(),
+        json!({"Buyer": [0], "Seller": [1, 2, 3]}),
+        closure,
+    )
+}
+
+fn assert_requirement(
+    case: &crate::protocol_system::Case,
+    closure: &str,
+    verdict: RecordingVerdict,
+    cause: Option<RecordingCause>,
+) {
+    both_case(case, "Flow", &sample_run(closure), |assessment| {
+        let mut rows = assessment
+            .obligations
+            .iter()
+            .filter(|row| row.obligation.kind == "requirement");
+        let row = rows.next().expect("Seen requirement");
+        assert_eq!(row.obligation.node.as_deref(), Some("temporal:0"));
+        assert_eq!(
+            (row.verdict, row.cause),
+            (verdict, cause),
+            "{closure}: {row:?}"
+        );
+        assert!(rows.next().is_none());
+    });
+}
+
+#[test]
+#[trace("FR-895-AC-72")]
+fn infinite_sample_requirement_reads_an_open_finite_prefix() {
+    let case = sample_requirement("infinite-trace", "always holds(a.ok)");
+    assert_requirement(&case, "open", RecordingVerdict::Pending, None);
+    assert_requirement(
+        &case,
+        "closed",
+        RecordingVerdict::Violated,
+        Some(RecordingCause::Missing),
+    );
+    let good = sample_requirement("infinite-trace", "eventually holds(a.ok)");
+    assert_requirement(&good, "open", RecordingVerdict::Satisfied, None);
+    let bad = sample_requirement("infinite-trace", "always holds(not a.ok)");
+    assert_requirement(
+        &bad,
+        "open",
+        RecordingVerdict::Violated,
+        Some(RecordingCause::Unexpected),
+    );
+}
+
+#[test]
+#[trace("FR-895-AC-72")]
+fn bounded_sample_requirements_use_false_extension_after_the_last_ack() {
+    // The send and receive supply exactly two true Ack samples.
+    for profile in [
+        "fixed-sample.false-extension",
+        "event-position.false-extension",
+    ] {
+        let within = sample_requirement(profile, "always[0,1] holds(a.ok)");
+        assert_requirement(&within, "closed", RecordingVerdict::Satisfied, None);
+        let beyond = sample_requirement(profile, "always[0,2] holds(a.ok)");
+        assert_requirement(
+            &beyond,
+            "closed",
+            RecordingVerdict::Violated,
+            Some(RecordingCause::Unexpected),
+        );
+    }
+}
+
+#[test]
+#[trace("FR-895-AC-73")]
+fn a_timed_requirement_refuses_a_finite_recording_without_progress() {
+    let case = sample_requirement("timed", "eventually[0 s, 5 s] holds(a.ok)");
+    let run = sample_run("closed").to_string();
+    let source = assess_recording(&case.checked, run.as_bytes(), Some(&workflow_key()), None)
+        .expect_err("the samples carry no time progress");
+    assert_eq!(source.code().code(), "invalid_runtime_input");
+    assert_eq!(source.code().cause(), "invalid-value");
+    assert!(source.to_string().contains("Seen"), "{source}");
+    with_package_input(&case, "Flow", |input, _| {
+        let refusal = recording_assessment_package(
+            input,
+            "Flow",
+            run.as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &Default::default(),
+        )
+        .expect_err("the package requires a timed trace");
+        assert_eq!(refusal.code(), source.code());
+        let detail = refusal.to_string();
+        assert!(detail.contains("Seen"), "{detail}");
+        assert!(detail.contains("timed"), "{detail}");
+        assert!(detail.contains("finite"), "{detail}");
     });
 }

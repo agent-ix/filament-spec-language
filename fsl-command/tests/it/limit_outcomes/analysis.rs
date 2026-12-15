@@ -385,7 +385,7 @@ fn replay_limits() {
 /// Exercise the recording evaluator with a temporal requirement over the
 /// recovery sample. A malformed observation must stop at recording intake.
 #[test]
-#[trace("FR-895-AC-53")]
+#[trace("FR-895-AC-53", "FR-895-AC-73")]
 fn recording_requirement_limits() {
     use fsl_foundation::{AccountingSetting, SettingName};
     let case = Case::new();
@@ -428,15 +428,14 @@ fn recording_requirement_limits() {
         diagnostic["detail"]["resource"], "work_units",
         "{diagnostic}"
     );
-    // A live-trace declaration over a sample is legal, but the supplied
-    // recording is finite. The monitor must report any profile refusal.
-    let live = source
-        .replace("event-position.false-extension", "infinite-trace")
+    // A finite sequence of Recovery samples carries no timestamps.
+    let stamped = source
         .replace(
-            "on each (trigger: Recovery) { always[0,0]",
-            "on origin { always",
-        );
-    case.write("program.fsl", live.as_bytes());
+            "event-position.false-extension",
+            "timestamped-event.finite-window",
+        )
+        .replace("on each (trigger: Recovery)", "on origin");
+    case.write("program.fsl", stamped.as_bytes());
     let profile = analyze(&path, Phase::Control);
     let detail = &profile.value["items"][0]["record"]["diagnostic"]["detail"]["detail"];
     assert!(
