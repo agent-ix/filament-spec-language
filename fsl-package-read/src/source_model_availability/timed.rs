@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Dense projection on the same admitted source-fault authority.
 
-use super::*;
+use super::{copy_id, UnavailableSourceModels};
+use crate::input_preparation::{InputPreparation, InputPreparationFailure};
+use crate::source_model_read::SourceModelInputReadError;
 use crate::{BareTimedModelFailure, TimedModelNodes, UrgencyNode};
 use filament_checked::model::operation::OperationTable;
+use filament_contract_model::CheckedNodeId;
 use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed task-availability lookup retains the original native first stop.
 
-use super::*;
+use super::{PendingPackageForm, UnavailableSourceModels};
 use filament_contract_model::{
-    CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-    NativeJoinLocusSource,
+    CheckedNodeId, CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind,
+    NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::{Cancel, CancelCause};
 use fsl_package_read::input_preparation::InputPreparationStop;
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package_read::source_model_read::SourceModelFault;
+use fsl_package_read::BarePackage;
 use ix_trace_rs::trace;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -158,9 +159,15 @@ fn stop(error: PendingPackageForm) -> CheckedTraversalBudgetError {
 fn task_availability_borrows_long_prefix_hits_and_late_misses_at_original_boundaries() {
     fixture(|bare, _, unavailable| {
         let (hit, ordinal) = selected_claim(bare);
-        // Use the late admitted claim itself with an absent occurrence, so
-        // the declaration fallback still traverses the long-prefix key.
-        let fallback = hit;
+        // The release's authenticated source owner exercises declaration-only
+        // fallback; the hit and independent miss retain their long-prefix keys.
+        let claim = bare
+            .package()
+            .schedulability_claims()
+            .find(|claim| claim.declaration() == hit)
+            .unwrap();
+        let binding = claim.release_bindings().next().unwrap();
+        let fallback = binding.operation_declaring_identity();
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let (expected_identity, expected_fault) =
             lookup(unavailable, hit, ordinal, &mut original, &Cancel::new())
@@ -237,7 +244,7 @@ fn task_availability_borrows_long_prefix_hits_and_late_misses_at_original_bounda
 #[test]
 #[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
 fn task_availability_observes_cancellation_inside_long_prefix_comparisons() {
-    fixture(|bare, packages, unavailable| {
+    fixture(|bare, packages, _unavailable| {
         let (key, ordinal) = selected_claim(bare);
         let live = Cancel::new();
         // This direct constructor reaches the selected_tasks=None availability

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Evaluation boundary for the reader-owned original source availability.
 
-use super::*;
+use super::PendingPackageForm;
 pub(super) use fsl_package_read::source_model_availability::UnavailableSourceModels;
 use fsl_package_read::source_model_read::SourceModelInputReadError;
 use ix_trace_rs::implements;
@@ -15,7 +15,6 @@ impl From<SourceModelInputReadError> for PendingPackageForm {
         }
     }
 }
-
 
 #[cfg(test)]
 mod task_lookup_tests;
