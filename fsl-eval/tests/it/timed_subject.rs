@@ -8692,7 +8692,6 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
     assert_eq!((refused.member, refused.code, refused.cause),
         ("clause", "invalid_model_binding", "malformed-declaration"));
     assert!(refused.details.is_none());
-    assert!(refused.original.is_none());
 }
 
 /// `document` with an enabled operation `pick`, whose parameter `p` is a

@@ -1162,6 +1162,7 @@ pub struct PackageModelInput<'p> {
     package: &'p BarePackage<'p>,
     world: std::sync::Arc<fsl_package_read::BareWorld>,
     value_worlds: std::sync::Mutex<Vec<std::sync::Arc<fsl_package_read::BareWorld>>>,
+    pub(in crate::simulation::model) model_test_preparation: std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
@@ -1327,8 +1328,14 @@ impl<'p> PackageModelInput<'p> {
         budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
-        self.reference_budget = Some((budget, identity));
+        let binding = (budget, identity);
+        self.model_test_preparation.get_mut().unwrap_or_else(|poisoned| poisoned.into_inner()).bind(&binding);
+        self.reference_budget = Some(binding);
         self
+    }
+
+    pub(in crate::simulation::model) fn model_test_cancel(&self) -> &filament_exact::Cancel {
+        &self.preparation_cancel
     }
     /// Borrow the world constructed by this input's original admission.
     /// No declaration, type environment or budget is rebuilt for mapping rows.
@@ -1881,6 +1888,7 @@ impl<'p> PackageModelInput<'p> {
             reference_budget: None,
             clock_declarations,
             value_worlds: std::sync::Mutex::new(Vec::new()),
+            model_test_preparation: std::sync::Mutex::new(Default::default()),
         })
     }
 

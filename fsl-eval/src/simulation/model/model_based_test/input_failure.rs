@@ -55,6 +55,16 @@ pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<Cat
     })
 }
 
+impl CatalogCoded for ModelBasedTestError {
+    fn catalog_code(&self) -> CatalogCode {
+        match self {
+            Self::RequestRefused(refusal) => CatalogCode::new(refusal.code, refusal.cause),
+            failure => package_failure_catalog(failure)
+                .unwrap_or_else(|| code(Code::RuntimeInvariant, "established-invariant-broken")),
+        }
+    }
+}
+
 fn selection(original: &BareSelectionFailure) -> CatalogCode {
     match original {
         BareSelectionFailure::NativeJoin(original) => original.limit().map_or_else(

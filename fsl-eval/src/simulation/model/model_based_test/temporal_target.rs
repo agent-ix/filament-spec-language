@@ -6,6 +6,7 @@ use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNode, Form
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::ClauseBinder;
 
+#[derive(Clone)]
 pub(super) enum TemporalTarget<'a> {
     Source(&'a CheckedTemporalClauseNode),
     Package {
@@ -16,7 +17,7 @@ pub(super) enum TemporalTarget<'a> {
 }
 
 impl<'a> TemporalTarget<'a> {
-    pub(super) fn package(
+    pub(super) fn prepare_package(
         input: &super::super::PackageModelInput<'_>,
         identity: &NodeKey,
         positions: u64,

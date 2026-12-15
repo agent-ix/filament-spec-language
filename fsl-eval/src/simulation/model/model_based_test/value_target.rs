@@ -6,14 +6,16 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
 
+#[derive(Clone)]
 enum Owner<'a> {
     Source(&'a fsl_package_base::CheckedPackage),
     Package {
         world: std::sync::Arc<fsl_package_read::BareWorld>,
-        projection: ReaderProtocolProjection,
+        projection: std::sync::Arc<ReaderProtocolProjection>,
     },
 }
 
+#[derive(Clone)]
 pub(super) struct ValueTarget<'a> {
     owner: Owner<'a>,
     name: String,
@@ -43,8 +45,8 @@ impl<'a> ValueTarget<'a> {
         })
     }
 
-    pub(super) fn package(
-        input: &'a super::super::PackageModelInput<'a>,
+    pub(super) fn prepare_package(
+        input: &super::super::PackageModelInput<'_>,
         identity: &NodeKey,
     ) -> Result<Option<Self>, ModelBasedTestError> {
         for bare in std::iter::once(input.package()).chain(input.package().dependency_views()) {
@@ -96,7 +98,7 @@ impl<'a> ValueTarget<'a> {
                     .iter()
                     .map(|parameter| parameter.node.clone())
                     .collect(),
-                owner: Owner::Package { world, projection },
+                owner: Owner::Package { world, projection: std::sync::Arc::new(projection) },
             }));
         }
         Ok(None)

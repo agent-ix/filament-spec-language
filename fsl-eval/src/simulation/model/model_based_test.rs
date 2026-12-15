@@ -26,9 +26,9 @@ use value_target::ValueTarget;
 mod temporal_target;
 use temporal_target::TemporalTarget;
 mod input_failure;
-use input_failure::package_failure_catalog;
 mod source_input;
 use source_input::source_owner;
+pub(in crate::simulation::model) mod preparation;
 use graph_reads::{function_name, state_clause_of};
 
 use crate::simulation::order::Expanded;
@@ -602,7 +602,7 @@ impl RootAdmission for NativeAdmission {
 }
 
 /// A whole-request refusal from the FR-752 entry, before any case runs.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("invalid model-based test request member {member}: {cause}")]
 pub struct ModelBasedTestRefusal {
     /// The request member at fault.
@@ -613,8 +613,6 @@ pub struct ModelBasedTestRefusal {
     pub cause: &'static str,
     /// Original unbounded roots, when admission requires finite universes.
     pub details: Option<crate::simulation::RequiresBound>,
-    /// The original native input failure, retained for its existing output adapter.
-    pub original: Option<Box<ModelBasedTestError>>,
 }
 
 const INVALID_RUNTIME_INPUT: &str = "invalid_runtime_input";
@@ -625,7 +623,6 @@ fn refuse(member: &'static str, cause: &'static str) -> ModelBasedTestRefusal {
         code: INVALID_RUNTIME_INPUT,
         cause,
         details: None,
-        original: None,
     }
 }
 
@@ -636,7 +633,6 @@ fn refuse_binding(member: &'static str) -> ModelBasedTestRefusal {
         code: "invalid_model_binding",
         cause: "malformed-declaration",
         details: None,
-        original: None,
     }
 }
 
@@ -647,19 +643,13 @@ fn refuse_fault() -> ModelBasedTestRefusal {
         code: "runtime_invariant",
         cause: "runtime-invariant",
         details: None,
-        original: None,
     }
 }
 
 #[implements("FR-752-AC-12")]
 fn refusal_of(error: ModelBasedTestError) -> ModelBasedTestRefusal {
-    if let Some(catalog) = package_failure_catalog(&error) {
-        return ModelBasedTestRefusal {
-            member: "clause", code: catalog.code(), cause: catalog.cause(),
-            details: None, original: Some(Box::new(error)),
-        };
-    }
     match error {
+        ModelBasedTestError::RequestRefused(original) => *original,
         ModelBasedTestError::NotSimulated(crate::simulation::NotSimulated::RequiresBound(
             bounds,
         ))
@@ -670,7 +660,6 @@ fn refusal_of(error: ModelBasedTestError) -> ModelBasedTestRefusal {
             code: "requires_bound",
             cause: "requires-bound",
             details: Some(bounds),
-            original: None,
         },
         ModelBasedTestError::InvalidClause { .. } => refuse("clause", "unknown-member"),
         ModelBasedTestError::InvalidLimit { member } => refuse(member, "invalid-value"),
@@ -778,8 +767,10 @@ fn run_selected_package_clause(
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
+    let selected = preparation::select(package, request)?;
+    let prepared = package.prepared_model_based_target(request, &selected)?;
     let identity = request_identity(request)?;
-    if let Some(target) = ValueTarget::package(package, identity).map_err(refusal_of)? {
+    if let preparation::PreparedTarget::Value(target) = prepared {
         if request.subject.is_some() {
             return Err(refuse("subject", "unknown-member"));
         }
@@ -793,29 +784,10 @@ fn run_selected_package_clause(
             request.exploration, request.position_limit, admission,
         ).map_err(refusal_of);
     }
-    let bare = package.package();
-    let frame_owner = std::iter::once(bare).chain(bare.dependency_views()).find(|owner| {
-        owner.package().resolved_graph().nodes.iter().any(|node| {
-        owner.node_key(&node.node_id).as_ref() == Some(identity)
-            && owner.package().node_kind(&node.node_id) == Some(
-                filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame),
-            )
-        })
-    });
-    let frame = frame_owner.map(|owner| owner.frame_operation(identity).map_err(|_| refuse_fault())).transpose()?;
-    let frame = frame.filter(|frame| package.input().operations.declared_by(frame.declaring.clone()).iter()
-        .any(|operation| operation.name() == frame.operation && !operation.effect().is_empty()));
-    use fsl_package_read::analysis_view::AnalysisView;
-    let temporal = bare.clause_names().iter().any(|row| bare.node_key(&row.declaration).as_ref() == Some(identity));
-    if package.state_clause_at(identity).is_none() && frame.is_none() && !temporal {
-        return Err(refuse("clause", "unknown-member"));
-    }
-    if request.max_trace_length.is_none() {
-        return Err(refuse("max_trace_length", "missing-member"));
-    }
+    let frame = match selected { preparation::Selection::State { frame, .. } => frame, _ => None };
     run_model_subject(
         package.input(), request, identity,
-        frame.map(|frame| (frame.declaring, frame.operation)), admission, cancel,
+        frame, admission, cancel,
     )
 }
 
@@ -1058,7 +1030,6 @@ fn cancelled() -> ModelBasedTestRefusal {
         code: "cancelled",
         cause: "cancelled",
         details: None,
-        original: None,
     }
 }
 
@@ -1071,7 +1042,6 @@ fn subject_refusal(failure: AdmissionFailure) -> ModelBasedTestRefusal {
                 code: record.catalog.code(),
                 cause: record.catalog.cause(),
                 details: None,
-                original: None,
             }
         }
         AdmissionFailure::Fault(_) => refuse_fault(),
@@ -1089,6 +1059,9 @@ impl ModelBasedTestResult {
 /// A model-based run could not complete.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelBasedTestError {
+    /// Request validation at the admitted native preparation boundary.
+    #[error(transparent)]
+    RequestRefused(Box<ModelBasedTestRefusal>),
     /// Original package temporal preparation failed before the trace oracle.
     #[error("package temporal clause {node:?}: {failure}")]
     PackageClause {
@@ -1587,7 +1560,7 @@ fn dispatch_model_based_test(
         );
     }
     let temporal = if let Some(package) = system.input().package_owner() {
-        TemporalTarget::package(package, identity, position_limit)?
+        package.prepared_temporal_target(identity, position_limit)
     } else {
         system.source_package().and_then(|package| package.checked().temporal_clauses().iter()
             .find(|clause| *clause.identity() == *identity)).map(TemporalTarget::Source)
@@ -4582,7 +4555,6 @@ fn partition_field_key(
             )
             .ok()?;
             let ordinal = system
-                .evaluator()
                 .own_field_ordinal(&owner, attribute.field().name())
                 .and_then(|ordinal| u32::try_from(ordinal).ok())?;
             if node == partition.node && ordinal == *wanted_ordinal {

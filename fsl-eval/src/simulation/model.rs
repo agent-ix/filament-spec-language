@@ -2680,7 +2680,6 @@ impl<'a> ModelSystem<'a> {
                 )
                 .ok()?;
                 let ordinal = self
-                    .evaluator()
                     .own_field_ordinal(&owner, &field.name)
                     .and_then(|ordinal| u32::try_from(ordinal).ok())?;
                 Some(DomainKey::Node {
@@ -5314,6 +5313,25 @@ impl<'a> ModelSystem<'a> {
     }
 
     #[implements("FR-281-AC-22", "FR-120-AC-38")]
+    pub(crate) fn own_field_ordinal(&self, owner: &EffectiveId, name: &str) -> Option<usize> {
+        if let Some(ordinal) = self.evaluator().own_field_ordinal(owner, name) {
+            return Some(ordinal);
+        }
+        let mut names = self.types.attributes(owner.clone()).into_iter().flatten()
+            .filter(|attribute| attribute.owner() == *owner)
+            .map(|attribute| attribute.field().name().to_owned()).collect::<Vec<_>>();
+        for timed in self.input.timed_models {
+            for clock in timed.clocks().iter().filter(|clock| clock.owner() == owner) {
+                if let Some(filament_checked::model::timed::ClockPlaceStep::Field(name)) = clock.path().first() {
+                    names.push(name.clone());
+                }
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        names.binary_search_by(|candidate| candidate.as_str().cmp(name)).ok()
+    }
+
     fn member_domains(&self, preserve_types: bool) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
         let mut roots = Vec::new();
         let mut root = |node: Option<NodeKey>, base: Vec<u32>, value_type: &ValueType| {
@@ -5468,12 +5486,8 @@ impl<'a> ModelSystem<'a> {
                     continue;
                 };
                 let owner = attribute.owner();
-                let mut own_names = self.types.attributes(owner.clone()).into_iter().flatten()
-                    .filter(|candidate| candidate.owner() == owner)
-                    .map(|candidate| candidate.field().name().to_owned()).collect::<Vec<_>>();
-                own_names.sort_unstable();
-                let Some(ordinal) = own_names.binary_search_by(|name| name.as_str().cmp(attribute.field().name()))
-                    .ok().and_then(|ordinal| u32::try_from(ordinal).ok())
+                let Some(ordinal) = self.own_field_ordinal(&owner, attribute.field().name())
+                    .and_then(|ordinal| u32::try_from(ordinal).ok())
                 else {
                     continue;
                 };
@@ -5504,8 +5518,7 @@ impl<'a> ModelSystem<'a> {
         }
         for (owner, named) in &clock_fields {
             for (name, key) in named {
-                if let Some(ordinal) = self.input.evaluator
-                    .own_field_ordinal(owner, name)
+                if let Some(ordinal) = self.own_field_ordinal(owner, name)
                     .and_then(|ordinal| u32::try_from(ordinal).ok())
                 {
                     field_homes.insert(key, (owner.clone(), ordinal));
