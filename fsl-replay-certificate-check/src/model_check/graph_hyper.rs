@@ -138,6 +138,7 @@ impl<'a> ExistentialCheckSubject<'a> {
 }
 /// Replay HP-5 under the profile of the independently resolved clause.
 #[implements("FR-940-AC-17")]
+#[implements("FR-170-AC-12")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn replay_evidence<S>(
     system: &ModelSystem<'_>,
@@ -318,6 +319,7 @@ fn closed_shape(reason: &'static str) -> ReplayRefusal {
     refused(ModelTraceRefusal::HyperShape { reason })
 }
 
+#[implements("FR-170-AC-12")]
 fn closed_poll(cancel: &Cancel) -> Result<(), ReplayRefusal> {
     if cancel.poll() {
         return Err(cancel
@@ -330,6 +332,7 @@ fn closed_poll(cancel: &Cancel) -> Result<(), ReplayRefusal> {
 
 /// A single tree has one fewer edge than nodes. Check each edge before
 /// admitting its child, with the root consuming only a state.
+#[implements("FR-170-AC-12")]
 fn closed_limit(
     nodes: usize,
     max_states: usize,
@@ -351,6 +354,7 @@ fn closed_limit(
 }
 
 impl ClosedReplay<'_, '_> {
+    #[implements("FR-170-AC-12")]
     fn check<S>(&self, evidence: &GraphEvidence<S>) -> Result<GraphReplayResult, ReplayRefusal> {
         closed_poll(self.inputs.cancel)?;
         let initials = self
@@ -408,6 +412,7 @@ impl ClosedReplay<'_, '_> {
 
     /// Keep one current trace and a stack of remaining branches. A witness
     /// follows only its recorded steps, irrespective of how it was found.
+    #[implements("FR-170-AC-12")]
     fn walk(
         &self,
         index: usize,

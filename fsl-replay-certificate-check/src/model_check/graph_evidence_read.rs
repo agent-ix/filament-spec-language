@@ -379,6 +379,7 @@ fn path(
 
 /// One witness per initial state, in initial-state order, each a lasso exactly
 /// when the claim is an infinite-trace single existential.
+#[implements("FR-170-AC-12")]
 fn witnesses(
     written: &[GraphWitnessDocument],
     subject: &EvidenceSubject<'_, '_>,
