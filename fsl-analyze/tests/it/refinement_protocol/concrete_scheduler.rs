@@ -157,7 +157,7 @@ fn protocol_scc_adversarial_scheduler_returns_violation() {
 #[test]
 fn protocol_unfair_trace_is_refused_by_replay() {
     let unit = unit();
-    let trace = starving(&unit);
+    let mut trace = starving(&unit);
     let fair = world(&unit, "");
     let cancel = Cancel::new();
     let request = RefinementReplayRequest {
@@ -173,6 +173,27 @@ fn protocol_unfair_trace_is_refused_by_replay() {
         retained: None,
         limits: ModelCheckLimits::default(),
     };
+    // The adversarial envelope carries no scheduler assumptions. Separate
+    // that mismatch from the unfair loop under the target's actual set.
+    let mismatch = replay_refinement_trace(&request, &trace);
+    let Err(ReplayRefusal::ModelTrace(reason)) = mismatch else {
+        panic!("expected the scheduler assumptions to differ: {mismatch:?}");
+    };
+    let ModelTraceRefusal::ProtocolFairnessSet {
+        payload,
+        recompiled,
+    } = *reason
+    else {
+        panic!("expected a fairness set mismatch: {reason:?}");
+    };
+    assert!(payload.is_empty());
+    assert!(recompiled
+        .iter()
+        .any(|member| member.origin() == FairnessOrigin::Scheduler));
+    trace.fairness = recompiled
+        .into_iter()
+        .map(fsl_replay::ConcreteFairness::Protocol)
+        .collect();
     let replay = replay_refinement_trace(&request, &trace);
     let Err(ReplayRefusal::ModelTrace(failure)) = replay else {
         panic!("unfair trace: {replay:?}")
