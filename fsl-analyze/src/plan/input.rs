@@ -326,6 +326,7 @@ fn package_claim<'p>(
     let root = package.model.package();
     let mut package_found = false;
     for (owner, declaring) in std::iter::once(root).chain(root.dependency_views()).enumerate() {
+        package_found |= declaring.package().name() == node.claim.node.package;
         for (index, candidate) in declaring.package().resolved_graph().nodes.iter().enumerate() {
             if candidate.node_id.package.as_ref() != node.claim.node.package.as_str() {
                 continue;

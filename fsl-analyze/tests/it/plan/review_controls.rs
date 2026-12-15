@@ -244,7 +244,7 @@ fn the_second_step_retains_the_original_typed_cumulative_denial() {
     use filament_contract_model::{CheckedTraversalBudgetError, NativeJoinChargeKind};
     use fsl_eval::simulation::model::{ModelBasedTestError, PendingPackageForm};
     use fsl_package::input_preparation::InputPreparationStop;
-    let world = value_world("Int[0,1]");
+    let world = value_world_with("function Subject using v(): Boolean pure { 1 = 1 }\n");
     let mut document = selected_plan(
         &world,
         &[
@@ -299,7 +299,10 @@ fn the_second_step_retains_the_original_typed_cumulative_denial() {
                         failure: Some(failure),
                         ..
                     }) => failure.to_string(),
-                    Some(PlanResult::ModelBasedTest(record)) => format!("{:?}", record.evidence),
+                    Some(PlanResult::ModelBasedTest(record)) => format!(
+                        "{:?}, cause {:?}, counts {:?}, discarded {:?}",
+                        record.evidence, record.cause, record.counts, record.discarded_by
+                    ),
                     _ => "other result".to_owned(),
                 }
             ))
@@ -350,6 +353,9 @@ fn the_second_step_retains_the_original_typed_cumulative_denial() {
     assert_eq!(Some(denied), retained_denied);
     assert_eq!(Some(locus), retained_locus);
     assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+    assert_eq!(paid.work, allowance);
+    assert_eq!(denied.amount, 1);
+    assert_eq!(paid.work + 1, measured.work);
     assert!(u128::from(paid.work) + denied.amount > u128::from(allowance));
     assert_eq!(
         locus.source,
