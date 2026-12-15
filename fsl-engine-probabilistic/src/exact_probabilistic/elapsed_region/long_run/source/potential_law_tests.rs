@@ -10,7 +10,10 @@ use ix_trace_rs::trace;
 
 fn not_markov(error: Error) -> Box<fsl_eval::simulation::model::NotMarkov> {
     match error {
-        Error::Product(ProductRefusal::NotMarkov(cause)) => cause,
+        Error::Product(error) => match *error {
+            ProductRefusal::NotMarkov(cause) => cause,
+            other => panic!("expected NotMarkov, got {other:?}"),
+        },
         other => panic!("expected native NotMarkov, got {other:?}"),
     }
 }
@@ -442,7 +445,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                     match ticks {
                         0 => assert!(!comparison.unwrap(), "same native model and physical clock value"),
                         1 => assert!(comparison.unwrap(), "same model but reset0 differs from carried1"),
-                        2 => assert!(matches!(comparison, Err(Error::Kernel(crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage))), "saturation never invents clock equality"),
+                        2 => assert!(matches!(comparison, Err(Error::Kernel(error)) if matches!(error.as_ref(), crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage)), "saturation never invents clock equality"),
                         _ => unreachable!(),
                     }
                     Ok(())

@@ -349,10 +349,10 @@ fn general_ready_source_qualification_keeps_original_spent_storage_and_late_canc
                         Err(Error::Document(ProbabilityDocumentError::Accounting(_)))
                     ));
                 } else {
-                    assert!(matches!(result, Err(Error::Product(ProductRefusal::Stopped(
+                    assert!(matches!(result, Err(Error::Product(error)) if matches!(error.as_ref(), ProductRefusal::Stopped(
                         crate::exact_probabilistic::ProductStop::Limit {
                             limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes, value,
-                        }))) if value == paid));
+                        }) if *value == paid)));
                 }
                 assert_eq!(*storage, paid);
                 assert_eq!(source.product.decided.len(), decisions);
