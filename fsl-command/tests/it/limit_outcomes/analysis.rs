@@ -230,18 +230,33 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                         "{}",
                         outcome.value
                     );
-                    assert_eq!(
-                        outcome.value["details"]["setting"],
-                        name.name(),
-                        "{}",
-                        outcome.value
-                    );
-                    assert_eq!(
-                        outcome.value["details"]["bound"],
-                        bound.to_string(),
-                        "{}",
-                        outcome.value
-                    );
+                    // E4 can stop at source capture before item settlement.
+                    // Its command error carries a source locus in details.
+                    let value = &outcome.value;
+                    if matches!(
+                        name,
+                        Setting::EmitUseLocationWorkUnits | Setting::EmitUseLocationStorage
+                    ) {
+                        let cause = if name == Setting::EmitUseLocationWorkUnits {
+                            "work-budget-exceeded"
+                        } else {
+                            "logical-storage-exceeded"
+                        };
+                        assert_eq!(value["stage"], "emit", "{value}");
+                        assert_eq!(value["cause"], cause, "{value}");
+                        let message = value["message"].as_str().expect("E4 diagnostic");
+                        assert!(
+                            message.contains(&format!("--limit {}=", name.name())),
+                            "{value}"
+                        );
+                        assert!(
+                            message.contains(&format!("limit {bound} reached")),
+                            "{value}"
+                        );
+                    } else {
+                        assert_eq!(value["details"]["setting"], name.name(), "{value}");
+                        assert_eq!(value["details"]["bound"], bound.to_string(), "{value}");
+                    }
                 }
                 outcome
             }
