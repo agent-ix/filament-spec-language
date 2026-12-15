@@ -2267,6 +2267,7 @@ impl RecordingObservationStorage {
 impl TerminalStorage<std::convert::Infallible> {
     test_support_public!(pub(crate),
     /// Build fixture observations without granting settlement authority.
+    #[implements("FR-289-AC-3")]
     fn from_value(request_index: RequestIndex, value: TerminalValue) -> Self {
         Self::without_backend(request_index, value)
     }
