@@ -1109,7 +1109,7 @@ fn witness_json(
                         for (index, field) in array(&value["fields"], pointer)?.iter().enumerate() {
                             read.poll()?;
                             let slot = &field["slot"];
-                            let form = slot_form(slot, pointer)?;
+                            let form = slot_form(slot, &format!("{pointer}/fields/{index}/slot"))?;
                             if form == SlotForm::Present {
                                 children.push((
                                     &slot["value"],

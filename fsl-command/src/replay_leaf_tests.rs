@@ -166,7 +166,7 @@ fn corpus_nested_defect_paths_and_declaration_precedence_are_distinct() {
 fn corpus_domain_keeps_ordered_keys_bounds_and_row_cancellation() {
     let (graph, node) = tuple_graph();
     let value = json!({"domain":{"kind":"node", "node":node, "path":["2","0","3"]},
-        "kind":null,"bound":{"kind":"variants", "members":["Z","A"]}});
+        "kind":null,"bound":{"kind":"variants", "members":["A","Z"]}});
     let raw = serde_json::to_vec(&value).unwrap();
     let limit = ReplayLimits {
         input_bytes: raw.len() as u64,

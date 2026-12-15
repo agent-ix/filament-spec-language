@@ -102,6 +102,22 @@ fn frame_preparation_retains_genuine_site_models_and_releases_original_wire() {
 }
 
 #[test]
+fn frame_preparation_transfer_has_the_existing_execution_signature() {
+    fn route(
+        wire: ReplayRequestWire,
+        caller: &CallerLimits,
+        envelope: &WitnessEnvelope<FrameCounterexample>,
+    ) -> Result<FrameReplayResult, FrameReplayPreparationRefusal> {
+        let prepared = prepare_frame_replay_selection(&wire, caller, &Cancel::new())?;
+        let models = prepared.into_model_inputs();
+        replay_frame(wire, &models, envelope, caller.replay).map_err(Into::into)
+    }
+    // Type-check the real consuming route; this interface control dispatches
+    // no frame and does not manufacture a counterexample.
+    let _route = route;
+}
+
+#[test]
 fn frame_preparation_keeps_raw_accounting_and_does_not_admit_proving_grants() {
     let mut wire = fixture();
     wire.accounting_limits.work_units = u64::MAX;

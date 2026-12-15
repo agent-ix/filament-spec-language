@@ -47,9 +47,9 @@ pub enum FrameReplayPreparationRefusal {
         /// The selected native obligation, when available.
         selected: Option<ObligationIdentity>,
         /// The original operation target.
-        requested_operation: FrameOperation,
+        requested_operation: Box<FrameOperation>,
         /// The selected declaring operation, when available.
-        selected_operation: Option<FrameOperation>,
+        selected_operation: Option<Box<FrameOperation>>,
     },
     /// The original supplied token's cause.
     #[error("frame preparation cancelled: {0:?}")]
@@ -144,8 +144,8 @@ pub fn prepare_frame_replay_selection<'request>(
             reason,
             requested: request.obligation_identity.clone(),
             selected: site.map(|site| site.obligation_identity().clone()),
-            requested_operation: operation.clone(),
-            selected_operation: site.map(|site| site.frame_operation.clone()),
+            requested_operation: Box::new(operation.clone()),
+            selected_operation: site.map(|site| Box::new(site.frame_operation.clone())),
         };
     let [model, object] = operation.object.segments() else {
         return Err(refusal(FrameReplayAssociationReason::Operation, None));
