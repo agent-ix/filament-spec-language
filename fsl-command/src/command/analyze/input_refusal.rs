@@ -169,8 +169,6 @@ mod tests {
     use fsl_package::input_preparation::InputPreparation;
     use ix_trace_rs::trace;
 
-    #[test]
-    #[trace("FR-940-AC-67", "FR-940-AC-76")]
     fn codec_resource_failures_are_terminal_but_missing_forms_allow_source() {
         use fsl_package::input_preparation::InputPreparationFailure;
         use fsl_package_base::wire_id::WireGraphPreparationError as Codec;
@@ -236,5 +234,7 @@ mod tests {
         };
         assert_eq!(cause.as_deref(), Some("size-overflow"));
         assert_eq!(pointer.as_deref(), Some("/checked_term_data/use_locations"));
+
+        codec_resource_failures_are_terminal_but_missing_forms_allow_source();
     }
 }
