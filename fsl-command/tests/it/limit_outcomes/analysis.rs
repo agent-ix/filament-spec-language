@@ -342,7 +342,7 @@ fn replay_limits() {
 /// Exercise the recording evaluator with a temporal requirement over the
 /// recovery sample. A malformed observation must stop at recording intake.
 #[test]
-#[trace("FR-895-AC-53")]
+#[trace("FR-895-AC-53", "FR-895-AC-73")]
 fn recording_requirement_limits() {
     use fsl_foundation::{AccountingSetting, SettingName};
     let case = Case::new();
