@@ -44,7 +44,7 @@ fn paths(part: Part, items: Value) -> (Case, [Value; 2]) {
         Part::FlatRank => ("n != 1", "b != 1", "x = 0 and y = 1", "0"),
     };
     let source = format!(
-        "{SOURCE}{SIBLING}
+        "{SIBLING}
 function SameBody using values(n: Integer): Boolean pure {{ {property} }}
 predicate P using values(n: Integer): Boolean {{ {property} }}
 predicate B using values(b: Integer): Boolean {{ {base} }}
@@ -54,6 +54,11 @@ induction Second of P {{ base B; step S; order O; }}
 function Ordinary using values(n: Int[0,3]): Boolean pure {{ n <= 3 }}
 "
     );
+    paths_for_source(&source, items)
+}
+
+fn paths_for_source(source: &str, items: Value) -> (Case, [Value; 2]) {
+    let source = format!("{SOURCE}{source}");
     let source_input = request(items);
     let (case, _) = counter(source.as_bytes(), &source_input);
     let compile = json!({"format":"native-compile/1","request":{
@@ -64,7 +69,7 @@ function Ordinary using values(n: Int[0,3]): Boolean pure {{ n <= 3 }}
     command::compile(&command::CompileRequest::new(
         &case.json("compile.json", &compile),
     ))
-    .expect("emit both checked inductions");
+    .expect("emit checked inductions");
     let mut package = source_input.clone();
     package["request"]
         .as_object_mut()
@@ -141,6 +146,10 @@ impl ExternalProvider for Witness {
 }
 
 fn provider(part: Part, parameters: Arc<OnceLock<Parameters>>) -> Engine {
+    induction_engine(Box::new(Witness { part, parameters }))
+}
+
+fn induction_engine(provider: Box<dyn ExternalProvider>) -> Engine {
     let descriptor = BackendDescriptor::new(
         Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
         ProviderOrigin::Linked,
@@ -157,7 +166,7 @@ fn provider(part: Part, parameters: Arc<OnceLock<Parameters>>) -> Engine {
     Engine::external(
         descriptor,
         BackendTool::new(BACKEND, "1").unwrap(),
-        Box::new(Witness { part, parameters }),
+        provider,
     )
     .unwrap()
 }
@@ -378,3 +387,6 @@ fn equal_ranks_do_not_refute_an_induction_step() {
 fn structural_induction_proves_without_claiming_certification() {
     exercise(Part::Proof);
 }
+
+mod domains;
+mod enumeration;

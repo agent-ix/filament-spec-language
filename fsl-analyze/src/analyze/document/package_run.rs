@@ -2853,18 +2853,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
             ClauseTarget::Unread(refusal) => return Err(shape_refusal(format!("{refusal:?}"))),
         };
-        // Union and enum domains use the admitted world's complete member
-        // identities and the source route's bounded value enumeration.
-        if !target.parameters().iter().all(|parameter| {
-            matches!(
-                parameter.domain(),
-                fsl_replay::value_check::ParameterDomain::Boolean
-                    | fsl_replay::value_check::ParameterDomain::Integers(_)
-                    | fsl_replay::value_check::ParameterDomain::Unbounded
-                    | fsl_replay::value_check::ParameterDomain::Values(_)
-                    | fsl_replay::value_check::ParameterDomain::Union(_)
-            )
-        }) {
+        // Induction negotiates over the full declared type, even when it cannot be enumerated.
+        if target.induction().is_none()
+            && target.parameters().iter().any(|parameter| {
+                matches!(
+                    parameter.domain(),
+                    fsl_replay::value_check::ParameterDomain::Unsupported(_)
+                )
+            })
+        {
             let shape = target
                 .parameters()
                 .iter()
