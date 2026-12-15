@@ -572,11 +572,17 @@ fn an_undefined_terminal_retains_an_uncovered_entry_valuation() {
     let control = fixture("true");
     let certificate = proved(run(control.request()));
     with_routes(&world, |simulation| {
+        let route = if simulation.source_package().is_some() {
+            "source"
+        } else {
+            "package"
+        };
         let outcome = run(simulation.clone());
+        let checked = check_over(&world, simulation, &certificate);
         let record = settled(&world, &outcome);
         assert!(
             matches!(record.value(), TerminalValue::Refuted),
-            "{record:?}; {outcome:?}"
+            "{route} producer {outcome:?}, settlement {record:?}, checker {checked:?}"
         );
         let ZoneCheckOutcome::Violated { counterexample, .. } = outcome else {
             panic!("the uncovered entry refutes: {outcome:?}")
@@ -599,12 +605,15 @@ fn an_undefined_terminal_retains_an_uncovered_entry_valuation() {
             settled(&world, &forged_outcome).value(),
             TerminalValue::Refuted
         ));
-        assert!(matches!(
-            check_over(&world, simulation, &certificate),
-            Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
-                rule: CertificateRule::BadState,
-                ..
-            }))
-        ));
+        assert!(
+            matches!(
+                checked,
+                Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
+                    rule: CertificateRule::BadState,
+                    ..
+                }))
+            ),
+            "{route} checker {checked:?}"
+        );
     });
 }
