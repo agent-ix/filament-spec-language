@@ -110,6 +110,55 @@ fn corpus_nested_task_cancellation_returns_no_partial_value() {
     assert_eq!(polls.load(Ordering::SeqCst), 13);
 }
 
+#[test]
+fn corpus_native_record_field_name_keeps_original_row_and_admission_order() {
+    let (graph, declaration) = tuple_graph();
+    for first_slot in [
+        json!({"kind":"absent"}),
+        json!({"kind":"present","value":{"kind":"boolean","value":"bad"}}),
+    ] {
+        let record = json!({"kind":"record","declaration":declaration,"fields":[
+            {"name":"ok","slot":first_slot}, {"name":false,"slot":{"kind":"absent"}}
+        ]});
+        for (value, inner) in [
+            (record.clone(), "/v/fields/1/name"),
+            (
+                json!({"kind":"option","value":record}),
+                "/v/value/fields/1/name",
+            ),
+        ] {
+            match read_corpus_witness_value(
+                &serde_json::to_vec(&value).unwrap(),
+                "/v",
+                &graph,
+                ReplayLimits::default(),
+                &Cancel::new(),
+            ) {
+                Err(ReplayLeafReadError::Request { pointer, defect }) => {
+                    assert_eq!(pointer, "/v");
+                    assert_eq!(defect.pointer(), inner);
+                    assert_eq!(defect.message(), "Shape");
+                }
+                other => panic!("original native record row fault required: {other:?}"),
+            }
+        }
+    }
+    let valid = json!({"kind":"record","declaration":declaration,"fields":[
+        {"name":"ok","slot":{"kind":"absent"}}, {"name":"later","slot":{"kind":"absent"}}
+    ]});
+    let value = read_corpus_witness_value(
+        &serde_json::to_vec(&valid).unwrap(),
+        "/v",
+        &graph,
+        ReplayLimits::default(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert!(
+        matches!(value, WitnessValue::Record { fields, .. } if fields.len() == 2 && fields[0].name == "ok" && fields[1].name == "later" && fields.iter().all(|field| matches!(field.slot, fsl_replay::WitnessSlot::Absent)))
+    );
+}
+
 fn tuple_graph() -> (fsl_replay::WireGraph, Value) {
     let key = filament_exact::NodeKey::new(
         "fixture",

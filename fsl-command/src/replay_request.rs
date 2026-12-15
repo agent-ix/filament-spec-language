@@ -1031,11 +1031,16 @@ fn witness_with(
                     fsl_replay::BoundedWitnessReadError::Value(error) => {
                         LeafFailure::Request(RequestDefect::new(pointer, format!("{error:?}")))
                     }
-                    fsl_replay::BoundedWitnessReadError::LocatedValue { fault, visit } => {
-                        LeafFailure::Request(RequestDefect::new(
-                            &locations.pointer(pointer, visit),
-                            format!("{fault:?}"),
-                        ))
+                    fsl_replay::BoundedWitnessReadError::LocatedValue {
+                        fault,
+                        visit,
+                        record_field_name,
+                    } => {
+                        let mut location = locations.pointer(pointer, visit);
+                        if let Some(index) = record_field_name {
+                            location.push_str(&format!("/fields/{index}/name"));
+                        }
+                        LeafFailure::Request(RequestDefect::new(location, format!("{fault:?}")))
                     }
                 },
             )

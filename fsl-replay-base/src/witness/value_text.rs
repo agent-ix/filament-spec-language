@@ -30,6 +30,8 @@ pub enum BoundedWitnessReadError {
         fault: EntryFault,
         /// The original native witness preorder occurrence.
         visit: usize,
+        /// A failing record-field name row within that original visit.
+        record_field_name: Option<usize>,
     },
     /// Native converted bytes exceeded the replay reader ceiling.
     Bound(crate::bounds::BoundExceeded),
@@ -740,15 +742,26 @@ impl WitnessValue {
             },
         )?;
         let mut visit = 0;
+        let mut record_field_name = None;
         let mut collections = Vec::new();
-        let value = build_located(document.root(), &mut visit, &mut collections)
-            .map_err(|fault| BoundedWitnessReadError::LocatedValue { fault, visit })?;
+        let value = build_located(
+            document.root(),
+            &mut visit,
+            &mut collections,
+            &mut record_field_name,
+        )
+        .map_err(|fault| BoundedWitnessReadError::LocatedValue {
+            fault,
+            visit,
+            record_field_name,
+        })?;
         let mut collection = None;
         check_collections_located(&canonical, &mut collection).map_err(
             |fault| match collection {
                 Some(index) => BoundedWitnessReadError::LocatedValue {
                     fault,
                     visit: collections[index],
+                    record_field_name: None,
                 },
                 None => Value(fault),
             },
@@ -1122,7 +1135,7 @@ fn check_object(
 
 /// The value `root` holds, read on an explicit heap stack.
 fn build(root: NodeRef<'_>) -> Result<WitnessValue, EntryFault> {
-    build_located(root, &mut 0, &mut Vec::new())
+    build_located(root, &mut 0, &mut Vec::new(), &mut None)
 }
 
 #[implements("FR-862-AC-13")]
@@ -1130,6 +1143,7 @@ fn build_located(
     root: NodeRef<'_>,
     location: &mut usize,
     collections: &mut Vec<usize>,
+    record_field_name: &mut Option<usize>,
 ) -> Result<WitnessValue, EntryFault> {
     let mut pending = vec![Step::Visit(root)];
     let mut values: Vec<WitnessValue> = Vec::new();
@@ -1140,7 +1154,13 @@ fn build_located(
             Step::Visit(node) => {
                 *location = next_visit;
                 next_visit += 1;
-                visit(node, &mut pending, &mut values, *location)?;
+                visit(
+                    node,
+                    &mut pending,
+                    &mut values,
+                    *location,
+                    record_field_name,
+                )?;
             }
             Step::Option { present } => {
                 let inner = if present {
@@ -1271,6 +1291,7 @@ fn visit<'d>(
     pending: &mut Vec<Step<'d>>,
     values: &mut Vec<WitnessValue>,
     location: usize,
+    record_field_name: &mut Option<usize>,
 ) -> Result<(), EntryFault> {
     let Node::Object(first) = node.node() else {
         return Err(EntryFault::Shape);
@@ -1399,9 +1420,17 @@ fn visit<'d>(
             let declaration = declaration_member(&members, "name")?;
             let mut fields = Vec::new();
             let mut present = Vec::new();
-            for entry in array_of(member(&members, "fields")?)? {
+            for (index, entry) in array_of(member(&members, "fields")?)?
+                .into_iter()
+                .enumerate()
+            {
                 let parts = exact_object(entry, &["name", "value"])?;
-                let name = string_member(&parts, "name")?.to_owned();
+                let name = string_member(&parts, "name")
+                    .map_err(|fault| {
+                        *record_field_name = Some(index);
+                        fault
+                    })?
+                    .to_owned();
                 let slot = member(&parts, "value")?;
                 let kind = match slot.node() {
                     Node::Null => SlotKind::Absent,
