@@ -14,6 +14,7 @@
 //! not exercised here; and a counterexample of those hand-built letters is
 //! not replayed through an authored clause node (FR-337).
 
+#[path = "model_check/spill_order.rs"]
 mod spill_order;
 
 use crate::counter::CounterStarts as _;
