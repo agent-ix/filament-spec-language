@@ -88,6 +88,9 @@ pub fn append_policy_state(
     Ok(())
 }
 
+/// The original history index, keyed by policy and complete state-key sequence.
+pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>), usize)>;
+
 /// Retain an original history using its complete native state-key sequence.
 /// Index growth, compared bytes, insertion movement and the returned monitor
 /// are admitted before publishing a new history id. Existing ids remain stable.
@@ -100,7 +103,7 @@ pub fn retain_policy_trace(
     policy: usize,
     prefix: Vec<ModelSimState>,
     traces: &mut Vec<Vec<ModelSimState>>,
-    index: &mut Vec<((usize, Vec<Vec<u8>>), usize)>,
+    index: &mut PolicyTraceIndex,
     meter: &mut Meter,
 ) -> Result<Vec<u8>, PolicyStateError> {
     let cancel = cancellation(system, meter);
