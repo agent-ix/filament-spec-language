@@ -1570,6 +1570,23 @@ mod tests {
     use super::severity_exit;
     use ix_trace_rs::trace;
 
+    // The handle can trip between the stream's last cause() and finish's
+    // own cancellation check. Feed that exact stop to the command adapter.
+    #[test]
+    #[trace("FR-285-AC-3")]
+    fn cancellation_at_monitor_finish_is_incomplete() {
+        use filament_exact::CancelCause;
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let failure = super::cause_of(super::StageFailure::Cancelled(cause));
+            let error = super::RunError::new(failure, crate::Sources::default());
+            let outcome = error.outcome_document(fsl_replay::Operation::Monitor);
+            let value = error.value().unwrap();
+            assert_eq!(outcome.category().exit_code(), 22);
+            assert_eq!(value["code"], "cancelled", "exit 22 {value}");
+            assert_eq!(outcome.diagnostics()[0].code(), "cancelled");
+        }
+    }
+
     #[trace("TC-769", "FR-285-AC-2")]
     #[test]
     fn monitor_exit_uses_the_catalog_severity_order() {

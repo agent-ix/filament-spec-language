@@ -40,6 +40,8 @@ impl GeneratePrepared for Prepared {
 /// Resolves each item as the driver does, then selects backend `kani`.
 #[derive(Default)]
 struct Recorder {
+    before_projection: (u64, u64),
+    projection_denied: bool,
     claims: Vec<(usize, semantic_value::provenance::OccurrenceKey)>,
     parts: Vec<fsl_route::request::RequirementItemParts>,
     clocks: Option<Option<bool>>,
@@ -70,6 +72,8 @@ impl GenerateExecutor for Recorder {
             ));
         };
         let subject = package.subject().clone();
+        let paid = package.native_join_budget().consumed();
+        self.before_projection = (paid.work, paid.storage);
         let mut selections = Vec::new();
         for (index, item) in items.iter().enumerate() {
             let kind = fsl_semantics::check::capability_from_wire(&item.kind).unwrap();
@@ -90,9 +94,15 @@ impl GenerateExecutor for Recorder {
                     GenerateSelection::Settled(error.settlement_for_item(index, item, None))
                 }
                 Ok(route) => {
-                    let (_, _, parts) = package
-                        .route_context_for(&route, index, &subject, 1 << 20)
-                        .unwrap();
+                    let (_, _, parts) =
+                        match package.route_context_for(&route, index, &subject, 1 << 20) {
+                            Ok(context) => context,
+                            Err(error) => {
+                                self.projection_denied =
+                                    package.native_join_budget().first_unpaid().is_some();
+                                return Err(error.settlement_for_item(index, item, None));
+                            }
+                        };
                     assert_eq!(parts.kind, kind);
                     self.parts.push(parts);
                     GenerateSelection::Selected {
@@ -270,6 +280,55 @@ fn with_inputs<R>(
 
 fn the_package(directory: &Path) -> filament_contract_model::CheckedPackageV2 {
     with_inputs(directory, json!([]), |inputs| inputs.package().clone())
+}
+
+/// The native caller allowance is shared by admission and the join for the
+/// function clause. Reaching the latter must preserve the denied setting.
+#[test]
+#[trace("FR-255-AC-19", "FR-280-AC-12")]
+fn function_claim_join_limit() {
+    use fsl_foundation::{Setting, SettingName};
+    let directory = tempfile::tempdir().unwrap();
+    compile(directory.path(), SMALL, json!({}));
+    let path = write_request(directory.path(), package_items(json!([item("Small")])));
+    let mut control = Recorder::default();
+    assert_eq!(run(&path, &mut control).exit_code, 0);
+    assert_eq!(control.parts.len(), 1);
+    let (work, storage) = control.before_projection;
+    let mut failures = Vec::new();
+    for (setting, bound) in [
+        (Setting::I2WorkUnits, work + 1),
+        (Setting::I2NativeJoinStorage, storage + 1),
+    ] {
+        let mut caller = crate::command::CommandLimits::generate();
+        caller.set(SettingName::Stage(setting), bound).unwrap();
+        let mut recorder = Recorder::default();
+        let result = generate_from_path(
+            &path,
+            None,
+            &mut recorder,
+            &caller,
+            crate::command::RunLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        let item = &result.outcome.items()[0];
+        let diagnostic = &item["diagnostics"][0];
+        if !recorder.projection_denied
+            || result.exit_code != 22
+            || diagnostic["code"] != "stage_limit_exceeded"
+            || diagnostic["details"]["setting"] != setting.name()
+            || diagnostic["details"]["bound"] != bound.to_string()
+        {
+            failures.push(format!(
+                "{}={bound}: projection_denied={} exit={} {item}",
+                setting.name(),
+                recorder.projection_denied,
+                result.exit_code
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
