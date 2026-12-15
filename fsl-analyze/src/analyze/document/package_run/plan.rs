@@ -19,6 +19,7 @@ pub(crate) struct PlanStep<'a> {
     pub seed: Option<u64>,
 }
 
+#[ix_trace_rs::string_edge]
 pub(crate) fn settle_plan_step(
     step: PlanStep<'_>,
     engines: &Engines,

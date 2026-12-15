@@ -54,6 +54,7 @@ impl<'a> ResolvedPlan<'a> {
     ///
     /// # Errors
     /// A located malformed reference or the original package/plan refusal.
+    #[ix_trace_rs::string_edge]
     pub fn admit(
         owner: PlanPackage<'a>,
         document: &'a VerificationPlan,
@@ -170,7 +171,8 @@ impl<'a> ResolvedPlan<'a> {
                                 row.declaration == candidate.node_id
                             }) || (node.method.name == "model_based_test" && declaring.package().node_kind(&candidate.node_id) == Some(
                                 filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame)));
-                    let (clause, value_bits) = package_callable(package, declaring, &found, node)?;
+                    let read_parameters = node.method.name == "model_based_test" && node.bound.is_some();
+                    let (clause, value_bits) = package_callable(package, declaring, &found, read_parameters)?;
                     let callable = matches!(declaring.package().node_kind(&candidate.node_id), Some(
                         filament_contract_model::CheckedNodeKind::Function(
                             filament_contract_model::FunctionForm::PureFunction | filament_contract_model::FunctionForm::Predicate)));
@@ -314,7 +316,7 @@ fn package_claim<'p>(
 
 fn package_callable(
     package: &PackagePlanInput<'_>, declaring: &fsl_package::BarePackage<'_>,
-    selected: &OccurrenceKey, node: &VerificationPlanNode,
+    selected: &OccurrenceKey, read_parameters: bool,
 ) -> Result<(filament_exact::NodeKey, bool), StageFailure<PlanRefusal>> {
     use filament_contract_model::{CheckedNodeKind, CheckedTerm, FunctionForm};
     for candidate in &declaring.package().resolved_graph().nodes {
@@ -343,7 +345,7 @@ fn package_callable(
             occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration) else { continue };
         let declaration = OccurrenceKey::new(key.clone(), filament_exact::Origin::new(
             filament_exact::Role::new(occurrence.role.as_wire()), occurrence.ordinal));
-        if node.method.name != "model_based_test" || node.bound.is_none() { return Ok((key, false)) }
+        if !read_parameters { return Ok((key, false)) }
         let function = fsl_package::ValueFunction {
             node: candidate.node_id.clone(), name: String::new(), declaration: occurrence.clone(),
         };

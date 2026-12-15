@@ -1031,6 +1031,7 @@ impl Execution<'_> {
     }
 }
 
+#[ix_trace_rs::string_edge]
 fn analysis_disposition(node: &VerificationPlanNode, record: TerminalRecord) -> PlanDisposition {
         let status = status(&record);
         let evidence = match status {

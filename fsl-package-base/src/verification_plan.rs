@@ -327,6 +327,7 @@ pub struct VerificationPlanMethod {
 
 impl VerificationPlanMethod {
     /// The closed linked-plan method metadata for a supplied or absent bound.
+    #[ix_trace_rs::string_edge]
     pub fn named(name: &str, bounded: bool) -> Option<Self> {
         let (kind, evidence): (&str, &[&str]) = match name {
             "model_check" | "schedulability" => (
