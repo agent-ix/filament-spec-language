@@ -4586,8 +4586,13 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
         None,
     );
     assert!(
-        refused.is_err(),
-        "a public provider proof without original obligation custody must confer no transfer proof"
+        matches!(
+            &refused,
+            Err(fsl_replay::planner::TransferSettlementRefusal::Binding(
+                "checked premise custody"
+            ))
+        ),
+        "the actual missing-custody refusal must precede transfer: {refused:?}"
     );
 }
 
