@@ -723,6 +723,7 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
     }
 }
 
+#[implements("FR-286-AC-43", "FR-1012-AC-19")]
 fn storage_failure(
     original: filament_exact::IdentityCopyError<std::convert::Infallible>,
 ) -> RunCause {
