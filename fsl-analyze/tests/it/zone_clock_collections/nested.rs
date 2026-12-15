@@ -16,6 +16,8 @@ use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use serde_json::{json, Value};
 use std::num::NonZeroU64;
 
+mod arguments;
+
 fn shape() -> Value {
     json!({"lower":0, "ordered":true, "unique":false})
 }
@@ -232,11 +234,7 @@ fn snapshots_with_claim(
     }
     // Both phases use the same guard and LU pair. Phase 1 enables the actual
     // clock argument. Phase 0 exercises a source edge with no arguments.
-    let mut age = wire_field("age", "ix://filament/native/Clock");
-    let identity = ident("Call/work/age");
-    age["identity"] = json!(identity);
-    age["origin"]["generated"]["generatorIdentity"] = json!(identity);
-    age["origin"]["generated"]["inputIdentities"] = json!([identity]);
+    let age = arguments::parameter("age", "ix://filament/native/Clock");
     model["types"][1]["operations"][0]["params"] = json!([age]);
     let mut world = claim_world(
         model.to_string().as_bytes(),
@@ -357,7 +355,7 @@ fn check_resource_stops(
     }
 }
 
-#[trace("FR-230-AC-78")]
+#[trace("FR-230-AC-78", "FSpec-FR-418-AC-23")]
 #[test]
 fn nested_zone_clock_argument_names_the_later_occupant() {
     use crate::zone_certificate::{claim_within, verdict_within};
@@ -386,6 +384,7 @@ fn nested_zone_clock_argument_names_the_later_occupant() {
         }),
         "the later occupant actually enables the guarded step"
     );
+    arguments::check_nested(&world, &timed, &certificate, &wire);
 }
 
 #[trace("FR-230-AC-78")]
