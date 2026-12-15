@@ -371,8 +371,7 @@ impl CheckedClosureHandle {
             return Err(NominalDeclarationRefusal::Inconsistent);
         };
         let declaration_form = nominal_declaration_form(*form, composite.shape())?;
-        let reachable = reachable_composites(graph, &selection.signature)
-            .map_err(|()| NominalDeclarationRefusal::Inconsistent)?;
+        let reachable = reachable_composites(graph, &selection.signature)?;
         if !reachable.contains(key) {
             return Err(NominalDeclarationRefusal::Unknown);
         }
@@ -541,7 +540,7 @@ test_support_public!(pub(crate),
 fn reachable_composites(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     signature: &Signature,
-) -> Result<BTreeSet<NodeKey>, ()> {
+) -> Result<BTreeSet<NodeKey>, NominalDeclarationRefusal> {
     let mut pending = signature
         .parameters()
         .iter()
@@ -565,7 +564,7 @@ fn reachable_composites(
                     .find(|type_node| {
                         matches!(type_node, filament_checked::model::type_node::CheckedTypeNode::Composite { declaration, .. } if declaration == key)
                     })
-                    .ok_or(())?;
+                    .ok_or(NominalDeclarationRefusal::Inconsistent)?;
                 let filament_checked::model::type_node::CheckedTypeNode::Composite {
                     node,
                     declaration,
@@ -573,18 +572,22 @@ fn reachable_composites(
                     ..
                 } = checked
                 else {
-                    return Err(());
+                    return Err(NominalDeclarationRefusal::Inconsistent);
                 };
                 if declaration != key
                     || graph.semantic_graph().node(node.clone()).is_none_or(|node| {
                         node.node_tag() != fsl_semantics::check::NodeTag::CompositeType
                     })
                 {
-                    return Err(());
+                    return Err(NominalDeclarationRefusal::Inconsistent);
                 }
-                let composite = graph.scope().types().composite(key.clone()).ok_or(())?;
+                let composite = graph
+                    .scope()
+                    .types()
+                    .composite(key.clone())
+                    .ok_or(NominalDeclarationRefusal::Inconsistent)?;
                 if nominal_declaration_form(*form, composite.shape()).is_err() {
-                    return Err(());
+                    return Err(NominalDeclarationRefusal::Inconsistent);
                 }
                 match composite.shape() {
                     CompositeShape::Record(fields) => {
@@ -597,7 +600,7 @@ fn reachable_composites(
                                 binding.declaration() != node
                                     || binding.identifier() != member.identifier()
                             }) {
-                                return Err(());
+                                return Err(NominalDeclarationRefusal::Inconsistent);
                             }
                             pending.extend(member.positions().iter().cloned());
                         }
