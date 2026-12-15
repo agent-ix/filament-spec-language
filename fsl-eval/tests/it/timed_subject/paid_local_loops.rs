@@ -50,6 +50,52 @@ impl ModelKeyBudget for Budget {
     }
 }
 
+/// The plan adapter pays native clock-count scratch on its original session,
+/// including every live/absent optional slot, without renewing spent work.
+#[trace("FR-1012-AC-19", "FR-204-AC-45")]
+#[test]
+fn paid_plan_tail_counts_optional_clocks_on_the_original_session() {
+    use fsl_eval::automaton::{policy_plan_tail_diverges, policy_timed_initial, PolicyStateError};
+    let world = option_sequence_world(&[], "");
+    let held = ModelSystem::new(model_request(&world, &["c"], 1_000_000, METER))
+        .expect("the original model request admits");
+    held.share_evaluation_meter(METER);
+    let timed = TimedSystem::new(&held, "M").expect("the original native timed subject");
+    let initial = policy_timed_initial(&timed)
+        .expect("original admission")
+        .expect("original initial domain");
+    assert_eq!(initial.len(), 7);
+    let before = held.evaluation_meter().consumed(LimitKind::ResultUnits);
+    for state in &initial {
+        let bits = option_bits(state);
+        assert_eq!(
+            timed.live_clocks(state.discrete()),
+            1 + bits.iter().filter(|present| **present).count() as u64,
+        );
+        assert!(policy_plan_tail_diverges(&timed, state)
+            .expect("same original admission")
+            .expect("native bounds and quiescence decide"));
+    }
+    assert!(held.evaluation_meter().consumed(LimitKind::ResultUnits) > before);
+    {
+        let mut meter = held.evaluation_meter();
+        let remaining = METER.work_units - meter.consumed(LimitKind::WorkUnits);
+        meter
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
+            .expect("consume the original remaining work");
+    }
+    let stopped = policy_plan_tail_diverges(&timed, &initial[0]);
+    assert!(
+        matches!(stopped, Err(PolicyStateError::Accounting(original))
+            if original.limit_kind == LimitKind::WorkUnits && original.limit == METER.work_units),
+        "{stopped:?}",
+    );
+    assert_eq!(
+        held.evaluation_meter().consumed(LimitKind::WorkUnits),
+        METER.work_units,
+    );
+}
+
 #[trace("FR-204-AC-45")]
 #[test]
 fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
