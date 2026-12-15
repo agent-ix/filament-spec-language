@@ -1767,6 +1767,20 @@ fn native_plan_world(model: &str, contracts: &str, start: &[(&str, serde_json::V
 
 /// Original published timed model, with an empty plan and an authored policy.
 fn timed_empty_policy_world(activation: &str, formula: &str, invariant: &str) -> World {
+    timed_empty_policy_world_with_initial(
+        activation,
+        formula,
+        invariant,
+        &[("c", json!({"done":{"boolean":false}}))],
+    )
+}
+
+fn timed_empty_policy_world_with_initial(
+    activation: &str,
+    formula: &str,
+    invariant: &str,
+    initial: &[(&str, serde_json::Value)],
+) -> World {
     let document = filament_specification::published_file(
         "proposals/planning-v1/fixtures/timed-go/model.semantic-ir.json",
     )
@@ -1791,7 +1805,7 @@ fn timed_empty_policy_world(activation: &str, formula: &str, invariant: &str) ->
         "profile p = \"filament.model.complete/v1\";\nprofile planProfile = \"filament.temporal.complete/v1\";",
         "model-time",
         &[model_world::Clause { activation, formula }],
-        &[("c", json!({"done":{"boolean":false}}))],
+        initial,
     )
 }
 
@@ -6043,4 +6057,40 @@ fn native_policy_histories_keep_the_original_identity_byte_allowance() {
             assert!(index.is_empty());
         }
     }
+}
+/// A native live-clock limit is a stop, never a Boolean tail proof.
+#[test]
+#[trace("FR-1012-AC-19")]
+fn native_timed_policy_tail_preserves_the_original_live_clock_bound() {
+    use fsl_eval::automaton::{policy_plan_tail_diverges, policy_timed_initial};
+    use fsl_eval::simulation::model::{TimedStop, TimedSystem};
+    let world = timed_empty_policy_world_with_initial(
+        "on origin",
+        "always[0 s,4 s] holds(not c.done)",
+        "",
+        &[
+            ("c", json!({"done":{"boolean":false}})),
+            ("d", json!({"done":{"boolean":false}})),
+        ],
+    );
+    let system = ModelSystem::new(
+        world
+            .subject_populations(&[("machines", &["c", "d"])], UNLIMITED)
+            .simulation,
+    )
+    .unwrap();
+    system.share_evaluation_meter(UNLIMITED);
+    let timed =
+        TimedSystem::with_max_clocks(&system, "M", std::num::NonZeroU64::new(1).unwrap()).unwrap();
+    let state = policy_timed_initial(&timed).unwrap().unwrap().remove(0);
+    assert_eq!(timed.live_clocks(state.discrete()), 2);
+    assert!(matches!(
+        timed.steps(&state),
+        Err(TimedStop::MaxClocks { max_clocks: 1 })
+    ));
+    let tail = policy_plan_tail_diverges(&timed, &state);
+    assert!(
+        matches!(tail, Ok(Err(TimedStop::MaxClocks { max_clocks: 1 }))),
+        "{tail:?}"
+    );
 }
