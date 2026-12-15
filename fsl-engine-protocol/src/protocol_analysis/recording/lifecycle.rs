@@ -4091,6 +4091,7 @@ pub(super) fn take_owner_refusal(
 }
 
 /// Qualify once, after the settled and all requested raw prefix owners exist.
+#[implements("FR-895-AC-5")]
 pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
     operations: &super::NativeRecordingOperations<M>,
     owner: &mut Arc<super::RecordingAssessment>,
@@ -4153,6 +4154,7 @@ struct AdmittedOriginal<'s> {
     indices: &'s [usize],
 }
 
+#[implements("FR-895-AC-5")]
 fn qualify_native_document<'a, M: MemoryModel + 'static>(
     operations: &super::NativeRecordingOperations<M>,
     facts: &mut RecordingNativeFacts,

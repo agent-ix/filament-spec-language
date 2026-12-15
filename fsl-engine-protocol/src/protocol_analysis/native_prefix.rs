@@ -467,6 +467,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
     }
     /// Full concrete native identity at this checkpoint.
     #[cfg(feature = "test-support")]
+    #[implements("FR-895-AC-56")]
     pub fn state_key(&self, index: usize) -> Option<&'p StateKey> {
         self.positions
             .get(index)

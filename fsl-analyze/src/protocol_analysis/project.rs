@@ -153,6 +153,7 @@ impl ProjectionOperations for NativeProjectionOperations {
         structure.classify(role, choice)
     }
 
+    #[implements("FR-276-AC-7")]
     fn merge_with_cancel(
         &self,
         structure: &Self::Structure,
