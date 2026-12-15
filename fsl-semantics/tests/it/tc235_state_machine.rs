@@ -716,12 +716,12 @@ fn value_type_supertypes_constraint_keeps_other_intake_refusals() {
     );
     assert_unsupported_at(
         &refusals[0],
-        &id("SupertypeNumber/constraint/supertypes"),
+        &id("OtherNumber/constraint/unsupported"),
         "TypeDefinition.constraints[0]",
     );
     assert_unsupported_at(
         &refusals[1],
-        &id("OtherNumber/constraint/unsupported"),
+        &id("SupertypeNumber/constraint/supertypes"),
         "TypeDefinition.constraints[0]",
     );
 }
