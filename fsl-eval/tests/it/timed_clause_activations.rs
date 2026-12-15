@@ -75,6 +75,7 @@ impl TemporalLetters for TailLetters {
 /// The first activating final state has no two-unit-old witness. A settled
 /// copy does have one; replacing the transient activation by that copy loses
 /// the violation, both with and without an original finite capture.
+#[trace("FR-1012-AC-17")]
 #[test]
 fn timed_each_reads_transient_tail_activations_before_the_settled_copy() {
     for captured_clause in [false, true] {

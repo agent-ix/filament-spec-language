@@ -636,6 +636,7 @@ pub fn evaluate_timed_at<L: TemporalLetters>(
 ///
 /// A position the trace does not represent, and a formula the timed profile
 /// does not admit.
+#[implements("FR-234-AC-4")]
 pub fn evaluate_timed_formula_at<L: TemporalLetters>(
     formula: &CheckedFormula,
     trace: &TimedTrace,
@@ -648,6 +649,7 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
 
 /// Read an activation's actual entry in the shared unrolled table, preserving
 /// its transient past instead of mapping it to the settled final copy.
+#[implements("FR-1012-AC-17")]
 pub(super) fn evaluate_activation_at<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     trace: &TimedTrace,
@@ -665,6 +667,7 @@ pub(super) fn evaluate_activation_at<L: TemporalLetters>(
 
 /// Enumerate the prefix, every transient loop copy and one settled loop copy.
 /// The existing stabilization proof bounds all past memories of the body.
+#[implements("FR-1012-AC-17")]
 pub(super) fn activation_positions(
     clause: &CheckedTemporalClause,
     trace: &TimedTrace,
@@ -680,6 +683,7 @@ pub(super) fn activation_positions(
     Ok(0..end)
 }
 
+#[implements("FR-1012-AC-17")]
 fn evaluate_formula_at<L: TemporalLetters>(
     formula: &CheckedFormula,
     trace: &TimedTrace,
