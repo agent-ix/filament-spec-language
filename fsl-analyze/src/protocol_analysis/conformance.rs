@@ -3078,6 +3078,7 @@ impl std::fmt::Display for ConformanceReplayRefusal {
 }
 
 impl std::error::Error for ConformanceReplayRefusal {
+    #[implements("FR-991-AC-5")]
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         if let Some(original) = &self.recording {
             Some(original)
