@@ -453,7 +453,7 @@ fn copy_observation_payload(
     Ok(copied)
 }
 
-fn copy_observation_node(
+pub(super) fn copy_observation_node(
     node: &CheckedNodeId,
     owner: &mut OutputAdmission,
 ) -> Result<CheckedNodeId, ArenaError> {

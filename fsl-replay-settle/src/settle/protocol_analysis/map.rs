@@ -6,27 +6,36 @@
 //! counterexample replayed: each engine settles a refutation whose replay
 //! disagrees `inconclusive` before returning it.
 
-use ix_trace_rs::implements;
-use super::{AnalysisOutcome, ProtocolAnalysisKey, ProtocolAnalysisResult};
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
     UnavailabilityCause,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_engine::protocol_analysis::{
+    AnalysisOutcome, InconclusiveCause as AnalysisInconclusiveCause, ProtocolAnalysisKey,
+};
 use fsl_replay_spine::spine::ProtocolAnalysisSettlement;
+use ix_trace_rs::implements;
 
 /// The FR-573 settlement map for a completed protocol analysis.
-pub trait SettleProtocolAnalysis: Sized {
+pub(super) trait SettleProtocolAnalysis: Sized {
     /// Apply the native-engine settlement rules to either analysis kind.
     #[must_use]
-    fn of<A, C>(result: &ProtocolAnalysisResult<A, C>) -> Self;
+    fn of<A, C>(key: &ProtocolAnalysisKey, outcome: &AnalysisOutcome<A, C>) -> Self;
 }
 
 impl SettleProtocolAnalysis for ProtocolAnalysisSettlement {
-    #[implements("FR-573-AC-1", "FR-573-AC-2", "FR-573-AC-4", "FR-573-AC-5", "FR-573-AC-6", "FR-573-AC-7")]
-    fn of<A, C>(result: &ProtocolAnalysisResult<A, C>) -> Self {
-        match &result.outcome {
+    #[implements(
+        "FR-573-AC-1",
+        "FR-573-AC-2",
+        "FR-573-AC-4",
+        "FR-573-AC-5",
+        "FR-573-AC-6",
+        "FR-573-AC-7"
+    )]
+    fn of<A, C>(key: &ProtocolAnalysisKey, outcome: &AnalysisOutcome<A, C>) -> Self {
+        match outcome {
             AnalysisOutcome::Proved(_) => Self {
                 // No core checker exists for either engine (ADR-018 PC-1).
                 value: TerminalValue::Proved {
@@ -47,8 +56,8 @@ impl SettleProtocolAnalysis for ProtocolAnalysisSettlement {
             },
             AnalysisOutcome::Inconclusive(cause) => Self {
                 value: TerminalValue::Inconclusive(match cause {
-                    super::InconclusiveCause::Horizon => InconclusiveCause::BoundReached {
-                        depth: max_depth(&result.key),
+                    AnalysisInconclusiveCause::Horizon => InconclusiveCause::BoundReached {
+                        depth: max_depth(key),
                     },
                     other => InconclusiveCause::ProtocolAnalysis(other.clone()),
                 }),

@@ -1229,14 +1229,11 @@ pub(super) fn protocol_analysis_item<'a>(
         .find(|node| {
             &*node.semantic_form == filament_contract_model::ProtocolForm::ProtocolClause.as_wire()
                 && node.declaration.as_ref().is_some_and(|declaration| {
-                    declaration.qualified_name.last().map(|segment| &**segment)
-                        == Some(
-                            protocol_binding
-                                .protocol
-                                .rsplit("::")
-                                .next()
-                                .unwrap_or(&protocol_binding.protocol),
-                        )
+                    declaration
+                        .qualified_name
+                        .iter()
+                        .map(|segment| &**segment)
+                        .eq(protocol_binding.protocol.split("::"))
                 })
         })
         .map(|node| node.node_id.clone())
@@ -1852,8 +1849,13 @@ fn work<'a>(
                         max_cases: item.options.max_cases,
                     }
                 });
-            super::contract_item(item.request_index, package, &item.claim, selection,
-                &binding.universe_selectors)
+            super::contract_item(
+                item.request_index,
+                package,
+                &item.claim,
+                selection,
+                &binding.universe_selectors,
+            )
         }
         None if item.kind == Capability::Schedulability => {
             if negotiated.disposition.target().is_some_and(|backend| {
