@@ -6,6 +6,7 @@ use fsl_eval::simulation::model::DelayClass;
 use ix_trace_rs::implements;
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-24", "FR-921-AC-7")]
 pub(super) fn check_expected_elapsed(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
