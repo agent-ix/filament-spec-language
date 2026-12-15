@@ -434,8 +434,25 @@ mod tests {
                     .expect("the actual package clause and profile");
                 let mut selected = source_rows[index].clone();
                 selected.definition.authority = authorities[index].into();
-                validate_package_clock(&input, &clause, &claim, std::slice::from_ref(&selected))
-                    .expect("each clause keeps its own exact full definition in either lock order");
+                if let Err(error) =
+                    validate_package_clock(&input, &clause, &claim, std::slice::from_ref(&selected))
+                {
+                    let view = bare.temporal_subject(&named.declaration).unwrap();
+                    let clocks: Vec<_> = view
+                        .occurrences()
+                        .iter()
+                        .map(|occurrence| view.clock_of(occurrence))
+                        .collect();
+                    let regions: Vec<_> = admitted
+                        .source_map()
+                        .iter()
+                        .filter(|entry| {
+                            bare.node_key(&entry.node_id).as_ref() == Some(claim.node())
+                        })
+                        .map(|entry| (&entry.role, entry.ordinal, &entry.regions))
+                        .collect();
+                    panic!("each clause keeps its exact full definition: {error:?}; selected={selected:?}; profile={:?}; clocks={clocks:?}; declaration={:?}; regions={regions:?}", view.profile(), named.declaration_region);
+                }
                 for wrong in [authorities[1 - index], "not-selected"] {
                     let mut different = selected.clone();
                     different.definition.authority = wrong.into();
