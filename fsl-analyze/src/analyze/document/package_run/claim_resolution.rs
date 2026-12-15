@@ -6,6 +6,7 @@ use ix_trace_rs::implements;
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     #[implements("FR-753-AC-9", "FSpec-FR-521-AC-2", "FR-622-AC-3")]
+    #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     pub(super) fn resolve_named(
         &self,
         selected: Named<'_>,

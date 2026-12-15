@@ -387,6 +387,7 @@ pub trait AnalysisView: sealed::Sealed {
     /// metadata; the ordinary call reader separately checks induction-role
     /// eligibility, while the funded workflow reader admits predicate targets.
     #[implements("FR-940-AC-71", "FSpec-FR-347-AC-1")]
+    #[implements("FR-752-AC-23")]
     fn value_function(&self, name: &str) -> Option<ValueFunction> {
         use filament_contract_model::CheckedOccurrenceRole;
         let mut found = self.package().resolved_graph().nodes.iter().filter(|node| {

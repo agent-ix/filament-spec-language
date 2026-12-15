@@ -2636,6 +2636,7 @@ impl<'wire> BareWalker<'wire> {
 
     /// The pure function `function` selects, when the package holds it.
     #[implements("FR-940-AC-67", "FR-940-AC-39", "FSpec-FR-347-AC-1")]
+    #[implements("FR-752-AC-26")]
     fn selected_function(&self, function: FunctionSelector<'_>) -> Option<&CheckedSemanticNodeV2> {
         match function {
             FunctionSelector::Name(name) if self.index.native.is_some() => {
