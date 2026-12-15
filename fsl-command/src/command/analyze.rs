@@ -122,13 +122,46 @@ mod dependency_join_cause_tests {
             setting: Setting::I2WorkUnits,
         };
         let control = dependency_join_cause(denial.into());
-        assert!(matches!(
-            control,
-            RunCause::AnalyzePackage {
-                code: Code::StageLimitExceeded,
-                ..
-            }
-        ));
+        let RunCause::AnalyzePackage {
+            code: Code::StageLimitExceeded,
+            message,
+            ..
+        } = control
+        else {
+            panic!("a native join denial is a stage limit");
+        };
+        assert!(message.contains("i2.work_units"), "{message}");
+        assert!(!message.contains("NativeJoinFailure"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+    }
+
+    #[trace("FR-940-AC-76")]
+    #[test]
+    fn pending_package_form_message_omits_the_internal_node_identity() {
+        let cause = package_input_refusal(
+            fsl_eval::simulation::model::PendingPackageForm::Form {
+                form: fsl_package::UnreadModelForm::TimedGuardFamilies,
+                node: fsl_package::CheckedNodeId {
+                    package: "internal-package-id".into(),
+                    path: Vec::new(),
+                    ordinal: 91,
+                },
+            },
+            "package",
+        );
+        let message = cause.to_string();
+        assert!(
+            message.contains("timed-guard-families form has no package form yet"),
+            "{message}"
+        );
+        assert!(!message.contains("internal-package-id"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
     }
 }
 
@@ -481,13 +514,17 @@ fn native_join_cause(failure: fsl_package_base::NativeJoinFailure) -> RunCause {
     let setting = failure
         .setting()
         .map_or_else(|| "i2.work_units".to_owned(), |setting| setting.to_string());
+    let detail = failure
+        .limit()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "native join limit refused".to_owned());
     RunCause::AnalyzePackage {
         code: fsl_foundation::Code::StageLimitExceeded,
         cause: failure
             .limit()
             .map(|limit| limit.kind().catalog_cause().to_owned()),
         pointer: None,
-        message: format!("stage_limit_exceeded: {setting}: {failure:?}"),
+        message: format!("stage_limit_exceeded: {setting}: {detail}"),
     }
 }
 
@@ -511,7 +548,7 @@ pub(super) fn dependency_join_cause(refusal: fsl_package_base::DependencyJoinRef
 /// native charge names its `i2.*` setting (FR-531); any other refusal of an
 /// admitted package's own rows is an internal fault.
 fn package_composition_cause(
-    node: &fsl_package::CheckedNodeId,
+    _node: &fsl_package::CheckedNodeId,
     refusal: &fsl_replay::planner::PackageCompositionRefusal,
 ) -> RunCause {
     let fsl_replay::planner::PackageCompositionRefusal::Native { denied, .. } = refusal else {
@@ -527,7 +564,9 @@ fn package_composition_cause(
         code: fsl_foundation::Code::StageLimitExceeded,
         cause: None,
         pointer: None,
-        message: format!("stage_limit_exceeded: {setting}: composition at {node:?}: {refusal}"),
+        message: format!(
+            "stage_limit_exceeded: {setting}: composition projection exceeded its native join budget"
+        ),
     }
 }
 
@@ -765,7 +804,6 @@ mod package_intake_tests {
                 limit: LimitExceeded::new(Setting::I2WorkUnits, 0, 1),
             },
         ));
-        let original = format!("{failure:?}");
         let cause = package_input_refusal(
             PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure)),
             "test",
@@ -778,7 +816,11 @@ mod package_intake_tests {
         };
         assert_eq!(cause.as_deref(), Some("work-budget-exceeded"));
         assert!(message.contains("i2.work_units"), "{message}");
-        assert!(message.contains(&original), "{message}");
+        assert!(!message.contains("NativeJoinFailure"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
     }
 
     /// Input admission retains its own class rather than becoming an unnamed fault.
@@ -877,9 +919,18 @@ mod package_intake_tests {
             precondition.code(),
             fsl_foundation::Code::UnsupportedConstruct
         );
-        assert!(precondition
-            .to_string()
-            .starts_with("unsupported_construct/ambiguous-timed-precondition:"));
+        let precondition_text = precondition.to_string();
+        assert!(
+            precondition_text.starts_with("unsupported_construct/ambiguous-timed-precondition:")
+        );
+        assert!(
+            !precondition_text.contains('{') && !precondition_text.contains('}'),
+            "{precondition_text}"
+        );
+        assert!(
+            !precondition_text.contains("CheckedNodeId"),
+            "{precondition_text}"
+        );
 
         let postcondition = package_input_refusal(
             PendingPackageForm::MultipleTimedPostconditions {
@@ -896,9 +947,18 @@ mod package_intake_tests {
             postcondition.code(),
             fsl_foundation::Code::UnsupportedConstruct
         );
-        assert!(postcondition
-            .to_string()
-            .starts_with("unsupported_construct/ambiguous-timed-postcondition:"));
+        let postcondition_text = postcondition.to_string();
+        assert!(
+            postcondition_text.starts_with("unsupported_construct/ambiguous-timed-postcondition:")
+        );
+        assert!(
+            !postcondition_text.contains('{') && !postcondition_text.contains('}'),
+            "{postcondition_text}"
+        );
+        assert!(
+            !postcondition_text.contains("CheckedNodeId"),
+            "{postcondition_text}"
+        );
     }
 
     /// A real builder domain limit retains its configured bound and limit class.
@@ -1006,6 +1066,12 @@ mod package_intake_tests {
                 panic!("a typed limit refusal");
             };
             assert!(message.contains(&setting.to_string()), "{message}");
+            assert!(!message.contains("CheckedNodeId"), "{message}");
+            assert!(!message.contains("NativeJoinDeniedCharge"), "{message}");
+            assert!(
+                !message.contains('{') && !message.contains('}'),
+                "{message}"
+            );
         }
         assert!(matches!(
             package_composition_cause(&node, &PackageCompositionRefusal::Member),
