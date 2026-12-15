@@ -187,28 +187,21 @@ fn timed_probability_horizons_do_not_borrow_a_foreign_or_ambiguous_time_source()
     });
 }
 
-#[trace("FR-940-AC-6", "FR-940-AC-39", "FR-230-AC-32", "FR-230-AC-38")]
+#[trace("FR-940-AC-6", "FR-254-AC-16", "FR-230-AC-32")]
 #[test]
-fn a_package_root_clock_predicate_does_not_borrow_a_foreign_place() {
+fn clock_policy_keeps_the_strict_foreign_place_refusal() {
     let (admitted, emission, documents) = two_models();
     prepared(&admitted, &emission, |bare, timed, keys, preparation| {
         let left = model_root(bare, timed, keys, &package_identity(&documents[0]));
         let right = model_root(bare, timed, keys, &package_identity(&documents[1]));
         for name in ["LeftClock", "RightClock"] {
             let occurrence = occurrence(bare, name);
-            let form = bare
-                .probability_claim_form(&occurrence, timed, keys, preparation)
-                .unwrap();
-            let (claim, _) = fsl_semantics::check::package_claim(form);
-            let ProbForm::MeanTime { until, .. } = claim.form() else {
-                panic!("an elapsed target")
-            };
-            let [part] = until.clock_parts().unwrap() else {
-                panic!("one convex part")
-            };
-            assert_eq!(part.clocks().len(), 1);
-            assert_eq!(part.clocks()[0].bound(), &number(3));
-            assert_eq!(part.data().unwrap().package_claim(), Some(&occurrence));
+            assert_policy(
+                bare.probability_claim_form(&occurrence, timed, keys, preparation)
+                    .unwrap_err(),
+                &occurrence,
+                keys,
+            );
         }
         // Deliberately altered offered projections are NOT called admitted wires.
         let mut crossed = timed.to_vec();
@@ -220,10 +213,13 @@ fn a_package_root_clock_predicate_does_not_borrow_a_foreign_place() {
             place.model = right.model.clone();
         }
         let occurrence = occurrence(bare, "LeftClock");
-        assert_pending(
+        // Public policy precedes offered projections; the private decoder tests
+        // independently retain the foreign-owner rejection.
+        assert_policy(
             bare.probability_claim_form(&occurrence, &crossed, keys, preparation)
                 .unwrap_err(),
-            "probabilistic-clock-predicate",
+            &occurrence,
+            keys,
         );
 
         // Keep every original member represented and add one genuine foreign place.
@@ -492,7 +488,7 @@ fn timed_probability_horizons_select_the_admitted_model_owner() {
 
 #[trace("FR-254-AC-16", "FR-254-AC-17")]
 #[test]
-fn a_package_root_clock_predicate_reads_the_selected_timed_place() {
+fn real_package_clock_predicates_are_excluded_by_policy() {
     let claims = [
         "probabilistic Zebra using tm on Config over (c: Config::ConfigVersion) under Steady on origin { expected elapsed until holds(c.zebra >= 3 ms) <= 5 ms }",
         "probabilistic Alpha using tm on Config over (c: Config::ConfigVersion) under Steady on origin { expected elapsed until holds(c.alpha >= 3 ms) <= 5 ms }",
@@ -511,28 +507,40 @@ fn a_package_root_clock_predicate_reads_the_selected_timed_place() {
     });
 }
 
-#[trace("FR-940-AC-6", "FR-940-AC-39", "FR-940-AC-67")]
+#[trace("FR-254-AC-16", "FR-254-AC-17")]
 #[test]
-fn a_package_root_clock_predicate_requires_its_joined_identity_witness() {
+fn clock_policy_is_independent_of_an_unused_identity_witness() {
     let (admitted, emission) = emitted(&[
         "probabilistic Clock using tm on Config over (c: Config::ConfigVersion) under Steady on origin { expected elapsed until holds(c.alpha >= 3 ms) <= 5 ms }",
+        "probabilistic Plain using tm on Config under Steady on origin { expected elapsed until holds(true) <= 5 ms }",
     ], true);
     prepared(&admitted, &emission, |bare, timed, keys, preparation| {
-        let occurrence = occurrence(bare, "Clock");
+        let plain = occurrence(bare, "Plain");
         let form = bare
-            .probability_claim_form(&occurrence, timed, keys, preparation)
+            .probability_claim_form(&plain, timed, keys, preparation)
             .unwrap();
-        assert_eq!(form.occurrence, occurrence);
+        assert_eq!(form.occurrence, plain);
+        assert!(form.time_unit.is_some());
+        let (claim, _) = fsl_semantics::check::package_claim(form);
+        let ProbForm::MeanTime { bound, until } = claim.form() else {
+            panic!("the clock-free sibling has a valid timed form")
+        };
+        assert_eq!(bound, &Bound::AtMost(number(5)));
+        assert!(until.clock_parts().is_none());
+        let occurrence = occurrence(bare, "Clock");
+        assert_policy(
+            bare.probability_claim_form(&occurrence, timed, keys, preparation)
+                .unwrap_err(),
+            &occurrence,
+            keys,
+        );
         let without = crate::BarePackage::new(&admitted);
-        assert!(matches!(
-            without.probability_claim_form(&occurrence, timed, keys, preparation),
-            Err(ProbabilityReadFailure::Form(
-                fsl_package_read::BareClauseRefusal::Selection(
-                    fsl_package_read::BareSelectionFailure::Identity(
-                        fsl_package_read::IdentityWitnessRefusal::Missing
-                    )
-                )
-            ))
-        ));
+        assert_policy(
+            without
+                .probability_claim_form(&occurrence, timed, keys, preparation)
+                .unwrap_err(),
+            &occurrence,
+            keys,
+        );
     });
 }
