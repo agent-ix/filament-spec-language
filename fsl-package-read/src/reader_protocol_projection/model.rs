@@ -197,9 +197,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             node: self.copy_text(node)?,
         };
         let role = self.copy_text(name)?;
+        self.work(1)?;
         let end = self
             .admitted()
-            .relationship_end(id)
+            .relationship_end_flags(id)
             .map_err(|_| fault("reader-relationship-has-admitted-end"))?;
         let near = if end.forward {
             EndSide::Source

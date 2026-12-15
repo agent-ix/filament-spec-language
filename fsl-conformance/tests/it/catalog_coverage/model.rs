@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_checked::key::DeclarationKey;
-use filament_checked::node::NodeKind;
+use filament_checked::node::{EndSide, NodeKind};
 use filament_contract_model::CheckedTerm;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
@@ -223,18 +223,30 @@ invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
                 RelationshipExtents::admit(types, navigation, extents, &mut populations, 1)
                     .unwrap();
             let environment = ObjectEnvironment::new(closure).with_extents(extents);
-            for (name, unique) in [("Next", true), ("Litter", false)] {
+            for (name, side, unique) in [
+                ("Next", EndSide::Source, true),
+                ("Previous", EndSide::Target, true),
+                ("Litter", EndSide::Source, false),
+            ] {
                 let key = checked.checked().state_clause(name).unwrap().identity();
                 let clause = bare.project_state_clause(key, name).unwrap();
                 let projection = clause.projection();
                 assert!(
                     (0..projection.nodes.len()).any(|index| matches!(
                         projection.kind(index),
-                        Some(NodeKind::Navigate { unique: flag, .. }) if *flag == unique
+                        Some(NodeKind::Navigate { near, unique: flag, .. })
+                            if *near == side && *flag == unique
                     )),
-                    "{name} destination uniqueness"
+                    "{name} near end and destination uniqueness"
                 );
             }
+            let key = checked.checked().state_clause("NoLoop").unwrap().identity();
+            let clause = bare.project_state_clause(key, "NoLoop").unwrap();
+            let projection = clause.projection();
+            assert!((0..projection.nodes.len()).any(|index| matches!(
+                projection.kind(index),
+                Some(NodeKind::ReachesEnd { near: EndSide::Source, role, .. }) if role == "next"
+            )));
             for (object, first) in [(&a, true), (&b, false)] {
                 for (clause, answer) in [
                     ("Next", first),
