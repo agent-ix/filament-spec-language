@@ -1557,6 +1557,7 @@ fn execute_inner(
     } = prepared;
     let identities = selected_identities(&package, &packages, model_limits, identities)?;
     let bare = fsl_package::BarePackage::new(&package)
+        .with_canonical_bytes(&package_bytes)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {
             package

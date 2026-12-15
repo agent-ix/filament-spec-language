@@ -2157,8 +2157,6 @@ pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row
 #[implements("FR-1051-AC-43", "FR-128-AC-20")]
 #[implements("FR-255-AC-1")]
 pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettlementError> {
-    #[cfg(feature = "test-support")]
-    eprintln!("native replay refusal: {}", format!("{refusal:?}").chars().take(900).collect::<String>());
     let refusal = match refusal {
         original @ ReplayRefusal::Admission(_)
             if original.native_allocation_requested().is_some() =>
