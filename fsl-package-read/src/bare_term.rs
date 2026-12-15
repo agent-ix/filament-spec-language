@@ -1887,6 +1887,7 @@ impl<'p> BarePackage<'p> {
                 .map_err(|original| SlotFailure::Selection(walk_failure(original)))?,
         };
         validate(&mut projection, &root, &node.node_id)?;
+        projection.bind_state_dispatch(package, &node.node_id, clause, name, admission)?;
         if let Some(caller) = admission.0 {
             caller.work(1)?;
             caller.storage(8)?;

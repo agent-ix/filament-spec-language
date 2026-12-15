@@ -8,6 +8,8 @@ use filament_contract_model::{
 };
 use filament_exact::OriginalDeclarationKey;
 
+mod visits;
+
 pub(in super::super) struct Dispatch {
     member: String,
     tables: Vec<Table>,
@@ -190,13 +192,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         pending: &mut Vec<(usize, CheckedNodeId)>,
     ) -> Result<(), BuildError> {
         for table in self.dispatch_tables(id)? {
-            for candidate in &table.candidates {
-                for target in std::iter::once(&candidate.operation_body)
-                    .chain(candidate.effective_precondition.iter())
-                {
-                    self.room(pending)?;
-                    pending.push((self.owner, self.copy_id(target)?));
-                }
+            for target in operation::dispatch_targets(table) {
+                self.work(1)?;
+                self.room(pending)?;
+                pending.push((self.owner, self.copy_id(target)?));
             }
         }
         Ok(())

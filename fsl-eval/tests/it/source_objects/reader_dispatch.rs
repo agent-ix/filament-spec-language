@@ -63,7 +63,8 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
     // FR-531-AC-39's local model function captures the guard's body rows.
     let mut unit = Unit::in_package(
         Twin::Model,
-        "invariant Base using P on M::Order at current { self.size() = 1 }",
+        "invariant Base using P on M::Order at current { self.size() = 1 }
+         invariant Twice using P on M::Order at current { self.size() = 7 and self.size() = 7 }",
         MODEL,
     );
     let current = unit.snapshot("current", "current", &POPULATION);
@@ -96,6 +97,8 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
             ("V5", "o1", false),
             ("Base", "o1", true),
             ("Base", "o2", false),
+            ("Twice", "o2", true),
+            ("Twice", "o1", false),
         ] {
             let observations = unit.current(clause, &current, key).unwrap();
             let (source, charges) = unit.evaluate(clause, &observations);
