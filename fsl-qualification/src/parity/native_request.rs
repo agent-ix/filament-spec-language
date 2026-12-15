@@ -18,6 +18,59 @@ pub(super) enum NativeCase {
     IncompleteOutcome(Box<NativeOutcome>),
 }
 
+// Check intake shape and closure only; the owner retains lowering semantics.
+#[implements("FR-350-AC-78", "FR-563-AC-17")]
+#[ix_trace_rs::string_edge]
+fn lowering_dependencies(
+    request: &Value,
+    path: &str,
+    read: &impl Fn(&Value) -> Result<(String, Vec<u8>), UnbuildableCause>,
+) -> Result<(), UnbuildableCause> {
+    let invalid = || UnbuildableCause::InvalidCall(path.to_owned());
+    let source = |source: &Value| -> Result<(), UnbuildableCause> {
+        let source = source.as_object().ok_or_else(invalid)?;
+        if source.len() != 5
+            || ["file", "authority", "identity", "document"]
+                .iter()
+                .any(|name| source.get(*name).and_then(Value::as_str).is_none())
+            || source
+                .get("formal_revision")
+                .and_then(Value::as_u64)
+                .is_none()
+        {
+            return Err(invalid());
+        }
+        read(&source["file"])?;
+        Ok(())
+    };
+    source(&request["program"]["source"])?;
+    for model in request
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?
+    {
+        model
+            .get("format")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        source(&model["source"])?;
+    }
+    if let Some(libraries) = request.get("libraries") {
+        for library in libraries.as_array().ok_or_else(invalid)? {
+            source(&library["source"])?;
+        }
+    }
+    if let Some(extensions) = request.get("extensions") {
+        for extension in extensions.as_array().ok_or_else(invalid)? {
+            read(&extension["file"])?;
+        }
+    }
+    if let Some(initial) = request.pointer("/tl_lowering/cross_evaluate/initial") {
+        read(initial)?;
+    }
+    Ok(())
+}
+
 pub(super) struct NativeOutcome {
     pub(super) id: String,
     pub(super) expected: Value,
@@ -28,6 +81,8 @@ pub(super) struct NativeOutcome {
     "FR-563-AC-17",
     "FR-563-AC-18",
     "FR-563-AC-20",
+    "FR-350-AC-78",
+    "FR-350-AC-80",
     "FR-1061-AC-6",
     "FR-1062-AC-4",
     "FR-1063-AC-4"
@@ -103,15 +158,6 @@ pub(super) fn build(
         return Err(UnbuildableCause::DuplicateFile);
     }
     let invalid = || UnbuildableCause::InvalidCall(path.to_owned());
-    if crate::runtime_owner_input::selects(&document)
-        || crate::specialized_run_input::admits_subset(&document)
-    {
-        return Ok(NativeCase::NotSelected);
-    }
-    if !crate::native_run_input::admits_subset(&document) {
-        return Err(invalid());
-    }
-    inputs.native_request = true;
     let request = &document["request"];
     let directory = Path::new(path).parent().unwrap_or(Path::new(""));
     let read = |reference: &Value| -> Result<(String, Vec<u8>), UnbuildableCause> {
@@ -129,6 +175,24 @@ pub(super) fn build(
         }
         Ok((resolved.to_owned(), super::named_file(root, resolved)?))
     };
+    if crate::lowering_run_input::admits_subset(&document) {
+        request
+            .pointer("/tl_lowering/clause")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(invalid)?;
+        lowering_dependencies(request, path, &read)?;
+        return Ok(NativeCase::NotSelected);
+    }
+    if crate::runtime_owner_input::selects(&document)
+        || crate::specialized_run_input::admits_subset(&document)
+    {
+        return Ok(NativeCase::NotSelected);
+    }
+    if !crate::native_run_input::admits_subset(&document) {
+        return Err(invalid());
+    }
+    inputs.native_request = true;
     if request.get("package").is_some() || request.get("sources").is_some() {
         return Err(invalid());
     }
@@ -552,6 +616,180 @@ fn named_i11(root: &Path, files: &[Value]) -> Result<Option<NativeCase>, Unbuild
         return Err(UnbuildableCause::MissingMember("input"));
     }
     Ok(Some(NativeCase::NotSelected))
+}
+
+#[cfg(test)]
+mod corpus_subject_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-350-AC-78", "FR-350-AC-80", "FR-563-AC-17")]
+    fn lowering_and_plan_are_unselected_beside_a_genuine_function_case() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("unit.native"),
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction f using v(): Boolean pure { true }\n").unwrap();
+        let base = json!({"format":"native-run/1","request":{"models":[],
+            "program":{"source":{"file":"unit.native","authority":"test","identity":"parity","document":"Parity","formal_revision":1}}}});
+        std::fs::write(root.path().join("start.json"), b"{}").unwrap();
+        let mut vectors = Vec::new();
+        for (name, member) in [
+            ("function", json!({"call":{"function":"f","arguments":[]}})),
+            ("lowering", json!({"tl_lowering":{"clause":"Low"}})),
+            (
+                "plan",
+                json!({"synthesis":{"declaration":"Reach","initial":"start.json"}}),
+            ),
+        ] {
+            let mut request = base.clone();
+            request["request"]
+                .as_object_mut()
+                .unwrap()
+                .extend(member.as_object().unwrap().clone());
+            let filename = format!("{name}.json");
+            std::fs::write(
+                root.path().join(&filename),
+                serde_json::to_vec(&request).unwrap(),
+            )
+            .unwrap();
+            let mut files = json!([
+                {"kind":"source","path":"unit.native"},{"kind":"input","path":filename}
+            ]);
+            if name == "plan" {
+                files
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"kind":"input","path":"start.json"}));
+            }
+            vectors.push(
+                json!({"id":name,"subject":{"consumer_type":"runtime","operation":"run"},
+                "applicability":{"consumer_types":["runtime"]},"input":{"files":files},
+                "expected":{"disposition":"value","value":true}}),
+            );
+        }
+        std::fs::write(
+            root.path().join("complete-v1.json"),
+            serde_json::to_vec(&json!({"vectors":vectors})).unwrap(),
+        )
+        .unwrap();
+        let cases = super::super::corpus_units(root.path(), &Cancel::new()).unwrap();
+        assert_eq!(cases.units.len(), 1, "the function still builds");
+        assert_eq!(cases.units[0].id, "function");
+        assert_eq!(cases.not_selected, 2);
+        assert!(
+            cases.unbuildable.is_empty(),
+            "no finding for non-function subjects"
+        );
+        assert!(
+            cases.native_outcomes.is_empty(),
+            "no non-function outcome comparison"
+        );
+
+        let mut mixed = base;
+        mixed["request"]["call"] = json!({"function":"f","arguments":[]});
+        mixed["request"]["tl_lowering"] = json!({"clause":"Low"});
+        let malformed = json!({"id":"mixed","input":{"files":[
+            {"kind":"source","path":"unit.native"}, {"kind":"input","path":"mixed.json"}
+        ]},"expected":{"disposition":"value","value":null}});
+        for bytes in [
+            serde_json::to_vec(&mixed).unwrap(),
+            b"{invalid-json".to_vec(),
+            br#"{"format":"native-run/1","request":{"models":[],"program":{"source":{"file":"unit.native"}},"tl_lowering":null}}"#.to_vec(),
+            br#"{"format":"native-run/1","request":{"models":[],"program":{"source":{"file":"unit.native"}},"tl_lowering":{}}}"#.to_vec(),
+        ] {
+            std::fs::write(root.path().join("mixed.json"), bytes).unwrap();
+            let mut inputs = CaseInputs::default();
+            assert!(super::super::build_corpus_case(
+                    root.path(),
+                    None,
+                    &malformed,
+                    &mut inputs,
+                    &Cancel::new(),
+                ).is_err(), "malformed or mixed input cannot become an unselected case");
+        }
+    }
+
+    #[test]
+    #[trace("FR-350-AC-78", "FR-563-AC-17")]
+    fn lowering_parity_exclusion_requires_valid_source_and_closed_readable_dependencies() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("unit.native"), b"owner checks semantics").unwrap();
+        std::fs::write(root.path().join("start.json"), b"{}").unwrap();
+        let base = json!({"format":"native-run/1","request":{"models":[],
+            "program":{"source":{"file":"unit.native","authority":"test","identity":"parity","document":"Parity","formal_revision":1}},
+            "tl_lowering":{"clause":"Low","cross_evaluate":{"initial":"start.json","max_steps":1}}}});
+        let files = json!([
+            {"kind":"source","path":"unit.native"},{"kind":"input","path":"lowering.json"},
+            {"kind":"input","path":"start.json"}
+        ]);
+        let construct = |document: &Value, files: Value| {
+            std::fs::write(
+                root.path().join("lowering.json"),
+                serde_json::to_vec(document).unwrap(),
+            )
+            .unwrap();
+            super::super::build_corpus_case(
+                root.path(),
+                None,
+                &json!({"id":"lowering","input":{"files":files},"expected":{"disposition":"value","value":null}}),
+                &mut CaseInputs::default(),
+                &Cancel::new(),
+            )
+        };
+        assert!(matches!(construct(&base, files.clone()), Ok(None)));
+        for (pointer, value) in [
+            ("/request/program/source", json!({})),
+            ("/request/program/source/authority", json!(9)),
+            ("/request/program/source/formal_revision", json!("1")),
+            ("/request/program/source/file", json!("../unit.native")),
+            ("/request/program/source/file", json!("/unit.native")),
+            ("/request/program/source/file", json!("unlisted.native")),
+            (
+                "/request/tl_lowering/cross_evaluate/initial",
+                json!("../start.json"),
+            ),
+            (
+                "/request/tl_lowering/cross_evaluate/initial",
+                json!("/start.json"),
+            ),
+            (
+                "/request/tl_lowering/cross_evaluate/initial",
+                json!("unlisted.json"),
+            ),
+            ("/request/tl_lowering/cross_evaluate/initial", json!({})),
+            (
+                "/request/models",
+                json!([{ "format":"semantic-ir/2.0.0", "source":{} }]),
+            ),
+            ("/request/libraries", json!([{ "source":{} }])),
+            ("/request/extensions", json!([{ "file":"unlisted.json" }])),
+        ] {
+            let mut document = base.clone();
+            if pointer == "/request/libraries" || pointer == "/request/extensions" {
+                document["request"][pointer.rsplit('/').next().unwrap()] = value;
+            } else {
+                *document.pointer_mut(pointer).unwrap() = value;
+            }
+            assert!(construct(&document, files.clone()).is_err(), "{pointer}");
+        }
+        let mut omitted = files.clone();
+        omitted.as_array_mut().unwrap().remove(0);
+        assert!(matches!(
+            construct(&base, omitted),
+            Err(UnbuildableCause::MissingMember("listed native dependency"))
+        ));
+        std::fs::remove_file(root.path().join("unit.native")).unwrap();
+        assert!(matches!(
+            construct(&base, files.clone()),
+            Err(UnbuildableCause::UnreadableFile(_))
+        ));
+        std::fs::write(root.path().join("unit.native"), b"owner checks semantics").unwrap();
+        std::fs::remove_file(root.path().join("start.json")).unwrap();
+        assert!(matches!(
+            construct(&base, files),
+            Err(UnbuildableCause::UnreadableFile(_))
+        ));
+    }
 }
 
 #[cfg(test)]
