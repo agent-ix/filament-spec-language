@@ -453,6 +453,190 @@ fn hybrid_native_issuance_preserves_registered_party_and_evidence() {
     }
 }
 
+/// Native hybrid context keeps the actual checked occurrence and the same
+/// invocation owner, including a pre-existing native stop and first denial.
+#[test]
+#[trace("FR-289-AC-3", "FR-1051-AC-43")]
+fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay_base::proof_result::transfer_context::TransferOwner;
+    use fsl_replay_settle::settle::hybrid::{settle_hybrid_answer, HybridTerminalRefusal};
+
+    let package =
+        crate::counter::package_from_text(&crate::counter::document(false), &braking_pair());
+    let occurrence = |name: &str| {
+        let site = package
+            .checker_record()
+            .hybrid_claim_sites()
+            .iter()
+            .find(|site| site.name == name)
+            .expect("actual checked hybrid occurrence");
+        OccurrenceKey::new(site.identity.clone(), site.claim.clone())
+    };
+    let proof = || {
+        HybridVerdict::Solved(fsl_replay::SolverResult {
+            method: fsl_replay::SolverMethod::DeltaComplete,
+            outcome: fsl_replay::SolverOutcome::Unsat,
+            coverage: fsl_replay::SolverCoverage::Bounded {
+                horizon: fsl_replay::SolverHorizon::new(exact(10)).expect("positive horizon"),
+                jumps: 1,
+                exhaustive: std::collections::BTreeSet::from([fsl_replay::BoundDimension::Time]),
+            },
+        })
+    };
+    let index = fsl_foundation::RequestIndex::new(7);
+    let backend = fsl_foundation::BackendId::new("hybrid-original-owner");
+    let selected = occurrence("SlowEnough");
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 64,
+        output_bytes: 1_000_000,
+    });
+    output
+        .admit_work(7)
+        .expect("earlier original invocation work");
+    let mut meter = HybridReplayMeter::new(10_000);
+    let (terminal, counterexample, certificate) = settle_hybrid_answer(
+        index,
+        backend.clone(),
+        &package,
+        &selected,
+        proof(),
+        None,
+        fsl_route::ProviderParty::FirstParty,
+        &mut meter,
+        &mut output,
+    )
+    .expect("funded native provider holding");
+    assert_eq!(
+        terminal.value().certification(),
+        Some(fsl_replay::Certification::Uncertified)
+    );
+    assert!(counterexample.is_none() && certificate.is_none());
+    let context = terminal
+        .transfer_context()
+        .expect("native original claim custody");
+    assert_eq!(context.claim(), &selected);
+    assert!(
+        matches!(context.owner(), TransferOwner::Source(original) if Arc::ptr_eq(original, &package.shared_graph()))
+    );
+    assert_eq!(output.work_units(), 8);
+    assert!(output.output_bytes() > 0);
+
+    // This separate invocation keeps its one already-spent owner through the
+    // same native settlement and the newly retained context.
+    let mut denied = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 8,
+        output_bytes: 1_000_000,
+    });
+    denied
+        .admit_work(8)
+        .expect("original invocation already spent its work");
+    let mut meter = HybridReplayMeter::new(10_000);
+    let refusal = settle_hybrid_answer(
+        index,
+        backend.clone(),
+        &package,
+        &selected,
+        proof(),
+        None,
+        fsl_route::ProviderParty::FirstParty,
+        &mut meter,
+        &mut denied,
+    )
+    .expect_err("first unpaid original context work");
+    let HybridTerminalRefusal::Retention(original, failure) = refusal else {
+        panic!("typed original context denial")
+    };
+    assert!(matches!(
+        failure,
+        OutputAdmissionFailure::Work {
+            limit: 8,
+            consumed: 8,
+            requested: 1
+        }
+    ));
+    assert_eq!(
+        original.value().certification(),
+        Some(fsl_replay::Certification::Uncertified)
+    );
+    assert!(original.counterexample().is_none() && original.certificate().is_none());
+    assert_eq!((denied.work_units(), denied.output_bytes()), (8, 0));
+
+    // An earlier real native stop remains the result, before any new context
+    // funding. No reset or replacement owner makes that stop decisive.
+    let mut stopped_output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 0,
+        output_bytes: 0,
+    });
+    let mut stopped_meter = HybridReplayMeter::new(0);
+    let (stopped, counterexample, _) = settle_hybrid_answer(
+        index,
+        backend.clone(),
+        &package,
+        &occurrence("TooSlow"),
+        HybridVerdict::Refuted(Box::new(point_counterexample())),
+        None,
+        fsl_route::ProviderParty::FirstParty,
+        &mut stopped_meter,
+        &mut stopped_output,
+    )
+    .expect("original native work stop remains nondecisive");
+    assert!(matches!(
+        stopped.value().incomplete_cause(),
+        Some(fsl_replay::IncompleteCause::LimitReached {
+            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits
+            },
+            value: 0,
+            required: None,
+        })
+    ));
+    assert!(counterexample.is_none() && stopped.transfer_context().is_none());
+    assert_eq!(
+        (
+            stopped_output.work_units(),
+            stopped_output.output_bytes(),
+            stopped_meter.consumed()
+        ),
+        (0, 0, 0)
+    );
+
+    let foreign = crate::counter::package_from_text(
+        &crate::counter::document(false),
+        &braking(&claim("Foreign", "always [0, 17] holds(h.v > 1)")),
+    );
+    let site = &foreign.checker_record().hybrid_claim_sites()[0];
+    let foreign_occurrence = OccurrenceKey::new(site.identity.clone(), site.claim.clone());
+    let mut foreign_output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 0,
+        output_bytes: 0,
+    });
+    let mut foreign_meter = HybridReplayMeter::new(0);
+    assert!(matches!(
+        settle_hybrid_answer(
+            index,
+            backend,
+            &package,
+            &foreign_occurrence,
+            proof(),
+            None,
+            fsl_route::ProviderParty::FirstParty,
+            &mut foreign_meter,
+            &mut foreign_output
+        ),
+        Err(HybridTerminalRefusal::ForeignClaim(_))
+    ));
+    assert_eq!(
+        (
+            foreign_output.work_units(),
+            foreign_output.output_bytes(),
+            foreign_meter.consumed()
+        ),
+        (0, 0, 0)
+    );
+}
+
 /// FR-750-AC-6: an item's `options` reach the provider as the strings the
 /// request wrote, and its exact numbers are read only as FSpec FR-193
 /// `{numerator, denominator}` objects.
