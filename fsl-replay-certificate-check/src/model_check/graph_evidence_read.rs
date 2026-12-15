@@ -378,7 +378,7 @@ fn path(
 }
 
 /// One witness per initial state, in initial-state order, each a lasso exactly
-/// when the claim is a single existential with a temporal body.
+/// when the claim is an infinite-trace single existential.
 fn witnesses(
     written: &[GraphWitnessDocument],
     subject: &EvidenceSubject<'_, '_>,
@@ -404,6 +404,13 @@ fn witnesses(
             let walked = path(&found.path, &format!("{pointer}/path"), subject)?;
             if usize::try_from(walked.initial).ok() != Some(index) {
                 return Err(invalid(format!("{pointer}/path/initial")));
+            }
+            if matches!(
+                subject.form,
+                EvidenceForm::SingleExistential { temporal: false }
+            ) && !matches!(found.source, WitnessSourceWire::Explored)
+            {
+                return Err(invalid(format!("{pointer}/source/type")));
             }
             match &found.source {
                 WitnessSourceWire::Sampled { seed, trace_index } => {
