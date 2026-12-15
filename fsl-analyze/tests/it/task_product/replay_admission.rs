@@ -679,6 +679,135 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
     }
 }
 
+fn alias_world(aliases: [&str; 2], foreign: bool) -> crate::timed_world::World {
+    let [a, b] = aliases;
+    let doc = document(&[], &[("tick", &["phase"])]);
+    let other = crate::timed_world::renamed_package(&doc, "test/other");
+    let identity = if foreign { "test/other" } else { "test/timed" };
+    crate::timed_world::world_built_with_packages(
+        &doc,
+        &[&other],
+        crate::zone_search::TIMED,
+        &format!(
+            "model N = \"{identity}\";\n{DENSE}\
+         pre TickReady using v on M::Call::tick {{ self.phase = 0 }}\n\
+         post TickFired using v on M::Call::tick {{ self.phase = 1 }}\n\
+         taskset Two {{ task a sporadic 10 ms deadline 2 ms bcet 3 ms wcet 3 ms priority 1 lo; \
+         task b sporadic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 2 lo; }}\n\
+         release Two.a on {a}::Call::tick;\nrelease Two.b on {b}::Call::tick;\n\
+         schedulable TwoFp on Two under fixed_priority;\n"
+        ),
+    )
+}
+
+/// Both units bind N. Only the unit with the releases owns the selected
+/// operation, and its dense clock is declared through M.
+fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
+    use crate::shared_world::{parse_unit, UnitSource};
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::intake::admit_units_with_cancel;
+
+    let mut world = alias_world(["N", "N"], false);
+    let selected = std::str::from_utf8(&world.extra.unit).unwrap();
+    let other = "language \"ix:native\" edition \"1-draft\";\n\
+                 profile v = \"filament.model.complete/v1\";\n\
+                 profile t = \"filament.temporal.complete/v1\";\n\
+                 model N = \"test/other\";\n";
+    let sources = if selected_first {
+        [selected, other]
+    } else {
+        [other, selected]
+    };
+    let context = fsl_cst::ParserContext::new();
+    let cancel = filament_exact::Cancel::new();
+    let units = [("a", "a.native"), ("b", "b.native")]
+        .into_iter()
+        .zip(sources)
+        .map(|((identity, path), text)| {
+            let (parsed, unit) = parse_unit(
+                &context,
+                text,
+                &UnitSource {
+                    authority: "test",
+                    identity,
+                    path,
+                },
+            )
+            .expect("each genuine source unit parses");
+            (parsed.source().reference().clone(), unit)
+        })
+        .collect::<Vec<_>>();
+    let selections = units
+        .iter()
+        .map(|(_, unit)| unit.selections().models.as_slice())
+        .collect::<Vec<_>>();
+    let models = admit_units_with_cancel(
+        &selections,
+        &world.documents.packages,
+        ModelNormalizationLimits::default(),
+        &cancel,
+    )
+    .expect("both declarations select their own model");
+    let graph = PackageDeclarations::assemble_units(
+        "package".to_owned(),
+        units,
+        models,
+        Vec::new(),
+        AssemblyLimits::default(),
+        &cancel,
+    )
+    .expect("both source units assemble")
+    .with_unwritten_timed_members()
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the task unit and its sibling check together");
+    world.package = fsl_package::CheckedPackage::link(graph);
+    world
+}
+
+#[trace("FR-249-AC-18")]
+#[test]
+fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
+    let original = tick_world(&["a", "b"]);
+    let system = original.system();
+    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "TwoFp").unwrap();
+    let payload = refutation_of(&product);
+    for selected_first in [true, false] {
+        let world = colliding_alias_world(selected_first);
+        let request = world.request();
+        assert_eq!(request.input.model_identity("N"), None, "no global alias");
+        let bindings = world.package.checked().task_sets().releases();
+        assert_eq!(bindings.len(), 2);
+        for binding in bindings {
+            assert_eq!(binding.operation().model(), "N");
+            assert_eq!(binding.operation().key().package, "test/timed");
+        }
+        let (subject, claim) = replay_inputs(&world);
+        let cancel = filament_exact::Cancel::new();
+        let mut meter = Meter::new(request.limits.meter).with_cancel(cancel.clone());
+        let result = fsl_replay::replay_task_product_trace(
+            &subject,
+            &claim,
+            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            &payload,
+            &mut TaskReplayResources {
+                accounting: &mut meter,
+                identity: world.system().identity_limits(),
+                cancel: &cancel,
+            },
+        );
+        assert!(
+            result.is_ok(),
+            "selected_first={selected_first}: {result:?}"
+        );
+    }
+}
+
 #[trace("FR-249-AC-18", "FR-237-AC-16")]
 #[test]
 fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding() {
@@ -695,24 +824,7 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
         (["M", "N"], true),
         (["N", "M"], true),
     ] {
-        let [a, b] = aliases;
-        let doc = document(&[], &[("tick", &["phase"])]);
-        let other = crate::timed_world::renamed_package(&doc, "test/other");
-        let identity = if foreign { "test/other" } else { "test/timed" };
-        let world = crate::timed_world::world_built_with_packages(
-            &doc,
-            &[&other],
-            crate::zone_search::TIMED,
-            &format!(
-                "model N = \"{identity}\";\n{DENSE}\
-             pre TickReady using v on M::Call::tick {{ self.phase = 0 }}\n\
-             post TickFired using v on M::Call::tick {{ self.phase = 1 }}\n\
-             taskset Two {{ task a sporadic 10 ms deadline 2 ms bcet 3 ms wcet 3 ms priority 1 lo; \
-             task b sporadic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 2 lo; }}\n\
-             release Two.a on {a}::Call::tick;\nrelease Two.b on {b}::Call::tick;\n\
-             schedulable TwoFp on Two under fixed_priority;\n"
-            ),
-        );
+        let world = alias_world(aliases, foreign);
         let (subject, claim) = replay_inputs(&world);
         let cancel = filament_exact::Cancel::new();
         let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());

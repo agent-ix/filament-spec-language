@@ -155,39 +155,39 @@ impl TaskProductTraceReplayRefusal {
 /// Resolve one checked declaration without consulting the producer's plan.
 #[implements("FR-249-AC-18")]
 fn timed_release_model<'a>(
-    input: &'a fsl_eval::simulation::model::ModelCheckInput<'_>,
+    declarations: impl ExactSizeIterator<Item = (&'a str, &'a str)> + Clone,
     model: &'a str,
     package: &str,
-    identity: &str,
     scope: &crate::certificate::resources::Scope<'_, '_>,
 ) -> Result<&'a str, TaskProductTraceReplayRefusal> {
     use fsl_eval::simulation::model::TaskProductPlanRefusal::UnknownTimedOperation;
     use TaskProductTraceReplayRefusal as Refused;
     let mut selected = None;
-    for timed in input.timed_models {
-        let owner = timed.model_node().package();
+    for (index, (alias, owner)) in declarations.clone().enumerate() {
         for _ in 0..1usize
             .saturating_add(owner.len())
             .saturating_add(package.len())
-            .saturating_add(timed.model().len())
         {
             scope.work(1).map_err(Refused::Resources)?;
         }
-        if owner != package {
-            continue;
-        }
-        let Some(candidate) = input.model_identity(timed.model()) else {
-            continue;
-        };
-        for _ in 0..candidate.len().saturating_add(identity.len()) {
-            scope.work(1).map_err(Refused::Resources)?;
-        }
-        if candidate == identity && selected.replace(timed.model()).is_some() {
+        if owner == package && selected.replace((index + 1, alias)).is_some() {
             return Err(UnknownTimedOperation.into());
         }
     }
-    // Leave the ordinary missing-time refusal to TimedSystem.
-    Ok(selected.unwrap_or(model))
+    // Fund the alias/package lookup in TimedSystem::in_package_with_max_clocks
+    // through the matching row, or the whole table for its NoTimedModel case.
+    let (rows, alias) = selected.unwrap_or((declarations.len(), model));
+    for (candidate, owner) in declarations.take(rows) {
+        for _ in 0..1usize
+            .saturating_add(candidate.len())
+            .saturating_add(alias.len())
+            .saturating_add(owner.len())
+            .saturating_add(package.len())
+        {
+            scope.work(1).map_err(Refused::Resources)?;
+        }
+    }
+    Ok(alias)
 }
 
 /// Replay a typed temporal trace with the caller's existing resource scope.
@@ -323,7 +323,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     }
     let task_set = task_set.ok_or(Refused::Claim)?;
     use fsl_eval::simulation::model::TaskProductPlanRefusal::UnknownTimedOperation;
-    let mut first: Option<(&str, &str, &str)> = None;
+    let mut first: Option<(&str, &str)> = None;
     for release in tasks.releases() {
         scope.work(1).map_err(Refused::Resources)?;
         for _ in 0..release
@@ -341,29 +341,34 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         for _ in 0..model.len() {
             scope.work(1).map_err(Refused::Resources)?;
         }
-        let identity = simulation
-            .input
-            .model_identity(model)
-            .ok_or(UnknownTimedOperation)?;
-        if let Some((held, owner, selected)) = first {
+        // The operation key already resolves the alias in its declaring unit.
+        // Another unit may bind the same spelling to an unrelated model.
+        if let Some((held, owner)) = first {
             for _ in 0..held
                 .len()
                 .saturating_add(owner.len())
                 .saturating_add(package.len())
-                .saturating_add(identity.len())
-                .saturating_add(selected.len())
             {
                 scope.work(1).map_err(Refused::Resources)?;
             }
-            if identity != selected || package != owner {
+            if package != owner {
                 return Err(UnknownTimedOperation.into());
             }
         } else {
-            first = Some((model, package, identity));
+            first = Some((model, package));
         }
     }
-    let (first, package, identity) = first.ok_or(Refused::Claim)?;
-    let model = timed_release_model(&simulation.input, first, package, identity, &scope)?;
+    let (first, package) = first.ok_or(Refused::Claim)?;
+    let model = timed_release_model(
+        simulation
+            .input
+            .timed_models
+            .iter()
+            .map(|timed| (timed.model(), timed.model_node().package())),
+        first,
+        package,
+        &scope,
+    )?;
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone())?
         .with_proof_bounds(&subject.proof_bounds)
         .with_identity_limits(scope.identity());
@@ -396,4 +401,74 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
             },
             other => other,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{timed_release_model, TaskProductTraceReplayRefusal as Refused};
+    use crate::certificate::resources::{CheckerResourceRefusal as Stop, CheckerResources, Scope};
+    use filament_exact::{
+        Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits,
+    };
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-237-AC-16", "FR-249-AC-18")]
+    #[test]
+    fn timed_owner_selection_funds_both_scans_on_the_original_meter() {
+        // Three owner comparisons (9 + 7 + 9), then two alias/package
+        // lookups (11 + 9). The caller has already spent three units.
+        for (work_units, interrupt) in [(48, false), (47, false), (48, true)] {
+            let cancel = Cancel::new();
+            let mut meter = Meter::new(ScalarLimits {
+                integer_bits: 4096,
+                decimal_digits: 1000,
+                scale_expansion: 1000,
+                text_input_bytes: 1000,
+                text_scalars: 1000,
+                normalized_scalars: 1000,
+                unit_edges: 100,
+                value_occurrences: 1000,
+                work_units,
+                result_units: 1000,
+                projection_bytes: 1000,
+            })
+            .with_cancel(cancel.clone());
+            meter
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
+                .expect("caller prefix");
+            let mut resources = CheckerResources {
+                accounting: &mut meter,
+                identity: IdentityLimits::default(),
+                cancel: &cancel,
+            };
+            let scope = Scope::borrow(&mut resources).unwrap();
+            let declarations = [("N", "other"), ("M", "own"), ("O", "third")]
+                .into_iter()
+                .inspect(|(_, owner)| {
+                    if interrupt && *owner == "own" {
+                        cancel.cancel(CancelCause::Deadline);
+                    }
+                });
+            let result = timed_release_model(declarations, "N", "own", &scope);
+            drop(scope);
+            if interrupt {
+                assert!(matches!(
+                    result,
+                    Err(Refused::Resources(Stop::Cancelled(CancelCause::Deadline)))
+                ));
+                assert_eq!(meter.consumed(LimitKind::WorkUnits), 12);
+            } else {
+                assert_eq!(meter.consumed(LimitKind::WorkUnits), work_units);
+                if work_units == 48 {
+                    assert_eq!(result.unwrap(), "M");
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(Refused::Resources(Stop::Accounting(_)))
+                    ));
+                }
+            }
+        }
+    }
 }
