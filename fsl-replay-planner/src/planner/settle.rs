@@ -35,7 +35,7 @@ use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 use super::compose::{settle_composition, DischargeRecord};
 use super::entry::LimitFacts;
-use super::mismatch::InterfaceMismatch;
+use super::{InterfaceMismatch, InterfaceMismatchWire};
 use super::request::DEFAULT_MAX_WORK;
 
 /// The planner's work budget (FSpec FR-492 `limits.max_work`, FR-461 setting

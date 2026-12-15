@@ -17,6 +17,7 @@ use fsl_replay::planner::{
     read_premise_item, scope_of, settle_native, DocumentDigest, NativePremise, PlannerCause,
     PlannerDeclaration, PlannerResult, PlannerValue, RunBinding, SlotValue,
     NATIVE_COMPOSITION_BACKEND,
+    InterfaceMismatchWire,
 };
 use fsl_replay::{
     CertificationPolicy, IncompleteCause, InconclusiveCause, ItemLabel, SettlementBasis,
