@@ -10,24 +10,32 @@ use super::{
 };
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_contract_model::CheckedNodeId;
+use filament_semantic_value::declaration::EqualityOperator;
 use fsl_package::AnalysisView;
 use ix_trace_rs::implements;
 
 type ReplayResult = (Result<Option<ReproducedViolation>, BudgetStop>, u64, bool);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum Literal {
+enum Body {
     Boolean(bool),
     Integer(filament_exact::Integer),
+    ParameterEquality,
     Other,
 }
 
-impl Literal {
-    fn read<C>(body: &NodeKind<C, CheckedLiteral>) -> Self {
+impl Body {
+    #[implements("FSpec-FR-347-AC-2")]
+    fn read<C: Copy>(body: &NodeKind<C, CheckedLiteral>, parameter: impl Fn(C) -> bool) -> Self {
         match body {
             NodeKind::Literal(CheckedLiteral(Value::Boolean(value))) => Self::Boolean(*value),
             NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => {
                 Self::Integer(value.clone())
+            }
+            NodeKind::Equality(EqualityOperator::Equal, _, x, y)
+                if parameter(*x) && parameter(*y) =>
+            {
+                Self::ParameterEquality
             }
             _ => Self::Other,
         }
@@ -39,7 +47,7 @@ struct Function {
     key: NodeKey,
     name: QualifiedName,
     parameters: Vec<TargetParameter>,
-    literal: Literal,
+    body: Body,
 }
 
 impl PartialEq for Function {
@@ -47,7 +55,7 @@ impl PartialEq for Function {
         // All parameter domains derive from the obligation's single checked type.
         self.key == other.key
             && self.name == other.name
-            && self.literal == other.literal
+            && self.body == other.body
             && self
                 .parameters
                 .iter()
@@ -132,6 +140,11 @@ pub(super) fn source(
         Some(Function {
             key: key.clone(),
             name: QualifiedName::unqualified(function.name()).ok()?,
+            body: Body::read(function.body().kind(), |id| {
+                let operand = function.body().at(id);
+                matches!(operand.kind(), NodeKind::Local(0))
+                    && matches!(parameters.as_slice(), [only] if graph.checked().node_key(operand) == Some(only))
+            }),
             parameters: parameters
                 .into_iter()
                 .zip(function.parameters())
@@ -140,7 +153,6 @@ pub(super) fn source(
                     domain: parameter_domain(ty, graph.scope().types()),
                 })
                 .collect(),
-            literal: Literal::read(function.body().kind()),
         })
     };
     let domain = functions
@@ -223,12 +235,22 @@ pub(super) fn admitted(
                     domain: parameter_domain(&parameter.value_type, world.types()),
                 })
                 .collect(),
-            literal: Literal::read(
+            body: Body::read(
                 &projection
                     .nodes
                     .get(selected.body)
                     .ok_or_else(missing)?
                     .kind,
+                // Direct operands of the body root have no enclosing local
+                // binder. In this unary function slot zero is the admitted
+                // parameter, resolved by the reader from its declaration id.
+                |index| {
+                    selected.parameters.len() == 1
+                        && projection
+                            .nodes
+                            .get(index)
+                            .is_some_and(|node| matches!(node.kind, NodeKind::Local(0)))
+                },
             ),
         };
         Ok((function, domain))
@@ -277,10 +299,11 @@ impl ValueTarget<'_> {
     #[implements("FSpec-FR-347-AC-2")]
     pub fn check_induction_proof(&self) -> bool {
         self.induction().is_some_and(|i| {
-            i.property.literal == Literal::Boolean(true)
-                && i.base.literal == Literal::Boolean(true)
-                && i.step.literal == Literal::Boolean(false)
-                && matches!(i.order.literal, Literal::Integer(_))
+            (i.property.body == Body::Boolean(true)
+                || (i.domain == ValueType::Integer && i.property.body == Body::ParameterEquality))
+                && i.base.body == Body::Boolean(true)
+                && i.step.body == Body::Boolean(false)
+                && matches!(i.order.body, Body::Integer(_))
         })
     }
 
