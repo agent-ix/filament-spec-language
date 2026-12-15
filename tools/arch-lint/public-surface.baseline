@@ -14,7 +14,7 @@
 # QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
 # QSL-4484, coordinator ruling eec2616a: consumed by filament-driver fsl version
 # QSL-4485: active rows for the named external-boundary registration in public-surface.origin.
-# category: used only by tests; gate it behind test-support (5229 items)
+# category: used only by tests; gate it behind test-support (5205 items)
 baseline	filament-spec-language	enum	complete::editor::CompletionKind
 baseline	filament-spec-language	enum	complete::editor::DocumentFailure
 baseline	filament-spec-language	enum	complete::editor::DocumentResult
@@ -2857,13 +2857,6 @@ baseline	fsl-foundation	field	source_map::Segment::original
 baseline	fsl-foundation	function	scalar_wire::integer
 baseline	fsl-foundation	function	value_wire::encoded_element_len
 baseline	fsl-foundation	function	value_wire::reference_of
-baseline	fsl-foundation	method	bound::IntervalKey::clock_binding
-baseline	fsl-foundation	method	bound::IntervalKey::lower
-baseline	fsl-foundation	method	bound::IntervalKey::profile
-baseline	fsl-foundation	method	bound::IntervalKey::upper
-baseline	fsl-foundation	method	bound::TimedIntervalKey::clock_binding
-baseline	fsl-foundation	method	bound::TimedIntervalKey::interval
-baseline	fsl-foundation	method	bound::TimedIntervalKey::profile
 baseline	fsl-foundation	method	budget::Budget::bound
 baseline	fsl-foundation	method	budget::Budget::consumed
 baseline	fsl-foundation	method	budget::diagnostic::DiagnosticBudget::cancel
@@ -3330,7 +3323,6 @@ baseline	fsl-qualification	enum	refinement::report::Verdict
 baseline	fsl-qualification	enum	run::CaseStage
 baseline	fsl-qualification	enum	run::Report
 baseline	fsl-qualification	enum	runtime_authority::PlanAuthorityQualificationError
-baseline	fsl-qualification	field	Outcome::code
 baseline	fsl-qualification	field	Outcome::stdout
 baseline	fsl-qualification	field	matrix::FrontEndInput::limit
 baseline	fsl-qualification	field	matrix::Input::bytes
@@ -3903,7 +3895,6 @@ baseline	fsl-replay-base	method	certificate::zone_certificate::vocabulary::Store
 baseline	fsl-replay-base	method	certificate::zone_certificate::vocabulary::StoredZone::dim
 baseline	fsl-replay-base	method	identity::DefinitionSourceRef::from_wire
 baseline	fsl-replay-base	method	identity::TracePosition::as_str
-baseline	fsl-replay-base	method	limits::spine_limits::StageLimits::accounting_entries
 baseline	fsl-replay-base	method	limits::statistical_limits::StatisticalLimits::value
 baseline	fsl-replay-base	method	model_check::hyper_counterexample::HyperCounterexample::marks_match_kind
 baseline	fsl-replay-base	method	model_check::identity::ClauseHyperIdentity::resolve
@@ -3934,6 +3925,7 @@ baseline	fsl-replay-base	method	product_action::Schedule::transition_identity
 baseline	fsl-replay-base	method	refinement::history::vocabulary::HistoryValues::iter
 baseline	fsl-replay-base	method	request::ByteProvision::admit
 baseline	fsl-replay-base	method	request::InvocationIdentityCause::as_str
+baseline	fsl-replay-base	method	request::ObjectEnvironmentRef::identity
 baseline	fsl-replay-base	method	request::ObjectEnvironmentRef::new
 baseline	fsl-replay-base	method	request::ObjectEnvironmentRef::to_value
 baseline	fsl-replay-base	method	request::PackageMemberCause::all
@@ -4004,6 +3996,7 @@ baseline	fsl-replay-base	method	shared_wire::transition::TransitionIdentity::int
 baseline	fsl-replay-base	method	statistical::settle::vocabulary::StatisticalRecord::category
 baseline	fsl-replay-base	method	statistical::settle::vocabulary::StatisticalRecord::measured
 baseline	fsl-replay-base	method	target::ReplayTarget::function
+baseline	fsl-replay-base	method	target::ReplayTarget::member
 baseline	fsl-replay-base	method	target::ReplayTargetMembers::select
 baseline	fsl-replay-base	method	target::RequestTargetWire::imported_function
 baseline	fsl-replay-base	method	witness::Witness::concrete_values
@@ -4097,17 +4090,6 @@ baseline	fsl-replay-certificate-check	field	probability_certificate::document::m
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureObjective::threshold
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureObjective::timed
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureObjective::window
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::identity
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::ranking
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::values
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::certificate
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::policy
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::projection
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::ranking
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::realization
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsProbabilityCertificate::document
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsProbabilityProofDocument::document
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsProbabilityProofDocument::side
 baseline	fsl-replay-certificate-check	function	certificate::refinement_fairness::protocol_assumption_fairness
 baseline	fsl-replay-certificate-check	function	certificate::refinement_fairness::protocol_environment_fairness
 baseline	fsl-replay-certificate-check	function	contract_check::select_contract
@@ -4157,11 +4139,7 @@ baseline	fsl-replay-certificate-check	method	model_check::finite_hyper_replay::R
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::ProductKeyMembershipProbe::reset
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::fairness::Record::from_canonical_bytes
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::document
-baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::is_bounded_fair
-baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::is_cyclic_mdp
-baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::is_cyclic_mdp_reward
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::is_fair_mdp
-baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::positive_infinity_values
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::with_positive_infinity_values
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::PhaseProbe::has_reached
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::PhaseProbe::reached
@@ -4176,6 +4154,7 @@ baseline	fsl-replay-certificate-check	method	request::decoder::DependencyEntry::
 baseline	fsl-replay-certificate-check	method	request::decoder::DependencyEntry::refinement_internals
 baseline	fsl-replay-certificate-check	method	request::decoder::DependencyEntry::sources
 baseline	fsl-replay-certificate-check	method	request::decoder::ReplayRequest::backend
+baseline	fsl-replay-certificate-check	method	request::decoder::ReplayRequest::declared_domains
 baseline	fsl-replay-certificate-check	method	request::decoder::ReplayRequest::dependencies
 baseline	fsl-replay-certificate-check	method	request::decoder::ReplayRequest::refinement_internals
 baseline	fsl-replay-certificate-check	method	request::decoder::ReplayRequest::state_environment
@@ -5212,7 +5191,6 @@ baseline	fsl-source	const	MAX_SOURCE_BYTES
 baseline	fsl-source	field	SourceReadLimits::lines
 baseline	fsl-source	field	SourceReadLimits::source_bytes
 baseline	fsl-string-edge	enum	error::Error
-baseline	fsl-string-edge	field	Report::occurrences
 baseline	fsl-string-edge	field	ScanRequest::base_dir
 baseline	fsl-string-edge	field	ScanRequest::crate_roots
 baseline	fsl-string-edge	field	ScanRequest::rules
@@ -5223,8 +5201,6 @@ baseline	fsl-string-edge	field	detector::Occurrence::line
 baseline	fsl-string-edge	field	rules::EdgeRules::allow_list
 baseline	fsl-string-edge	function	impl_self_name
 baseline	fsl-string-edge	function	scan
-baseline	fsl-string-edge	method	Report::is_clean
-baseline	fsl-string-edge	method	Report::render
 baseline	fsl-string-edge	method	rules::EdgeRules::from_json
 baseline	fsl-string-edge	module	error
 baseline	fsl-string-edge	reexport	AllowListEntry
@@ -5244,7 +5220,7 @@ baseline	fsl-string-edge	struct	detector::Occurrence
 baseline	fsl-string-edge	struct	rules::AllowListEntry
 baseline	fsl-string-edge	struct	rules::EdgeRules
 baseline	fsl-string-edge	type	error::Result
-# category: no reference from another crate (7934 items)
+# category: no reference from another crate (7985 items)
 baseline	filament-spec-language	const	VERSION
 baseline	filament-spec-language	const	population_fixtures::CASES
 baseline	filament-spec-language	const	population_fixtures::DOMAIN_PACKAGE_FILE
@@ -8216,6 +8192,7 @@ baseline	fsl-eval	method	temporal::ledger::ProgressLedger::is_empty
 baseline	fsl-eval	method	temporal::ledger::ProgressLedger::len
 baseline	fsl-eval	method	temporal::observed::CarriedWindow::evaluate
 baseline	fsl-eval	method	temporal::observed::CarriedWindow::held
+baseline	fsl-eval	method	temporal::observed::SampleStop::is_empty
 baseline	fsl-eval	method	temporal::observed_window::ObservedWindowSource::stopped
 baseline	fsl-eval	method	temporal::outcome::TemporalOutcomeView::category
 baseline	fsl-eval	method	temporal::outcome::TemporalRefusal::catalog_code
@@ -9125,7 +9102,14 @@ baseline	fsl-foundation	method	backend::EmptyBackendIdentity::category
 baseline	fsl-foundation	method	backend::EmptyBackendIdentity::code
 baseline	fsl-foundation	method	bound::DomainKind::finite_kind
 baseline	fsl-foundation	method	bound::DomainKind::to_wire
+baseline	fsl-foundation	method	bound::IntervalKey::clock_binding
+baseline	fsl-foundation	method	bound::IntervalKey::lower
 baseline	fsl-foundation	method	bound::IntervalKey::new
+baseline	fsl-foundation	method	bound::IntervalKey::profile
+baseline	fsl-foundation	method	bound::IntervalKey::upper
+baseline	fsl-foundation	method	bound::TimedIntervalKey::clock_binding
+baseline	fsl-foundation	method	bound::TimedIntervalKey::interval
+baseline	fsl-foundation	method	bound::TimedIntervalKey::profile
 baseline	fsl-foundation	method	budget::Budget::admit_completed_size
 baseline	fsl-foundation	method	budget::Budget::work_scope
 baseline	fsl-foundation	method	budget::HeldSetting::new
@@ -9900,6 +9884,7 @@ baseline	fsl-qualification	enum	qualification::Operation
 baseline	fsl-qualification	enum	qualify::PartResult
 baseline	fsl-qualification	enum	refinement::compare::SelectionKind
 baseline	fsl-qualification	enum	runtime_authority::PlanAuthorityQualificationCode
+baseline	fsl-qualification	field	Outcome::code
 baseline	fsl-qualification	field	differential::DifferentialExclusion::left
 baseline	fsl-qualification	field	differential::DifferentialExclusion::model
 baseline	fsl-qualification	field	differential::DifferentialExclusion::right
@@ -10520,6 +10505,7 @@ baseline	fsl-replay-base	method	limits::model_check_limits::ExactProbLimits::acc
 baseline	fsl-replay-base	method	limits::model_check_limits::ExactProbLimits::value_of
 baseline	fsl-replay-base	method	limits::plan_search::PlanLimit::from_setting
 baseline	fsl-replay-base	method	limits::plan_search::PlanSearchLimits::get
+baseline	fsl-replay-base	method	limits::spine_limits::StageLimits::accounting_entries
 baseline	fsl-replay-base	method	limits::spine_limits::StageLimits::bound
 baseline	fsl-replay-base	method	limits::statistical_limits::StatisticalLimit::as_str
 baseline	fsl-replay-base	method	limits::statistical_limits::StatisticalLimit::setting
@@ -10715,6 +10701,9 @@ baseline	fsl-replay-base	method	supplied_limits::SuppliedLimitsRefusal::code
 baseline	fsl-replay-base	method	target::ModelSubjectTarget::model_root
 baseline	fsl-replay-base	method	target::ReplayEntry::name
 baseline	fsl-replay-base	method	target::ReplayTarget::as_frame_operation
+baseline	fsl-replay-base	method	target::ReplayTarget::as_function
+baseline	fsl-replay-base	method	target::ReplayTarget::as_state_clause
+baseline	fsl-replay-base	method	target::ReplayTarget::function_owner
 baseline	fsl-replay-base	method	target::ReplayTarget::imported_function
 baseline	fsl-replay-base	method	target::ReplayTargetMembers::imported_function
 baseline	fsl-replay-base	method	target::RequestTargetWire::frame_operation
@@ -10889,11 +10878,19 @@ baseline	fsl-replay-certificate-check	field	hybrid_replay::certificate::wire::Wi
 baseline	fsl-replay-certificate-check	field	hybrid_replay::certificate::wire::WireStep::mode
 baseline	fsl-replay-certificate-check	field	hybrid_replay::certificate::wire::WireStep::step
 baseline	fsl-replay-certificate-check	field	hybrid_replay::certificate::wire::WireStep::time
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::identity
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::payoff
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::ranking
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::values
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunAnchor::anchor
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunAnchor::choice
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunAnchor::scope
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunAnchor::state
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::certificate
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::policy
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::projection
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::ranking
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::realization
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::scale
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunDocument::unit
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsMeasureCertificate::document
@@ -10901,9 +10898,12 @@ baseline	fsl-replay-certificate-check	field	probability_certificate::document::v
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsMeasureCertificate::side
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsPolicyHint::choice
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsPolicyHint::state
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsProbabilityCertificate::document
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsProbabilityCertificate::policy
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsProbabilityCertificate::side
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsProbabilityProofDocument::document
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsProbabilityProofDocument::policy
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::value_bounds::ValueBoundsProbabilityProofDocument::side
 baseline	fsl-replay-certificate-check	field	refinement::clock_enabled::Segment::alive
 baseline	fsl-replay-certificate-check	field	refinement::clock_enabled::Segment::enabled
 baseline	fsl-replay-certificate-check	function	execute::recompile::check_recorded_modes
@@ -11024,6 +11024,11 @@ baseline	fsl-replay-certificate-check	method	model_check::replay::native_wire::N
 baseline	fsl-replay-certificate-check	method	probability_certificate::ExactProbabilityAcceptance::policy
 baseline	fsl-replay-certificate-check	method	probability_certificate::ProbabilityValueFreeAcceptance::side
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::ProductKeyMembershipProbe::checks
+baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::document_mut
+baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::is_bounded_fair
+baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::is_cyclic_mdp
+baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::is_cyclic_mdp_reward
+baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::positive_infinity_values
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::measure::MeasurePayoffKind::initial_control
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::reset_long_run::ResetLongRunControl::to_json
 baseline	fsl-replay-certificate-check	method	probability_certificate::key_admission::ProbabilityKeyAdmission::cancel
@@ -12200,6 +12205,23 @@ baseline	fsl-semantics-check	field	check::timed_model::ConstraintNodes::bound
 baseline	fsl-semantics-check	field	check::timed_model::ConstraintNodes::comparison
 baseline	fsl-semantics-check	field	check::timed_model::ConstraintNodes::span
 baseline	fsl-semantics-check	field	check::timed_model::ConstraintNodes::target
+baseline	fsl-semantics-check	field	check::timed_model::GuardNodes::operation
+baseline	fsl-semantics-check	field	check::timed_model::GuardNodes::parts
+baseline	fsl-semantics-check	field	check::timed_model::GuardNodes::point_anchor
+baseline	fsl-semantics-check	field	check::timed_model::GuardNodes::span
+baseline	fsl-semantics-check	field	check::timed_model::InvariantNodes::binders
+baseline	fsl-semantics-check	field	check::timed_model::InvariantNodes::bounds
+baseline	fsl-semantics-check	field	check::timed_model::InvariantNodes::predicate
+baseline	fsl-semantics-check	field	check::timed_model::InvariantNodes::span
+baseline	fsl-semantics-check	field	check::timed_model::PartNodes::binders
+baseline	fsl-semantics-check	field	check::timed_model::PartNodes::constraints
+baseline	fsl-semantics-check	field	check::timed_model::PartNodes::predicate
+baseline	fsl-semantics-check	field	check::timed_model::PartNodes::quantifier
+baseline	fsl-semantics-check	field	check::timed_model::ResetNodes::operation
+baseline	fsl-semantics-check	field	check::timed_model::ResetNodes::point_anchor
+baseline	fsl-semantics-check	field	check::timed_model::ResetNodes::span
+baseline	fsl-semantics-check	field	check::timed_model::ResetNodes::target
+baseline	fsl-semantics-check	field	check::timed_model::ResetNodes::value
 baseline	fsl-semantics-check	field	check::timed_model::package::GuardEntry::facts
 baseline	fsl-semantics-check	field	check::timed_model::package::GuardEntry::guard
 baseline	fsl-semantics-check	field	check::timed_model::package::InvariantEntry::facts
@@ -12977,6 +12999,8 @@ baseline	fsl-semantics-model	method	model::object_environment::ReferenceOriginBu
 baseline	fsl-semantics-model	method	model::object_environment::ReferenceOriginWrites::is_empty
 baseline	fsl-semantics-model	method	model::object_environment::ReferenceOriginWrites::len
 baseline	fsl-semantics-model	method	model::object_environment::StepPosition::identity
+baseline	fsl-semantics-model	method	model::object_environment::StepPosition::masked
+baseline	fsl-semantics-model	method	model::object_environment::StepPosition::removes
 baseline	fsl-semantics-model	method	model::object_environment::StepPosition::starts
 baseline	fsl-semantics-model	method	model::object_environment::indices::ObjectEnvironment::reference_origin_indices
 baseline	fsl-semantics-model	method	model::object_environment::indices::ObjectEnvironment::reference_origin_indices_with_budget
@@ -13138,7 +13162,10 @@ baseline	fsl-source	method	ExtractedSource::into_parts
 baseline	fsl-source	method	ExtractedSource::language
 baseline	fsl-source	method	preflight::PreflightFailure::code
 baseline	fsl-source	reexport	PreflightFailure::code
+baseline	fsl-string-edge	field	Report::occurrences
 baseline	fsl-string-edge	function	scan_preparsed
+baseline	fsl-string-edge	method	Report::is_clean
+baseline	fsl-string-edge	method	Report::render
 baseline	fsl-string-edge	reexport	Error::AllowListGatesABranch
 baseline	fsl-string-edge	reexport	Error::BaseDirectory
 baseline	fsl-string-edge	reexport	Error::BaseNotDirectory
