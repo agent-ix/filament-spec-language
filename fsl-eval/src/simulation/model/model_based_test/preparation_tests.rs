@@ -33,7 +33,8 @@ fn authenticated_late_callable_preparation_never_rebuilds_an_ordinary_graph() {
             input.model_test_preparation.lock().unwrap().entries.len(),
             1
         );
-        budget.lock().unwrap().consumed().work
+        let paid = budget.lock().unwrap().consumed().work;
+        paid
     });
     with_callable_source(complete - 1, &declarations, |input, request, budget| {
         let selected = select(&input, &request).unwrap();
@@ -164,7 +165,8 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
                 input.model_test_preparation.lock().unwrap().entries.len(),
                 1
             );
-            budget.lock().unwrap().consumed().work
+            let paid = budget.lock().unwrap().consumed().work;
+            paid
         },
     );
     with_package_callable(
