@@ -10,6 +10,7 @@ pub mod composite;
 pub mod contract_execution;
 pub mod execute;
 pub mod document_selection;
+pub mod run_binding;
 pub mod instance_records;
 pub mod model_check;
 pub mod monitor_plan;
