@@ -437,7 +437,7 @@ fn check_universal_atoms_and_certificate<'a>(
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
     };
-    use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+    use fsl_eval::simulation::{StateKeySet, SubjectSystem, TransitionSystem};
     use fsl_replay::{
         check_package_hyper_closure, HyperOutcome, ModelCheckLimits, PackageHyperClosureRequest,
         ProductClosure, ProductClosureCheck,
@@ -512,9 +512,9 @@ fn check_universal_atoms_and_certificate<'a>(
         .into_iter()
         .next()
         .expect("initial state");
-    let mut seen = std::collections::BTreeSet::from([package_system
-        .canonical_state_key(&initial)
-        .expect("initial key")]);
+    let initial_key = package_system.canonical_state_key(&initial).expect("initial key");
+    let mut seen = StateKeySet::default();
+    seen.insert(initial_key);
     let mut states = vec![initial];
     let mut cursor = 0;
     while let Some(state) = states.get(cursor).cloned() {

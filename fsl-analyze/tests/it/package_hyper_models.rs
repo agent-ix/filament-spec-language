@@ -99,7 +99,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         ExpansionLimits, ModelCheckInput, ModelSimState, ModelSimulationRequest, ModelSystem,
         PackageModelInput,
     };
-    use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+    use fsl_eval::simulation::{StateKeySet, SubjectSystem, TransitionSystem};
     use fsl_package::{AnalysisView, BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
     use fsl_replay::{
         check_package_hyper_closure, HyperOutcome, ModelCheckLimits, PackageHyperClosureRequest,
@@ -307,9 +307,9 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             .into_iter()
             .next()
             .expect("initial Vault");
-        let mut seen = std::collections::BTreeSet::from([system
-            .canonical_state_key(&initial)
-            .expect("initial key")]);
+        let initial_key = system.canonical_state_key(&initial).expect("initial key");
+        let mut seen = StateKeySet::default();
+        seen.insert(initial_key);
         let mut states = vec![initial];
         let mut cursor = 0;
         while let Some(state) = states.get(cursor).cloned() {
