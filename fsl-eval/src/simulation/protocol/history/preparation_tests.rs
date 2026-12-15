@@ -65,7 +65,7 @@ fn with_package(
     });
 }
 
-fn with_bare(
+pub(super) fn with_bare(
     source: &fsl_package::CheckedPackage,
     models: &fsl_semantics::model::intake::ModelPackageInput,
     run: impl FnOnce(&BarePackage<'_>, &BareWorld, &BareWorld),
