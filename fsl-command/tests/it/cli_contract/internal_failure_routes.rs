@@ -240,4 +240,10 @@ fn analyze_authored_protocol_formula_with_unconfigured_clock_reports_the_missing
             "{document}"
         );
     }
+    // QSL-4605: with `line-clock` selected the request is admitted, not
+    // refused `invalid_package`/`timed-node-reference` at the authored
+    // clause's temporal binding, and the clause settles refuted (exit 10).
+    selected.expect("analyze", "violation", 10);
+    let formula = item(&selected, "ReworkedAtOnce");
+    assert_eq!(formula["record"]["result"], "refuted", "{formula}");
 }

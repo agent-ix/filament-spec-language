@@ -1894,6 +1894,15 @@ fn an_emitted_await_selects_exactly_one_temporal_profile() {
     ] {
         let lowered = lower_with(document(), &profiles, &flow(&awaiting(alias)));
         assert!(lowered.verified, "{}", lowered.text);
+        let awaited = nodes(&lowered.wire)
+            .iter()
+            .find(|node| node["body"]["operation"]["member"]["operator"] == "await")
+            .expect("the await control");
+        assert_eq!(
+            awaited["body"]["temporal_profile"],
+            json!({"authority": "agent-ix", "identity": identity}),
+            "{alias}: {awaited}"
+        );
         assert_eq!(
             temporal_rows(&lowered.wire),
             [json!({
