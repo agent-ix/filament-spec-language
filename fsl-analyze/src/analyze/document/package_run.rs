@@ -420,6 +420,7 @@ enum Named<'s> {
         function_name: &'s str,
         selection: &'s ItemSelection,
         claim: Option<OccurrenceKey>,
+        role: Option<filament_contract_model::CheckedOccurrenceRole>,
     },
     /// A `schedulability` item over a task-set claim (FR-246, FR-633).
     Schedule {
@@ -753,6 +754,7 @@ fn with_package_settlement<R>(
                 function_name: function,
                 selection,
                 claim: Some(item.claim.clone()),
+                role: Some(filament_contract_model::CheckedOccurrenceRole::Expression),
             })
             .collect()
     } else {
@@ -1877,6 +1879,7 @@ fn resolve_names<'s>(
                         function_name: name,
                         selection,
                         claim: None,
+                        role: None,
                     });
                 }
                 return Err(pending(declaration_pending_family(view, declaration)));
@@ -2605,6 +2608,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         function_name: &str,
         selection: &ItemSelection,
         selected_claim: Option<&OccurrenceKey>,
+        selected_role: Option<filament_contract_model::CheckedOccurrenceRole>,
     ) -> Result<Resolution<Option<PackageValue<'a>>>, PackageRunError> {
         let pending = || {
             PackageRunError::Pending(PendingPackageFamily {
@@ -2731,9 +2735,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 return Ok(Resolution::Settled(refused));
             }
         }
-        let selected_expression = selected_claim.is_some_and(|selected|
-            filament_contract_model::CheckedOccurrenceRole::from_wire(selected.origin().role().as_str())
-                == Some(filament_contract_model::CheckedOccurrenceRole::Expression));
+        let selected_expression = selected_role
+            == Some(filament_contract_model::CheckedOccurrenceRole::Expression);
         let record = if selected_expression {
             let rows = self
                 .package

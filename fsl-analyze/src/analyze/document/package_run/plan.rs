@@ -106,6 +106,7 @@ pub(crate) fn settle_plan_step(
         declaration,
         callable,
         claim,
+        node.claim.occurrence.role,
         &selection,
         cancel,
     )? {
@@ -223,6 +224,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         declaration: &CheckedNodeId,
         callable: Option<&filament_contract_model::CheckedSemanticNodeV2>,
         claim: &OccurrenceKey,
+        role: filament_contract_model::CheckedOccurrenceRole,
         selection: &ItemSelection,
         cancel: &Cancel,
     ) -> Result<Resolution<Option<Route<'r>>>, PackageRunError> {
@@ -336,6 +338,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 name,
                 function_name,
                 claim: Some(claim.clone()),
+                role: Some(role),
                 selection,
             }
         };
