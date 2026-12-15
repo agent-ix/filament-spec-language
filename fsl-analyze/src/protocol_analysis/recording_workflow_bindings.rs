@@ -19,7 +19,6 @@ use fsl_foundation::WorkflowInstanceKey;
 use std::sync::Arc;
 #[cfg(feature = "test-support")]
 use ix_trace_rs::implements;
-#[cfg(feature = "test-support")]
 
 /// Assess an original native source/package subject through the production
 /// raw-row projector and the same crate-private lifecycle entry.

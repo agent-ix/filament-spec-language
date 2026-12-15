@@ -632,7 +632,7 @@ pub fn recording_assessment_decision(
         selected_protocol,
         bytes,
         RecordingSelection {
-            monitor_requirement: monitor_requirement,
+            monitor_requirement,
             population,
             capacities,
             compensation_limits,
