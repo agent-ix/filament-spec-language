@@ -2197,19 +2197,9 @@ fn bounded_nested_multiple_and_unresolved_forms_issue_no_proof_in_these_profiles
         format!("{refusals:?}").contains("NotStatePredicate"),
         "{refusals:?}"
     );
-    // Multiple bindings and multiple initial states are unsupported.
+    // Multiple bindings remain unsupported.
     let claims = until("every scheduler");
     let record = settle_v(&World::with_objects(&until_chain(&claims), &["x", "y"]));
-    assert!(
-        unsupported(&record) && profile_of(&record).is_none(),
-        "{record:#?}"
-    );
-    let model = until_chain(&claims);
-    let initials = [
-        model.initial.clone(),
-        serde_json::json!({"phase":{"integer":"3"}}),
-    ];
-    let record = settle_v(&World::with_initials(&model, &initials));
     assert!(
         unsupported(&record) && profile_of(&record).is_none(),
         "{record:#?}"
@@ -2240,6 +2230,259 @@ fn bounded_nested_multiple_and_unresolved_forms_issue_no_proof_in_these_profiles
         text.contains("UnresolvedWorkload") && text.contains("Missing"),
         "{text}"
     );
+}
+
+fn two_initials(model: &Model, order: [i64; 2]) -> World {
+    World::with_initials(
+        model,
+        &order.map(|phase| serde_json::json!({"phase":{"integer":phase.to_string()}})),
+    )
+}
+
+fn refuted_witness(world: &World) -> fsl_replay::ProbabilisticCounterexample {
+    let record = settle(world, "V", ModelCheckLimits::default(), |_| {});
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Refuted)
+        ),
+        "{record:#?}"
+    );
+    assert!(profile_of(&record).is_none());
+    record
+        .probabilistic_counterexample
+        .expect("refutation retains evidence")
+        .evidence()
+        .clone()
+}
+
+fn assert_reproduced(world: &World, witness: &fsl_replay::ProbabilisticCounterexample) {
+    let replay = world.checker().replay_witness(
+        &witness.item,
+        witness,
+        &fsl_replay::ExactProbLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            replay,
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+        ),
+        "{replay:?}"
+    );
+}
+
+#[trace("TC-3184", "FR-202-AC-51", "FR-201-AC-62", "FR-203-AC-23")]
+#[test]
+fn multiple_initial_cyclic_events_replay_from_their_violating_root() {
+    let until = format!("{} until {}", at(&[0, 3, 4]), at(&[1]));
+    for scope in ["every scheduler", "Even"] {
+        for event in [
+            until.as_str(),
+            "always holds(x.phase = 0 or x.phase = 1 or x.phase = 3)",
+            "eventually holds(x.phase = 1)",
+        ] {
+            let text = format!("probabilistic V using inf on M over (x: M::Item) under {scope} on origin {{ probability >= rational(1,4) [ {event} ] }}\n");
+            let mut model = if event == until {
+                until_chain(&text)
+            } else {
+                chain(
+                    &[
+                        act("go", 0, &[(1, 3), (2, 1)]),
+                        act("cd", 3, &[(4, 1)]),
+                        act("dc", 4, &[(3, 1)]),
+                    ],
+                    4,
+                    &text,
+                )
+            };
+            if scope == "Even" {
+                let weights = model
+                    .operations
+                    .iter()
+                    .map(|operation| format!("weight Item::{} = 1;", operation.name))
+                    .collect::<String>();
+                model
+                    .body
+                    .push_str(&format!("workload Even on M {{ {weights} }}\n"));
+            }
+            for order in [[0, 3], [3, 0]] {
+                let world = two_initials(&model, order);
+                let witness = refuted_witness(&world);
+                assert_eq!(
+                    phase_of(&witness.initial_key),
+                    3,
+                    "{scope} {event} {order:?}"
+                );
+                assert_eq!(witness.item, claim_identity(world.claim("V")).unwrap());
+                assert_reproduced(&world, &witness);
+            }
+        }
+    }
+}
+
+#[trace("TC-3184", "FR-202-AC-51")]
+#[test]
+fn a_cyclic_witness_with_only_another_roots_objective_is_not_reproduced() {
+    use base64::Engine as _;
+    let text = claim(
+        "V",
+        ">= rational(1,4)",
+        &format!("{} until {}", at(&[0, 3, 4]), at(&[1])),
+    );
+    let model = until_chain(&text);
+    for order in [[0, 3], [3, 0]] {
+        let world = two_initials(&model, order);
+        let witness = refuted_witness(&world);
+        assert_reproduced(&world, &witness);
+        let mut forged = witness.clone();
+        let mut document: Value = json(witness.subsystem.as_ref().unwrap().as_bytes());
+        assert_eq!(
+            document["objective"]["base"]["targets"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            document["objective"]["base"]["failures"],
+            serde_json::json!([])
+        );
+        let transport = |phase| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(key_at(&witness.initial_key, phase).as_bytes())
+        };
+        document["objective"]["base"]["targets"] = serde_json::json!([transport(1)]);
+        document["objective"]["base"]["failures"] = serde_json::json!([transport(2)]);
+        let bytes = serde_json::to_vec(&document).unwrap();
+        forged.subsystem = Some(Box::new(
+            fsl_replay::subsystem_from_bytes(&bytes, limits(), &Cancel::new()).unwrap(),
+        ));
+        let mut original_document = json(witness.subsystem.as_ref().unwrap().as_bytes());
+        original_document["objective"] = Value::Null;
+        document["objective"] = Value::Null;
+        assert_eq!(
+            document, original_document,
+            "only objective members changed"
+        );
+        assert_eq!(forged.initial_key, witness.initial_key);
+        assert_eq!(forged.item, witness.item);
+        assert_eq!(forged.binding, witness.binding);
+        assert_eq!(forged.initial.anchor(), witness.initial.anchor());
+        assert_eq!(forged.initial.reached_by(), witness.initial.reached_by());
+        assert_eq!(
+            format!("{:?}", forged.scheduler),
+            format!("{:?}", witness.scheduler)
+        );
+        assert_eq!(
+            format!("{:?}", forged.paths),
+            format!("{:?}", witness.paths)
+        );
+        let replay = world.checker().replay_witness(
+            &forged.item,
+            &forged,
+            &fsl_replay::ExactProbLimits::default(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(replay, Err(fsl_replay::ProbabilityWitnessError::Refused)),
+            "{replay:?}"
+        );
+    }
+}
+
+#[trace("TC-3184", "FR-202-AC-51")]
+#[test]
+fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
+    use fsl_eval::simulation::TransitionSystem as _;
+    let text = claim(
+        "V",
+        ">= rational(1,4)",
+        &format!("{} until {}", at(&[0, 3, 4]), at(&[1])),
+    );
+    for order in [[0, 3], [3, 0]] {
+        let world = two_initials(&until_chain(&text), order);
+        let witness = refuted_witness(&world);
+        assert_reproduced(&world, &witness);
+        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let actions = system
+            .actions_with_cancel(&witness.initial, &Cancel::new())
+            .unwrap()
+            .unwrap();
+        let reached = actions[0].draws[0].successors[0].1.clone();
+        let raw = system
+            .state_key(
+                &reached,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap()
+            .0;
+        let mut forged = witness.clone();
+        forged.initial_key =
+            fsl_replay::model_state_product_key(witness.binding.as_ref(), &raw).unwrap();
+        forged.initial = reached;
+        assert_eq!(phase_of(&forged.initial_key), 4);
+        for initial in system.try_initial().unwrap() {
+            let raw = system
+                .state_key(
+                    &initial,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .unwrap()
+                .0;
+            assert_ne!(
+                fsl_replay::model_state_product_key(witness.binding.as_ref(), &raw).unwrap(),
+                forged.initial_key
+            );
+        }
+        let replay = world.checker().replay_witness(
+            &forged.item,
+            &forged,
+            &fsl_replay::ExactProbLimits::default(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(replay, Err(fsl_replay::ProbabilityWitnessError::Refused)),
+            "{replay:?}"
+        );
+    }
+}
+
+#[trace("TC-3184", "FR-201-AC-62", "FR-203-AC-23")]
+#[test]
+fn multiple_initial_cyclic_until_proof_checks_every_root() {
+    let model = until_chain(&claim(
+        "V",
+        ">= rational(0,1)",
+        &format!("{} until {}", at(&[0, 3, 4]), at(&[1])),
+    ));
+    for order in [[0, 3], [3, 0]] {
+        let world = two_initials(&model, order);
+        let record = settle(&world, "V", ModelCheckLimits::default(), |_| {});
+        let (basis, _) = crate::several_initial_bounds::proved(&record);
+        let ProofBasis::ExactValue { value, entries, .. } = basis else {
+            panic!("{basis:?}")
+        };
+        assert_eq!(value.value(), &ratio(0, 1));
+        assert_eq!(entries.len(), 2);
+        for (index, entry) in entries.iter().enumerate() {
+            assert_eq!(usize::try_from(entry.initial).unwrap(), index);
+            let fsl_replay::ExactOrBounds::Exact { value } = &entry.value else {
+                panic!("{entry:?}")
+            };
+            assert_eq!(
+                value.value(),
+                &if order[index] == 0 {
+                    ratio(1, 4)
+                } else {
+                    ratio(0, 1)
+                }
+            );
+        }
+        let bytes = record
+            .terminal()
+            .unwrap()
+            .exact_certificate_document()
+            .unwrap();
+        assert!(matches!(check(&world, "V", bytes), Ok(Check::Accepted(_))));
+    }
 }
 
 /// FR-201-AC-62's direct proof-document route refuses multiple cyclic state
