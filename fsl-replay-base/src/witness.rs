@@ -475,6 +475,7 @@ pub(crate) fn measured_assignments(assignments: &[CanonicalAssignment]) -> usize
     measured_assignments_with(assignments, &mut || Ok(())).expect("infallible measurement poll")
 }
 
+#[implements("FR-121-AC-43")]
 pub(crate) fn measured_assignments_with(
     assignments: &[CanonicalAssignment],
     poll: &mut dyn FnMut() -> Result<(), filament_exact::CancelCause>,

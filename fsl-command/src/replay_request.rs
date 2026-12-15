@@ -61,6 +61,7 @@ pub enum ReplayLeafReadError {
 
 impl ReplayLeafReadError {
     /// The exact pointer passed to the leaf reader.
+    #[implements("FR-862-AC-10", "FR-862-AC-13")]
     pub fn pointer(&self) -> &str {
         match self {
             Self::Request { pointer, .. }
@@ -104,6 +105,7 @@ struct LeafRead<'a> {
     cancel: &'a Cancel,
 }
 impl LeafRead<'_> {
+    #[implements("FR-862-AC-12")]
     fn poll(&self) -> Result<(), LeafFailure> {
         self.cancel.poll();
         self.cancel
@@ -116,6 +118,13 @@ impl LeafRead<'_> {
 ///
 /// # Errors
 /// Original mapping defect, replay input-byte bound or supplied cancellation.
+#[implements(
+    "FR-862-AC-10",
+    "FR-862-AC-11",
+    "FR-862-AC-12",
+    "FR-862-AC-13",
+    "FR-862-AC-14"
+)]
 pub fn read_corpus_witness_value(
     raw: &[u8],
     pointer: &str,
@@ -140,6 +149,7 @@ pub fn read_corpus_witness_value(
 ///
 /// # Errors
 /// Original mapping defect, replay input-byte bound or supplied cancellation.
+#[implements("FR-862-AC-10", "FR-862-AC-12", "FR-862-AC-15")]
 pub fn read_corpus_declared_domain(
     raw: &[u8],
     pointer: &str,
@@ -808,6 +818,7 @@ fn declared_domain(
     .map_err(|error| error.request(pointer))
 }
 
+#[implements("FR-862-AC-12", "FR-862-AC-15")]
 fn declared_domain_with(
     value: &Value,
     pointer: &str,
@@ -974,6 +985,7 @@ fn witness(
     })
 }
 
+#[implements("FR-862-AC-11", "FR-862-AC-12", "FR-862-AC-14")]
 fn witness_with(
     value: &Value,
     pointer: &str,
@@ -1053,6 +1065,7 @@ fn wire_string(text: impl Into<String>) -> Deep {
     Deep::new(Value::String(text.into()))
 }
 
+#[implements("FR-862-AC-12", "FR-862-AC-13", "FR-862-AC-14")]
 fn witness_json(
     value: &Value,
     pointer: &str,
@@ -1261,6 +1274,7 @@ fn witness_json(
         .ok_or_else(|| RequestDefect::new(pointer, "missing witness value").into())
 }
 
+#[implements("FR-862-AC-14")]
 fn witness_leaf(
     value: &Value,
     pointer: &str,
@@ -1403,6 +1417,7 @@ mod tests {
     }
 
     #[trace("TC-1325", "FR-350-AC-11")]
+    #[trace("FR-862-AC-13", "FR-862-AC-14")]
     #[test]
     fn typed_wire_states_retain_slots_collections_and_declaration_refusal_order() {
         use fsl_replay::{WitnessSlot, WitnessValue};
@@ -1509,6 +1524,7 @@ mod tests {
     }
 
     #[trace("TC-1325", "FR-350-AC-11")]
+    #[trace("FR-862-AC-14")]
     #[test]
     fn a_deep_corpus_witness_converts_and_releases_on_a_small_stack() {
         std::thread::Builder::new()

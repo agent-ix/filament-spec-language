@@ -12,6 +12,7 @@ use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_spine::spine::call_site::{locate_in_checked, CallSiteRefusal, OperationSite};
 use fsl_replay_spine::spine::OperationName;
 use fsl_semantics::model::intake::ModelPackageInput;
+use ix_trace_rs::implements;
 
 /// Which requested/selected native association did not hold.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,30 +90,37 @@ pub struct PreparedFrameReplaySelection<'request> {
 }
 impl<'request> PreparedFrameReplaySelection<'request> {
     /// The exact unchanged original request.
+    #[implements("FR-121-AC-39", "FR-121-AC-45")]
     pub fn request(&self) -> &'request ReplayRequestWire {
         self.request
     }
     /// The full checked operation site and declaring owner.
+    #[implements("FR-121-AC-39")]
     pub fn site(&self) -> &OperationSite {
         &self.site
     }
     /// The original proved package admitted using genuine native evidence.
+    #[implements("FR-121-AC-39", "FR-121-AC-42")]
     pub fn proved_package(&self) -> &CheckedPackageV2 {
         &self.proved
     }
     /// The unique proved anchor in its original document-held form.
+    #[implements("FR-121-AC-39")]
     pub fn proved_anchor(&self) -> &CheckedNodeId {
         &self.anchor
     }
     /// The unique proved frame in its original document-held form.
+    #[implements("FR-121-AC-39")]
     pub fn proved_frame(&self) -> &CheckedNodeId {
         &self.frame
     }
     /// The same neutral models retained by native preparation.
+    #[implements("FR-121-AC-39", "FR-121-AC-46")]
     pub fn model_inputs(&self) -> &ModelPackageInput {
         &self.prepared.packages
     }
     /// Transfer those neutral models and end the original request borrow.
+    #[implements("FR-121-AC-46")]
     pub fn into_model_inputs(self) -> ModelPackageInput {
         self.prepared.packages
     }
@@ -123,6 +131,7 @@ impl<'request> PreparedFrameReplaySelection<'request> {
 ///
 /// # Errors
 /// Original native/selection payload, typed association facts or cancellation.
+#[implements("FR-121-AC-39", "FR-121-AC-43", "FR-121-AC-44")]
 pub fn prepare_frame_replay_selection<'request>(
     request: &'request ReplayRequestWire,
     caller: &CallerLimits,
@@ -209,6 +218,7 @@ pub fn prepare_frame_replay_selection<'request>(
         frame,
     })
 }
+#[implements("FR-121-AC-43")]
 fn poll(cancel: &Cancel) -> Result<(), FrameReplayPreparationRefusal> {
     cancel.poll();
     cancel.cause().map_or(Ok(()), |cause| {

@@ -4,7 +4,9 @@ use fsl_command::replay_request::{
     read_corpus_declared_domain, read_corpus_witness_value, ReplayLeafReadError,
 };
 use fsl_replay::{Cancel, CancelCause, ReplayLimits, WireGraph, WitnessValue};
+use ix_trace_rs::trace;
 
+#[trace("FR-862-AC-10", "FR-862-AC-15")]
 #[test]
 fn public_corpus_leaves_retain_native_values_and_distinguishable_payloads() {
     let graph = WireGraph::new([]).unwrap();

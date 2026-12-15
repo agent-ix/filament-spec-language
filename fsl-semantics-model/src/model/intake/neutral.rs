@@ -6,6 +6,7 @@ use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use crate::model::refusal::{Inexact, IntakeLimit};
 use filament_canonical::{Node, ReadError};
 use fsl_foundation::diagnostic::JsonPointer;
+use ix_trace_rs::implements;
 
 fn malformed(detail: impl Into<String>) -> ModelRefusal {
     ModelRefusal {
@@ -34,6 +35,7 @@ fn inexact(pointer: JsonPointer, kind: Inexact, lexeme: &str) -> ModelRefusal {
 ///
 /// # Errors
 /// Original typed number, allocation, byte-reader or malformed-document refusal.
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
 pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, ModelRefusal> {
     let bound = u64::try_from(bytes.len()).map_err(|error| malformed(error.to_string()))?;
     // The native reader retains source member order and original lexemes. Its
@@ -135,6 +137,7 @@ pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, Mode
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
 
     fn pointer(bytes: &[u8]) -> (Inexact, String) {
         let error = parse_neutral_document(bytes).unwrap_err();
@@ -147,6 +150,7 @@ mod tests {
         }
     }
 
+    #[trace("FR-056-AC-13", "FR-056-AC-14", "FR-121-AC-41")]
     #[test]
     fn neutral_numbers_keep_source_order_escaped_paths_and_out_of_range_precedence() {
         assert_eq!(
@@ -161,6 +165,7 @@ mod tests {
         assert_eq!(pointer(br#"{"b":9007199254740993,"a":[1e400]}"#).1, "/a/0");
     }
 
+    #[trace("FR-056-AC-13", "FR-056-AC-14", "FR-121-AC-41")]
     #[test]
     fn neutral_exact_controls_retain_canonical_values_without_semantic_admission() {
         let document = parse_neutral_document(

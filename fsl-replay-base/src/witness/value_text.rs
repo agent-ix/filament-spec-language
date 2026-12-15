@@ -10,6 +10,7 @@
 //! length bounds it.
 
 use filament_exact::NodeKey;
+use ix_trace_rs::implements;
 use std::collections::{HashMap, HashSet};
 
 use filament_canonical::{read, to_vec, Error as CanonicalError, Limits, Node, NodeRef, Writer};
@@ -713,6 +714,7 @@ impl WitnessValue {
 
     /// Read converted native witness bytes under the actual replay ceiling.
     #[doc(hidden)]
+    #[implements("FR-862-AC-11", "FR-862-AC-14")]
     pub fn from_wire_bytes_bounded(
         written: &[u8],
         limits: crate::bounds::ReplayLimits,

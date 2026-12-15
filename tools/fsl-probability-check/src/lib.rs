@@ -940,6 +940,7 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-056-AC-13", "FR-056-AC-14", "FR-121-AC-41")]
     fn probability_neutral_adapter_keeps_source_number_order_and_exact_controls() {
         for (bytes, expected) in [
             (br#"{"package":{"identity":"test/order"},"b":9007199254740993,"a":[9007199254740993]}"#.as_slice(), "/b"),

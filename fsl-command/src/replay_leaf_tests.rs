@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public bounded corpus leaf controls at the original mapping owner.
 use super::*;
+use ix_trace_rs::trace;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +20,7 @@ fn witness(raw: &[u8], limit: usize) -> Result<WitnessValue, ReplayLeafReadError
     )
 }
 
+#[trace("FR-862-AC-10")]
 #[test]
 fn corpus_leaf_raw_exact_and_one_short_are_typed_before_parse() {
     let raw = br#"{"kind":"boolean","value":true}"#;
@@ -42,6 +44,7 @@ fn corpus_leaf_raw_exact_and_one_short_are_typed_before_parse() {
     );
 }
 
+#[trace("FR-862-AC-11")]
 #[test]
 fn corpus_complex_converted_bytes_are_larger_than_raw_and_exactly_bounded() {
     let raw = br#"{"kind":"option","value":{"kind":"float32","bits":"0"}}"#;
@@ -70,6 +73,7 @@ fn corpus_complex_converted_bytes_are_larger_than_raw_and_exactly_bounded() {
     );
 }
 
+#[trace("FR-862-AC-12")]
 #[test]
 fn corpus_nested_task_cancellation_returns_no_partial_value() {
     let holder = Arc::new(Mutex::new(None::<Cancel>));
@@ -119,6 +123,7 @@ fn tuple_graph() -> (fsl_replay::WireGraph, Value) {
     (graph, wire)
 }
 
+#[trace("FR-862-AC-13")]
 #[test]
 fn corpus_nested_defect_paths_and_declaration_precedence_are_distinct() {
     let (graph, declaration) = tuple_graph();
@@ -162,6 +167,7 @@ fn corpus_nested_defect_paths_and_declaration_precedence_are_distinct() {
     }
 }
 
+#[trace("FR-862-AC-12", "FR-862-AC-15")]
 #[test]
 fn corpus_domain_keeps_ordered_keys_bounds_and_row_cancellation() {
     let (graph, node) = tuple_graph();
@@ -215,6 +221,7 @@ fn corpus_domain_keeps_ordered_keys_bounds_and_row_cancellation() {
     assert_eq!(count.load(Ordering::SeqCst), 4);
 }
 
+#[trace("FR-862-AC-14")]
 #[test]
 fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
     let (graph, declaration) = tuple_graph();

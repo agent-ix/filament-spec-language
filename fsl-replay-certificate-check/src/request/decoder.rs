@@ -223,6 +223,7 @@ pub(super) fn measured_encoded_bytes(wire: &ReplayRequestWire) -> usize {
     measured_encoded_bytes_with(wire, || Ok(())).expect("infallible measurement poll")
 }
 
+#[implements("FR-071-AC-35", "FR-121-AC-40", "FR-121-AC-43")]
 pub(crate) fn measured_encoded_bytes_with(
     wire: &ReplayRequestWire,
     mut poll: impl FnMut() -> Result<(), filament_exact::CancelCause>,
@@ -616,6 +617,7 @@ fn decode_with(
 
 #[implements("FR-071-AC-33", "FR-071-AC-34")]
 #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
+#[implements("FR-121-AC-44")]
 /// Shared native target/profile admission without consuming or rewriting the wire.
 pub(crate) fn validate_wire_target(
     wire: &ReplayRequestWire,

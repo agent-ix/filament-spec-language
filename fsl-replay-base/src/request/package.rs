@@ -98,6 +98,7 @@ impl ReplayPackage {
 
     /// Admit original bytes with the native caller's read and join budget.
     #[doc(hidden)]
+    #[implements("FR-121-AC-42")]
     pub fn admit_bounded(
         &self,
         evidence: &CheckedPackageEvidence,
@@ -594,6 +595,7 @@ pub enum ReplayPackageAdmissionRefusal {
 }
 
 impl ReplayPackageAdmissionRefusal {
+    #[implements("FR-121-AC-42")]
     fn from_native(refusal: CheckedPackageRefusal) -> Self {
         let cause = match refusal.cause {
             None => None,
@@ -614,6 +616,7 @@ impl ReplayPackageAdmissionRefusal {
 
     /// The FSL catalog mapping of the native reader's typed result.
     #[must_use]
+    #[implements("FR-121-AC-42")]
     pub fn code(&self) -> fsl_foundation::Code {
         match self {
             Self::Budget(refusal) => refusal.code,
@@ -631,6 +634,7 @@ impl ReplayPackageAdmissionRefusal {
     /// The stage limit this refusal reached, naming its setting, bound and
     /// attempted count, when it is a reader ceiling (FR-255-AC-58).
     #[must_use]
+    #[implements("FR-121-AC-42")]
     pub fn limit(&self) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
         match self {
             Self::Budget(refusal) => refusal.limit.as_deref().cloned(),
@@ -643,6 +647,7 @@ impl ReplayPackageAdmissionRefusal {
 
     /// The native reader's cause, without rewriting its vocabulary.
     #[must_use]
+    #[implements("FR-121-AC-42")]
     pub fn cause(&self) -> Option<&str> {
         match self {
             Self::Budget(refusal) => Some(refusal.catalog_cause()),
@@ -656,6 +661,7 @@ impl ReplayPackageAdmissionRefusal {
 
     /// The primary native pointer prefixed with the request's package member.
     #[must_use]
+    #[implements("FR-121-AC-42")]
     pub fn pointer(&self) -> String {
         if let Self::Budget(refusal) = self {
             return package_pointer(refusal.pointer.as_deref());

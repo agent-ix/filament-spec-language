@@ -11,10 +11,18 @@ use fsl_replay_base::request::package;
 use fsl_replay_base::target::{ReplayEntry, ReplayTarget, TargetMember};
 use fsl_semantics::model::intake::{parse_neutral_document, ModelPackageInput};
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
+use ix_trace_rs::implements;
 
 /// Prepare the original borrowed frame request with genuine native evidence.
 /// This internal service does not admit requested proving grants or execute it.
 #[doc(hidden)]
+#[implements(
+    "FR-121-AC-40",
+    "FR-121-AC-41",
+    "FR-121-AC-42",
+    "FR-121-AC-43",
+    "FR-121-AC-45"
+)]
 pub fn prepare_frame_source<W: SourceWriter>(
     wire: &ReplayRequestWire,
     caller: &CallerLimits,

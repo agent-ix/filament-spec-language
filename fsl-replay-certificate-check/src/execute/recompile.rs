@@ -464,6 +464,7 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
     Ok(compiled)
 }
 
+#[implements("FR-121-AC-42", "FR-121-AC-43", "FR-121-AC-45")]
 fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     request: &RecompileInput<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -796,6 +797,7 @@ fn internals_value(
 
 /// A dependency entry's source references in canonical owner order, else
 /// the entry's [`ReplayRefusal::DependencySources`].
+#[implements("FR-121-AC-42", "FR-121-AC-43")]
 fn canonical_dependency_sources<'a>(
     index: usize,
     references: &'a [DefinitionSourceRef],
@@ -809,6 +811,7 @@ fn canonical_dependency_sources<'a>(
 
 /// Validate a non-empty list of unique, non-definition-document source
 /// references and return it in canonical authority and identity order.
+#[implements("FR-121-AC-42", "FR-121-AC-43")]
 fn canonical_sources<'a>(
     references: &'a [DefinitionSourceRef],
     definition_documents: &DefinitionDocumentOwners,
@@ -985,6 +988,7 @@ fn replay_input_limit(
     }
 }
 
+#[implements("FR-121-AC-42", "FR-121-AC-43")]
 fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
     input: SpineUnitRun<'_>,
     parse_calls: &mut C,

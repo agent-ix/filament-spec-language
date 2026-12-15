@@ -118,6 +118,7 @@ impl ReplaySourceExt for ReplaySource {
         self.measured_bytes_with(&mut || Ok(()))
             .expect("infallible measurement poll")
     }
+    #[implements("FR-121-AC-43")]
     fn measured_bytes_with(
         &self,
         poll: &mut dyn FnMut() -> Result<(), filament_exact::CancelCause>,

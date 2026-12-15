@@ -2,6 +2,7 @@
 //! Request-only public preparation; no expected value or backend dispatch.
 use fsl_package_base::ObligationIdentity;
 use fsl_replay::*;
+use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
 const MODEL: &[u8] = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
@@ -63,6 +64,7 @@ fn fixture_with_package(source: &str, model: &[u8]) -> (ReplayRequestWire, Vec<u
     (wire, site.package)
 }
 
+#[trace("FR-121-AC-39", "FR-121-AC-46")]
 #[test]
 fn frame_preparation_retains_genuine_site_models_and_releases_original_wire() {
     let wire = fixture();
@@ -106,6 +108,7 @@ fn frame_preparation_retains_genuine_site_models_and_releases_original_wire() {
     assert!(models.get("example/config-version").is_some());
 }
 
+#[trace("FR-121-AC-46")]
 #[test]
 fn frame_preparation_transfer_has_the_existing_execution_signature() {
     fn route(
@@ -122,6 +125,7 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
     let _route = route;
 }
 
+#[trace("FR-121-AC-45")]
 #[test]
 fn frame_preparation_keeps_raw_accounting_and_does_not_admit_proving_grants() {
     let mut wire = fixture();
@@ -137,6 +141,7 @@ fn frame_preparation_keeps_raw_accounting_and_does_not_admit_proving_grants() {
     assert_eq!(prepared.request().stage_limits, before);
 }
 
+#[trace("FR-121-AC-39", "FR-121-AC-44")]
 #[test]
 fn frame_preparation_validates_each_native_sentinel_and_full_obligation() {
     for field in 0..3 {
@@ -194,6 +199,7 @@ fn frame_preparation_validates_each_native_sentinel_and_full_obligation() {
     }
 }
 
+#[trace("FR-121-AC-44")]
 #[test]
 fn frame_preparation_rejects_wrong_owners_operation_pairs_and_absent_proved_items() {
     let mut wire = fixture();
@@ -266,6 +272,7 @@ fn frame_preparation_rejects_wrong_owners_operation_pairs_and_absent_proved_item
     );
 }
 
+#[trace("FR-121-AC-39", "FR-121-AC-44")]
 #[test]
 fn frame_preparation_preserves_declaring_owner_and_ambiguous_selection_refusals() {
     use serde_json::json;
@@ -331,6 +338,7 @@ fn frame_preparation_preserves_declaring_owner_and_ambiguous_selection_refusals(
     );
 }
 
+#[trace("FR-071-AC-35", "FR-121-AC-40")]
 #[test]
 fn frame_preparation_admits_original_document_bytes_before_parsing() {
     let mut wire = fixture();
@@ -358,6 +366,7 @@ fn frame_preparation_admits_original_document_bytes_before_parsing() {
     );
 }
 
+#[trace("FR-121-AC-41")]
 #[test]
 fn frame_preparation_duplicates_and_unselected_semantics_remain_distinct() {
     let mut wire = fixture();
@@ -409,6 +418,7 @@ fn frame_preparation_duplicates_and_unselected_semantics_remain_distinct() {
     );
 }
 
+#[trace("FR-121-AC-43")]
 #[test]
 fn frame_preparation_same_token_cancels_during_measurement_and_native_work() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -444,6 +454,7 @@ fn frame_preparation_same_token_cancels_during_measurement_and_native_work() {
     }
 }
 
+#[trace("FR-121-AC-42")]
 #[test]
 fn frame_preparation_native_read_storage_exact_and_one_short_use_actual_charges() {
     use filament_contract_model::{
@@ -490,6 +501,7 @@ fn frame_preparation_native_read_storage_exact_and_one_short_use_actual_charges(
     }
 }
 
+#[trace("FR-121-AC-42")]
 #[test]
 fn frame_preparation_native_source_check_emit_and_package_read_boundaries() {
     let wire = fixture();
@@ -639,6 +651,7 @@ fn clocked_fixture(program_clock: &str, dependency_clock: &str) -> (ReplayReques
     (wire, site.package)
 }
 
+#[trace("FR-121-AC-42")]
 #[test]
 fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
     let (mut wire, package) = clocked_fixture("unit-ms", "library-s");

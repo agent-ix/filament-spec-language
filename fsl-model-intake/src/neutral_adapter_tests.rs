@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared neutral owner and product/probability adapter parity.
 use super::*;
+use ix_trace_rs::trace;
 
+#[trace("FR-056-AC-13", "FR-056-AC-14", "FR-121-AC-41")]
 #[test]
 fn neutral_adapter_preserves_original_typed_number_admission_and_exact_values() {
     for (bytes, expected) in [
