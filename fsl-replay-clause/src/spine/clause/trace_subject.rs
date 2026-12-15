@@ -5,36 +5,25 @@ use fsl_replay_base::result::TemporalDecisiveExt as _;
 use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_checked::model::state_graph::StatePredicate;
-use filament_checked::model::temporal::CheckedAggregateConditionsRef;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_checked::CheckedNode;
-use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{
-    Cancel, Meter, Origin, Outcome, Rational, Role, ScalarLimits, Value, ValueType,
-};
+use filament_exact::{Cancel, Origin, Role, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
-use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::temporal::{
-    AggregateAtom, AtomReading, CaptureReading, FirstUndefined, LetterStop, LetterTape,
-    ObservedLocus, TapeEntry, TapeLetter, TapeReading, TemporalLetters, TemporalOutcome,
-    TemporalPosition, TemporalTrace, UndefinedCause, WindowRead, WindowSource, WindowTrace,
-    DEFAULT_MAX_WINDOW_VALUES,
-};
+use fsl_eval::temporal::{FirstUndefined, TemporalOutcome, DEFAULT_MAX_WINDOW_VALUES};
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
 use ix_trace_rs::implements;
 
+#[cfg(test)]
+use super::TemporalUndefinedCause;
 use super::{
     front_end, ClauseDisposition, ClauseRunRefusal, ClauseRunReport, ClauseRunSource,
-    ClauseRunUsage, CompiledRun, TemporalUndefinedCause,
+    ClauseRunUsage, CompiledRun,
 };
 pub(crate) use fsl_replay_engine::source_finite_subject::{
     map_outcome, push_subject_sample, read_subject_letter, reread_subject_stop, SubjectInput,

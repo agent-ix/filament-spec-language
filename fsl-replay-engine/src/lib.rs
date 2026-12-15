@@ -20,6 +20,7 @@ pub mod scalar;
 pub mod scalar_smt;
 pub mod source_replay;
 pub mod source_finite_subject;
+pub mod source_atom;
 pub mod source_acquisition;
 pub mod graph_replay_preparation;
 pub mod settlement_replay;

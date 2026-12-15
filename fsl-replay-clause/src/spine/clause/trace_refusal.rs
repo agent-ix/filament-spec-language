@@ -7,7 +7,6 @@
 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_checked::model::temporal::TemporalProfile;
 use fsl_foundation::source::provenance::SourceRegion;
 
 use fsl_replay_spine::spine::ClauseRunStage;
