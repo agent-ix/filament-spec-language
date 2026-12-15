@@ -318,6 +318,9 @@ fn a_finite_recording_refuses_a_timestamped_requirement_on_both_routes() {
         &format!("{}profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n", crate::fill::PROTOCOL_PROFILE),
         &format!(
             "record Ack {{ ok: Boolean; }}\n\
+             dimension Time;\n\
+             unit s : Time = rational(1, 1);\n\
+             unit ms : Time = rational(1, 1000) * s;\n\
              temporal Seen using t over (a: Ack) clock \"events\" on origin {{ eventually[0,5] holds(a.ok) }}\n{}",
             protocol.replacen("record Ack { ok: Boolean; }\n", "", 1)
         ),
