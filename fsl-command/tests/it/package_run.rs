@@ -1616,6 +1616,27 @@ fn a_model_based_test_over_a_package_matches_source() {
     }
 }
 
+#[test]
+#[trace("FR-1039-AC-20", "FR-752-AC-12")]
+fn model_based_test_selection_is_checked_before_initial_snapshot_io() {
+    for selection in [
+        json!({"clause": "Origin", "seed": 1, "max_cases": 1, "max_trace_length": 2}),
+        json!({"clause": "absent", "seed": 1, "max_cases": 1,
+            "max_trace_length": 2, "initial": "missing.json"}),
+        json!({"clause": "large", "seed": 1, "max_cases": 1,
+            "max_value_bits": 4, "initial": "missing.json"}),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let models = compile_graph(directory.path());
+        let (from_source, from_package) = from_source_then_package(
+            directory.path(), &models, json!({"model_based_test": selection}),
+        );
+        assert_eq!(from_source.0, 20, "{from_source:?}");
+        assert_eq!(from_source.1["code"], "invalid_runtime_input", "{from_source:?}");
+        assert_eq!(from_package, from_source);
+    }
+}
+
 /// FR-1039-AC-21: a compiled package carries its (here empty) type-invariant
 /// table, so a `value_invariants` item over it is decided and writes an empty
 /// items document; the source route writes the same items.
