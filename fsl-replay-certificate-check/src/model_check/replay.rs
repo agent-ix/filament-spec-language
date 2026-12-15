@@ -3198,7 +3198,23 @@ fn replay_prefix_stopped_with_mismatch_explanation<S: SubjectSystem>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
     rules: &StepRules<S::TransitionId>,
+    explain_mismatch: impl FnMut(usize, &S::State, &S::TransitionId) -> Option<ModelTraceRefusal>,
+) -> Result<Result<Replayed<S>, ExpansionStop>, ReplayRefusal> {
+    replay_prefix_with_key(system, payload, rules, explain_mismatch, |state| {
+        state_key_of(system, state)
+    })
+}
+
+#[allow(
+    clippy::type_complexity,
+    reason = "native replay or its original expansion/refusal"
+)]
+fn replay_prefix_with_key<S: SubjectSystem>(
+    system: &S,
+    payload: &TemporalCounterexample<S::TransitionId>,
+    rules: &StepRules<S::TransitionId>,
     mut explain_mismatch: impl FnMut(usize, &S::State, &S::TransitionId) -> Option<ModelTraceRefusal>,
+    mut key: impl FnMut(&S::State) -> Result<fsl_eval::simulation::StateKey, ReplayRefusal>,
 ) -> Result<Result<Replayed<S>, ExpansionStop>, ReplayRefusal> {
     if let Some(step) = payload.prefix.iter().position(|step| step.delay.is_some()) {
         return Err(refused(ModelTraceRefusal::UntimedDelay {
@@ -3221,7 +3237,7 @@ fn replay_prefix_stopped_with_mismatch_explanation<S: SubjectSystem>(
                 count,
             })
         })?;
-    let state_key = state_key_of(system, &state)?;
+    let state_key = key(&state)?;
     let mut positions = vec![Position { state, state_key }];
     let mut steps = Vec::with_capacity(payload.prefix.len());
     for (index, step) in payload.prefix.iter().enumerate() {
@@ -3238,7 +3254,7 @@ fn replay_prefix_stopped_with_mismatch_explanation<S: SubjectSystem>(
                 continue;
             }
             enabled = true;
-            let state_key = state_key_of(system, &next)?;
+            let state_key = key(&next)?;
             if state_key == step.post_state {
                 reached = Some((
                     Position {

@@ -229,9 +229,7 @@ fn scan<M: MemoryModel>(
     for (initial, state) in system.initial_iter().enumerate() {
         poll_cancel(request.cancel)?;
         let state = state.map_err(|refusal| refused(ModelTraceRefusal::Protocol(refusal)))?;
-        let (key, _) = system
-            .state_key(&state)
-            .map_err(|error| refused(ModelTraceRefusal::Encoding(error)))?;
+        let key = native_wire::global_state_key(system, &state, request.cancel)?;
         if !seen.contains(&key) {
             reserve(&mut seen, owner)?;
             seen.push(key);
@@ -301,7 +299,8 @@ fn scan<M: MemoryModel>(
                 return Ok(cut(ModelCheckLimit::MaxTransitions, transitions));
             }
             transitions += 1;
-            let (key, post_state) = system
+            let key = native_wire::global_state_key(system, &state, request.cancel)?;
+            let (_, post_state) = system
                 .state_key(&state)
                 .map_err(|error| refused(ModelTraceRefusal::Encoding(error)))?;
             if !seen.contains(&key) {
@@ -467,8 +466,14 @@ fn replay_in<M: MemoryModel>(
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     refuse_closure_alphabet(payload)?;
     send_records_in_place(payload)?;
-    let (positions, steps) = replay_prefix_stopped(system, payload, &PROTOCOL_STEPS)?
-        .map_err(ReplayRefusal::NativeExpansion)?;
+    let (positions, steps) = replay_prefix_with_key(
+        system,
+        payload,
+        &PROTOCOL_STEPS,
+        |step, _, transition| Some((PROTOCOL_STEPS.not_enabled)(step, transition)),
+        |state| native_wire::global_state_key(system, state, cancel),
+    )?
+    .map_err(ReplayRefusal::NativeExpansion)?;
     poll_cancel(cancel)?;
     if !payload.fairness.is_empty() {
         return Err(refused(ModelTraceRefusal::ProtocolFairnessSet {

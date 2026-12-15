@@ -67,6 +67,11 @@ pub(crate) use causes::{
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// Original native protocol key admission, including the cumulative ledger.
+    #[error("native protocol key refused: {0}")]
+    NativeProtocolKey(
+        Box<fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>,
+    ),
     /// Original checked-package clause admission refusal and native ledger denial.
     #[error("native checked clause refused: {0}")]
     NativeClause(Box<fsl_eval::simulation::model::PendingClauseForm>),

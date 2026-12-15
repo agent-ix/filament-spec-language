@@ -17,11 +17,69 @@ use super::{PackageReadRefusal, ReplayRefusal};
 use crate::outcome::hint::MissingSelection;
 use crate::request::ReplayRequestRefusal;
 
+/// Preserve the native key operation's established denial categories.
+fn native_protocol_key_catalog(
+    original: &fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+) -> (Code, Option<&str>) {
+    use fsl_eval::simulation::model::ModelKeyError as K;
+    use fsl_foundation::diagnostic::EncodingRefusal as E;
+    use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
+    match original {
+        P::Cancelled(_) | P::Key(K::Cancelled(_)) => (Code::Cancelled, Some("caller-cancelled")),
+        P::Budget { denied, .. } => (
+            Code::StageLimitExceeded,
+            Some(match denied.kind {
+                filament_contract_model::NativeJoinChargeKind::Work => {
+                    fsl_foundation::Setting::I2WorkUnits.kind().catalog_cause()
+                }
+                filament_contract_model::NativeJoinChargeKind::Storage => {
+                    fsl_foundation::Setting::I2NativeJoinStorage
+                        .kind()
+                        .catalog_cause()
+                }
+            }),
+        ),
+        P::ReadStorage { .. } => (
+            Code::StageLimitExceeded,
+            Some(
+                fsl_foundation::Setting::I2ReadStorageBytes
+                    .kind()
+                    .catalog_cause(),
+            ),
+        ),
+        P::Key(K::Encoding(E::Limit(limit))) => (
+            Code::from_code(limit.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
+            Some(limit.catalog_code().cause()),
+        ),
+        P::Key(K::Encoding(E::Allocation { .. })) => (
+            Code::ResourceExhausted,
+            Some(fsl_foundation::diagnostic::ALLOCATION_FAILED.cause()),
+        ),
+        P::Key(K::Denied | K::SizeOverflow) => {
+            (Code::ResourceExhausted, Some("insufficient-next-charge"))
+        }
+        P::Key(
+            K::Unsupported(_)
+            | K::Encoding(E::NoEncoding(_))
+            | K::Origins(_)
+            | K::Transition(_)
+            | K::TransitionIdentity(_),
+        ) => (Code::UnknownRequiredFeature, Some("not-yet-implemented")),
+        P::Key(K::Fault(fault)) => (
+            Code::from_code(fault.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
+            Some(fault.catalog_code().cause()),
+        ),
+        _ => (Code::RuntimeInvariant, Some("established-invariant-broken")),
+    }
+}
+
 /// Project the package reader's existing input, storage and malformed categories.
 /// Plain package reads admit no reservation callback; an admission denial or a
 /// different canonical stage limit here has no request owner to reinterpret.
 #[implements("FR-1051-AC-43")]
-fn package_wire_read_catalog(error: &filament_canonical::ReadError) -> (Code, Option<&'static str>) {
+fn package_wire_read_catalog(
+    error: &filament_canonical::ReadError,
+) -> (Code, Option<&'static str>) {
     use filament_canonical::{LimitKind, ReadError};
     match error {
         ReadError::Limit(limit) if limit.kind == LimitKind::InputBytes => {
@@ -285,6 +343,7 @@ impl ReplayRefusal {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
+            Self::NativeProtocolKey(original) => native_protocol_key_catalog(original).0,
             Self::NativeClause(original) => Code::from_code(native_clause_catalog(original).code())
                 .unwrap_or(Code::RuntimeInvariant),
             Self::InitialMapping(original) => {
@@ -468,6 +527,7 @@ impl ReplayRefusal {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::NativeProtocolKey(original) => native_protocol_key_catalog(original).1,
             Self::NativeClause(original) => Some(native_clause_catalog(original).cause()),
             Self::InitialMapping(original) => Some(initial_mapping_catalog(original).cause()),
             Self::NativeExpansion(stop) => Some(stop.cause.cause()),
@@ -629,6 +689,7 @@ impl ReplayRefusal {
     #[implements("FR-531-AC-69")]
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
+            Self::NativeProtocolKey(_) => None,
             Self::NativeClause(_) => None,
             Self::PackageWireRead(
                 filament_canonical::ReadError::NumberOutOfRange { pointer, .. }

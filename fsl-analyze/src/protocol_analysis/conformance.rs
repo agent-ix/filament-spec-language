@@ -3113,6 +3113,9 @@ impl ConformanceReplayRefusal {
         let code = match global_replay_limit(&refusal) {
             Some(limit) => limit.catalog_code(),
             None => match &refusal {
+                ReplayRefusal::NativeProtocolKey(original) => {
+                    super::recording::RecordingRefusal::native_prefix_code(original)
+                }
                 ReplayRefusal::NativeExpansion(stop) => stop.cause,
                 ReplayRefusal::ModelTrace(trace) => {
                     CatalogCode::new(trace.code().as_str(), trace.cause())
@@ -3255,6 +3258,31 @@ impl CatalogCoded for ConformanceReplayRefusal {
                 return limit.catalog_fields();
             }
             match refusal {
+                fsl_replay::ReplayRefusal::NativeProtocolKey(original) => {
+                    if let Some((setting, actual, consumed, bound, locus)) =
+                        super::recording::RecordingRefusal::native_prefix_limit(original)
+                    {
+                        let mut fields = std::collections::BTreeMap::from([
+                            ("setting", setting.name().to_owned()),
+                            ("actual", actual.to_string()),
+                            ("consumed", consumed.to_string()),
+                            ("bound", bound.to_string()),
+                            ("kind", setting.kind().catalog_cause().to_owned()),
+                        ]);
+                        if let Some(locus) = locus {
+                            fields.insert("native_form", locus.form.to_owned());
+                        }
+                        return Some(fields);
+                    }
+                    if let fsl_replay::NativeProtocolPrefixRefusal::Key(
+                        fsl_eval::simulation::model::ModelKeyError::Encoding(
+                            fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+                        ),
+                    ) = original.as_ref()
+                    {
+                        return limit.catalog_fields();
+                    }
+                }
                 fsl_replay::ReplayRefusal::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                     | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),

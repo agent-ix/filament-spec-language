@@ -68,7 +68,8 @@ fn witness(
 #[test]
 #[trace("FR-991-AC-5", "FR-1051-AC-43")]
 fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_both_routes() {
-    let case = Case::new(&pending_case().body, &[0, 0]);
+    let mut case = Case::new(&pending_case().body, &[0]);
+    case.initial = vec![case.documents.start("two-cells", &[("c", 0), ("d", 0)])];
     let selected = selection(&case);
     let foreign = Case::new(
         &case
@@ -78,7 +79,11 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
     );
     crate::package_protocol_forms::with_routes(
         &case.checked,
-        || case.subject("P"),
+        || {
+            let mut native = case.subject("P");
+            native.model.simulation.universes = crate::fill::universe(&["c", "d"]);
+            native
+        },
         "P",
         |source, package, _| {
             for route in [source, package] {
@@ -643,12 +648,18 @@ fn source_protocol_emission_denial_survives_both_settlement_entries_and_the_item
     }
     let (protocol, facts) = protocol_of(case.checked.checker_record(), "Fill");
     let occurrence = protocol_anchor(&case.checked, "Fill").1;
+    let models: Vec<_> = native
+        .memory
+        .parallels()
+        .iter()
+        .map(|resolved| (resolved.parallel.clone(), resolved.model))
+        .collect();
     let items = [ProtocolTemporalItem {
         occurrence: &occurrence,
         subject: &native.protocol,
         protocol,
         facts,
-        models: &[],
+        models: &models,
         non_atomic_access: false,
     }];
     let written = protocol_request(&items);

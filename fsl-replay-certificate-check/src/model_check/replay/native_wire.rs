@@ -989,6 +989,36 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
     }
 }
 
+/// Encode a global checker's actual native state under its retained ledger.
+pub(super) fn global_state_key<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    state: &ProtocolState<M>,
+    cancel: &Cancel,
+) -> Result<StateKey, ReplayRefusal> {
+    let Some(original) = system.model().input().reference_budget() else {
+        return state_key_of(system, state);
+    };
+    let original = (std::sync::Arc::clone(original.0), original.1);
+    let result = (|| {
+        let actual_cancel = verify_native_protocol_owner(system, &original, cancel)?;
+        let scope = NativeProtocolPrefixScope {
+            original: &original,
+            cancel: &actual_cancel,
+            position: std::cell::Cell::new(0),
+            form: std::cell::Cell::new("global-protocol-state-key"),
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            refused: std::cell::RefCell::new(None),
+        };
+        scope.key(system.concrete_key_with_budget(
+            state,
+            original.1,
+            &mut NativeProtocolPrefixModelBudget(&scope),
+            &actual_cancel,
+        ))
+    })();
+    result.map_err(|original| ReplayRefusal::NativeProtocolKey(Box::new(original)))
+}
+
 struct NativeProtocolPrefixScope<'a> {
     original: &'a fsl_eval::simulation::model::ReferenceBudget,
     cancel: &'a filament_exact::Cancel,
