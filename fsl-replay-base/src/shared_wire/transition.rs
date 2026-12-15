@@ -478,6 +478,20 @@ impl<'a> TransitionIdentity<'a> {
         })
     }
 
+    /// Read a certificate source arm. Only a direct argument may be a Clock place.
+    ///
+    /// # Errors
+    /// Returns the first malformed identity or argument member.
+    #[implements("FSpec-FR-418-AC-23")]
+    pub fn read_source_within(
+        value: &Value,
+        limits: filament_canonical::Limits,
+    ) -> Result<TransitionIdentity<'static>, WireDefect> {
+        let identity = Self::read_within(value, limits, false)?;
+        typed::members(value, typed::source::argument)?;
+        Ok(identity)
+    }
+
     /// [`Self::read`], admitting each identity text under `limits`. With
     /// `typed`, the receiver and each argument must also be one of FSpec
     /// FR-181's `TypedValue` shapes, refused at the member with the reason
@@ -518,7 +532,7 @@ impl<'a> TransitionIdentity<'a> {
             .map(Self::owned)
             .map_err(|_| refuse("", WireDefectKind::Invalid))?;
         if typed {
-            typed::members(value)?;
+            typed::members(value, typed::typed_value)?;
         }
         Ok(identity)
     }
@@ -573,8 +587,14 @@ pub(crate) mod typed {
         format!("{pointer}/{name}")
     }
 
-    /// The receiver and arguments of `value`, each a `TypedValue`.
-    pub(super) fn members(value: &Value) -> Result<(), WireDefect> {
+    pub(super) mod source;
+
+    /// The receiver remains a typed value even on certificate source arms.
+    #[implements("FSpec-FR-418-AC-23")]
+    pub(super) fn members(
+        value: &Value,
+        check_argument: fn(&Value, &str) -> Result<(), WireDefect>,
+    ) -> Result<(), WireDefect> {
         if let Some(receiver) = value.get("receiver").filter(|receiver| !receiver.is_null()) {
             typed_value(receiver, "/receiver")?;
         }
@@ -585,7 +605,7 @@ pub(crate) mod typed {
             .flatten()
             .enumerate()
         {
-            typed_value(argument, &child("/arguments", index))?;
+            check_argument(argument, &child("/arguments", index))?;
         }
         Ok(())
     }
@@ -1090,6 +1110,49 @@ mod tests {
             "universe": {"package": "a/b", "path": ["C"], "ordinal": 0},
             "object_type": {"owner_effective_type": null,
                 "original": {"package": "a/b", "node": "ix://a/b/C"}}})
+    }
+
+    #[trace("FSpec-FR-418-AC-23")]
+    #[test]
+    fn source_clock_arguments_are_closed_and_only_direct() {
+        let limits = filament_canonical::Limits::new(1 << 20);
+        let read = |value: &Value| TransitionIdentity::read_source_within(value, limits);
+        let place = json!({
+            "type":"clock_place","object":reference("c3a9"),
+            "field":{"package":"a/b","node":"ix://a/b/C/age"},
+            "path":[{"type":"field","name":"age"},{"type":"union","case":"Active"},
+                {"type":"slot","index":"0"},{"type":"slot","index":"12"}]
+        });
+        let mut wire = written(json!("tick"));
+        wire["arguments"] = json!([place]);
+        assert!(TransitionIdentity::read_within(&wire, limits, true).is_err());
+        let read_back = read(&wire).expect("direct source place");
+        assert_eq!(serde_json::to_value(&read_back).unwrap(), wire);
+        for (pointer, invalid) in [
+            ("/object/identity", json!("")),
+            ("/object/identity", json!("C3A9")),
+            ("/object/universe/path", json!([{"node":0, "operand":1}])),
+            ("/object/object_type/original/node", json!("")),
+            ("/field/node", json!("")),
+            ("/path", json!([])),
+            ("/path/0", json!({"type":"slot","index":"0"})),
+            ("/path/1/case", json!("")),
+            ("/path/2/index", json!(0)),
+            ("/path/2/index", json!("00")),
+            ("/path/2/index", json!("-1")),
+        ] {
+            let mut malformed = wire.clone();
+            *malformed["arguments"][0].pointer_mut(pointer).unwrap() = invalid;
+            assert!(read(&malformed).is_err(), "accepted {malformed}");
+        }
+        let mut extra = wire.clone();
+        extra["arguments"][0]["path"][0]["extra"] = Value::Null;
+        assert!(read(&extra).is_err());
+        wire["arguments"] = json!([{"type":"option","value":place}]);
+        assert!(read(&wire).is_err());
+        wire["arguments"] = json!([]);
+        wire["receiver"] = place;
+        assert!(read(&wire).is_err());
     }
 
     fn with_references(receiver: &str, nested: &str) -> Value {

@@ -274,6 +274,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay_base::shared_wire::state::StateLocus::read_with",
     "fsl_replay_base::shared_wire::state::StateLocus::value_with",
     "fsl_replay_base::shared_wire::transition::TransitionIdentity::owned",
+    "fsl_replay_base::shared_wire::transition::TransitionIdentity::read_source_within",
     "fsl_replay_base::shared_wire::transition::TransitionIdentity::read_within",
     "fsl_replay_base::written_operation::WrittenOperation::from_wire",
     "fsl_replay_base::written_operation::OperationIdentities::from_identity_texts",
