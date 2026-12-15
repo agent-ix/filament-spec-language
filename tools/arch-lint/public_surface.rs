@@ -6553,6 +6553,26 @@ mod tests {
 
     #[test]
     #[trace("FR-060-AC-11")]
+    fn qsl4755_review_fnd003_generic_and_glob_impl_owners_stay_unknown() {
+        for body in [
+            "fn unrelated<Cause: HasDormant>() { let _ = Cause::Dormant; }",
+            "struct Holder<T>(T); impl<Cause: HasDormant> Holder<Cause> { fn unrelated() { let _ = Cause::Dormant; } }",
+            "struct Holder; impl Holder { fn unrelated<Cause: HasDormant>() { let _ = Cause::Dormant; } }",
+            "trait Contract<Cause: HasDormant> { fn unrelated() { let _ = Cause::Dormant; } }",
+            "trait Contract { fn unrelated<Cause: HasDormant>() { let _ = Cause::Dormant; } }",
+            "mod hidden { pub enum Cause { Dormant } } fn unrelated() { use crate::hidden::*; impl Cause { fn local() -> Self { Self::Dormant } } }",
+        ] {
+            let root = workspace_use_fixture("fn inspect(_: provider::Cause) {}", "");
+            fs::write(root.path().join("provider/src/lib.rs"), format!("pub enum Cause {{ Dormant }} trait HasDormant: Sized {{ const Dormant: Self; }} {body}")).unwrap();
+            let key = ApiKey { package: "provider".into(), kind: "variant".into(), path: "Cause::Dormant".into() };
+            assert!(scan_public_surface(root.path()).unwrap().unused.contains_key(&key), "lexical owner remains unknown: {body}");
+            fs::write(root.path().join("provider/src/lib.rs"), format!("pub enum Cause {{ Dormant }} trait HasDormant: Sized {{ const Dormant: Self; }} {body} fn genuine() {{ let _ = crate::Cause::Dormant; }}")).unwrap();
+            assert!(!scan_public_surface(root.path()).unwrap().unused.contains_key(&key), "explicit crate construction remains valid");
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
     fn qsl4755_review_fnd004_std_rename_is_not_vector_identity() {
         for (import, ty, used) in [
             (
