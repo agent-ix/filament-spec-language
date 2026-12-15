@@ -289,7 +289,7 @@ fn a_package_hyper_reference_literal_outside_the_population_is_refused_before_ob
     let body = "hyper NamesMissing using t0 over behaviours (c: M::Counter) \
         forall trace a of M forall trace b of M \
         { always holds(c = M::Counter#\"ghost\") }";
-    let request = counter_request(&ws, body, items.clone());
+    let _request = counter_request(&ws, body, items.clone());
     let (members, _) = package_selection(&ws, &request_members(Some(items)));
     ws.write("program.fsl", b"not a native unit");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
@@ -422,7 +422,7 @@ fn check_universal_atoms_and_certificate<'a>(
     ws: &Workspace,
     bare: &'a BarePackage<'a>,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    (clause, facts): (
+    (clause, _facts): (
         &filament_checked::model::hyper::CheckedHyperClause,
         &fsl_semantics::source::HyperClauseFacts,
     ),

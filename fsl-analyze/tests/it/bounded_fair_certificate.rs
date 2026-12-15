@@ -6,7 +6,7 @@ use crate::prob_world::{self, World};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, AnalysisSettlement, DispositionKind, Engines,
+    analyze_items, exact_probabilistic_item, DispositionKind, Engines,
 };
 use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;

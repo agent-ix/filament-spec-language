@@ -1710,7 +1710,7 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 8;
     reset_exact_work_checkpoints();
-    let analysis_request = many.request("Many", limits.clone());
+    let analysis_request = many.request("Many", limits);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -3054,7 +3054,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
     };
 
     let world = World::new(&prob_world::link(CENSORED_LATE_CLAIM));
-    let mut outcome = check_statistical(
+    let outcome = check_statistical(
         StatisticalRequest {
             workers: 1,
             subject: world.subject(),
