@@ -63,12 +63,13 @@ pub struct SuppliedTrace {
 }
 
 /// One step of a supplied trace: its transition identity, the key of its
-/// post-state and, for a `send`, its send record.
+/// post-state, the send record on a send and the pre-state summary on a finish.
 #[derive(Clone, Debug)]
 struct SuppliedStep {
     transition: Value,
     post_state: StateLocus,
     send_record: Option<Value>,
+    recovery_summary: Option<String>,
 }
 
 /// The format word of a supplied protocol trace.
@@ -78,7 +79,12 @@ const FORMAT: &str = "filament.protocol-trace/v1";
 const DOCUMENT_MEMBERS: [&str; 4] = ["format", "identity", "initial_state", "prefix"];
 
 /// The members of a trace step, in the order they are read.
-const STEP_MEMBERS: [&str; 3] = ["transition", "post_state", "send_record"];
+const STEP_MEMBERS: [&str; 4] = [
+    "transition",
+    "post_state",
+    "send_record",
+    "recovery_summary",
+];
 
 /// What a wire-shape defect of a supplied trace is (FR-941 "Read").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -222,6 +228,7 @@ impl SuppliedTrace {
 
 impl SuppliedStep {
     /// The step at `position` that `step` spells.
+    #[implements("FR-941-AC-9")]
     fn read(position: usize, step: &Value) -> Result<Self, TraceDefect> {
         use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
         let defect = |kind, member| TraceDefect::in_step(kind, position, member);
@@ -257,6 +264,23 @@ impl SuppliedStep {
             (true, Some(_)) => return Err(defect(WrongValueKind, "send_record")),
             (false, None) => None,
         };
+        if transition.get("recovery_summary").is_some() {
+            return Err(defect(UnknownMember, "transition/recovery_summary"));
+        }
+        let recovery_summary = fsl_replay_base::outcome::counterexample::finish_summary(
+            &transition,
+            step.get("recovery_summary"),
+        )
+        .map_err(|kind| {
+            let kind = match kind {
+                WireDefectKind::Missing => MissingMember,
+                WireDefectKind::UnknownMember => UnknownMember,
+                WireDefectKind::WrongKind => WrongValueKind,
+                WireDefectKind::Invalid | WireDefectKind::UnknownVariant => InvalidValue,
+            };
+            defect(kind, "recovery_summary")
+        })?
+        .map(str::to_owned);
         if let Some(member) = unknown(step, &STEP_MEMBERS) {
             return Err(defect(UnknownMember, member));
         }
@@ -264,6 +288,7 @@ impl SuppliedStep {
             transition,
             post_state,
             send_record,
+            recovery_summary,
         })
     }
 }
@@ -610,6 +635,7 @@ fn read_claim<A: FiniteReplayMaterializer, M: MemoryModel>(
 /// there, before a later stale step is reached.
 #[implements("FR-286-AC-41")]
 #[implements("FR-941-AC-4", "FR-941-AC-5")]
+#[implements("FR-941-AC-9")]
 fn replay_steps<A: FiniteReplayMaterializer, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
@@ -658,6 +684,7 @@ fn replay_steps<A: FiniteReplayMaterializer, M: MemoryModel>(
         for (transition, post) in expansion.successors {
             if protocol_transition_wire(&transition).as_ref() != Some(&step.transition)
                 || transition.send_record().and_then(protocol_send_record_wire) != step.send_record
+                || transition.finished_recovery_summary() != step.recovery_summary.as_deref()
             {
                 continue;
             }

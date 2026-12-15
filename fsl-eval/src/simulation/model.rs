@@ -1434,6 +1434,8 @@ struct ClauseInfo {
 struct Clauses {
     invariants: Vec<ClauseInfo>,
     preconditions: Vec<ClauseInfo>,
+    /// Borrowed by both footprint routes without allocating in the diagnostic walk.
+    precondition_ids: Arc<BTreeSet<NodeKey>>,
     postconditions: Vec<ClauseInfo>,
 }
 
@@ -4982,8 +4984,10 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// The package's state clauses by kind, each kind in ascending name order.
+    #[implements("FR-893-AC-6")]
     fn clauses_of(entries: &[StateClauseEntry]) -> Result<Clauses, AdmissionFailure> {
         let mut clauses = Clauses::default();
+        let mut precondition_ids = BTreeSet::new();
         for clause in entries {
             let info = ClauseInfo {
                 name: clause.name.clone(),
@@ -4995,10 +4999,14 @@ impl<'a> ModelSystem<'a> {
             };
             match clause.observation {
                 Observation::Current => clauses.invariants.push(info),
-                Observation::Pre => clauses.preconditions.push(info),
+                Observation::Pre => {
+                    precondition_ids.insert(info.identity.clone());
+                    clauses.preconditions.push(info);
+                }
                 Observation::Post => clauses.postconditions.push(info),
             }
         }
+        clauses.precondition_ids = Arc::new(precondition_ids);
         for group in [
             &mut clauses.invariants,
             &mut clauses.preconditions,

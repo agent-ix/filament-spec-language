@@ -644,6 +644,7 @@ struct ApplicationContext<'a, 'c> {
 #[implements("FR-262-AC-14")]
 #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-226-AC-13")]
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-893-AC-6")]
 fn apply_argument(
     walk: &Walk<'_, '_>,
     context: ApplicationContext<'_, '_>,
@@ -857,6 +858,11 @@ fn apply_argument(
     }
 
     let transition = transition.ok_or_else(|| stop(BROKEN))?;
+    if let Some(visit) = walk.dispatch_visitor {
+        if visit(&row.reference, &args, &transition)?.is_break() {
+            return Ok(());
+        }
+    }
     let transition_bytes = transition_bytes.as_deref().ok_or_else(|| stop(BROKEN))?;
     let application_run = Run {
         walk,

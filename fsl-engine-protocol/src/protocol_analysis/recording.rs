@@ -884,6 +884,7 @@ impl RecordingRefusal {
     }
 
     #[implements("FR-895-AC-57")]
+    #[implements("FR-217-AC-12")]
     fn native_prefix_classification(
         failure: &NativeProtocolPrefixRefusal,
     ) -> (RefusalKind, CatalogCode) {
@@ -1006,6 +1007,7 @@ impl RecordingRefusal {
             | P::Mismatch {
                 member:
                     fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixMember::SendRecord
+                    | fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixMember::RecoverySummary
                     | fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixMember::PostState,
                 ..
             } => (
