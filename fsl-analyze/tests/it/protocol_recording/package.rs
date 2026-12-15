@@ -938,18 +938,55 @@ fn sample_requirement(profile: &str, formula: &str) -> crate::protocol_system::C
     } else {
         ""
     };
-    case.checked = crate::fill::package_with(
-        &format!(
-            "{}profile t = \"filament.temporal.{profile}/v1\";\n",
-            crate::fill::PROTOCOL_PROFILE
-        ),
-        &format!(
-            "{units}record Ack {{ ok: Boolean; }}\n\
-             temporal Seen using t over (a: Ack) clock \"events\" on origin {{ {formula} }}\n\
-             {protocol}"
-        ),
+    let profiles = format!(
+        "{}profile t = \"filament.temporal.{profile}/v1\";\n",
+        crate::fill::PROTOCOL_PROFILE
     );
+    let body = format!(
+        "{units}record Ack {{ ok: Boolean; }}\n\
+         temporal Seen using t over (a: Ack) clock \"events\" on origin {{ {formula} }}\n\
+         {protocol}"
+    );
+    case.checked = if profile == "timed" {
+        timed_requirement(&crate::fill::unit_text_with(&profiles, &body))
+    } else {
+        crate::fill::package_with(&profiles, &body)
+    };
     case
+}
+
+// Bind the timed clock at checking as well as emission so only the recording
+// lacks progress evidence, and the temporal declaration itself is valid.
+fn timed_requirement(text: &str) -> fsl_package::CheckedPackage {
+    use crate::shared_world::{declarations, OperationClauses, UnitSource};
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    let packages = fsl_model_intake::package_input([crate::fill::document().as_slice()]).unwrap();
+    let source = UnitSource {
+        authority: "test",
+        identity: "flow",
+        path: "flow.fsl",
+    };
+    let clocks = std::collections::BTreeMap::from([(
+        "events".to_owned(),
+        fsl_package::ClockConfiguration::Timed { unit: "s".into() },
+    )]);
+    let checked = declarations(
+        text,
+        &source,
+        "package",
+        &packages,
+        OperationClauses::Parsed,
+        Vec::new(),
+    )
+    .expect("assemble timed Flow")
+    .with_clock_configurations(&clocks)
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("Seen has a timed clock");
+    fsl_package::CheckedPackage::link(checked)
 }
 
 fn sample_run(closure: &str) -> Value {
