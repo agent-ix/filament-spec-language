@@ -510,7 +510,7 @@ fn dense_native_exact_and_one_short_keep_original_denial_and_paid_prefix() {
 #[trace("FR-940-AC-67", "FR-940-AC-78")]
 fn dense_original_owner_exact_remainder_and_one_short_are_bounded() {
     use filament_semantic_value::declaration::{TypeEnvironment, TypeEnvironmentLimits};
-    use fsl_semantics::check::{AssemblyCause, StateModelAssembly};
+    use fsl_semantics::check::AssemblyCause;
     fixture(|bare, packages| {
         let sources = dense_sources(bare, packages);
         let mut model = retained(
@@ -670,7 +670,7 @@ fn dense_package_preparation_uses_exact_original_normalization_remainder() {
             assert_eq!(seen[1].normalized, [prefix.normalized[0] + 1]);
             if expected == Stage::Refused {
                 let Err(PendingPackageForm::Operations(refusal)) = result else {
-                    panic!("{result:?}");
+                    panic!("expected an operations refusal, got {:?}", result.err());
                 };
                 let fsl_semantics::check::AssemblyCause::TypeLimit(denial) =
                     &refusal.errors()[0].cause
