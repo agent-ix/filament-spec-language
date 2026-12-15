@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-426 send record and interval entry fields, shared by projection and read.
 
+use ix_trace_rs::implements;
+
 use super::shape::{Field, Kind};
 use super::{encoded, IdentityProjection, IdentityValue, SendEntryIdentity, SendRecord};
 
@@ -17,6 +19,7 @@ pub(super) const ENTRY_FIELDS: &[Field; 2] = &[OUTCOME, DISPLACED];
 const ORDINARY_FIELDS: &[Field; 4] = &[CHANNEL, PAYLOAD, OUTCOME, DISPLACED];
 const INTERVAL_FIELDS: &[Field; 5] = &[CHANNEL, PAYLOAD, COUNT, ENTRIES, PENDING];
 
+#[implements("FR-941-AC-10")]
 pub(super) fn send_fields(interval: bool) -> &'static [Field] {
     if interval {
         INTERVAL_FIELDS
@@ -27,6 +30,7 @@ pub(super) fn send_fields(interval: bool) -> &'static [Field] {
 
 impl IdentityProjection for SendEntryIdentity<'_> {
     const TAG: Option<&'static str> = None;
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -39,6 +43,7 @@ impl IdentityProjection for SendEntryIdentity<'_> {
 
 impl IdentityProjection for SendRecord {
     const TAG: Option<&'static str> = Some(SEND_TAG);
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,

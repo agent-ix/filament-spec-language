@@ -3408,6 +3408,7 @@ type PopulationPaths = std::collections::BTreeMap<DocumentRef, std::sync::Arc<st
 /// its authority/identity key.
 #[implements("FR-620-AC-17", "FR-071-AC-33")]
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+#[implements("FR-941-AC-12")]
 pub(super) fn read_documents(
     intake: &mut super::Intake<'_>,
     selections: &[wire::DocumentFileSelection],
@@ -3590,6 +3591,7 @@ enum DocumentIdentityError {
     EmptyLabel,
 }
 
+#[implements("FR-941-AC-12")]
 fn provisioned_identity(
     position: usize,
     format: Option<&str>,

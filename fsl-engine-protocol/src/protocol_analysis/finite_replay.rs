@@ -104,6 +104,7 @@ pub enum DefectKind {
 }
 
 impl From<WireDefectKind> for DefectKind {
+    #[implements("FR-941-AC-10", "FR-941-AC-9", "FR-941-AC-6")]
     fn from(kind: WireDefectKind) -> Self {
         match kind {
             WireDefectKind::Missing => Self::MissingMember,
@@ -126,6 +127,7 @@ pub struct TraceDefect {
 }
 
 impl TraceDefect {
+    #[implements("FR-941-AC-11")]
     fn parse(error: filament_canonical::ReadError) -> Self {
         use filament_canonical::ReadError;
         let (kind, path) = match error {
@@ -172,6 +174,7 @@ impl TraceDefect {
     }
 
     /// The `invalid_runtime_input` cause word of the decline.
+    #[implements("FR-941-AC-11")]
     pub fn cause(&self) -> &'static str {
         match self.kind {
             DefectKind::DuplicateMember => "duplicate-member",
@@ -202,6 +205,7 @@ fn unknown<'o>(object: &'o serde_json::Map<String, Value>, known: &[&str]) -> Op
         .find(|member| !known.contains(member))
 }
 
+#[implements("FR-941-AC-13")]
 fn escape(member: &str) -> String {
     join_pointer(&[], Some(member))
 }
@@ -215,6 +219,7 @@ impl SuppliedTrace {
     ///
     /// # Errors
     /// A missing, empty, extra or mistyped label in the closed pair.
+    #[implements("FR-941-AC-12")]
     pub fn read_identity(value: &Value) -> Result<DocumentSelection, TraceDefect> {
         use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
         let object = value
@@ -248,6 +253,7 @@ impl SuppliedTrace {
     /// `send_record` or another step with one, are each a wire-shape defect,
     /// and the first one is reported (FR-941 "Read", FSpec FR-433-AC-8).
     #[ix_trace_rs::string_edge]
+    #[implements("FR-941-AC-10", "FR-941-AC-11", "FR-941-AC-12", "FR-941-AC-13")]
     pub fn read(bytes: &[u8]) -> Result<Self, TraceDefect> {
         use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
         // Check the original bytes before serde_json collapses duplicate names.
@@ -304,6 +310,7 @@ impl SuppliedTrace {
 impl SuppliedStep {
     /// The step at `position` that `step` spells.
     #[implements("FR-941-AC-9")]
+    #[implements("FR-941-AC-10", "FR-941-AC-13")]
     fn read(position: usize, step: &Value) -> Result<Self, TraceDefect> {
         use DefectKind::{MissingMember, UnknownMember, WrongValueKind};
         let defect = |kind, member| TraceDefect::in_step(kind, position, member);
