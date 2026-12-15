@@ -421,6 +421,21 @@ fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
     ));
 }
 
+#[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-34")]
+#[test]
+fn spill_search_parity_for_a_counted_protocol_clause() {
+    let case = repaired_fill("eventually[0,2] holds(k.v >= 2)");
+    let letters = CellV(at_least_two);
+    crate::model_settle_support::search::assert_protocol(
+        || case.subject("Fill"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+    );
+}
+
 /// Deadlock freedom uses the same exact and seeded searches at either ceiling.
 #[trace(
     "FSpec-FR-331-AC-75",

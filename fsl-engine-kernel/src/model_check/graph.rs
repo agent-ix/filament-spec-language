@@ -1828,6 +1828,59 @@ mod frontier_payload_tests {
         }
     }
 
+    #[test]
+    #[trace("TC-3245", "FR-126-AC-34")]
+    fn spill_preserves_retained_discovery_and_transition_order() {
+        use super::super::fingerprint::{FingerprintBits, FingerprintSeed};
+        let system = Chain(Arc::new(AtomicUsize::new(0)));
+        let selected = FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"23".repeat(32)).unwrap(),
+        };
+        for fingerprint in [None, Some(selected)] {
+            let explore = |ceiling| {
+                retain_with_fingerprint(
+                    &system,
+                    RetainConfig {
+                        limits: ExplorationLimits::default(),
+                        identity: IdentityLimits::default(),
+                        max_depth: None,
+                        fingerprint,
+                        spill_memory_ceiling_bytes: admit_spill(ceiling, fingerprint, None)
+                            .unwrap(),
+                    },
+                    || false,
+                    None,
+                )
+                .unwrap()
+            };
+            let memory = explore(None);
+            let disk = explore(Some(1024));
+            assert_eq!(
+                memory.outcome,
+                Outcome::Exhaustive(Stats {
+                    states: 2,
+                    transitions: 1,
+                    depth: 1
+                })
+            );
+            assert_eq!(disk.outcome, memory.outcome);
+            assert_eq!(disk.graph.edges(), memory.graph.edges());
+            assert_eq!(disk.graph.transitions(), memory.graph.transitions());
+            assert_eq!(disk.graph.initial, memory.graph.initial);
+            assert_eq!(disk.fingerprint_key_inputs, memory.fingerprint_key_inputs);
+            assert_eq!(disk.graph.states().len(), 2);
+            for (index, state) in disk.graph.states().iter().enumerate() {
+                let expected = &memory.graph.states()[index];
+                assert_eq!(state.reconstruction, index == 1);
+                assert_eq!(state.reconstruction, expected.reconstruction);
+                assert_eq!(state.parent, expected.parent);
+                assert_eq!(state.key, expected.key);
+                assert_eq!(state.identity, expected.identity);
+            }
+        }
+    }
+
     /// Expanded state payloads are released while graph keys and edges remain
     /// available for later graph analysis.
     #[test]

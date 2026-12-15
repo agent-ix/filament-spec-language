@@ -1698,6 +1698,36 @@ fn an_image_outside_an_abstract_unit_bound_is_initial_not_abstract() {
     }
 }
 
+/// Check all item bytes, including certificate decision and replay evidence.
+/// Only the admitted ceiling itself differs between the two documents.
+fn native_spill_parity(
+    ws: &Workspace,
+    path: &std::path::Path,
+    selected: fsl_analyze::model_check::FingerprintOptions,
+) -> Value {
+    use crate::analyze_cli_support::native_with_search_controls;
+    let run = |fp| {
+        let memory = native_with_search_controls(ws, path, fp, None);
+        let disk = native_with_search_controls(ws, path, fp, Some(1024));
+        let mut items = disk["items"].clone();
+        for item in items.as_array_mut().expect("native result items") {
+            if let Some(accounting) = item["accounting"].as_object_mut() {
+                assert_eq!(
+                    accounting.remove("spill_memory_ceiling_bytes"),
+                    Some(json!(1024))
+                );
+            }
+        }
+        assert_eq!(
+            serde_json::to_vec(&items).unwrap(),
+            serde_json::to_vec(&memory["items"]).unwrap()
+        );
+        disk
+    };
+    run(None);
+    run(Some(selected))
+}
+
 fn measured_search_controls(document: &Value, seed: &str, selected_items: usize) {
     let items = document["items"].as_array().expect("native items");
     assert!(
@@ -1734,7 +1764,6 @@ fn measured_search_controls(document: &Value, seed: &str, selected_items: usize)
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
 #[test]
-#[ignore = "QSL-4351: historical alpha deferral of native hyper fingerprint/spill accounting and replay controls; not revalidated"]
 fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
     use crate::hyper_world::{
         non_interference, request_files_over_starts, Vault, EQUAL_INPUTS, STARTS,
@@ -1751,14 +1780,13 @@ fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
             &snapshots,
             json!({"items":[{"claim":"NonInterference"}],"invocation":crate::analyze_cli_support::function_invocation()}),
         );
-        let document = crate::analyze_cli_support::native_with_search_controls(
+        let document = native_spill_parity(
             &ws,
             &path,
-            Some(FingerprintOptions {
+            FingerprintOptions {
                 bits: FingerprintBits::Bits64,
                 seed: FingerprintSeed::from_hex(&"54".repeat(32)).expect("selected seed"),
-            }),
-            Some(1024),
+            },
         );
         assert_eq!(
             document["items"][0]["record"]["result"], expected,
@@ -1773,7 +1801,6 @@ fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
 #[test]
-#[ignore = "QSL-4351: historical alpha deferral of native refinement fingerprint/spill accounting and replay controls; not revalidated"]
 fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
     let body = refinement("Same", "self.value", "")
@@ -1784,14 +1811,13 @@ fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
         &body,
         json!([{"claim":"Same","kind":"refinement","temporal":{"item_kind":"refinement"}},{"claim":"Off","kind":"refinement","temporal":{"item_kind":"refinement","abstract_subject":abstract_start("spec-start-one")}}]),
     );
-    let document = crate::analyze_cli_support::native_with_search_controls(
+    let document = native_spill_parity(
         &ws,
         &path,
-        Some(FingerprintOptions {
+        FingerprintOptions {
             bits: FingerprintBits::Bits64,
             seed: FingerprintSeed::from_hex(&"55".repeat(32)).expect("selected seed"),
-        }),
-        Some(1024),
+        },
     );
     assert_eq!(
         document["items"][0]["record"]["result"], "inconclusive",
@@ -1802,12 +1828,14 @@ fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
         "{document}"
     );
     measured_search_controls(&document, &"55".repeat(32), 2);
-    assert_eq!(document["items"][1]["replay"]["reproduced"], true);
+    assert_eq!(
+        document["items"][1]["replay"]["status"], "reproduced-with-evaluated-witness",
+        "{document}"
+    );
 }
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
 #[test]
-#[ignore = "QSL-4351: historical alpha deferral of native relation fingerprint/spill accounting and replay controls; not revalidated"]
 fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
     use crate::hyper_world::{request_files_over_starts, Vault, STARTS};
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
@@ -1824,14 +1852,13 @@ fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
         &snapshots,
         json!({"items":[{"claim":"Det"},{"claim":"No"}],"invocation":crate::analyze_cli_support::function_invocation()}),
     );
-    let document = crate::analyze_cli_support::native_with_search_controls(
+    let document = native_spill_parity(
         &ws,
         &path,
-        Some(FingerprintOptions {
+        FingerprintOptions {
             bits: FingerprintBits::Bits64,
             seed: FingerprintSeed::from_hex(&"56".repeat(32)).expect("selected seed"),
-        }),
-        Some(1024),
+        },
     );
     assert_eq!(
         document["items"][0]["record"]["result"], "inconclusive",
