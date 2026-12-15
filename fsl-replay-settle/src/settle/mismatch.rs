@@ -40,6 +40,7 @@ pub enum MismatchSettlementRefusal {
 /// Recompute a source composition's declaration-only mismatch and issue its
 /// terminal under that same checked owner and original claim. A supplied
 /// mismatch is candidate data; it does not authorize a refutation.
+#[implements("FR-289-AC-3", "FR-1051-AC-43", "FSpec-FR-492-AC-13")]
 pub fn settle_source_interface_mismatch(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
