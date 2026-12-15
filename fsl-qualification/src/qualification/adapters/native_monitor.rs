@@ -171,6 +171,7 @@ fn auxiliary_paths(file: &InputFile, document: &Value) -> std::collections::BTre
 
 #[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-32", "FR-350-AC-33", "FR-350-AC-35", "FR-350-AC-36")]
+#[implements("FR-350-AC-86")]
 #[ix_trace_rs::string_edge]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
@@ -277,6 +278,7 @@ pub(super) fn is_valid_batch(inputs: &Inputs<'_>) -> bool {
     validate_references(inputs, file, &listed_references(&document)).is_ok()
 }
 
+#[implements("FR-350-AC-83")]
 #[implements("FR-350-AC-34", "FR-563-AC-22")]
 #[ix_trace_rs::string_edge]
 pub(super) fn listed_references(document: &Value) -> Vec<(String, String)> {
@@ -310,6 +312,7 @@ pub(super) fn listed_references(document: &Value) -> Vec<(String, String)> {
     references
 }
 
+#[implements("FR-350-AC-83")]
 #[implements("FR-350-AC-34")]
 #[implements("FR-563-AC-22")]
 pub(super) fn validate_references(

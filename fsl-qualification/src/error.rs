@@ -115,6 +115,7 @@ impl Error {
 
     /// This error's stable failure category.
     #[implements("FR-353-AC-5", "FR-353-AC-6")]
+    #[implements("FR-350-AC-85", "FR-350-AC-86")]
     pub fn code(&self) -> Code {
         match self {
             Self::Usage(_) => Code::Usage,

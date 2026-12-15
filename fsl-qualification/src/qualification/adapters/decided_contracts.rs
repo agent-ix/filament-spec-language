@@ -443,6 +443,7 @@ fn document_failure(
 /// Read a native source into the producer's checked package, then query the
 /// requested typed view through `fsl_inspect::query_view`.
 #[implements("FSpec-FR-304-AC-4", "FSpec-FR-304-AC-5", "FSpec-FR-304-AC-6")]
+#[implements("FR-350-AC-86")]
 pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<Execution, Failure> {
     let (request_file, request_bytes) = inputs.one(InputKind::Input)?;
     let document = match fsl_inspect::query::ViewDocument::from_bytes(request_bytes) {

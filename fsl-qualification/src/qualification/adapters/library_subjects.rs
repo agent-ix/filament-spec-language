@@ -119,6 +119,7 @@ pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
     "FR-350-AC-68",
     "FR-350-AC-73"
 )]
+#[implements("FR-350-AC-82", "FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     consumer: ConsumerType,
@@ -173,6 +174,7 @@ pub(super) fn execute(
 
 /// `tool/analyze`: the native analyze route of AC-27, reached by a tool consumer.
 #[implements("FR-350-AC-27", "FR-350-AC-43")]
+#[implements("FR-350-AC-86")]
 fn analyze(
     inputs: &Inputs<'_>,
     operands: &[String],
@@ -205,6 +207,7 @@ fn analyze(
 /// rejected, as in `native_run`: no disposition is simulated.
 #[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-44")]
+#[implements("FR-350-AC-86")]
 fn prove(
     inputs: &Inputs<'_>,
     operands: &[String],

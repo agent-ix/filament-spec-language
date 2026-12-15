@@ -40,6 +40,7 @@ enum ReplayProjection {
 }
 
 #[implements("FR-350-AC-72")]
+#[implements("FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],

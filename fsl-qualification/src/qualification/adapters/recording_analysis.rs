@@ -36,6 +36,7 @@ enum Item<'a> {
 }
 
 #[implements("FR-350-AC-73", "FR-350-AC-74", "FR-350-AC-75")]
+#[implements("FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],

@@ -667,6 +667,7 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     "FR-350-AC-68"
 )]
 #[implements("FR-350-AC-77", "FR-350-AC-78", "FR-350-AC-79", "FR-350-AC-80")]
+#[implements("FR-350-AC-86")]
 fn execute(
     vector: &Vector,
     root: &Path,
@@ -829,6 +830,7 @@ pub(super) fn front_end_failure(failure: spine::FrontEndFailure) -> Result<Execu
 }
 
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-350-AC-86")]
 fn run(
     inputs: &Inputs<'_>,
     limits: &fsl_replay::CallerLimits,
@@ -1496,6 +1498,7 @@ fn panic_to_tool<T>(run: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failu
 /// Owner-native values outlive the callback that constructs the full report.
 #[implements("FR-1062-AC-3", "FR-1063-AC-2", "FR-1063-AC-3")]
 #[implements("FR-563-AC-22")]
+#[implements("FR-350-AC-86")]
 pub(super) fn with_settlement<R>(
     vector: &Vector,
     root: &Path,

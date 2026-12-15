@@ -820,6 +820,7 @@ pub(crate) type ParityRunner<'a> =
 /// Execute with an optional test-only parity runner. Production callers pass
 /// `None`; test-support substitution does not enter the command-line parser.
 #[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6")]
+#[implements("FR-350-AC-86")]
 pub(crate) fn execute_with_parts_and_parity(
     fspec: &Path,
     operands: &[OsString],
@@ -846,6 +847,7 @@ pub(crate) fn execute_with_parts_and_parity(
     "FR-352-AC-6"
 )]
 #[implements("FR-563-AC-21")]
+#[implements("FR-350-AC-85", "FR-350-AC-86")]
 pub(crate) fn execute_with_host(
     fspec: &Path,
     operands: &[OsString],
@@ -880,6 +882,7 @@ pub(crate) fn execute_with_host(
 
 #[implements("FR-1061-AC-5", "FR-1061-AC-6")]
 #[implements("FR-563-AC-21")]
+#[implements("FR-350-AC-85", "FR-350-AC-86")]
 pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     fspec: &Path,
     operands: &[OsString],
@@ -965,6 +968,7 @@ fn require_analysis_host(
     "FR-352-AC-6"
 )]
 #[implements("FR-563-AC-21")]
+#[implements("FR-350-AC-85", "FR-350-AC-86")]
 fn execute_prepared(
     prepared: PreparedCorpus,
     selection: &ResolvedSelection,
@@ -1391,6 +1395,7 @@ pub fn subject_scope(consumer_type: &str, operation: &str) -> SubjectScope {
     "FR-1063-AC-2",
     "FR-1063-AC-3"
 )]
+#[implements("FR-350-AC-86")]
 fn execute_vector_with_analysis(
     vector: &Vector,
     root: &Path,

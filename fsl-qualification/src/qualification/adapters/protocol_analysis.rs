@@ -20,6 +20,7 @@ struct ItemProjection<'a> {
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-350-AC-66", "FR-350-AC-67")]
+#[implements("FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     overrides: &[String],

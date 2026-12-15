@@ -141,6 +141,7 @@ impl QualifyInputs<'_> {
     /// Inputs for `fspec` and `operands`, with no test-only replacement. A
     /// consumer outside this crate cannot tell which fields feature
     /// unification compiled in, so it builds the inputs here.
+    #[implements("FR-350-AC-85", "FR-350-AC-86")]
     pub fn new(fspec: PathBuf, operands: Vec<OsString>) -> Self {
         Self {
             fspec,
@@ -432,6 +433,7 @@ pub fn execute_with_backends(
 
 /// Run qualification with caller-supplied backend descriptors and analysis host.
 #[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11", "FR-1061-AC-6")]
+#[implements("FR-350-AC-85", "FR-350-AC-86")]
 pub fn execute_with_backends_and_analysis(
     inputs: &QualifyInputs<'_>,
     backends: &[BackendEntry<'_>],
@@ -457,6 +459,7 @@ pub fn execute_with_backends_and_analysis(
 /// As [`execute_with_analysis`]. Native operational faults, intake, projection,
 /// serialization and panic failures are vector tool failures, never policy refusals.
 #[implements("FR-1061-AC-5", "FR-1061-AC-6")]
+#[implements("FR-350-AC-85", "FR-350-AC-86")]
 pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     inputs: &QualifyInputs<'_>,
     analysis: Option<&dyn NativeAnalysis>,
@@ -483,6 +486,7 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     "FR-1061-AC-5"
 )]
 #[implements("FR-563-AC-21")]
+#[implements("FR-350-AC-85", "FR-350-AC-86")]
 fn execute_configured(
     inputs: &QualifyInputs<'_>,
     backends: &[BackendEntry<'_>],

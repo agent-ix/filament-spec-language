@@ -12,10 +12,12 @@ use fsl_foundation::unique_json::{self, Deep};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::SettingName;
 use fsl_replay::Cancel;
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::{native_monitor, native_run::NoAnalysis, Execution, Failure, InputKind, Inputs};
 
+#[implements("FR-350-AC-82")]
 fn caller_limits(operands: &[String]) -> Result<CommandLimits, Failure> {
     // Same unused plan preparation as the public batch entry. A target
     // would need Driver's preparer and is excluded before dispatch.
@@ -42,6 +44,7 @@ fn caller_limits(operands: &[String]) -> Result<CommandLimits, Failure> {
     Ok(caller)
 }
 
+#[implements("FR-350-AC-83")]
 #[ix_trace_rs::string_edge]
 fn check_records(stream: &[u8]) -> Result<(), Failure> {
     // FR-644 reads observation strings as keys in request.observations.
@@ -69,6 +72,7 @@ fn check_records(stream: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
+#[implements("FR-350-AC-83")]
 #[ix_trace_rs::string_edge]
 fn stage(
     inputs: &Inputs<'_>,
@@ -119,6 +123,7 @@ fn stage(
     super::listed_request_directory(inputs, file, bytes, &[])
 }
 
+#[implements("FR-350-AC-82", "FR-350-AC-84", "FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],

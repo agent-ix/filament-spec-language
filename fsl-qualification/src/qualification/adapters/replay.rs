@@ -21,6 +21,7 @@ impl From<fsl_command::replay_request::RequestDefect> for Failure {
 }
 
 #[implements("FR-350-AC-11", "FSpec-FR-331-AC-87")]
+#[implements("FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     root: &Path,

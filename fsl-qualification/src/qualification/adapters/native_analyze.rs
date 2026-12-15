@@ -7,6 +7,7 @@ use ix_trace_rs::implements;
 use super::{Execution, Failure, InputFile, Inputs};
 
 #[implements("FR-350-AC-27", "FR-567-AC-12")]
+#[implements("FR-350-AC-86")]
 #[ix_trace_rs::string_edge]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
@@ -21,6 +22,7 @@ pub(super) fn execute(
 
 /// Recording qualification also accepts the original listed package handoff.
 #[implements("FR-350-AC-73")]
+#[implements("FR-350-AC-86")]
 pub(super) fn execute_recording(
     inputs: &Inputs<'_>,
     file: &InputFile,
@@ -34,6 +36,7 @@ pub(super) fn execute_recording(
 
 #[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-27", "FR-350-AC-73", "FR-567-AC-12")]
+#[implements("FR-350-AC-86")]
 #[ix_trace_rs::string_edge]
 fn execute_selected(
     inputs: &Inputs<'_>,

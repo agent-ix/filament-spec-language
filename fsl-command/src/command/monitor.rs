@@ -1493,6 +1493,7 @@ where
 /// FR-644 batch form: a `native-monitor/1` request whose `records` file is the
 /// whole stream, run to its end as one `filament.monitor-run/1` document. Its
 /// `items` settle through the run's registry and negotiator (`settle`).
+#[implements("FR-350-AC-86")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],

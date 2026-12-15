@@ -55,6 +55,7 @@ pub(in crate::qualification) fn requires_caller(vector: &Vector, root: &Path) ->
 /// The callback builds the complete VectorReport while the native result,
 /// original prepared input and both directory handles remain owned here.
 #[implements("FR-1061-AC-5", "FR-1061-AC-6")]
+#[implements("FR-350-AC-86")]
 pub(in crate::qualification) fn with_settlement<C: NativeI11Caller, R>(
     vector: &Vector,
     root: &Path,
