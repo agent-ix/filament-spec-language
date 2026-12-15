@@ -614,7 +614,7 @@ mod exit_tests {
                         panic!("ordinary handoff retains the typed family incomplete");
                     };
                     assert!(
-                        std::ptr::eq(cause.as_ref(), original_pointer),
+                        std::ptr::addr_eq(cause.as_ref(), original_pointer),
                         "the same box reaches the result"
                     );
                     assert_eq!(cause.occurrence_index(), Some(3));
