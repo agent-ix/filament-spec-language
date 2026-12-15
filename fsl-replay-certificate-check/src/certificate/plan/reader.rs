@@ -2033,11 +2033,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         self.poll_cancellation()?;
         self.last_objective_nan = false;
         let Some(body) = self.synthesis.objective() else {
-            return Ok(self.elapsed(plan).or_else(|| {
-                Some(Rational::from_integer(Integer::from(
-                    i64::try_from(plan.length()).unwrap_or(i64::MAX),
-                )))
-            }));
+            return Ok(Some(Rational::from_integer(Integer::from(plan.length()))));
         };
         if !self.readable(self.objective_reads_final_attributes, plan) {
             return Ok(None);

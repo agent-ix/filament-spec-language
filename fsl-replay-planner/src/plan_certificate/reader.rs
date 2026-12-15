@@ -273,9 +273,8 @@ impl<'a> CheckedPlanReader<'a> {
         let objective_reads_elapsed = facts.time_source().is_some()
             && synthesis
                 .objective()
-                .is_none_or(|body| reads_field(body, &plan_key, "elapsed"));
+                .is_some_and(|body| reads_field(body, &plan_key, "elapsed"));
         let kind = match synthesis.objective() {
-            None if facts.time_source().is_some() => ObjectiveKind::General,
             None => ObjectiveKind::StepSum,
             Some(body) if is_step_sum(body, &plan_key) => ObjectiveKind::StepSum,
             Some(_) => ObjectiveKind::General,
@@ -2122,11 +2121,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         self.poll_cancellation()?;
         self.last_objective_nan = false;
         let Some(body) = self.synthesis.objective() else {
-            return Ok(self.elapsed(plan).or_else(|| {
-                Some(Rational::from_integer(Integer::from(
-                    i64::try_from(plan.length()).unwrap_or(i64::MAX),
-                )))
-            }));
+            return Ok(Some(Rational::from_integer(Integer::from(plan.length()))));
         };
         if !self.readable(self.objective_reads_final_attributes, plan) {
             return Ok(None);

@@ -2369,8 +2369,9 @@ fn the_canonical_exploration_pins_stopped_counts() {
 fn timed_plans_carry_exact_delays() {
     let (_, value) = fixture("timed-tick", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
-    names(&outcome["objective"]["value"], "\"unit\":\"min\"");
-    names(&outcome["objective"]["value"], "\"numerator\":\"30\"");
+    assert_eq!(outcome["objective"]["value"], json!({"type":"integer", "value":"5"}), "no objective minimizes length: {value}");
+    names(&outcome["plan"]["elapsed"], "\"unit\":\"min\"");
+    names(&outcome["plan"]["elapsed"], "\"numerator\":\"30\"");
     for step in outcome["plan"]["steps"].as_array().expect("steps") {
         names(&step["delay"], "\"numerator\":\"0\"");
     }
