@@ -143,6 +143,7 @@ fn refinement_safety_and_liveness_spill_preserves_outcome() {
         world.package(),
         vec![world.abstract_initial()],
         Some(1024),
+        None,
     );
     let (
         SafetyOutcome::Holds {
@@ -158,6 +159,19 @@ fn refinement_safety_and_liveness_spill_preserves_outcome() {
         panic!("the safety halves hold: {spilled:?} / {exact:?}");
     };
     assert_eq!(spilled_certificate, exact_certificate);
+    // FR-149 positions are in discovery order, including each canonical key.
+    assert!(!exact_certificate.positions.is_empty());
+    for (disk, memory) in spilled_certificate
+        .positions
+        .iter()
+        .zip(&exact_certificate.positions)
+    {
+        assert_eq!(disk.concrete.as_bytes(), memory.concrete.as_bytes());
+        assert_eq!(disk.history, memory.history);
+        for (after, before) in disk.abstract_states.iter().zip(&memory.abstract_states) {
+            assert_eq!(after.as_bytes(), before.as_bytes());
+        }
+    }
     assert_eq!(spilled_safety_stats, exact_safety_stats);
     let (
         Some(LivenessHalf::Checked(ModelCheckOutcome::HoldsReduced {
@@ -176,6 +190,39 @@ fn refinement_safety_and_liveness_spill_preserves_outcome() {
     assert_eq!(spilled_liveness_stats, exact_liveness_stats);
     assert!(matches!(spilled.safety, SafetyOutcome::Holds { .. }));
     assert!(matches!(spilled.liveness, Some(LivenessHalf::Checked(_))));
+
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    let fingerprinted = |ceiling| {
+        let result = run_with_spill(
+            &world.refinement(),
+            world.concrete_request(UNLIMITED),
+            world.package(),
+            vec![world.abstract_initial()],
+            ceiling,
+            Some(FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed: FingerprintSeed::from_hex(&"36".repeat(32)).unwrap(),
+            }),
+        );
+        let SafetyOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            stats,
+        } = result.safety
+        else {
+            panic!("fingerprints cannot prove closure")
+        };
+        assert!(result.liveness.is_none());
+        assert!(fingerprint_key_inputs > 0);
+        (
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            stats,
+        )
+    };
+    assert_eq!(fingerprinted(Some(1024)), fingerprinted(None));
 }
 
 /// The `terminal` declarations of FR-143-AC-2's combinations: each model

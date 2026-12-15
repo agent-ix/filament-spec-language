@@ -354,7 +354,7 @@ fn source_relation_route_preserves_spill_and_fingerprint_settlement() {
     let exact = run(None, None);
     let spilled = run(None, Some(1024));
     assert_eq!(spilled, exact);
-    assert!(matches!(exact, ModelRelationOutcome::Holds { .. }));
+    assert_relation_certificate_bytes(&spilled, &exact);
 
     let selected = FingerprintOptions {
         bits: FingerprintBits::Bits64,
@@ -372,6 +372,22 @@ fn source_relation_route_preserves_spill_and_fingerprint_settlement() {
             ..
         } if fingerprint_seed == [0x41; 32] && fingerprint_key_inputs > 0
     ));
+}
+
+fn assert_relation_certificate_bytes(
+    actual: &ModelRelationOutcome,
+    expected: &ModelRelationOutcome,
+) {
+    use fsl_replay::ProductClosureRelationBytes;
+    let bytes = |outcome: &ModelRelationOutcome| {
+        let ModelRelationOutcome::Holds { certificate, .. } = outcome else {
+            panic!("complete exact closure expected: {outcome:?}")
+        };
+        certificate
+            .relation_bytes()
+            .expect("HP-1 canonical certificate")
+    };
+    assert_eq!(bytes(actual), bytes(expected));
 }
 
 /// FR-126-AC-33/34: fingerprinted refutations reconstruct exact state keys
@@ -489,12 +505,16 @@ fn admitted_relation_route_preserves_spill_fingerprint_and_storage_refusal() {
         )
         .expect("admitted relation request is accepted")
     };
-    assert_eq!(run(None, Some(1024)), run(None, None));
+    let memory = run(None, None);
+    let disk = run(None, Some(1024));
+    assert_eq!(disk, memory);
+    assert_relation_certificate_bytes(&disk, &memory);
     let selected = FingerprintOptions {
         bits: FingerprintBits::Bits128,
         seed: FingerprintSeed::from_hex(&"43".repeat(32)).expect("valid seed"),
     };
     let outcome = run(Some(selected), Some(1024));
+    assert_eq!(outcome, run(Some(selected), None));
     assert!(matches!(
         outcome,
         ModelRelationOutcome::FingerprintComplete {
