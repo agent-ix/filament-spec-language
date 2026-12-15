@@ -248,29 +248,7 @@ fn source_requirement(
             format!("requirement `{clause_name}` produced no record"),
         ));
     };
-    use fsl_monitor::monitor::MonitorVerdict as V;
-    match record.verdict {
-        V::Tested => Ok(Some((RecordingVerdict::Satisfied, None))),
-        V::Violated | V::Undefined => Ok(Some((
-            RecordingVerdict::Violated,
-            Some(RecordingCause::Unexpected),
-        ))),
-        V::Inactive if closed => Ok(Some((RecordingVerdict::Satisfied, None))),
-        V::Inactive => Ok(Some((RecordingVerdict::Pending, None))),
-        V::Pending | V::InsufficientData | V::Indeterminate | V::MissingFairnessPremise => Ok(None),
-        V::Incomplete | V::WindowLimitReached => Err(RecordingRefusal::limit(
-            "requirement-evaluation",
-            format!("requirement `{clause_name}` stopped at an evaluation limit"),
-        )),
-        V::TraceRefused => Err(trace_refusal(clause_name, &record.report().disposition)),
-        V::FamilyIncomplete | V::ConditionRefused => Err(RecordingRefusal::fault(
-            "requirement-evaluation",
-            format!(
-                "requirement `{clause_name}` could not be decided: {:?}",
-                record.verdict
-            ),
-        )),
-    }
+    temporal_verdict(clause_name, &record.report().disposition, closed, cancel)
 }
 
 #[implements("FR-283-AC-13", "FR-895-AC-68")]
@@ -348,7 +326,6 @@ fn package_requirement(
     cancel: &filament_exact::Cancel,
     accounting: filament_exact::ScalarLimits,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
-    use fsl_replay::spine::ClauseDisposition;
     let bare = owner.package();
     let trace = fsl_replay::spine::TraceInput::Finite(
         records
@@ -383,22 +360,21 @@ fn package_requirement(
             format!("requirement `{name}` could not be evaluated on the package route: {error:?}"),
         )
     })?;
-    match &report.disposition {
-        ClauseDisposition::Temporal(verdict) => temporal_verdict(name, verdict, closed, cancel),
-        other => Err(trace_refusal(name, other)),
-    }
+    temporal_verdict(name, &report.disposition, closed, cancel)
 }
 
-/// The recording verdict of a package requirement's temporal verdict. A
-/// verdict still short of evidence is absence, never a failure; a failed or
-/// stopped evaluation is returned as its own refusal.
+/// Interpret the original clause report on both routes. The recording
+/// engine applies closure to missing evidence after temporal evaluation.
 fn temporal_verdict(
     name: &str,
-    verdict: &fsl_replay::spine::TemporalVerdict,
+    disposition: &fsl_replay::spine::ClauseDisposition,
     closed: bool,
     cancel: &filament_exact::Cancel,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
-    use fsl_replay::spine::TemporalVerdict as V;
+    use fsl_replay::spine::{ClauseDisposition, TemporalUndefinedCause, TemporalVerdict as V};
+    let ClauseDisposition::Temporal(verdict) = disposition else {
+        return Err(trace_refusal(name, disposition));
+    };
     // A tripped handle surfaces through the meter as a limit; it is the stop.
     if let Some(cause) = cancel.cause() {
         if !matches!(verdict, V::Holds | V::Violated { .. } | V::Inactive) {
@@ -407,7 +383,11 @@ fn temporal_verdict(
     }
     match verdict {
         V::Holds => Ok(Some((RecordingVerdict::Satisfied, None))),
-        V::Violated { .. } | V::Undefined { .. } => Ok(Some((
+        V::Undefined {
+            cause: TemporalUndefinedCause::InsufficientData { .. },
+            ..
+        } => Ok(None),
+        V::Violated { .. } | V::Undefined { .. } | V::SharedWindowUndefined(_) => Ok(Some((
             RecordingVerdict::Violated,
             Some(RecordingCause::Unexpected),
         ))),
@@ -420,15 +400,18 @@ fn temporal_verdict(
         | V::MissingFairnessPremise { .. } => Ok(None),
         V::Cancelled(cause) => Err(cancelled(*cause)),
         V::Incomplete(_)
+        | V::ActivationIncomplete { .. }
         | V::WindowLimitReached { .. }
         | V::ProgressLimitReached(_)
         | V::ExpansionLimitReached(_) => Err(RecordingRefusal::limit(
             "requirement-evaluation",
             format!("requirement `{name}` stopped at an evaluation limit: {verdict:?}"),
         )),
-        other => Err(RecordingRefusal::fault(
+        V::FamilyIncomplete(_)
+        | V::SharedFamilyIncomplete(_)
+        | V::SharedWindowFamilyIncomplete(_) => Err(RecordingRefusal::fault(
             "requirement-evaluation",
-            format!("requirement `{name}` could not be decided: {other:?}"),
+            format!("requirement `{name}` could not be decided: {verdict:?}"),
         )),
     }
 }

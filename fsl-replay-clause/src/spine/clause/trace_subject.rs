@@ -174,13 +174,14 @@ pub fn run_trace_subject_clause(
         progress_capacity: request.limits.progress.covered_positions,
         emit: request.limits.package.emit(),
     };
-    let mut report = run_subject(
+    let mut report = run_subject_observing(
         &run,
         &request.name,
         &request.subject,
-        &request.samples,
+        SubjectInput::Direct(&request.samples),
         DEFAULT_MAX_WINDOW_VALUES,
         None,
+        &mut None,
     );
     report.binding = Some(Box::new(super::RunBinding {
         package_id: emitted.package().identity().clone(),
@@ -214,8 +215,8 @@ pub struct PackageTraceSubjectRequest<'a> {
     pub cancel: &'a Cancel,
 }
 
-/// Run one temporal clause on a closed finite event-position trace of record
-/// samples over a checked package, without compiling a unit again.
+/// Run a checked package clause over FR-283 finite samples. Its profile
+/// determines whether the samples are a closed trace or a finite prefix.
 pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> ClauseRunReport {
     let empty = DocumentProvision::default();
     let run = CompiledRun {
@@ -234,13 +235,14 @@ pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> Cl
         progress_capacity: 0,
         emit: fsl_replay_spine::spine::PackageEmissionLimits::default().emit(),
     };
-    run_subject(
+    run_subject_observing(
         &run,
         request.name,
         request.subject,
-        request.samples,
+        SubjectInput::Finite(SubjectSamples::Values(request.samples)),
         request.max_window_values,
         Some(request.cancel),
+        &mut None,
     )
 }
 
@@ -386,34 +388,20 @@ pub(crate) fn read_subject_letter(
     ))
 }
 
-/// FR-330-AC-17: the trace-subject evaluation of `name` over `samples`.
-pub(super) fn run_subject(
-    run: &CompiledRun<'_>,
-    name: &str,
-    subject: &ValueType,
-    samples: &[Value],
-    max_window_values: u64,
-    cancel: Option<&Cancel>,
-) -> ClauseRunReport {
-    run_subject_observing(
-        run,
-        name,
-        subject,
-        SubjectSamples::Values(samples),
-        max_window_values,
-        cancel,
-        &mut None,
-    )
+/// FR-330's direct entry promises closed event positions. FR-283 lets the
+/// checked profile determine the reading of finite samples.
+pub(super) enum SubjectInput<'a> {
+    Direct(&'a [Value]),
+    Finite(SubjectSamples<'a>),
 }
 
-/// [`run_subject`], beside the first undefined reading of a `holds` atom that
-/// is not a data shortfall, which a caller that holds the trace needs to build
-/// the counterexample of an `Undefined` verdict (FR-330 Outputs).
+/// Evaluate a record subject, retaining the first undefined `holds` reading
+/// other than a data shortfall for the counterexample (FR-330 Outputs).
 pub(super) fn run_subject_observing(
     run: &CompiledRun<'_>,
     name: &str,
     subject: &ValueType,
-    samples: SubjectSamples<'_>,
+    input: SubjectInput<'_>,
     max_window_values: u64,
     cancel: Option<&Cancel>,
     first_undefined: &mut Option<FirstUndefined>,
@@ -439,8 +427,21 @@ pub(super) fn run_subject_observing(
         _ => false,
     };
     let matches_subject = *subject == node.clause().over().1;
-    let profile_supported = node.clause().profile() == TemporalProfile::EventPositionFalseExtension;
-    if samples.len() == 0 || !record_type || !matches_subject || !profile_supported {
+    let profile = node.clause().profile();
+    let samples = match input {
+        SubjectInput::Direct(values) if profile == TemporalProfile::EventPositionFalseExtension => {
+            SubjectSamples::Values(values)
+        }
+        SubjectInput::Finite(samples)
+            if super::trace_refusal::profile_reads(profile).contains(&"finite") =>
+        {
+            samples
+        }
+        SubjectInput::Direct(_) | SubjectInput::Finite(_) => {
+            return run.report(refuse("invalid-value", BTreeMap::new()));
+        }
+    };
+    if samples.len() == 0 || !record_type || !matches_subject {
         return run.report(refuse("invalid-value", BTreeMap::new()));
     }
     for sample in samples.admitted() {

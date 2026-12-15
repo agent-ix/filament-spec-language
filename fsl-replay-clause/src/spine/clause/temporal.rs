@@ -2297,7 +2297,7 @@ fn run_temporal_meter(
             run,
             name,
             over_type,
-            match tape {
+            super::trace_subject::SubjectInput::Finite(match tape {
                 Some(tape) => super::trace_subject::SubjectSamples::Tape {
                     tape: tape.tape,
                     values: tape.values,
@@ -2305,7 +2305,7 @@ fn run_temporal_meter(
                     len: u64::try_from(tape.tape.len()).unwrap_or(u64::MAX),
                 },
                 None => super::trace_subject::SubjectSamples::Values(&samples),
-            },
+            }),
             max_window_values,
             cancel,
             &mut first_undefined,
