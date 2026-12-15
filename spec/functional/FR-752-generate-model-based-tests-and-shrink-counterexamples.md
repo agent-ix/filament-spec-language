@@ -134,6 +134,11 @@ pub fn run_model_based_test(
   makes that input ineligible for further model-based preparation/testing,
   with the same typed `package` binding refusal. Reattaching the identical
   original handle and identity limits is not a rebind.
+  Consuming an already prepared target at the sole tester, or reading its
+  retained temporal facts, SHALL also preserve that original context's native
+  lookup charges and cancellation before use. A valid prepared hit that stops
+  there SHALL retain the original typed preparation failure and run no case;
+  an absent or wrong-target preparation remains the request refusal above.
 - Parameter facts used by plan input classification SHALL come from the same
   checked callable signature used by the tester. On the package route,
   `PackageModelInput::value_world_for(&self, package: &BarePackage<'_>) ->
@@ -152,14 +157,14 @@ pub fn run_model_based_test(
   `BarePackage::value_function_parameters_in_world(&self, function:
   &ValueFunction, declaration: &OccurrenceKey, world: &BareWorld,
   preparation: &mut InputPreparation<'_>) ->
-  Result<Option<Vec<ReaderProtocolParameter>>, CallableSignatureReadFailure>`
+  Result<Option<Vec<ReaderProtocolParameter>>, CallableReadFailure>`
   SHALL read admitted parameter names, declaration nodes and types without
   projecting or evaluating the body. The supplied world SHALL belong to the
   actual declaring package, and the exact declaration and occurrence SHALL
   match that document. It SHALL use the existing funded reader's
   `LookupPreparation`/native type provision over the passed original context;
   room, key copying, lookup, text and retained parameter allocation SHALL be
-  charged before they happen. `CallableSignatureReadFailure` SHALL retain the
+  charged before they happen. `CallableReadFailure` SHALL retain the
   original `InputPreparationFailure` separately from the original selection
   failure or a foreign-world/occurrence mismatch; a native denial or
   cancellation SHALL NOT become `None`, a denied marker, missing input or a
@@ -187,6 +192,29 @@ pub fn run_model_based_test(
   document's operand rows SHALL interpret every index, including parameter
   types and a body-to-declaration association; an app's row at index 0 SHALL
   never substitute for a library's different row at index 0.
+- The same callable reader's full body projection SHALL borrow that original
+  native context after parameter-based request closure:
+  `BarePackage::project_value_function_in_world(&self, function:
+  &ValueFunction, declaration: &OccurrenceKey, world: &BareWorld,
+  preparation: &mut InputPreparation<'_>) ->
+  Result<Option<ReaderProtocolProjection>, CallableReadFailure>`.
+  `CallableReadFailure` is the single existing callable-read error owner,
+  renamed from its signature-only name; its binding, original preparation
+  failure and original selection variants SHALL serve both queries without
+  an alias, duplicate error carrier or wire change. The projection SHALL
+  authenticate the actual declaring world and declaration occurrence, then
+  lend the same context to the existing reader's index construction, body
+  and reached-function traversal, ID maps, type and identity copies, retained
+  allocation and body-location traversal. Every actual visit, comparison,
+  native copy and allocation SHALL pay before it happens and preserve the
+  first original denial or cancellation; a funded signature or index alone
+  SHALL NOT authorize an unfunded body traversal. The existing native input
+  primitives SHALL remain native input admission, without constructing a
+  diagnostic retained-backing ledger, another allowance or another evaluator.
+  Package target metadata SHALL reuse the authenticated retained signature
+  and projection facts, or fund any required actual native copy through that
+  same context. A body-read failure SHALL remain its original typed selected-
+  step preparation failure and SHALL publish no complete target authorization.
 - If the supplied source input carries a `ReferenceBudget`, preparation,
   `ModelSystem` construction and evidence production SHALL retain that same
   original shared ledger and its remaining allowance. The entry SHALL not
@@ -522,7 +550,7 @@ pub fn run_model_based_test(
 | FR-752-AC-23 | Source and admitted-package inputs of `app` selecting dependency `lib`'s exact `Nonneg` node produce the same test record with `package` `app` and `clause.package` `lib`; a bare string `Nonneg` in `app` does not select that imported clause. A direct exact frame node and a plan step bound to that frame settle the same unsupported frame diagnostic without an implementation binding; the frame node is not replaced by its operation anchor. A failing contract case retains its exact claim occurrence and operation anchor on both routes. | Test |
 | FR-752-AC-24 | A direct `Source(ModelCheckInput::source(package))` caller retains the same clause behavior as the admitted-package caller. A source input with `source` cleared or replaced by another checked package, or with a foreign type/evaluator authority, refuses `invalid_model_binding`/`malformed-declaration` naming `package` before subject admission or any case. With all source/evaluator/type pointers intact, replacing just a contract row's claim with another occurrence of the same package gives that same typed `package` refusal before selection, subject admission or any case; the intact input retains the exact original claim occurrence in its contract evidence. Altering any other consumed execution/evidence fact also refuses before use. A source input carrying the invocation's previously consumed `ReferenceBudget` lends that same shared owner and remaining allowance to model preparation and evidence; at a measured native charge boundary it retains the original first unpaid charge instead of succeeding with a new allowance. The source plan passes its retained input into the sole entry. A direct input with no `ReferenceBudget` does not acquire a new one at this entry. | Test |
 | FR-752-AC-25 | A direct library caller prepares an admitted imported `lib::Nonneg` target and then runs the sole tester with that exact request: it retains the outer app package and exact library clause identity and normal tested evidence. Calling without preparation or preparing A then requesting B instead returns the typed `package` binding refusal in `RequestRefused` before subject admission or any case, with no panic. Invalid request members retain their original request refusal before native preparation work. An actual native preparation stop is returned by its original typed owner and is never returned as `ModelBasedTestRefusal` by the tester. After a genuine target is warmed, a test-induced observer panic during actual cache-hit preparation poisons the original preparation cache; a subsequent sole-entry call returns `Fault` with the original invariant identity and poison cause, internal-failure category and zero root-admission callbacks. It publishes no accepted model-test record and obtains no replacement allowance; request-invalid and wrong-target controls remain `RequestRefused`. | Test |
-| FR-752-AC-26 | Prepare a temporal claim at a sufficient high position limit, then at an insufficient lower one; the lower attempt has the same typed refusal, limit and locus as a fresh owner's cold lower attempt. Calling the tester at the lower limit cannot reuse the higher success and runs no case. After a successful preparation, a failed attempt publishes no authorization for its target/limit tuple. Rebinding `with_reference_budget` to a different ledger or identity policy prevents further model-based preparation/testing with the typed `package` binding refusal; repeating the identical original binding preserves valid preparation. Successful cache hits retain original-handle charges and cancellation, and a native denial preserves the first unpaid charge without a new allowance. Warm world, signature and declaring-key lookups reject a fresh-ledger or changed-identity rebind before any replacement spend or hit; identical reattachment retains charged/cancellable hits. | Test |
+| FR-752-AC-26 | Prepare a temporal claim at a sufficient high position limit, then at an insufficient lower one; the lower attempt has the same typed refusal, limit and locus as a fresh owner's cold lower attempt. Calling the tester at the lower limit cannot reuse the higher success and runs no case. After a successful preparation, a failed attempt publishes no authorization for its target/limit tuple. Rebinding `with_reference_budget` to a different ledger or identity policy prevents further model-based preparation/testing with the typed `package` binding refusal; repeating the identical original binding preserves valid preparation. Successful cache hits retain original-handle charges and cancellation, and a native denial preserves the first unpaid charge without a new allowance. Warm world, signature and declaring-key lookups reject a fresh-ledger or changed-identity rebind before any replacement spend or hit; identical reattachment retains charged/cancellable hits. After genuine world and signature acquisition, a complete value-body projection of an actual callable and its reached helper succeeds; a measured one-short body traversal and cancellation at its final native observation retain the original body-reader locus, configured limit, paid prefix and first unpaid charge where applicable, distinct from a signature stop. The failed target publishes no preparation authorization and a subsequent sole-entry call refuses that absent preparation without admission callbacks. A blocked tester never performs the body read. A healthy warmed target's direct sole-entry hit is itself charged and obeys the retained original cancellation handle even when the caller passes another healthy handle; a denial or cancellation at that hit retains its original preparation owner and runs no case. | Test |
 
 ## Dependencies
 
