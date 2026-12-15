@@ -549,6 +549,7 @@ fn rejected<E: std::fmt::Debug>() -> PlanSearchError<E> {
 }
 
 /// Re-evaluate every policy and the goal on a replayed plan.
+#[implements("FR-755-AC-4", "FR-1012-AC-15")]
 fn check_rules<R, O: PlanOperations<R>>(
     ops: &O,
     rules: &mut R,

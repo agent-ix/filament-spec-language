@@ -129,6 +129,7 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     ) -> Result<MonitorStep, Self::Stop> {
         PlanRules::policy_advance(rules, policy, monitor, state)
     }
+    #[implements("FR-1012-AC-15")]
     fn policy_accepts(
         &self,
         rules: &mut CheckedPlanReader<'a>,
