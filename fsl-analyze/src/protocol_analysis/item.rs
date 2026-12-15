@@ -210,6 +210,7 @@ fn unread_trace_item<'a>(
                     EngineReport::FiniteReplay(Box::new(FiniteReplayReport::Declined {
                         cause: defect.cause(),
                         position: defect.position(),
+                        related: None,
                         path: Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
                     }))
                 }

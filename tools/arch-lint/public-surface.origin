@@ -13290,3 +13290,5 @@ origin	fsl-engine-protocol	variant	protocol_analysis::finite_replay::FiniteRepla
 origin	fsl-replay-certificate-check	method	model_check::replay::observations::ModelTraceReplayResult::settlement
 # QSL-4555; coordinator c632b2c7/31b5c602; fsl-replay-certificate-check/src/model_check/replay/global_conformance.rs:265
 origin	fsl-eval	method	simulation::protocol::ProtocolSystem::has_pending_exactly_once_delivery
+# QSL-4802 coordinator d0c665c2 (QSL-4755). The guard misses the nested impl of ProtocolSystem::rejected_relationship called across crates by fsl-engine-protocol/src/protocol_analysis/finite_replay/related.rs:39.
+origin	fsl-eval	method	simulation::protocol::steps::related_replay::ProtocolSystem::rejected_relationship
