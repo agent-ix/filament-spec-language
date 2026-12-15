@@ -122,7 +122,7 @@ pub struct CheckedPlanReader<'a> {
     /// Policy instance lists prepared before search. An inner `None` marks a
     /// non-reference `over` binding, not an empty object policy.
     policy_instances: Option<Vec<Option<std::sync::Arc<[ModelInstance]>>>>,
-    trace_ids: BTreeMap<(usize, Vec<Vec<u8>>), usize>,
+    trace_ids: Vec<((usize, Vec<Vec<u8>>), usize)>,
     /// Whether the last objective read produced a NaN, kept separate from an
     /// ordinary undefined objective for FR-802 result accounting.
     last_objective_nan: bool,
@@ -421,7 +421,7 @@ impl<'a> CheckedPlanReader<'a> {
             policy_cache: Vec::new(),
             policy_letters: Vec::new(),
             policy_instances: None,
-            trace_ids: BTreeMap::new(),
+            trace_ids: Vec::new(),
             last_objective_nan: false,
             fault: None,
         })
@@ -1010,6 +1010,21 @@ impl<'a> CheckedPlanReader<'a> {
             }
             PolicyStateError::IdentityLimit { value } => RuleStop::IdentityLimit { value },
             PolicyStateError::Cancelled(cause) => RuleStop::Cancelled(cause),
+            PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Cancelled(
+                cause,
+            )) => RuleStop::Cancelled(cause),
+            PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+            )) => RuleStop::IdentityLimit {
+                value: limit.configured_bound(),
+            },
+            PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+            ))
+            | PolicyStateError::Encoding(filament_canonical::Error::Allocation { requested }) => {
+                let stop = fsl_eval::simulation::ExpansionStop::allocation(requested);
+                RuleStop::NativeConstruction(Box::new(stop))
+            }
             other => {
                 self.fault.get_or_insert_with(|| other.to_string());
                 RuleStop::Cancelled(filament_exact::CancelCause::Requested)
@@ -1282,18 +1297,21 @@ impl<'a> CheckedPlanReader<'a> {
 
     /// The states a policy monitor has read.
     fn prefix(&mut self, monitor: &[u8]) -> Result<Vec<ModelSimState>, RuleStop> {
-        <[u8; 8]>::try_from(monitor)
-            .ok()
-            .and_then(|id| {
-                self.traces
-                    .get(usize::try_from(u64::from_le_bytes(id)).ok()?)
-            })
-            .cloned()
-            .ok_or_else(|| {
-                self.fault
-                    .get_or_insert_with(|| "a policy monitor id is unknown".to_owned());
-                RuleStop::Cancelled(filament_exact::CancelCause::Requested)
-            })
+        let prefix = <[u8; 8]>::try_from(monitor).ok().and_then(|id| {
+            self.traces
+                .get(usize::try_from(u64::from_le_bytes(id)).ok()?)
+        });
+        let Some(prefix) = prefix else {
+            self.fault
+                .get_or_insert_with(|| "a policy monitor id is unknown".to_owned());
+            return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
+        };
+        let result = fsl_eval::automaton::copy_policy_trace(
+            self.system,
+            prefix,
+            &mut self.system.evaluation_meter(),
+        );
+        result.map_err(|error| self.policy_stop(error))
     }
 
     /// Policy `policy` after reading `state` following `prefix`: rejected
@@ -1305,7 +1323,13 @@ impl<'a> CheckedPlanReader<'a> {
         mut prefix: Vec<ModelSimState>,
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop> {
-        prefix.push(state.clone());
+        let appended = fsl_eval::automaton::append_policy_state(
+            self.system,
+            &mut prefix,
+            state,
+            &mut self.system.evaluation_meter(),
+        );
+        appended.map_err(|error| self.policy_stop(error))?;
         let Some(&node) = self.policies.get(policy) else {
             return Ok(MonitorStep::Reject);
         };
@@ -1326,30 +1350,17 @@ impl<'a> CheckedPlanReader<'a> {
                 return Ok(MonitorStep::Reject);
             }
         }
-        let keys = prefix
-            .iter()
-            .map(|read| {
-                self.system
-                    .state_key(
-                        read,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
-                    .map(|(key, _)| key)
-            })
-            .collect::<Result<Vec<_>, _>>();
-        let Ok(keys) = keys else {
-            self.fault
-                .get_or_insert_with(|| "a policy prefix has no state key".to_owned());
-            return Ok(MonitorStep::Reject);
-        };
-        let next = self.traces.len();
-        let id = *self.trace_ids.entry((policy, keys)).or_insert(next);
-        if id == next {
-            self.traces.push(prefix);
-        }
-        Ok(MonitorStep::Continue(
-            u64::try_from(id).unwrap_or(u64::MAX).to_le_bytes().to_vec(),
-        ))
+        let retained = fsl_eval::automaton::retain_policy_trace(
+            self.system,
+            policy,
+            prefix,
+            &mut self.traces,
+            &mut self.trace_ids,
+            &mut self.system.evaluation_meter(),
+        );
+        retained
+            .map(MonitorStep::Continue)
+            .map_err(|error| self.policy_stop(error))
     }
 
     fn step_cost_value(
