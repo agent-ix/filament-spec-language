@@ -280,6 +280,18 @@ mod tests {
         let record = record
             .try_map_load_buffering_diagnostics(|_| Ok::<_, (Option<_>, ())>(None::<()>))
             .unwrap_or_else(|_| panic!("diagnostic conversion succeeds"));
+        let mut calls = 0;
+        let record: TerminalStorage<Authority, u8> =
+            record.map_load_buffering_diagnostics(|previous| {
+                calls += 1;
+                assert!(previous.is_none());
+                Some(7)
+            });
+        assert_eq!(
+            calls, 1,
+            "the infallible converter sees the absent field once"
+        );
+        assert_eq!(record.load_buffering_diagnostics(), Some(&7));
         assert_eq!(&***record.transfer_context().unwrap() as *const _, original);
         assert!(record
             .transfer_context()

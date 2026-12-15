@@ -2083,6 +2083,70 @@ impl<A, D> TerminalStorage<A, D> {
         )
     }
 
+    /// Convert the original diagnostic field without a refusal path, moving all
+    /// verdict and evidence fields unchanged under the same settlement authority.
+    /// The converter is called once, including when the original field is absent.
+    /// This transfer allocates nothing itself and supplies no diagnostic completion
+    /// or provenance authority; the converter retains its own admission policy.
+    pub fn map_load_buffering_diagnostics<E>(
+        self,
+        convert: impl FnOnce(Option<D>) -> Option<E>,
+    ) -> TerminalStorage<A, E> {
+        let Self {
+            authority,
+            request_index,
+            backend,
+            value,
+            cross_check,
+            warnings,
+            load_buffering_diagnostics,
+            verdict_cancellation,
+            replay,
+            protocol_analysis_key,
+            protocol_analysis_root,
+            transfer_context,
+            diagnostic,
+            recording_diagnostic,
+            recording_document_diagnostics,
+            exact_certificate,
+            exact_certificate_document,
+            exact_counterpart_document,
+            disposition_detail,
+            disposed,
+            diagnostic_detail,
+            backend_transition,
+            backend_verdict,
+            backend_basis,
+        } = self;
+        let load_buffering_diagnostics = convert(load_buffering_diagnostics);
+        TerminalStorage {
+            authority,
+            request_index,
+            backend,
+            value,
+            cross_check,
+            warnings,
+            load_buffering_diagnostics,
+            verdict_cancellation,
+            replay,
+            protocol_analysis_key,
+            protocol_analysis_root,
+            transfer_context,
+            diagnostic,
+            recording_diagnostic,
+            recording_document_diagnostics,
+            exact_certificate,
+            exact_certificate_document,
+            exact_counterpart_document,
+            disposition_detail,
+            disposed,
+            diagnostic_detail,
+            backend_transition,
+            backend_verdict,
+            backend_basis,
+        }
+    }
+
     /// Convert the independently owned diagnostic field while moving all verdict
     /// and evidence fields unchanged. On refusal, return this original holder
     /// and the converter's original failure; no pair, point or cause is copied.

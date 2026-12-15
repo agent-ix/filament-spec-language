@@ -234,12 +234,7 @@ fn finish_projected_native_protocol_record(
                 ));
             }
         };
-    let mut record = match record.try_map_terminal(|terminal| {
-        Ok::<_, (TerminalRecord, core::convert::Infallible)>(Box::new(terminal))
-    }) {
-        Ok(record) => record,
-        Err((_, never)) => match never {},
-    };
+    let mut record = record.map_terminal(Box::new);
     let precomputed_outcome = match outcome {
         Some(Ok(item)) => {
             if record.reference_output_error.is_some() {
@@ -247,17 +242,14 @@ fn finish_projected_native_protocol_record(
                 return Ok(record);
             }
             let mut moved = None;
-            record = match record.try_map_terminal(|terminal| {
+            record = record.map_terminal(|terminal| {
                 let (terminal, item, _) =
                     fsl_replay::outcome::move_load_buffering_diagnostics_to_outcome(
                         *terminal, item,
                     );
                 moved = Some(item);
-                Ok::<_, (Box<TerminalRecord>, core::convert::Infallible)>(Box::new(terminal))
-            }) {
-                Ok(record) => record,
-                Err((_, never)) => match never {},
-            };
+                Box::new(terminal)
+            });
             let outcome = moved.map(Ok);
             if outcome
                 .as_ref()
@@ -420,24 +412,17 @@ fn consume_prepared_record(
 ) -> NativeProtocolRecord {
     let mut previous = None;
     let mut output = None;
-    let record = match record.try_map_terminal(|terminal| {
+    let record = record.map_terminal(|terminal| {
         // This actual ordinary Box already existed before H. A native stop
         // never needs a new Box, warning clone or terminal reconstruction.
         let terminal = *terminal;
         let (produced, reserved) = produce();
         output = reserved;
-        let terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
+        terminal.map_load_buffering_diagnostics(|original| {
             previous = original;
-            Ok::<_, (Option<RecordedDiagnosticStream>, core::convert::Infallible)>(produced)
-        }) {
-            Ok(terminal) => terminal,
-            Err((_, never)) => match never {},
-        };
-        Ok::<_, (Box<TerminalRecord>, core::convert::Infallible)>(terminal)
-    }) {
-        Ok(record) => record,
-        Err((_, never)) => match never {},
-    };
+            produced
+        })
+    });
     (record, outcome, previous, output)
 }
 
