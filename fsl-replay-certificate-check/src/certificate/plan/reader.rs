@@ -1746,7 +1746,12 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                     });
                     return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
                 };
-                let elapsed = timed.tick_of(step.invocation().operation());
+                let elapsed = fsl_eval::automaton::policy_tick_duration(
+                    timed,
+                    step.invocation().operation(),
+                    &mut self.system.evaluation_meter(),
+                );
+                let elapsed = elapsed.map_err(|error| self.policy_stop(error))?;
                 Some((Rational::from_integer(Integer::zero()), elapsed, true))
             }
             filament_checked::model::temporal::TimeSourceKind::Dense => {

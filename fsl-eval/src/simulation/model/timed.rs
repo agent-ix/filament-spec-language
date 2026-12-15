@@ -4482,6 +4482,45 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
     }
 
+    /// Copy the actual tick increment through the original caller's native
+    /// comparison, scalar-copy and cancellation capability.
+    ///
+    /// # Errors
+    /// Original work, storage, representation or cancellation failure.
+    pub fn tick_of_with_budget(
+        &self,
+        operation: &str,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Rational, super::ModelKeyError> {
+        let matched = {
+            let scope = super::key_budget::KeyScope {
+                identity,
+                budget: std::cell::RefCell::new(&mut *budget),
+                cancel,
+                refused: std::cell::RefCell::new(None),
+            };
+            let matching = (|| {
+                scope.work(1)?;
+                match &self.tick {
+                    Some((tick, _)) => scope
+                        .compare(tick.as_bytes(), operation.as_bytes())
+                        .map(|order| order.is_eq()),
+                    None => Ok(false),
+                }
+            })();
+            scope.finish_key(matching)?
+        };
+        let zero = zero();
+        let value = match (&self.tick, matched) {
+            (Some((_, period)), true) => period,
+            _ => &zero,
+        };
+        self.system
+            .clone_rational_with_budget(value, identity, budget, cancel)
+    }
+
     /// The model system the subject is read over.
     pub(crate) fn model_system(&self) -> &'s ModelSystem<'a> {
         self.system
