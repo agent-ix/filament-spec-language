@@ -1322,6 +1322,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         crate::analyze::AnalyzeRefusal::HostAllocationFailed(_) => "host-allocation-failed",
         crate::analyze::AnalyzeRefusal::Emission(_) => "resource-exhausted",
         crate::analyze::AnalyzeRefusal::EngineConflict { .. }
+        | crate::analyze::AnalyzeRefusal::UnsupportedSpill
         | crate::analyze::AnalyzeRefusal::CallerBound { .. }
         | crate::analyze::AnalyzeRefusal::InvocationInvalid
         | crate::analyze::AnalyzeRefusal::InvocationRequired

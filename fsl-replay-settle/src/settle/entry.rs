@@ -124,6 +124,8 @@ use fsl_replay_certificate_check::proof_result::plugin_read::{
 };
 pub use fsl_route::ProviderParty;
 
+mod search;
+
 /// The limit a `limit-reached` cause names (FSpec FR-461), kept as written.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LimitFacts {
@@ -517,13 +519,15 @@ pub fn read_result_entry(
 /// counterexample evidence beside its record. This adapter preserves the native
 /// record reader, while the caller must validate that evidence and bind the
 /// returned identity to its admitted operation. Only proved, refuted,
-/// inconclusive and incomplete terminal families are represented here;
+/// inconclusive, incomplete and typed spill failures are represented here;
 /// other native families refuse without coarsening their typed facts.
 ///
 /// # Errors
 /// Returns the original native record refusal, including unsupported native forms.
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-34")]
+#[implements("FR-621-AC-33", "FR-255-AC-12")]
+#[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 pub fn read_analyze_record(
     record: &Value,
     request_index: u64,
@@ -571,6 +575,11 @@ pub fn read_analyze_record(
             | ResultValue::Incomplete,
         )
         | None => {}
+        Some(ResultValue::Failed)
+            if record
+                .get("cause")
+                .and_then(|cause| cause.get("type"))
+                .is_some_and(|tag| tag == "spill-storage-failed") => {}
         Some(_) => {
             return Err(fault(
                 "/result",
@@ -589,6 +598,16 @@ pub fn read_analyze_record(
                     entry.get("result").and_then(Value::as_str),
                     Some("proved" | "refuted")
                 ) => {}
+            Value::Object(mut cause)
+                if cause
+                    .get("type")
+                    .is_some_and(|tag| tag == "spill-storage-failed")
+                    && entry["result"] == "failed" =>
+            {
+                search::native_counter(&mut cause, "segment")
+                    .map_err(|defect| defect.into_refusal(index))?;
+                entry.insert("cause".to_owned(), Value::Object(cause));
+            }
             Value::Object(mut cause) => {
                 if cause.contains_key("type") {
                     return Err(fault("/cause/type", EntryCause::UnknownMember));
@@ -596,6 +615,10 @@ pub fn read_analyze_record(
                 let kind = cause
                     .remove("kind")
                     .ok_or_else(|| fault("/cause/kind", EntryCause::MissingMember))?;
+                if kind == "fingerprint-collision-bound" {
+                    search::native_fingerprint(&mut cause)
+                        .map_err(|defect| defect.into_refusal(index))?;
+                }
                 cause.insert("type".to_owned(), kind);
                 entry.insert("cause".to_owned(), Value::Object(cause));
             }
@@ -633,6 +656,7 @@ pub fn read_analyze_record(
             ModelCheckLimit::MaxStates,
             ModelCheckLimit::MaxTransitions,
             ModelCheckLimit::MaxAutomatonStates,
+            ModelCheckLimit::SpillMemoryBytes,
         ]
         .into_iter()
         .find(|limit| limit.as_str() == reached.limit && limit.setting() == reached.setting)
@@ -889,6 +913,7 @@ struct Diagnostic {
 
 /// A cause as the planner holds it.
 enum CauseValue {
+    Spill(fsl_replay_base::proof_result::SpillStorageFailure),
     Inconclusive(InconclusiveCause),
     Unsupported(UnavailabilityCause),
     Incomplete(IncompleteCause, Option<LimitFacts>, bool),
@@ -1056,6 +1081,7 @@ fn check_not_stochastic(members: &Map<String, Value>) -> Result<(), Defect> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-77")]
 fn read_cause(result: ResultValue, value: &Value) -> Result<CauseValue, Defect> {
     match result {
         ResultValue::Inconclusive => read_inconclusive(value).map(CauseValue::Inconclusive),
@@ -1085,6 +1111,12 @@ fn read_cause(result: ResultValue, value: &Value) -> Result<CauseValue, Defect> 
             Err(Defect::unsupported("/cause/type".to_owned(), name))
         }
         ResultValue::Failed => {
+            if value
+                .get("type")
+                .is_some_and(|kind| kind == "spill-storage-failed")
+            {
+                return search::storage(value).map(CauseValue::Spill);
+            }
             typed_object(value, "cause", FAILED)?;
             Ok(CauseValue::Plain)
         }
@@ -1094,12 +1126,14 @@ fn read_cause(result: ResultValue, value: &Value) -> Result<CauseValue, Defect> 
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-76")]
 fn read_inconclusive(value: &Value) -> Result<InconclusiveCause, Defect> {
     // A first-party cause the plugin reader's table leaves out. Every one is
     // read here, before the plugin reader, because that reader refuses the
     // core-only causes as a plugin may not send them.
     if let Some(kind) = value.get("type").and_then(Value::as_str) {
         match kind {
+            "fingerprint-collision-bound" => return search::collision(value),
             "kani_vacuous_proof" | "refuted-ignoring-constraints" => {
                 const NO_PAYLOAD: Table = &[
                     ("kani_vacuous_proof", &[], &[]),
@@ -1649,6 +1683,7 @@ fn read_diagnostic(value: &Value, pointer: &str) -> Result<Diagnostic, Defect> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 fn assemble(
     result: ResultValue,
     origin: ProviderParty,
@@ -1679,6 +1714,9 @@ fn assemble(
         .as_ref()
         .map(|diagnostic| diagnostic.wire.clone());
     let mut limit_reached = None;
+    if let Main::Cause(cause) = &main {
+        search::check_kind(cause, kind)?;
+    }
     let record = match (result, main) {
         (ResultValue::Proved, Main::Basis(basis)) => match origin {
             ProviderParty::ThirdParty => {
@@ -1753,6 +1791,9 @@ fn assemble(
             };
             TerminalRecord::declined(index, backend.clone(), cause, code)
         }
+        (ResultValue::Failed, Main::Cause(CauseValue::Spill(failure))) => {
+            TerminalRecord::spill_storage_failed(index, backend.clone(), failure)
+        }
         (ResultValue::Failed, _) => TerminalRecord::failed(index, backend.clone()),
         // A `measured` entry's `verdict` is refused unsupported above, so no
         // measured value reaches here; any other pairing is a reader defect.
@@ -1779,6 +1820,182 @@ fn assemble(
         limit_reached,
         task_search: rest.task_search,
     })
+}
+
+#[cfg(test)]
+mod analyze_spill {
+    use super::*;
+    use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn record() -> Value {
+        json!({
+            "settled_by": "result", "backend": "en-1", "result": "incomplete",
+            "cause": {
+                "kind": "limit-reached", "limit": "spill_memory_bytes",
+                "setting": "model_check.spill_memory_ceiling_bytes", "value": 1024
+            }
+        })
+    }
+
+    fn read(value: &Value) -> Result<ResultEntry, ResultEntryRefusal> {
+        read_analyze_record(
+            value,
+            7,
+            "temporal-satisfaction",
+            ProviderParty::FirstParty,
+            false,
+        )
+    }
+
+    #[test]
+    #[trace("FR-255-AC-12")]
+    fn restores_the_native_spill_limit_and_original_byte_ceiling() {
+        let entry = read(&record()).expect("admitted EN-1 spill stop");
+        let facts = entry.limit_reached.unwrap();
+        assert_eq!(facts.limit, "spill_memory_bytes");
+        assert_eq!(facts.setting, "model_check.spill_memory_ceiling_bytes");
+        assert_eq!(facts.value, 1024);
+        assert_eq!(facts.required, None);
+        assert_eq!(entry.record.value().category().as_str(), "incomplete");
+        assert_eq!(entry.record.value().category().exit_code(), 22);
+        assert!(matches!(
+            entry.record.value(),
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::SpillMemoryBytes,
+                value: 1024,
+                required: None
+            })
+        ));
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34", "FSpec-FR-331-AC-77")]
+    fn refuses_spill_for_unrelated_claim_kinds() {
+        for kind in ["value-validity", "finite-replay", "refinement"] {
+            let refusal = read_analyze_record(&record(), 7, kind, ProviderParty::FirstParty, false)
+                .unwrap_err();
+            assert_eq!(refusal.item_index, 7);
+            assert_eq!(refusal.pointer, "/cause/limit", "{kind}");
+            assert_eq!(refusal.cause, EntryCause::InvalidValue, "{kind}");
+        }
+        let contract = read_analyze_record(
+            &record(),
+            7,
+            "operation-contract",
+            ProviderParty::FirstParty,
+            false,
+        )
+        .expect("caller binds the operation contract to the invariant route");
+        assert_eq!(contract.kind, ClaimKind::OperationContract);
+        let mut global = record();
+        global["backend"] = json!("protocol-analysis");
+        let protocol = read_analyze_record(
+            &global,
+            7,
+            "global-conformance",
+            ProviderParty::FirstParty,
+            false,
+        )
+        .expect("caller binds the global claim to the protocol search");
+        assert_eq!(protocol.kind, ClaimKind::GlobalConformance);
+        assert_eq!(protocol.limit_reached.unwrap().value, 1024);
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34", "FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
+    fn native_search_causes_retain_exact_counters_and_refuse_wrong_carriers() {
+        let mut failed = record();
+        failed["result"] = json!("failed");
+        failed["cause"] = json!({
+            "type":"spill-storage-failed","store":"frontier","operation":"write",
+            "category":"no-space","segment":u64::MAX,
+        });
+        assert!(matches!(read(&failed).unwrap().record.value(),
+            TerminalValue::SpillStorageFailed(failure) if failure.segment == Some(u64::MAX)
+                && failure.store == "frontier" && failure.operation == "write" && failure.category == "no-space"));
+        failed["cause"]["segment"] = json!("4");
+        assert!(read(&failed).is_err());
+
+        let mut collision = record();
+        collision["result"] = json!("inconclusive");
+        collision["cause"] = json!({
+            "kind":"fingerprint-collision-bound","fingerprint_bits":64,
+            "fingerprint_seed":"ab".repeat(32),"fingerprint_key_inputs":u64::MAX
+        });
+        assert!(matches!(read(&collision).unwrap().record.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits:64, fingerprint_seed, fingerprint_key_inputs:u64::MAX
+            }) if *fingerprint_seed == [0xab; 32]));
+        for (member, value) in [
+            ("fingerprint_bits", json!(96)),
+            ("fingerprint_seed", json!("AB".repeat(32))),
+            ("fingerprint_key_inputs", json!("1")),
+            ("seed", json!("ab".repeat(32))),
+        ] {
+            let mut malformed = collision.clone();
+            malformed["cause"][member] = value;
+            assert!(read(&malformed).is_err(), "{member}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34")]
+    fn refuses_mismatched_spill_pairs_and_malformed_cause_members() {
+        for (member, value, pointer, cause) in [
+            (
+                "setting",
+                json!("model_check.max_states"),
+                "/cause/limit",
+                EntryCause::UnsupportedFeature {
+                    feature: "model_check.max_states".to_owned(),
+                },
+            ),
+            (
+                "limit",
+                json!("max_states"),
+                "/cause/limit",
+                EntryCause::UnsupportedFeature {
+                    feature: "model_check.spill_memory_ceiling_bytes".to_owned(),
+                },
+            ),
+            ("value", json!(0), "/cause/value", EntryCause::InvalidValue),
+            (
+                "value",
+                json!(MAX_COUNT + 1),
+                "/cause/value",
+                EntryCause::InvalidValue,
+            ),
+            (
+                "value",
+                json!("1024"),
+                "/cause/value",
+                EntryCause::WrongValueKind,
+            ),
+            (
+                "extra",
+                json!(true),
+                "/cause/extra",
+                EntryCause::UnknownMember,
+            ),
+            (
+                "required",
+                json!("1"),
+                "/cause/required",
+                EntryCause::UnsupportedFeature {
+                    feature: "statistical prerequisite limits".to_owned(),
+                },
+            ),
+        ] {
+            let mut malformed = record();
+            malformed["cause"][member] = value;
+            let refusal = read(&malformed).unwrap_err();
+            assert_eq!(refusal.item_index, 7);
+            assert_eq!(refusal.pointer, pointer, "{malformed}");
+            assert_eq!(refusal.cause, cause, "{malformed}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -2227,6 +2227,40 @@ fn invariant_translation(
     .expect("translates")
 }
 
+#[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-34", "FR-951-AC-1")]
+#[test]
+fn spill_search_parity_for_model_invariants() {
+    let world = world(&format!("{CONTRACT}{AT_MOST}"), &[("c", 0)]);
+    let item = ModelCheckItem::Invariant {
+        clause: fsl_replay::InvariantClause::of(state_clause(&world, "AtMostThree")),
+    };
+    crate::model_settle_support::search::assert_clean(|fingerprint, spill_memory_ceiling_bytes| {
+        check_model(
+            ModelCheckRequest {
+                fingerprint,
+                spill_memory_ceiling_bytes,
+                workers: 1,
+                temporal_clock_selections: &[],
+                subject: subject(
+                    &world.package,
+                    &world.documents,
+                    world.initial.clone(),
+                    &world.extra.keys,
+                    UNLIMITED,
+                ),
+                item,
+                max_depth: None,
+                limits: Default::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+                reductions: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .unwrap()
+    });
+}
+
 /// FR-951-AC-1 and AC-3 over the one-counter subject from 0 (values 0 to
 /// 3): `invariant AtMostThree`'s EN-1 proof carries a closure certificate of
 /// every reachable model state under the carried root of the invariant

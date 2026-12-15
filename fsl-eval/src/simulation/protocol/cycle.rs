@@ -12,7 +12,7 @@ use super::memory::MemoryModel;
 use super::{Entry, ProtocolRefusal, ProtocolState, ProtocolSystem};
 use crate::simulation::model::encode::{value_enc, Enc, Typing};
 use crate::simulation::model::ModelKeyExpansionError;
-use crate::simulation::{StateKey, TransitionSystem};
+use crate::simulation::{Bounded, ExpansionStop, StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Which business-effect identities a checked item reads (FR-205 "Read
@@ -779,10 +779,49 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         })
     }
 
-    pub(super) fn canonical_successors(
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn expand_bounded_with_identity(
+        &self,
+        state: &ProtocolState<M>,
+        identity: IdentityLimits,
+    ) -> Result<Bounded<ProtocolTransition, ProtocolState<M>>, ModelKeyExpansionError> {
+        let (keyed, cut) = self.expand_keyed(state, identity)?;
+        let successors = keyed
+            .successors
+            .into_iter()
+            .map(|((_, step), next)| (step, next))
+            .collect();
+        Ok((
+            crate::simulation::Expansion {
+                successors,
+                findings: keyed.findings,
+            },
+            cut,
+        ))
+    }
+
+    /// Expand as in `SubjectSystem::successors_bounded`, retaining the original
+    /// JCS sort key beside each transition. The pending-delivery journal can
+    /// write or compare those bytes without building another transition key.
+    ///
+    /// # Errors
+    /// Returns the same expansion and canonicalization stops as ordinary exploration.
+    #[implements("FR-101-AC-1")]
+    pub fn successors_with_transition_keys(
+        &self,
+        state: &ProtocolState<M>,
+    ) -> Result<super::steps::Keyed<M>, ExpansionStop> {
+        let (mut expansion, cut) = self
+            .expand_keyed(state, super::identity_limits())
+            .map_err(super::steps::default_expansion_stop)?;
+        self.canonical_successors(&mut expansion)?;
+        Ok((expansion, cut))
+    }
+
+    pub(super) fn canonical_successors<T>(
         &self,
         expansion: &mut crate::simulation::Expansion<
-            ProtocolTransition,
+            T,
             ProtocolState<M>,
             crate::simulation::model::ModelFinding,
         >,
@@ -792,10 +831,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub(super) fn canonical_successors_with_identity(
+    pub(super) fn canonical_successors_with_identity<T>(
         &self,
         expansion: &mut crate::simulation::Expansion<
-            ProtocolTransition,
+            T,
             ProtocolState<M>,
             crate::simulation::model::ModelFinding,
         >,
