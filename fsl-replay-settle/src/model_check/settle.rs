@@ -354,6 +354,13 @@ struct SettlementProduct<
 
 #[derive(Debug)]
 enum RetainedModelCheckSource<T: SubjectTransition> {
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "Original source fields are read by the existing test-support SettledModelCheck::original_view/into_source; preserve their custody, drop order and derived Debug in every role."
+        )
+    )]
     Holds {
         certificate: ProofCertificate,
         stats: RunStats,
@@ -361,6 +368,13 @@ enum RetainedModelCheckSource<T: SubjectTransition> {
     ViolatedInRecord {
         stats: RunStats,
     },
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "Original source fields are read by the existing test-support SettledModelCheck::original_view/into_source; preserve their custody, drop order and derived Debug in every role."
+        )
+    )]
     ViolatedInSource {
         counterexample: Box<TemporalCounterexample<T>>,
         stats: RunStats,
