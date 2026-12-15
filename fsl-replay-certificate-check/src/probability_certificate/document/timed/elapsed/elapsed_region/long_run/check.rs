@@ -224,151 +224,7 @@ fn check_graph_rows(
     Ok(None)
 }
 
-#[cfg(test)]
-mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
-    use super::*;
-    use ix_trace_rs::trace;
 
-    #[trace("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
-    #[test]
-    fn general_finite_flow_to_proven_lock_checks_zero_at_original_ancestors() {
-        let source = crate::timed_world::document(&["x"], &[("tick", &["x"])]);
-        let body = format!(
-            "{}\
-            pre Never using v on M::Call::tick {{ self.x > 3 ms }}\n\
-            post Ticked using v on M::Call::tick {{ self.x = 0 ms }}\n\
-            time invariant Bound when {{ true }} {{ self.x <= 2 ms }}\n\
-            probabilistic Lower using inf on M over (c: M::Call) under every scheduler on origin \
-            {{ long_run_fraction holds(true) weighted by delay >= rational(1, 2) }}\n",
-            crate::timed_world::DENSE
-        );
-        let world = crate::timed_world::world(&source, crate::timed_hand_models::PROFILES, &body);
-        let system = world.system();
-        let original = world
-            .package
-            .checked()
-            .probabilistic_model()
-            .claims()
-            .iter()
-            .find(|claim| claim.name() == "Lower")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
-        let cancel = crate::Cancel::new();
-        let mut limits = document::tests::limits();
-        limits.states = 16384;
-        limits.edges = 65536;
-        limits.storage_bytes = 512_000_000;
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
-        let mut storage = 0;
-        let mut budget = Budget {
-            limits,
-            cancel: &cancel,
-            meter: &mut meter,
-            storage: &mut storage,
-        };
-        let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
-        // Exercise the independently sufficient narrow endpoint route before
-        // deriving any whole-source exact-zero suffix facts.
-        let mut graph =
-            enumerate_stages(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
-        free::qualify(&mut graph, &timed, grid.scale, &mut budget).unwrap();
-        let locks = graph
-            .physical_lock_keys(&timed, grid.scale, &mut budget)
-            .unwrap();
-        assert!(!locks.is_empty());
-        assert!(
-            graph.roots.iter().all(|(_, key, _)| !locks.contains(key)),
-            "original Ready ancestors are not themselves physical lock endpoints"
-        );
-        assert!(continuation::classify(&graph, &mut budget)
-            .unwrap()
-            .can_reach_divergent_observations
-            .is_empty());
-        let mut ranks = locks
-            .iter()
-            .map(|key| (key.clone(), 0_u64))
-            .collect::<BTreeMap<_, _>>();
-        loop {
-            let mut additions = Vec::new();
-            for (key, node) in &graph.nodes {
-                if ranks.contains_key(key) {
-                    continue;
-                }
-                if let Some(rank) = node
-                    .actions
-                    .iter()
-                    .flat_map(|action| action.successors.iter())
-                    .filter(|(_, probability)| {
-                        probability > &Rational::from_integer(Integer::from(0_u64))
-                    })
-                    .filter_map(|(target, _)| ranks.get(target))
-                    .min()
-                {
-                    additions.push((key.clone(), rank + 1));
-                }
-            }
-            if additions.is_empty() {
-                break;
-            }
-            ranks.extend(additions);
-        }
-        assert_eq!(ranks.len(), graph.nodes.len());
-        let mut policy = Vec::new();
-        let mut ranking = Vec::new();
-        for (key, node) in &graph.nodes {
-            if locks.contains(key) {
-                continue;
-            }
-            let selected = node
-                .actions
-                .iter()
-                .find(|action| {
-                    action.successors.iter().any(|(target, probability)| {
-                        probability > &Rational::from_integer(Integer::from(0_u64))
-                            && ranks[target] < ranks[key]
-                    })
-                })
-                .unwrap();
-            policy.push(crate::LongRunPolicyRow {
-                state: key.clone(),
-                choice: LongRunPolicyChoice::Deterministic(selected.choice.clone()),
-            });
-            ranking.push((key.clone(), ranks[key]));
-        }
-        let offered = crate::GeneralLongRunDocument {
-            certificate: crate::LongRunProbabilityDocument {
-                identity: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
-                optimization: crate::LongRunOptimization::Minimum,
-                fairness: Vec::new(),
-                predicate_states: graph
-                    .nodes
-                    .iter()
-                    .filter(|(_, node)| node.control.held())
-                    .map(|(key, _)| key.clone())
-                    .collect(),
-                values: graph
-                    .nodes
-                    .keys()
-                    .map(|key| crate::ExactProbabilityValue {
-                        state: key.clone(),
-                        value: Rational::from_integer(Integer::from(0_u64)),
-                    })
-                    .collect(),
-                components: Vec::new(),
-            },
-            unit: timed.source().unit_node().clone(),
-            scale: grid.scale,
-            reading: crate::ProbabilityLimitReading::Liminf,
-            ranking,
-            policy,
-            conditional: None,
-        };
-        assert_eq!(check_graph(&graph, &timed, original, &offered, true, &mut budget).unwrap(), None,
-            "the proper finite route to a proven lock establishes zero without an infinite observation continuation");
-    }
-}
 
 #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 pub(in crate::probability_certificate) fn check(
@@ -568,4 +424,150 @@ pub(in crate::probability_certificate) fn replay(
             storage: budget.storage,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_finite_flow_to_proven_lock_checks_zero_at_original_ancestors() {
+        let source = crate::timed_world::document(&["x"], &[("tick", &["x"])]);
+        let body = format!(
+            "{}\
+            pre Never using v on M::Call::tick {{ self.x > 3 ms }}\n\
+            post Ticked using v on M::Call::tick {{ self.x = 0 ms }}\n\
+            time invariant Bound when {{ true }} {{ self.x <= 2 ms }}\n\
+            probabilistic Lower using inf on M over (c: M::Call) under every scheduler on origin \
+            {{ long_run_fraction holds(true) weighted by delay >= rational(1, 2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&source, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let original = world
+            .package
+            .checked()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name() == "Lower")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = document::tests::limits();
+        limits.states = 16384;
+        limits.edges = 65536;
+        limits.storage_bytes = 512_000_000;
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+        // Exercise the independently sufficient narrow endpoint route before
+        // deriving any whole-source exact-zero suffix facts.
+        let mut graph =
+            enumerate_stages(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+        free::qualify(&mut graph, &timed, grid.scale, &mut budget).unwrap();
+        let locks = graph
+            .physical_lock_keys(&timed, grid.scale, &mut budget)
+            .unwrap();
+        assert!(!locks.is_empty());
+        assert!(
+            graph.roots.iter().all(|(_, key, _)| !locks.contains(key)),
+            "original Ready ancestors are not themselves physical lock endpoints"
+        );
+        assert!(continuation::classify(&graph, &mut budget)
+            .unwrap()
+            .can_reach_divergent_observations
+            .is_empty());
+        let mut ranks = locks
+            .iter()
+            .map(|key| (key.clone(), 0_u64))
+            .collect::<BTreeMap<_, _>>();
+        loop {
+            let mut additions = Vec::new();
+            for (key, node) in &graph.nodes {
+                if ranks.contains_key(key) {
+                    continue;
+                }
+                if let Some(rank) = node
+                    .actions
+                    .iter()
+                    .flat_map(|action| action.successors.iter())
+                    .filter(|(_, probability)| {
+                        probability > &Rational::from_integer(Integer::from(0_u64))
+                    })
+                    .filter_map(|(target, _)| ranks.get(target))
+                    .min()
+                {
+                    additions.push((key.clone(), rank + 1));
+                }
+            }
+            if additions.is_empty() {
+                break;
+            }
+            ranks.extend(additions);
+        }
+        assert_eq!(ranks.len(), graph.nodes.len());
+        let mut policy = Vec::new();
+        let mut ranking = Vec::new();
+        for (key, node) in &graph.nodes {
+            if locks.contains(key) {
+                continue;
+            }
+            let selected = node
+                .actions
+                .iter()
+                .find(|action| {
+                    action.successors.iter().any(|(target, probability)| {
+                        probability > &Rational::from_integer(Integer::from(0_u64))
+                            && ranks[target] < ranks[key]
+                    })
+                })
+                .unwrap();
+            policy.push(crate::LongRunPolicyRow {
+                state: key.clone(),
+                choice: LongRunPolicyChoice::Deterministic(selected.choice.clone()),
+            });
+            ranking.push((key.clone(), ranks[key]));
+        }
+        let offered = crate::GeneralLongRunDocument {
+            certificate: crate::LongRunProbabilityDocument {
+                identity: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
+                optimization: crate::LongRunOptimization::Minimum,
+                fairness: Vec::new(),
+                predicate_states: graph
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| node.control.held())
+                    .map(|(key, _)| key.clone())
+                    .collect(),
+                values: graph
+                    .nodes
+                    .keys()
+                    .map(|key| crate::ExactProbabilityValue {
+                        state: key.clone(),
+                        value: Rational::from_integer(Integer::from(0_u64)),
+                    })
+                    .collect(),
+                components: Vec::new(),
+            },
+            unit: timed.source().unit_node().clone(),
+            scale: grid.scale,
+            reading: crate::ProbabilityLimitReading::Liminf,
+            ranking,
+            policy,
+            conditional: None,
+        };
+        assert_eq!(check_graph(&graph, &timed, original, &offered, true, &mut budget).unwrap(), None,
+            "the proper finite route to a proven lock establishes zero without an infinite observation continuation");
+    }
 }

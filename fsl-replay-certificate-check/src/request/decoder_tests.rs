@@ -1053,29 +1053,32 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
         Err(ReplayTargetConversionRefusal::ModelSubject)
     ));
 
-    let mut packet = crate::WitnessPacket::<crate::NoPayload>::default();
-    packet.obligation_identity = Some(identity.clone());
-    packet.occurrence_key = Some(occurrence.clone());
-    packet.clause_node = Some(root);
-    packet.profile_selections = Some(Vec::new());
-    packet.source = Some(crate::EnvelopeSource::ModelTrace);
-    packet.trace_position = Some(None);
-    packet.backend = Some("en-1".to_owned());
-    packet.run_limits = Some(ScalarLimits {
-        integer_bits: 0,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
-        value_occurrences: 0,
-        work_units: 0,
-        result_units: 0,
-        projection_bytes: 0,
-    });
-    packet.declared_domains = Some(Vec::new());
-    packet.family_payload = Some(crate::NoPayload);
+    let defaults = crate::WitnessPacket::<crate::NoPayload>::default();
+    let packet = crate::WitnessPacket {
+        obligation_identity: Some(identity.clone()),
+        occurrence_key: Some(occurrence.clone()),
+        clause_node: Some(root),
+        profile_selections: Some(Vec::new()),
+        source: Some(crate::EnvelopeSource::ModelTrace),
+        trace_position: Some(None),
+        backend: Some("en-1".to_owned()),
+        run_limits: Some(ScalarLimits {
+            integer_bits: 0,
+            decimal_digits: 0,
+            scale_expansion: 0,
+            text_input_bytes: 0,
+            text_scalars: 0,
+            normalized_scalars: 0,
+            unit_edges: 0,
+            value_occurrences: 0,
+            work_units: 0,
+            result_units: 0,
+            projection_bytes: 0,
+        }),
+        declared_domains: Some(Vec::new()),
+        family_payload: Some(crate::NoPayload),
+        ..defaults
+    };
     let envelope = crate::WitnessEnvelope::reconstruct_model_subject(
         packet,
         crate::ReplayLimits::default(),
