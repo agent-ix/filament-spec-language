@@ -3424,7 +3424,18 @@ fn package_parallel_send_preserves_weak_model_reads() {
                 );
             }
             let package = analyze(&ws.path("analyze-package.json"));
-            assert_eq!(package.item(0), source.item(0), "{}", package.document());
+            let mut source_item = source.item(0);
+            let mut package_item = package.item(0);
+            if memory == "ra" {
+                let key = "load_buffering_diagnostics";
+                assert!(source_item["record"].get(key).is_none());
+                assert!(package_item.get(key).is_none());
+                let take = |owner: &mut Value| owner.as_object_mut().unwrap().remove(key).unwrap();
+                let native = take(&mut source_item);
+                assert!(native.is_object());
+                assert_eq!(native, take(&mut package_item["record"]));
+            }
+            assert_eq!(package_item, source_item, "{}", package.document());
             assert_eq!(package.exit, source.exit);
         }
     }
@@ -4459,7 +4470,6 @@ fn source_records_a_complete_ra_stream_when_there_are_no_endpoints() {
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-520-AC-12")]
 #[test]
-#[ignore = "QSL-4723: package input exhausts i2.work_units before dispatch"]
 fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() {
     let ws = Workspace::new("native-diagnostic-no-endpoints");
     let body = sb_unit(

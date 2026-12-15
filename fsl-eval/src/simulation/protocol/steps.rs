@@ -447,6 +447,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// [`Self::state_accesses`], each observation of `state`'s model
     /// identified through `identities`.
+    #[implements("FR-220-AC-11", "FR-220-AC-15", "FR-224-AC-7", "FR-224-AC-8")]
     fn state_accesses_observing(
         &self,
         state: &ProtocolState<M>,
@@ -495,7 +496,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                         path: child,
                                         node: reader,
                                         locations: self
-                                            .initial_enabled
+                                            .potential
                                             .node_reads(self.program.text(reader)?)
                                             .iter()
                                             .cloned()
@@ -684,7 +685,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             path: path.clone(),
                             node,
                             locations: self
-                                .initial_enabled
+                                .potential
                                 .node_reads(self.program.text(node)?)
                                 .iter()
                                 .cloned()

@@ -2011,7 +2011,6 @@ baseline	fsl-eval	function	simulation::model::task_automaton::delay_valuation
 baseline	fsl-eval	function	simulation::model::timed::admission::en5_admission
 baseline	fsl-eval	function	simulation::model::timed::race::sample_timed
 baseline	fsl-eval	function	simulation::model::timed::race::sample_timed_race
-baseline	fsl-eval	function	simulation::protocol::classify_package_accesses
 baseline	fsl-eval	function	simulation::protocol::explore_protocol
 baseline	fsl-eval	function	simulation::protocol::protocol_domains
 baseline	fsl-eval	function	simulation::sample::sample_request

@@ -17,7 +17,7 @@ use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 
 pub(super) enum Names<'a, 's, 'm> {
-    Flat(Vec<String>),
+    Flat(Vec<String>, &'a TimedSystem<'s, 'm>),
     Nested(&'a TimedSystem<'s, 'm>),
 }
 
@@ -129,11 +129,17 @@ fn failure<E: From<ZoneCertificateWireError>>(
     }
 }
 
-impl Names<'_, '_, '_> {
+impl<'a, 's, 'm> Names<'a, 's, 'm> {
+    pub(super) fn source(&self) -> &'a TimedSystem<'s, 'm> {
+        match self {
+            Self::Flat(_, source) | Self::Nested(source) => source,
+        }
+    }
+
     #[implements("FR-230-AC-78")]
     pub(super) fn len(&self) -> usize {
         match self {
-            Self::Flat(names) => names.len(),
+            Self::Flat(names, _) => names.len(),
             Self::Nested(source) => source.places().len(),
         }
     }
@@ -141,7 +147,7 @@ impl Names<'_, '_, '_> {
     #[implements("FR-230-AC-78")]
     pub(super) fn fixed_len(&self) -> usize {
         match self {
-            Self::Flat(names) => names.len(),
+            Self::Flat(names, _) => names.len(),
             Self::Nested(_) => 0,
         }
     }
@@ -155,7 +161,7 @@ impl Names<'_, '_, '_> {
         resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
     ) -> Result<Layout<'_>, E> {
         let source = match self {
-            Self::Flat(names) => return Ok(Layout::Flat(names)),
+            Self::Flat(names, _) => return Ok(Layout::Flat(names)),
             Self::Nested(source) => *source,
         };
         let meter = meter.ok_or(ZoneCertificateWireError::Unsupported("bounds"))?;
@@ -203,7 +209,7 @@ impl Names<'_, '_, '_> {
 
 /// Borrow the wire owner's work/storage and the source's scalar owner.
 /// Without a reference carrier the source meter admits all three.
-struct Admission<'b, 'a, 's, 'c, 'm, 'r, E> {
+pub(super) struct Admission<'b, 'a, 's, 'c, 'm, 'r, E> {
     resources: &'b mut WireResources<'a, 's, 'c, 'm, 'r, E>,
     meter: &'b mut Meter,
     at: &'b str,
@@ -211,6 +217,33 @@ struct Admission<'b, 'a, 's, 'c, 'm, 'r, E> {
 }
 
 impl<E: From<ZoneCertificateWireError>> Admission<'_, '_, '_, '_, '_, '_, E> {
+    pub(super) fn run<T>(
+        resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
+        source: &TimedSystem<'_, '_>,
+        at: &str,
+        apply: impl FnOnce(&mut dyn IntegerDecimalBudget) -> Result<T, ModelKeyError>,
+    ) -> Result<T, E> {
+        if let Some(cause) = source.system().plan_cancel_cause() {
+            return Err(failure(
+                resources,
+                at.into(),
+                ModelKeyError::Cancelled(cause).into(),
+            ));
+        }
+        let mut meter = source.system().evaluation_meter();
+        let mut budget = Admission {
+            resources,
+            at,
+            meter: &mut meter,
+            stop: None,
+        };
+        let result = apply(&mut budget);
+        if let Some(error) = budget.stop {
+            return Err(error);
+        }
+        result.map_err(|error| failure(resources, at.into(), error.into()))
+    }
+
     #[implements("FR-230-AC-78")]
     fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
         self.meter.charge(charge).map_err(|cause| {
