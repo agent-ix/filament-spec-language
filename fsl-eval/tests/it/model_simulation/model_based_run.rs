@@ -2835,7 +2835,9 @@ fn source_model_input_rejects_a_changed_claim_and_keeps_intact_contract_evidence
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let mut input = ModelCheckInput::source(&world.package);
     let intact = input.state_clauses.iter().find(|row| row.name == "Ratio").unwrap().clone();
-    let other_claim = input.state_clauses.iter().find(|row| row.name == "Inc").unwrap().claim.clone();
+    let other_claim = filament_exact::Origin::new(
+        filament_exact::Role::new("claim"), intact.claim.ordinal() + 1,
+    );
     assert_ne!(intact.claim, other_claim);
     let (context, operation) = intact.operation.as_ref().unwrap();
     let anchor = input.contract_operation(context, operation).unwrap().unwrap().0;
