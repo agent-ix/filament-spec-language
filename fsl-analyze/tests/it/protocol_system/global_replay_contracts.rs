@@ -348,7 +348,7 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
 }
 
 #[test]
-#[trace("FR-991-AC-5", "FR-1051-AC-43", "FR-255-AC-57")]
+#[trace("FR-991-AC-5", "FR-1051-AC-43")]
 fn diagnostic_global_replay_uses_the_same_cumulative_native_ledger_on_both_routes() {
     use filament_contract_model::{
         NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,

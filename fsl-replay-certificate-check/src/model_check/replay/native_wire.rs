@@ -990,7 +990,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
 }
 
 /// Preserve a previously latched native denial before later cancellation.
-#[implements("FR-1051-AC-43", "FR-255-AC-57", "FR-991-AC-5")]
+#[implements("FR-1051-AC-43", "FR-991-AC-5")]
 pub(super) fn global_original_stop(
     original: Option<&ReferenceBudget>,
 ) -> Result<(), ReplayRefusal> {
@@ -1006,7 +1006,7 @@ pub(super) fn global_original_stop(
 }
 
 /// Encode a global checker's actual native state under its retained ledger.
-#[implements("FR-1051-AC-43", "FR-255-AC-57", "FR-991-AC-5")]
+#[implements("FR-1051-AC-43", "FR-991-AC-5")]
 pub(super) fn global_state_key<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,
