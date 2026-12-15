@@ -1672,8 +1672,6 @@ fn update_upper(upper: &mut Option<(Rational, bool)>, value: Rational, closed: b
     }
 }
 
-/// Whether `body` reads the field `field` of the record `record`.
-
 impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     type StepKey = (
         Option<Rational>,
