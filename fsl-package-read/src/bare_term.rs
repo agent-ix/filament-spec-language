@@ -2025,7 +2025,7 @@ pub(crate) fn declaration_index_with(
     package: &filament_contract_model::CheckedPackageV2,
     node: &CheckedNodeId,
     form: &str,
-    budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    budget: &mut dyn filament_exact::IntegerDecimalBudget,
 ) -> Result<Option<usize>, crate::wire_id::WireGraphPreparationError> {
     declaration_index_using(package, node, form, Some(budget))
 }
@@ -2035,11 +2035,11 @@ fn declaration_index_using(
     package: &filament_contract_model::CheckedPackageV2,
     node: &CheckedNodeId,
     form: &str,
-    mut budget: Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
+    mut budget: Option<&mut dyn filament_exact::IntegerDecimalBudget>,
 ) -> Result<Option<usize>, crate::wire_id::WireGraphPreparationError> {
     use crate::wire_id::WireGraphPreparationError as Error;
     fn work(
-        budget: &mut Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
+        budget: &mut Option<&mut dyn filament_exact::IntegerDecimalBudget>,
         units: usize,
     ) -> Result<(), Error> {
         if let Some(budget) = budget.as_deref_mut() {
@@ -2050,7 +2050,7 @@ fn declaration_index_using(
         Ok(())
     }
     fn same(
-        budget: &mut Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
+        budget: &mut Option<&mut dyn filament_exact::IntegerDecimalBudget>,
         left: &CheckedNodeId,
         right: &CheckedNodeId,
     ) -> Result<bool, Error> {
@@ -2066,7 +2066,7 @@ fn declaration_index_using(
         package: &filament_contract_model::CheckedPackageV2,
         entry: &filament_contract_model::CheckedSourceMapEntry,
         form: &str,
-        budget: &mut Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
+        budget: &mut Option<&mut dyn filament_exact::IntegerDecimalBudget>,
     ) -> Result<bool, Error> {
         work(budget, 1)?;
         if entry.role != filament_contract_model::CheckedOccurrenceRole::Claim {
