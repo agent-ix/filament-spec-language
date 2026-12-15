@@ -200,6 +200,9 @@ pub struct SourceModel {
     /// ([`source_identity`]).
     pub packages: Vec<DomainPackage>,
     /// The parameters of operations left out of those packages.
+    #[cfg(feature = "test-support")]
+    pub unread: Vec<UnreadSourceParameter>,
+    #[cfg(not(feature = "test-support"))]
     pub(crate) unread: Vec<UnreadSourceParameter>,
 }
 
@@ -610,7 +613,27 @@ impl BarePackage<'_> {
     /// Shared fact faults and the original first preparation stop remain
     /// distinct; model-local fact faults stay beside their own unit.
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    #[cfg(feature = "test-support")]
+    pub fn source_model_inputs_with_native_budget(
+        &self,
+        budget: Option<&mut NativeJoinBudget>,
+        cancel: &Cancel,
+        keys: Option<&fsl_package_base::wire_id::WireGraph>,
+    ) -> Result<Vec<SourceModelInput>, SourceModelInputReadError> {
+        self.source_model_inputs_native(budget, cancel, keys)
+    }
+
+    #[cfg(not(feature = "test-support"))]
     pub(crate) fn source_model_inputs_with_native_budget(
+        &self,
+        budget: Option<&mut NativeJoinBudget>,
+        cancel: &Cancel,
+        keys: Option<&fsl_package_base::wire_id::WireGraph>,
+    ) -> Result<Vec<SourceModelInput>, SourceModelInputReadError> {
+        self.source_model_inputs_native(budget, cancel, keys)
+    }
+
+    fn source_model_inputs_native(
         &self,
         budget: Option<&mut NativeJoinBudget>,
         cancel: &Cancel,
