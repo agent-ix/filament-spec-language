@@ -289,6 +289,8 @@ pub fn check_model_relation_input_with_accounting(
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
     let executions = request.relation.executions();
     let aliases = request.relation.aliases();
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)
+        .map_err(ModelRelationRefusal::Model)?;
     if request.subjects.len() != aliases.len() {
         return Err(ModelRelationRefusal::SubjectCount {
             expected: aliases.len(),
@@ -330,6 +332,23 @@ pub fn check_model_relation_input_with_accounting(
             system: &system,
             cancel,
         };
+        let spill = match super::graph::admit_spill(
+            request.spill_memory_ceiling_bytes,
+            request.fingerprint,
+            accounting.as_deref_mut(),
+        ) {
+            Ok(spill) => spill,
+            Err(value) => {
+                return Ok(ModelRelationOutcome::Stopped {
+                    limit: Some(ReachedLimit {
+                        limit: ModelCheckLimit::SpillMemoryBytes,
+                        value,
+                    }),
+                    count: None,
+                    stats,
+                })
+            }
+        };
         let graph =
             retain_reduced_admitting_with_accounting(
                 &relation_system,
@@ -340,7 +359,7 @@ pub fn check_model_relation_input_with_accounting(
                     identity: IdentityLimits::default(),
                     max_depth: request.max_depth,
                     fingerprint: request.fingerprint,
-                    spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
+                    spill_memory_ceiling_bytes: spill,
                 },
                 || cancel.poll() && cancel.cause().is_some(),
                 |_: &ModelSimState, _: usize| Ok(()),

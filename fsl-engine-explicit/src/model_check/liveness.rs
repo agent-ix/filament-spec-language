@@ -558,7 +558,7 @@ fn decide_bindings<S: LiveSubject>(
     bound: Bound<'_, S>,
     request: RunRequest<'_>,
     cancel: &Cancel,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
     let totals = Totals::default();
     if let Some(source) = bound.root_cancelled {
@@ -591,7 +591,22 @@ fn decide_bindings<S: LiveSubject>(
     }
     let meter = request.meter;
     let max_transitions = request.limits.limits.max_transitions;
+    let spill = match super::graph::admit_spill(
+        request.spill_memory_ceiling_bytes,
+        request.fingerprint,
+        accounting.as_deref_mut(),
+    ) {
+        Ok(spill) => spill,
+        Err(bytes) => {
+            return Ok(exhausted(
+                ModelCheckLimit::SpillMemoryBytes,
+                bytes,
+                totals.stats(system),
+            ))
+        }
+    };
     let run = Run {
+        spill,
         system,
         clause: bound.clause,
         fairness: bound.fairness,
@@ -823,7 +838,7 @@ fn retained<'l, S: LiveSubject>(
             identity,
             max_depth: None,
             fingerprint: run.request.fingerprint,
-            spill_memory_ceiling_bytes: run.request.spill_memory_ceiling_bytes,
+            spill_memory_ceiling_bytes: run.spill,
         },
         run.request.workers,
         hooks,
@@ -3257,6 +3272,7 @@ impl<T: SubjectTransition> From<Built<T>> for Second<T> {
 
 /// The run: the subject's system, the item and the request.
 struct Run<'r, S: LiveSubject> {
+    spill: Option<super::graph::AdmittedSpill>,
     system: &'r S,
     clause: &'r CheckedTemporalClause,
     /// The clause's fairness set over the subject (FR-123, FR-212).

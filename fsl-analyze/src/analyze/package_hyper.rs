@@ -374,12 +374,7 @@ impl<'a> PackageHyperSubject<'a> {
             },
             output_owner,
             cancel,
-            &mut |seed, samples, max_walk_steps| {
-                super::accounting::update(accounting, |core| {
-                    core.set_sampling(seed, Some(samples))?;
-                    core.set_limit("max_walk_steps", max_walk_steps)
-                });
-            },
+            Some(accounting),
         ) {
             Ok(run) => run,
             Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),

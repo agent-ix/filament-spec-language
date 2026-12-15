@@ -471,7 +471,7 @@ fn check_opened(
             .unwrap_or_else(|| published_item_budget(simulation.limits.meter, cancel)),
         nodes: Vec::new(),
         known: SeenSet::new(),
-        queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
+        queue: Frontier::new(request.spill_memory_ceiling_bytes),
         scratch: None,
         initial_positions: Vec::new(),
         transitions: 0,
@@ -499,8 +499,21 @@ fn check_opened(
             stats: run.stats(),
         }
     } else {
-        let explored = run.explore(initial);
-        run.close_spill().map_err(ModelCheckRefusal::SpillStorage)?;
+        let explored = match super::graph::admit_spill(
+            request.spill_memory_ceiling_bytes,
+            request.fingerprint,
+            None,
+        ) {
+            Ok(_) => run.explore(initial),
+            Err(bytes) => Err(Run::stopped(ModelCheckLimit::SpillMemoryBytes, bytes)),
+        };
+        let cleanup = run.close_spill();
+        if !matches!(
+            explored,
+            Err(End::Refusal(ModelCheckRefusal::SpillStorage(_)))
+        ) {
+            cleanup.map_err(ModelCheckRefusal::SpillStorage)?;
+        }
         match explored {
             Ok(()) if run.horizon_cut => SafetyOutcome::BoundReached {
                 depth: widen(run.max_depth.unwrap_or(0)),
@@ -816,12 +829,10 @@ impl Run<'_, '_> {
     }
 
     fn close_spill(&mut self) -> Result<(), SpillStorageError> {
-        self.known.close()?;
-        self.queue.close()?;
-        if let Some(scratch) = &mut self.scratch {
-            scratch.remove()?;
-        }
-        Ok(())
+        self.known
+            .close()
+            .and(self.queue.close())
+            .and(self.scratch.as_mut().map_or(Ok(()), Scratch::remove))
     }
 
     /// Reconstruct the candidate-specific graph retained by the set-valued
@@ -2969,7 +2980,7 @@ impl Run<'_, '_> {
             .insert(
                 &identity,
                 at,
-                self.spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
+                self.spill_memory_ceiling_bytes,
                 &mut self.scratch,
             )
             .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?;
