@@ -234,12 +234,13 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
         )
         .expect("the real checker completes")
     };
-    let method = StateGraphMethod {
+    let mut method = StateGraphMethod {
         limits: fsl_replay::ModelCheckLimits::default(),
         max_depth: None,
         seed: 0,
         state_constraint: false,
     };
+    method.limits.identity.input_bytes = 17;
     let reading = TimedReplay {
         model: "M".to_owned(),
         exploration: fsl_eval::simulation::ExplorationLimits::default(),
@@ -316,6 +317,45 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
     ));
     assert_eq!(denied.work_units(), 1);
     assert_eq!(denied.output_bytes(), 0);
+
+    let original = completed();
+    let original_initial = original.request().subject.binding.initial.as_ptr();
+    let mut prior = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 113,
+        output_bytes: 1_000_000,
+    });
+    prior.admit_work(112).expect("the original earlier work");
+    let first = prior
+        .admit_work(9)
+        .expect_err("the real first acquisition denial");
+    let (returned, refusal) =
+        fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion(
+            original,
+            &method,
+            1,
+            &reading,
+            Some(Err(fsl_replay::ReplayRefusal::OutputAdmission(first))),
+            &cancel,
+            &mut prior,
+        )
+        .expect_err("the existing acquisition refusal precedes retention");
+    assert!(
+        matches!(
+            refusal,
+            fsl_replay::ReplayRefusal::OutputAdmission(OutputAdmissionFailure::Work {
+                limit: 113,
+                consumed: 112,
+                requested: 9
+            })
+        ),
+        "all original fields survive the join: {refusal:?}"
+    );
+    assert_eq!(
+        returned.request().subject.binding.initial.as_ptr(),
+        original_initial
+    );
+    assert_eq!(prior.work_units(), 112);
+    assert_eq!(prior.output_bytes(), 0);
 }
 
 #[trace("FR-125-AC-4", "FR-125-AC-13", "FR-125-AC-23", "FR-245-AC-18")]
