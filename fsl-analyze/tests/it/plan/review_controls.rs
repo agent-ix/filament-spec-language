@@ -101,7 +101,7 @@ fn execute_owner(
 #[test]
 #[trace("FR-753-AC-8", "FR-753-AC-9", "FR-1039-AC-20")]
 fn an_inapplicable_named_kind_never_negotiates_or_changes_the_selected_proof() {
-    let world = value_world("Integer");
+    let world = value_world("Int[0,1]");
     let document = selected_plan(
         &world,
         &[
@@ -111,7 +111,7 @@ fn an_inapplicable_named_kind_never_negotiates_or_changes_the_selected_proof() {
         ],
         &[("dependent", "wrong")],
     );
-    let run = |owner| {
+    fn run(owner: PlanPackage<'_>, world: &World, document: &VerificationPlan) {
         let recording = Recording::default();
         let outcome = execute_owner(
             owner,
@@ -135,10 +135,10 @@ fn an_inapplicable_named_kind_never_negotiates_or_changes_the_selected_proof() {
         for item in recording.items.borrow().iter() {
             assert_eq!(item.claim, document_claim(&world, &document.nodes[1]));
         }
-    };
-    run(PlanPackage::Source(&world.package));
+    }
+    run(PlanPackage::Source(&world.package), &world, &document);
     with_package(&world, u64::MAX, |owner, _| {
-        run(PlanPackage::Package(owner))
+        run(PlanPackage::Package(owner), &world, &document)
     });
 }
 
@@ -194,10 +194,8 @@ fn certification_changes_both_plan_routes_and_blocks_only_the_dependent() {
         let mut requested = inputs(&world, &document);
         requested.backend = Some(fsl_foundation::BackendId::new(EXTERNAL));
         requested.certification = policy;
-        let run = |owner| {
-            let recording = Recording::default();
-            let outcome = execute_owner(owner, &world, &document, &requested, &engines, &recording);
-            assert_eq!(*recording.calls.borrow(), calls);
+        let check = |outcome: PlanOutcome, observed: Vec<usize>| {
+            assert_eq!(observed, calls);
             assert_eq!(outcome.dispositions[0].1.status, expected);
             assert_eq!(
                 outcome.dispositions[1].1.status,
@@ -215,9 +213,27 @@ fn certification_changes_both_plan_routes_and_blocks_only_the_dependent() {
                 assert!(outcome.dispositions[0].1.evidence.is_none());
             }
         };
-        run(PlanPackage::Source(&world.package));
+        let recording = Recording::default();
+        let outcome = execute_owner(
+            PlanPackage::Source(&world.package),
+            &world,
+            &document,
+            &requested,
+            &engines,
+            &recording,
+        );
+        check(outcome, recording.calls.into_inner());
         with_package(&world, u64::MAX, |owner, _| {
-            run(PlanPackage::Package(owner))
+            let recording = Recording::default();
+            let outcome = execute_owner(
+                PlanPackage::Package(owner),
+                &world,
+                &document,
+                &requested,
+                &engines,
+                &recording,
+            );
+            check(outcome, recording.calls.into_inner());
         });
     }
 }
@@ -227,8 +243,8 @@ fn certification_changes_both_plan_routes_and_blocks_only_the_dependent() {
 fn the_second_step_retains_the_original_typed_cumulative_denial() {
     use filament_contract_model::{CheckedTraversalBudgetError, NativeJoinChargeKind};
     use fsl_eval::simulation::model::{ModelBasedTestError, PendingPackageForm};
-    use fsl_package_read::input_preparation::InputPreparationStop;
-    let world = value_world("Integer");
+    use fsl_package::input_preparation::InputPreparationStop;
+    let world = value_world("Int[0,1]");
     let mut document = selected_plan(
         &world,
         &[
