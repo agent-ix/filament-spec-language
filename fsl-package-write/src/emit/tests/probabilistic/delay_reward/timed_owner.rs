@@ -30,6 +30,75 @@ fn emitted(claims: &[&str], clocks: bool) -> (Arc<CheckedPackageV2>, Emission) {
     emitted_models(&unit, &[clock_document(&document, clocks)])
 }
 
+#[trace("FR-254-AC-16", "FR-254-AC-17")]
+#[test]
+fn clock_policy_checks_each_admitted_probability_predicate_position() {
+    let clock = "holds(c.alpha >= 3 ms)";
+    let plain = "holds(true)";
+    let mut declarations = vec![
+        "profile inf = \"filament.temporal.infinite/v1\";".to_owned(),
+        "reward cost on ConfigVersion::attemptUpdate = 1;".to_owned(),
+    ];
+    let mut cases = Vec::new();
+    for target in [
+        format!("eventually {clock}"),
+        format!("always {clock}"),
+        format!("{clock} until {plain}"),
+        format!("{plain} until {clock}"),
+    ] {
+        cases.push(("inf", format!("probability >= 0.5 [ {target} ]")));
+    }
+    cases.extend([
+        (
+            "inf",
+            format!("expected accumulate cost until {clock} <= 2"),
+        ),
+        ("tm", format!("expected elapsed until {clock} <= 5 ms")),
+        ("tm", format!("long_run_fraction {clock} >= 0.5")),
+        (
+            "tm",
+            format!("mean of (fraction {clock} over [0, 5 ms]) >= 0.1"),
+        ),
+        (
+            "tm",
+            format!("probability >= 0.5 [ fraction {clock} over [0, 5 ms] >= 0.1 ]"),
+        ),
+        (
+            "tm",
+            format!("quantile 0.5 of (fraction {clock} over [0, 5 ms]) >= 0.1"),
+        ),
+    ]);
+    for (measure, bound) in [
+        ("steps", "2"),
+        ("accumulate cost", "2"),
+        ("elapsed", "3 ms"),
+    ] {
+        for (from, until) in [(clock, plain), (plain, clock)] {
+            let measure = format!("{measure} from {from} until {until} within 5 ms");
+            cases.push(("tm", format!("probability >= 0.5 [ {measure} <= {bound} ]")));
+            cases.push(("tm", format!("quantile 0.5 of ({measure}) <= {bound}")));
+        }
+    }
+    for (index, (profile, body)) in cases.iter().enumerate() {
+        declarations.push(format!(
+            "probabilistic C{index} using {profile} on Config over (c: Config::ConfigVersion) under Steady on origin {{ {body} }}"
+        ));
+    }
+    let borrowed: Vec<_> = declarations.iter().map(String::as_str).collect();
+    let (admitted, emission) = emitted(&borrowed, true);
+    prepared(&admitted, &emission, |bare, timed, keys, preparation| {
+        for (index, _) in cases.iter().enumerate() {
+            let selected = occurrence(bare, &format!("C{index}"));
+            assert_policy(
+                bare.probability_claim_form(&selected, timed, keys, preparation)
+                    .unwrap_err(),
+                &selected,
+                keys,
+            );
+        }
+    });
+}
+
 fn clock_document(document: &[u8], clocks: bool) -> Vec<u8> {
     let mut document: Value = serde_json::from_slice(document).unwrap();
     if clocks {
