@@ -97,7 +97,8 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
         let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
             .expect("model input");
         // An unpaid owner check must propagate its charge refusal immediately.
-        let denied = bare.hyper_clause_form_with_owner_check(
+        let denied = fsl_package::BarePackage::hyper_clause_form_with_owner_check(
+            &bare,
             claim,
             |_, _, charge| -> Result<(), PendingClauseForm> {
                 charge(usize::MAX, 0)?;
