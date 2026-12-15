@@ -847,7 +847,7 @@ pub fn check_zone_certificate<O: Clone + Eq + ZoneObligation>(
 /// Preserves the ordinary check entry's original-input and reconstruction refusals.
 #[implements("FR-245-AC-1", "FR-249-AC-1")]
 pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
-    request: ZoneCertificateRequest<'_>,
+    mut request: ZoneCertificateRequest<'_>,
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
@@ -855,7 +855,7 @@ pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
 ) -> Result<(ZoneCertificateVerdict, Option<TaskProductQuotient>), ZoneCertificateRefusal<O>> {
     let mut quotient = None;
     let verdict = check_zone_certificate_with_time_source(
-        request,
+        &mut request,
         item,
         certificate,
         limits,
@@ -935,14 +935,14 @@ fn package_state_graph_identity(
 #[implements("FR-900-AC-5")]
 #[implements("FR-1051-AC-4")]
 pub fn check_free_delay_zone_certificate<O: Clone + Eq + ZoneObligation>(
-    request: ZoneCertificateRequest<'_>,
+    mut request: ZoneCertificateRequest<'_>,
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
     cancel: &Cancel,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
     check_zone_certificate_with_time_source(
-        request,
+        &mut request,
         item,
         certificate,
         limits,
@@ -967,29 +967,87 @@ pub enum StateGraphCertificateDecision {
 /// certificate has no decision.
 #[implements("FSpec-FR-712-AC-1", "FSpec-FR-712-AC-2", "FSpec-FR-712-AC-3")]
 #[implements("FR-1051-AC-4")]
-pub fn check_state_graph_certificate<O: Clone + Eq + ZoneObligation>(
-    request: ZoneCertificateRequest<'_>,
+pub fn check_state_graph_certificate<'a, O: Clone + Eq + ZoneObligation>(
+    mut request: ZoneCertificateRequest<'a>,
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
     cancel: &Cancel,
-) -> Result<
-    (
-        ZoneCertificateVerdict,
-        Option<StateGraphCertificateDecision>,
-    ),
-    ZoneCertificateRefusal<O>,
-> {
+) -> Result<CheckedStateGraphCertificate<'a>, ZoneCertificateRefusal<O>> {
     let mut decision = None;
     let verdict = check_zone_certificate_with_time_source(
-        request,
+        &mut request,
         item,
         certificate,
         limits,
         cancel,
         (false, &mut decision, &mut None),
     )?;
-    Ok((verdict, decision))
+    Ok(CheckedStateGraphCertificate {
+        request,
+        verdict,
+        decision,
+    })
+}
+
+/// The original state-graph request and the independent check it completed.
+/// Its observations do not permit constructing or relabelling a completion.
+///
+/// ```compile_fail,E0451
+/// use fsl_replay_certificate_check::certificate::zone_certificate::{
+///     CheckedStateGraphCertificate, ZoneCertificateRequest, ZoneCertificateVerdict,
+///     StateGraphCertificateDecision,
+/// };
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn supplied(request: ZoneCertificateRequest<'_>) -> CheckedStateGraphCertificate<'_> {
+///     CheckedStateGraphCertificate {
+///         request,
+///         verdict: ZoneCertificateVerdict::Accepted,
+///         decision: Some(StateGraphCertificateDecision::Holds),
+///     }
+/// }
+/// ```
+pub struct CheckedStateGraphCertificate<'a> {
+    request: ZoneCertificateRequest<'a>,
+    verdict: ZoneCertificateVerdict,
+    decision: Option<StateGraphCertificateDecision>,
+}
+
+impl std::fmt::Debug for CheckedStateGraphCertificate<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckedStateGraphCertificate")
+            .field("verdict", &self.verdict)
+            .field("decision", &self.decision)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> CheckedStateGraphCertificate<'a> {
+    /// The original checked subject, claim and instance retained by the check.
+    pub fn request(&self) -> &ZoneCertificateRequest<'a> {
+        &self.request
+    }
+
+    /// The unchanged native check verdict.
+    pub fn verdict(&self) -> &ZoneCertificateVerdict {
+        &self.verdict
+    }
+
+    /// The form decision, only when the native checker established one.
+    pub fn decision(&self) -> Option<StateGraphCertificateDecision> {
+        self.decision
+    }
+
+    /// Consume the completion as observations, giving up its native custody.
+    pub fn into_observations(
+        self,
+    ) -> (
+        ZoneCertificateVerdict,
+        Option<StateGraphCertificateDecision>,
+    ) {
+        (self.verdict, self.decision)
+    }
 }
 
 /// `item` with each record it borrows replaced by `package`'s own record of
@@ -1076,7 +1134,7 @@ fn auxiliary_source<'c, 'a, O>(
 #[implements("FR-245-AC-19")]
 #[implements("FR-230-AC-78")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
-    request: ZoneCertificateRequest<'_>,
+    request: &mut ZoneCertificateRequest<'_>,
     item: &O,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
@@ -1111,7 +1169,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         }
         super::subject::SubjectPackage::Package(_) => request.item.clone(),
     };
-    let request = ZoneCertificateRequest { item, ..request };
+    request.item = item;
     let own_clause = match &request.item {
         CertifiedItem::Clause { claim } => own_clause(&request.subject.package, claim).ok(),
         _ => None,

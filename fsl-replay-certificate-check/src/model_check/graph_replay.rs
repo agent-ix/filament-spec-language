@@ -617,6 +617,7 @@ fn state_graph_truth<S>(
             certificate_check_limits(stage_limits),
             cancel,
         )
+        .map(|checked| checked.into_observations())
         .map_err(|_| ReplayRefusal::ModelGraphMismatch {
             member: "zone_certificate",
         })?;

@@ -232,6 +232,7 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
                 CertificateCheckLimits::default(),
                 &Cancel::new(),
             )
+            .map(|checked| checked.into_observations())
         };
         let valid = checked(false, true).expect("the honest subject");
         assert!(
@@ -339,7 +340,8 @@ fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
             &certificate,
             CertificateCheckLimits::default(),
             &Cancel::new(),
-        );
+        )
+        .map(|checked| checked.into_observations());
         if !bounded {
             assert!(
                 matches!(result, Err(ZoneCertificateRefusal::TimedSubject(ref error))
@@ -434,7 +436,8 @@ fn state_graph_scope_admission_precedes_the_written_reference_check() {
                 &certificate,
                 CertificateCheckLimits::default(),
                 &Cancel::new(),
-            );
+            )
+            .map(|checked| checked.into_observations());
             if no_instance {
                 assert!(
                     matches!(

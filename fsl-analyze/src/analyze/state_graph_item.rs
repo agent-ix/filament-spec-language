@@ -1587,7 +1587,8 @@ fn run_timed(
             &certificate,
             checker_limits,
             cancel,
-        );
+        )
+        .map(|checked| checked.into_observations());
         let check = match check {
             Ok((ZoneCertificateVerdict::Stopped(cause), _)) => {
                 return EngineReport::Refused(Refusal::Incomplete(cause));

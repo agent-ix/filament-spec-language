@@ -1806,6 +1806,7 @@ fn decide_listing(
         },
         &Cancel::new(),
     )
+    .map(|checked| checked.into_observations())
     .expect("a checked certificate")
 }
 
