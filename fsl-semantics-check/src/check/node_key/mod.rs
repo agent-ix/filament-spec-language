@@ -146,6 +146,8 @@ pub struct ApplicationTerm {
     pub result_type: NodeRef,
     /// The operands, in order.
     pub arguments: Vec<MemberTerm>,
+    /// The governing selection of an await or compensation; absent otherwise.
+    pub temporal_profile: Option<filament_checked::model::temporal::TemporalProfile>,
 }
 
 /// An ordered aggregate: a Body production whose members are each a Member.
@@ -381,6 +383,7 @@ impl DebugWith for ApplicationTerm {
             .field("operation", &self.operation)
             .field("result_type", &With(&self.result_type, table))
             .field("arguments", &With(&self.arguments, table))
+            .field("temporal_profile", &self.temporal_profile)
             .finish()
     }
 }
@@ -1096,6 +1099,23 @@ impl BodyTerm {
             operation,
             result_type: NodeRef::Admitted(result_type),
             arguments,
+            temporal_profile: None,
+        })
+    }
+
+    /// An await or compensation with its own checked governing selection.
+    pub(crate) fn temporal_application(
+        operation: Operation,
+        result_type: NodeKey,
+        arguments: Vec<MemberTerm>,
+        profile: filament_checked::model::temporal::TemporalProfile,
+    ) -> Self {
+        Self::Application(ApplicationTerm {
+            operator: Operator::ProtocolControl,
+            operation,
+            result_type: NodeRef::Admitted(result_type),
+            arguments,
+            temporal_profile: Some(profile),
         })
     }
 
@@ -1111,6 +1131,7 @@ impl BodyTerm {
             operation,
             result_type,
             arguments,
+            temporal_profile: None,
         })
     }
 
@@ -1372,6 +1393,7 @@ impl BodyTerm {
                 operation,
                 result_type,
                 arguments,
+                temporal_profile,
             }) => {
                 let mut operation = operation.clone();
                 operation.member = operation
@@ -1385,6 +1407,7 @@ impl BodyTerm {
                         .iter()
                         .map(|argument| argument.map_refs(map))
                         .collect(),
+                    temporal_profile: *temporal_profile,
                 })
             }
             Self::Aggregate(AggregateTerm {

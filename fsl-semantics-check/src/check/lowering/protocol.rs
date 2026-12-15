@@ -1744,11 +1744,11 @@ impl Lowering<'_> {
                 identifier(&checked.name(), &location)?,
             ],
             None,
-            BodyTerm::application(
-                Operator::ProtocolControl,
+            BodyTerm::temporal_application(
                 operation.clone(),
                 boolean.clone(),
                 args,
+                checked.temporal_profile().ok_or_else(unchecked)?,
             ),
         )?;
         Ok(key)

@@ -1288,6 +1288,7 @@ fn checked_term(ids: &StructuralIds, term: &BodyTerm) -> Result<CheckedTerm, Emi
                 operation: operation_term(ids, &application.operation)?,
                 result_type: admitted_id(ids, &application.result_type)?,
                 arguments,
+                temporal_profile: application.temporal_profile.map(profile_definition),
             })
         }
         BodyTerm::Frame(frame) => frame_term(ids, frame),
@@ -8021,57 +8022,6 @@ fn candidates_of<'g>(
     Ok(candidates)
 }
 
-/// The temporal profile the lock selects for the clock-reading control nodes
-/// actually written into `nodes` (FSpec FR-464 "Profiles and laws": the lock
-/// selects a `temporal_profile` for an `await` or `compensate` node). A
-/// protocol whose controls are not emitted, for want of a protocol profile or
-/// a refused construct, selects nothing, so the package identity of a unit
-/// that writes no such node is unchanged. The lock holds one row per role
-/// (FR-322), so the first emitted node's profile in source order is the one
-/// selected. QSL-1127 adds `compensate` templates to the same trigger.
-fn clock_control_profile(
-    graph: &SourceCheckedGraph,
-    nodes: &[CheckedSemanticNodeV2],
-) -> Option<TemporalProfile> {
-    let awaits = graph.checked().protocols().iter().flat_map(|protocol| {
-        protocol.awaits().iter().filter_map(move |awaited| {
-            let control = protocol.controls().control(awaited.node())?;
-            let mut path = vec![protocol.name(), "run"];
-            path.extend(control.path().iter().map(String::as_str));
-            Some((path, awaited.profile()?))
-        })
-    });
-    let compensations = graph.checked().protocols().iter().flat_map(|protocol| {
-        protocol
-            .obligations()
-            .compensations()
-            .iter()
-            .filter_map(move |template| {
-                let profile = template.temporal_profile()?;
-                Some((
-                    vec![protocol.name(), "compensate", template.name()],
-                    profile,
-                ))
-            })
-    });
-    awaits
-        .chain(compensations)
-        .find(|(path, _)| {
-            nodes.iter().any(|node| {
-                is_control_node(node)
-                    || is_compensation_node(node)
-                        && node.declaration.as_ref().is_some_and(|declaration| {
-                            declaration
-                                .qualified_name
-                                .iter()
-                                .map(AsRef::as_ref)
-                                .eq(path.iter().copied())
-                        })
-            })
-        })
-        .map(|(_, profile)| profile)
-}
-
 /// Keep the temporal semantics of emitted probability claims in the
 /// existing lock selection rows; an unused profile alias selects nothing.
 #[implements("FR-940-AC-39", "FR-940-AC-58")]
@@ -8120,8 +8070,8 @@ fn select_probability_formula_profiles(
     Ok(())
 }
 
-/// Whether a written node is a protocol `control`, decoded through IR's closed
-/// vocabulary rather than compared by spelling.
+/// Whether a written node is a protocol control.
+#[cfg(test)]
 fn is_control_node(node: &CheckedSemanticNodeV2) -> bool {
     CheckedNodeTag::from_wire(&node.node_tag)
         .and_then(|tag| CheckedNodeKind::decode(tag, &node.semantic_form))
@@ -9129,13 +9079,27 @@ fn lock_profile_selections(
             ),
         );
     }
-    // A clock-reading control node needs the lock to select a temporal
-    // profile (FSpec FR-464 "Profiles and laws").
-    if let Some(profile) = clock_control_profile(graph, nodes) {
-        push_selection(
-            &mut profile_selections,
-            agent_ix_selection(CheckedSelectionRole::TemporalProfile, profile.identity()),
-        );
+    // Cover each emitted control's own governing selection, including profiles
+    // whose controls need no clock row. Unemitted declarations select nothing.
+    for node in nodes {
+        if let CheckedTerm::Application {
+            temporal_profile: Some(definition),
+            ..
+        } = &node.body
+        {
+            if !profile_selections.iter().any(|selection| {
+                selection.role == CheckedSelectionRole::TemporalProfile
+                    && selection.definition == *definition
+            }) {
+                push_selection(
+                    &mut profile_selections,
+                    CheckedSelection {
+                        role: CheckedSelectionRole::TemporalProfile,
+                        definition: definition.clone(),
+                    },
+                );
+            }
+        }
     }
     select_probability_formula_profiles(graph, &mut profile_selections)?;
     // A finite trace-set clause names its profile in its body aggregate, so the
