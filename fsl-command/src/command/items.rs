@@ -1006,7 +1006,7 @@ fn set_compilation(
     Ok(())
 }
 
-#[implements("FR-1039-AC-21", "FR-940-AC-67")]
+#[implements("FR-1039-AC-21", "FR-940-AC-67", "FR-531-AC-69")]
 fn value_invariant_items(
     result: std::result::Result<
         fsl_replay::spine::ValueInvariantsBatchOutcome,

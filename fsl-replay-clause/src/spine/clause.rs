@@ -2112,7 +2112,7 @@ pub struct ReplayPendingPackageForm {
 }
 
 impl ValueInvariantsBatchFailure {
-    #[implements("FR-100-AC-8", "FR-940-AC-76", "FR-940-AC-67")]
+    #[implements("FR-100-AC-8", "FR-940-AC-76", "FR-940-AC-67", "FR-531-AC-69")]
     fn from_model_input(refusal: fsl_eval::simulation::model::PendingPackageForm) -> Self {
         use fsl_eval::simulation::model::PendingPackageForm as Pending;
         let refusal = match refusal {

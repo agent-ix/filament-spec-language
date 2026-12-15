@@ -6,6 +6,7 @@ use ix_trace_rs::implements;
 
 /// Missing package forms can still use source settlement. An imported use
 /// refusal or an original preparation stop is final for this request.
+#[implements("FR-531-AC-69", "FR-940-AC-67")]
 pub(super) fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
     use fsl_eval::simulation::model::PendingPackageForm;
     match failure {

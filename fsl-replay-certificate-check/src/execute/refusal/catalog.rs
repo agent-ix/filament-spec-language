@@ -150,7 +150,7 @@ fn initial_mapping_catalog(
 use crate::shared_wire::diagnostic::output_admission_catalog;
 use crate::spine;
 
-#[implements("FR-630-AC-13", "FR-940-AC-76")]
+#[implements("FR-630-AC-13", "FR-940-AC-76", "FR-531-AC-69")]
 fn refinement_package_catalog(
     refusal: &fsl_eval::simulation::model::PendingPackageForm,
 ) -> (Code, Option<&'static str>) {
