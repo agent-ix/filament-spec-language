@@ -177,12 +177,12 @@ mod identity_tests {
                     for row in &mut system.clauses.invariants {
                         row.name = "Alias".to_owned();
                     }
-                    let state = system.initial_states().unwrap().remove(0);
-                    assert!(matches!(system.constraint_value(&state, "Alias"), Ok(ConstraintValue::Holds)));
-                    assert!(matches!(system.constraint_value_at(&state, &allow), Ok(ConstraintValue::Holds)));
-                    assert!(matches!(system.constraint_value_at(&state, &deny), Ok(ConstraintValue::Boundary)));
+                    let state = system.initial_states().unwrap().first().unwrap();
+                    assert!(matches!(system.constraint_value(state, "Alias"), Ok(ConstraintValue::Holds)));
+                    assert!(matches!(system.constraint_value_at(state, &allow), Ok(ConstraintValue::Holds)));
+                    assert!(matches!(system.constraint_value_at(state, &deny), Ok(ConstraintValue::Boundary)));
                     let foreign = filament_exact::NodeKey::new("foreign", vec![filament_exact::PathSegment::Text("Allow".to_owned())], 0).unwrap();
-                    assert!(system.constraint_value_at(&state, &foreign).is_err());
+                    assert!(system.constraint_value_at(state, &foreign).is_err());
                 }
             },
         );
