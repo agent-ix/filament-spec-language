@@ -438,6 +438,17 @@ fn diagnostic_global_replay_uses_the_same_cumulative_native_ledger_on_both_route
                         assert_eq!(fields["consumed"], "1");
                         let first = budget.lock().unwrap().first_unpaid();
                         let first_locus = budget.lock().unwrap().first_unpaid_locus();
+                        let Err(ReplayRefusal::NativeProtocolKey(scan)) =
+                            check_global_conformance_pending(&request, &mut output)
+                        else {
+                            panic!("the independent scan preserves the original native denial");
+                        };
+                        assert!(
+                            matches!(*scan, fsl_replay::NativeProtocolPrefixRefusal::Budget {
+                            denied, consumed, limits: native_limits, locus
+                        } if Some(denied) == first && consumed == before
+                            && native_limits.work == 1 && locus == first_locus)
+                        );
                         cancel.cancel(filament_exact::CancelCause::Requested);
                         let repeated = replay_counterexample(
                             ConformanceReplaySelection::Protocol(&request),
@@ -460,6 +471,12 @@ fn diagnostic_global_replay_uses_the_same_cumulative_native_ledger_on_both_route
                             Ok(ConformanceReplay::Reproduced)
                         ));
                         assert!(budget.lock().unwrap().consumed().work > once.work);
+                        let twice = budget.lock().unwrap().consumed();
+                        assert!(matches!(
+                            check_global_conformance_pending(&request, &mut output),
+                            Ok(GlobalConformanceScan::Pending(_))
+                        ));
+                        assert!(budget.lock().unwrap().consumed().work > twice.work);
                     }
                 }
             }

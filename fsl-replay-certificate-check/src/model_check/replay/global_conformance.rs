@@ -295,11 +295,9 @@ fn scan<M: MemoryModel>(
             }
             transitions += 1;
             let key = native_wire::global_state_key(system, &state, request.cancel)?;
-            let (_, post_state) = system
-                .state_key(&state)
-                .map_err(|error| refused(ModelTraceRefusal::Encoding(error)))?;
             if !seen.contains(&key) {
                 reserve(&mut seen, owner)?;
+                let post_state = key.clone();
                 seen.push(key);
                 let next = states.len();
                 let initial = states[index].initial;
