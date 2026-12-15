@@ -111,18 +111,158 @@ fn frame_preparation_retains_genuine_site_models_and_releases_original_wire() {
 #[trace("FR-121-AC-46")]
 #[test]
 fn frame_preparation_transfer_has_the_existing_execution_signature() {
-    fn route(
-        wire: ReplayRequestWire,
-        caller: &CallerLimits,
-        envelope: &WitnessEnvelope<FrameCounterexample>,
-    ) -> Result<FrameReplayResult, FrameReplayPreparationRefusal> {
-        let prepared = prepare_frame_replay_selection(&wire, caller, &Cancel::new())?;
-        let models = prepared.into_model_inputs();
-        replay_frame(wire, &models, envelope, caller.replay).map_err(Into::into)
-    }
-    // Type-check the real consuming route; this interface control dispatches
-    // no frame and does not manufacture a counterexample.
-    let _route = route;
+    let document_ref = |identity: &str| DocumentRef {
+        authority: "state".to_owned(),
+        identity: identity.to_owned(),
+    };
+    let pre = document_ref("replay-pre");
+    let post = document_ref("replay-post");
+    let invocation = document_ref("replay-invocation");
+    let snapshot = |label: &DocumentRef, observation: &str, child_version: i64| {
+        serde_json::to_vec(&serde_json::json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {
+                "authority": label.authority,
+                "identity": label.identity,
+            },
+            "observation": observation,
+            "model": {"identity": "example/config-version"},
+            "populations": [{
+                "population": "ix://example/config-version/config_history",
+                "complete": true,
+                "objects": [
+                    {
+                        "key": "root",
+                        "type": "ix://example/config-version/ConfigVersion",
+                        "fields": {
+                            "versionNumber": {"integer": "1"},
+                            "parent": {"absent": {}},
+                        },
+                    },
+                    {
+                        "key": "child",
+                        "type": "ix://example/config-version/ConfigVersion",
+                        "fields": {
+                            "versionNumber": {"integer": child_version.to_string()},
+                            "parent": {"present": {"reference": {
+                                "population": "ix://example/config-version/config_history",
+                                "key": "root",
+                            }}},
+                        },
+                    },
+                ],
+            }],
+        }))
+        .expect("the ConfigVersion snapshot serializes")
+    };
+    let invocation_document = serde_json::to_vec(&serde_json::json!({
+        "format": "filament.state.invocation/v1",
+        "identity": {
+            "authority": invocation.authority,
+            "identity": invocation.identity,
+        },
+        "model": {"identity": "example/config-version"},
+        "context": "ix://example/config-version/ConfigVersion",
+        "operation": "attemptUpdate",
+        "self": {
+            "population": "ix://example/config-version/config_history",
+            "key": "child",
+        },
+        "pre": {"identity": {
+            "authority": pre.authority,
+            "identity": pre.identity,
+        }},
+        "post": {"identity": {
+            "authority": post.authority,
+            "identity": post.identity,
+        }},
+        "parameters": {},
+        "result": {"boolean": true},
+        "created": [],
+        "deleted": [],
+    }))
+    .expect("the ConfigVersion invocation serializes");
+    let mut wire = fixture();
+    wire.documents.extend([
+        invocation_document,
+        snapshot(&pre, "pre", 2),
+        snapshot(&post, "post", 3),
+    ]);
+    let witness = Witness::parse("<<<assertion|frame_harness|frame|>>>")
+        .expect("the frame witness fixture parses");
+    wire.source = ReplaySource::Witness(witness.clone());
+    let caller = CallerLimits::default();
+    let prepared = prepare_frame_replay_selection(&wire, &caller, &Cancel::new())
+        .unwrap_or_else(|error| panic!("producer-shaped preparation: {error:?}"));
+    let site = prepared.site();
+    let payload = FrameCounterexample {
+        anchor: site.anchor.clone(),
+        frame: site.frame.clone(),
+        occurrence: site.frame_occurrence.clone(),
+        invocation,
+        change: ClaimedChange::FieldWrite {
+            object: fsl_semantics::model::observation::SelectedObject {
+                population: fsl_semantics::model::key::PopulationKey::decode(
+                    "ix://example/config-version/config_history".to_owned(),
+                ),
+                key: "item".to_owned(),
+            },
+            field: "versionNumber".to_owned(),
+        },
+    };
+    let envelope = WitnessEnvelope::reconstruct(
+        WitnessPacket {
+            obligation_identity: Some(wire.obligation_identity.clone()),
+            occurrence_key: Some(payload.occurrence.clone()),
+            clause_node: Some(payload.frame.clone()),
+            replay_target: wire
+                .replay_target
+                .members
+                .clone()
+                .try_into()
+                .expect("the fixture selects a frame operation"),
+            profile_selections: Some(vec![]),
+            run_limits: Some(ScalarLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+                work_units: u64::MAX,
+                result_units: u64::MAX,
+                projection_bytes: u64::MAX,
+            }),
+            declared_domains: Some(vec![]),
+            backend: Some("fixture".to_owned()),
+            trace_position: Some(None),
+            source: Some(EnvelopeSource::Witness(witness)),
+            family_payload: Some(payload),
+        },
+        caller.replay,
+    )
+    .expect("the matching frame envelope reconstructs");
+    let models = prepared.into_model_inputs();
+    let result = replay_frame(wire, &models, &envelope, caller.replay);
+    let result = result
+        .unwrap_or_else(|error| panic!("the producer-shaped frame request replays: {error:?}"));
+    let ReplayResult::Witness(arm) = result.result() else {
+        panic!(
+            "the replay settles on the witness arm: {:?}",
+            result.result()
+        );
+    };
+    assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
+    assert!(matches!(
+        arm.disagreement(),
+        Some(DisagreementCause::Verdicts { proved, replayed })
+            if *proved == ReplayResultVerdict::from_category(filament_semantic_value::catalog::Category::Violation)
+                && *replayed == ReplayResultVerdict::from_category(filament_semantic_value::catalog::Category::Success)
+    ));
+    assert!(arm.record().is_none());
+    assert!(result.found().is_none());
 }
 
 #[trace("FR-121-AC-45")]
@@ -398,6 +538,31 @@ fn frame_preparation_duplicates_and_unselected_semantics_remain_distinct() {
     let state = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"state","identity":"current"}}"#.to_vec();
     let mut wire = fixture();
     wire.documents.push(state.clone());
+    assert!(
+        prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).is_ok(),
+        "Codegen carries model state documents in documents without requiring byte_provision to name them"
+    );
+    wire.byte_provision
+        .push(("state".into(), "current".into(), state.clone()));
+    assert!(
+        prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).is_ok(),
+        "an explicitly provisioned state document with the same label and bytes is admitted"
+    );
+    wire.byte_provision.last_mut().unwrap().2.push(b' ');
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::Request(ReplayRequestRefusal::IdentityContentConflict))),
+        "the same state label with different bytes refuses"
+    );
+    wire.byte_provision.pop();
+    wire.byte_provision
+        .push(("other".into(), "label".into(), state.clone()));
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::Request(ReplayRequestRefusal::IdentityContentConflict))),
+        "identical state bytes under a different label refuse"
+    );
+    wire.byte_provision.pop();
     wire.byte_provision
         .push(("state".into(), "current".into(), state.clone()));
     assert!(

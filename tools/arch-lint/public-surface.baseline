@@ -415,6 +415,8 @@ baseline	fsl-analyze	method	provider::ProviderRequest::limits
 baseline	fsl-analyze	method	provider::ProviderRequest::manifest
 baseline	fsl-analyze	method	provider::ProviderRequest::package
 baseline	fsl-analyze	method	provider::ProviderRequest::targets
+# QSL-4821 coordinator ruling 3cf30116; consumer filament-driver fsl-cli/src/analyze_provider.rs:282 (#291 head 0a716a15, open PR, not Driver main)
+baseline	fsl-analyze	method	provider::ProviderResultArrayOffset::new
 baseline	fsl-analyze	method	provider::ProviderResults::document
 baseline	fsl-analyze	method	provider::ScalarQuerySelection::item
 baseline	fsl-analyze	method	step_simulation::StepSimulationRecords::safety
@@ -456,6 +458,8 @@ baseline	fsl-analyze	struct	provider::ProviderAnswer
 baseline	fsl-analyze	struct	provider::ProviderItemInput
 baseline	fsl-analyze	struct	provider::ProviderRegistrationRefusal
 baseline	fsl-analyze	struct	provider::ProviderRequest
+# QSL-4821 coordinator ruling 3cf30116; consumer filament-driver fsl-cli/src/analyze_provider.rs:282 (#291 head 0a716a15, open PR, not Driver main)
+baseline	fsl-analyze	struct	provider::ProviderResultArrayOffset
 baseline	fsl-analyze	struct	provider::ScalarQuerySelection
 baseline	fsl-analyze	struct	statistical::provider::RoutedItem
 baseline	fsl-analyze	struct	step_simulation::StepRecordResult
@@ -9371,7 +9375,6 @@ baseline	fsl-package-read	method	bare_type_invariant::BareTypeInvariant::project
 baseline	fsl-package-read	method	bare_type_invariant::BareTypeInvariant::reads_self
 baseline	fsl-package-read	method	bare_world::BareWorld::enum_members
 baseline	fsl-package-read	method	bare_world::BareWorld::has_ieee_profile
-baseline	fsl-package-read	method	bare_world::BareWorld::read_dense_model_data
 baseline	fsl-package-read	method	bare_world::BareWorld::read_state_object_types
 baseline	fsl-package-read	method	bare_world::BareWorld::require_model_object_attributes
 baseline	fsl-package-read	method	bare_world::BareWorld::source_enums
@@ -9531,7 +9534,6 @@ baseline	fsl-package-read	reexport	BareTypeInvariant::projection
 baseline	fsl-package-read	reexport	BareTypeInvariant::reads_self
 baseline	fsl-package-read	reexport	BareWorld::enum_members
 baseline	fsl-package-read	reexport	BareWorld::has_ieee_profile
-baseline	fsl-package-read	reexport	BareWorld::read_dense_model_data
 baseline	fsl-package-read	reexport	BareWorld::read_state_object_types
 baseline	fsl-package-read	reexport	BareWorld::require_model_object_attributes
 baseline	fsl-package-read	reexport	BareWorld::source_enums

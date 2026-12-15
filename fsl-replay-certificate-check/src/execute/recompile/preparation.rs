@@ -118,8 +118,7 @@ pub fn prepare_frame_source<W: SourceWriter>(
             if !states.insert((reference.authority.clone(), reference.identity.clone()))
                 || provision
                     .get(&(reference.authority.as_str(), reference.identity.as_str()))
-                    .copied()
-                    != Some(bytes.as_slice())
+                    .is_some_and(|provisioned| *provisioned != bytes.as_slice())
                 || wire
                     .byte_provision
                     .iter()

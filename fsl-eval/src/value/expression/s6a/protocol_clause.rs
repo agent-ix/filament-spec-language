@@ -20,6 +20,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedInvocation, FrameVerdict, FrameWitness};
 
 use super::super::causes::ProtocolClauseFrameRefusal;
+use super::super::population::CheckedBounds;
 use super::separation::Trail;
 
 /// What one `ProtocolClause` S6a call evaluates: a state clause over its
@@ -71,6 +72,7 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     pub(crate) trail: Option<Trail>,
     reference_origins: Vec<super::super::evaluate::ReferenceOrigins>,
     native_allocation: Option<&'a mut dyn filament_exact::Reservation>,
+    checked_population_bounds: Option<CheckedBounds<'a>>,
 }
 
 impl<'a> ProtocolClauseEnv<'a> {
@@ -119,7 +121,18 @@ impl<'a> ProtocolClauseEnv<'a> {
             trail: None,
             reference_origins: Vec::new(),
             native_allocation: None,
+            checked_population_bounds: None,
         }
+    }
+
+    /// Carry the clause invocation's completed preflight to its evaluator.
+    #[implements("FR-380-AC-7", "FR-940-AC-86")]
+    pub(in super::super) fn with_checked_population_bounds(
+        mut self,
+        bounds: CheckedBounds<'a>,
+    ) -> Self {
+        self.checked_population_bounds = Some(bounds);
+        self
     }
 
     #[implements("FR-1040-AC-13", "FR-262-AC-14")]
@@ -243,6 +256,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
             env.graph.dispatch_tables(),
         )
         .with_clock_declarations(env.clocks.clone())
+        .with_checked_population_bounds(env.checked_population_bounds.take())
         .with_reference_origins(std::mem::take(&mut env.reference_origins))
         .with_trail(trail);
         let machine = match env.native_allocation.take() {

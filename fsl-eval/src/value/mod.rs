@@ -14,6 +14,8 @@
 pub mod collections;
 pub mod composite;
 mod expression;
+#[cfg(feature = "test-support")]
+pub use expression::evaluate_funded_state_clause;
 pub(crate) use expression::call_prepared_package_function;
 pub(crate) use expression::OperationClause;
 pub(crate) use expression::evaluate_bare_model_capture;

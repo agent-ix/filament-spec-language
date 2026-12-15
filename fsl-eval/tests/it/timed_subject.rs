@@ -1554,6 +1554,28 @@ fn with_bare_system<R>(
         Result<ModelSystem<'_>, fsl_semantics::model::observation::AdmissionFailure>,
     ) -> R,
 ) -> R {
+    with_bare(world, |mut bare| {
+        if call_model {
+            bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default());
+        }
+        let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
+            &bare,
+            &world.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("actual bare model input");
+        let request = ModelSimulationRequest {
+            input: input.input(),
+            ..model_request(world, &["c1", "c2"], 1_000_000, METER)
+        };
+        check(ModelSystem::new(request))
+    })
+}
+
+fn with_bare<R>(
+    world: &World,
+    check: impl FnOnce(fsl_package::BarePackage<'_>) -> R,
+) -> R {
     let read = fsl_package::read_evaluation_package(
         &world.package,
         fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
@@ -1580,7 +1602,7 @@ fn with_bare_system<R>(
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("actual equality witness");
-    let mut bare = fsl_package::BarePackage::new(read.admitted())
+    let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
             fsl_package::BareSupply {
                 identities: &rows,
@@ -1589,21 +1611,10 @@ fn with_bare_system<R>(
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the admitted supply joins");
-    if call_model {
-        bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default());
-    }
-    let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
-        &bare,
-        &world.packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("actual bare model input");
-    let request = ModelSimulationRequest {
-        input: input.input(),
-        ..model_request(world, &["c1", "c2"], 1_000_000, METER)
-    };
-    check(ModelSystem::new(request))
+    check(bare)
 }
+
+mod imported_queries;
 
 /// The `Call` world whose `c1` and `c2` store the actual `place/v2`
 /// identities of their own `x` and `y` in scalar, optional and sequence

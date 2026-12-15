@@ -131,6 +131,28 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-380-AC-7", "FR-752-AC-26")]
+    pub(in crate::reader_protocol_projection) fn effective_equal(
+        self,
+        left: &filament_exact::EffectiveId,
+        right: &filament_exact::EffectiveId,
+    ) -> Result<bool, BuildError> {
+        match self {
+            Self::Diagnostic(caller) => caller.effective_equal(left, right).map_err(BuildError::from),
+            Self::Native(_) => {
+                for value in [left, right] {
+                    self.work(1)?;
+                    for original in value.owner_chain() {
+                        self.work(1)?;
+                        self.work(original.package().len())?;
+                        self.work(original.node().len())?;
+                    }
+                }
+                Ok(left == right)
+            }
+        }
+    }
+
     #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn structural_key<'a>(
         self,

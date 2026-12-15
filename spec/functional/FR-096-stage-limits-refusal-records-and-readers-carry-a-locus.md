@@ -247,6 +247,7 @@ names the catalog payload item beside it (`filament.native.diagnostics/v1`):
 | --- | --- | --- |
 | `ProtocolClauseSnapshot` | `wrong_snapshot` / `wrong-anchor` | `required`: the required anchor selection; `supplied`: the supplied anchor selection |
 | `ProtocolClauseSnapshot` | `wrong_snapshot` / `forbidden-pre-read` | `read`: the exact prohibited read |
+| `DispatchRefusal` | `unknown_required_feature` / `unsupported-feature` | `feature` is `filament.op.model.dispatch_call`, `package` is the package identity and `node` is the canonical full key of the unavailable guard or body function. The call retains its own locus. |
 | `ModelQueryRefusal` | `invalid_runtime_input` / `absent-key` | `binding`: the population binding; `key`: the requested key |
 | `ModelQueryRefusal` | `foreign_reference` / `foreign-universe` | `required`: the required object universe (the binding's), as lowercase hex; `supplied`: the supplied object universe, as lowercase hex |
 | `ModelQueryRefusal` | `resource_exhausted` / `insufficient-next-charge` (a model walk ceiling, `ancestor_steps` or `family_steps`) | `setting`: the setting that raises the limit; `limit`: the effective limit; `actual`: the limit plus the denied edge; `stage`, `accounting_contract`: the budget's owner; `limit_kind`: the counter (`ancestor_steps` or `family_steps`); `consumed`: the prior usage; `next_charge`: the denied amount (1); `charge_point`: the point that asked |

@@ -4246,12 +4246,14 @@ fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeSh
         })
 }
 
-#[implements("FR-940-AC-29")]
+#[implements("FR-056-AC-43", "FR-940-AC-29", "FR-940-AC-67", "FR-940-AC-78")]
 pub(crate) fn dense_model_data_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,
     existing: &TypeEnvironment,
     units: &BTreeMap<String, filament_exact::UnitId>,
+    limits: TypeEnvironmentLimits,
+    cancel: &Cancel,
 ) -> Result<TypeEnvironment, AssemblyRefusal> {
     let alias = view.domain_package().model_selection.identity.clone();
     let selected = SelectedModel {
@@ -4279,9 +4281,6 @@ pub(crate) fn dense_model_data_environment(
             },
         })
     };
-    if let Some(member) = declared.untyped_members.first() {
-        return Err(unread(member.locus.clone()));
-    }
     let mut composites: BTreeMap<_, _> = existing
         .composites()
         .map(|declaration| (declaration.key(), declaration.clone()))
@@ -4324,8 +4323,8 @@ pub(crate) fn dense_model_data_environment(
         composites.into_values().collect(),
         &objects.into_values().collect::<Vec<_>>(),
         &spans,
-        TypeEnvironmentLimits::default(),
-        &Cancel::new(),
+        limits,
+        cancel,
     )
     .map(|admitted| admitted.types.with_units(existing.units().clone()))
 }
@@ -4342,10 +4341,11 @@ pub(crate) fn dense_model_data_environment(
 ///
 /// # Errors
 ///
-/// [`AssemblyRefusal`] naming the member when assembly cannot type a field of
-/// a selected object, or the extended declarations are not an
-/// admitted environment.
-#[implements("FR-940-AC-66", "FR-940-AC-77")]
+/// [`AssemblyRefusal`] when selected declarations disagree with the held
+/// environment or the extended declarations are not an admitted environment.
+/// Members with no checked type remain in the retained model view and are
+/// refused only where a clause or input supplies them.
+#[implements("FR-056-AC-43", "FR-940-AC-66", "FR-940-AC-77")]
 pub(crate) fn state_object_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,
@@ -4381,13 +4381,6 @@ pub(crate) fn state_object_environment(
             },
         })
     };
-    if let Some(member) = declared
-        .untyped_members
-        .iter()
-        .find(|member| selected_objects.contains(&member.owner))
-    {
-        return Err(unread(member.locus.clone()));
-    }
     let mut objects: BTreeMap<_, _> = existing
         .object_types()
         .map(|declaration| (declaration.key(), declaration.clone()))

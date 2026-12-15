@@ -11,6 +11,9 @@
 mod join;
 mod prepared_function;
 pub(crate) use prepared_function::call_prepared_package_function;
+#[cfg(feature = "test-support")]
+pub(super) mod funded_state;
+use super::population::{self, Preflight};
 pub(crate) use join::{
     evaluate_join_predicate, evaluate_prepared_package_join_with_points_diagnostic,
 };
@@ -1270,7 +1273,7 @@ pub(crate) fn evaluate_prepared_package_state_clause_frame_with_points_diagnosti
     result
 }
 
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FR-380-AC-7")]
 fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
@@ -1304,6 +1307,10 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     use filament_checked::model::observation::Observation;
     let (meter, session, identity) = invocation;
     let clause = &projected.clause;
+    let bounds = match population::projected(clause.projection(), observations)? {
+        Preflight::Passed(bounds) => bounds,
+        Preflight::Refused(refusal) => return Ok(population::diagnostic_refusal(refusal)),
+    };
     let current = match clause.observation() {
         Observation::Current => observations.current.as_ref(),
         Observation::Pre => observations.pre.as_ref(),
@@ -1360,6 +1367,7 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
         &[],
     )
     .with_clock_declarations(declarations)
+    .with_checked_population_bounds(Some(bounds))
     .with_prepared_pre_reads(clause.projection());
     let run = match machine {
         Ok(machine) => {
@@ -1953,8 +1961,21 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
     limits: Option<super::ConsequentObservationLimits>,
     allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    use filament_checked::model::observation::Observation;
     let clause = state_clause(package, name, observations, types)?;
+    run_state_clause(package, &clause, observations, types, meter, limits, allocation)
+}
+
+#[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23", "FR-380-AC-7")]
+fn run_state_clause(
+    package: &BarePackage<'_>,
+    clause: &fsl_package_read::BareStateClause,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+    limits: Option<super::ConsequentObservationLimits>,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<ClauseEvaluation, CallFailure> {
+    use filament_checked::model::observation::Observation;
     let world = package
         .world()
         .map_err(|failure| refusal(package, failure))?;
@@ -1986,6 +2007,14 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
         receiver_path,
     } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
+    let bounds = match population::projected(clause.projection(), observations)
+        .map_err(CallFailure::Fault)?
+    {
+        Preflight::Passed(bounds) => bounds,
+        Preflight::Refused(refusal) => {
+            return Ok(population::clause_refusal(refusal, trail, receiver_path))
+        }
+    };
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
         clause
             .projection()
@@ -2005,6 +2034,7 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
         &[],
     )
     .with_clock_declarations(clock_declarations(package)?)
+    .with_checked_population_bounds(Some(bounds))
     .with_ordinary_allocation(allocation)
     .with_reference_origins(reference_origins)
     .with_trail(trail)

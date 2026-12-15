@@ -14,8 +14,13 @@
 //! typed beside their dependent declarations; independent items retain the
 //! available prepared owners.
 
+mod dense_data;
+#[cfg(test)]
+mod dense_limits_tests;
 mod imported;
 mod package_preparation;
+#[cfg(test)]
+mod policy_tests;
 mod prepared_facts;
 mod source_models;
 mod task_selection;
@@ -31,8 +36,7 @@ use std::collections::BTreeSet;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::observation::Observation;
-use filament_checked::model::operation::OperationDeclaration;
-use filament_checked::model::operation::OperationTable;
+use filament_checked::model::operation::{OperationDeclaration, OperationTable};
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
@@ -1170,6 +1174,8 @@ pub type TaskProductSelection<'a> = (
 
 /// Inputs for one package route that admits refinements before publishing the model.
 struct TraceInputRequest<'package, 'request> {
+    #[cfg(test)]
+    dense_observer: Option<&'request mut dense_limits_tests::Observer<'request>>,
     package: &'package BarePackage<'package>,
     packages: &'request fsl_semantics::model::intake::ModelPackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
@@ -1291,6 +1297,42 @@ impl<'p> PackageModelInput<'p> {
         fsl_semantics::check::PackageProbabilityClaimForm,
         fsl_package_read::ProbabilityReadFailure,
     > {
+        self.with_probability_preparation(|preparation| {
+            self.package.probability_claim_form(
+                claim,
+                self.unavailable_sources.timed_model_nodes(),
+                &self.timed_keys,
+                preparation,
+            )
+        })
+    }
+
+    /// Classify package policy on the original input without rebuilding a form.
+    ///
+    /// # Errors
+    /// Preserves the original native stop, authenticated selection and policy.
+    #[implements("FR-254-AC-16", "FR-254-AC-17", "FR-940-AC-67")]
+    pub fn probability_claim_policy(
+        &self,
+        claim: &OccurrenceKey,
+    ) -> Result<(), fsl_package_read::ProbabilityReadFailure> {
+        self.with_probability_preparation(|preparation| {
+            self.package.probability_claim_policy(
+                claim,
+                self.unavailable_sources.timed_model_nodes(),
+                &self.timed_keys,
+                preparation,
+            )
+        })
+    }
+
+    #[implements("FR-940-AC-67")]
+    fn with_probability_preparation<R>(
+        &self,
+        read: impl FnOnce(
+            &mut fsl_package_read::input_preparation::InputPreparation<'_>,
+        ) -> Result<R, fsl_package_read::ProbabilityReadFailure>,
+    ) -> Result<R, fsl_package_read::ProbabilityReadFailure> {
         if self.native_preparation_required && self.reference_budget.is_none() {
             return Err(fsl_package_read::BareClauseRefusal::Selection(
                 fsl_package_read::BareSelectionFailure::Slot(
@@ -1311,12 +1353,7 @@ impl<'p> PackageModelInput<'p> {
                     form: "timed-model-input",
                 },
             );
-            self.package.probability_claim_form(
-                claim,
-                self.unavailable_sources.timed_model_nodes(),
-                &self.timed_keys,
-                &mut preparation,
-            )
+            read(&mut preparation)
         };
         match &self.reference_budget {
             Some((original, _)) => {
@@ -1546,6 +1583,8 @@ impl<'p> PackageModelInput<'p> {
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
             package,
             packages,
             normalization,
@@ -1573,6 +1612,8 @@ impl<'p> PackageModelInput<'p> {
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         let input = Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
             package,
             packages,
             normalization,
@@ -1664,6 +1705,8 @@ impl<'p> PackageModelInput<'p> {
         native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
             package,
             packages,
             normalization,
@@ -1684,6 +1727,8 @@ impl<'p> PackageModelInput<'p> {
         request: TraceInputRequest<'p, '_>,
     ) -> Result<Self, PendingPackageForm> {
         let TraceInputRequest {
+            #[cfg(test)]
+            dense_observer,
             package,
             packages,
             normalization,
@@ -1823,9 +1868,16 @@ impl<'p> PackageModelInput<'p> {
                     )
                 })?
         };
-        world
-            .read_dense_model_data(&mut model, &time_sources, &unit_names)
-            .map_err(PendingPackageForm::Operations)?;
+        dense_data::restore(
+            &mut world,
+            &mut model,
+            &time_sources,
+            &unit_names,
+            cancel,
+            native_budget.as_deref_mut(),
+            #[cfg(test)]
+            dense_observer,
+        )?;
         let time_sources = time_sources
             .iter()
             .map(|source| source.checked_ref())

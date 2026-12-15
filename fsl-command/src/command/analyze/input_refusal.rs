@@ -4,23 +4,59 @@
 use super::*;
 use ix_trace_rs::implements;
 
+#[implements("FR-620-AC-21")]
+#[implements("FR-940-AC-83", "FR-254-AC-16", "FR-254-AC-17")]
+#[implements("FR-753-AC-11")]
+pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
+    match failure {
+        PackageRunError::ModelTestPreparation(error) => {
+            crate::command::model_based_test::model_input_error(*error)
+        }
+        PackageRunError::Policy(policy) => RunCause::AnalyzeNotYetImplemented {
+            member: "package",
+            detail: format!(": {policy}"),
+            locus: None,
+            item: None,
+        },
+        PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
+        PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, *refusal),
+        PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::InvalidPackage,
+            cause: refusal.operation_effect_cause().map(str::to_owned),
+            pointer: None,
+            message: refusal.to_string(),
+        },
+        PackageRunError::Pending(pending) => RunCause::AnalyzeNotYetImplemented {
+            member: "package",
+            detail: pending.detail(),
+            locus: pending.locus(),
+            item: pending.item.map(Box::new),
+        },
+        PackageRunError::Document(error) => document_cause(*error),
+        PackageRunError::Composition { node, refusal } => {
+            package_composition_cause(&node, &refusal)
+        }
+    }
+}
+
 /// Missing package forms can still use source settlement. An imported use
 /// refusal or a preparation failure is final, including codec errors that
 /// have no native stop.
-#[implements("FR-531-AC-69", "FR-940-AC-67")]
+#[implements("FR-531-AC-69", "FR-940-AC-67", "FR-940-AC-65")]
 #[implements("FR-752-AC-25")]
 pub(super) fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
     use fsl_eval::simulation::model::PendingPackageForm;
     match failure {
-        PackageRunError::Pending(_) => true,
+        PackageRunError::Pending(_) | PackageRunError::Policy(_) => true,
         PackageRunError::Input(
             PendingPackageForm::InvalidBinding
             | PendingPackageForm::ImportedUse(_)
             | PendingPackageForm::Preparation(_),
         ) => false,
-        PackageRunError::Input(PendingPackageForm::World(failure)) => {
-            !matches!(failure.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(_))
-        }
+        PackageRunError::Input(PendingPackageForm::World(failure)) => !matches!(
+            failure.as_ref(),
+            fsl_package::BareSelectionFailure::NativeJoin(_)
+        ),
         PackageRunError::Input(_) => true,
         _ => false,
     }
