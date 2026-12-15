@@ -22,7 +22,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    rc::Rc,
 };
 
 use arch_lint::{
@@ -443,7 +443,7 @@ struct Source {
     relative: PathBuf,
     module: Vec<String>,
     lines: usize,
-    parsed: Arc<syn::File>,
+    parsed: Rc<syn::File>,
 }
 
 #[implements("FR-059-AC-19")]
@@ -471,7 +471,7 @@ fn read_sources(src: &Path) -> Result<Vec<Source>> {
             _ => {
                 let text = fs::read_to_string(&file).map_err(|error| Error::io(&file, error))?;
                 let parsed = syn::parse_file(&text)
-                    .map(Arc::new)
+                    .map(Rc::new)
                     .map_err(|error| Error::source_parse(&file, error))?;
                 (text, parsed)
             }

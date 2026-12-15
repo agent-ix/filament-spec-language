@@ -809,7 +809,7 @@ fn forbidden_module_lines(
 ) -> Result<BTreeSet<usize>> {
     let parsed = match arch_lint::workspace::shared_syntax_path(path) {
         Some(parsed) => parsed?,
-        None => std::sync::Arc::new(
+        None => std::rc::Rc::new(
             syn::parse_file(text).map_err(|source| Error::source_parse(path, source))?,
         ),
     };
@@ -957,7 +957,7 @@ fn scan_shipped_file(
     };
     let parsed = match arch_lint::workspace::shared_syntax_path(path) {
         Some(parsed) => parsed?,
-        None => std::sync::Arc::new(
+        None => std::rc::Rc::new(
             syn::parse_file(&text).map_err(|source| Error::source_parse(path, source))?,
         ),
     };
@@ -1223,7 +1223,7 @@ pub(crate) fn cfg_test_module_declarations(
             Some(parsed) => parsed?,
             None => {
                 let text = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
-                std::sync::Arc::new(
+                std::rc::Rc::new(
                     syn::parse_file(&text).map_err(|source| Error::source_parse(file, source))?,
                 )
             }
@@ -1552,7 +1552,7 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
                 Some(parsed) => parsed?,
                 None => {
                     let text = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
-                    std::sync::Arc::new(syn::parse_file(&text).map_err(|error| {
+                    std::rc::Rc::new(syn::parse_file(&text).map_err(|error| {
                         Error::new(Code::Usage, format!("{}: {error}", file.display()))
                     })?)
                 }
@@ -1695,7 +1695,7 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
             Some(parsed) => parsed?,
             None => {
                 let text = fs::read_to_string(&lib).map_err(|error| Error::io(&lib, error))?;
-                std::sync::Arc::new(syn::parse_file(&text).map_err(|error| {
+                std::rc::Rc::new(syn::parse_file(&text).map_err(|error| {
                     Error::new(Code::Usage, format!("{}: {error}", lib.display()))
                 })?)
             }

@@ -129,7 +129,7 @@ pub fn source_files(workspace_root: &Path, relative_root: &str) -> Result<Vec<St
 }
 
 /// Read and parse one workspace-relative Rust source file.
-pub fn parse_file(workspace_root: &Path, relative: &str) -> Result<Arc<syn::File>> {
+pub fn parse_file(workspace_root: &Path, relative: &str) -> Result<Rc<syn::File>> {
     if let Some(index) = active_index(workspace_root) {
         return index
             .entry(relative)
@@ -145,13 +145,13 @@ pub fn parse_file(workspace_root: &Path, relative: &str) -> Result<Arc<syn::File
     let path = workspace_root.join(relative);
     let source = std::fs::read_to_string(&path).map_err(|error| Error::io(&path, error))?;
     syn::parse_file(&source)
-        .map(Arc::new)
+        .map(Rc::new)
         .map_err(|error| Error::source_parse(&path, error))
 }
 
 struct SourceEntry {
     text: OnceLock<std::result::Result<Arc<str>, String>>,
-    syntax: OnceLock<std::result::Result<Arc<syn::File>, Arc<syn::Error>>>,
+    syntax: OnceLock<std::result::Result<Rc<syn::File>, Arc<syn::Error>>>,
     path: PathBuf,
 }
 
@@ -166,14 +166,14 @@ impl SourceEntry {
             .clone()
     }
 
-    fn syntax(&self) -> std::result::Result<Arc<syn::File>, Arc<syn::Error>> {
+    fn syntax(&self) -> std::result::Result<Rc<syn::File>, Arc<syn::Error>> {
         self.syntax
             .get_or_init(|| {
                 self.text()
                     .map_err(|error| {
                         Arc::new(syn::Error::new(proc_macro2::Span::call_site(), error))
                     })
-                    .and_then(|text| syn::parse_file(&text).map(Arc::new).map_err(Arc::new))
+                    .and_then(|text| syn::parse_file(&text).map(Rc::new).map_err(Arc::new))
             })
             .clone()
     }
@@ -292,7 +292,7 @@ pub fn shared_text_path(path: &Path) -> Option<Result<Arc<str>>> {
 }
 
 /// Parse a path from the active source snapshot when present.
-pub fn shared_syntax_path(path: &Path) -> Option<Result<Arc<syn::File>>> {
+pub fn shared_syntax_path(path: &Path) -> Option<Result<Rc<syn::File>>> {
     let index = ACTIVE_INDEX.with(|active| active.borrow().as_ref().cloned())?;
     let path = absolute(path).ok()?;
     let entry = index.entries.get(&path)?;
@@ -322,7 +322,7 @@ pub fn shared_text(workspace_root: &Path, relative: &str) -> Option<Result<Arc<s
 }
 
 /// Parse one source file from the active snapshot when present.
-pub fn shared_syntax(workspace_root: &Path, relative: &str) -> Option<Result<Arc<syn::File>>> {
+pub fn shared_syntax(workspace_root: &Path, relative: &str) -> Option<Result<Rc<syn::File>>> {
     active_index(workspace_root).map(|index| {
         let entry = index.entry(relative).ok_or_else(|| {
             Error::new(

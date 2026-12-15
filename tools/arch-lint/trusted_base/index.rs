@@ -12,7 +12,7 @@ use std::{
     ops::ControlFlow,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    rc::Rc,
 };
 
 use arch_lint::walk::{walk_modules, Entry, ModuleVisitor};
@@ -52,7 +52,7 @@ pub(super) struct Target {
 pub(super) struct SourceFile {
     /// Relative to the workspace root, `/`-separated.
     pub(super) relative: String,
-    pub(super) syntax: Arc<syn::File>,
+    pub(super) syntax: Rc<syn::File>,
 }
 
 /// One module: a file or an inline `mod`.
@@ -430,7 +430,7 @@ impl Index {
         let items = syntax.items.clone();
         self.files.push(SourceFile {
             relative: relative_to(root, file),
-            syntax: Arc::clone(&syntax),
+            syntax: Rc::clone(&syntax),
         });
         let module = self.add_module(target, path, file_id, parent);
         let directory = file.parent().unwrap_or(root);
