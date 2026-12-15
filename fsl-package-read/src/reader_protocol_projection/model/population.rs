@@ -73,13 +73,13 @@ impl ReaderBuilder<'_, '_> {
         let mut selected = None;
         for (population, members) in package.population_declarations() {
             self.work(1)?;
-            for member in members {
-                if self.contains_effective(&ancestors, member)? {
-                    if selected.replace(population).is_some() {
-                        return Err(unavailable());
-                    }
-                    break;
-                }
+            let covered = fsl_semantics::model::state::population_covers(
+                members,
+                |member| self.contains_effective(&[object], member),
+                |member| self.contains_effective(&ancestors[1..], member),
+            )?;
+            if covered && selected.replace(population).is_some() {
+                return Err(unavailable());
             }
         }
         let declaration = selected.ok_or_else(unavailable)?;

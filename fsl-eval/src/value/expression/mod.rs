@@ -21,6 +21,7 @@ pub use application_observation::{
 };
 use application_observation::{ApplicationObserver, OperationCapture};
 mod bare;
+mod population;
 #[cfg(feature = "test-support")]
 pub use bare::funded_state::evaluate_funded_state_clause;
 pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
@@ -956,21 +957,12 @@ fn evaluate_state_clause_frame_diagnostic_using<
 
     let (meter, session, identity) = invocation;
     use filament_checked::model::observation::Observation;
-    for bound in clause.population_bounds() {
-        for instant in [&observations.current, &observations.pre, &observations.post]
-            .into_iter()
-            .flatten()
-        {
-            if let Some(refusal) =
-                evaluate::authored_bound_refusal(&instant.borrow().environment, bound)?
-            {
-                return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-                    cause: fsl_foundation::budget::DiagnosticStop::KernelRefused(refusal),
-                    location: None,
-                    locus: None,
-                });
-            }
-        }
+    if let Some(refusal) = population::authored_refusal(clause.population_bounds(), observations)? {
+        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: fsl_foundation::budget::DiagnosticStop::KernelRefused(refusal),
+            location: None,
+            locus: None,
+        });
     }
     let current = match clause.observation() {
         Observation::Current => observations.current.as_ref(),
@@ -3989,21 +3981,14 @@ pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
     // FR-380-AC-7: an observation listing more objects of a bounded
     // population the clause ranges over than its maximum refuses before
     // any charge, whether or not a `reaches` of the body is evaluated.
-    for bound in setup.declaration.population_bounds() {
-        for instant in [&observations.current, &observations.pre, &observations.post]
-            .into_iter()
-            .flatten()
-        {
-            if let Some(refusal) = evaluate::authored_bound_refusal(&instant.environment, bound)
-                .map_err(CallFailure::Fault)?
-            {
-                return Ok(ClauseEvaluation::new(
-                    evaluate::refused_evaluation(refusal),
-                    setup.trail,
-                    setup.receiver_path,
-                ));
-            }
-        }
+    if let Some(refusal) = population::authored_refusal(
+        setup.declaration.population_bounds(), observations,
+    ).map_err(CallFailure::Fault)? {
+        return Ok(ClauseEvaluation::new(
+            evaluate::refused_evaluation(refusal),
+            setup.trail,
+            setup.receiver_path,
+        ));
     }
     let mut env = s6a::protocol_clause::ProtocolClauseEnv::new(
         package,

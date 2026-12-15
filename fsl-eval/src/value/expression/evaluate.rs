@@ -591,16 +591,6 @@ pub(super) fn refused_evaluation(refusal: Refusal) -> Evaluation {
     }
 }
 
-/// The refusal [`check_authored_bound`] gives, when `objects` lists more
-/// objects of the population than `bound` allows.
-#[implements("FR-380-AC-7")]
-pub(super) fn authored_bound_refusal(
-    objects: &ObjectEnvironment,
-    bound: &AuthoredBound,
-) -> Result<Option<Refusal>, InternalFault> {
-    population_bound_refusal(objects, &bound.population, bound.maximum)
-}
-
 #[implements("FR-380-AC-7")]
 pub(super) fn population_bound_refusal(
     objects: &ObjectEnvironment,

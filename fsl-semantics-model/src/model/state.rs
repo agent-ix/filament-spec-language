@@ -187,10 +187,13 @@ impl ModelDeclarationTable {
         Option<&'a AuthoredBound>,
     )> {
         let covers = |member: &DeclarationKey| {
-            self.types.iter().any(|(identity, declared)| {
-                declared == member
-                    && (identity == target || conforms(target.clone(), identity.clone()))
-            })
+            let identities = self.types.iter()
+                .filter_map(|(identity, declared)| (declared == member).then_some(identity));
+            population_covers(
+                identities,
+                |identity| Ok::<_, Infallible>(identity == target),
+                |identity| Ok(conforms(target.clone(), identity.clone())),
+            ).unwrap_or_else(|never| match never {})
         };
         self.population_domains()
             .filter(|(_, population, _)| population.member_types.iter().any(covers))
@@ -237,6 +240,26 @@ impl ModelDeclarationTable {
             })
             .collect()
     }
+}
+
+/// A population covers the target when a member is the target or one of its
+/// supertypes. Each caller supplies the identity and conformance operations
+/// of its own admitted type environment.
+///
+/// # Errors
+/// Propagates the first declined comparison from a metered caller.
+#[implements("FR-104-AC-5")]
+pub fn population_covers<'a, E>(
+    members: impl IntoIterator<Item = &'a EffectiveId>,
+    mut same: impl FnMut(&EffectiveId) -> Result<bool, E>,
+    mut supertype: impl FnMut(&EffectiveId) -> Result<bool, E>,
+) -> Result<bool, E> {
+    for member in members {
+        if same(member)? || supertype(member)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 type PopulationCandidate = (EffectiveId, usize, Option<u64>);

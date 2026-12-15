@@ -11,8 +11,7 @@
 mod join;
 #[cfg(feature = "test-support")]
 pub(super) mod funded_state;
-mod population;
-use population::projected_refusal;
+use super::population::projected_refusal;
 pub(crate) use join::{
     evaluate_join_predicate, evaluate_prepared_package_join_with_points_diagnostic,
 };
