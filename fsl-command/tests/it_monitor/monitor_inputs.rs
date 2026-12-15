@@ -5,8 +5,8 @@
 //! trace subject and their temporal clauses.
 
 use crate::counter::CounterStarts as _;
-use fsl_eval::temporal::evidence::TraceBinding;
 use crate::shared_world::ModelDocuments;
+use fsl_eval::temporal::evidence::TraceBinding;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
