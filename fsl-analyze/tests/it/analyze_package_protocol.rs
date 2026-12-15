@@ -4536,7 +4536,14 @@ fn the_ra_litmus_claim_has_source_and_package_route_parity() {
 
     let package = package_run(&ws, &source_request);
     assert_eq!(label(&package.item(0)), "refuted", "{}", package.document());
-    assert_eq!(package.item(0), source.item(0));
+    let item = package.item(0);
+    let diagnostic = &item["load_buffering_diagnostics"];
+    assert_eq!(diagnostic["owner"], "memory.load-buffering-shape");
+    assert_eq!(diagnostic["status"], "incomplete");
+    assert_eq!(diagnostic["cause"]["setting"], "analysis.retained_bytes");
+    assert_eq!(diagnostic["cause"]["value"], "0");
+    assert_eq!(diagnostic["warnings"], json!([]));
+    assert_eq!(item, source.item(0));
     assert_eq!(package.exit, source.exit);
 }
 

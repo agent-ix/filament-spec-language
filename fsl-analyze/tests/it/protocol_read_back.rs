@@ -236,8 +236,8 @@ fn loop_proof_items_settle_over_the_program_read_back() {
         );
         if !expected.is_empty() {
             assert_eq!(
-                label(&complete.item(0)),
-                *expected,
+                complete.item(0)["record"]["result"].as_str(),
+                Some(*expected),
                 "{case}: {}",
                 complete.document()
             );
@@ -256,8 +256,8 @@ fn loop_proof_items_settle_over_the_program_read_back() {
             // `failed` at S6c on the source route. This is an existing source
             // capability gap the shared front end does not change.
             assert_eq!(
-                label(&graph_only.item(0)),
-                "failed",
+                graph_only.item(0)["record"]["result"].as_str(),
+                Some("failed"),
                 "{case} (graph-only): {}",
                 graph_only.document()
             );
