@@ -54,6 +54,8 @@ pub(crate) use fsl_package_read::composition_view::{
 #[cfg(test)]
 pub(crate) use fsl_package_read::evaluation_view::ViewFailure;
 #[cfg(test)]
+pub(crate) use fsl_package_read::internal::package_admission::admit_checked_package;
+#[cfg(test)]
 pub(crate) use fsl_package_read::protocol_occurrence::OccurrenceRefusal;
 #[cfg(test)]
 pub(crate) use fsl_package_read::reader_protocol_projection::{
