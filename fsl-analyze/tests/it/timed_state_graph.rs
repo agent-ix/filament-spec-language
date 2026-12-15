@@ -216,7 +216,7 @@ fn a_timed_unique_path_counts_step_sequences() {
 /// FR-852-AC-4, FSpec FR-712-AC-4 (negative): EN-1 is no candidate for a
 /// timed state-graph item, and a state budget settles `incomplete`.
 #[trace("TC-2412", "FR-852-AC-4")]
-#[trace("TC-2412", "FSpec-FR-712-AC-4")]
+#[trace("TC-2412", "FSpec-FR-712-AC-4", "FR-289-AC-3")]
 #[trace("FR-621-AC-37")]
 #[test]
 fn en_1_is_no_candidate_and_a_budget_stops_the_zone_search() {
@@ -292,6 +292,7 @@ fn digital_clocks_decide_timed_state_graph_items_on_en_1() {
     assert_eq!(label(&proved), "proved", "{proved}");
     assert_eq!(proved["record"]["backend"], "en-1", "{proved}");
     assert_eq!(proved["record"]["basis"]["type"], "exhaustive", "{proved}");
+    assert_eq!(proved["record"]["certification"], "uncertified", "{proved}");
     let evidence = &proved["record"]["evidence"];
     assert_eq!(evidence["arm"], "witness", "{proved}");
     let paths = evidence["paths"].as_array().expect("witness paths");

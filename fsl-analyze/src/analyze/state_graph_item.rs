@@ -18,7 +18,6 @@ use std::num::NonZeroUsize;
 use super::accounting;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -27,20 +26,17 @@ use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::model::{
     claim_start, ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
-    PendingClauseForm, TimedState, TimedSubjectRefusal, TimedSystem, TimedVacuity,
+    PendingClauseForm, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::RequestIndex;
-use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     CertificateChecker, CertificateRule, CertifiedItem, Combined, GraphEvidence,
-    GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, InstanceRecordStep,
-    InstanceVerdict, ModelTraceSubject, ProfileSelection, ReplayRefusal, ReplayRequestWire,
-    ReplayResult, ReplaySource, RequestTargetWire, StateGraphCertificateDecision,
+    InstanceRecordStep, InstanceVerdict, ReplayRefusal, StateGraphCertificateDecision,
     StateGraphCertificateForm, StateGraphInstanceOutcome, StateGraphOutcome,
-    StateGraphPropertyForm, StateGraphRecord, SubjectIdentity, TerminalValue, TrapClosure,
-    WitnessPath, ZoneCertificateRequest, ZoneCertificateVerdict,
+    StateGraphPropertyForm, StateGraphRecord, TerminalValue, TrapClosure, WitnessPath,
+    ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use fsl_replay_engine::graph_replay_preparation::{GraphReplaySource as Source, GraphRunRequest};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -56,7 +52,6 @@ use super::{
     SourceProvision, SubjectBinding, TemporalItem,
 };
 use crate::analyze::settlement;
-use crate::model_check::digitisable::{digitisation_decline, DigitalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::{StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest};
 use crate::zone_check::{
@@ -181,18 +176,6 @@ struct Run<'r, 'a> {
 pub type AlterEvidence = fn(&mut GraphEvidence);
 
 impl<'a> Run<'_, 'a> {
-    /// The span of the claim's declaration, which only the source route's
-    /// graph keeps: the package route rebuilds the claim without its facts.
-    fn claim_span(&self) -> Option<fsl_foundation::Span> {
-        match &self.source {
-            Source::Checked { package, .. } => package
-                .checker_record()
-                .state_graph_claim_facts_of(self.claim)
-                .map(|facts| facts.span()),
-            Source::Bytes { .. } => None,
-        }
-    }
-
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
@@ -1442,43 +1425,6 @@ fn settle_native_graph_candidate(
     record.ok_or_else(fault)
 }
 
-fn replay_instance(
-    read: &Run<'_, '_>,
-    evidence: GraphEvidence,
-    certificate: Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
-    reading: &fsl_replay::TimedReplay,
-    cancel: &Cancel,
-    output_owner: &mut OutputAdmission,
-) -> Result<GraphReplayResult, Box<ReplayRefusal>> {
-    let data = graph_replay_data(read, &evidence, certificate, cancel)?;
-    let selected = fsl_replay::checked_subject(&read.simulation(), read.form.proof_bounds.clone())
-        .ok_or_else(|| {
-            Box::new(ReplayRefusal::Fault(InternalFault::new(
-                "analyze",
-                "graph-checked-owner",
-            )))
-        })?;
-    let claim = read.claim.occurrence().ok_or_else(|| {
-        Box::new(ReplayRefusal::Fault(InternalFault::new(
-            "analyze",
-            "graph-claim-occurrence",
-        )))
-    })?;
-    data.check(
-        &selected,
-        None,
-        claim,
-        Some(reading),
-        read.form.limits,
-        cancel,
-        output_owner,
-    )
-    .map_err(Box::new)
-}
-
-/// FR-850, FR-940: the EN-1 item over a state-graph claim on the package
-/// route. The claim is the package form of the occurrence its `claim_names`
-/// row names ([`PackageModelInput::state_graph_claim`]), the model system is
 /// built from the package route's model-check input, every predicate is read
 /// through the evaluator port, and an instance's evidence replays from the
 /// package bytes and the handoff supply, never from a source provision.
