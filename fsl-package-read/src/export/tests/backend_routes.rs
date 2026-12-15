@@ -113,8 +113,14 @@ fn config_version_export_order_duplicates_and_unknown_items_preserve_results() {
     let package = config_version_package(false);
     let [bump, parent] = selected(&package);
     let baseline = export_bindings(&package, &[bump.clone(), parent.clone()]);
-    let unknown =
-        OccurrenceKey::declaration(filament_exact::NodeKey::new("foreign", Vec::new(), 0).unwrap());
+    let unknown = OccurrenceKey::declaration(
+        filament_exact::NodeKey::new(
+            "foreign",
+            vec![filament_exact::PathSegment::Text("unknown".to_owned())],
+            0,
+        )
+        .unwrap(),
+    );
     let mixed = export_bindings(&package, &[parent, unknown.clone(), bump.clone(), bump]);
     assert_eq!(mixed.len(), 4, "every request retains one result");
     assert_eq!(mixed[0], baseline[1]);
