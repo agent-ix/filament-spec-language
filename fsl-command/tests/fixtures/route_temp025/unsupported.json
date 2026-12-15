@@ -1,0 +1,37 @@
+{
+  "format": "native-analyze/1",
+  "request": {
+    "documents": [
+      {
+        "file": "start.json"
+      }
+    ],
+    "engine_set": "empty",
+    "items": [
+      {
+        "claim": "Bounded"
+      }
+    ],
+    "models": [
+      {
+        "format": "semantic-ir/2.0.0",
+        "source": {
+          "authority": "contracts",
+          "document": "CounterInput",
+          "file": "counter.json",
+          "formal_revision": 1,
+          "identity": "counter-reference"
+        }
+      }
+    ],
+    "program": {
+      "source": {
+        "authority": "contracts",
+        "document": "TemporalOutcomes",
+        "file": "workflow.fsl",
+        "formal_revision": 1,
+        "identity": "qsl-4331-temp025"
+      }
+    }
+  }
+}
