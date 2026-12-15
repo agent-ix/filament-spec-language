@@ -1001,21 +1001,6 @@ pub(super) fn admit(
     snapshot: Option<&str>,
     stage: &fsl_replay::spine::SpineLimits,
 ) -> Result<AdmittedCommandPackage> {
-    let (core, budget, mut intake) = admit_core_cached(
-        directory, request, package, dependent_bytes, files.len(), stage, cache,
-    )?;
-    finish_admit_files(core, budget, &mut intake, request, files, stage)
-}
-
-fn admit_core_cached<'d>(
-    directory: &'d Path,
-    request: &wire::Request,
-    package: &wire::RunPackageSelection,
-    dependent_bytes: usize,
-    observations: usize,
-    stage: &fsl_replay::spine::SpineLimits,
-    cache: Option<&AdmissionCache>,
-) -> Result<(AdmissionCore, filament_contract_model::NativeJoinBudget, super::Intake<'d>)> {
     admit_cached(
         directory,
         request,
@@ -1064,6 +1049,21 @@ pub(super) fn admit_files(
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
 ) -> Result<AdmittedCommandPackage> {
+    let (core, budget, mut intake) = admit_core_cached(
+        directory, request, package, dependent_bytes, files.len(), stage, cache,
+    )?;
+    finish_admit_files(core, budget, &mut intake, request, files, stage)
+}
+
+fn admit_core_cached<'d>(
+    directory: &'d Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    observations: usize,
+    stage: &fsl_replay::spine::SpineLimits,
+    cache: Option<&AdmissionCache>,
+) -> Result<(AdmissionCore, filament_contract_model::NativeJoinBudget, super::Intake<'d>)> {
     let cached = cache.and_then(AdmissionCache::get);
     let (core, budget, intake) = match cached {
         Some(core) => {
