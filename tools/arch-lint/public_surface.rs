@@ -11,6 +11,7 @@ use filament_walk::{walk, Children, Walk};
 use ix_trace_rs::implements;
 use syn::parse::{Parse, ParseStream};
 use syn::visit::Visit;
+use syn::visit_mut::VisitMut;
 use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
@@ -827,20 +828,38 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         }
     }
     let value_shapes = resolve_value_shapes(&items, pending_value_types, &type_paths, &resolver);
+    let mut local_constructions = BTreeSet::new();
     for consumer in &packages {
         let mut aliases = consumer.dependencies.clone();
         aliases.extend(consumer.dev_dependencies.clone());
+        let shipped = consumer.lib_root.as_ref().map(|root| active_source_files(&workspace_root, root)).transpose()?.unwrap_or_default();
+        let all_sources = consumer.lib_root.as_ref().map(|root| active_source_files_including_tests(&workspace_root, root)).transpose()?.unwrap_or_default();
+        let mut local_sources = Vec::new();
         for source in source_files(&workspace_root, &consumer.root.join("src"), false)? {
+            let canonical = fs::canonicalize(&source).map_err(|error| format!("io: {error} ({})", source.display()))?;
+            if !all_sources.contains(&canonical) {
+                continue;
+            }
+            let mut syntax = syntax_file(&workspace_root, &source)?;
+            let test_references = file_uses(
+                &syntax, &aliases, &type_paths, &item_index, &trait_items_by_owner, &value_shapes, &resolver,
+            );
+            for reference in test_references.into_iter().filter(|usage| usage.reference.package != consumer.name) {
+                mark_reference(&item_index, &items, &resolver, &reference, &mut test_uses);
+            }
+            if !shipped.contains(&canonical) {
+                continue;
+            }
+            ProductionSyntax.visit_file_mut(&mut syntax);
             let source_uses = file_uses(
-                &workspace_root,
-                &source,
+                &syntax,
                 &aliases,
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
                 &value_shapes,
                 &resolver,
-            )?;
+            );
             for reference in source_uses
                 .into_iter()
                 .filter(|usage| usage.reference.package != consumer.name)
@@ -853,26 +872,36 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                     &mut production_uses,
                 );
             }
+            local_sources.push((module_path(&consumer.root.join("src"), &source), syntax));
         }
+        local_constructions.extend(locally_constructed_variants(consumer, &local_sources, &resolver));
         // An integration target is a separate crate and can import its own
         // package's library as well as normal and development dependencies.
         if consumer.lib_root.is_some() {
             aliases.insert(consumer.library_name.clone(), consumer.name.clone());
         }
         for source in source_files(&workspace_root, &consumer.root.join("tests"), true)? {
+            let syntax = syntax_file(&workspace_root, &source)?;
             let source_uses = file_uses(
-                &workspace_root,
-                &source,
+                &syntax,
                 &aliases,
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
                 &value_shapes,
                 &resolver,
-            )?;
+            );
             for reference in source_uses {
                 mark_reference(&item_index, &items, &resolver, &reference, &mut test_uses);
             }
+        }
+    }
+
+    for variant in local_constructions {
+        let Some((owner, _)) = variant.path.rsplit_once("::") else { continue; };
+        let parent = ApiKey { package: variant.package.clone(), kind: "enum".into(), path: owner.into() };
+        if production_uses.contains(&parent) {
+            production_uses.insert(variant);
         }
     }
 
@@ -1371,14 +1400,26 @@ struct ActiveSources<'a> {
     root: &'a Path,
     files: BTreeSet<PathBuf>,
     open: BTreeSet<PathBuf>,
+    include_tests: bool,
 }
 
 #[implements("FR-060-AC-11", "FR-356-AC-10")]
 fn active_source_files(root: &Path, target: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    active_source_files_with_mode(root, target, false)
+}
+
+#[implements("FR-060-AC-10", "FR-060-AC-11")]
+fn active_source_files_including_tests(root: &Path, target: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    active_source_files_with_mode(root, target, true)
+}
+
+#[implements("FR-060-AC-10", "FR-060-AC-11", "FR-356-AC-10")]
+fn active_source_files_with_mode(root: &Path, target: &Path, include_tests: bool) -> Result<BTreeSet<PathBuf>, String> {
     let mut sources = ActiveSources {
         root,
         files: BTreeSet::new(),
         open: BTreeSet::new(),
+        include_tests,
     };
     match walk(
         &mut sources,
@@ -1428,7 +1469,7 @@ impl Walk for ActiveSources<'_> {
                     Ok(syntax) => syntax,
                     Err(error) => return ControlFlow::Break(error),
                 };
-                if !crate::walk::has_cfg_test(&syntax.attrs) {
+                if self.include_tests || !crate::walk::has_cfg_test(&syntax.attrs) {
                     children.push(ActiveSourceNode::Items {
                         location,
                         items: syntax.items,
@@ -1443,7 +1484,7 @@ impl Walk for ActiveSources<'_> {
                 }));
             }
             ActiveSourceNode::Item { location, item } => {
-                if item_attributes(&item).is_some_and(crate::walk::has_cfg_test) {
+                if !self.include_tests && item_attributes(&item).is_some_and(crate::walk::has_cfg_test) {
                     return ControlFlow::Continue(None);
                 }
                 match *item {
@@ -3232,23 +3273,211 @@ fn type_path(ty: &syn::Type) -> Option<Vec<String>> {
 }
 
 #[implements("FR-060-AC-11")]
+fn locally_constructed_variants(
+    package: &Package,
+    sources: &[(Vec<String>, syn::File)],
+    resolver: &WorkspaceResolver<'_>,
+) -> BTreeSet<ApiKey> {
+    struct Constructors<'a, 'r> {
+        package: &'a str,
+        resolver: &'a WorkspaceResolver<'r>,
+        module: Vec<String>,
+        owner: Option<Vec<String>>,
+        units: BTreeSet<ApiKey>,
+        constructed: BTreeSet<ApiKey>,
+    }
+    impl Constructors<'_, '_> {
+        #[implements("FR-060-AC-11")]
+        fn record(&mut self, path: &syn::Path, unit_only: bool) {
+            let segments: Vec<_> = path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+            let mut candidates = Vec::new();
+            match segments.first().map(String::as_str) {
+                Some("Self") => {
+                    if let Some(owner) = &self.owner {
+                        let mut target = owner.clone(); target.extend(segments[1..].iter().cloned()); candidates.push(target);
+                    }
+                }
+                Some("crate" | "self" | "super") => candidates.push(normalize_use_path(&self.module, &segments)),
+                _ => {
+                    let mut relative = self.module.clone(); relative.extend(segments.iter().cloned()); candidates.push(relative);
+                    candidates.push(segments);
+                }
+            }
+            for candidate in candidates {
+                let resolved = self.resolver.resolve(self.package, &candidate, UseNamespace::Value);
+                if resolved.targets.is_empty() { continue; }
+                if resolved.targets.len() == 1 {
+                    if let Some(target) = resolved.targets.into_iter().next() {
+                        if target.package == self.package && target.kind == "variant" && (!unit_only || self.units.contains(&target)) {
+                            self.constructed.insert(target);
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    impl<'ast> Visit<'ast> for Constructors<'_, '_> {
+        #[implements("FR-060-AC-11")]
+        fn visit_item_mod(&mut self, item: &'ast ItemMod) {
+            self.module.push(item.ident.to_string()); syn::visit::visit_item_mod(self, item); self.module.pop();
+        }
+        #[implements("FR-060-AC-11")]
+        fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+            for variant in &item.variants {
+                if matches!(variant.fields, syn::Fields::Unit) && !crate::walk::has_cfg_test(&variant.attrs) {
+                    let mut path = self.module.clone(); path.push(item.ident.to_string()); path.push(variant.ident.to_string());
+                    self.units.insert(ApiKey { package: self.package.into(), kind: "variant".into(), path: path.join("::") });
+                }
+            }
+        }
+        #[implements("FR-060-AC-11")]
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            let owner = self.owner.take();
+            self.owner = type_path(&item.self_ty).map(|path| {
+                let mut candidate = self.module.clone(); candidate.extend(path.iter().cloned());
+                self.resolver.resolve(self.package, &candidate, UseNamespace::Type).targets.into_iter().next()
+                    .map(|target| target.path.split("::").map(str::to_owned).collect())
+                    .unwrap_or_else(|| normalize_use_path(&self.module, &path))
+            });
+            syn::visit::visit_item_impl(self, item); self.owner = owner;
+        }
+        #[implements("FR-060-AC-11")]
+        fn visit_expr_path(&mut self, expression: &'ast syn::ExprPath) {
+            self.record(&expression.path, true); syn::visit::visit_expr_path(self, expression);
+        }
+        #[implements("FR-060-AC-11")]
+        fn visit_expr_call(&mut self, expression: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(path) = expression.func.as_ref() { self.record(&path.path, false); }
+            syn::visit::visit_expr_call(self, expression);
+        }
+        #[implements("FR-060-AC-11")]
+        fn visit_expr_struct(&mut self, expression: &'ast syn::ExprStruct) {
+            self.record(&expression.path, false); syn::visit::visit_expr_struct(self, expression);
+        }
+    }
+    let mut collector = Constructors { package: &package.name, resolver, module: Vec::new(), owner: None, units: BTreeSet::new(), constructed: BTreeSet::new() };
+    // Unit-variant declarations must be known before reading another file's bodies.
+    for (module, syntax) in sources { collector.module = module.clone(); collector.visit_file(syntax); }
+    collector.constructed.clear();
+    for (module, syntax) in sources { collector.module = module.clone(); collector.visit_file(syntax); }
+    collector.constructed
+}
+
+/// All collectors consume this same production-only syntax tree.
+struct ProductionSyntax;
+
+impl VisitMut for ProductionSyntax {
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
+    fn visit_local_mut(&mut self, local: &mut syn::Local) {
+        if crate::walk::has_cfg_test(&local.attrs) { local.pat = syn::parse_quote!(_); local.init = None; }
+        else { syn::visit_mut::visit_local_mut(self, local); }
+    }
+
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
+    fn visit_file_mut(&mut self, file: &mut syn::File) {
+        if crate::walk::has_cfg_test(&file.attrs) { file.items.clear(); }
+        else { syn::visit_mut::visit_file_mut(self, file); }
+    }
+
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
+    fn visit_item_mut(&mut self, item: &mut Item) {
+        if item_attributes(item).is_some_and(crate::walk::has_cfg_test) {
+            *item = Item::Verbatim(proc_macro2::TokenStream::new());
+        } else { syn::visit_mut::visit_item_mut(self, item); }
+    }
+
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
+    fn visit_impl_item_mut(&mut self, item: &mut syn::ImplItem) {
+        let attrs = match item {
+            syn::ImplItem::Const(item) => &item.attrs,
+            syn::ImplItem::Fn(item) => &item.attrs,
+            syn::ImplItem::Type(item) => &item.attrs,
+            syn::ImplItem::Macro(item) => &item.attrs,
+            _ => return,
+        };
+        if crate::walk::has_cfg_test(attrs) { *item = syn::ImplItem::Verbatim(proc_macro2::TokenStream::new()); }
+        else { syn::visit_mut::visit_impl_item_mut(self, item); }
+    }
+
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
+    fn visit_trait_item_mut(&mut self, item: &mut syn::TraitItem) {
+        let attrs = match item {
+            syn::TraitItem::Const(item) => &item.attrs,
+            syn::TraitItem::Fn(item) => &item.attrs,
+            syn::TraitItem::Type(item) => &item.attrs,
+            syn::TraitItem::Macro(item) => &item.attrs,
+            _ => return,
+        };
+        if crate::walk::has_cfg_test(attrs) { *item = syn::TraitItem::Verbatim(proc_macro2::TokenStream::new()); }
+        else { syn::visit_mut::visit_trait_item_mut(self, item); }
+    }
+
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
+    fn visit_field_mut(&mut self, field: &mut syn::Field) {
+        if crate::walk::has_cfg_test(&field.attrs) { field.ty = syn::parse_quote!(()); }
+        else { syn::visit_mut::visit_field_mut(self, field); }
+    }
+
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
+    fn visit_variant_mut(&mut self, variant: &mut syn::Variant) {
+        if crate::walk::has_cfg_test(&variant.attrs) { variant.fields = syn::Fields::Unit; variant.discriminant = None; }
+        else { syn::visit_mut::visit_variant_mut(self, variant); }
+    }
+
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
+    fn visit_fn_arg_mut(&mut self, argument: &mut syn::FnArg) {
+        if let syn::FnArg::Typed(argument) = argument {
+            if crate::walk::has_cfg_test(&argument.attrs) { argument.ty = Box::new(syn::parse_quote!(())); return; }
+        }
+        syn::visit_mut::visit_fn_arg_mut(self, argument);
+    }
+
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
+    fn visit_expr_mut(&mut self, expression: &mut syn::Expr) {
+        let attrs: &[Attribute] = match expression {
+            syn::Expr::Array(v) => &v.attrs, syn::Expr::Assign(v) => &v.attrs,
+            syn::Expr::Async(v) => &v.attrs, syn::Expr::Await(v) => &v.attrs,
+            syn::Expr::Binary(v) => &v.attrs, syn::Expr::Block(v) => &v.attrs,
+            syn::Expr::Break(v) => &v.attrs, syn::Expr::Call(v) => &v.attrs,
+            syn::Expr::Cast(v) => &v.attrs, syn::Expr::Closure(v) => &v.attrs,
+            syn::Expr::Const(v) => &v.attrs, syn::Expr::Continue(v) => &v.attrs,
+            syn::Expr::Field(v) => &v.attrs, syn::Expr::ForLoop(v) => &v.attrs,
+            syn::Expr::Group(v) => &v.attrs, syn::Expr::If(v) => &v.attrs,
+            syn::Expr::Index(v) => &v.attrs, syn::Expr::Infer(v) => &v.attrs,
+            syn::Expr::Let(v) => &v.attrs, syn::Expr::Lit(v) => &v.attrs,
+            syn::Expr::Loop(v) => &v.attrs, syn::Expr::Macro(v) => &v.attrs,
+            syn::Expr::Match(v) => &v.attrs, syn::Expr::MethodCall(v) => &v.attrs,
+            syn::Expr::Paren(v) => &v.attrs, syn::Expr::Path(v) => &v.attrs,
+            syn::Expr::Range(v) => &v.attrs, syn::Expr::RawAddr(v) => &v.attrs,
+            syn::Expr::Reference(v) => &v.attrs, syn::Expr::Repeat(v) => &v.attrs,
+            syn::Expr::Return(v) => &v.attrs, syn::Expr::Struct(v) => &v.attrs,
+            syn::Expr::Try(v) => &v.attrs, syn::Expr::TryBlock(v) => &v.attrs,
+            syn::Expr::Tuple(v) => &v.attrs, syn::Expr::Unary(v) => &v.attrs,
+            syn::Expr::Unsafe(v) => &v.attrs, syn::Expr::While(v) => &v.attrs,
+            syn::Expr::Yield(v) => &v.attrs, _ => &[],
+        };
+        if crate::walk::has_cfg_test(attrs) { *expression = syn::parse_quote!(()); }
+        else { syn::visit_mut::visit_expr_mut(self, expression); }
+    }
+}
+
+#[implements("FR-060-AC-11")]
 fn file_uses(
-    workspace_root: &Path,
-    path: &Path,
+    syntax: &syn::File,
     aliases: &BTreeMap<String, String>,
     type_paths: &BTreeSet<Reference>,
     item_index: &ItemIndex,
     trait_items_by_owner: &BTreeMap<Reference, Vec<Reference>>,
     value_shapes: &BTreeMap<Reference, ReturnShape>,
     resolver: &WorkspaceResolver<'_>,
-) -> Result<BTreeSet<WorkspaceUse>, String> {
-    let syntax = syntax_file(workspace_root, path)?;
+) -> BTreeSet<WorkspaceUse> {
     let mut imports = ImportCollector {
         dependencies: aliases,
         local_aliases: BTreeMap::new(),
         references: BTreeSet::new(),
     };
-    imports.visit_file(&syntax);
+    imports.visit_file(syntax);
     let mut visitor = UseVisitor {
         dependencies: aliases,
         local_aliases: &imports.local_aliases,
@@ -3273,9 +3502,9 @@ fn file_uses(
             })
             .collect(),
     };
-    LocalStructCollector { uses: &mut visitor }.visit_file(&syntax);
-    visitor.visit_file(&syntax);
-    Ok(visitor.references)
+    LocalStructCollector { uses: &mut visitor }.visit_file(syntax);
+    visitor.visit_file(syntax);
+    visitor.references
 }
 
 struct ImportCollector<'a> {
@@ -6451,6 +6680,30 @@ mod tests {
             !scan.unused.contains_key(&key),
             "locally constructed variant of a foreign-consumed enum is used"
         );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-10", "FR-060-AC-11")]
+    fn qsl4755_cause1_test_imports_and_types_never_seed_production_use() {
+        let root = workspace_use_fixture("#[cfg(test)] use provider::Only; #[cfg(test)] struct Context { value: provider::Only } #[cfg(test)] mod checks { use provider::Support; fn exercise() { let _ = Support; } } fn shipped() { provider::live(); }", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Only; #[cfg(feature = \"test-support\")] pub struct Support; pub fn live() {}").expect("provider");
+        let scan = scan_public_surface(root.path()).expect("channel scan");
+        for (kind, path, unused) in [("struct", "Only", true), ("struct", "Support", false), ("function", "live", false)] {
+            let key = ApiKey { package: "provider".into(), kind: kind.into(), path: path.into() };
+            assert_eq!(scan.unused.contains_key(&key), unused, "production/test channel for {path}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_cause4_requires_real_local_construction_and_foreign_enum_use() {
+        let root = workspace_use_fixture("fn inspect(_: &provider::Cause) {}", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub enum Cause { Built, Dormant, PatternOnly, TestOnly, Tuple(usize), Named { value: usize } } pub enum Local { Built } fn produce() { let _ = Cause::Built; let _ = Cause::Tuple(1); let _ = Cause::Named { value: 1 }; let _ = Local::Built; } fn inspect(cause: Cause) { if let Cause::PatternOnly = cause {} } #[cfg(test)] fn test() { let _ = Cause::TestOnly; }").expect("provider");
+        let scan = scan_public_surface(root.path()).expect("construction scan");
+        for (path, unused) in [("Cause::Built", false), ("Cause::Tuple", false), ("Cause::Named", false), ("Cause::Dormant", true), ("Cause::PatternOnly", true), ("Cause::TestOnly", true), ("Local::Built", true)] {
+            let key = ApiKey { package: "provider".into(), kind: "variant".into(), path: path.into() };
+            assert_eq!(scan.unused.contains_key(&key), unused, "local construction qualification for {path}");
+        }
     }
 
     fn workspace_use_fixture(source: &str, integration: &str) -> tempfile::TempDir {
