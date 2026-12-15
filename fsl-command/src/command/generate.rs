@@ -1319,6 +1319,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     /// [`GeneratePackageItemError::FunctionClauseUnread`] when the identity
     /// supply or the function's projection is refused: the extent is never
     /// guessed.
+    #[implements("FR-255-AC-19")]
     fn function_clause_extent(
         &self,
         claim: &fsl_analyze::analyze::document::ValueClaim,
