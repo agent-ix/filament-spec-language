@@ -234,7 +234,7 @@ fn event_position_world(target: u8, horizon: u8, guard: &str) -> World {
 }
 
 /// Take the analyzer's complete evidence document for the sole instance.
-fn analyzed_arm(world: &World, expected: &str) -> Value {
+fn analyzed_arm(world: &World, expected: &str, deadlock_freedom: &str) -> Value {
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
 
     let ws = Workspace::new("hp5-closed-replay");
@@ -253,14 +253,27 @@ fn analyzed_arm(world: &World, expected: &str) -> Value {
         }),
     ));
     let item = run.item(0);
+    assert_eq!(item["claim_name"], "HyperProgress");
+    // A disabled final transition closes the hyper witness while refuting
+    // the separate deadlock-freedom item. The exit covers both items.
+    let derived = run.item(1);
+    assert_eq!(
+        derived["request"]["temporal"]["item_kind"],
+        "deadlock-freedom"
+    );
+    assert_eq!(label(&derived), deadlock_freedom, "{derived}");
+    let exit = if expected == "trap" || deadlock_freedom == "refuted" {
+        10
+    } else {
+        0
+    };
+    assert_eq!(run.exit, exit, "{}", run.document());
     let arm = if expected == "witness" {
-        assert_eq!(run.exit, 0, "{}", run.document());
         assert_eq!(label(&item), "proved", "{item}");
         let evidence = &item["record"]["evidence"];
         assert_eq!(evidence.as_array().map(Vec::len), Some(1), "{item}");
         &evidence[0]
     } else {
-        assert_eq!(run.exit, 10, "{}", run.document());
         assert_eq!(label(&item), "refuted", "{item}");
         &item["counterexample"]
     };
@@ -295,7 +308,7 @@ fn replay_arm(world: &World, arm: &Value) -> Result<GraphReplaySettlement, Repla
 #[test]
 fn an_event_position_single_existential_analyzer_witness_replays_standalone() {
     let world = event_position_world(2, 2, "");
-    let mut witness = analyzed_arm(&world, "witness");
+    let mut witness = analyzed_arm(&world, "witness", "proved");
     assert_eq!(
         witness["paths"].as_array().map(Vec::len),
         Some(1),
@@ -346,8 +359,8 @@ fn an_event_position_witness_and_trap_depend_on_the_replayed_body() {
     use filament_semantic_value::catalog::Category;
     let possible = event_position_world(2, 2, "");
     let impossible = event_position_world(3, 2, "");
-    let witness = analyzed_arm(&possible, "witness");
-    let trap = analyzed_arm(&impossible, "trap");
+    let witness = analyzed_arm(&possible, "witness", "proved");
+    let trap = analyzed_arm(&impossible, "trap", "proved");
     assert_eq!(trap["stem"]["initial"], "0");
     assert_eq!(trap["stem"]["steps"], json!([]));
     let replay = replay_arm(&impossible, &trap).expect("the trap is re-explored");
@@ -386,7 +399,7 @@ fn an_event_position_witness_ends_at_a_terminal_or_the_horizon() {
         2,
         "pre Once using v on Config::ConfigVersion::attemptUpdate { self.versionNumber = 0 }\n",
     );
-    let short = analyzed_arm(&terminal, "witness");
+    let short = analyzed_arm(&terminal, "witness", "refuted");
     assert_eq!(
         short["paths"][0]["path"]["steps"].as_array().map(Vec::len),
         Some(1)
@@ -398,7 +411,7 @@ fn an_event_position_witness_ends_at_a_terminal_or_the_horizon() {
     );
 
     let open = event_position_world(1, 2, "");
-    let full = analyzed_arm(&open, "witness");
+    let full = analyzed_arm(&open, "witness", "proved");
     assert_eq!(
         full["paths"][0]["path"]["steps"].as_array().map(Vec::len),
         Some(2)
@@ -423,7 +436,7 @@ fn an_event_position_witness_ends_at_a_terminal_or_the_horizon() {
 #[test]
 fn an_event_position_witness_must_reach_each_recorded_post_state() {
     let world = event_position_world(2, 2, "");
-    let mut witness = analyzed_arm(&world, "witness");
+    let mut witness = analyzed_arm(&world, "witness", "proved");
     let steps = &mut witness["paths"][0]["path"]["steps"];
     steps[0]["post_state"] = steps[1]["post_state"].clone();
     let error = replay_arm(&world, &witness).expect_err("version 0 cannot advance directly to 2");
