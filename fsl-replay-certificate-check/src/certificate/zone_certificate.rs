@@ -942,6 +942,7 @@ fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<
 #[implements("FR-245-AC-1", "FR-1051-AC-4")]
 #[implements("FR-245-AC-16")]
 #[implements("FR-245-AC-18", "FR-125-AC-13", "FR-125-AC-23")]
+#[implements("FR-245-AC-19")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
