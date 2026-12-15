@@ -92,8 +92,8 @@ use steps::ProtocolExpansion;
 
 pub use self::cycle::clause_step_reads;
 pub use access::{
-    AccessShape, AttemptInstance, InstanceAccess, LoadBufferingShape, WeakAccessFailure,
-    WeakAccessShape, WeakAccesses, WeakAttempt,
+    AccessShape, AttemptInstance, ClassificationMode, InstanceAccess, LoadBufferingShape,
+    WeakAccessFailure, WeakAccessShape, WeakAccesses, WeakAttempt,
 };
 pub use capacity::{capacity_value, Capacities, CapacityRefusal, UnboundCapacity};
 pub use cycle::{ClauseStepReads, CycleReads, EffectReads, StepReads};
@@ -1703,6 +1703,40 @@ fn over_values(
         .map_err(ProtocolRefusal::InitialStop)
 }
 
+/// Use the same admitted subject binding for candidate selection and execution.
+#[implements("FR-125-AC-9", "FR-882-AC-3")]
+fn package_over_values(
+    model: &ModelSystem<'_>,
+    package: &PackageProtocolProgram<'_>,
+    over: &ModelInstance,
+) -> Result<BoundedDomain, ProtocolRefusal> {
+    if let ValueType::Reference(object_type) = &package.over_type {
+        let refused = || ProtocolRefusal::OverBinding {
+            parameter: "over".to_owned(),
+            object: over.key.clone(),
+        };
+        let instances = model.hyper_bindable(object_type).map_err(|_| refused())?;
+        if !instances.contains(over) {
+            return Err(refused());
+        }
+        let reference = model
+            .written_reference(object_type.clone(), over)
+            .map_err(|_| ProtocolRefusal::fault("a-package-over-reference-resolves"))?;
+        return Ok(BoundedDomain::single(Value::Reference(reference)));
+    }
+    if !model
+        .enumerates(&package.over_type)
+        .map_err(ProtocolRefusal::InitialStop)?
+    {
+        return Err(ProtocolRefusal::Unsupported(
+            Unsupported::UnenumerableRecord,
+        ));
+    }
+    model
+        .bounded_domain(&package.over_type, &[])
+        .map_err(ProtocolRefusal::InitialStop)
+}
+
 /// Retain the actual declared population selected by the ORIGINAL admitted
 /// subject, while that native constructor still borrows it. Lookup uses only
 /// its explicit declaration key, never membership of an equal reference.
@@ -1726,10 +1760,8 @@ fn selected_over_population(
         })
 }
 
-/// FR-220 "Sharing and classification" (ADR-025 MA-1, MA-2): EN-1's
-/// sharing and classification of every attempt of each `parallel` `memory`
-/// resolves weak, over the initial states of `model`. It reads no memory
-/// model's rules, so it classifies under `tso` and `ra` alike.
+/// The static potential or initial contracted footprints of each weak
+/// parallel. Runtime enabled classification uses the live thread observations.
 ///
 /// # Errors
 ///
@@ -1740,13 +1772,14 @@ fn selected_over_population(
 /// application has no footprint; and [`ProtocolRefusal::NodeFootprint`] when
 /// the constraint of an `event`, `effect`, `commit`, `send` or `receive`
 /// node of a weak `parallel` reads through a form with no footprint rule.
-#[implements("FR-220-AC-11", "FR-226-AC-13")]
+#[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8", "FR-226-AC-1")]
 pub fn classify_accesses(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
     memory: &ResolvedMemory,
     over: &ModelInstance,
     capacities: &[CapacityBinding],
+    mode: ClassificationMode,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
     let governing = memory
         .governing(protocol)
@@ -1767,7 +1800,7 @@ pub fn classify_accesses(
             &governing,
             first_model,
             &over,
-            access::ClassificationMode::Enabled,
+            mode,
         )?);
     }
     Ok(accesses)
@@ -1781,6 +1814,7 @@ pub fn classify_accesses(
 /// # Errors
 ///
 /// As [`classify_accesses`].
+#[implements("FR-226-AC-1")]
 pub fn load_buffering_shapes(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1799,7 +1833,14 @@ pub fn load_buffering_shapes(
     }
     let admitted = Capacities::admit(protocol, capacities).map_err(ProtocolRefusal::Capacity)?;
     let program = Program::new(model, protocol, &admitted)?;
-    let accesses = classify_accesses(model, protocol, memory, over, capacities)?;
+    let accesses = classify_accesses(
+        model,
+        protocol,
+        memory,
+        over,
+        capacities,
+        ClassificationMode::Contracted,
+    )?;
     Ok(
         access::load_buffering_shapes(&program, &governing, &accesses)?
             .into_iter()
@@ -1810,12 +1851,12 @@ pub fn load_buffering_shapes(
 /// FR-220, FR-940: classify weak-memory accesses from an admitted package
 /// protocol program, without a source `CheckedProtocol`.
 #[implements("FR-1048-AC-5", "FR-1048-AC-8")]
-#[implements("FR-220-AC-11", "FR-226-AC-13")]
+#[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8", "FR-882-AC-3")]
 pub fn classify_package_accesses(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
-    over: &Value,
-    potential: bool,
+    over: &ModelInstance,
+    mode: ClassificationMode,
     capacities: &Capacities,
 ) -> Result<WeakAccesses, ProtocolRefusal> {
     let governing = program
@@ -1825,25 +1866,21 @@ pub fn classify_package_accesses(
     if !governing.values().any(|resolved| resolved.is_weak()) {
         return Ok(WeakAccesses::default());
     }
-    access::classify_package(
-        model,
-        &runtime,
-        program,
-        &governing,
-        model.precheck_observation()?,
-        over,
-        if potential {
-            access::ClassificationMode::Potential
-        } else {
-            access::ClassificationMode::Enabled
-        },
-    )
+    let values = package_over_values(model, program, over)?;
+    let first = model.precheck_observation()?;
+    let mut accesses = WeakAccesses::default();
+    for value in values.iter() {
+        accesses.extend(access::classify_package(
+            model, &runtime, program, &governing, first, &value, mode,
+        )?);
+    }
+    Ok(accesses)
 }
 
 /// FR-226, FR-940: load-buffering shapes of an admitted package protocol
 /// under `ra`, preserving the same access and program-order rules as source.
 #[implements("FR-882-AC-3")]
-#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-1")]
 pub fn package_load_buffering_shapes(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -1879,7 +1916,7 @@ pub fn package_load_buffering_shapes(
             &governing,
             model.precheck_observation()?,
             over,
-            access::ClassificationMode::Potential,
+            ClassificationMode::Contracted,
         )?);
     }
     Ok(
@@ -1888,6 +1925,9 @@ pub fn package_load_buffering_shapes(
             .collect(),
     )
 }
+
+#[cfg(feature = "test-support")]
+type EnabledObservations = (BTreeSet<Location>, Vec<(u64, ThreadPath, WeakAttempt)>);
 
 /// One bounded protocol expansion together with its terminal classification.
 pub type ProtocolSuccessorsAndTerminal<M> = (
@@ -1934,9 +1974,9 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     /// Attempts grouped by their exact outer-to-inner weak branch context.
     attempts_by_weak_context:
         BTreeMap<Vec<(String, String)>, Vec<filament_checked::model::protocol::ProtocolNodeId>>,
-    /// EN-1's initial enabled-footprint classification of the attempts of
-    /// every weak `parallel` (FR-220).
-    initial_enabled: WeakAccesses,
+    /// Inspection of the original operation-contract precheck.
+    #[cfg(feature = "test-support")]
+    initial_contracted: WeakAccesses,
     /// EN-1's potential footprints, used to reserve memory backing for
     /// operations that may become enabled (ADR-025 MA-1).
     potential: WeakAccesses,
@@ -2283,6 +2323,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// cannot pair those products with a different model. Early failure has
     /// no invented Program or role-universe result.
     #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
+    #[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8")]
     pub fn new_with_preparation_recovery<R>(
         model: ModelSystem<'a>,
         subject: &ProtocolSubject<'a>,
@@ -2390,19 +2431,19 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let program = &prepared.program;
             let governing = &prepared.governing;
             let over_values = &prepared.over_values;
-            let mut enabled = WeakAccesses::default();
+            let mut contracted = WeakAccesses::default();
             let mut weak = WeakAccesses::default();
             if governing.values().any(|model| model.is_weak()) {
                 let first_model = model.precheck_observation()?;
                 for over in over_values.iter() {
-                    enabled.extend(access::classify(
+                    contracted.extend(access::classify(
                         model,
                         protocol,
                         program,
                         governing,
                         first_model,
                         &over,
-                        access::ClassificationMode::Enabled,
+                        ClassificationMode::Contracted,
                     )?);
                     weak.extend(access::classify(
                         model,
@@ -2480,7 +2521,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 attempts_by_weak_context,
                 non_atomic: weak.non_atomic(),
                 potential: weak,
-                initial_enabled: enabled,
+                #[cfg(feature = "test-support")]
+                initial_contracted: contracted,
                 over_values: prepared.over_values,
                 selected_over_population: prepared.selected_over_population,
                 roles: prepared.roles,
@@ -2561,6 +2603,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// cannot pair those products with a different model. Early failure has
     /// no invented Program or role-universe result.
     #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
+    #[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8")]
     pub fn new_package_with_preparation_recovery<R>(
         model: ModelSystem<'a>,
         subject: &'a ProtocolSubject<'a>,
@@ -2634,40 +2677,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     role: unknown.role.clone(),
                 });
             }
-            let over_values = match &package.over_type {
-                ValueType::Reference(object_type) => {
-                    let instances = model.hyper_bindable(object_type).map_err(|_| {
-                        ProtocolRefusal::OverBinding {
-                            parameter: "over".to_owned(),
-                            object: subject.over.key.clone(),
-                        }
-                    })?;
-                    if !instances.contains(&subject.over) {
-                        return Err(ProtocolRefusal::OverBinding {
-                            parameter: "over".to_owned(),
-                            object: subject.over.key.clone(),
-                        });
-                    }
-                    BoundedDomain::single(Value::Reference(
-                        model
-                            .written_reference(object_type.clone(), &subject.over)
-                            .map_err(|_| {
-                                ProtocolRefusal::fault("a-package-over-reference-resolves")
-                            })?,
-                    ))
-                }
-                _ if !model
-                    .enumerates(&package.over_type)
-                    .map_err(ProtocolRefusal::InitialStop)? =>
-                {
-                    return Err(ProtocolRefusal::Unsupported(
-                        Unsupported::UnenumerableRecord,
-                    ));
-                }
-                _ => model
-                    .bounded_domain(&package.over_type, &[])
-                    .map_err(ProtocolRefusal::InitialStop)?,
-            };
+            let over_values = package_over_values(model, &package, &subject.over)?;
             let selected_over_population =
                 selected_over_population(model, &over_values, &subject.over)?;
             let governing = package
@@ -2703,19 +2713,19 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let program = &prepared.program;
             let governing = &prepared.governing;
             let over_values = &prepared.over_values;
-            let mut enabled = WeakAccesses::default();
+            let mut contracted = WeakAccesses::default();
             let mut weak = WeakAccesses::default();
             if governing.values().any(|resolved| resolved.is_weak()) {
                 let first_model = model.precheck_observation()?;
                 for over in over_values.iter() {
-                    enabled.extend(access::classify_package(
+                    contracted.extend(access::classify_package(
                         model,
                         program,
                         package,
                         governing,
                         first_model,
                         &over,
-                        access::ClassificationMode::Enabled,
+                        ClassificationMode::Contracted,
                     )?);
                     weak.extend(access::classify_package(
                         model,
@@ -2793,7 +2803,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 attempts_by_weak_context,
                 non_atomic: weak.non_atomic(),
                 potential: weak,
-                initial_enabled: enabled,
+                #[cfg(feature = "test-support")]
+                initial_contracted: contracted,
                 over_values: prepared.over_values,
                 selected_over_population: prepared.selected_over_population,
                 roles: prepared.roles,
@@ -3367,11 +3378,27 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         &self.memory
     }
 
-    /// Initial-observation EN-1 access snapshot, retained for inspection.
-    /// Runtime expansion derives a fresh classification for each reachable
-    /// protocol state and thread observation (FR-220, ADR-025 MA-1).
+    /// Initial contracted applications, retained for fixture inspection.
+    #[cfg(feature = "test-support")]
     pub fn weak_accesses(&self) -> &WeakAccesses {
-        &self.initial_enabled
+        &self.initial_contracted
+    }
+
+    /// Inspect the runtime classification without collapsing observations of
+    /// a declaration by distinct protocol instances or thread paths.
+    #[cfg(feature = "test-support")]
+    #[implements("FR-220-AC-11")]
+    pub fn enabled_accesses_at(
+        &self,
+        state: &ProtocolState<M>,
+    ) -> Result<EnabledObservations, ExpansionStop> {
+        let accesses = self.state_accesses(state, &mut self.model.budget())?;
+        let observations = accesses
+            .attempts
+            .into_iter()
+            .map(|(key, attempt)| (key.instance, key.path, attempt))
+            .collect();
+        Ok((accesses.shared, observations))
     }
 
     /// Whether `state` has an enabled non-atomic access to a shared location

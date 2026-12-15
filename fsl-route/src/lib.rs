@@ -12,8 +12,9 @@
 //! else. It computes a candidate set from an explicitly-built [`Registry`]
 //! value (ADR-012 §7.1), matching on the canonical
 //! [`filament_checked::model::capability::Capability`] kind alone (FR-075): mode
-//! (`bounded`/`unbounded`) never filters candidacy, and no local
-//! capability-kind type is defined here (FR-075-AC-5). Fairness kinds do filter (FR-134): a backend is a
+//! (`bounded`/`unbounded`) never filters the initial set (FR-075-AC-5).
+//! A selected authored induction further requires explicit support for the
+//! whole obligation in unbounded mode (FSpec FR-347). Fairness kinds filter (FR-134): a backend is a
 //! candidate for an item only when it advertises every fairness kind the
 //! item's fairness set uses ([`Registry::candidates_for_fairness`]). So do
 //! memory models (FR-226): an item over a subject with a weak `parallel` is
@@ -309,6 +310,7 @@ pub struct BackendDescriptor {
     max_cases: Option<std::num::NonZeroU64>,
     timed: bool,
     task_product: bool,
+    induction: bool,
     options: BTreeSet<String>,
     option_defaults: BTreeMap<String, String>,
     option_values: BTreeMap<String, BTreeSet<String>>,
@@ -441,6 +443,7 @@ pub fn descriptor_from_manifest<'a>(
         state_graph_forms: BTreeSet::new(),
         timed: false,
         task_product: false,
+        induction: false,
         options: BTreeSet::new(),
         option_defaults: BTreeMap::new(),
         option_values: BTreeMap::new(),
@@ -712,6 +715,7 @@ impl BackendDescriptor {
             max_cases: None,
             timed: false,
             task_product: false,
+            induction: false,
             options: BTreeSet::new(),
             option_defaults: BTreeMap::new(),
             option_values: BTreeMap::new(),
@@ -758,6 +762,24 @@ impl BackendDescriptor {
     /// Whether the registration can read a task-product requirement.
     pub fn decides_task_product(&self) -> bool {
         self.task_product
+    }
+
+    /// Opt in to authored induction at registration, independently of the
+    /// FR-331 manifest. Only an unbounded value-validity provider can use it.
+    #[must_use]
+    #[implements("FSpec-FR-347-AC-2")]
+    pub fn with_induction(mut self) -> Self {
+        self.induction = true;
+        self
+    }
+
+    /// Whether this backend accepts the complete induction obligation.
+    #[implements("FSpec-FR-347-AC-2")]
+    pub fn supports_induction(&self) -> bool {
+        self.induction
+            && self
+                .advertises
+                .contains(&(Capability::ValueValidity, Mode::Unbounded))
     }
 
     /// Admit typed temporal dynamics and their published solver bounds.
@@ -1582,6 +1604,24 @@ pub enum CandidateOutcome {
     /// reported as, or confused with, an empty candidate set
     /// (FR-075-AC-3).
     UnknownBackend(BackendId),
+}
+
+impl CandidateOutcome {
+    /// Retain only explicitly capable providers for an authored induction.
+    /// An unknown backend remains a lookup error, distinct from an empty set.
+    #[implements("FSpec-FR-347-AC-2")]
+    pub fn restrict_to_induction<'a>(
+        &mut self,
+        descriptor: impl Fn(&BackendId) -> Option<&'a BackendDescriptor>,
+    ) {
+        if let Self::Candidates(set) = self {
+            set.candidates.retain(|candidate| {
+                descriptor(candidate.id()).is_some_and(BackendDescriptor::supports_induction)
+            });
+            set.fairness
+                .retain(|candidate, _| set.candidates.contains(candidate));
+        }
+    }
 }
 
 /// The `#185` registry: an ordinary value built by the orchestrating driver

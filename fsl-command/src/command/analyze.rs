@@ -2509,22 +2509,6 @@ fn admitted_universal_hyper(hyper: &filament_checked::model::hyper::CheckedHyper
     )
 }
 
-/// A package-route refusal that only says the admitted forms do not cover the
-/// request yet: the source settlement keeps its capability there. A denied
-/// native charge, a typed refusal or an internal fault is the request's own
-/// outcome and is never retried over the source.
-fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
-    match failure {
-        PackageRunError::Pending(_) => true,
-        PackageRunError::Input(form) => !matches!(
-            form,
-            fsl_eval::simulation::model::PendingPackageForm::World(failure)
-                if matches!(failure.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(_))
-        ),
-        _ => false,
-    }
-}
-
 /// The outcome of [`over_admitted_package`].
 pub(super) enum AdmittedAttempt<R> {
     /// The package settlement ran to its outcome.
@@ -2586,7 +2570,7 @@ fn settle_over_admitted_package<R>(
                 });
             match settled {
                 Ok(value) => AdmittedAttempt::Settled(Ok(value)),
-                Err(failure) if admitted_forms_do_not_cover(&failure) => {
+                Err(failure) if input_refusal::admitted_forms_do_not_cover(&failure) => {
                     AdmittedAttempt::Fallback(protocol_ordinals)
                 }
                 Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),
@@ -2766,6 +2750,7 @@ fn source_protocol_control_ordinals(
 #[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-940-AC-65")]
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+#[implements("FR-224-AC-9")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -2861,6 +2846,16 @@ fn with_settled_items<'u, R>(
         &routed.limits,
         &protocol_ordinals,
     );
+    routed
+        .limits
+        .engines
+        .admit_source_items(
+            package,
+            &binding,
+            routed.items.as_deref().unwrap_or_default(),
+            &resolved,
+        )
+        .map_err(admission_cause)?;
     for item in &mut resolved {
         if let ResolvedItem::Claim(claim) = item {
             if let Some(fsl_analyze::analyze::ItemForm::FiniteHyper(form)) = &mut claim.item.form {
@@ -2874,16 +2869,6 @@ fn with_settled_items<'u, R>(
             }
         }
     }
-    routed
-        .limits
-        .engines
-        .admit_source_items(
-            package,
-            &binding,
-            routed.items.as_deref().unwrap_or_default(),
-            &resolved,
-        )
-        .map_err(admission_cause)?;
     let model = fsl_eval::simulation::model::ModelCheckInput::source(package);
     let requires_function_target = resolved.iter().any(|resolved| match resolved {
         ResolvedItem::Claim(claim) => fsl_analyze::analyze::claim_requires_function_invocation(
@@ -2892,7 +2877,8 @@ fn with_settled_items<'u, R>(
             &claim.item,
             fsl_analyze::analyze::claim_item_family(package, &claim.item),
         ),
-        ResolvedItem::Simulation(_)
+        ResolvedItem::SelectionStopped(..)
+        | ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
         | ResolvedItem::SettledClaim { .. }
         | ResolvedItem::Settled { .. } => false,

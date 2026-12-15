@@ -481,9 +481,8 @@ baseline	function	fsl-eval/src/simulation/model/model_based_test.rs	run_model_ba
 baseline	function	fsl-eval/src/simulation/model/restore.rs	value#1	388
 baseline	function	fsl-eval/src/simulation/protocol.rs	borrowed_key_members#1	425
 baseline	function	fsl-eval/src/simulation/protocol/access.rs	classify_with#1	345
-baseline	function	fsl-eval/src/simulation/protocol/cycle.rs	canonical_protocol#1	302
 baseline	function	fsl-eval/src/simulation/protocol/footprint.rs	footprint_with#1	355
-baseline	function	fsl-eval/src/simulation/protocol/history/driver.rs	run_into#1	374
+baseline	function	fsl-eval/src/simulation/protocol/history/driver.rs	run_into#1	357
 baseline	function	fsl-eval/src/simulation/protocol/package_program.rs	from_form#1	994
 baseline	function	fsl-eval/src/simulation/protocol/program.rs	new#1	485
 baseline	function	fsl-eval/src/simulation/protocol/program.rs	new_package#1	723

@@ -108,6 +108,58 @@ result; the exit code is FR-285's for its category.
   whole, is written, so a caller never reads a results document missing a
   row.
 
+### Bounded public corpus leaves
+
+The existing `fsl_command::replay_request` owner SHALL expose these documented
+entries for consumers of lexical corpus witness and domain leaves:
+
+```rust
+pub fn read_corpus_witness_value(
+    raw: &[u8], pointer: &str, proved_graph: &WireGraph,
+    limits: ReplayLimits, cancel: &Cancel,
+) -> Result<WitnessValue, ReplayLeafReadError>;
+pub fn read_corpus_declared_domain(
+    raw: &[u8], pointer: &str, proved_graph: &WireGraph,
+    limits: ReplayLimits, cancel: &Cancel,
+) -> Result<DeclaredDomain, ReplayLeafReadError>;
+```
+
+The caller SHALL supply the actual lexical leaf bytes and the original
+request's proved graph; these readers SHALL NOT substitute request values for
+expected-value leaves. Each reader SHALL check raw bytes against
+`limits.input_bytes` and poll the supplied `Cancel` before the existing
+duplicate-free JSON reader and original corpus mapping. The existing
+`witness`/`witness_json`/`witness_leaf` and `declared_domain` traversals SHALL
+poll that same token through tasks and rows.
+
+Witness conversion SHALL preserve all original scalar, exact, reference,
+quantity, optional, record-slot, tuple, union and collection forms, original
+graph lookup and tuple/union declaration-before-child refusal order. Record
+declarations and quantity units SHALL retain their existing resolution at
+`Finish`, after their children. For complex forms,
+the native converted bytes SHALL be bounded by the passed replay byte ceiling
+before native witness admission; native read/write SHALL use that ceiling
+rather than `u64::MAX`. Native canonical collection checks SHALL remain
+authoritative. Runtime `type`/declaration-text wire SHALL NOT replace corpus
+`kind`/structural-node mapping. Domain conversion SHALL preserve ordered
+node/population keys, nested paths, domain kinds and the original finite-bound
+constructors.
+
+`ReplayLeafReadError` SHALL retain the exact caller pointer and one original
+typed payload: `RequestDefect`, `BoundExceeded` naming `replay.input_bytes`,
+or `CancelCause`. The original task traversal SHALL carry a nested JSON path
+through `Read`, `Parsed` and `Finish` to each defect construction, extending
+member/index paths with JSON Pointer escaping. The outer error SHALL retain the
+exact caller pointer while its `RequestDefect` names the failing nested
+position. For caller pointer `/assignments/2/value`, a valid tuple declaration
+and valid first component followed by a second component with unknown `kind`
+SHALL produce inner pointer `/assignments/2/value/components/1`. A tuple/union
+with both a bad declaration and a malformed child SHALL report the declaration
+lookup defect at its `/declaration` pointer before inspecting the child. The
+readers SHALL return no partial native value and
+perform no message parsing, default-fault substitution, request accounting
+replacement or new budget-family admission.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -120,7 +172,13 @@ result; the exit code is FR-285's for its category.
 | FR-862-AC-6 | Through `command::run`, TC-3242's replay request carrying the checked package with exactly 1,000 enum declarations settles `reproduced-without-witness` to the same value as in-process `fsl_replay::replay`, exit 0; an envelope exceeding `replay.input_bytes` returns `StageFailure::Limit`/`stage_limit_exceeded` naming `replay.input_bytes`. | Test (TC-3242) |
 | FR-862-AC-7 | Through `command::run`, TC-3242's replay request carrying the checked inheritance package and the checked operation-redefinition package settles each `reproduced-without-witness` to the same value as in-process `fsl_replay::replay`, exit 0. An envelope over `replay.input_bytes` returns its reader's `StageFailure::Limit`/`stage_limit_exceeded` result, not FR-862-AC-4's structural invalid-request. | Test (TC-3242) |
 | FR-862-AC-8 | Through `command::run`, TC-3242's replay request carrying the 100,000-value checked collection settles `reproduced-without-witness` to the same value as in-process `fsl_replay::replay`, exit 0; an envelope exceeding `replay.input_bytes` returns `StageFailure::Limit`/`stage_limit_exceeded` naming `replay.input_bytes`. Canonical identity-key byte limits remain governed by `identity.input_bytes` only when an identity is encoded (FR-259-AC-6/7). | Test (TC-3242) |
-| FR-862-AC-9 | Through `command::run`, each `byte_provision` row is read under the existing file and byte ceilings and retained as a source entry. For a function-target `Witness` or `Input` replay, rows keyed by the caller-selected invocation and observation identities are also supplied as FR-071 documents: the invocation document must match all four invocation labels and name the selected observation as its `pre` snapshot. A missing top-level `observation` member is refused by this request reader as `invalid-request` at `/observation`; with a valid observation selection, missing selected document rows or malformed/conflicting documents retain FR-071's `SourceUnavailable` or invalid-input refusal before recompilation or evaluation. Non-function and `ClaimFree` requests receive no source documents. | Test (TC-2443) |
+| FR-862-AC-9 | Through `command::run`, each `byte_provision` row is read under the existing file and byte ceilings and retained as a source entry. For a function-target `Witness` or `Input` replay, the request's `invocation` and `source.invocation` references must match on all four labels. The command also supplies the rows selected by `source.invocation` and `observation` as FR-071 documents. The invocation document's `identity` object contains exactly the `authority` and `identity` of `source.invocation`. Its `pre` names the selected observation. A missing top-level `observation` member is refused by this request reader as `invalid-request` at `/observation`. With a valid observation selection, the command preserves FR-071-AC-33's refusals at `/replay/observation` before recompilation or evaluation. A missing selected document gives `invalid_runtime_input` with `SourceUnavailable`, a malformed document gives `invalid_runtime_input` with `Invalid`, and different bytes for the same selected key give `identity_content_conflict`. All three carry the cause `invalid-value`. Non-function and `ClaimFree` requests receive no source documents. | Test (TC-2443) |
+| FR-862-AC-10 | Each public raw leaf reader accepts the exact raw byte ceiling and refuses one byte below with its original `BoundExceeded` naming `replay.input_bytes` and exact caller pointer, before duplicate-free parsing or conversion. A pre-cancelled token returns its original cause and no value. | Test |
+| FR-862-AC-11 | A complex corpus witness whose converted native encoding fits exactly is admitted; one byte below its converted encoding size refuses with the original replay byte-bound payload, even when raw bytes fit. Native conversion/read/write use the passed ceiling. | Test |
+| FR-862-AC-12 | Cancellation deterministically triggered during nested witness tasks or domain rows returns the same token's original cause and exact caller pointer, with no partial witness or domain. | Test |
+| FR-862-AC-13 | At caller pointer `/assignments/2/value`, a tuple with valid declaration and valid first component but unknown `kind` in component 1 returns outer pointer `/assignments/2/value` and inner `RequestDefect.pointer()` `/assignments/2/value/components/1`. The original task traversal carries escaped member/index paths to defect construction. A tuple or union with both an invalid declaration reference and malformed child reports the declaration lookup defect first at the owning value's `/declaration` pointer. Record declarations and quantity units still resolve at Finish after children. Duplicate JSON members retain the original reader defect. | Test |
+| FR-862-AC-14 | The public witness reader preserves scalar/exact/reference, quantity/optional, record-slot, tuple, union and collection representations from lexical corpus bytes against the supplied proved graph; noncanonical collections retain native admission refusals. Runtime value-wire spelling is not accepted as a replacement corpus mapping. | Test |
+| FR-862-AC-15 | The public domain reader preserves complete ordered node/population keys and nested paths and uses the original domain-kind and finite-bound constructors, including their malformed-key and invalid-bound refusals. Outside-crate callers can use both documented leaves and distinguish original defect, byte-bound and cancellation payloads. | Test |
 
 ## Dependencies
 

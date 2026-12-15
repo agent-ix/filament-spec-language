@@ -281,10 +281,8 @@ enum Body {
 
 pub(super) struct ReadDocument {
     pub(super) identity: DocumentRef,
-    /// The four-label identity when this invocation document carries the
-    /// closed FR-323 identity form. Source-provenance admission compares it
-    /// with the independently selected request reference.
-    pub(super) invocation_identity: Option<InvocationDocumentRef>,
+    /// Only function-source admission requires a closed identity pair.
+    identity_is_pair: bool,
     /// FR-109 Outputs' admission usage: this document's own byte length
     /// and nesting depth (SR-751 FND-002 round 2).
     pub(super) usage: super::AdmissionUsage,
@@ -292,6 +290,14 @@ pub(super) struct ReadDocument {
 }
 
 impl ReadDocument {
+    #[implements("FSpec-FR-197-AC-29")]
+    pub(super) fn matches_source_invocation(&self, selected: &InvocationDocumentRef) -> bool {
+        selected.is_named()
+            && self.identity_is_pair
+            && self.identity.authority == selected.authority
+            && self.identity.identity == selected.identity
+    }
+
     /// Rewrite every declaration name the document spells to the identity
     /// of the declaration it names (FR-106 "Document forms").
     fn resolve_names(&mut self, views: &[ModelView]) {
@@ -539,7 +545,7 @@ pub(super) fn read_document_bytes(
         }
     }
 
-    // 1.7: the document's own four labels.
+    // 1.7: the document's own authority and identity.
     let identity_member = object
         .member("identity")
         .and_then(|value| value.as_object())
@@ -565,17 +571,15 @@ pub(super) fn read_document_bytes(
         authority: label("authority")?,
         identity: label("identity")?,
     };
-    let invocation_identity = if kind == DocumentKind::Snapshot {
-        None
-    } else {
-        read_invocation_document_identity(identity_member)
-    };
     if let Some(blank_label) = first_blank_label(&document_identity) {
         return Err(refuse(
             admission_record(Code::InvalidSourceIdentity, "blank-label").with("label", blank_label),
         ));
     }
 
+    // The canonical reader rejects duplicate keys. Both labels are required
+    // above, so a third key suffices to detect any extra member.
+    let identity_is_pair = identity_member.keys().take(3).count() == 2;
     let has_domain = views.iter().any(|view| !view.is_source());
     let model = read_model(object, has_domain)?;
 
@@ -595,7 +599,7 @@ pub(super) fn read_document_bytes(
     };
     let mut read = ReadDocument {
         identity: document_identity,
-        invocation_identity,
+        identity_is_pair,
         usage: super::AdmissionUsage {
             document_bytes,
             objects: meter.objects,
@@ -605,26 +609,6 @@ pub(super) fn read_document_bytes(
     };
     read.resolve_names(views);
     Ok(read)
-}
-
-/// Read the closed four-label identity used by function-source invocation
-/// documents. Other observation admission paths continue to use their
-/// existing two-label document identity.
-fn read_invocation_document_identity(identity: Object<'_>) -> Option<InvocationDocumentRef> {
-    const MEMBERS: &[&str] = &["authority", "identity", "revision_namespace", "revision"];
-    if identity.keys().any(|name| !MEMBERS.contains(&name))
-        || MEMBERS.iter().any(|name| !identity.contains_key(name))
-    {
-        return None;
-    }
-    let label = |name| identity.member(name)?.as_str().map(str::to_owned);
-    let selected = InvocationDocumentRef {
-        authority: label("authority")?,
-        identity: label("identity")?,
-        revision_namespace: label("revision_namespace")?,
-        revision: label("revision")?,
-    };
-    selected.is_named().then_some(selected)
 }
 
 /// Reads the document's own `model` member into a [`ModelHeader`]: a
@@ -913,8 +897,7 @@ fn read_context_entry(
     })))
 }
 
-/// Reads a snapshot's `invocation` member: the invocation's four identity
-/// labels.
+/// Reads the invocation's authority and identity from a snapshot's `invocation` member.
 fn read_invocation_labels(value: Json<'_>) -> Result<InvocationLabels, AdmissionFailure> {
     let object = value.as_object().ok_or_else(|| wrong_kind("invocation"))?;
     let label = |name: &'static str| {

@@ -795,6 +795,8 @@ origin	fsl-analyze	method	provider::ProviderRequest::manifest
 origin	fsl-analyze	method	provider::ProviderRequest::package
 origin	fsl-analyze	method	provider::ProviderRequest::scalar_query_selection
 origin	fsl-analyze	method	provider::ProviderRequest::targets
+# QSL-4821 coordinator ruling 3cf30116; consumer filament-driver fsl-cli/src/analyze_provider.rs:282 (#291 head 0a716a15, open PR, not Driver main)
+origin	fsl-analyze	method	provider::ProviderResultArrayOffset::new
 origin	fsl-analyze	method	provider::ProviderResults::document
 origin	fsl-analyze	method	provider::ProviderTarget::claim
 origin	fsl-analyze	method	provider::ScalarQuerySelection::item
@@ -872,6 +874,8 @@ origin	fsl-analyze	struct	provider::ProviderAnswer
 origin	fsl-analyze	struct	provider::ProviderItemInput
 origin	fsl-analyze	struct	provider::ProviderRegistrationRefusal
 origin	fsl-analyze	struct	provider::ProviderRequest
+# QSL-4821 coordinator ruling 3cf30116; consumer filament-driver fsl-cli/src/analyze_provider.rs:282 (#291 head 0a716a15, open PR, not Driver main)
+origin	fsl-analyze	struct	provider::ProviderResultArrayOffset
 origin	fsl-analyze	struct	provider::ScalarQuerySelection
 origin	fsl-analyze	struct	provider::ScalarSmtInvocation
 origin	fsl-analyze	struct	statistical::provider::RoutedItem
@@ -2732,6 +2736,24 @@ origin	fsl-engine-kernel	function	model_check::reduce::closure_of_initial
 origin	fsl-engine-kernel	function	model_check::reduce::unoffered_for
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::path::materialize_protocol_path_for_test
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::protocol_transition_class
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:267 step_system (post-release)
+origin	fsl-analyze	function	protocol_analysis::realize::protocol_refinement_view
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:224 TransitionSystem::from_steps (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::assumptions
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:191 TransitionSystem::from_steps (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::edges
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:249 TransitionSystem::from_steps (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::final_states
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:208 TransitionSystem::from_steps (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::initial
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:680 lasso (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::lift
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:800 Counterexample::replay (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::replay
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:211 TransitionSystem::from_steps (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::states
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:994 decide (post-release)
+origin	fsl-replay-base	variant	refinement::vocabulary::RefinementPathError::Exploration
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::read::abstract_internal_names
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::read::abstract_operation_fairness
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::read::abstract_side
@@ -8114,6 +8136,7 @@ origin	fsl-qualification	field	qualification::VectorApplicability::consumer_type
 origin	fsl-qualification	field	qualify::PartReport::failures
 origin	fsl-qualification	field	qualify::PartReport::part
 origin	fsl-qualification	field	qualify::PartReport::result
+# QSL-4331 cec14c6c and edf1363f. Driver src/qualification.rs and tests/common/native_qualification.rs must adopt the handle and cancellation error at pin intake.
 origin	fsl-qualification	field	qualify::QualifyInputs::_marker
 origin	fsl-qualification	field	qualify::QualifyInputs::fspec
 origin	fsl-qualification	field	qualify::QualifyInputs::operands
@@ -8363,6 +8386,7 @@ origin	fsl-qualification	reexport	EngineItem::Schedulability
 origin	fsl-qualification	reexport	EngineItem::Statistical
 origin	fsl-qualification	reexport	EngineItem::UnsupportedClause
 origin	fsl-qualification	reexport	Error
+origin	fsl-qualification	reexport	Error::Cancelled
 origin	fsl-qualification	reexport	Error::Io
 origin	fsl-qualification	reexport	Error::QualificationHostRefusal
 origin	fsl-qualification	reexport	Error::QualificationRefusal
@@ -8679,6 +8703,7 @@ origin	fsl-qualification	variant	differential::RouteComparison::NotComparable
 origin	fsl-qualification	variant	error::Code::Io
 origin	fsl-qualification	variant	error::Code::Qualification
 origin	fsl-qualification	variant	error::Code::Usage
+origin	fsl-qualification	variant	error::Error::Cancelled
 origin	fsl-qualification	variant	error::Error::Io
 origin	fsl-qualification	variant	error::Error::QualificationHostRefusal
 origin	fsl-qualification	variant	error::Error::QualificationRefusal
@@ -13290,3 +13315,40 @@ origin	fsl-engine-protocol	variant	protocol_analysis::finite_replay::FiniteRepla
 origin	fsl-replay-certificate-check	method	model_check::replay::observations::ModelTraceReplayResult::settlement
 # QSL-4555; coordinator c632b2c7/31b5c602; fsl-replay-certificate-check/src/model_check/replay/global_conformance.rs:265
 origin	fsl-eval	method	simulation::protocol::ProtocolSystem::has_pending_exactly_once_delivery
+# QSL-4802 coordinator d0c665c2 (QSL-4755). The guard misses the nested impl of ProtocolSystem::rejected_relationship called across crates by fsl-engine-protocol/src/protocol_analysis/finite_replay/related.rs:39.
+origin	fsl-eval	method	simulation::protocol::steps::related_replay::ProtocolSystem::rejected_relationship
+# QSL-4792 / FR-060-AC-11 / QSL-4555; QSL-4334 rulings 2db6bce3 and 2787daa0.
+# Provenance db962362 and supplement 6e7c178a: PROPOSED Codegen consumer
+# crates/replay/src/replay/retained_frame.rs::replay_retained_frame (metadata e1a7699b).
+# These new calls are not shipped. The normal fsl_replay facade already reexports
+# prepare_frame_replay_selection, PreparedFrameReplaySelection,
+# FrameReplayAssociationReason and FrameReplayPreparationRefusal; those items
+# need no unused-item row. Closed preparation error arms: Native, Selection,
+# Association (original requested/selected obligation and operation), Cancelled.
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::into_model_inputs
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::model_inputs
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_anchor
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_frame
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_package
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::request
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::site
+# Same authority/provenance: PROPOSED Driver consumer
+# fsl-cli/src/frame_replay.rs::FrameTransport::packet (metadata 2847975f).
+# No current new calls. Driver alone consumes these lexical E leaf APIs;
+# Codegen is the proposed preparation/getter consumer above.
+# Error variants retain caller pointer and original defect, bound or cause.
+origin	fsl-command	enum	replay_request::ReplayLeafReadError
+origin	fsl-command	function	replay_request::read_corpus_declared_domain
+origin	fsl-command	function	replay_request::read_corpus_witness_value
+origin	fsl-command	method	replay_request::ReplayLeafReadError::pointer
+origin	fsl-command	variant	replay_request::ReplayLeafReadError::Bound
+origin	fsl-command	variant	replay_request::ReplayLeafReadError::Cancelled
+origin	fsl-command	variant	replay_request::ReplayLeafReadError::Request
+# QSL-4792 exact native FSL consumer facts; scanner classifies these as test-only.
+# The following are internal native services, not additional downstream APIs.
+# Actual foreign caller: fsl-replay-certificate-check/src/execute/recompile.rs:633.
+origin	fsl-replay-base	method	request::package::ReplayPackage::admit_bounded
+# Actual foreign caller: fsl-replay-certificate-check/src/request/decoder.rs:307.
+origin	fsl-replay-base	trait-item	result::ReplaySourceExt::measured_bytes_with
+# Existing original codec caller: fsl-replay-certificate-check/src/proof_result/plugin_read.rs:988.
+origin	fsl-replay-base	method	witness::value_text::WitnessValue::from_wire_bytes

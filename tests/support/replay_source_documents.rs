@@ -11,8 +11,6 @@ pub(crate) fn function_source_documents(
         "identity": {
             "authority": invocation.authority,
             "identity": invocation.identity,
-            "revision_namespace": invocation.revision_namespace,
-            "revision": invocation.revision,
         },
         "context": "ix://test/fixture/Context",
         "operation": "run",

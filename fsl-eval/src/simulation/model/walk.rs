@@ -101,6 +101,8 @@ pub(crate) struct CandidateCount {
     used: u64,
     max: Option<u64>,
     cancel: Option<filament_exact::Cancel>,
+    /// Original cancellation before lowering a candidate stop to a meter limit.
+    pub(crate) cancelled: Option<filament_exact::CancelCause>,
     request_meter: Option<std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>>,
     work_meter: Option<filament_exact::Meter>,
     diagnostic_stop: Option<super::DiagnosticStopSlot>,
@@ -113,6 +115,7 @@ impl CandidateCount {
             used: 0,
             max: Some(max),
             cancel: None,
+            cancelled: None,
             request_meter: None,
             work_meter: None,
             diagnostic_stop: None,
@@ -134,6 +137,7 @@ impl CandidateCount {
                 .as_ref()
                 .map(|_| system.limits.max_candidates),
             cancel: system.evaluation_cancel(cancel),
+            cancelled: None,
             request_meter: Some(system.shared_meter.clone()),
             work_meter: None,
             diagnostic_stop: system
@@ -172,16 +176,14 @@ impl CandidateCount {
         }
     }
 
-    #[implements("FR-226-AC-13")]
-    fn accounting_stop(&self, incomplete: filament_exact::Incomplete) -> ExpansionStop {
+    #[implements("FR-226-AC-13", "FR-941-AC-16")]
+    fn accounting_stop(&mut self, incomplete: filament_exact::Incomplete) -> ExpansionStop {
+        use filament_exact::Cancel;
         use fsl_foundation::budget::BudgetStop;
 
         let limit = ExpansionLimit::EvaluationMeter(incomplete.limit_kind);
-        let cause = match self
-            .cancel
-            .as_ref()
-            .and_then(filament_exact::Cancel::tripped)
-        {
+        self.cancelled = self.cancel.as_ref().and_then(Cancel::tripped);
+        let cause = match self.cancelled {
             Some(source) => BudgetStop::Cancelled(source),
             None => BudgetStop::Accounting(incomplete),
         };
@@ -249,24 +251,20 @@ impl CandidateCount {
         budget
     }
 
-    #[implements("FR-226-AC-13")]
-    fn poll_cancel(&self) -> Result<(), ExpansionStop> {
-        if self
-            .cancel
-            .as_ref()
-            .is_some_and(filament_exact::Cancel::poll)
-        {
-            if let Some(source) = self.cancel.as_ref().and_then(filament_exact::Cancel::cause) {
-                self.remember_diagnostic_stop(fsl_foundation::budget::BudgetStop::Cancelled(
-                    source,
-                ));
-            }
-            Err(exhausted(ExpansionLimit::EvaluationMeter(
-                filament_exact::LimitKind::WorkUnits,
-            )))
-        } else {
-            Ok(())
+    #[implements("FR-226-AC-13", "FR-941-AC-16")]
+    fn poll_cancel(&mut self) -> Result<(), ExpansionStop> {
+        use filament_exact::{Cancel, LimitKind};
+        use fsl_foundation::budget::BudgetStop;
+        if !self.cancel.as_ref().is_some_and(Cancel::poll) {
+            return Ok(());
         }
+        self.cancelled = self.cancel.as_ref().and_then(Cancel::cause);
+        if let Some(source) = self.cancelled {
+            self.remember_diagnostic_stop(BudgetStop::Cancelled(source));
+        }
+        Err(exhausted(ExpansionLimit::EvaluationMeter(
+            LimitKind::WorkUnits,
+        )))
     }
 }
 
@@ -1513,8 +1511,8 @@ impl<'s, 'a> Walk<'s, 'a> {
         }
     }
 
-    /// Source model steps additionally read their actual operation's contracts.
-    #[implements("FR-120-AC-2")]
+    /// Model steps additionally read their actual operation's contracts.
+    #[implements("FR-120-AC-2", "FR-940-AC-85")]
     pub(super) fn model_selected<'c>(
         &'c self,
         row: &Row,
@@ -1534,7 +1532,7 @@ impl<'s, 'a> Walk<'s, 'a> {
 
     /// Ordered clause metadata depends on type and actual operation, never on
     /// the receiver, arguments or a caller's clause selection.
-    #[implements("FR-120-AC-2", "FR-120-AC-15")]
+    #[implements("FR-120-AC-2", "FR-120-AC-15", "FR-940-AC-85")]
     fn unselected(&self, row: &Row, application: &Application) -> Rc<Selected<'s>> {
         use filament_semantic_value::location::OperationClauseKind;
         if let Some(selected) = self
@@ -1562,25 +1560,23 @@ impl<'s, 'a> Walk<'s, 'a> {
             operation_preconditions: Vec::new(),
             operation_postconditions: Vec::new(),
         };
-        if let Some(package) = system.source_package() {
-            for clause in package.checked().operation_clauses() {
-                if clause.operation() != &application.key
-                    || clause.declaring() != &application.declaring
-                {
-                    continue;
-                }
-                match clause.kind() {
-                    OperationClauseKind::Requires => selected.operation_preconditions.push(clause),
-                    OperationClauseKind::Ensures => selected.operation_postconditions.push(clause),
-                }
+        for clause in system.operation_clauses() {
+            if clause.operation() != &application.key
+                || clause.declaring() != &application.declaring
+            {
+                continue;
             }
-            selected
-                .operation_preconditions
-                .sort_by_key(|clause| clause.position());
-            selected
-                .operation_postconditions
-                .sort_by_key(|clause| clause.position());
+            match clause.kind() {
+                OperationClauseKind::Requires => selected.operation_preconditions.push(clause),
+                OperationClauseKind::Ensures => selected.operation_postconditions.push(clause),
+            }
         }
+        selected
+            .operation_preconditions
+            .sort_by_key(crate::value::OperationClause::position);
+        selected
+            .operation_postconditions
+            .sort_by_key(crate::value::OperationClause::position);
         let selected = Rc::new(selected);
         self.selected_cache
             .borrow_mut()
@@ -1623,10 +1619,8 @@ impl<'s, 'a> Walk<'s, 'a> {
 pub(super) struct Selected<'c> {
     pub(super) preconditions: Vec<&'c ClauseInfo>,
     pub(super) postconditions: Vec<&'c ClauseInfo>,
-    pub(super) operation_preconditions:
-        Vec<&'c filament_checked::model::operation_clause::CheckedOperationClause>,
-    pub(super) operation_postconditions:
-        Vec<&'c filament_checked::model::operation_clause::CheckedOperationClause>,
+    pub(super) operation_preconditions: Vec<crate::value::OperationClause<'c>>,
+    pub(super) operation_postconditions: Vec<crate::value::OperationClause<'c>>,
 }
 
 /// A contract finding with the keys its position among its siblings follows:
@@ -2327,7 +2321,7 @@ struct ExpansionSelection<'s> {
 }
 
 #[implements("FR-752-AC-22", "FR-120-AC-5")]
-#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-13", "FR-940-AC-85")]
 fn expand<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,
@@ -2377,7 +2371,7 @@ fn expand<'s>(
             continue;
         };
         for application in applications {
-            let clauses = walk.selected(row, application, |identity| {
+            let clauses = walk.model_selected(row, application, |identity| {
                 selection.omitted_clause != Some(&identity)
             });
             frames::apply(

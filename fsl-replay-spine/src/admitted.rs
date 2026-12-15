@@ -24,9 +24,9 @@ use filament_semantic_value::quantity::{QuantityUnit, UnitTable};
 use filament_semantic_value::unit::{NominalUnitForm, NominalUnitNode};
 use fsl_foundation::diagnostic::FaultEnvelope;
 use fsl_foundation::Code;
-use fsl_package_base::CheckedPackage;
 use fsl_package_base::wire_id::WireGraph;
-use fsl_semantics::check::SourceCheckedGraph;
+use fsl_package_base::CheckedPackage;
+use fsl_semantics::check::{Owner, SourceCheckedGraph};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use ix_trace_rs::implements;
@@ -153,7 +153,7 @@ impl AdmittedUnionMember {
     }
 }
 
-/// One admitted record, tuple or union declaration: the id of its `composite_type`
+/// One admitted record, tuple or union declaration: the id of its source or model
 /// node, which a lookup takes, and its kernel key, the key the package's
 /// checked `TypeEnvironment` gives the declaration and which every
 /// `ValueType::Composite` of it and `CompositeDeclaration` of it carries;
@@ -168,7 +168,7 @@ impl AdmittedUnionMember {
 pub struct AdmittedComposite {
     node: NodeKey,
     key: NodeKey,
-    qualified_name: Vec<Identifier>,
+    qualified_name: Vec<String>,
     shape: AdmittedShape,
 }
 
@@ -182,8 +182,8 @@ enum AdmittedShape {
 }
 
 impl AdmittedComposite {
-    /// The id of the declaration's `composite_type` node: the wire node id
-    /// [`AdmittedContext::composite_declaration`] finds it by. For a union it
+    /// The id of the source `composite_type` or selected model declaration,
+    /// used by [`AdmittedContext::composite_declaration`]. For a union it
     /// is also the settled key: the `final_key` of `seal_union_verified`, the
     /// declaration of every [`AdmittedUnionMember::member`] and the id a
     /// replay witness names the union by.
@@ -200,8 +200,10 @@ impl AdmittedComposite {
         &self.key
     }
 
-    /// The declaration's qualified name.
-    pub fn qualified_name(&self) -> &[Identifier] {
+    /// The checked display segments. A model artifact can contain a hyphen
+    /// even though a source identifier cannot. Use [`Self::node`] for lookup.
+    #[implements("FR-396-AC-11")]
+    pub fn qualified_name(&self) -> &[String] {
         &self.qualified_name
     }
 
@@ -495,7 +497,7 @@ impl AdmittedContext {
     }
 
     /// Every record, tuple and union declaration this package admitted,
-    /// ascending by `composite_type` node id.
+    /// ascending by declaration node id.
     pub fn composites(&self) -> impl Iterator<Item = &AdmittedComposite> {
         self.composites.values()
     }
@@ -882,13 +884,14 @@ fn unit_tables(graph: &SourceCheckedGraph) -> Result<UnitTables, FaultEnvelope> 
 }
 
 /// Every record, tuple and union declaration of `graph`, keyed by its
-/// `composite_type` node's id bytes, from the checked type nodes the check
+/// own semantic node id, from the checked type nodes the check
 /// minted for the package's admitted composites. A union's members are read
 /// from the sealed declaration the checked `TypeEnvironment` holds under the
 /// kernel key.
+#[implements("FR-396-AC-2", "FR-396-AC-11")]
 fn composite_table(
     graph: &SourceCheckedGraph,
-) -> Result<BTreeMap<NodeKey, AdmittedComposite>, InternalFault> {
+) -> Result<BTreeMap<NodeKey, AdmittedComposite>, FaultEnvelope> {
     let mut composites = BTreeMap::new();
     for type_node in graph.checked().checked_type_nodes() {
         let (node, key, shape) = match type_node {
@@ -910,14 +913,7 @@ fn composite_table(
             | CheckedTypeNode::BoundedDomain { .. }
             | CheckedTypeNode::Sum { .. } => continue,
         };
-        let qualified_name = graph
-            .semantic_graph()
-            .node(node.clone())
-            .and_then(|declared| declared.declaration())
-            .ok_or_else(|| {
-                InternalFault::new("replay", "every-admitted-composite-has-a-declared-node")
-            })?
-            .to_vec();
+        let qualified_name = composite_name(graph, &node, &key)?;
         composites.insert(
             node.clone(),
             AdmittedComposite {
@@ -929,6 +925,49 @@ fn composite_table(
         );
     }
     Ok(composites)
+}
+
+/// Lowering retains a source declaration's name on its semantic node.
+/// For a model declaration it retains the original owner there and the
+/// selected name on the checked type. The alias never determines either key.
+#[implements("FR-396-AC-11")]
+fn composite_name(
+    graph: &SourceCheckedGraph,
+    node: &NodeKey,
+    key: &NodeKey,
+) -> Result<Vec<String>, FaultEnvelope> {
+    let missing = || InternalFault::new("replay", "every-admitted-composite-has-a-declared-node");
+    let semantic = graph.semantic_graph();
+    let declared = semantic.node(node.clone()).ok_or_else(missing)?;
+    match (declared.owner(), declared.declaration()) {
+        (Some(Owner::Source(_)), Some(name)) => {
+            Ok(name.iter().map(|part| part.as_str().to_owned()).collect())
+        }
+        (Some(Owner::Model(owner)), None)
+            if node == key && semantic.composite_node(key) == Some(node) =>
+        {
+            let composite = graph
+                .scope()
+                .types()
+                .composite(key.clone())
+                .ok_or_else(missing)?;
+            let (alias, artifact) = composite.name().split_once("::").ok_or_else(missing)?;
+            let view = graph
+                .selected_model_views()
+                .get(alias)
+                .ok_or_else(missing)?;
+            if view.model_selection().identity != owner.identity()
+                || fsl_semantics::model::intake::type_identity_segment(
+                    owner.identity(),
+                    owner.node(),
+                ) != Some(artifact)
+            {
+                return Err(missing().into());
+            }
+            Ok(vec![alias.to_owned(), artifact.to_owned()])
+        }
+        _ => Err(missing().into()),
+    }
 }
 
 /// The members of the sealed union the checked `TypeEnvironment` holds under

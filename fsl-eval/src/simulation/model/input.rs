@@ -14,6 +14,7 @@
 //! typed beside their dependent declarations; independent items retain the
 //! available prepared owners.
 
+mod imported;
 mod package_preparation;
 mod prepared_facts;
 mod source_models;
@@ -743,6 +744,9 @@ fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> Pend
 /// Why the package route built no model-check input (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingPackageForm {
+    /// An imported clause could not join its admitted consuming-use locations.
+    #[error(transparent)]
+    ImportedUse(Box<fsl_package_read::occurrence_source::UseSourceRefusal>),
     /// The admitted task premises could not join their selected model input.
     #[error("the package's task premises are not readable: {0}")]
     Task(Box<fsl_package_read::TaskInputRefusal>),
@@ -1168,6 +1172,7 @@ struct TraceInputRequest<'package, 'request> {
 /// lends them as a [`ModelCheckInput`].
 pub struct PackageModelInput<'p> {
     package: &'p BarePackage<'p>,
+    imported_clauses: Vec<fsl_package_read::BareImportedOperationClause>,
     world: std::sync::Arc<fsl_package_read::BareWorld>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
@@ -1625,7 +1630,7 @@ impl<'p> PackageModelInput<'p> {
 
     #[implements("FR-630-AC-13", "FR-940-AC-39", "FR-940-AC-76", "FR-940-AC-67")]
     #[implements("FR-940-AC-77")]
-    #[implements("FR-940-AC-80")]
+    #[implements("FR-940-AC-80", "FR-940-AC-85")]
     fn of_trace_input_for_refinements(
         request: TraceInputRequest<'p, '_>,
     ) -> Result<Self, PendingPackageForm> {
@@ -1863,8 +1868,11 @@ impl<'p> PackageModelInput<'p> {
         let terminals = package
             .terminal_declarations_in(&world)
             .map_err(|original| PendingPackageForm::World(Box::new(original)))?;
+        let imported_clauses =
+            imported::prepare(package, &model, &world, &timed_keys, native_budget, cancel)?;
         Ok(Self {
             package,
+            imported_clauses,
             world: std::sync::Arc::new(world),
             model,
             model_selections,

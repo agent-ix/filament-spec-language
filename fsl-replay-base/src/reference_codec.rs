@@ -22,6 +22,8 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 mod json;
 mod output;
+mod source;
+use source::Arguments;
 mod wire_ext;
 pub mod refusal;
 pub use output::{
@@ -318,13 +320,14 @@ impl ReferenceScope<'_, '_, '_, '_> {
         Ok(Value::Object(out))
     }
 
+    #[implements("FSpec-FR-418-AC-23")]
     fn task_transition_at(
         &mut self,
         name: &str,
         transition: &ModelTransition,
     ) -> Result<Value, ReferenceCodecError> {
         self.scope.member(name, |scope| {
-            self.codec.encode_transition_in(transition, scope)
+            self.codec.encode_transition_in(transition, scope, Arguments::Source)
         })
     }
 
@@ -413,6 +416,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
         })
     }
 
+    #[implements("FSpec-FR-418-AC-23")]
     fn restore_task_at(
         &mut self,
         name: &str,
@@ -420,7 +424,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     ) -> Result<ModelTransition, ReferenceCodecError> {
         self.scope.member(name, |scope| {
             scope.member("operation", |s| s.string(&value["operation"]).map(drop))?;
-            self.codec.restore_transition_in(value, scope, self.limits)
+            self.codec.restore_transition_in(value, scope, self.limits, Arguments::Source)
         })
     }
 
@@ -437,7 +441,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
         self.carrier(|references| {
             references
                 .codec
-                .encode_transition_in(value, &mut references.scope)
+                .encode_transition_in(value, &mut references.scope, Arguments::Typed)
         })
     }
 
@@ -450,20 +454,21 @@ impl ReferenceScope<'_, '_, '_, '_> {
         value: &Value,
     ) -> Result<ModelTransition, ReferenceCodecError> {
         self.codec
-            .restore_transition_in(value, &mut self.scope, self.limits)
+            .restore_transition_in(value, &mut self.scope, self.limits, Arguments::Typed)
     }
 
     /// Restore a task-source arm; its operation must be a string.
     ///
     /// # Errors
     /// Refuses other operation arms and retains all reference refusals.
+    #[implements("FSpec-FR-418-AC-23")]
     pub fn restore_task_transition(
         &mut self,
         value: &Value,
     ) -> Result<ModelTransition, ReferenceCodecError> {
         self.scope
             .member("operation", |s| s.string(&value["operation"]).map(drop))?;
-        self.restore_transition(value)
+        self.codec.restore_transition_in(value, &mut self.scope, self.limits, Arguments::Source)
     }
 }
 
@@ -1854,15 +1859,16 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             path: String::new(),
             max_depth,
         };
-        self.restore_transition_in(value, &mut scope, limits)
+        self.restore_transition_in(value, &mut scope, limits, Arguments::Typed)
     }
 
-    #[implements("FR-120-AC-39")]
+    #[implements("FR-120-AC-39", "FSpec-FR-418-AC-23")]
     fn restore_transition_in(
         &self,
         value: &Value,
         scope: &mut Scope<'_, 'm>,
         limits: filament_canonical::Limits,
+        form: Arguments,
     ) -> Result<ModelTransition, ReferenceCodecError> {
         // The one transition type checks the shape; the scope charges for the
         // walk and spells the locus.
@@ -1905,7 +1911,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 s.reserve(20)?;
                 let index = index.to_string();
                 arguments.push(s.member(&index, |s| {
-                    let restored = self.value(argument, true, 0, s)?;
+                    let restored = self.argument(form, argument, true, s)?;
                     canonical_text(&restored, s, limits)
                 })?);
             }
@@ -1963,14 +1969,15 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             path: String::new(),
             max_depth,
         };
-        self.encode_transition_in(transition, &mut scope)
+        self.encode_transition_in(transition, &mut scope, Arguments::Typed)
     }
 
-    #[implements("FR-120-AC-40")]
+    #[implements("FR-120-AC-40", "FSpec-FR-418-AC-23")]
     fn encode_transition_in(
         &self,
         transition: &ModelTransition,
         scope: &mut Scope<'_, 'm>,
+        form: Arguments,
     ) -> Result<Value, ReferenceCodecError> {
         let identity = scope.member("operation", |s| parse_text(transition.operation(), s))?;
         if !matches!(identity, Value::String(_) | Value::Object(_)) {
@@ -2000,7 +2007,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
                 let index = index.to_string();
                 arguments.push(s.member(&index, |s| {
                     let native = parse_text(argument, s)?;
-                    self.value(&native, false, 0, s)
+                    self.argument(form, &native, false, s)
                 })?);
             }
             Ok(())

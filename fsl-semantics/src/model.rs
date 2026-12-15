@@ -117,13 +117,13 @@ pub mod intake {
     pub use fsl_semantics_model::model::intake::{
         admit, admit_selections, admit_unit, admit_unit_with_cancel, admit_units_with_cancel,
         is_native_budget_denial, is_source_identity_uri, member_identity_name,
-        native_budget_setting, number_lexeme_inexactness, read_domain_package, read_records,
-        read_value_type, selected_exact_declaration_row_matches_node,
-        selected_exact_field_row_matches_node, selected_exact_identities_from_rows,
-        type_identity_segment, variant_case_identity, DuplicatePackageIdentity,
-        ModelPackageDocument, ModelPackageInput, NormalizedModel, OperationClauseFailure,
-        SelectedExactRows, SelectedModel, SelectedModels, SelectedModelsParts,
-        TypeInvariantFailure, UnitIntakeCause, UnitIntakeRefusal,
+        native_budget_setting, number_lexeme_inexactness, parse_neutral_document,
+        read_domain_package, read_records, read_value_type,
+        selected_exact_declaration_row_matches_node, selected_exact_field_row_matches_node,
+        selected_exact_identities_from_rows, type_identity_segment, variant_case_identity,
+        DuplicatePackageIdentity, ModelPackageDocument, ModelPackageInput, NormalizedModel,
+        OperationClauseFailure, SelectedExactRows, SelectedModel, SelectedModels,
+        SelectedModelsParts, TypeInvariantFailure, UnitIntakeCause, UnitIntakeRefusal,
     };
     /// Construct-meaning identities used to classify admitted model records.
     pub mod meaning {
@@ -226,7 +226,9 @@ pub mod observation {
 }
 /// Authored operation-member paths and operation text from checked model records.
 pub mod operation {
-    pub use fsl_semantics_model::model::operation::{operation_clause_member, operation_text};
+    pub use fsl_semantics_model::model::operation::{
+        operation_clause_member, operation_clause_member_fields, operation_text,
+    };
 }
 /// Raw JSON values whose authored shape is retained through semantic-IR intake.
 pub mod origin {

@@ -1173,6 +1173,18 @@ step.
   SHALL be the internal fault `analyze`/`package-emission`; the item
   settles `failed` with it.
 
+### Imported operation conditions
+
+When expanding a model state or judging a candidate application, both
+routes SHALL check the operation's own conditions from FR-103 alongside
+the unit conditions. The package route SHALL use FR-105's admitted
+`imported_operation` membership and checked bodies directly. Neither model
+text nor a producer's verdict supplies a package evaluation. The evaluator
+SHALL retain the operation declaration, kind and original list position of
+the first false imported condition that decides the conjunction. An empty
+result domain can reject a candidate without evaluating a postcondition.
+Such a rejection SHALL NOT identify a false clause.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1261,6 +1273,7 @@ step.
 | FR-940-AC-81 | A refinement of a model by the Handover protocol reads back from the checked package and reaches analysis. The concrete class catalog records the effective fields of the unit-declared Request and Grant records carried by its channels. | Test |
 | FR-940-AC-82 | In ConfigVersion let X be weak whole-operation `step` and Y strong each `attemptUpdate`. For symmetric universal traces a and b of the same alias, S3 and the strict-read package preserve first occurrences and give (XYX,YX) and (YX,XY) equal identity prefixes and raw class [a,b]. EN-1 excludes the fair class and its generator and retains both for empty sets. (XY,X), (X,XY) and changing one Y to whole-operation give distinct prefixes and no swap. A stale supplied equal class fails with `Shape`. Substituting a foreign model operation or non-operation fails strict admission with `InvalidModelBinding/MalformedDeclaration` and a missing name with `MissingDeclaration/MissingName`, each at the group reference. An admitted inherited-only owner fails both model-input entries with `Build(Shape)`. With source removed a continuously enabled Vault reset constrains only its own variable, including HP-2, the universal side of HP-3 and supported HP-5. Replay rejects an unfair path. Fairness on an existential tail of HP-3, on a bounded clause or with alignment remains unsupported. | Test |
 | FR-940-AC-83 | A package request names supported `Ready` followed by a `Flow` recording with a replicated role outside the recording reader's supported forms. The strict outcome reader accepts the unsupported document, exit 21, with diagnostic `unsupported_construct`/`not-yet-implemented`. The item names `Flow` at index 1, has an unsupported disposition and matching disposition accounting, unavailable axes and no obligation verdicts. The refusal does not apply to `Ready`. | Test |
+| FR-940-AC-85 | In TC-3310 both routes block the increment and reject the candidate for a false imported requires or ensures, identifying the same operation, kind and position 0 or 1 at evaluation. With both conditions true the increment advances and the candidate is accepted. With no possible result the candidate is rejected without a false clause. | Test |
 
 ### Scoped guard families in direct dense reconstruction
 

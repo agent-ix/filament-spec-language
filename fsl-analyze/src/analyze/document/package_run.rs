@@ -704,6 +704,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-940-AC-28")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
+#[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 #[implements("FR-941-AC-15")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
@@ -1161,16 +1162,12 @@ fn with_package_settlement<R>(
                 name,
                 selection,
                 claim,
-            } => match reads.value(index, name, selection, claim.as_ref())? {
-                Resolution::Settled(settled) => resolved.push(settled),
-                Resolution::Claim(claim, target) => {
-                    if let Some(target) = target {
-                        value_claims.push(claim.item.claim.clone());
-                        routes.insert(index, Route::Value(Box::new(target)));
-                    }
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
+            } => resolved.push(resolution_helpers::value_item(
+                reads.value(index, name, selection, claim.as_ref())?,
+                &registry,
+                &mut value_claims,
+                &mut routes,
+            )),
             Named::Schedule {
                 index,
                 name,
@@ -1305,10 +1302,7 @@ fn with_package_settlement<R>(
                     family(item_kind, &claim.item.claim),
                 )
             }
-            ResolvedItem::Simulation(_)
-            | ResolvedItem::Composition(_)
-            | ResolvedItem::SettledClaim { .. }
-            | ResolvedItem::Settled { .. } => false,
+            _ => false,
         })
     });
     if needs_invocation
@@ -1601,7 +1595,6 @@ fn with_package_settlement<R>(
                 item_diagnostics,
                 protocol_conformance,
                 precomputed_outcomes,
-                diagnostic_item_level: false,
                 graphs: super::super::DocumentGraphs {
                     own: super::super::DocumentGraphs::of_bytes(package_bytes),
                     unavailable_nodes: BTreeMap::new(),
@@ -2793,7 +2786,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// A Boolean value clause or an explicitly selected scalar record.
     /// Non-Boolean function names retain their declaration's inapplicable
     /// family; unsupported parameter shapes keep their typed refusal.
-    #[implements("FR-940-AC-13")]
+    #[implements("FR-940-AC-13", "FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     #[ix_trace_rs::string_edge]
     fn value(
         &self,
@@ -2864,18 +2857,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
             ClauseTarget::Unread(refusal) => return Err(shape_refusal(format!("{refusal:?}"))),
         };
-        // Union and enum domains use the admitted world's complete member
-        // identities and the source route's bounded value enumeration.
-        if !target.parameters().iter().all(|parameter| {
-            matches!(
-                parameter.domain(),
-                fsl_replay::value_check::ParameterDomain::Boolean
-                    | fsl_replay::value_check::ParameterDomain::Integers(_)
-                    | fsl_replay::value_check::ParameterDomain::Unbounded
-                    | fsl_replay::value_check::ParameterDomain::Values(_)
-                    | fsl_replay::value_check::ParameterDomain::Union(_)
-            )
-        }) {
+        // Induction negotiates over the full declared type, even when it cannot be enumerated.
+        if target.induction().is_none()
+            && target.parameters().iter().any(|parameter| {
+                matches!(
+                    parameter.domain(),
+                    fsl_replay::value_check::ParameterDomain::Unsupported(_)
+                )
+            })
+        {
             let shape = target
                 .parameters()
                 .iter()
@@ -2944,11 +2934,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
             |record| record.extent(),
         );
-        let candidates = tie(
-            self.registry.candidates(kind, named.as_ref()),
-            kind,
-            named.as_ref(),
-        );
+        let candidates = self.registry.candidates(kind, named.as_ref());
         let own_subject = self.own_subject(index, selection)?;
         let temporal = selection.temporal.clone().unwrap_or_default();
         let item = ClaimItem {
@@ -4288,6 +4274,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     #[implements("FR-940-AC-6", "FR-632-AC-1")]
     #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     #[implements("FR-1051-AC-43")]
+    #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     #[implements("FR-941-AC-15")]
     fn item(
         &self,
@@ -4297,17 +4284,13 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     ) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
-        let temporal_kind = match &item.form {
-            Some(ItemForm::Temporal(form)) => form.item_kind,
-            Some(
-                ItemForm::FiniteHyper(_)
-                | ItemForm::Probabilistic(_)
-                | ItemForm::Hybrid(_)
-                | ItemForm::Composition(_),
-            )
-            | None => ItemKind::Formula,
-        };
+        let temporal_kind = item.temporal_kind();
         let family = (self.family)(temporal_kind, &item.claim);
+        if matches!(&route, Some(Route::Value(value)) if value.target.induction().is_some()) {
+            if let Some(refusal) = super::induction::refusal(self.engines, negotiated, family) {
+                return refusal;
+            }
+        }
         let mut built = match (&item.form, route) {
             (Some(ItemForm::Composition(form)), _) if item.kind == Capability::Composition => {
                 let provider = negotiated.disposition.target().filter(|backend| {
@@ -4743,6 +4726,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
 
 /// The typed refusal of a package whose model-check input meets a form the
 /// package route does not read.
+#[implements("FR-531-AC-69")]
 fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
     match refusal {
         PendingPackageForm::Form { form, node } => PackageRunError::Pending(Box::new(PendingPackageFamily {
@@ -4754,7 +4738,7 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
         PendingPackageForm::SourceModel(fault) if fault.operation_effect_cause().is_some() => {
             PackageRunError::SourceOperationEffect(fault)
         }
-        refusal @ (PendingPackageForm::World(_)
+        refusal @ (PendingPackageForm::World(_) | PendingPackageForm::ImportedUse(_)
         | PendingPackageForm::Task(_)
         | PendingPackageForm::Preparation(_)
         | PendingPackageForm::Model(_)
@@ -5041,6 +5025,7 @@ fn default_selections(
 
 /// Derive protocol obligations from the admitted tree, after authored items.
 #[implements("FR-1048-AC-4")]
+#[implements("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8", "FR-224-AC-9")]
 fn append_protocol_defaults(
     view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,
@@ -5087,7 +5072,21 @@ fn append_protocol_defaults(
             super::ItemKindSelection::DeadlockFreedom,
         ));
     }
-    if package_non_atomic_access(view, binding, subject, limits) {
+    let has_race_candidate = || {
+        let input =
+            PackageModelInput::of(view, binding.packages, limits.subject.normalization).ok()?;
+        let protocol = protocol_binding(subject, &input).ok()??;
+        super::super::protocol_item::package_race_candidate(
+            &input.input(),
+            binding,
+            limits,
+            &protocol,
+        )
+    };
+    let candidate = has_race_candidate().transpose().map_err(|(stop, bound)| {
+        AnalyzeDocumentError::from(super::super::AnalyzeRefusal::ProtocolSelection { stop, bound })
+    })?;
+    if candidate == Some(true) {
         items.push(derived(
             protocol.to_owned(),
             super::ItemKindSelection::RaceFreedom,
@@ -5115,56 +5114,6 @@ fn append_protocol_defaults(
         }
     }
     Ok(())
-}
-
-/// Use the same enabled-access classifier that decides native protocol items.
-fn package_non_atomic_access(
-    view: &BarePackage<'_>,
-    binding: &SubjectBinding<'_>,
-    subject: &SubjectSelection,
-    limits: &AnalyzeLimits,
-) -> bool {
-    use fsl_eval::simulation::model::ModelSystem;
-    use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, SubjectMemory};
-
-    let classify = || {
-        let input =
-            PackageModelInput::of(view, binding.packages, limits.subject.normalization).ok()?;
-        let protocol = protocol_binding(subject, &input).ok()??;
-        if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
-            return Some(false);
-        }
-        let over = super::super::protocol_item::over_instance(binding, protocol.over.as_ref()?);
-        let selected = super::super::protocol_item::subject_of(
-            &input.input(),
-            binding,
-            limits,
-            super::super::DEFAULT_CLAUSE_MAX_CANDIDATES,
-            &protocol,
-            &over,
-        )
-        .ok()?;
-        let model = ModelSystem::new(selected.model.simulation.clone()).ok()?;
-        let non_atomic = match SubjectMemory::of(&selected.memory, None, None) {
-            SubjectMemory::Sc => !ProtocolSystem::new_package(model, &selected, Sc)
-                .ok()?
-                .weak_accesses()
-                .non_atomic()
-                .is_empty(),
-            SubjectMemory::Tso(memory) => !ProtocolSystem::new_package(model, &selected, memory)
-                .ok()?
-                .weak_accesses()
-                .non_atomic()
-                .is_empty(),
-            SubjectMemory::Ra(memory) => !ProtocolSystem::new_package(model, &selected, memory)
-                .ok()?
-                .weak_accesses()
-                .non_atomic()
-                .is_empty(),
-        };
-        Some(non_atomic)
-    };
-    classify().unwrap_or(false)
 }
 
 /// Whether the model `identity` declares `terminal any`, which opts its

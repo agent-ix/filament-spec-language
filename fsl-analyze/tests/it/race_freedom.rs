@@ -55,6 +55,8 @@ use crate::litmus::{attempt, contracts, protocol, protocol_with, NO_BOTH_ZERO};
 use crate::weak_memory::{litmus_run, MP};
 use crate::weak_memory_support::{load_ordered, select, steps, Case};
 
+mod document_selection;
+
 /// The checked protocol `name` of `graph` with the facts the checker keeps
 /// beside it.
 fn protocol_of<'g>(
@@ -198,17 +200,7 @@ fn race_freedom_obligation(case: &Case, selection: &[MemorySelection]) -> String
 /// race-freedom items its two items over `SB` give.
 fn race_freedom_item_count(case: &Case, selection: &[MemorySelection]) -> usize {
     let accesses = case.accesses(selection);
-    race_freedom_item_count_for_access(case, selection, !accesses.non_atomic().is_empty())
-}
-
-/// FR-224's request writer when the caller has derived non-atomic access
-/// from the protocol's reachable-state classifications.
-fn race_freedom_item_count_for_access(
-    case: &Case,
-    selection: &[MemorySelection],
-    non_atomic_access: bool,
-) -> usize {
-    let written = race_freedom_request(case, selection, non_atomic_access);
+    let written = race_freedom_request(case, selection, !accesses.non_atomic().is_empty());
     derived_subjects(&written, ItemKind::RaceFreedom).len()
 }
 
@@ -1376,10 +1368,6 @@ fn a_later_enabled_rmw_creates_the_race_freedom_item_under_ra_and_tso() {
             has_reachable_non_atomic_access(&acquire, selection, Tso::default())
         };
         assert!(reachable, "{selection:?}");
-        assert_eq!(
-            race_freedom_item_count_for_access(&acquire, selection, reachable),
-            1
-        );
         let outcome = acquire.check(selection, ModelCheckItem::RaceFreedom, None);
         assert!(holds(&outcome), "{selection:?}: {outcome:?}");
 
@@ -1390,10 +1378,6 @@ fn a_later_enabled_rmw_creates_the_race_freedom_item_under_ra_and_tso() {
             has_reachable_non_atomic_access(&relaxed, selection, Tso::default())
         };
         assert!(reachable, "{selection:?}");
-        assert_eq!(
-            race_freedom_item_count_for_access(&relaxed, selection, reachable),
-            1
-        );
         let outcome = relaxed.check(selection, ModelCheckItem::RaceFreedom, None);
         let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
             panic!("the original outcome must retain its counterexample: {outcome:?}");

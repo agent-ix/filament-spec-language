@@ -12,6 +12,8 @@ use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
 use super::*;
 
 mod admission;
+mod cancellation;
+mod stream;
 
 struct RefuseItems;
 impl Negotiate for RefuseItems {
@@ -53,6 +55,7 @@ impl NativeAnalysis for Host {
             limits,
             overrides: *overrides,
             cancel: Some(cancel),
+            execution_cancel: Some(cancel),
             ..fsl_command::command::RunRequest::new(path, &RefuseItems)
         })
     }
@@ -150,7 +153,7 @@ fn outside_monitor_batch_does_not_require_its_host() {
 }
 
 #[test]
-#[trace("FR-563-AC-22", "FR-350-AC-32", "FR-350-AC-33")]
+#[trace("FR-563-AC-22", "FR-350-AC-32", "FR-350-AC-33", "FR-350-AC-83")]
 fn scoped_monitor_batch_keeps_the_complete_oracle_without_backend_preparation() {
     let mut fixture = fixture();
     let report = parity(&fixture);

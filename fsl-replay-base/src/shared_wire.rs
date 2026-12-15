@@ -9,6 +9,7 @@
 //! refusal codes, and runs its own ordered member checks over the type's
 //! `MEMBERS` first where its refusal order is specified.
 
+pub(crate) mod clock_place;
 mod dbm;
 pub mod diagnostic;
 mod diagnostic_measure;

@@ -49,6 +49,8 @@ use fsl_replay::ZoneCertificateScope;
 
 mod readmission_output;
 #[cfg(test)]
+mod clock_order;
+#[cfg(test)]
 mod readmission_tests;
 pub(super) use readmission_output::readmission_diagnostic;
 
@@ -1018,7 +1020,7 @@ struct TaskProofClaim<'a> {
 /// and the checker runs on what it read, so `proved` rests on the bytes
 /// emitted and never on the producer's in-memory value.
 #[implements("FR-1051-AC-4", "FR-286-AC-31")]
-#[implements("FR-1051-AC-43")]
+#[implements("FR-1051-AC-43", "FSpec-FR-418-AC-23")]
 fn prove<'a>(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
@@ -1124,18 +1126,14 @@ fn prove<'a>(
     let Ok(identity) = fsl_replay::certificate_identity_wire(claim, model) else {
         return fault();
     };
-    let transported = if built.task_product.as_ref().is_some_and(|member| {
-        member.time_progress.method == fsl_replay::TaskClosureMethod::ClosedNoReleaseProduct
-    }) {
-        crate::zone_check::read_back_unchanged_with_source(
-            &built,
-            identity,
-            claim,
-            product.source(),
-        )
-    } else {
-        crate::zone_check::read_back_unchanged(&built, identity, claim)
-    };
+    // Finite products have no source LU rows, but their task templates and
+    // subtraction rows still bind arguments to checked source signatures.
+    let transported = crate::zone_check::read_back_unchanged_with_source(
+        &built,
+        identity,
+        claim,
+        product.source(),
+    );
     let Some((wire, read)) = transported else {
         return fault();
     };

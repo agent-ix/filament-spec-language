@@ -1287,6 +1287,14 @@ pub enum RunCause {
         /// catalog's own category for `stage_limit_exceeded`.
         plan_request: bool,
     },
+    /// A funded native table read reached one of its named resource limits.
+    #[error("{message}")]
+    NativeJoinLimit {
+        /// The original native charge's catalog fields.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
+        /// The table-read context of the refusal.
+        message: String,
+    },
     /// FR-620: a request member FSL admits but does not implement yet
     /// (`unsupported_construct`/`not-yet-implemented`, FR-763), such as a
     /// checked-package selection (QSL-2271).
@@ -1624,6 +1632,7 @@ impl RunCause {
                 _ => Code::InvalidRuntimeInput,
             },
             Self::PackageReadLimit { .. } => Code::StageLimitExceeded,
+            Self::NativeJoinLimit { .. } => Code::StageLimitExceeded,
             Self::AnalyzeNotYetImplemented { .. } => Code::UnsupportedConstruct,
             Self::AnalyzeAmbiguousTimedPrecondition { .. }
             | Self::AnalyzeAmbiguousTimedPostcondition { .. } => Code::UnsupportedConstruct,
@@ -2258,6 +2267,17 @@ impl RunError {
                         self.outcome_message(),
                     )
                     .with_details(Some(package_read_limit_details(limit, pointer.as_deref()))),
+                ])
+            }
+            RunCause::NativeJoinLimit { limit, .. } => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(limit.kind().catalog_cause()),
+                        Code::StageLimitExceeded.as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(package_read_limit_details(limit, None))),
                 ])
             }
             RunCause::SynthesisSnapshot { file, record } => {

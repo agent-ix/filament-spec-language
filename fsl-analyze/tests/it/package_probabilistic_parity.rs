@@ -28,6 +28,63 @@ const EVENTUALLY: &str =
     "probabilistic Eventually using inf on M over (m: M::Msg) under Even on origin \
      { probability >= rational(9, 10) [ eventually holds(m.delivered) ] }";
 
+pub(super) fn read_package_claim(
+    bare: &BarePackage<'_>,
+    name: &str,
+    preparation: &mut fsl_package::input_preparation::InputPreparation<'_>,
+) -> filament_checked::model::probabilistic::CheckedProbabilisticClaim {
+    let selected = fsl_package::AnalysisView::claim_name(bare, name)
+        .expect("the package names its probabilistic claim");
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+        bare.node_key(&selected.declaration)
+            .expect("the claim has a structural key"),
+        filament_exact::Origin::new(
+            filament_exact::Role::new("claim"),
+            selected.occurrence.ordinal,
+        ),
+    );
+    let graph = bare.package().resolved_graph();
+    let timed_keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+        graph.nodes.iter().map(|node| &node.node_id),
+        &graph.operand_rows,
+        preparation,
+    )
+    .expect("the original graph prepares");
+    let timed_nodes =
+        fsl_package::TimedModelNodes::from_admitted_funded(bare.package(), preparation)
+            .expect("the original timed projection prepares");
+    let form = bare
+        .probability_claim_form(&occurrence, &timed_nodes, &timed_keys, preparation)
+        .expect("the exact eventuality form reads from the package");
+    let (claim, _) = fsl_semantics::check::package_claim(form);
+    assert_eq!(claim.occurrence(), Some(&occurrence));
+    claim
+}
+
+pub(super) fn assert_predicate_parity(
+    expected: &filament_eval::Evaluation,
+    actual: &filament_eval::Evaluation,
+    source_meter: &Meter,
+    package_meter: &Meter,
+) {
+    assert!(matches!(
+        &expected.outcome,
+        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+            Value::Boolean(false)
+        ))
+    ));
+    assert_eq!(
+        format!("{:?}", actual.outcome),
+        format!("{:?}", expected.outcome)
+    );
+    assert_eq!(actual.location, expected.location);
+    let source_charges = source_meter.admitted_charges();
+    assert!(!source_charges.is_empty());
+    assert!(!source_meter.charge_log_truncated());
+    assert!(!package_meter.charge_log_truncated());
+    assert_eq!(package_meter.admitted_charges(), source_charges);
+}
+
 /// A finite-window probability formula retains its exact source outcome
 /// after the source files have been removed.
 #[trace("FR-940-AC-58")]
@@ -97,7 +154,21 @@ fn assert_missing_profile_without_sources(ws: &Workspace, members: &serde_json::
             .is_some_and(|message| message.contains("missing-claim-profile")),
         "{document}"
     );
-    assert_eq!(document["items"], json!([]));
+    // FR-940 Behavior retains the selected refusal without evaluated evidence.
+    let items = document["items"].as_array().expect("an items array");
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item["request_index"], 0);
+    assert_eq!(item["claim_name"], "Eventually");
+    assert_eq!(item["category"], "unsupported");
+    assert_eq!(item.get("request"), Some(&serde_json::Value::Null));
+    assert_eq!(item["accounting"]["request_index"], 0);
+    assert_eq!(item["accounting"]["settled_by"], "disposition");
+    assert_eq!(item["record"]["result"], "unsupported");
+    assert_eq!(item["record"]["settled_by"], "disposition");
+    for field in ["certificate", "counterexample", "measurement", "replay"] {
+        assert!(item.get(field).is_none());
+    }
     assert!(document.get("certificate").is_none());
     assert!(document.get("counterexample").is_none());
 }
@@ -511,16 +582,6 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
             &mut budget,
         )
         .expect("the handoff supply joins");
-    let selected = fsl_package::AnalysisView::claim_name(&bare, "Eventually")
-        .expect("the package names its probabilistic claim");
-    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&selected.declaration)
-            .expect("the claim has a structural key"),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            selected.occurrence.ordinal,
-        ),
-    );
     let package_form = {
         let caller_cancel = filament_exact::Cancel::new();
         let mut preparation = fsl_package::input_preparation::InputPreparation::new(
@@ -531,27 +592,20 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
                 form: "timed-model-input",
             },
         );
-        let graph = bare.package().resolved_graph();
-        let timed_keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-            graph.nodes.iter().map(|node| &node.node_id),
-            &graph.operand_rows,
-            &mut preparation,
-        )
-        .expect("the original graph prepares");
-        let timed_nodes = fsl_package::TimedModelNodes::from_admitted_funded(
-            bare.package(),
-            &mut preparation,
-        )
-        .expect("the original timed projection prepares");
-        bare.probability_claim_form(&occurrence, &timed_nodes, &timed_keys, &mut preparation)
-    }
-    .expect("the exact eventuality form reads from the package");
-    let package_predicate = match &package_form.form {
-        fsl_semantics::check::PackageProbabilityClaimBody::Eventually { predicate, .. } => {
-            predicate
-        }
-        _ => panic!("the fixture is a package eventuality"),
+        read_package_claim(&bare, "Eventually", &mut preparation)
     };
+    let ProbForm::Reach {
+        target: ReachTarget::Eventually(package_predicate),
+        ..
+    } = package_form.form()
+    else {
+        panic!("the fixture is a package eventuality");
+    };
+    assert!(package_predicate.body().is_none());
+    assert_eq!(package_predicate.package_claim(), package_form.occurrence());
+    let package_predicate = package_predicate
+        .package_node()
+        .expect("package predicate node");
 
     std::fs::remove_file(ws.path("program.fsl")).expect("delete the source program");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
@@ -610,7 +664,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
         .expect("the source probability predicate evaluates");
     let actual = bare
         .evaluate_probability_predicate(ProbabilityPredicateInput {
-            claim: &package_form.occurrence,
+            claim: package_form.occurrence().unwrap(),
             predicate: package_predicate,
             types: bare.world().expect("the package world").types(),
             objects: &objects,
@@ -619,24 +673,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
             meter: &mut package_meter,
         })
         .expect("the package probability predicate evaluates");
-    assert!(matches!(
-        &expected.outcome,
-        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-            Value::Boolean(false)
-        ))
-    ));
-    assert_eq!(
-        format!("{:?}", actual.outcome),
-        format!("{:?}", expected.outcome)
-    );
-    assert_eq!(actual.location, expected.location);
-    assert!(!source_meter.admitted_charges().is_empty());
-    assert!(!source_meter.charge_log_truncated());
-    assert!(!package_meter.charge_log_truncated());
-    assert_eq!(
-        package_meter.admitted_charges(),
-        source_meter.admitted_charges()
-    );
+    assert_predicate_parity(&expected, &actual, &source_meter, &package_meter);
 }
 
 /// The caller's `exact_prob.max_states` bounds an exact probabilistic item

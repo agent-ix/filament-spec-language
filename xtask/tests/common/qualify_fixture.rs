@@ -73,6 +73,7 @@ pub fn corpus_file(fixture: &Fixture) -> PathBuf {
 /// Run the gate over the fixture; returns the exit code and the JSON report.
 pub fn run(fixture: &Fixture) -> (i32, Value) {
     let outcome = qualify::run(&QualifyInputs {
+        cancel: None,
         fspec: fixture.fspec.path().to_path_buf(),
         operands: vec!["--corpus".into(), fixture.corpus.path().into()],
         matrix: Some(Vec::new()),

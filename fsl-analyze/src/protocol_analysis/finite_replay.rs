@@ -331,21 +331,24 @@ impl Run<'_, '_> {
     }
 }
 
+#[implements("FR-731-AC-3", "FR-941-AC-3")]
 fn replay_declined<R>(
-    cause: &'static str,
     position: Option<usize>,
     path: Option<String>,
+    related: Option<(String, String)>,
 ) -> FiniteReplayReport<R> {
     FiniteReplayReport::Declined {
-        cause,
+        cause: "invalid-value",
         position,
         path,
+        related,
     }
 }
 
 /// Execute an admitted finite trace and return only engine-owned outcomes.
 #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
 #[implements("FR-941-AC-14", "FR-941-AC-16")]
+#[implements("FR-731-AC-3")]
 pub(crate) fn replay_trace(
     run: &Run<'_, '_>,
     trace: &FundedTrace,
@@ -360,11 +363,11 @@ pub(crate) fn replay_trace(
         ReplayVerdict::Replayed(steps) => {
             FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))
         }
-        ReplayVerdict::StaleStep(position) => {
-            replay_declined("invalid-value", Some(position), None)
+        ReplayVerdict::StaleStep { position, related } => {
+            replay_declined(Some(position), None, related)
         }
         ReplayVerdict::NoInitialState => {
-            replay_declined("invalid-value", None, Some("/initial_state".to_owned()))
+            replay_declined(None, Some("/initial_state".to_owned()), None)
         }
         ReplayVerdict::Undefined(step) => {
             let UndefinedStep {
@@ -605,6 +608,7 @@ fn refute_package<'a>(
 }
 
 #[implements("FR-941-AC-14", "FR-941-AC-16")]
+#[implements("FR-731-AC-3")]
 pub(crate) fn package_replay_trace<'a>(
     run: &PackageFiniteReplay<'a, '_>,
     protocol: &str,
@@ -625,11 +629,11 @@ pub(crate) fn package_replay_trace<'a>(
         ReplayVerdict::Replayed(steps) => {
             FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))
         }
-        ReplayVerdict::StaleStep(position) => {
-            replay_declined("invalid-value", Some(position), None)
+        ReplayVerdict::StaleStep { position, related } => {
+            replay_declined(Some(position), None, related)
         }
         ReplayVerdict::NoInitialState => {
-            replay_declined("invalid-value", None, Some("/initial_state".to_owned()))
+            replay_declined(None, Some("/initial_state".to_owned()), None)
         }
         ReplayVerdict::Undefined(step) => {
             let at = undefined_where(&step.counterexample).ok_or(ReplayFault::Broken)?;

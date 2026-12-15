@@ -15,6 +15,7 @@ pub(in crate::qualification) enum Adapter {
     Prove,
     Export,
     ExportBindings,
+    IncrementalMonitor,
     ReadResult,
     RefinementGate,
     QualifyCorpus,
@@ -33,6 +34,11 @@ pub(in crate::qualification) enum Adapter {
 
 /// Subjects and their executable public adapters.
 pub(in crate::qualification) const SUBJECTS: &[(ConsumerType, &str, Adapter)] = &[
+    (
+        ConsumerType::Runtime,
+        "monitor",
+        Adapter::IncrementalMonitor,
+    ),
     (ConsumerType::Tool, "analyze", Adapter::Analyze),
     (ConsumerType::Tool, "prove", Adapter::Prove),
     (ConsumerType::Language, "export", Adapter::Export),
@@ -113,23 +119,28 @@ pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
     "FR-350-AC-68",
     "FR-350-AC-73"
 )]
+#[implements("FR-350-AC-82", "FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     consumer: ConsumerType,
     operation: &Operation,
     overrides: &[String],
-    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    dispatch: super::Dispatch<'_>,
     schemas: &super::Schemas,
     limits: &fsl_replay::CallerLimits,
 ) -> Option<Result<Execution, Failure>> {
     let (_, _, adapter) = SUBJECTS
         .iter()
         .find(|(kind, name, _)| *kind == consumer && *name == operation.as_str())?;
+    let super::Dispatch { analysis, cancel } = dispatch;
     Some(match adapter {
-        Adapter::Analyze => analyze(inputs, overrides, analysis),
-        Adapter::Prove => prove(inputs, overrides),
-        Adapter::Export => super::export::execute(inputs, overrides),
-        Adapter::ExportBindings => super::export_bindings::execute(inputs, limits),
+        Adapter::IncrementalMonitor => {
+            super::incremental_monitor::execute(inputs, overrides, cancel)
+        }
+        Adapter::Analyze => analyze(inputs, overrides, analysis, cancel),
+        Adapter::Prove => prove(inputs, overrides, cancel),
+        Adapter::Export => super::export::execute(inputs, overrides, cancel),
+        Adapter::ExportBindings => super::export_bindings::execute(inputs, limits, cancel),
         Adapter::ReadResult => super::read_result::execute(inputs),
         Adapter::RefinementGate => super::refinement_gate::request(inputs)
             .and_then(|(file, bytes)| super::refinement_gate::execute(inputs, file, bytes)),
@@ -137,34 +148,38 @@ pub(super) fn execute(
             .and_then(|(file, bytes)| super::qualify_corpus::execute(inputs, file, bytes, schemas)),
         Adapter::AttachEvidence => super::decided_contracts::attach_evidence(inputs),
         Adapter::Lineage => super::decided_contracts::counterexample_lineage(inputs),
-        Adapter::View => super::decided_contracts::view(inputs),
-        Adapter::ProtocolAnalysis => super::protocol_analysis::execute(inputs, overrides, analysis),
+        Adapter::View => super::decided_contracts::view(inputs, cancel),
+        Adapter::ProtocolAnalysis => {
+            super::protocol_analysis::execute(inputs, overrides, analysis, cancel)
+        }
         Adapter::ParseCst => super::parse_cst::execute(inputs, limits.spine.source),
         Adapter::LinkedProtocol => super::linked_protocol::execute(inputs, overrides, limits),
         Adapter::LinkedAssembly => {
             super::linked_protocol::execute_linked_assembly(inputs, overrides, limits)
         }
         Adapter::RecordingAnalysis => {
-            super::recording_analysis::execute(inputs, overrides, analysis)
+            super::recording_analysis::execute(inputs, overrides, analysis, cancel)
         }
         Adapter::ProtocolRefinement => {
-            super::protocol_refinement::execute(inputs, overrides, analysis)
+            super::protocol_refinement::execute(inputs, overrides, analysis, cancel)
         }
         Adapter::CompositionAnalysis => {
-            super::composition_analysis::execute(inputs, overrides, analysis)
+            super::composition_analysis::execute(inputs, overrides, analysis, cancel)
         }
         Adapter::PlannerSettlement => {
-            super::planner_settlement::execute(inputs, overrides, analysis)
+            super::planner_settlement::execute(inputs, overrides, analysis, cancel)
         }
     })
 }
 
 /// `tool/analyze`: the native analyze route of AC-27, reached by a tool consumer.
 #[implements("FR-350-AC-27", "FR-350-AC-43")]
+#[implements("FR-350-AC-86")]
 fn analyze(
     inputs: &Inputs<'_>,
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(
         inputs,
@@ -176,7 +191,7 @@ fn analyze(
             "analyze requires one native-analyze/1 request",
         )
     })?;
-    super::native_analyze::execute(inputs, file, bytes, operands, analysis)
+    super::native_analyze::execute(inputs, file, bytes, operands, analysis, cancel)
 }
 
 /// Execute `fsl prove` through the library route the driver calls
@@ -192,7 +207,12 @@ fn analyze(
 /// rejected, as in `native_run`: no disposition is simulated.
 #[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-44")]
-fn prove(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure> {
+#[implements("FR-350-AC-86")]
+fn prove(
+    inputs: &Inputs<'_>,
+    operands: &[String],
+    cancel: &fsl_replay::Cancel,
+) -> Result<Execution, Failure> {
     use fsl_command::command::{prove_with_limits, CommandLimits, RunLimits};
     let (directory, request_path) = match super::native_run::request(
         inputs,
@@ -238,13 +258,12 @@ fn prove(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure>
             .map_err(|error| Failure::decode("/limits", error.to_string()))?;
     }
     let negotiation = super::native_run::NoAnalysis(std::cell::Cell::new(false));
-    let cancel = filament_exact::Cancel::new();
     let result = prove_with_limits(
         &directory.path().join(&request_path),
         RunLimits::default(),
         &limits,
         &negotiation,
-        &cancel,
+        cancel,
     );
     if negotiation.0.get() {
         return Err(Failure::decode(
@@ -323,7 +342,10 @@ mod tests {
                     consumer,
                     &operation,
                     &[],
-                    None,
+                    super::super::Dispatch {
+                        analysis: None,
+                        cancel: &fsl_replay::Cancel::new(),
+                    },
                     &schemas,
                     &fsl_replay::CallerLimits::default()
                 )

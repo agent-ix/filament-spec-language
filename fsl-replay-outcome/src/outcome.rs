@@ -5901,8 +5901,8 @@ fn read_outcome_document_owned_in_context(
         .get("items")
         .and_then(serde_json::Value::as_array)
         .expect("the schema requires items");
-    // `OutcomeItem` writes these beside `record`; `fsl-analyze`'s analyze and
-    // prove item writer moves them inside it. The prefix locates the one read.
+    // Current item writers put the diagnostic stream beside `record`. The
+    // prefix also locates legacy streams nested inside `record`.
     fn member<'a>(
         item: &'a serde_json::Value,
         name: &str,

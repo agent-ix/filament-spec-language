@@ -49,9 +49,8 @@ pub(super) use release::check_releases;
 
 mod package;
 pub use package::{
-    package_schedule_claim, package_schedule_claim_with, package_task_mode_switch,
-    package_task_release, package_task_set, package_task_set_with, package_task_sets,
-    package_task_time_type_with, PackageTaskFunding, PackageTaskRefusal,
+    package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
+    package_task_sets, PackageTask, PackageTaskRefusal,
 };
 
 mod mode_switch;
