@@ -609,8 +609,8 @@ impl<'g, 'r> Reader<'g, 'r> {
                 continue;
             }
             let mut fixed = true;
-            for index in 0..self.variables() {
-                let rate_cursor = self.source.root(&mode.rates[index]);
+            for (index, rate) in mode.rates.iter().enumerate().take(self.variables()) {
+                let rate_cursor = self.source.root(rate);
                 if features.variables.contains(&index)
                     && !structure::literal_zero(&mut self.source, rate_cursor, &self.resources)?
                 {

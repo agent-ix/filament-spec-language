@@ -138,13 +138,15 @@ fn logic(
         .collect()
 }
 
+type WindowBounds = (Option<(Rational, bool)>, Option<(Rational, bool)>);
+
 struct Window<'a> {
     interval: Option<&'a HybridInterval>,
     past: bool,
 }
 
 impl Window<'_> {
-    fn bounds(&self, origin: &Rational) -> (Option<(Rational, bool)>, Option<(Rational, bool)>) {
+    fn bounds(&self, origin: &Rational) -> WindowBounds {
         let lower = self
             .interval
             .map_or_else(zero, |window| window.lower.clone());
