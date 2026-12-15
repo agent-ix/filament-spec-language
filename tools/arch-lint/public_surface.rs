@@ -739,7 +739,7 @@ struct PendingReachability {
 struct PendingValueType {
     function: ApiKey,
     /// The candidates of each outer `Option`/`Result` path, outermost first.
-    wrappers: Vec<Vec<Reference>>,
+    wrappers: Vec<(Vec<Reference>, ShapeWrapper)>,
     candidates: Vec<Reference>,
 }
 
@@ -747,8 +747,14 @@ struct PendingValueType {
 /// provider type.
 #[derive(Clone, Debug, Default)]
 struct ReturnShape {
-    depth: usize,
+    wrappers: Vec<ShapeWrapper>,
     payload: Option<Reference>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ShapeWrapper {
+    Optional,
+    Sequence,
 }
 
 #[implements("FR-060-AC-11")]
@@ -921,6 +927,23 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         }
     }
 
+    for (aliases, root) in support_test_roots(&workspace_root)? {
+        for source in active_source_files_including_tests(&workspace_root, &root)? {
+            let syntax = syntax_file(&workspace_root, &source)?;
+            for reference in file_uses(
+                &syntax,
+                &aliases,
+                &type_paths,
+                &item_index,
+                &trait_items_by_owner,
+                &value_shapes,
+                &resolver,
+            ) {
+                mark_reference(&item_index, &items, &resolver, &reference, &mut test_uses);
+            }
+        }
+    }
+
     for variant in local_constructions {
         let Some((owner, _)) = variant.path.rsplit_once("::") else {
             continue;
@@ -937,6 +960,30 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
 
     // Referenced API items expose their public field and signature types.
     // Unreferenced declarations do not seed this transitive heap worklist.
+    let mut test_reachability = reachability.clone();
+    let mut reachable_tests: Vec<_> = test_uses.iter().cloned().collect();
+    while let Some(item) = reachable_tests.pop() {
+        if let Some(targets) = test_reachability.remove(&item) {
+            for target in targets {
+                if target.kind == "enum" {
+                    let prefix = format!("{}::", target.path);
+                    for variant in items.keys().filter(|key| {
+                        key.kind == "variant"
+                            && key.package == target.package
+                            && key
+                                .path
+                                .strip_prefix(&prefix)
+                                .is_some_and(|rest| !rest.contains("::"))
+                    }) {
+                        test_uses.insert(variant.clone());
+                    }
+                }
+                if test_uses.insert(target.clone()) {
+                    reachable_tests.push(target);
+                }
+            }
+        }
+    }
     let mut reachable: Vec<_> = production_uses.iter().cloned().collect();
     while let Some(item) = reachable.pop() {
         if let Some(targets) = reachability.remove(&item) {
@@ -967,9 +1014,11 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     // re-exported path of a used member is a second path to it, not a new
     // unused item.
     for item in items.values() {
-        let Some(target) = item.alias_of.as_ref().filter(|target| {
-            item.key.kind == "reexport" && matches!(target.kind.as_str(), "method" | "field")
-        }) else {
+        let Some(target) = item
+            .alias_of
+            .as_ref()
+            .filter(|target| item.key.kind == "reexport" && target.package == item.key.package)
+        else {
             continue;
         };
         if production_uses.contains(target) {
@@ -1090,10 +1139,10 @@ fn resolve_value_shapes(
         };
     let mut resolved = BTreeMap::<ApiKey, ReturnShape>::new();
     for relation in pending {
-        let mut depth = 0;
+        let mut wrappers = Vec::new();
         let mut payload = None;
         let mut stopped = false;
-        for layer in &relation.wrappers {
+        for (layer, wrapper) in &relation.wrappers {
             // A workspace `struct Result` is a provider type, not the std one.
             if let Some(provider) = provider_type(
                 &relation.function,
@@ -1104,7 +1153,14 @@ fn resolve_value_shapes(
                 stopped = true;
                 break;
             }
-            depth += 1;
+            if matches!(wrapper, ShapeWrapper::Sequence)
+                && !layer.is_empty()
+                && !resolver.standard_vec_path(&relation.function.package, layer)
+            {
+                stopped = true;
+                break;
+            }
+            wrappers.push(*wrapper);
         }
         if !stopped {
             payload = provider_type(
@@ -1113,7 +1169,7 @@ fn resolve_value_shapes(
                 &["struct", "enum", "union", "type", "reexport"],
             );
         }
-        resolved.insert(relation.function, ReturnShape { depth, payload });
+        resolved.insert(relation.function, ReturnShape { wrappers, payload });
     }
     loop {
         let mut changed = false;
@@ -1208,6 +1264,112 @@ fn packages(workspace_root: &Path) -> Result<Vec<Package>, String> {
 
 fn excluded_package_path(path: &Path) -> bool {
     path.starts_with("tools") || path.starts_with("xtask") || path.starts_with("tests")
+}
+
+type SupportTestRoot = (BTreeMap<String, String>, PathBuf);
+
+#[implements("FR-060-AC-11")]
+fn support_test_roots(workspace_root: &Path) -> Result<Vec<SupportTestRoot>, String> {
+    let manifest = read_manifest(&workspace_root.join("Cargo.toml"))?;
+    let workspace = manifest.get("workspace");
+    let dependencies = workspace
+        .and_then(|value| value.get("dependencies"))
+        .and_then(toml::Value::as_table);
+    let mut roots = Vec::new();
+    let mut members = crate::size_ratchet::workspace_members(workspace_root)?;
+    if let Some(excluded) = workspace
+        .and_then(|value| value.get("exclude"))
+        .and_then(toml::Value::as_array)
+    {
+        members.extend(
+            excluded
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .map(|path| workspace_root.join(path)),
+        );
+    }
+    for member in members {
+        let manifest_path = member.join("Cargo.toml");
+        if !manifest_path.is_file() {
+            continue;
+        }
+        let member = fs::canonicalize(&member)
+            .map_err(|error| format!("io: {error} ({})", member.display()))?;
+        if !member.starts_with(workspace_root) {
+            continue;
+        }
+        let data = read_manifest(&manifest_path)?;
+        let Some(package) = data.get("package") else {
+            continue;
+        };
+        let fuzz = package
+            .get("metadata")
+            .and_then(|value| value.get("cargo-fuzz"))
+            .and_then(toml::Value::as_bool)
+            == Some(true);
+        let relative = member.strip_prefix(workspace_root).unwrap_or(&member);
+        let tool = relative.starts_with("tools") || relative.starts_with("xtask");
+        if !fuzz && !tool {
+            continue;
+        }
+        let mut target_paths = BTreeSet::new();
+        if let Some(targets) = data
+            .get(if fuzz { "bin" } else { "test" })
+            .and_then(toml::Value::as_array)
+        {
+            for target in targets {
+                if let Some(path) = target.get("path").and_then(toml::Value::as_str) {
+                    target_paths.insert(member.join(path));
+                } else if let Some(name) = target.get("name").and_then(toml::Value::as_str) {
+                    target_paths.insert(member.join(if fuzz {
+                        format!("src/bin/{name}.rs")
+                    } else {
+                        format!("tests/{name}.rs")
+                    }));
+                }
+            }
+        }
+        if tool && package.get("autotests").and_then(toml::Value::as_bool) != Some(false) {
+            for pattern in ["tests/*.rs", "tests/*/main.rs"] {
+                let pattern = member.join(pattern).to_string_lossy().into_owned();
+                for path in
+                    glob::glob(&pattern).map_err(|error| format!("public-surface: {error}"))?
+                {
+                    target_paths.insert(path.map_err(|error| format!("public-surface: {error}"))?);
+                }
+            }
+        }
+        let mut package = Package {
+            name: package
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .unwrap_or_default()
+                .into(),
+            library_name: String::new(),
+            root: member.clone(),
+            lib_root: None,
+            dependencies: BTreeMap::new(),
+            dev_dependencies: BTreeMap::new(),
+        };
+        collect_dependencies(
+            &data,
+            dependencies,
+            &mut package.dependencies,
+            &mut package.dev_dependencies,
+        );
+        let mut aliases = package.dependencies;
+        aliases.extend(package.dev_dependencies);
+        for path in target_paths {
+            if path.is_file() {
+                let path = fs::canonicalize(&path)
+                    .map_err(|error| format!("io: {error} ({})", path.display()))?;
+                if path.starts_with(&member) {
+                    roots.push((aliases.clone(), path));
+                }
+            }
+        }
+    }
+    Ok(roots)
 }
 
 fn read_manifest(path: &Path) -> Result<toml::Value, String> {
@@ -2648,6 +2810,17 @@ impl ExportCollector<'_> {
         let mut wrappers = Vec::new();
         let mut current = ty;
         let candidates = loop {
+            let stripped = strip_type(current);
+            if let syn::Type::Slice(slice) = stripped {
+                wrappers.push((Vec::new(), ShapeWrapper::Sequence));
+                current = &slice.elem;
+                continue;
+            }
+            if let syn::Type::Array(array) = stripped {
+                wrappers.push((Vec::new(), ShapeWrapper::Sequence));
+                current = &array.elem;
+                continue;
+            }
             let Some(path) = outer_type_path(current) else {
                 if wrappers.is_empty() {
                     return;
@@ -2663,10 +2836,16 @@ impl ExportCollector<'_> {
             let candidates = self.resolve_type_path(&segments);
             match std_wrapper_argument(path) {
                 Some(argument) => {
-                    wrappers.push(candidates);
+                    wrappers.push((candidates, ShapeWrapper::Optional));
                     current = argument;
                 }
-                None => break candidates,
+                None => match vec_argument(path) {
+                    Some(argument) => {
+                        wrappers.push((candidates, ShapeWrapper::Sequence));
+                        current = argument;
+                    }
+                    None => break candidates,
+                },
             }
         };
         self.pending_value_types.push(PendingValueType {
@@ -2764,6 +2943,42 @@ fn outer_type_path(ty: &syn::Type) -> Option<&syn::TypePath> {
         syn::Type::Group(group) => outer_type_path(&group.elem),
         _ => None,
     }
+}
+
+fn strip_type(mut ty: &syn::Type) -> &syn::Type {
+    loop {
+        ty = match ty {
+            syn::Type::Reference(value) => &value.elem,
+            syn::Type::Paren(value) => &value.elem,
+            syn::Type::Group(value) => &value.elem,
+            _ => return ty,
+        };
+    }
+}
+
+fn vec_argument(path: &syn::TypePath) -> Option<&syn::Type> {
+    let names: Vec<_> = path
+        .path
+        .segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect();
+    if !matches!(names.as_slice(), [name] if name == "Vec")
+        && !matches!(names.as_slice(), [root, module, name] if matches!(root.as_str(), "std" | "alloc") && module == "vec" && name == "Vec")
+    {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(arguments) = &path.path.segments.last()?.arguments
+    else {
+        return None;
+    };
+    arguments.args.iter().find_map(|argument| {
+        if let syn::GenericArgument::Type(ty) = argument {
+            Some(ty)
+        } else {
+            None
+        }
+    })
 }
 
 #[derive(Default)]
@@ -3355,7 +3570,7 @@ fn locally_constructed_variants(
             for candidate in candidates {
                 let resolved = self
                     .resolver
-                    .resolve(self.package, &candidate, UseNamespace::Value);
+                    .resolve(self.package, &candidate, UseNamespace::Any);
                 if resolved.targets.is_empty() {
                     continue;
                 }
@@ -3877,6 +4092,15 @@ impl UseVisitor<'_> {
     /// `Option`/`Result` path is the std wrapper around its first argument.
     #[implements("FR-060-AC-11")]
     fn shape_of_type(&self, ty: &syn::Type) -> Inferred {
+        match strip_type(ty) {
+            syn::Type::Slice(slice) => {
+                return Inferred::Sequence(Box::new(self.shape_of_type(&slice.elem)))
+            }
+            syn::Type::Array(array) => {
+                return Inferred::Sequence(Box::new(self.shape_of_type(&array.elem)))
+            }
+            _ => {}
+        }
         let Some(path) = outer_type_path(ty) else {
             return self
                 .resolve_type(ty)
@@ -3891,6 +4115,13 @@ impl UseVisitor<'_> {
         });
         if let Some(provider) = provider {
             return Inferred::Provider(provider);
+        }
+        if let Some(argument) = vec_argument(path) {
+            return if self.is_std_path(path) {
+                Inferred::Sequence(Box::new(self.shape_of_type(argument)))
+            } else {
+                Inferred::Unknown
+            };
         }
         match std_wrapper_argument(path) {
             Some(argument) if self.is_std_path(path) => {
@@ -4111,6 +4342,17 @@ impl UseVisitor<'_> {
                         _ => Inferred::Unknown,
                     },
                     Inferred::Provider(owner) => self.projected_type(&owner, &method),
+                    Inferred::Sequence(payload)
+                        if matches!(method.as_str(), "iter" | "iter_mut" | "into_iter") =>
+                    {
+                        Inferred::Iterator(payload)
+                    }
+                    Inferred::Iterator(payload)
+                        if matches!(method.as_str(), "rev" | "cloned" | "copied") =>
+                    {
+                        Inferred::Iterator(payload)
+                    }
+                    Inferred::Sequence(_) | Inferred::Iterator(_) => Inferred::Unknown,
                     Inferred::Unknown => Inferred::Unknown,
                 }
             }
@@ -4169,12 +4411,17 @@ impl UseVisitor<'_> {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn infer_field(&self, field: &syn::ExprField) -> Inferred {
         let syn::Member::Named(member) = &field.member else {
             return Inferred::Unknown;
         };
         let syn::Expr::Path(base) = field.base.as_ref() else {
-            return Inferred::Unknown;
+            return self
+                .binding(&field.base)
+                .map_or(Inferred::Unknown, |owner| {
+                    self.projected_type(&owner, &member.to_string())
+                });
         };
         if base.path.segments.len() != 1 {
             return Inferred::Unknown;
@@ -4266,13 +4513,18 @@ enum Inferred {
     Unknown,
     Provider(Reference),
     Std(Box<Inferred>),
+    Sequence(Box<Inferred>),
+    Iterator(Box<Inferred>),
 }
 
 impl Inferred {
     fn from_return(shape: &ReturnShape) -> Self {
         let mut inferred = shape.payload.clone().map_or(Self::Unknown, Self::Provider);
-        for _ in 0..shape.depth {
-            inferred = Self::Std(Box::new(inferred));
+        for wrapper in shape.wrappers.iter().rev() {
+            inferred = match wrapper {
+                ShapeWrapper::Optional => Self::Std(Box::new(inferred)),
+                ShapeWrapper::Sequence => Self::Sequence(Box::new(inferred)),
+            };
         }
         inferred
     }
@@ -4599,6 +4851,25 @@ fn thiserror_shorthand_receivers(tokens: proc_macro2::TokenStream) -> proc_macro
 }
 
 impl<'ast> Visit<'ast> for UseVisitor<'_> {
+    #[implements("FR-060-AC-11")]
+    fn visit_expr_for_loop(&mut self, expression: &'ast syn::ExprForLoop) {
+        self.visit_expr(&expression.expr);
+        let element = match self.infer(&expression.expr) {
+            Inferred::Sequence(payload) | Inferred::Iterator(payload) => *payload,
+            _ => Inferred::Unknown,
+        };
+        self.with_scope();
+        self.bind_destructure(
+            &expression.pat,
+            None,
+            PatternValue {
+                shape: element,
+                local_type: None,
+            },
+        );
+        self.visit_block(&expression.body);
+        self.leave_scope();
+    }
     #[implements("FR-060-AC-11")]
     fn visit_attribute(&mut self, attribute: &'ast syn::Attribute) {
         use syn::parse::Parser;
@@ -5028,6 +5299,48 @@ struct WorkspaceResolver<'a> {
 }
 
 impl<'a> WorkspaceResolver<'a> {
+    #[implements("FR-060-AC-11")]
+    fn standard_vec_path(&self, package: &str, candidates: &[Reference]) -> bool {
+        for candidate in candidates {
+            if candidate.package != package {
+                return false;
+            }
+            let Some((name, module)) = candidate.path.split_last() else {
+                continue;
+            };
+            if let Some(bindings) = self
+                .exports
+                .get(&(package.into(), module.to_vec()))
+                .and_then(|scope| scope.named.get(name))
+            {
+                return bindings.len() == 1
+                    && matches!(
+                        bindings[0]
+                            .source
+                            .iter()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>()
+                            .as_slice(),
+                        ["std" | "alloc", "vec", "Vec"]
+                    );
+            }
+            if matches!(
+                candidate
+                    .path
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+                ["std" | "alloc", "vec", "Vec"]
+            ) {
+                return true;
+            }
+        }
+        candidates
+            .iter()
+            .all(|candidate| candidate.path.last().is_some_and(|name| name == "Vec"))
+    }
+
     #[implements("FR-060-AC-11")]
     fn new(
         packages: &'a [Package],
@@ -6874,6 +7187,76 @@ mod tests {
                 scan.unused.contains_key(&key),
                 unused,
                 "local construction qualification for {path}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_cause2_sequences_keep_identity_and_unknown_receivers_unknown() {
+        let root = workspace_use_fixture("fn inspect(slice: &[provider::Family], array: [provider::Family; 2], foreign: &provider::Foreign) { for family in slice.iter().rev() { let _ = family.domain; } for family in array { let _ = family.bound; } for family in foreign.iter() { let _ = family.unknown; } } mod shadow { struct Vec<T>(T); fn inspect(value: Vec<provider::Family>) { for family in value.iter() { let _ = family.shadowed; } } }", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Family { pub domain: usize, pub bound: usize, pub unknown: usize, pub shadowed: usize } pub struct Foreign; impl Foreign { pub fn iter(&self) {} }").expect("provider");
+        let scan = scan_public_surface(root.path()).expect("sequence identity scan");
+        for (path, unused) in [
+            ("Family::domain", false),
+            ("Family::bound", false),
+            ("Family::unknown", true),
+            ("Family::shadowed", true),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "field".into(),
+                path: path.into(),
+            };
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "sequence identity for {path}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_cause3_verified_fuzz_and_tool_tests_only_credit_gated_items() {
+        let root = workspace_use_fixture("", "");
+        fs::write(root.path().join("Cargo.toml"), "[workspace]\nmembers = [\"provider\", \"consumer\", \"xtask\"]\nexclude = [\"fuzz\"]\nresolver = \"2\"\n").expect("workspace");
+        fs::write(root.path().join("provider/src/lib.rs"), "#[cfg(feature = \"test-support\")] pub mod support { pub struct Value; pub fn fuzzed() -> Value { Value } pub fn tested() {} pub fn tool_production_only() {} pub fn unused() {} } pub fn ungated() {} #[cfg(feature = \"ordinary\")] pub fn unknown_gate() {}").expect("provider");
+        for directory in ["fuzz/targets", "xtask/src", "xtask/tests"] {
+            fs::create_dir_all(root.path().join(directory)).expect("root directories");
+        }
+        fs::write(root.path().join("fuzz/Cargo.toml"), "[package]\nname = \"fuzz\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[package.metadata]\ncargo-fuzz = true\n[workspace]\n[dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n[[bin]]\nname = \"fuzz\"\npath = \"targets/fuzz.rs\"\ntest = false\n").expect("fuzz manifest");
+        fs::write(root.path().join("fuzz/targets/fuzz.rs"), "fn main() { let _ = provider::support::fuzzed(); provider::ungated(); provider::unknown_gate(); }").expect("fuzz root");
+        fs::write(root.path().join("xtask/Cargo.toml"), "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").expect("tool manifest");
+        fs::write(
+            root.path().join("xtask/src/lib.rs"),
+            "fn tool() { provider::support::tool_production_only(); }",
+        )
+        .expect("tool production");
+        fs::write(
+            root.path().join("xtask/tests/support.rs"),
+            "#[test] fn check() { provider::support::tested(); }",
+        )
+        .expect("tool test");
+        let scan = scan_public_surface(root.path()).expect("verified support scan");
+        for (kind, path, unused) in [
+            ("function", "support::fuzzed", false),
+            ("function", "support::tested", false),
+            ("struct", "support::Value", false),
+            ("function", "support::tool_production_only", true),
+            ("function", "support::unused", true),
+            ("function", "ungated", true),
+            ("function", "unknown_gate", true),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: path.into(),
+            };
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "verified test-use qualification for {path}"
             );
         }
     }
