@@ -840,6 +840,106 @@ mod tests {
 
     use super::*;
 
+    /// An identity allowance is the original calling-stage limit, including
+    /// its full counter and locus, rather than a plan method failure.
+    #[test]
+    #[trace("FR-259-AC-7", "FR-096-AC-2", "FR-096-AC-7", "FR-1012-AC-19")]
+    fn plan_identity_encoding_limit_keeps_its_original_stage_fields_and_locus() {
+        use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded, Locus};
+        use fsl_foundation::setting::Setting;
+        let actual = u128::from(u64::MAX) + 1;
+        let limit =
+            LimitExceeded::new(Setting::IdentityInputBytes, 7, actual).at(Some(Locus::Input {
+                operand: "snapshot.json".to_owned(),
+                member: None,
+                pointer: Some("/populations/0/objects/0".parse().unwrap()),
+            }));
+        let cause = plan_failure(PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(
+            fsl_eval::temporal::TemporalRefusal::Encoding(EncodingRefusal::Limit(limit)),
+        ))));
+        assert_eq!(cause.code(), Code::StageLimitExceeded);
+        let error = super::super::RunError::new(
+            fsl_replay::Operation::Analyze,
+            cause,
+            crate::Sources::default(),
+        );
+        let document =
+            crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+        let diagnostic = &document["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "stage_limit_exceeded");
+        assert_eq!(diagnostic["cause"], "input-bytes-exceeded");
+        assert_eq!(
+            diagnostic["details"],
+            json!({
+                "kind": "input-bytes-exceeded", "bound": "7",
+                "actual": actual.to_string(), "setting": "identity.input_bytes",
+            })
+        );
+        assert_eq!(
+            diagnostic["locus"],
+            json!({
+                "kind": "input", "operand": "snapshot.json", "member": null,
+                "pointer": "/populations/0/objects/0",
+            })
+        );
+        let rendered = super::super::output::error(&error, false).unwrap();
+        assert_eq!(rendered["stage"], "evaluate");
+        assert_eq!(rendered["code"], diagnostic["code"]);
+        assert_eq!(rendered["cause"], diagnostic["cause"]);
+        for field in ["kind", "bound", "actual", "setting"] {
+            assert_eq!(rendered["details"][field], diagnostic["details"][field]);
+        }
+        assert_eq!(rendered["details"]["locus"], diagnostic["locus"]);
+    }
+
+    /// Physical failure and a value with no canonical encoding remain
+    /// different native outcomes, without fabricated limit fields.
+    #[test]
+    #[trace("FR-262-AC-14", "FR-259-AC-7", "FR-1012-AC-19")]
+    fn plan_identity_encoding_failures_keep_allocation_and_value_refusal_distinct() {
+        use fsl_foundation::diagnostic::EncodingRefusal;
+        for (original, code, cause, requested) in [
+            (
+                EncodingRefusal::Allocation { requested: 4096 },
+                Code::ResourceExhausted,
+                "allocation-failed",
+                Some("4096"),
+            ),
+            (
+                EncodingRefusal::NoEncoding(
+                    "the original native value has no canonical key".to_owned(),
+                ),
+                Code::InvalidRuntimeInput,
+                "invalid-value",
+                None,
+            ),
+        ] {
+            let stopped = plan_failure(PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(
+                fsl_eval::temporal::TemporalRefusal::Encoding(original),
+            ))));
+            assert_eq!(stopped.code(), code);
+            let error = super::super::RunError::new(
+                fsl_replay::Operation::Analyze,
+                stopped,
+                crate::Sources::default(),
+            );
+            let document =
+                crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+            let diagnostic = &document["diagnostics"][0];
+            assert_eq!(diagnostic["code"], code.as_str());
+            assert_eq!(diagnostic["cause"], cause);
+            for field in ["bound", "actual", "setting"] {
+                assert!(diagnostic["details"].get(field).is_none());
+            }
+            assert_eq!(diagnostic["details"]["requested"].as_str(), requested);
+            let rendered = super::super::output::error(&error, false).unwrap();
+            assert_eq!(rendered["stage"], "evaluate");
+            assert_eq!(rendered["code"], diagnostic["code"]);
+            assert_eq!(rendered["cause"], diagnostic["cause"]);
+            assert_eq!(rendered["details"], diagnostic["details"]);
+        }
+    }
+
     /// Supplied native records exercise the transport boundary, not an allocator fixture.
     #[test]
     #[trace("FR-262-AC-14")]
