@@ -389,12 +389,12 @@ pub trait AnalysisView: sealed::Sealed {
         })
     }
 
-    /// The clause a pure function's body is: the body root node, its
-    /// semantic type (`None` when the node is self-typed) and every
-    /// occurrence the package records at it, in the package's order. Read
-    /// from the checked graph alone, so it needs no identity supply.
-    #[implements("FR-940-AC-71")]
+    /// The function's body node, semantic type and occurrences. When several
+    /// declarations share a Boolean expression, retain only the clause roles
+    /// anchored at this declaration in the admitted source map.
+    #[implements("FR-940-AC-71", "FSpec-FR-347-AC-2")]
     fn value_function_clause(&self, function: &ValueFunction) -> Option<crate::ReaderFunctionBody> {
+        use filament_contract_model::CheckedOccurrenceRole::{Claim, Declaration};
         let package = self.package();
         let graph = &package.resolved_graph().nodes;
         let node = graph.iter().find(|node| node.node_id == function.node)?;
@@ -410,9 +410,42 @@ pub trait AnalysisView: sealed::Sealed {
         } else {
             Some(wire.key(&body_node.semantic_type).ok()?)
         };
+        let shared = body_node
+            .occurrences
+            .iter()
+            .filter(|occurrence| occurrence.role == Declaration)
+            .nth(1)
+            .is_some();
+        let owned = if shared {
+            let declaration = package.source_map().iter().find(|row| {
+                row.node_id == function.node
+                    && row.role == Declaration
+                    && row.ordinal == function.declaration.ordinal
+            })?;
+            let roles: BTreeSet<_> = package
+                .source_map()
+                .iter()
+                .filter(|row| {
+                    row.node_id == *target
+                        && matches!(row.role, Claim | Declaration)
+                        && !row.regions.is_empty()
+                        && row.regions == declaration.regions
+                })
+                .map(|row| (row.role.as_wire(), row.ordinal))
+                .collect();
+            Some(roles)
+        } else {
+            None
+        };
         let occurrences = body_node
             .occurrences
             .iter()
+            .filter(|occurrence| {
+                !matches!(occurrence.role, Claim | Declaration)
+                    || owned.as_ref().is_none_or(|roles| {
+                        roles.contains(&(occurrence.role.as_wire(), occurrence.ordinal))
+                    })
+            })
             .map(|occurrence| {
                 filament_semantic_value::provenance::OccurrenceKey::new(
                     key.clone(),

@@ -16,10 +16,10 @@ const LIMITS: AnalyzeReadLimits = AnalyzeReadLimits {
     replay_cases: 1000,
 };
 const SIBLING: &str = "
-predicate Other using values(n: Integer): Boolean { n != 1 }
-predicate Start using values(n: Integer): Boolean { n != 1 }
-predicate Next using values(x: Integer, y: Integer): Boolean { x = 0 and y = 1 }
-function Rank using values(x: Integer): Integer pure { if x = 1 then 1 else 0 }
+predicate Other using values(m: Integer): Boolean { m != 1 }
+predicate Start using values(a: Integer): Boolean { a != 1 }
+predicate Next using values(i: Integer, j: Integer): Boolean { i = 0 and j = 1 }
+function Rank using values(k: Integer): Integer pure { if k = 1 then 1 else 0 }
 induction First of Other { base Start; step Next; order Rank; }
 ";
 
@@ -37,16 +37,17 @@ fn paths(part: Part, items: Value) -> (Case, [Value; 2]) {
         Part::Base => ("n != n", "true", "false", "0"),
         Part::Step => (
             "n != 1",
-            "n != 1",
+            "b != 1",
             "x = 0 and y = 1",
             "if x = 1 then 1 else 0",
         ),
-        Part::FlatRank => ("n != 1", "n != 1", "x = 0 and y = 1", "0"),
+        Part::FlatRank => ("n != 1", "b != 1", "x = 0 and y = 1", "0"),
     };
     let source = format!(
         "{SOURCE}{SIBLING}
+function SameBody using values(n: Integer): Boolean pure {{ {property} }}
 predicate P using values(n: Integer): Boolean {{ {property} }}
-predicate B using values(n: Integer): Boolean {{ {base} }}
+predicate B using values(b: Integer): Boolean {{ {base} }}
 predicate S using values(x: Integer, y: Integer): Boolean {{ {step} }}
 function O using values(x: Integer): Integer pure {{ {rank} }}
 induction Second of P {{ base B; step S; order O; }}
@@ -186,7 +187,8 @@ fn an_ordinary_backend_cannot_claim_an_induction() {
         json!([
             {"claim":"P","kind":"value-validity"},
             {"claim":"P","kind":"value-validity","backend":"value-checker"},
-            {"claim":"Ordinary","kind":"value-validity"}
+            {"claim":"Ordinary","kind":"value-validity"},
+            {"claim":"SameBody","kind":"value-validity"}
         ]),
     );
     for input in inputs {
@@ -201,12 +203,18 @@ fn an_ordinary_backend_cannot_claim_an_induction() {
         )
         .unwrap();
         for document in [analyzed.value.as_value(), &prove(&case, &input, vec![])] {
-            assert_eq!(
-                results(document),
-                ["unsupported", "unsupported", "proved"],
+            let items = document["items"].as_array().unwrap();
+            assert_eq!(items[2]["record"]["result"], "proved", "{document}");
+            assert_ne!(
+                items[3]["request"]["claim"], items[0]["request"]["claim"],
                 "{document}"
             );
+            assert_ne!(
+                items[3]["record"]["diagnostic"]["detail"]["kind"],
+                "induction"
+            );
             for item in &document["items"].as_array().unwrap()[..2] {
+                assert_eq!(item["record"]["result"], "unsupported", "{item}");
                 assert_eq!(item["claim_name"], "P");
                 assert_eq!(item["request"]["kind"], "value-validity");
                 assert_eq!(item["record"]["diagnostic"]["detail"]["kind"], "induction");

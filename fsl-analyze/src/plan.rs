@@ -944,9 +944,11 @@ impl Execution<'_> {
             == Some(fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code())
         {
             let mut detail = record.diagnostic_detail().cloned().unwrap_or_default();
-            detail
-                .entry("kind")
-                .or_insert_with(|| serde_json::Value::String(capability_wire(kind).into()));
+            if induction {
+                detail.extend(crate::analyze::Payload::Induction.detail());
+            } else {
+                detail.insert("kind".into(), capability_wire(kind).into());
+            }
             detail.insert(
                 "extent".into(),
                 serde_json::Value::String(
