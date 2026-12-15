@@ -5,6 +5,7 @@ use fsl_foundation::RequestIndex;
 use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::transfer_context::TransferContextInput;
 use fsl_replay_base::proof_result::{Certification, TerminalValue};
+use ix_trace_rs::implements;
 
 /// The result value and certification of an already admitted premise slot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,6 +17,7 @@ pub enum TransferPremiseValue {
 }
 
 impl TransferPremiseValue {
+    #[implements("FSpec-FR-820-AC-1", "FR-1030-AC-13", "FSpec-FR-820-AC-4")]
     fn of(value: &TerminalValue) -> Self {
         let raw = value.native_value();
         match (ItemLabel::of(raw), raw.certification()) {
@@ -83,6 +85,7 @@ pub struct PremiseDecision<'a> {
 impl<'a> PremiseDecision<'a> {
     /// Project the actual immutable native record. Public caller metadata is
     /// never accepted as a replacement for its original checked custody.
+    #[implements("FR-289-AC-3", "FR-1030-AC-13")]
     pub fn native(record: &'a crate::TerminalRecord) -> Self {
         Self {
             value: TransferPremiseValue::of(record.value()),
@@ -96,6 +99,7 @@ impl<'a> PremiseDecision<'a> {
 
     /// Supplied or extracted observations retain their effective label but
     /// cannot obtain native custody, even if their metadata is identical.
+    #[implements("FR-289-AC-3", "FR-1030-AC-13")]
     pub fn observed(record: &'a fsl_replay_base::proof_result::TerminalRecord) -> Self {
         Self {
             value: TransferPremiseValue::of(record.value()),
