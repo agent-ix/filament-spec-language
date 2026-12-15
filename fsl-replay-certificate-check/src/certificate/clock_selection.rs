@@ -2,7 +2,9 @@
 //! Item-scoped clock binding, independent of package emission acquisition.
 
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
+use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2, TemporalClauseName};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package_base::TemporalClockSelection;
 use fsl_package_read::analysis_view::AnalysisView;
 use ix_trace_rs::implements;
@@ -195,8 +197,10 @@ pub fn validate_settlement_clocks(
             if native != rows {
                 return Err(refused(claim));
             }
+            let declaration = prepare_package_clock_declaration(owner, claim)?;
             package_clock_binding(
-                owner,
+                owner.package().package(),
+                declaration,
                 claim,
                 rows,
                 matches!(selected, SettlementClockSelection::RetainedNative),
@@ -211,15 +215,49 @@ pub fn validate_settlement_clocks(
     }
 }
 
+fn prepare_package_clock_declaration<'p>(
+    owner: &PackageModelInput<'p>,
+    claim: &OccurrenceKey,
+) -> Result<&'p TemporalClauseName, ReplayRefusal> {
+    if claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire() {
+        return Err(refused(claim));
+    }
+    let package = owner.package();
+    for row in package.package().temporal_clause_names().unwrap_or_default() {
+        let key = owner
+            .prepare_node_key(package, &row.declaration)
+            .map_err(|failure| ReplayRefusal::NativeClausePreparation(Box::new(failure)))?;
+        if key == *claim.node() && row.occurrence == claim.origin().ordinal() {
+            return Ok(row);
+        }
+    }
+    Err(refused(claim))
+}
+
 /// A package root is useful only with the same occurrence's admitted clock.
 #[implements("FR-1051-AC-43")]
 pub(crate) fn validate_package_clock(
-    owner: &fsl_eval::simulation::model::PackageModelInput<'_>,
+    owner: &PackageModelInput<'_>,
     clause: &CheckedTemporalClause,
     claim: &OccurrenceKey,
     selections: &[TemporalClockSelection],
 ) -> Result<(), fsl_package_read::ClauseRootUnresolved> {
-    let profile = package_clock_binding(owner, claim, selections, false)?;
+    let package = owner.package();
+    let fail = || unresolved(claim);
+    if claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire() {
+        return Err(fail());
+    }
+    let node = package
+        .temporal_clause_node(claim.node())
+        .map_err(|_| fail())?;
+    let admitted = package.package();
+    let declaration = admitted
+        .temporal_clause_names()
+        .unwrap_or_default()
+        .iter()
+        .find(|row| row.declaration == *node && row.occurrence == claim.origin().ordinal())
+        .ok_or_else(fail)?;
+    let profile = package_clock_binding(admitted, declaration, claim, selections, false)?;
     if profile != clause.profile() {
         return Err(unresolved(claim));
     }
@@ -230,21 +268,17 @@ pub(crate) fn validate_package_clock(
 /// remains with the original clause reader and its original limits.
 #[implements("FR-1051-AC-43")]
 fn package_clock_binding(
-    owner: &fsl_eval::simulation::model::PackageModelInput<'_>,
+    admitted: &CheckedPackageV2,
+    declaration: &TemporalClauseName,
     claim: &OccurrenceKey,
     selections: &[TemporalClockSelection],
     retained: bool,
 ) -> Result<TemporalProfile, fsl_package_read::ClauseRootUnresolved> {
     let fail = || unresolved(claim);
-    let package = owner.package();
-    let node = package
-        .temporal_clause_node(claim.node())
-        .map_err(|_| fail())?;
-    let admitted = package.package();
-    // This is a metadata binding, not another formula read. In particular,
-    // the owning clause reader keeps its original formula limits/refusals.
+    // Strict admission joins this naming row to the exact Claim occurrence
+    // and checks the whole declaration region against its source.
     let filament_contract_model::CheckedTerm::Application { operation, .. } =
-        admitted.term(node).ok_or_else(fail)?
+        admitted.term(&declaration.declaration).ok_or_else(fail)?
     else {
         return Err(fail());
     };
@@ -262,23 +296,9 @@ fn package_clock_binding(
         .ok_or_else(fail)?;
     let kind = fsl_semantics::check::temporal_profile_from_identity(&profile.definition.identity)
         .ok_or_else(fail)?;
-    let occurrence = admitted
-        .source_map()
-        .iter()
-        .find(|row| {
-            row.node_id == *node
-                && row.role.as_wire() == claim.origin().role().as_str()
-                && row.ordinal == claim.origin().ordinal()
-        })
-        .ok_or_else(fail)?;
-    if occurrence.role != filament_contract_model::CheckedOccurrenceRole::Claim {
-        return Err(fail());
-    }
-    let binding = admitted
-        .temporal_bindings()
-        .unwrap_or_default()
-        .iter()
-        .find(|row| row.declaration == *node && row.occurrence == occurrence.ordinal);
+    let binding = admitted.temporal_bindings().unwrap_or_default().iter().find(|row| {
+        row.declaration == declaration.declaration && row.occurrence == declaration.occurrence
+    });
     let needs_clock = match kind {
         TemporalProfile::InfiniteTrace => false,
         // Strict admission authenticates coverage: a timed trace has a row;
@@ -298,37 +318,27 @@ fn package_clock_binding(
             Err(fail())
         };
     }
-    if needs_clock {
-        if !retained && (selections.len() != 1 || selections[0].trace.is_some()) {
-            return Err(fail());
-        }
-        let binding = binding.ok_or_else(fail)?;
-        // Clock selections carry the whole declaration region (FR-322),
-        // while the occurrence source map can contain only its name token.
-        let declaration = admitted
-            .temporal_clause_names()
-            .ok_or_else(fail)?
-            .iter()
-            .find(|row| row.declaration == *node && row.occurrence == occurrence.ordinal)
-            .ok_or_else(fail)?;
-        let region = &declaration.declaration_region;
-        // The label fixes the native interpretation; each row below binds
-        // the complete selected definition, including its authority.
-        if Some(fsl_package_base::clock_kind(&binding.clock))
-            != fsl_package_base::profile_clock_kind(kind)
-            || fsl_package_base::clock_configuration_invalid_field(&binding.clock).is_some()
-            || profile.definition.identity.as_ref() != kind.identity()
-            || selections.iter().any(|row| {
-                row.clock != binding.clock
-                    || row.definition != profile.definition
-                    || row.source.authority() != region.source.authority.as_ref()
-                    || row.source.identity() != region.source.identity.as_ref()
-                    || u64::try_from(row.declaration_span.start).ok() != Some(region.start)
-                    || u64::try_from(row.declaration_span.end).ok() != Some(region.end)
-            })
-        {
-            return Err(fail());
-        }
+    if !retained && (selections.len() != 1 || selections[0].trace.is_some()) {
+        return Err(fail());
+    }
+    let binding = binding.ok_or_else(fail)?;
+    let region = &declaration.declaration_region;
+    // The label fixes the native interpretation; each row below binds
+    // the complete selected definition, including its authority.
+    if Some(fsl_package_base::clock_kind(&binding.clock))
+        != fsl_package_base::profile_clock_kind(kind)
+        || fsl_package_base::clock_configuration_invalid_field(&binding.clock).is_some()
+        || profile.definition.identity.as_ref() != kind.identity()
+        || selections.iter().any(|row| {
+            row.clock != binding.clock
+                || row.definition != profile.definition
+                || row.source.authority() != region.source.authority.as_ref()
+                || row.source.identity() != region.source.identity.as_ref()
+                || u64::try_from(row.declaration_span.start).ok() != Some(region.start)
+                || u64::try_from(row.declaration_span.end).ok() != Some(region.end)
+        })
+    {
+        return Err(fail());
     }
     Ok(kind)
 }

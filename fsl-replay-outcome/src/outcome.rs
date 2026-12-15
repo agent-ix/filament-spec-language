@@ -7294,6 +7294,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         ReplayRefusal::ConsumingUse { .. }
         | ReplayRefusal::NativeProtocolKey(_)
         | ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::NativeClausePreparation(_)
         | ReplayRefusal::InitialMapping(_)
         | ReplayRefusal::NativeExpansion(_)
         | ReplayRefusal::Provision(_)

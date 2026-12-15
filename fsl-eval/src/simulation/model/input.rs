@@ -1244,11 +1244,16 @@ impl<'p> PackageModelInput<'p> {
         declaring: &BarePackage<'_>,
         declaration: &CheckedNodeId,
     ) -> Result<NodeKey, PendingPackageForm> {
-        if !self.original_binding_valid() {
-            return Err(PendingPackageForm::InvalidBinding);
-        }
         if !std::ptr::eq(declaring, self.package) {
+            if !self.original_binding_valid() {
+                return Err(PendingPackageForm::InvalidBinding);
+            }
             return self.prepare_dependency_node_key(declaring, declaration);
+        }
+        if (self.native_preparation_required || self.reference_budget.is_some())
+            && !self.original_binding_valid()
+        {
+            return Err(PendingPackageForm::InvalidBinding);
         }
         let run = |budget| {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
