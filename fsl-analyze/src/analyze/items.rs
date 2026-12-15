@@ -2102,6 +2102,10 @@ pub(crate) fn conflicting_identity(
 /// outcome, in FR-125's order, for the routes that settle through this module;
 /// the model-check, statistical, SMT and product-checker routes keep their own
 /// matches over their own refusal types.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 pub(crate) enum InstanceStop {
     /// The item settles `inconclusive` with this cause.
     Inconclusive(fsl_replay::InconclusiveCause),

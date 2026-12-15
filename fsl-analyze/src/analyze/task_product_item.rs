@@ -682,6 +682,10 @@ fn task_counterexample(
 
 /// Read the candidate bytes and replay with the original invocation policies.
 #[implements("FR-237-AC-10", "FR-237-AC-12", "FR-237-AC-16")]
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 fn readmit_task_counterexample(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     subject: &fsl_replay::CheckedSubject<'_>,
@@ -747,6 +751,10 @@ const DEFAULT_MAX_WORK: u64 = 100_000;
 
 /// The denial's native payload moves to the held item; it is never replayed.
 #[implements("FR-237-AC-16")]
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 fn readmission_result<T>(
     result: Result<Option<T>, Refusal>,
 ) -> Result<(Option<T>, Option<Box<filament_exact::Incomplete>>), Refusal> {
@@ -764,6 +772,10 @@ fn readmission_result<T>(
 
 /// Construct the same report for an entered replay and a pre-entry search stop.
 #[implements("FR-237-AC-16")]
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 fn readmitted_report(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     subject: &fsl_replay::CheckedSubject<'_>,

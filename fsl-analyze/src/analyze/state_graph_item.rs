@@ -280,6 +280,10 @@ fn run_with_accounting(
         }
         Ok(())
     });
+    #[expect(
+        clippy::result_large_err,
+        reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+    )]
     let settled = match (|| {
         let max_depth = request
             .max_depth
@@ -839,6 +843,10 @@ fn run_digital(
 }
 
 #[implements("FR-243-AC-6")]
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 fn digital_state_graph_precheck(
     read: &Run<'_, '_>,
     timed: &TimedSystem<'_, '_>,
