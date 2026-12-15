@@ -5,6 +5,8 @@ use super::*;
 use filament_checked::model::hyper::CheckedHyperClause;
 use fsl_eval::hyper::HyperSlot;
 
+mod fairness;
+
 const ASYMMETRIC: &str = "hyper Equal using t0 over behaviours (c: M::Counter) \
     forall trace a of M forall trace b of M \
     { always holds(c.value @ a <= 3 and c.value @ b <= 2) }";
