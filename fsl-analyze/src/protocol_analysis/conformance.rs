@@ -560,8 +560,8 @@ fn recording_result(
                     let mut prefix_terminal = recording_incomplete_input(index);
                     let prefix_output = fsl_replay::ConformancePrefixOutput {
                         observations: position + 1,
-                        label: prefix.global.label,
-                        obligations: obligation_outputs(prefix.obligations),
+                        label: prefix.global().label.clone(),
+                        obligations: obligation_outputs(prefix.obligations()),
                         instance_recovery: None,
                         cause: None,
                         diagnostic: None,
@@ -892,8 +892,8 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             let raw =
                 recording_output_funded(assessment, identity, system, original, cancel, locus)?;
             let prepare_publication = (|| {
-                if prepared.is_none() && assessment.global.label == "refuted" {
-                    if assessment.trace_position.is_none() && !assessment.absence_is_eligible() {
+                if prepared.is_none() && assessment.global().label == "refuted" {
+                    if assessment.trace_position().is_none() && !assessment.absence_is_eligible() {
                         return Err(super::recording::RecordingRefusal::unavailable(
                             "the original missing decision has no complete closing scope",
                         ));
@@ -916,11 +916,11 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
                 }
 
                 let global = fsl_replay::ConformanceGlobalOutput {
-                    label: recording_output_text(&assessment.global.label, &mut admit)?,
-                    basis: recording_output_text(&assessment.global.basis, &mut admit)?,
-                    complete: assessment.global.complete,
+                    label: recording_output_text(&assessment.global().label, &mut admit)?,
+                    basis: recording_output_text(&assessment.global().basis, &mut admit)?,
+                    complete: assessment.global().complete,
                     cause: assessment
-                        .global
+                        .global()
                         .cause
                         .as_ref()
                         .map(|cause| recording_output_text(cause, &mut admit))
@@ -1165,7 +1165,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         recording_incomplete_input_with_diagnostic(index, diagnostic_storage)
     };
     let (counterexample, counterexample_wire, counterexample_owner) =
-        if facts.instance_recovery_handle().is_some() && assessment.global.label == "refuted" {
+        if facts.instance_recovery_handle().is_some() && assessment.global().label == "refuted" {
             let (wire, second_wire, owner) = prepared_counterexample
                 .expect("a Complete refutation retains its actual original checked counterexample");
             (Some(wire), Some(second_wire), Some(owner))
@@ -1844,7 +1844,7 @@ pub(super) fn recording_complete_terminal(
     backend: fsl_foundation::BackendId,
 ) -> TerminalRecord {
     use fsl_replay::{Certification, ProofBasis, TerminalValue};
-    let value = match assessment.global.label.as_str() {
+    let value = match assessment.global().label.as_str() {
         "proved" => TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Uncertified,
@@ -3502,8 +3502,8 @@ fn replay_counterexample_in(
                 )
                 .map_err(ConformanceReplayRefusal::recording)?;
             let eligible_absence = assessment.absence_is_eligible();
-            if assessment.global.label == "refuted"
-                && assessment.trace_position == *trace_position
+            if assessment.global().label == "refuted"
+                && assessment.trace_position() == *trace_position
                 && same_deciding_node
                 && (trace_position.is_some() || eligible_absence)
             {
@@ -3511,8 +3511,8 @@ fn replay_counterexample_in(
             } else {
                 Ok(ConformanceReplay::ReplayParity {
                     detail: replay_parity_detail(
-                        &assessment.global.label,
-                        assessment.trace_position,
+                        &assessment.global().label,
+                        assessment.trace_position(),
                         *trace_position,
                     ),
                 })
@@ -3714,10 +3714,10 @@ pub(crate) fn recording_output(
 #[implements("FSpec-FR-059-AC-8")]
 #[implements("FR-990-AC-16")]
 fn obligation_outputs(
-    obligations: Vec<super::recording::RecordingObligation>,
+    obligations: &[super::recording::RecordingObligation],
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {
     project_recording_obligations(
-        &obligations,
+        obligations,
         recording_output_plain,
         recording_output_plain,
         recording_output_plain,
@@ -3812,17 +3812,17 @@ fn project_recording_output(
     ) -> Result<(), super::recording::RecordingRefusal>,
 ) -> Result<RecordingConformanceOutput, super::recording::RecordingRefusal> {
     let obligations =
-        project_recording_obligations(&assessment.obligations, identity, witness, cause, admit)?;
-    let mut premises = recording_output_vec(assessment.closure.premises.len(), admit)?;
-    for original in &assessment.closure.premises {
+        project_recording_obligations(&assessment.obligations(), identity, witness, cause, admit)?;
+    let mut premises = recording_output_vec(assessment.closure().premises.len(), admit)?;
+    for original in &assessment.closure().premises {
         premises.push(premise(original)?);
     }
     Ok(RecordingConformanceOutput {
         obligations,
         closure: fsl_replay::ConformanceClosureOutput {
-            state: recording_output_text(&assessment.closure.state, admit)?,
+            state: recording_output_text(&assessment.closure().state, admit)?,
             premises,
-            producer: recording_output_text(assessment.closure.producer, admit)?,
+            producer: recording_output_text(assessment.closure().producer, admit)?,
         },
         global: None,
         instance_recovery: None,
