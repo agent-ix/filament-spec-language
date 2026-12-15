@@ -10820,6 +10820,11 @@ mod tests {
                 let bytes = fsl_foundation::canonical_json::encode(&wire).unwrap();
                 let read = read_outcome_document(&bytes).expect("replay limit meets the schema");
                 assert_eq!(read.diagnostics()[0]["details"], details);
+                assert_eq!(read.diagnostics()[0]["cause"], kind);
+                assert_eq!(
+                    read.diagnostics()[0]["message"],
+                    format!("replay output admission: {setting} limit {limit} reached ({actual}). Raise it with --limit {setting}=<n>.")
+                );
                 let after = refusal
                     .output_admission_failure()
                     .expect("same native denial");
