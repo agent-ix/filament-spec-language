@@ -4514,7 +4514,7 @@ fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() 
 
 /// Release/acquire uses the same package protocol, effective memory model
 /// and bytes-only counterexample replay as the source route.
-#[trace("TC-2958", "FR-940-AC-6")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-226-AC-13")]
 #[test]
 fn the_ra_litmus_claim_has_source_and_package_route_parity() {
     let body = sb_unit(&sb_run("", "release", "acquire"));

@@ -114,6 +114,7 @@ fn a_monitor_run_applies_the_callers_clocks() {
 /// A monitor refuses an output override, while its supported progress bound
 /// applies to the actual fingerprinted positions of a progressed stream.
 #[test]
+#[trace("FR-255-AC-36", "FR-255-AC-62")]
 fn a_monitor_run_refuses_an_override_it_cannot_apply() {
     let (directory, path) = monitor_request(json!({}));
     let output = directory.path().join("out.json");

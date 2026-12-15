@@ -336,7 +336,7 @@ fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
 
 /// FR-940-AC-6: the model-check input retains a source object's population,
 /// operation effect and probabilistic declarations from the carried rows.
-#[trace("TC-3012", "FR-940-AC-6")]
+#[trace("TC-3012", "FR-940-AC-6", "FR-740-AC-6")]
 #[test]
 fn the_model_check_input_retains_source_object_population_and_effects() {
     let package = checked(

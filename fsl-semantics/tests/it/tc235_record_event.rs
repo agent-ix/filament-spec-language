@@ -583,6 +583,7 @@ fn tc235_m20_json_acceptance_reports_specialization_cycle() {
 /// their authored relationship, the clause and populations stay typed, and
 /// invalid target/owner meanings retain their FR-208 refusal boundary.
 #[trace("FSpec-TC-235")]
+#[trace("FR-056-AC-33")]
 #[test]
 fn tc235_m21_relationship_sources_and_owner_rules_are_retained() {
     let relationship = |owner: &str, name: &str, target: &str| {

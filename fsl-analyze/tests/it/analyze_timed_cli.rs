@@ -940,7 +940,7 @@ fn certified_delayed_send(item: &Value) -> &Value {
 
 /// Multiple postconditions retain the resetting clause and give the same
 /// certified timed witness on the source and package routes.
-#[trace("FR-940-AC-39")]
+#[trace("FR-940-AC-39", "FR-230-AC-54")]
 #[test]
 fn package_timed_postconditions_preserve_the_clock_reset() {
     let ws = Workspace::new("timed-package-postcondition-ambiguity");
@@ -1001,7 +1001,7 @@ fn package_timed_postconditions_preserve_the_clock_reset() {
 
 /// Multiple preconditions conjoin their clock bounds on both routes: the
 /// stronger second guard prevents a send before 1 ms.
-#[trace("FR-940-AC-39")]
+#[trace("FR-940-AC-39", "FR-230-AC-54")]
 #[test]
 fn package_timed_preconditions_conjoin_their_clock_guards() {
     let ws = Workspace::new("timed-package-precondition-ambiguity");

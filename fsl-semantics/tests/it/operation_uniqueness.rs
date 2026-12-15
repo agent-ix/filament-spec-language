@@ -177,6 +177,7 @@ fn duplicate_parameter_identity_preempts_an_unresolved_frame() {
 }
 
 #[trace("TC-1307", "FR-512-AC-9", "FR-512-AC-15")]
+#[trace("FR-056-AC-33")]
 #[test]
 fn mismatched_parameter_name_preempts_frame_resolution() {
     let mut parameter = operation_parameter("advance", "amount", INTEGER);
@@ -779,6 +780,7 @@ fn unrelated_record_order_keeps_both_equal_name_collision_participants() {
 }
 
 #[trace("TC-1307", "FR-512-AC-9", "FR-512-AC-15", "FR-512-AC-17")]
+#[trace("FR-056-AC-33")]
 #[test]
 fn unrelated_record_order_keeps_mismatched_parameter_name_and_precedence_loci() {
     for bad_frame in [false, true] {

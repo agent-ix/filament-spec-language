@@ -398,6 +398,7 @@ fn tc235_m10_field_and_supertype_references_name_object_or_value_types_only() {
 /// `model/normalize.rs`, not executed): dropping the target-meaning check
 /// admits run 7; dropping the owner-meaning check admits run 8.
 #[trace("FSpec-TC-235", "FSpec-FR-208-AC-9")]
+#[trace("FR-056-AC-33")]
 #[test]
 fn tc235_m10_relationships_reach_object_types_only() {
     let document = mutate_k2(|document| {
