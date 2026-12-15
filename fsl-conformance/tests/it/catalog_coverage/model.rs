@@ -314,6 +314,28 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
                     "{name}"
                 );
                 decide(checked, bare, name, a, &observed(2), true);
+                let funded = |facts: &AdmittedObservations| {
+                    let owner = fsl_foundation::budget::DiagnosticBudget::new(
+                        1_000_000,
+                        SCALAR_LIMITS_UNLIMITED,
+                        &filament_exact::Cancel::new(),
+                    );
+                    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+                    let (_, evaluation) = fsl_eval::value::evaluate_funded_state_clause(
+                        bare, name, facts, &owner, &mut meter,
+                    )
+                    .unwrap();
+                    (evaluation, meter)
+                };
+                let (at_limit, _) = funded(&observations(checked, name, a, &observed(2)));
+                assert!(
+                    matches!(
+                        at_limit.outcome,
+                        FamilyOutcome::Evaluated(Outcome::Completed(Scalar::Boolean(true)))
+                    ),
+                    "{name}: {:?}",
+                    at_limit.outcome
+                );
                 for (instant, expected) in [("current", 3), ("pre", 4), ("post", 5)] {
                     let mut facts = observations(
                         checked,
@@ -335,11 +357,14 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
                     let package = bare
                         .evaluate_clause(&clause, &facts, &mut package_meter)
                         .unwrap();
-                    for (answer, meter) in [(source, source_meter), (package, package_meter)] {
-                        let FamilyOutcome::Evaluated(Outcome::Refused(refusal)) =
-                            answer.evaluation.outcome
+                    for (answer, meter) in [
+                        (source.evaluation, source_meter),
+                        (package.evaluation, package_meter),
+                        funded(&facts),
+                    ] {
+                        let FamilyOutcome::Evaluated(Outcome::Refused(refusal)) = answer.outcome
                         else {
-                            panic!("{name} {instant}: {:?}", answer.evaluation.outcome);
+                            panic!("{name} {instant}: {:?}", answer.outcome);
                         };
                         assert_eq!(
                             refusal,
