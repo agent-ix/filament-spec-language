@@ -33,6 +33,7 @@ impl BarePackage<'_> {
     /// # Errors
     /// Original selection, world, structural preparation or literal failures.
     #[implements("FR-533-AC-6", "FR-226-AC-9", "FR-940-AC-67")]
+    #[ix_trace_rs::string_edge]
     pub(crate) fn project_plan_synthesis_with(
         &self,
         declaration: &CheckedNodeId,
@@ -195,6 +196,9 @@ impl BarePackage<'_> {
                     })
                 }
             };
+            // Acquire only the actual new outgoing owner reference; the
+            // admitted package's immutable backing remains the same owner.
+            caller.storage(std::mem::size_of::<std::sync::Arc<()>>())?;
             Ok(BareSynthesis {
                 candidate,
                 candidate_slot,
@@ -206,6 +210,10 @@ impl BarePackage<'_> {
                 owner: self.owner(),
             })
         })();
+        let result = result.and_then(|synthesis| {
+            caller.work(0)?;
+            Ok(synthesis)
+        });
         crate::reader_protocol_projection::preparation_finish(
             &caller,
             result.map_err(|original| admission.error(original)),
