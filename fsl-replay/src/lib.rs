@@ -899,7 +899,7 @@ pub mod spine {
     pub(crate) mod reference_codec_tests;
     #[cfg(test)]
     pub(crate) use crate::composition_fixture::{
-        compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit,
+        compose, compose_in_mode, ComposeModes, ComposedUnit,
     };
     #[cfg(test)]
     pub(crate) use call_fixtures::bounded_record_fixture;

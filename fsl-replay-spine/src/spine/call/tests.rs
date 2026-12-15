@@ -12,7 +12,6 @@ use filament_semantic_value::catalog::{
 };
 use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::location::ExpressionOwner as Origin;
-use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::refusal::ModelRefusalCause;
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
@@ -1631,7 +1630,7 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
         evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
             Box::new(ProjectedIncomplete),
         ))),
-        compiled.package.checker_record(),
+        compiled.checked.package().checker_record(),
         &[],
     )
     .expect("funded projection maps to a semantic family incomplete");

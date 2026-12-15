@@ -10,11 +10,8 @@ use fsl_eval::execution::{
 use fsl_package::ReferenceCatalog;
 use fsl_semantics::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::observation::{admit_current_snapshot, DocumentRef, ObservationLimits};
 use serde_json::json;
 
-use crate::reference_fixture as domain;
 
 use super::fixture::fixture;
 

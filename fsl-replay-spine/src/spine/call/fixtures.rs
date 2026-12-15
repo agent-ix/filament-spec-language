@@ -20,8 +20,6 @@ pub(crate) fn fixture_unit<'a>(path: &'a str, bytes: &'a str) -> fsl_replay_spin
 pub(crate) struct LookupDriverFixture {
     pub(crate) source: String,
     pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
-    /// The model document `packages` was read from.
-    pub(crate) document: Vec<u8>,
 }
 
 pub(crate) fn lookup_driver_fixture(functions: &str) -> LookupDriverFixture {
@@ -64,7 +62,6 @@ pub(crate) fn lookup_driver_fixture(functions: &str) -> LookupDriverFixture {
     LookupDriverFixture {
         source,
         packages,
-        document: bytes,
     }
 }
 
@@ -344,6 +341,5 @@ pub(crate) fn bounded_record_fixture(functions: &str) -> LookupDriverFixture {
     LookupDriverFixture {
         source,
         packages,
-        document: bytes,
     }
 }

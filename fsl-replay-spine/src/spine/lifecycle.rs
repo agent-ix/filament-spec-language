@@ -4475,6 +4475,14 @@ fn wrap(identity: &LibraryName, refusal: Box<CompileRefusal>) -> Box<CompileRefu
     }
 }
 
+#[cfg(feature = "test-support")]
+impl ParsedUnitSource {
+    /// Borrow the forms refusal retained by this parsed fixture unit.
+    pub fn fixture_forms_refusal(&self) -> Option<&FormsRefusal> {
+        self.protocol_forms_refusal.as_ref()
+    }
+}
+
 #[cfg(test)]
 mod deep_dependency_tests {
     use super::{fault_of, limit_of, CompileRefusal, NestedRefusal};
@@ -4512,13 +4520,5 @@ mod deep_dependency_tests {
             .expect("the thread starts")
             .join()
             .expect("the walks do not overflow the stack");
-    }
-}
-
-#[cfg(feature = "test-support")]
-impl ParsedUnitSource {
-    /// Borrow the forms refusal retained by this parsed fixture unit.
-    pub fn fixture_forms_refusal(&self) -> Option<&FormsRefusal> {
-        self.protocol_forms_refusal.as_ref()
     }
 }

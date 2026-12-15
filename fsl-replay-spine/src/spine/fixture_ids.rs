@@ -3,7 +3,7 @@
 //! ids for tests that need an id value and no particular declaration.
 
 use filament_exact::{EffectiveId, NodeKey, OriginalDeclarationKey, PathSegment, PopulationId};
-use filament_exact::{UniverseId, VariantId};
+use filament_exact::UniverseId;
 
 /// A distinct fixture node under the package `fixture`.
 pub(crate) fn node(seed: u8) -> NodeKey {
@@ -22,11 +22,6 @@ pub(crate) fn effective(seed: u8) -> EffectiveId {
         None,
         OriginalDeclarationKey::new("fixture".to_owned(), format!("e{seed}")),
     )
-}
-
-/// A distinct fixture variant of a fixture declaration.
-pub(crate) fn variant(seed: u8) -> VariantId {
-    VariantId::new(node(0), format!("Case{seed}")).expect("a fixture case name is not empty")
 }
 
 /// A distinct fixture population.

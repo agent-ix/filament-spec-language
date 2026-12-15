@@ -34,6 +34,14 @@ use fsl_foundation::value_wire::ValueWireError;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
+/// A distinct fixture variant of a fixture declaration.
+fn variant(seed: u8) -> filament_exact::VariantId {
+    use crate::fixture_ids::node;
+    use filament_exact::VariantId;
+
+    VariantId::new(node(0), format!("Case{seed}")).expect("a fixture case name is not empty")
+}
+
 pub(super) fn records_equal(
     actual: Option<&SeparatingWitnessRecord>,
     expected: Option<&SeparatingWitnessRecord>,
@@ -4123,7 +4131,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         (
             "enum",
             Value::Enum(filament_exact::EnumMember::new(
-                crate::fixture_ids::variant(9),
+                variant(9),
                 1,
             )),
         ),
