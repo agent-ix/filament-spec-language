@@ -6,7 +6,9 @@ use filament_checked::model::temporal::{CheckedTemporalClauseNode, TemporalProfi
 use filament_exact::Cancel;
 use filament_exact::ValueType;
 use fsl_foundation::Code;
-use fsl_replay::planner::{read_premise_item, ItemKey, SuppliedTransferPremise, TransferPremise};
+use fsl_replay::planner::{
+    read_premise_item, ItemKey, SuppliedTransferPremise, TransferClauseSelection, TransferPremise,
+};
 use fsl_replay::planner::{PlannerValue, StepForStep};
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CertificationPolicy, TerminalRecord};
@@ -1027,8 +1029,10 @@ pub fn execute_transfer(
         };
         let result: fsl_replay::planner::SettledTransfer = fsl_replay::planner::settle_transfer(
             package,
-            &refinement_node,
-            &claim_key.claim,
+            TransferClauseSelection {
+                refinement: &refinement_node,
+                clause: &claim_key.claim,
+            },
             [refinement_input, claim_input],
             &admitted_subjects,
             budget,
