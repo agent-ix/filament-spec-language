@@ -72,6 +72,23 @@ impl CatalogCoded for ModelBasedTestError {
     }
 }
 
+impl CatalogCoded for super::super::PendingPackageForm {
+    fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> { None }
+
+    fn catalog_code(&self) -> CatalogCode {
+        match self {
+            Self::InvalidBinding => code(Code::InvalidModelBinding, "malformed-declaration"),
+            Self::World(original) | Self::Reward(original) => selection(original),
+            Self::Preparation(original) => {
+                let (catalog, cause) = original.catalog();
+                code(catalog, cause.unwrap_or(""))
+            }
+            Self::Form { .. } => code(Code::UnknownRequiredFeature, "unsupported-feature"),
+            _ => code(Code::RuntimeInvariant, "established-invariant-broken"),
+        }
+    }
+}
+
 fn selection(original: &BareSelectionFailure) -> CatalogCode {
     match original {
         BareSelectionFailure::NativeJoin(original) => original.limit().map_or_else(

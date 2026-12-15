@@ -1165,7 +1165,7 @@ pub struct PackageModelInput<'p> {
     package: &'p BarePackage<'p>,
     world: std::sync::Arc<fsl_package_read::BareWorld>,
     value_worlds: std::sync::Mutex<Vec<std::sync::Arc<fsl_package_read::BareWorld>>>,
-    value_parameters: std::sync::Mutex<Vec<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::ReaderProtocolParameter]>)>>,
+    value_parameters: std::sync::Mutex<Vec<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>)>>,
     pub(in crate::simulation::model) model_test_preparation: std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,

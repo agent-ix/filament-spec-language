@@ -11,9 +11,9 @@ impl PackageModelInput<'_> {
     pub fn value_parameters_for(
         &self,
         declaring: &BarePackage<'_>,
-        function: &fsl_package_read::ValueFunction,
+        function: &fsl_package_read::analysis_view::ValueFunction,
         declaration: &OccurrenceKey,
-    ) -> Result<Option<std::sync::Arc<[fsl_package_read::ReaderProtocolParameter]>>, PendingPackageForm> {
+    ) -> Result<Option<std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>>, PendingPackageForm> {
         use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
         if !self.original_binding_valid() { return Err(PendingPackageForm::InvalidBinding) }
         let world = self.value_world_for(declaring)?;
@@ -47,11 +47,11 @@ impl PackageModelInput<'_> {
                 fsl_package_read::CallableSignatureReadFailure::Selection(original) => PendingPackageForm::World(original),
             })?;
         let Some(parameters) = parameters else { return Ok(None) };
-        preparation.storage(1, std::mem::size_of::<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::ReaderProtocolParameter]>)>() as u128)
+        preparation.storage(1, std::mem::size_of::<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>)>() as u128)
             .map_err(InputPreparationFailure::from)?;
         facts.try_reserve_exact(1).map_err(|original| InputPreparationFailure::Graph(
             fsl_package_base::wire_id::NativeWireGraphError::Allocation(original)))?;
-        let parameters: std::sync::Arc<[fsl_package_read::ReaderProtocolParameter]> = parameters.into();
+        let parameters: std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]> = parameters.into();
         facts.push((owner, declaration.clone(), parameters.clone()));
         Ok(Some(parameters))
     }

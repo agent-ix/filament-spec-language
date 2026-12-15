@@ -628,6 +628,9 @@ pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
         return RunCause::AnalyzeFault;
     };
     match refusal {
+        PlanRefusal::PackageInput { package, failure } => {
+            super::analyze::package_input_refusal(*failure, &package)
+        }
         PlanRefusal::InvalidMember { pointer, reason } => refuse(
             Code::InvalidRuntimeInput, &format!("/document{pointer}"), "invalid-value", reason,
         ),

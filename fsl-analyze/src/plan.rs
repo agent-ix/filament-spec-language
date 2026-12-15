@@ -60,6 +60,14 @@ pub struct PlanInputs<'a> {
 /// A whole-plan preflight refusal; no step has executed.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanRefusal {
+    /// The original package input stopped whole-plan preflight before dispatch.
+    #[error("package {package} plan input preparation stopped: {failure}")]
+    PackageInput {
+        /// Actual admitted package owner.
+        package: String,
+        /// Original native or selection failure.
+        failure: Box<fsl_eval::simulation::model::PendingPackageForm>,
+    },
     /// A malformed selected reference in the admitted document.
     #[error("invalid plan member {pointer}: {reason}")]
     InvalidMember {
@@ -91,6 +99,7 @@ impl CatalogCoded for PlanRefusal {
     #[implements("FR-255-AC-68")]
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
+            Self::PackageInput { failure, .. } => failure.catalog_fields(),
             Self::InvalidMember { pointer, reason } => Some(BTreeMap::from([
                 ("pointer", pointer.clone()), ("reason", reason.clone()),
             ])),
@@ -123,6 +132,7 @@ impl CatalogCoded for PlanRefusal {
     #[implements("FR-255-AC-68")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
+            Self::PackageInput { failure, .. } => failure.catalog_code(),
             Self::InvalidMember { .. } => CatalogCode::new("invalid_runtime_input", "invalid-value"),
             Self::MissingMember { .. } => {
                 CatalogCode::new("invalid_runtime_input", "missing-member")
