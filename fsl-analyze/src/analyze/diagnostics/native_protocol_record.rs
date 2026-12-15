@@ -110,7 +110,7 @@ pub fn try_project_native_protocol_record(
     "FSpec-FR-331-AC-79",
     "FSpec-FR-331-AC-80"
 )]
-#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
+#[cfg(any(test, feature = "test-support"))]
 pub fn try_record_native_protocol_record(
     original: NativeCauseProtocolRecord,
 ) -> Result<RecordedProtocolRecord, NativeCauseProtocolRecord> {
