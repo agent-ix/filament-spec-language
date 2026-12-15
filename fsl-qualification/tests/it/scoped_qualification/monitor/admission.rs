@@ -128,23 +128,28 @@ fn sole_monitor_input_with_i11_bytes_manifest_is_not_exempted() {
 #[test]
 #[trace("FR-563-AC-22")]
 fn independent_self_referencing_envelope_cannot_hide_as_auxiliary() {
-    for first in [false, true] {
-        let mut fixture = fixture();
-        fixture.file(
-            "extra.json",
-            br#"{"format":"native-monitor/1","request":{"records":"extra.json"}}"#,
-        );
-        let files = fixture.document["vectors"][2]["input"]["files"]
-            .as_array_mut()
-            .unwrap();
-        let extra = json!({"kind":"input","path":"extra.json"});
-        if first {
-            files.insert(0, extra);
-        } else {
-            files.push(extra);
+    for records in ["extra.json", "run-011-refusal-monitor.json"] {
+        for first in [false, true] {
+            let mut fixture = fixture();
+            fixture.file(
+                "extra.json",
+                &serde_json::to_vec(
+                    &json!({"format":"native-monitor/1","request":{"records":records}}),
+                )
+                .unwrap(),
+            );
+            let files = fixture.document["vectors"][2]["input"]["files"]
+                .as_array_mut()
+                .unwrap();
+            let extra = json!({"kind":"input","path":"extra.json"});
+            if first {
+                files.insert(0, extra);
+            } else {
+                files.push(extra);
+            }
+            fixture.write();
+            assert_parity_refusal(&fixture);
+            assert_corpus_refusal(&fixture, "more than one native request");
         }
-        fixture.write();
-        assert_parity_refusal(&fixture);
-        assert_corpus_refusal(&fixture, "more than one native request");
     }
 }

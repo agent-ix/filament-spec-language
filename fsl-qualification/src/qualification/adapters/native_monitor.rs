@@ -102,10 +102,13 @@ pub(super) fn request<'a>(
     // itself from ambiguity checking by naming its own path as records.
     let owners: Vec<_> = candidates
         .iter()
-        .filter(|(file, _, _)| {
-            !candidates.iter().any(|(other, _, document)| {
-                other.path != file.path && auxiliary_paths(other, document).contains(&file.path)
-            })
+        .filter(|(file, bytes, document)| {
+            candidates.len() == 1
+                || (fsl_command::command::monitor::validate_batch_request(bytes).is_ok()
+                    && candidates.iter().all(|(other, _, _)| {
+                        other.path == file.path
+                            || auxiliary_paths(file, document).contains(&other.path)
+                    }))
         })
         .collect();
     if !candidates.is_empty() && owners.len() != 1 {
