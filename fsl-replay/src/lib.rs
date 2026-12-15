@@ -1360,7 +1360,7 @@ pub use model_check::step_safety::{
     StepCertificationError, StepRecordVerdict, StepRecordsSettlement, StepSafety,
 };
 pub use model_check::step_settle::{
-    settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
+    BackendCertificate, OtherBackendResult, StepBackendOutcome,
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
 pub use model_check::subject_identity::SubjectIdentity;

@@ -11,7 +11,7 @@
 
 use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_base::proof_result::verdict_label::Truth;
-use crate::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::settling::{settled_record, SettledEvidence};
 use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis,
@@ -85,25 +85,51 @@ pub enum OtherBackendResult {
 }
 
 /// One per-step simulation record, settled.
+///
+/// A caller cannot promote its own backend certificate or overwrite a row.
+///
+/// ```compile_fail,E0603
+/// use fsl_replay_settle::model_check::step_settle::{
+///     settle_step_simulation, BackendCertificate, StepBackendOutcome,
+/// };
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3", "FR-146-AC-7", "FR-146-AC-8")]
+/// fn caller_verified() {
+///     let _ = settle_step_simulation(StepBackendOutcome::Holds {
+///         certificate: BackendCertificate::Verified,
+///     });
+/// }
+/// ```
 #[derive(Debug)]
 pub struct StepSimulationSettlement {
     /// The terminal value.
-    pub value: TerminalValue,
+    pub(crate) value: TerminalValue,
     /// Its FSpec FR-243 basis.
-    pub basis: SettlementBasis,
+    pub(crate) basis: SettlementBasis,
     /// The truth.
-    pub truth: Truth,
+    pub(crate) truth: Truth,
 }
 
 impl StepSimulationSettlement {
+    /// Borrow the settled value without permitting replacement.
+    pub fn value(&self) -> &TerminalValue {
+        &self.value
+    }
+
+    /// The stored basis of this row or aggregate result.
+    pub fn basis(&self) -> SettlementBasis {
+        self.basis
+    }
+
+    /// The stored truth of this row or aggregate result.
+    pub fn truth(&self) -> Truth {
+        self.truth
+    }
+
     /// The FR-331 terminal record of this settlement for the per-step
     /// simulation record at `request_index`, which `backend` settled. A
     /// per-step record never settles `refuted`, so it carries no replay.
-    pub fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
-        if matches!(self.value.native_value(), TerminalValue::Refuted) {
-            // A hand-built `refuted` value keeps the record it always had.
-            return refuted_record(request_index, backend, None);
-        }
+    pub(crate) fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
         settled_record(
             request_index,
             backend,
@@ -114,7 +140,7 @@ impl StepSimulationSettlement {
 }
 
 /// FR-146: settle `outcome` as one terminal value. Never `Refuted`.
-pub fn settle_step_simulation(outcome: StepBackendOutcome) -> StepSimulationSettlement {
+pub(crate) fn settle_step_simulation(outcome: StepBackendOutcome) -> StepSimulationSettlement {
     match outcome {
         StepBackendOutcome::Holds { certificate } => match certificate {
             BackendCertificate::StoppedShared(cause) => {
