@@ -1247,6 +1247,7 @@ impl ItemSelection {
         }
     }
 
+    #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
     fn settlement_kind(&self, inferred: Option<Capability>) -> Option<Capability> {
         match self.kind.as_deref() {
             Some(REFINEMENT_KIND) => Some(Capability::TemporalSatisfaction),

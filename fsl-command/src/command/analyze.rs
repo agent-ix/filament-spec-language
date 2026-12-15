@@ -676,6 +676,7 @@ fn run_package_with<R>(
 }
 
 #[implements("FR-620-AC-21")]
+#[implements("FR-940-AC-83")]
 pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package),

@@ -26,6 +26,7 @@ impl PendingPackageItem {
         Self::from_selection(index, selection, Some(Capability::OperationContract))
     }
 
+    #[implements("FR-940-AC-83")]
     pub(super) fn new(index: RequestIndex, name: &str, kind: Capability) -> Self {
         Self {
             index,
@@ -47,6 +48,7 @@ impl PendingPackageItem {
         Self::from_selection(index, selection, inferred)
     }
 
+    #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
     fn from_selection(
         index: RequestIndex,
         selection: &ItemSelection,
@@ -62,6 +64,7 @@ impl PendingPackageItem {
     }
 
     /// Project the unsupported disposition without inventing an execution.
+    #[implements("FR-940-AC-83")]
     pub fn outcome(&self) -> fsl_replay::OutcomeItem {
         fsl_replay::OutcomeItem::unsupported_package_item(
             self.index,

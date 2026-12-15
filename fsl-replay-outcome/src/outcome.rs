@@ -1609,6 +1609,7 @@ impl<D: ProjectedDiagnosticEncoding + ?Sized> ProjectedDiagnosticEncoding for &D
 
 impl<D> OutcomeItem<D> {
     /// The actual written result, absent for an invalid-request disposition.
+    #[implements("FR-940-AC-83")]
     pub fn written_result(&self) -> Option<ItemLabel> {
         self.result.or_else(|| self.record.as_ref()?.result)
     }
@@ -3805,6 +3806,7 @@ pub fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
 impl OutcomeItem {
     /// A package family that cannot be projected settles by disposition
     /// before any backend runs. Preserve its selected claim and scope.
+    #[implements("FR-940-AC-83", "FSpec-FR-521-AC-2", "FR-622-AC-3")]
     pub fn unsupported_package_item(
         index: RequestIndex,
         claim_name: Option<&str>,
