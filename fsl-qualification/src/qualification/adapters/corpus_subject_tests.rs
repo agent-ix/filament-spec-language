@@ -192,6 +192,56 @@ fn lowering_unsupported_direction_is_the_original_complete_typed_record() {
 }
 
 #[test]
+#[trace("FR-350-AC-77")]
+fn lowering_owner_error_retains_complete_public_execute_outcome_and_diagnostic() {
+    let (files, contents) = lower_fixture(json!({"clause":"Missing"}));
+    let host = Host::default();
+    let run = || {
+        super::specialized_run::execute(
+            &inputs(&files, &contents),
+            &files[1],
+            &contents[1],
+            &[],
+            Some(&host),
+        )
+        .unwrap()
+    };
+    // execute_lowering maps its MissingName disposition to RunCause::TlClause;
+    // RunError::outcome_document's public Execute form has no source locus or
+    // details for this request-name error. Retain those explicit null members.
+    let expected = json!({
+        "format":"filament-outcome/1","operation":"execute","category":"refusal",
+        "last_stage":null,"result":null,"items":[],"artifacts":[],
+        "diagnostics":[{"cause":null,"code":"missing_declaration","details":null,
+            "hint":"Declare the name or import the package that declares it.","locus":null,
+            "message":"missing_declaration/missing-name: tl_lowering.clause \"Missing\" names no temporal clause"}]
+    });
+    let actual = run();
+    assert_eq!(
+        host.0.get(),
+        1,
+        "the listed exclusive request reaches its owner"
+    );
+    assert_eq!(&*actual.actual, &expected);
+    assert_eq!(
+        actual.bytes.as_ref().unwrap(),
+        &fsl_foundation::canonical_json::encode_value(&expected).unwrap()
+    );
+    assert_eq!(
+        comparison(&vector(vec![], expected.clone()), actual),
+        (VectorOutcome::Passed, CapabilityOutcome::Passed)
+    );
+    let mut changed = expected;
+    changed["diagnostics"][0]["message"] = json!(
+        "missing_declaration/missing-name: tl_lowering.clause \"Missinf\" names no temporal clause"
+    );
+    assert_eq!(
+        comparison(&vector(vec![], changed), run()),
+        (VectorOutcome::Failed, CapabilityOutcome::Failed)
+    );
+}
+
+#[test]
 #[trace("FR-350-AC-78", "FR-567-AC-14")]
 fn readable_lowering_requires_host_despite_missing_listed_dependency() {
     let root = tempfile::tempdir().unwrap();
@@ -247,31 +297,64 @@ fn lowering_mixed_modes_and_unlisted_cross_evaluation_never_execute_host() {
     ] {
         let mut request: Value = serde_json::from_slice(&contents[1]).unwrap();
         request["request"][selector] = json!({});
-        request["request"]["program"]["source"]["file"] = json!("unlisted.native");
         let bytes = serde_json::to_vec(&request).unwrap();
-        assert!(super::specialized_run::execute(
+        let failure = super::specialized_run::execute(
             &inputs(&files, &contents),
             &files[1],
             &bytes,
             &[],
-            Some(&host)
+            Some(&host),
         )
-        .is_err());
+        .err()
+        .unwrap();
+        assert_eq!(failure.cause, Some("corpus-decode"), "{selector}");
+        assert_eq!(failure.pointer, "/request", "{selector}");
+        assert!(
+            failure.message.contains("one exclusive"),
+            "{selector}: {failure:?}"
+        );
     }
+    let mut request: Value = serde_json::from_slice(&contents[1]).unwrap();
+    request["request"]["clause"] = json!({});
+    request["request"]["program"]["source"]["file"] = json!("unlisted.native");
+    let bytes = serde_json::to_vec(&request).unwrap();
+    let failure = super::specialized_run::execute(
+        &inputs(&files, &contents),
+        &files[1],
+        &bytes,
+        &[],
+        Some(&host),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(failure.cause, Some("corpus-decode"));
+    assert_eq!(failure.pointer, "/request");
+    assert!(
+        failure.message.contains("one exclusive"),
+        "selector refusal precedes unlisted dependency: {failure:?}"
+    );
     for path in ["unlisted.json", "../outside.json", "/outside.json"] {
         let (_, unlisted) =
             lower_fixture(json!({"clause":"Low","cross_evaluate":{"initial":path,"max_steps":1}}));
         contents[1] = unlisted[1].clone();
+        let failure = super::specialized_run::execute(
+            &inputs(&files, &contents),
+            &files[1],
+            &contents[1],
+            &[],
+            Some(&host),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(failure.cause, Some("corpus-decode"), "{path}");
+        assert_eq!(failure.pointer, "/request", "{path}");
         assert!(
-            super::specialized_run::execute(
-                &inputs(&files, &contents),
-                &files[1],
-                &contents[1],
-                &[],
-                Some(&host)
-            )
-            .is_err(),
-            "{path}"
+            failure.message.contains(if path == "unlisted.json" {
+                "unlisted input"
+            } else {
+                "not a safe relative path"
+            }),
+            "{path}: {failure:?}"
         );
     }
     assert_eq!(host.0.get(), 0);

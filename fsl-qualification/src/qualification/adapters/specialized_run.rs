@@ -183,13 +183,12 @@ enum SynthesisFamily {
 #[implements("FR-350-AC-80")]
 #[ix_trace_rs::string_edge]
 fn synthesis_family(document: &serde_json::Value) -> Result<SynthesisFamily, Failure> {
-    serde_json::from_value(
-        document
-            .pointer("/synthesis/format")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null),
-    )
-    .map_err(|error| Failure::decode("/synthesis/format", error.to_string()))
+    let format = document
+        .pointer("/synthesis/format")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| Failure::decode("/synthesis/format", "requires a format string"))?;
+    serde_json::from_value(serde_json::Value::String(format.to_owned()))
+        .map_err(|error| Failure::decode("/synthesis/format", error.to_string()))
 }
 
 #[cfg(test)]
@@ -215,9 +214,13 @@ mod tests {
             json!({"synthesis":{"plan":{},"status":"optimal"}}),
             json!({"synthesis":{"format":null}}),
             json!({"synthesis":{"format":123}}),
+            json!({"synthesis":{"format":{"filament.plan-outcome/v1":null}}}),
+            json!({"synthesis":{"format":{"filament.synthesis-outcome/v1":null}}}),
             json!({"synthesis":{"format":"filament.plan-outcome/v2"}}),
         ] {
-            assert!(synthesis_family(&document).is_err());
+            let failure = synthesis_family(&document).err().unwrap();
+            assert_eq!(failure.pointer, "/synthesis/format");
+            assert_eq!(failure.cause, Some("corpus-decode"));
         }
     }
 }
