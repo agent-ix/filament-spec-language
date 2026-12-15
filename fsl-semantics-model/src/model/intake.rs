@@ -9359,6 +9359,7 @@ mod tests {
     }
 
     #[test]
+    #[trace("TC-145", "FR-056-AC-5")]
     fn refuses_a_relationship_member_with_a_single_segment_identity() {
         let mut document = reader_base_document();
         document["types"][0]["relationships"] = serde_json::json!([{

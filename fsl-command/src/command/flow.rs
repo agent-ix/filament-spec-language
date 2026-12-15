@@ -206,6 +206,7 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-056-AC-5", "FR-821-AC-1")]
     fn generated_relationship_declarations_and_extents_reach_native_intake() {
         let report = report(false);
         let generated = fsl_model_intake::flow_report::lower(&report).expect("lower report");
@@ -469,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-821-AC-7")]
+    #[trace("FR-056-AC-5")]
     fn empty_array_field_is_preserved_in_the_native_snapshot() {
         let report = json!({
             "schema":"quire.flow-report/v1",

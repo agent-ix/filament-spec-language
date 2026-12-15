@@ -637,6 +637,7 @@ fn path_exists_direct_scoped(
     nested
 }
 
+#[implements("FR-056-AC-5")]
 fn model_document(facts: &[FlatFact], report: &Report) -> Result<String, FlowReportError> {
     let identity = |suffix: &str| format!("ix://{PACKAGE}/{suffix}");
     let origin = |name: &str| json!({"generated":{"generatorIdentity":GENERATOR,"generatorVersion":"1.0.0","inputIdentities":[name]}});
@@ -710,10 +711,12 @@ fn model_document(facts: &[FlatFact], report: &Report) -> Result<String, FlowRep
     }).to_string())
 }
 
+#[implements("FR-056-AC-5")]
 fn relationship_identity(name: &str) -> String {
     format!("ix://{PACKAGE}/relationship/Fact-{name}-Fact")
 }
 
+#[implements("FR-056-AC-5")]
 fn relationship_json(identity: &impl Fn(&str) -> String, name: &str, role: &str) -> Value {
     let id = relationship_identity(name);
     // FR-026 admits only exact RFC 8785 integer spellings; this far exceeds
@@ -1051,6 +1054,7 @@ fn flatten_facts(grouped: &BTreeMap<String, Vec<Fact>>) -> Vec<FlatFact> {
     out
 }
 
+#[implements("FR-056-AC-5")]
 fn snapshot_document(
     facts: &[FlatFact],
     rels: &BTreeMap<(String, String), String>,
