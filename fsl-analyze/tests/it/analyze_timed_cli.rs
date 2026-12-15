@@ -262,6 +262,52 @@ fn time_lock_freedom_proves_and_refutes_over_a_timed_subject() {
     assert_eq!(run.exit, 10);
 }
 
+/// The timed subject keeps its own anchor and EN-6 proof when another
+/// selected model declares `terminal any`.
+#[trace("FSpec-FR-368-AC-22")]
+#[test]
+fn a_named_time_lock_item_requires_the_model_the_subject_reads() {
+    let ws = Workspace::new("timed-model-anchor");
+    ws.write("unread.json", &crate::counter::document(false));
+    let aliases = format!("model N = \"{}\";\nmodel M =", crate::counter::PACKAGE);
+    let unit =
+        rpc_unit(4, "terminal Unread using v on N any;\n").replacen("model M =", &aliases, 1);
+    let mut models = crate::analyze_cli_support::request_members(None)["models"].clone();
+    models.as_array_mut().expect("models").push(json!({
+        "format": "semantic-ir/2.0.0",
+        "source": {"file": "unread.json", "authority": "test", "identity": "unread-counter",
+            "document": "UnreadCounter", "formal_revision": 1}
+    }));
+    let run = analyze(&request_over(
+        &ws,
+        &unit,
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"models": models, "items": [
+            {"claim": "N", "temporal": {"item_kind": "time-lock-freedom"}},
+            {"claim": "M", "temporal": {"item_kind": "time-lock-freedom"}}
+        ]}),
+    ));
+    let unread = run.item(0);
+    assert_eq!(
+        unread["record"]["diagnostic"]["code"], "invalid_capability",
+        "{unread}"
+    );
+    assert_eq!(
+        unread["record"]["diagnostic"]["cause"], "inapplicable-kind",
+        "{unread}"
+    );
+    assert!(unread["request"].is_null(), "{unread}");
+    let read = run.item(1);
+    assert_eq!(label(&read), "proved", "{read}");
+    assert_eq!(read["record"]["certification"], "certified", "{read}");
+    assert_eq!(
+        read["request"]["claim"]["node"]["package"],
+        crate::timed_world::PACKAGE,
+        "{read}"
+    );
+}
+
 /// FR-626: the derived deadlock-freedom item of the timed subject is decided
 /// on zones as well.
 #[trace("TC-1586", "FR-626-AC-1")]

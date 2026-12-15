@@ -3904,34 +3904,20 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 )),
             }));
         }
-        let claim = model_deadlock_claim(name)?;
-        // FSpec FR-368-AC-22, FR-124-AC-12: as on the source route's
-        // `resolve_derived`, a subject that reads several model selections has
-        // no anchor, so its item settles `unsupported` with no request item.
-        // A named item uses its selected model for the anchor. The request's
-        // admitted initial states and universes still bind its execution.
         let read = model_read_identities(self.package, self.binding);
-        match read.as_slice() {
-            [_] if kind != ItemKind::DeadlockFreedom || model_opts_out(self.package, name)? => {
-                return Ok(Resolution::Settled(invalid_kind(
-                    index,
-                    Some(name),
-                    "inapplicable-kind",
-                )));
-            }
-            [_] => {}
-            _ => {
-                return Ok(Resolution::Settled(ResolvedItem::Settled {
-                    claim_name: Some(name.to_owned()),
-                    scoped: false,
-                    record: Box::new(TerminalRecord::disposition_unsupported(
-                        index,
-                        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                        Map::new(),
-                    )),
-                }));
-            }
+        if let Some(refusal) =
+            super::named_model_anchor_refusal(index, name, name, read.iter().map(String::as_str))
+        {
+            return Ok(Resolution::Settled(refusal));
         }
+        if kind != ItemKind::DeadlockFreedom || model_opts_out(self.package, name)? {
+            return Ok(Resolution::Settled(invalid_kind(
+                index,
+                Some(name),
+                "inapplicable-kind",
+            )));
+        }
+        let claim = model_deadlock_claim(name)?;
         self.deadlock_item(index, name, claim, selection)
     }
 
