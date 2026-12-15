@@ -157,7 +157,7 @@ impl TimedClauses<'_, '_> {
     }
 
     #[implements("FR-940-AC-6", "FR-940-AC-39")]
-    #[implements("FR-231-AC-5")]
+    #[implements("FR-231-AC-5", "FR-953-AC-2", "FR-940-AC-86")]
     fn predicate(
         &self,
         expression: &CheckedNodeId,
