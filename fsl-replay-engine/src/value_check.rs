@@ -34,6 +34,8 @@
 //!   call path never reached it.
 
 pub use fsl_replay_base::proof_result::claim_forms::ClaimForm;
+mod induction;
+pub use induction::InductionObligation;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
@@ -194,6 +196,7 @@ pub struct ValueTarget<'p> {
     parameters: Vec<TargetParameter>,
     limits: AccountingLimits,
     scalar_smt_identity: Arc<()>,
+    induction: Option<Box<InductionObligation>>,
 }
 
 impl<'p> ValueTarget<'p> {
@@ -316,6 +319,7 @@ impl<'p> ValueTarget<'p> {
             .map(|record| record.result_bound().value_type().clone());
         Ok(Self {
             evaluator: Evaluator::Source(package),
+            induction: induction::source(package, form, callable.identity())?,
             loci: Loci::Source(package),
             name,
             form,
@@ -448,6 +452,7 @@ impl<'p> ValueTarget<'p> {
             .collect();
         Ok(Self {
             evaluator: Evaluator::Package(package),
+            induction: induction::admitted(package, form, &function.node)?,
             loci: Loci::Package(loci),
             name,
             form,
@@ -542,6 +547,14 @@ impl<'p> ValueTarget<'p> {
         &self,
         assignment: &[Value],
     ) -> Option<Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>> {
+        self.assignment_wire(&self.parameters, assignment)
+    }
+
+    fn assignment_wire(
+        &self,
+        parameters: &[TargetParameter],
+        assignment: &[Value],
+    ) -> Option<Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>> {
         let Evaluator::Package(package) = self.evaluator else {
             return None;
         };
@@ -549,7 +562,7 @@ impl<'p> ValueTarget<'p> {
             let world = package
                 .world()
                 .map_err(|_| fsl_replay_base::outcome::counterexample::CounterexampleWireError::Unspelled("value-check scope"))?;
-            let values = self.parameters.iter().zip(assignment).map(|(parameter, value)| {
+            let values = parameters.iter().zip(assignment).map(|(parameter, value)| {
                 Ok(serde_json::json!({
                     "parameter": fsl_foundation::node_wire::node_key_to_json(&parameter.node)
                         .map_err(|_| fsl_replay_base::outcome::counterexample::CounterexampleWireError::Unspelled("parameter"))?,

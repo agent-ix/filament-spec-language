@@ -1,0 +1,436 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Authored induction for a selected value clause. Roles are resolved by
+//! declaration identity before any provider can supply evidence.
+
+use super::{
+    parameter_domain, ApplicationObservationOptions, Assignment, BarePackage, BudgetStop,
+    CallFailure, Cancel, CheckedPackage, ClaimForm, Evaluator, FamilyOutcome, InternalFault, Meter,
+    NodeKey, ObjectEnvironment, Outcome, PackageSelection, QualifiedName, ReproducedViolation,
+    TargetParameter, Value, ValueCheckSelection, ValueTarget, ValueType, Violation,
+};
+use filament_checked::node::{CheckedLiteral, NodeKind};
+use filament_contract_model::CheckedNodeId;
+use fsl_package::AnalysisView;
+
+type ReplayResult = (Result<Option<ReproducedViolation>, BudgetStop>, u64, bool);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Literal {
+    Boolean(bool),
+    Integer(filament_exact::Integer),
+    Other,
+}
+
+impl Literal {
+    fn read<C>(body: &NodeKind<C, CheckedLiteral>) -> Self {
+        match body {
+            NodeKind::Literal(CheckedLiteral(Value::Boolean(value))) => Self::Boolean(*value),
+            NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => {
+                Self::Integer(value.clone())
+            }
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Function {
+    key: NodeKey,
+    name: QualifiedName,
+    parameters: Vec<TargetParameter>,
+    literal: Literal,
+}
+
+impl PartialEq for Function {
+    fn eq(&self, other: &Self) -> bool {
+        // All parameter domains derive from the obligation's single checked type.
+        self.key == other.key
+            && self.name == other.name
+            && self.literal == other.literal
+            && self
+                .parameters
+                .iter()
+                .map(|p| &p.node)
+                .eq(other.parameters.iter().map(|p| &p.node))
+    }
+}
+impl Eq for Function {}
+
+/// A single checked obligation over the property's entire declared domain.
+/// The base covers minimal elements. Each non-base element must have a
+/// predecessor, with strict rank descent on every step and a lower bound.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InductionObligation {
+    identity: NodeKey,
+    domain: ValueType,
+    property: Function,
+    base: Function,
+    step: Function,
+    order: Function,
+}
+
+impl InductionObligation {
+    /// The selected induction declaration.
+    pub fn identity(&self) -> &NodeKey {
+        &self.identity
+    }
+    /// The common checked parameter type, before any search bound.
+    pub fn domain(&self) -> &ValueType {
+        &self.domain
+    }
+    /// The selected unary property.
+    pub fn property(&self) -> &NodeKey {
+        &self.property.key
+    }
+    /// The base predicate.
+    pub fn base(&self) -> &NodeKey {
+        &self.base.key
+    }
+    /// The predecessor relation.
+    pub fn step(&self) -> &NodeKey {
+        &self.step.key
+    }
+    /// The integer rank function.
+    pub fn order(&self) -> &NodeKey {
+        &self.order.key
+    }
+    /// The only parameter permitted in a base counterexample.
+    pub fn base_parameters(&self) -> &[TargetParameter] {
+        &self.base.parameters
+    }
+    /// The smaller and next parameters, in declaration order.
+    pub fn step_parameters(&self) -> &[TargetParameter] {
+        &self.step.parameters
+    }
+}
+
+pub(super) fn source(
+    package: &CheckedPackage,
+    form: ClaimForm,
+    property: &NodeKey,
+) -> Result<Option<Box<InductionObligation>>, ValueCheckSelection> {
+    if form != ClaimForm::Clause {
+        return Ok(None);
+    }
+    let graph = package.checker_record();
+    let Some(declaration) = graph.inductions().iter().find(|i| i.property() == property) else {
+        return Ok(None);
+    };
+    let missing = ValueCheckSelection::MissingNode;
+    let functions = graph.checked().functions();
+    let read = |key: &NodeKey| {
+        let function = functions.function_by_identity(key)?;
+        let parameters = graph
+            .semantic_graph()
+            .node(key.clone())?
+            .function_parameters()?;
+        if parameters.len() != function.parameters().len() {
+            return None;
+        }
+        Some(Function {
+            key: key.clone(),
+            name: QualifiedName::unqualified(function.name()).ok()?,
+            parameters: parameters
+                .into_iter()
+                .zip(function.parameters())
+                .map(|(node, (_, ty))| TargetParameter {
+                    node,
+                    domain: parameter_domain(ty, graph.scope().types()),
+                })
+                .collect(),
+            literal: Literal::read(function.body().kind()),
+        })
+    };
+    let domain = functions
+        .function_by_identity(property)
+        .and_then(|f| f.parameters().first())
+        .ok_or(missing.clone())?
+        .1
+        .clone();
+    Ok(Some(Box::new(InductionObligation {
+        identity: graph
+            .induction_identity(declaration)
+            .map_err(|_| missing.clone())?,
+        domain,
+        property: read(property).ok_or(missing.clone())?,
+        base: read(declaration.base()).ok_or(missing.clone())?,
+        step: read(declaration.step()).ok_or(missing.clone())?,
+        order: read(declaration.order()).ok_or(missing)?,
+    })))
+}
+
+fn missing() -> PackageSelection {
+    PackageSelection::Selection(ValueCheckSelection::MissingNode)
+}
+
+pub(super) fn admitted(
+    view: &BarePackage<'_>,
+    form: ClaimForm,
+    property: &CheckedNodeId,
+) -> Result<Option<Box<InductionObligation>>, PackageSelection> {
+    if form != ClaimForm::Clause {
+        return Ok(None);
+    }
+    let package = view.package();
+    let nodes = &package.resolved_graph().nodes;
+    let mut matches = nodes
+        .iter()
+        .filter(|node| node.semantic_form.as_ref() == "induction")
+        .filter_map(|node| Some((&node.node_id, package.induction_body(&node.node_id)?)))
+        .filter(|(_, body)| body.property() == property);
+    let Some((identity, body)) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.next().is_some() {
+        return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
+    }
+    let world = view.world().map_err(|_| missing())?;
+    let read = |key: &CheckedNodeId| {
+        let declaration = nodes
+            .iter()
+            .find(|n| &n.node_id == key)
+            .and_then(|node| node.declaration.as_ref())
+            .ok_or_else(missing)?;
+        let [name] = declaration.qualified_name.as_slice() else {
+            return Err(missing());
+        };
+        let function = view
+            .value_function(name)
+            .filter(|f| &f.node == key)
+            .ok_or_else(missing)?;
+        let projection = view
+            .project_value_function(&function)
+            .map_err(PackageSelection::Unread)?
+            .ok_or_else(missing)?;
+        let selected = projection.selected_function().ok_or_else(missing)?;
+        let domain = selected
+            .parameters
+            .first()
+            .ok_or_else(missing)?
+            .value_type
+            .clone();
+        let function = Function {
+            key: selected.node.clone(),
+            name: QualifiedName::unqualified(selected.name).map_err(|_| missing())?,
+            parameters: selected
+                .parameters
+                .iter()
+                .map(|parameter| TargetParameter {
+                    node: parameter.node.clone(),
+                    domain: parameter_domain(&parameter.value_type, world.types()),
+                })
+                .collect(),
+            literal: Literal::read(
+                &projection
+                    .nodes
+                    .get(selected.body)
+                    .ok_or_else(missing)?
+                    .kind,
+            ),
+        };
+        Ok((function, domain))
+    };
+    // The V2 reader has checked all four signatures against this domain.
+    let (property, domain) = read(property)?;
+    Ok(Some(Box::new(InductionObligation {
+        identity: view.node_key(identity).ok_or_else(missing)?,
+        domain,
+        property,
+        base: read(body.base())?.0,
+        step: read(body.step())?.0,
+        order: read(body.order())?.0,
+    })))
+}
+
+impl ValueTarget<'_> {
+    /// The authored induction of this exact clause, if any.
+    pub fn induction(&self) -> Option<&InductionObligation> {
+        self.induction.as_deref()
+    }
+
+    /// Reconstruct from the admitted graph independently of a provider's selection.
+    pub fn matches_admitted_induction(&self, view: &BarePackage<'_>) -> bool {
+        let Some(expected) = self.induction() else {
+            return false;
+        };
+        let Some(function) = view.value_function(&self.name.render_dotted()) else {
+            return false;
+        };
+        ValueTarget::select_package(view, &function, &self.claim)
+            .is_ok_and(|selected| selected.induction() == Some(expected))
+    }
+
+    /// Recheck the original package when the selected target owns its read.
+    pub fn matches_package_induction(&self) -> bool {
+        matches!(self.evaluator, Evaluator::Package(view) if self.matches_admitted_induction(view))
+    }
+
+    /// A structural proof closed without sampling. The base covers the
+    /// entire domain, the property holds everywhere, and the empty step
+    /// relation decreases vacuously with the constant rank as lower bound.
+    pub fn check_induction_proof(&self) -> bool {
+        self.induction().is_some_and(|i| {
+            i.property.literal == Literal::Boolean(true)
+                && i.base.literal == Literal::Boolean(true)
+                && i.step.literal == Literal::Boolean(false)
+                && matches!(i.order.literal, Literal::Integer(_))
+        })
+    }
+
+    /// Replay a provider's exact assignments in declaration order. The
+    /// result carries consumed function cases and the case-limit flag,
+    /// including on a failed reproduction or an accounting stop.
+    ///
+    /// # Errors
+    /// Returns an internal fault if the evaluator violates its checked invariants.
+    pub fn replay_induction(
+        &self,
+        bindings: &[(NodeKey, Value)],
+        cancel: &Cancel,
+        function_case_limit: u64,
+    ) -> Result<ReplayResult, InternalFault> {
+        if let Some(cause) = cancel.tripped() {
+            return Ok((Err(BudgetStop::Cancelled(cause)), 0, false));
+        }
+        let Some(obligation) = self.induction() else {
+            return Ok((Ok(None), 0, false));
+        };
+        let Some((parameters, assignment)) = obligation.assignment(bindings) else {
+            return Ok((Ok(None), 0, false));
+        };
+        let mut replay = Replay {
+            evaluator: self.evaluator,
+            meter: Meter::new(self.limits.0).with_cancel(cancel.clone()),
+            cancel,
+            remaining: function_case_limit,
+        };
+        let result = replay.reproduce(obligation, &assignment);
+        let used = function_case_limit - replay.remaining;
+        match result {
+            Ok(true) => Ok((
+                Ok(Some(ReproducedViolation {
+                    package_wire: self.assignment_wire(parameters, &assignment),
+                    assignment,
+                    violation: Violation { undefined: None },
+                })),
+                used,
+                false,
+            )),
+            Ok(false) | Err(Halt::Unreproduced) => Ok((Ok(None), used, false)),
+            Err(Halt::CaseLimit) => Ok((Ok(None), used, true)),
+            Err(Halt::Stop(stop)) => Ok((Err(stop), used, false)),
+            Err(Halt::Fault(fault)) => Err(fault),
+        }
+    }
+}
+
+impl InductionObligation {
+    fn assignment(
+        &self,
+        bindings: &[(NodeKey, Value)],
+    ) -> Option<(&[TargetParameter], Assignment)> {
+        let parameters = match bindings {
+            [_] => self.base_parameters(),
+            [_, _] => self.step_parameters(),
+            _ => return None,
+        };
+        // Equal cardinality plus a unique binding for each declared node
+        // excludes mixed, duplicate and extra keys without overwriting any.
+        let assignment = parameters
+            .iter()
+            .map(|parameter| {
+                let mut found = bindings.iter().filter(|(node, _)| node == &parameter.node);
+                let (_, value) = found.next()?;
+                (found.next().is_none() && self.domain.admits(value)).then(|| value.clone())
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((parameters, assignment))
+    }
+}
+
+enum Halt {
+    CaseLimit,
+    Stop(BudgetStop),
+    Fault(InternalFault),
+    Unreproduced,
+}
+
+struct Replay<'p, 'c> {
+    evaluator: Evaluator<'p>,
+    meter: Meter,
+    cancel: &'c Cancel,
+    remaining: u64,
+}
+
+impl Replay<'_, '_> {
+    fn reproduce(&mut self, i: &InductionObligation, args: &[Value]) -> Result<bool, Halt> {
+        let predicate =
+            |value: Value, expected| matches!(value, Value::Boolean(b) if b == expected);
+        match args {
+            [_] => Ok(predicate(self.call(&i.base, args)?, true)
+                && predicate(self.call(&i.property, args)?, false)),
+            [x, y] => {
+                let smaller = std::slice::from_ref(x);
+                let next = std::slice::from_ref(y);
+                if !predicate(self.call(&i.step, args)?, true)
+                    || !predicate(self.call(&i.property, smaller)?, true)
+                    || !predicate(self.call(&i.property, next)?, false)
+                {
+                    return Ok(false);
+                }
+                Ok(matches!(
+                    (self.call(&i.order, smaller)?, self.call(&i.order, next)?),
+                    (Value::Integer(a), Value::Integer(b)) if a < b
+                ))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn call(&mut self, function: &Function, arguments: &[Value]) -> Result<Value, Halt> {
+        self.poll()?;
+        if self.remaining == 0 {
+            return Err(Halt::CaseLimit);
+        }
+        let call = self.evaluator.call_observing_applications(
+            &function.name,
+            arguments.to_vec(),
+            &ObjectEnvironment::default().with_unresolved_references(),
+            &mut self.meter,
+            ApplicationObservationOptions {
+                function_case_limit: self.remaining,
+                max_events: 0,
+                max_size_requests: 0,
+            },
+        );
+        self.remaining = self.remaining.saturating_sub(call.function_evaluations);
+        self.poll()?;
+        if call.function_case_limit_reached {
+            return Err(Halt::CaseLimit);
+        }
+        let evaluation = match call.evaluation {
+            Ok(evaluation) => evaluation,
+            Err(CallFailure::Cancelled(cause)) => {
+                return Err(Halt::Stop(BudgetStop::Cancelled(cause)))
+            }
+            Err(CallFailure::Fault(fault)) if !call.unavailable_imported_call => {
+                return Err(Halt::Fault(fault))
+            }
+            Err(_) => return Err(Halt::Unreproduced),
+        };
+        match evaluation.outcome {
+            FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
+            FamilyOutcome::Evaluated(Outcome::Incomplete(stop)) => {
+                Err(Halt::Stop(BudgetStop::Accounting(stop)))
+            }
+            _ => Err(Halt::Unreproduced),
+        }
+    }
+
+    fn poll(&self) -> Result<(), Halt> {
+        match self.cancel.tripped() {
+            Some(cause) => Err(Halt::Stop(BudgetStop::Cancelled(cause))),
+            None => Ok(()),
+        }
+    }
+}

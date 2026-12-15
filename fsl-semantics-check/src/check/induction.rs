@@ -215,6 +215,29 @@ fn is_integer_type(result: &ValueType) -> bool {
 }
 
 impl SourceCheckedGraph {
+    /// The V2 declaration key used by both emission and induction selection.
+    pub fn induction_identity(
+        &self,
+        declaration: &CheckedInduction,
+    ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
+        use filament_exact::PathSegment;
+        let mut path = vec![
+            PathSegment::Text("relation".into()),
+            PathSegment::Text("induction".into()),
+            PathSegment::Text(declaration.name().into()),
+        ];
+        path.extend(
+            [
+                declaration.property(),
+                declaration.base(),
+                declaration.step(),
+                declaration.order(),
+            ]
+            .map(|target| PathSegment::Node(target.clone())),
+        );
+        super::structural_node_key(self.checked().package_name(), path, 0)
+    }
+
     /// FR-1064: the unit's checked `induction` declarations, in declaration
     /// order.
     pub fn inductions(&self) -> &[CheckedInduction] {
