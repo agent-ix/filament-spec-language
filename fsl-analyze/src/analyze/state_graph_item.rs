@@ -459,6 +459,7 @@ fn run_with_accounting(
     "FR-621-AC-25"
 )]
 #[implements("FR-1051-AC-22", "FR-286-AC-31", "FR-621-AC-33", "FR-621-AC-37")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 fn run_digital(
     read: &Run<'_, '_>,
     cancel: &Cancel,

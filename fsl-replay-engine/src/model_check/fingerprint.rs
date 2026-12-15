@@ -23,6 +23,7 @@ impl FingerprintBits {
     }
 
     /// Number of retained bytes in this configured width.
+    #[implements("FR-126-AC-33")]
     pub const fn byte_len(self) -> usize {
         match self {
             Self::Bits64 => 8,

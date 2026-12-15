@@ -144,6 +144,7 @@ pub enum DigitalGraphExecutionRefusal {
     reason = "one original checked selection and its distinct replay resources"
 )]
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn execute_digital_graph<'r, 'p>(
     request: GraphRunRequest<'r, 'p>,
     reading: &'r TimedReplay,

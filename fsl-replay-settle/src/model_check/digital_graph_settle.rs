@@ -16,6 +16,7 @@ use super::settle::{row_inconclusive, row_proof};
 /// # Errors
 /// Returns the SAME completion with its original typed retention refusal.
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
+#[implements("FR-126-AC-33")]
 pub fn settle_digital_graph_completion<'r, 'p>(
     completion: DigitalGraphHolding<'r, 'p>,
     output: &mut OutputAdmission,
