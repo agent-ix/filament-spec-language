@@ -404,7 +404,13 @@ fn controlled_witness_request(fixture: &Fixture) -> (PathBuf, Value) {
 }
 
 #[test]
-#[trace("FR-862-AC-9", "FSpec-FR-197-AC-7", "FSpec-FR-197-AC-13")]
+#[trace(
+    "FR-862-AC-9",
+    "FR-098-AC-2",
+    "FR-098-AC-5",
+    "FSpec-FR-197-AC-7",
+    "FSpec-FR-197-AC-13"
+)]
 fn controlled_witness_requests_keep_agreement_and_disagreement_distinct() {
     for (value, settlement) in [
         (false, "reproduced-with-evaluated-witness"),
@@ -435,6 +441,14 @@ fn controlled_witness_requests_keep_agreement_and_disagreement_distinct() {
         assert_eq!(row["arm"], "witness", "{row}");
         assert_eq!(row["settlement"], settlement, "{row}");
         assert_eq!(row["value"], value, "{row}");
+        assert_eq!(
+            row["category"],
+            if value { "inconclusive" } else { "violation" }
+        );
+        assert!(
+            row["record"].is_null(),
+            "a function result has no decisive record: {row}"
+        );
         if value {
             assert_eq!(
                 row["disagreement"],
