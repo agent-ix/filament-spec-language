@@ -4295,8 +4295,8 @@ impl OutcomeItem {
     /// Build and fund one terminal row's complete outcome wire value under
     /// the originating request's shared output owner.
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn wire_from_terminal_using(
-        record: &TerminalRecord,
+    pub fn wire_from_terminal_using<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<serde_json::Value, CauseCodecError> {
         let item = Self::terminal_item_using(record, owner)?.borrow_terminal_diagnostics(record);

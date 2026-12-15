@@ -15,12 +15,12 @@
 
 use super::step_safety::{
     certify_step_records, settle_step_records, InitialRefinementReplay, StepCertificationError,
-    StepRecordVerdict, StepSafety,
+    StepSafety,
 };
 use super::step_settle::StepSimulationSettlement;
 use crate::TerminalRecord;
-use filament_exact::{Cancel, NodeKey};
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use filament_exact::Cancel;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::limits::CertificateCheckLimits;
 use fsl_replay_base::proof_result::verdict_label::Truth;
@@ -30,16 +30,7 @@ use fsl_replay_certificate_check::certificate::smt::{
     RefinementSmtCertificate, RefinementSmtRequest,
 };
 
-/// One per-step simulation record as the routing settled it: its request
-/// index and the FR-331 result its candidate backend returned, `None` when
-/// no candidate settled it (V-8).
-#[derive(Debug)]
-pub struct StepRecordResult {
-    /// The record's request index.
-    pub request_index: RequestIndex,
-    /// The backend's result for it.
-    pub result: Option<TerminalValue>,
-}
+pub use super::step_input::{StepRecordResult, StepSimulationRecord};
 
 /// A refinement's per-step simulation records, settled from the SMT backend.
 pub struct StepSimulationItem<'a> {
@@ -54,11 +45,15 @@ pub struct StepSimulationItem<'a> {
     /// Each hypothesis item: the invariant clause's node and its item's
     /// result, in the records' `hypotheses` order (FR-146: every record of a
     /// refinement lists the same clauses, ascending by node key).
-    pub hypotheses: Vec<(NodeKey, TerminalValue)>,
+    pub hypotheses: Vec<TerminalRecord>,
     /// The certificate checker's budgets.
     pub certificate_limits: CertificateCheckLimits,
     /// Replays a counterexample to the `Initial` record.
     pub replay_initial: Option<InitialRefinementReplay<'a>>,
+    /// Original strict read when native rows came from this source's emission.
+    pub source_read: Option<&'a fsl_package::AdmittedPackageRead<'a>>,
+    /// The same invocation owner retained through preparation and output.
+    pub output_owner: OutputAdmission,
 }
 
 /// The records and the safety half, settled.
@@ -66,7 +61,7 @@ pub struct StepSimulationItem<'a> {
 pub struct StepSimulationRecords {
     /// One terminal record per per-step simulation record, in `records`
     /// order.
-    records: Vec<TerminalRecord>,
+    records: Vec<StepSimulationRecord>,
     /// The original safety half, either an indexed row or its distinct settlement.
     safety: StepSafety,
     /// The actual native basis of the selected safety settlement.
@@ -76,6 +71,8 @@ pub struct StepSimulationRecords {
     /// The one request owner used to fund shared incomplete causes and their
     /// later per-row wire projections.
     output_owner: OutputAdmission,
+    /// The invariant issuers retain their own original values and causes.
+    hypotheses: Vec<TerminalRecord>,
 }
 
 /// The safety half, borrowing its original terminal value from the settled rows.
@@ -90,14 +87,18 @@ pub struct StepSimulationSafety<'a> {
 }
 
 impl StepSimulationRecords {
+    /// The actual invariant records used by this parent's hypothesis join.
+    pub fn hypotheses(&self) -> &[TerminalRecord] {
+        &self.hypotheses
+    }
     /// Read the rows without replacing any original owner or source.
-    pub fn records(&self) -> &[TerminalRecord] {
+    pub fn records(&self) -> &[StepSimulationRecord] {
         &self.records
     }
 
     /// Borrow finished rows and their original owner for the higher output
     /// codec, without exposing mutable records or settlement decisions.
-    pub fn output_parts(&mut self) -> (&[TerminalRecord], &mut OutputAdmission) {
+    pub fn output_parts(&mut self) -> (&[StepSimulationRecord], &mut OutputAdmission) {
         (&self.records, &mut self.output_owner)
     }
     /// Borrow the selected row's original safety value and native metadata.
@@ -136,6 +137,11 @@ impl StepSimulationRecords {
 /// Why the records could not be settled.
 #[derive(Debug)]
 pub enum StepSimulationRefusal {
+    /// A result does not retain this exact checked query's kind, owner and part.
+    Binding {
+        /// Position in the original checked query selection.
+        position: usize,
+    },
     /// The original native certificate query construction failed physically.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// Replay materialization or request-owned settlement was refused.
@@ -182,11 +188,13 @@ pub fn settle_step_simulations(
     let StepSimulationItem {
         request,
         backend,
-        mut records,
+        records,
         certificate,
         hypotheses,
         certificate_limits,
         replay_initial,
+        source_read,
+        mut output_owner,
     } = item;
     let entries = request
         .package
@@ -201,32 +209,43 @@ pub fn settle_step_simulations(
             given: records.len(),
         });
     }
-    let clauses: Vec<_> = hypotheses
-        .iter()
-        .map(|(clause, _)| clause.clone())
-        .collect();
-    if entries
-        .iter()
-        .any(|entry| entry.record().hypotheses != clauses)
-    {
-        return Err(StepSimulationRefusal::Hypotheses);
+    let projection_bytes = records
+        .len()
+        .saturating_mul(std::mem::size_of::<super::step_input::StepRecordVerdict<'_>>())
+        .saturating_add(
+            hypotheses
+                .len()
+                .saturating_mul(std::mem::size_of::<super::step_input::HypothesisVerdict<'_>>()),
+        )
+        .saturating_add(
+            records
+                .len()
+                .saturating_mul(std::mem::size_of::<StepSimulationRecord>()),
+        );
+    output_owner
+        .admit_output_materialization(projection_bytes)
+        .map_err(|failure| {
+            StepSimulationRefusal::Certification(StepCertificationError::OutputAdmission(failure))
+        })?;
+    let mut verdicts = Vec::new();
+    verdicts.try_reserve_exact(records.len()).map_err(|_| {
+        StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
+            projection_bytes,
+        ))
+    })?;
+    verdicts.extend(records.iter().map(StepRecordResult::project));
+    let mut hypothesis_views = Vec::new();
+    hypothesis_views
+        .try_reserve_exact(hypotheses.len())
+        .map_err(|_| {
+            StepSimulationRefusal::NativeConstruction(
+                fsl_eval::simulation::ExpansionStop::allocation(projection_bytes),
+            )
+        })?;
+    for record in &hypotheses {
+        hypothesis_views
+            .push(super::step_input::hypothesis(record).ok_or(StepSimulationRefusal::Hypotheses)?);
     }
-    let output_owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: request.concrete_limits.meter.work_units,
-        output_bytes: fsl_package_base::internal::emit_limit_values(&request.concrete_limits.emit)
-            .0,
-    });
-    let verdicts = records
-        .iter_mut()
-        .map(|record| match record.result.take() {
-            None => Ok(StepRecordVerdict::NoCandidate),
-            Some(value) => {
-                StepRecordVerdict::of_backend(value).ok_or(StepSimulationRefusal::Result {
-                    request_index: record.request_index,
-                })
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     let certification = certify_step_records(
         request,
         certificate.as_ref(),
@@ -235,26 +254,35 @@ pub fn settle_step_simulations(
         output_owner,
     )
     .map_err(StepSimulationRefusal::Certification)?;
-    let settled = settle_step_records(verdicts, certification, &hypotheses, replay_initial)
-        .map_err(StepSimulationRefusal::Settlement)?;
-    let safety_basis = settled.safety().basis;
-    let safety_truth = settled.safety().truth;
+    let settled = settle_step_records(
+        &verdicts,
+        certification,
+        &hypothesis_views,
+        source_read,
+        replay_initial,
+    )?;
     let super::step_safety::StepRecordsSettlement {
         records: settlements,
         safety,
         output_owner,
+        safety_basis,
+        safety_truth,
     } = settled;
+    let mut output = Vec::new();
+    output.try_reserve_exact(records.len()).map_err(|_| {
+        StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
+            projection_bytes,
+        ))
+    })?;
+    for (original, decision) in records.into_iter().zip(settlements) {
+        output.push(original.materialize(decision.into_generated(), &backend));
+    }
     Ok(StepSimulationRecords {
-        records: settlements
-            .into_iter()
-            .zip(&records)
-            .map(|(settlement, record)| {
-                settlement.into_terminal(record.request_index, backend.clone())
-            })
-            .collect(),
+        records: output,
         safety,
         safety_basis,
         safety_truth,
         output_owner,
+        hypotheses,
     })
 }

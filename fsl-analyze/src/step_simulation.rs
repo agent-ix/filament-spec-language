@@ -4,7 +4,8 @@
 use filament_exact::Cancel;
 use fsl_replay_settle::model_check::step_records as native;
 pub use native::{
-    StepRecordResult, StepSimulationItem, StepSimulationRefusal, StepSimulationSafety,
+    StepRecordResult, StepSimulationItem, StepSimulationRecord, StepSimulationRefusal,
+    StepSimulationSafety,
 };
 
 /// The original settled rows and their safety source, retained by their owner.
@@ -14,7 +15,7 @@ pub struct StepSimulationRecords {
 
 impl StepSimulationRecords {
     /// Read the original rows without replacing their source handles.
-    pub fn records(&self) -> &[fsl_replay::TerminalRecord] {
+    pub fn records(&self) -> &[StepSimulationRecord] {
         self.inner.records()
     }
 
@@ -34,7 +35,17 @@ impl StepSimulationRecords {
         let (records, owner) = self.inner.output_parts();
         let items = records
             .iter()
-            .map(|record| fsl_replay::OutcomeItem::wire_from_terminal_using(record, owner))
+            .map(|record| match (record.native(), record.supplied()) {
+                (Some(native), None) => {
+                    fsl_replay::OutcomeItem::wire_from_terminal_using(native, owner)
+                }
+                (None, Some(supplied)) => {
+                    fsl_replay::OutcomeItem::wire_from_terminal_using(supplied, owner)
+                }
+                _ => unreachable!(
+                    "a settled row retains exactly its native or supplied storage owner"
+                ),
+            })
             .collect::<Result<Vec<_>, _>>()?;
         Ok((items, self.inner.into_safety()))
     }
