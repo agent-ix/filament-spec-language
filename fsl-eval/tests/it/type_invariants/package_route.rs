@@ -454,7 +454,6 @@ fn restore_state_object_types(
 #[test]
 fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
     use fsl_package::BareStateObjectFailure;
-    use fsl_semantics::model::observation::AdmissionFailure;
     let documents = with_snapshot(&package_fixture(with_bare_text_note), &[]);
     with_bare(&documents, |bare| {
         let build = |work: u64, cancel: &Cancel| {
@@ -477,12 +476,8 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
             "the exact original allowance admits"
         );
         match build(high - 1, &live) {
-            // The retained owner's own counter denies the declaration charge.
-            Err(BareStateObjectFailure::Admission(
-                AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_),
-            )) => {}
-            // Or the work the owner has left bounds the type admission, which
-            // names its setting, bound and the first unpaid amount.
+            // The owner has paid normalization and the declaration charge;
+            // its remaining work bounds this actual type admission.
             Err(BareStateObjectFailure::Assembly(refusal)) => {
                 let [error] = refusal.errors() else {
                     panic!("one first denial: {refusal:?}")
