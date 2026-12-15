@@ -397,6 +397,7 @@ pub fn replay_global_conformance(
         .map_err(|error| original_cancellation(request.cancel, error))
 }
 
+#[implements("FR-1051-AC-43", "FR-991-AC-5")]
 fn replay_original_global(
     request: &GlobalConformanceRequest<'_, '_>,
     payload: &TemporalCounterexample<ProtocolTransition>,
