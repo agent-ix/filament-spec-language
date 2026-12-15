@@ -1132,7 +1132,7 @@ impl ReplayEnvelope<'_, '_> {
             certificate: None,
             package,
             profile_selections: Vec::new(),
-            dependencies: super::request::dependency_wires(self.package),
+            dependencies: fsl_replay_engine::source_acquisition::dependency_wires(self.package),
             replay_target: RequestTargetWire::default(),
             source: ReplaySource::ModelGraph(Box::new(envelope)),
             invocation: None,

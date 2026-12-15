@@ -8,16 +8,24 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
 use fsl_replay_base::proof_result::transfer_context::TransferContextInput;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
-use fsl_replay_base::proof_result::{
-    Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
-};
+use fsl_replay_base::proof_result::{InconclusiveCause, SettlementBasis, TerminalValue};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 
 use super::graph_settle::{record_of, StateGraphMethod};
-use super::settle::{row_inconclusive, row_proof};
+use super::settle::row_inconclusive;
 
 /// One closed state-graph item's original native settlement and metadata.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::model_check::graph_settle::{StateGraphRecord, StateGraphMethod};
+/// use fsl_replay_base::proof_result::{ProofBasis, Certification};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn supplied(method: &StateGraphMethod) {
+///     let _ = StateGraphRecord::proved(ProofBasis::Exhaustive, Certification::Certified, method, 1);
+/// }
+/// ```
 ///
 /// ```compile_fail,E0616
 /// use fsl_replay_settle::model_check::graph_settle::StateGraphRecord;
@@ -74,26 +82,6 @@ impl StateGraphRecord {
         witness_samples: u64,
     ) -> Self {
         let mut record = record_of(row_inconclusive(cause), 0, method, None, None);
-        record.witness_samples = witness_samples;
-        record
-    }
-
-    /// The provider's holding result. Decisive refutations have a separate
-    /// request-taking settlement and cannot be supplied here.
-    #[implements("FR-289-AC-3")]
-    pub fn proved(
-        basis: ProofBasis,
-        certification: Certification,
-        method: &StateGraphMethod,
-        witness_samples: u64,
-    ) -> Self {
-        let mut record = record_of(
-            row_proof(basis, certification, SettlementBasis::ClosedScope),
-            0,
-            method,
-            None,
-            None,
-        );
         record.witness_samples = witness_samples;
         record
     }

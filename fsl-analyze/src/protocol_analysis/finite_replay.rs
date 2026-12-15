@@ -49,8 +49,8 @@ impl<'a> FiniteReplayAcquisition<'a> {
             Self::Source(source) => crate::analyze::trace_replay_data(
                 fsl_replay::TraceReplayRoute::Source {
                     bytes: source.provision.wire_entries(),
-                    dependencies: crate::analyze::request::dependency_wires(source.package),
-                    emission_selections: crate::analyze::acquire_clock_selections(
+                    dependencies: fsl_replay_engine::source_acquisition::dependency_wires(source.package),
+                    emission_selections: fsl_replay_engine::source_acquisition::acquire_clock_selections(
                         source.package,
                         source.provision,
                     ),

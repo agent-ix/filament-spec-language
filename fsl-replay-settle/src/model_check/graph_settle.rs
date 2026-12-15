@@ -305,7 +305,19 @@ fn retain_graph_context(
     claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
     output: &mut OutputAdmission,
 ) -> Result<(), ReplayRefusal> {
-    if !subject.proof_bounds.is_empty()
+    retain_graph_binding_context(record, subject.package, &subject.binding,
+        &subject.proof_bounds, claim, output)
+}
+
+pub(super) fn retain_graph_binding_context(
+    record: &mut StateGraphRecord,
+    package: fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,
+    binding: &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
+    proof_bounds: &[fsl_foundation::bound::ProofBound],
+    claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
+    output: &mut OutputAdmission,
+) -> Result<(), ReplayRefusal> {
+    if !proof_bounds.is_empty()
         || !matches!(
             record.value.native_value(),
             TerminalValue::Proved { .. } | TerminalValue::Refuted
@@ -321,23 +333,23 @@ fn retain_graph_context(
             "graph-claim-occurrence",
         ))
     })?;
-    let package = match subject.package {
+    let package_name = match package {
         SubjectPackage::Source { package, .. } => package.checked().package_name(),
         SubjectPackage::Package(input) => input.package().package().name(),
     };
-    crate::settling::admit_transfer_context(package, occurrence, &subject.binding, None, output)
+    crate::settling::admit_transfer_context(package_name, occurrence, binding, None, output)
         .map_err(ReplayRefusal::OutputAdmission)?;
-    let owner = match subject.package {
+    let owner = match package {
         SubjectPackage::Source { package, .. } => TransferOwner::Source(package.shared_graph()),
         SubjectPackage::Package(input) => TransferOwner::Admitted {
             binding: input.package().package().admission_binding(),
-            package: package.to_owned(),
+            package: package_name.to_owned(),
         },
     };
     record.transfer_context = Some(crate::settling::transfer_context(
         owner,
         occurrence,
-        &subject.binding,
+        binding,
         None,
         false,
         &record.value,

@@ -42,6 +42,7 @@ use fsl_replay::{
     StateGraphPropertyForm, StateGraphRecord, SubjectIdentity, TerminalValue, TrapClosure,
     WitnessPath, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
+use fsl_replay_engine::graph_replay_preparation::{GraphReplaySource as Source, GraphRunRequest};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::StateGraphFormKind;
@@ -311,8 +312,7 @@ fn run_with_accounting(
                     if let Some(alter) = read.alter {
                         alter(&mut evidence);
                     }
-                    graph_replay_data(read, &evidence, None, false, cancel, owner)
-                        .map_err(|error| *error)
+                    graph_replay_data(read, &evidence, None, cancel).map_err(|error| *error)
                 })();
                 acquired.push(data);
             }
@@ -480,6 +480,9 @@ fn run_digital(
     accounting: &mut Result<ItemAccounting, AccountingError>,
     output_owner: &mut OutputAdmission,
 ) -> EngineReport {
+    use fsl_replay_engine::model_check::digital_graph_execution::{
+        execute_digital_graph, DigitalGraphExecution, DigitalGraphExecutionRefusal as R,
+    };
     let Some(model) = read
         .input
         .time_sources
@@ -488,858 +491,120 @@ fn run_digital(
     else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
-    let system = match ModelSystem::new(read.simulation()) {
-        Ok(system) => system,
-        Err(failure) => return EngineReport::Refused(super::items::admission(&failure)),
-    };
-    let max_clocks = read
-        .form
-        .max_clocks
-        .unwrap_or(fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS);
-    let native_reading = fsl_replay::TimedReplay {
-        model: model.clone(),
+    let method = graph_method(read);
+    let reading = fsl_replay::TimedReplay {
+        model,
         exploration: fsl_eval::simulation::ExplorationLimits::default(),
-        max_clocks,
+        max_clocks: read
+            .form
+            .max_clocks
+            .unwrap_or(fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS),
         digital: true,
     };
-    accounting::update(accounting, |record| {
-        record.set_limit(
-            fsl_replay::ModelCheckLimit::MaxClocks.as_str(),
-            max_clocks.get(),
-        )?;
-        if let Some(constraint) = resolved_constraint(read, &system) {
-            record.set_constraint(constraint)?;
-        }
-        Ok(())
-    });
-    let timed = match TimedSystem::with_max_clocks(&system, &model, max_clocks) {
-        Ok(timed) => timed,
-        Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
-    };
-    if let Err(refusal) = digital_state_graph_precheck(read, &timed) {
-        return EngineReport::Refused(refusal);
-    }
-    let initial_count = match timed.initial() {
-        Ok(initials) => initials.len(),
-        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
-    };
-    let instances = match timed_instances(read, &system, initial_count) {
-        Ok(instances) => instances,
-        Err(settled) => return *settled,
-    };
-    let max_states = u64::try_from(read.form.limits.limits.max_states).unwrap_or(u64::MAX);
-    let max_transitions =
-        u64::try_from(read.form.limits.limits.max_transitions).unwrap_or(u64::MAX);
-    accounting::update(accounting, |record| {
-        record.set_method(
-            fsl_replay::outcome::accounting::AccountingMethod::Exploration,
-            None,
-        )?;
-        record.set_limit("max_states", max_states)?;
-        record.set_limit("max_transitions", max_transitions)?;
-        record.set_limit(
-            fsl_replay::ModelCheckLimit::MaxCandidates.as_str(),
-            read.form.max_candidates,
-        )
-    });
-    let graph = match fsl_replay::explore_digital_state_graph(
-        &timed,
-        max_states,
-        max_transitions,
+    let budget = super::clause_item::replay_budget(read.input);
+    let request = graph_run_request(read, &method, budget.as_ref());
+    let executed = execute_digital_graph(
+        request,
+        &reading,
+        read.form.reductions.constraint.as_deref(),
+        read.source,
+        &read.form.reductions.obligation_identity(),
+        read.limits.replay,
+        read.limits.replay_stage_limits_with_zone_certificate(false),
         cancel,
-    ) {
-        Ok(graph) => graph,
-        Err(limit) => return graph_limit_refusal(limit, cancel),
+        output_owner,
+        accounting,
+    );
+    let (execution, system) = match executed {
+        Ok(result) => result,
+        Err(R::Admission(failure)) => {
+            return EngineReport::Refused(super::items::admission(&failure))
+        }
+        Err(R::Timed(failure)) => return EngineReport::Refused(subject_refusal(&failure)),
+        Err(R::Construction(failure)) => {
+            return EngineReport::Refused(super::items::native_construction(failure))
+        }
+        Err(R::Graph(failure)) => return graph_limit_refusal(failure, cancel),
+        Err(R::Strict(site)) => return EngineReport::Refused(digital_closed_refusal(site)),
+        Err(R::NotDigitisable(failure)) => {
+            return EngineReport::Refused(super::digital_item::not_digitisable(failure))
+        }
+        Err(R::Replay(failure)) => return graph_replay_refusal(failure),
+        Err(R::Invariant) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
     };
-    if read.claim.occurrence().is_none() {
-        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
-    }
-    let mut fold = match instance_report_fold(instances.len()) {
-        Ok(fold) => fold,
-        Err(report) => return *report,
-    };
-    for instance in instances {
-        let mut over = match (read.claim.over(), instance.as_ref()) {
-            (None, None) => None,
-            (Some(parameter), Some(instance)) => {
-                match system.written_reference(parameter.object().clone(), instance) {
-                    Ok(reference) => Some(reference),
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-                }
-            }
-            _ => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-        };
-        let (source, target) = match read.claim.form().view() {
-            StateGraphFormView::Possible { target } => (None, target),
-            StateGraphFormView::AlwaysPossible { from, target } => (Some(from), target),
-            StateGraphFormView::UniquePath { from, to } => (Some(from), to),
-        };
-        let (target_values, mut undefined_candidates) = match digital_predicate_values(
-            &system,
-            &graph.nodes,
-            target,
-            PredicateRole::Target,
-            over.as_ref(),
-            cancel,
-        ) {
-            Ok(values) => values,
-            Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-        };
-        let source_values = match source {
-            Some(source) => {
-                match digital_predicate_values(
-                    &system,
-                    &graph.nodes,
-                    source,
-                    PredicateRole::From,
-                    over.as_ref(),
-                    cancel,
-                ) {
-                    Ok((values, mut undefined)) => {
-                        undefined_candidates.append(&mut undefined);
-                        Some(values)
-                    }
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-                }
-            }
-            None => None,
-        };
-        let decision = match read.claim.form().view() {
-            StateGraphFormView::Possible { .. } => digital_possible_paths(&graph, &target_values),
-            StateGraphFormView::AlwaysPossible { .. } => digital_always_possible_failure(
-                &graph,
-                source_values.as_deref().unwrap_or(&[]),
-                &target_values,
-            ),
-            StateGraphFormView::UniquePath { .. } => digital_unique_path_failure(
-                &graph,
-                source_values.as_deref().unwrap_or(&[]),
-                &target_values,
-            ),
-        };
-        for found in &graph.undefined {
-            let state = graph.nodes[found.node].discrete();
-            let Ok((_, state_key)) = system.state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            ) else {
-                return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+    let (record, evidence, over, stats, held) = match execution {
+        DigitalGraphExecution::Vacuous(vacuity) => {
+            return no_timed_graph_decision(read, undecided_cause(&ZoneUndecided::from(vacuity)))
+        }
+        DigitalGraphExecution::Holds(completion) => {
+            let (record, completion) = match fsl_replay_settle::model_check::digital_graph_settle::settle_digital_graph_completion(completion, output_owner) {
+                Ok(result) => result,
+                Err((_, failure)) => return graph_replay_refusal(Box::new(failure)),
             };
-            let Some(cause) = found.reading.cause.clone() else {
-                return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+            let (evidence, over, stats) = completion.into_observations();
+            (record, evidence, over, stats, true)
+        }
+        DigitalGraphExecution::Candidate {
+            evidence,
+            candidate,
+            mut over,
+            stats,
+            replay,
+        } => {
+            let record = match settle_native_graph_candidate(
+                read,
+                candidate,
+                &mut over,
+                &reading,
+                replay,
+                cancel,
+                output_owner,
+            ) {
+                Ok(record) => record,
+                Err(failure) => return graph_replay_refusal(failure),
             };
-            undefined_candidates.push((
-                found.node,
-                fsl_replay::GraphUndefined {
-                    predicate: None,
-                    transition: found.reading.transition.clone(),
-                    state_key,
-                    locus: found.reading.location.clone(),
-                    cause,
-                },
-            ));
+            (record, Some(evidence), over, stats, false)
         }
-        if let Some(constraint) = read.form.reductions.constraint.as_deref() {
-            match digital_constraint_undefined(&system, &graph.nodes, constraint) {
-                Ok(found) => undefined_candidates.extend(found),
-                Err(refusal) => return EngineReport::Refused(*refusal),
-            }
-        }
-        let decision = prefer_digital_undefined(&graph, decision, undefined_candidates);
-        let held = matches!(decision, DigitalDecision::Holds(_));
-        let evidence = match decision {
-            DigitalDecision::Holds(witnesses)
-                if matches!(
-                    read.claim.form().view(),
-                    StateGraphFormView::Possible { .. }
-                ) =>
-            {
-                let paths = witnesses
-                    .into_iter()
-                    .map(|(initial, edges)| {
-                        digital_model_path(&timed, &graph, initial, &edges).map(|path| {
-                            (WitnessPath::Path(path), fsl_replay::WitnessSource::Explored)
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>();
-                match paths {
-                    Ok(paths) => Some(GraphEvidence::Witness {
-                        paths,
-                        over: instance.iter().cloned().collect(),
-                    }),
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-                }
-            }
-            DigitalDecision::Holds(_) => None,
-            DigitalDecision::Trap { initial, stem } => {
-                let stem = match digital_model_path(&timed, &graph, initial, &stem) {
-                    Ok(stem) => stem,
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-                };
-                Some(GraphEvidence::Trap {
-                    stem,
-                    closure: TrapClosure::StateGraph,
-                    over: instance.iter().cloned().collect(),
-                })
-            }
-            DigitalDecision::PathPair {
-                initial,
-                stem,
-                first,
-                second,
-            } => {
-                let stem = match digital_model_path(&timed, &graph, initial, &stem) {
-                    Ok(stem) => stem,
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-                };
-                let first = match digital_model_steps(&timed, &graph, &first) {
-                    Ok(steps) => steps,
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-                };
-                let second = match digital_model_steps(&timed, &graph, &second) {
-                    Ok(steps) => steps,
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-                };
-                Some(GraphEvidence::PathPair {
-                    stem,
-                    first,
-                    second,
-                    over: instance.iter().cloned().collect(),
-                })
-            }
-            DigitalDecision::Undefined {
-                initial,
-                stem,
-                node,
-                reading,
-            } => {
-                let stem = match digital_model_path(&timed, &graph, initial, &stem) {
-                    Ok(stem) => stem,
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-                };
-                let mut reading = reading;
-                reading.state_key = match timed_path_state_key(&timed, &stem) {
-                    Ok(key) => key,
-                    Err(refusal) => return stopped(refusal, read, cancel),
-                };
-                let Ok(key) = timed.state_key(&graph.nodes[node]) else {
-                    return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
-                };
-                if key != reading.state_key {
-                    return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
-                }
-                Some(GraphEvidence::Undefined {
-                    stem,
-                    undefined: reading,
-                    over: instance.iter().cloned().collect(),
-                })
-            }
-        };
-        let record = match checked_native_graph_record(
-            read,
-            evidence.as_ref(),
-            &mut over,
-            (None, &native_reading),
-            held.then_some((
-                fsl_replay::ProofBasis::Exhaustive,
-                fsl_replay::Certification::Uncertified,
-            )),
-            cancel,
-            output_owner,
-        ) {
-            Ok(record) => record,
-            Err(refusal) => {
-                if super::is_replay_materialization_failure(refusal.as_ref()) {
-                    return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
-                }
-                let allocation = super::document::effect_decision::ReplayAllocation::default();
-                let _: Result<(), _> = allocation.capture(Err(*refusal));
-                return allocation.report().unwrap_or_else(|| {
-                    EngineReport::Refused(Refusal::Failed(super::items::BROKEN))
-                });
-            }
-        };
-        let wire = evidence
-            .as_ref()
-            .map(|evidence| evidence_wire(read, evidence, over.as_ref()))
-            .transpose();
-        let wire = match wire {
-            Ok(wire) => wire,
-            Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-        };
-        let Ok(selected_instance) = item_instance(&record, read.claim, over.as_ref()) else {
-            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
-        };
-        let report = GraphReport {
-            backend_instance: None,
-            backend_counterexample: None,
-            backend_evidence: None,
-            record,
-            instance: selected_instance,
-            exploration: fsl_replay::RunStats {
-                product_states: u64::try_from(graph.nodes.len()).unwrap_or(u64::MAX),
-                product_edges: u64::try_from(graph.edges.len()).unwrap_or(u64::MAX),
-                ..fsl_replay::RunStats::default()
-            },
-            counterexample: (!held).then(|| wire.clone()).flatten(),
-            evidence: held.then(|| wire.clone()).flatten(),
-            certificate_document: None,
-            checker: None,
-        };
-        if fold.push(instance_report(report, held)) == InstanceRecordStep::Stop {
-            break;
-        }
-    }
-    super::reference_output::graph(&system, combined_report(read, fold), cancel)
-}
-
-#[implements("FR-243-AC-6")]
-fn digital_state_graph_precheck(
-    read: &Run<'_, '_>,
-    timed: &TimedSystem<'_, '_>,
-) -> Result<(), Refusal> {
-    if let Some(refusal) = digital_closed_refusal(timed) {
-        return Err(refusal);
-    }
-    // FR-243: `always possible` and `unique path` quantify over timed states
-    // the integer-clock reading does not visit.
-    match digitisation_decline(DigitalItem::StateGraph(
-        read.claim,
-        read.claim_span(),
-        fsl_replay::not_digitisable_from_state_graph,
-    )) {
-        Ok(None) => Ok(()),
-        Ok(Some(declined)) => Err(super::digital_item::not_digitisable(declined)),
-        Err(_) => Err(Refusal::Failed(super::items::BROKEN)),
-    }
-}
-
-type DigitalPredicateValues = (Vec<bool>, Vec<(usize, fsl_replay::GraphUndefined)>);
-
-/// EN-6's timed state-graph route. The zone certificate is checked by the
-/// qualified core before this result is reported; a refutation is accepted
-/// only when that checker re-derives the form's failed condition.
-#[allow(dead_code)]
-#[implements("FR-852-AC-12", "FR-852-AC-20", "FR-852-AC-28")]
-fn digital_predicate_values(
-    system: &ModelSystem<'_>,
-    nodes: &[TimedState],
-    predicate: &filament_checked::model::state_graph::CheckedStatePredicate,
-    role: PredicateRole,
-    over: Option<&ObjectReference>,
-    cancel: &Cancel,
-) -> Result<DigitalPredicateValues, ()> {
-    if predicate.is_constant_true() {
-        return Ok((vec![true; nodes.len()], Vec::new()));
-    }
-    let body = predicate.predicate_body().ok_or(())?;
-    let mut values = Vec::with_capacity(nodes.len());
-    let mut undefined = Vec::new();
-    for (index, node) in nodes.iter().enumerate() {
-        let readings = system
-            .state_predicates_with_cancel(node.discrete(), &[(body, over)], cancel)
-            .map_err(|_| ())?;
-        match readings.as_slice() {
-            [fsl_eval::simulation::model::PredicateReading::True] => values.push(true),
-            [fsl_eval::simulation::model::PredicateReading::False] => values.push(false),
-            [fsl_eval::simulation::model::PredicateReading::Undefined { cause, location }] => {
-                let (_, state_key) = system
-                    .state_key(
-                        node.discrete(),
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
-                    .map_err(|_| ())?;
-                undefined.push((
-                    index,
-                    fsl_replay::GraphUndefined {
-                        predicate: Some(role),
-                        transition: None,
-                        state_key,
-                        locus: location.clone(),
-                        cause: cause.clone(),
-                    },
-                ));
-                values.push(false);
-            }
-            _ => return Err(()),
-        }
-    }
-    Ok((values, undefined))
-}
-
-#[implements("FR-852-AC-15", "FR-852-AC-23", "FR-852-AC-31")]
-fn digital_constraint_undefined(
-    system: &ModelSystem<'_>,
-    nodes: &[TimedState],
-    constraint: &str,
-) -> Result<Vec<(usize, fsl_replay::GraphUndefined)>, Box<Refusal>> {
-    let mut undefined = Vec::new();
-    for (node, timed) in nodes.iter().enumerate() {
-        let value = system
-            .constraint_value(timed.discrete(), constraint)
-            .map_err(|_| Refusal::Failed(super::items::BROKEN))?;
-        let fsl_eval::simulation::ConstraintValue::Undefined { cause, .. } = value else {
-            continue;
-        };
-        let (_, state_key) = system
-            .state_key(
-                timed.discrete(),
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| Refusal::Failed(super::items::BROKEN))?;
-        undefined.push((
-            node,
-            fsl_replay::GraphUndefined {
-                predicate: None,
-                transition: None,
-                state_key,
-                locus: system.state_clause_locus(constraint),
-                cause,
-            },
-        ));
-    }
-    Ok(undefined)
-}
-
-fn digital_path_to(
-    graph: &fsl_replay::DigitalStateGraph,
-    initial: usize,
-    target: &[bool],
-) -> Option<Vec<usize>> {
-    let mut parent = vec![None; graph.nodes.len()];
-    let mut seen = vec![false; graph.nodes.len()];
-    *seen.get_mut(initial)? = true;
-    if target.get(initial).copied().unwrap_or(false) {
-        return Some(Vec::new());
-    }
-    let mut queue = std::collections::VecDeque::from([initial]);
-    while let Some(node) = queue.pop_front() {
-        for (edge_index, edge) in graph
-            .edges
-            .iter()
-            .enumerate()
-            .filter(|(_, edge)| edge.from == node)
-        {
-            if seen.get(edge.to).copied().unwrap_or(true) {
-                continue;
-            }
-            seen[edge.to] = true;
-            parent[edge.to] = Some((node, edge_index));
-            if target.get(edge.to).copied().unwrap_or(false) {
-                let mut path = Vec::new();
-                let mut at = edge.to;
-                while at != initial {
-                    let (previous, edge) = parent.get(at).copied().flatten()?;
-                    path.push(edge);
-                    at = previous;
-                }
-                path.reverse();
-                return Some(path);
-            }
-            queue.push_back(edge.to);
-        }
-    }
-    None
-}
-
-enum DigitalDecision {
-    Holds(Vec<(usize, Vec<usize>)>),
-    Trap {
-        initial: usize,
-        stem: Vec<usize>,
-    },
-    PathPair {
-        initial: usize,
-        stem: Vec<usize>,
-        first: Vec<usize>,
-        second: Vec<usize>,
-    },
-    Undefined {
-        initial: usize,
-        stem: Vec<usize>,
-        node: usize,
-        reading: fsl_replay::GraphUndefined,
-    },
-}
-
-#[implements("FR-852-AC-13", "FR-852-AC-21", "FR-852-AC-29")]
-fn prefer_digital_undefined(
-    graph: &fsl_replay::DigitalStateGraph,
-    decision: DigitalDecision,
-    candidates: Vec<(usize, fsl_replay::GraphUndefined)>,
-) -> DigitalDecision {
-    let mut candidates = candidates;
-    let Some((undefined_node, reading)) = candidates.drain(..).min_by_key(|(node, _)| *node) else {
-        return decision;
     };
-    let prior = match &decision {
-        DigitalDecision::Holds(_) => false,
-        DigitalDecision::Trap { initial, stem }
-        | DigitalDecision::PathPair { initial, stem, .. } => {
-            let start = graph.initials.get(*initial).copied();
-            let end = stem
-                .last()
-                .and_then(|edge| graph.edges.get(*edge))
-                .map(|edge| edge.to)
-                .or(start);
-            end.is_some_and(|node| node < undefined_node)
-        }
-        DigitalDecision::Undefined { .. } => true,
-    };
-    if prior {
-        return decision;
-    }
-    let Some((initial, stem)) = digital_stem_to(graph, undefined_node) else {
-        return decision;
-    };
-    DigitalDecision::Undefined {
-        initial,
-        stem,
-        node: undefined_node,
-        reading,
-    }
-}
-
-fn digital_possible_paths(
-    graph: &fsl_replay::DigitalStateGraph,
-    target: &[bool],
-) -> DigitalDecision {
-    let mut paths = Vec::new();
-    for (initial, &node) in graph.initials.iter().enumerate() {
-        let Some(path) = digital_path_to(graph, node, target) else {
-            return DigitalDecision::Trap {
-                initial,
-                stem: Vec::new(),
-            };
-        };
-        paths.push((initial, path));
-    }
-    DigitalDecision::Holds(paths)
-}
-
-fn digital_always_possible_failure(
-    graph: &fsl_replay::DigitalStateGraph,
-    source: &[bool],
-    target: &[bool],
-) -> DigitalDecision {
-    let reaches_target = digital_predecessors_of(graph, target);
-    for (node, (&is_source, &can_reach)) in source.iter().zip(&reaches_target).enumerate() {
-        if is_source && !can_reach {
-            return digital_stem_to(graph, node)
-                .map_or(DigitalDecision::Holds(Vec::new()), |(initial, stem)| {
-                    DigitalDecision::Trap { initial, stem }
-                });
-        }
-    }
-    DigitalDecision::Holds(Vec::new())
-}
-
-fn digital_unique_path_failure(
-    graph: &fsl_replay::DigitalStateGraph,
-    source: &[bool],
-    target: &[bool],
-) -> DigitalDecision {
-    for node in source
-        .iter()
-        .copied()
-        .enumerate()
-        .filter_map(|(node, yes)| yes.then_some(node))
+    let wire = match evidence
+        .as_ref()
+        .map(|evidence| evidence_wire(read, evidence, over.as_ref()))
+        .transpose()
     {
-        let dfa = digital_determinize(graph, node, target);
-        let words = digital_first_accepted_words(&dfa);
-        if words.len() != 1 {
-            let Some((initial, stem)) = digital_stem_to(graph, node) else {
-                return DigitalDecision::Holds(Vec::new());
-            };
-            return match words.as_slice() {
-                [first, second, ..] => match (
-                    digital_path_for_word(graph, node, first, target),
-                    digital_path_for_word(graph, node, second, target),
-                ) {
-                    (Some(first), Some(second)) => DigitalDecision::PathPair {
-                        initial,
-                        stem,
-                        first,
-                        second,
-                    },
-                    _ => DigitalDecision::Holds(Vec::new()),
-                },
-                _ => DigitalDecision::Trap { initial, stem },
-            };
-        }
-    }
-    DigitalDecision::Holds(Vec::new())
+        Ok(wire) => wire,
+        Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+    };
+    let Ok(instance) = item_instance(&record, read.claim, over.as_ref()) else {
+        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+    };
+    let report = GraphReport {
+        backend_instance: None,
+        backend_counterexample: None,
+        backend_evidence: None,
+        record,
+        instance,
+        exploration: stats,
+        counterexample: (!held).then(|| wire.clone()).flatten(),
+        evidence: held.then_some(wire).flatten(),
+        certificate_document: None,
+        checker: None,
+    };
+    super::reference_output::graph(&system, EngineReport::StateGraph(Box::new(report)), cancel)
 }
 
-struct DigitalDfa {
-    transitions: Vec<
-        Vec<(
-            filament_semantic_value::model_transition::ModelTransition,
-            usize,
-        )>,
-    >,
-    accepting: Vec<bool>,
-}
-
-fn digital_determinize(
-    graph: &fsl_replay::DigitalStateGraph,
-    start: usize,
-    target: &[bool],
-) -> DigitalDfa {
-    let mut subsets = vec![digital_epsilon_closure(graph, vec![start])];
-    let mut transitions = vec![Vec::new()];
-    let mut accepting = vec![false];
-    let mut at = 0;
-    while at < subsets.len() {
-        let subset = subsets[at].clone();
-        let mut symbols: Vec<(
-            filament_semantic_value::model_transition::ModelTransition,
-            Vec<usize>,
-        )> = Vec::new();
-        for node in subset {
-            accepting[at] |= target.get(node).copied().unwrap_or(false);
-            for edge in graph.edges.iter().filter(|edge| edge.from == node) {
-                let Some(symbol) = &edge.transition else {
-                    continue;
-                };
-                if let Some((_, destinations)) = symbols.iter_mut().find(|(old, _)| old == symbol) {
-                    destinations.push(edge.to);
-                } else {
-                    symbols.push((symbol.clone(), vec![edge.to]));
-                }
-            }
-        }
-        for (symbol, destinations) in symbols {
-            let next = digital_epsilon_closure(graph, destinations);
-            let target_state = subsets
-                .iter()
-                .position(|old| *old == next)
-                .unwrap_or_else(|| {
-                    let index = subsets.len();
-                    subsets.push(next);
-                    transitions.push(Vec::new());
-                    accepting.push(false);
-                    index
-                });
-            transitions[at].push((symbol, target_state));
-        }
-        at += 1;
+fn graph_replay_refusal(refusal: Box<ReplayRefusal>) -> EngineReport {
+    if super::is_replay_materialization_failure(refusal.as_ref()) {
+        return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
     }
-    DigitalDfa {
-        transitions,
-        accepting,
-    }
-}
-
-fn digital_epsilon_closure(
-    graph: &fsl_replay::DigitalStateGraph,
-    starts: Vec<usize>,
-) -> Vec<usize> {
-    let mut seen = vec![false; graph.nodes.len()];
-    let mut queue = std::collections::VecDeque::new();
-    for start in starts {
-        if let Some(mark) = seen.get_mut(start) {
-            if !*mark {
-                *mark = true;
-                queue.push_back(start);
-            }
-        }
-    }
-    while let Some(node) = queue.pop_front() {
-        for edge in graph
-            .edges
-            .iter()
-            .filter(|edge| edge.from == node && edge.transition.is_none())
-        {
-            if let Some(mark) = seen.get_mut(edge.to) {
-                if !*mark {
-                    *mark = true;
-                    queue.push_back(edge.to);
-                }
-            }
-        }
-    }
-    seen.iter()
-        .enumerate()
-        .filter_map(|(node, yes)| yes.then_some(node))
-        .collect()
-}
-
-fn digital_first_accepted_words(
-    dfa: &DigitalDfa,
-) -> Vec<Vec<filament_semantic_value::model_transition::ModelTransition>> {
-    let mut can_accept = dfa.accepting.clone();
-    loop {
-        let mut changed = false;
-        for (from, outgoing) in dfa.transitions.iter().enumerate() {
-            if !can_accept[from] && outgoing.iter().any(|(_, to)| can_accept[*to]) {
-                can_accept[from] = true;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    let max_len = dfa.transitions.len().saturating_mul(2).saturating_add(2);
-    let mut queue = std::collections::VecDeque::from([(0_usize, Vec::new())]);
-    let mut words = Vec::new();
-    while let Some((state, word)) = queue.pop_front() {
-        if dfa.accepting[state] {
-            words.push(word.clone());
-            if words.len() == 2 {
-                break;
-            }
-        }
-        if word.len() >= max_len {
-            continue;
-        }
-        for (symbol, next_state) in &dfa.transitions[state] {
-            if can_accept[*next_state] {
-                let mut next = word.clone();
-                next.push(symbol.clone());
-                queue.push_back((*next_state, next));
-            }
-        }
-    }
-    words
-}
-
-fn digital_path_for_word(
-    graph: &fsl_replay::DigitalStateGraph,
-    start: usize,
-    word: &[filament_semantic_value::model_transition::ModelTransition],
-    target: &[bool],
-) -> Option<Vec<usize>> {
-    let mut seen = vec![vec![false; word.len() + 1]; graph.nodes.len()];
-    seen.get_mut(start)?.get_mut(0).map(|value| *value = true)?;
-    let mut paths = std::collections::VecDeque::from([(start, 0_usize, Vec::new())]);
-    while let Some((node, at, path)) = paths.pop_front() {
-        if at == word.len() && target.get(node).copied().unwrap_or(false) {
-            return Some(path);
-        }
-        for (edge_index, edge) in graph
-            .edges
-            .iter()
-            .enumerate()
-            .filter(|(_, edge)| edge.from == node)
-        {
-            let next_at = match &edge.transition {
-                None => at,
-                Some(symbol) if word.get(at) == Some(symbol) => at + 1,
-                Some(_) => continue,
-            };
-            if seen.get(edge.to)?.get(next_at).copied()? {
-                continue;
-            }
-            seen[edge.to][next_at] = true;
-            let mut next_path = path.clone();
-            next_path.push(edge_index);
-            paths.push_back((edge.to, next_at, next_path));
-        }
-    }
-    None
-}
-
-fn digital_predecessors_of(graph: &fsl_replay::DigitalStateGraph, target: &[bool]) -> Vec<bool> {
-    let mut reaches = target.to_vec();
-    let mut queue: std::collections::VecDeque<usize> = reaches
-        .iter()
-        .enumerate()
-        .filter_map(|(index, yes)| yes.then_some(index))
-        .collect();
-    while let Some(node) = queue.pop_front() {
-        for edge in graph.edges.iter().filter(|edge| edge.to == node) {
-            if let Some(mark) = reaches.get_mut(edge.from) {
-                if !*mark {
-                    *mark = true;
-                    queue.push_back(edge.from);
-                }
-            }
-        }
-    }
-    reaches
-}
-
-fn digital_stem_to(
-    graph: &fsl_replay::DigitalStateGraph,
-    target: usize,
-) -> Option<(usize, Vec<usize>)> {
-    for (initial, &start) in graph.initials.iter().enumerate() {
-        let mut parent = vec![None; graph.nodes.len()];
-        let mut seen = vec![false; graph.nodes.len()];
-        *seen.get_mut(start)? = true;
-        let mut queue = std::collections::VecDeque::from([start]);
-        while let Some(node) = queue.pop_front() {
-            if node == target {
-                let mut path = Vec::new();
-                let mut at = target;
-                while at != start {
-                    let (previous, edge) = parent.get(at).copied().flatten()?;
-                    path.push(edge);
-                    at = previous;
-                }
-                path.reverse();
-                return Some((initial, path));
-            }
-            for (edge_index, edge) in graph
-                .edges
-                .iter()
-                .enumerate()
-                .filter(|(_, edge)| edge.from == node)
-            {
-                if !seen.get(edge.to).copied().unwrap_or(true) {
-                    seen[edge.to] = true;
-                    parent[edge.to] = Some((node, edge_index));
-                    queue.push_back(edge.to);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn digital_model_path(
-    timed: &TimedSystem<'_, '_>,
-    graph: &fsl_replay::DigitalStateGraph,
-    initial: usize,
-    edges: &[usize],
-) -> Result<fsl_replay::ModelPath, ()> {
-    Ok(fsl_replay::ModelPath {
-        initial: u32::try_from(initial).map_err(|_| ())?,
-        steps: digital_model_steps(timed, graph, edges)?,
-    })
-}
-
-fn digital_model_steps(
-    timed: &TimedSystem<'_, '_>,
-    graph: &fsl_replay::DigitalStateGraph,
-    edges: &[usize],
-) -> Result<Vec<fsl_replay::ModelStep>, ()> {
-    let mut delay = filament_exact::Rational::from_integer(filament_exact::Integer::zero());
-    let mut steps = Vec::new();
-    for &index in edges {
-        let edge = graph.edges.get(index).ok_or(())?;
-        let Some(transition) = edge.transition.as_ref() else {
-            delay = delay.add(&graph.unit);
-            continue;
-        };
-        let post_state = timed
-            .state_key(graph.nodes.get(edge.to).ok_or(())?)
-            .map_err(|_| ())?;
-        steps.push(fsl_replay::ModelStep {
-            transition: transition.clone(),
-            post_state,
-            delay: Some(delay.clone()),
-        });
-        delay = filament_exact::Rational::from_integer(filament_exact::Integer::zero());
-    }
-    Ok(steps)
+    let allocation = super::document::effect_decision::ReplayAllocation::default();
+    let _: Result<(), _> = allocation.capture(Err(*refusal));
+    allocation
+        .report()
+        .unwrap_or_else(|| EngineReport::Refused(Refusal::Failed(super::items::BROKEN)))
 }
 
 #[implements("FR-1051-AC-22")]
-fn digital_closed_refusal(timed: &TimedSystem<'_, '_>) -> Option<Refusal> {
-    let locus = fsl_replay::digital_closed_constraint(timed)?;
+fn digital_closed_refusal(locus: fsl_semantics::check::TimedSite) -> Refusal {
     let mut detail = serde_json::Map::new();
     match locus {
         fsl_semantics::check::TimedSite::Source(span) => {
@@ -1355,7 +620,7 @@ fn digital_closed_refusal(timed: &TimedSystem<'_, '_>) -> Option<Refusal> {
             );
         }
     }
-    Some(Refusal::declined_with_detail(
+    Refusal::declined_with_detail(
         fsl_replay::ProofRefusalCause::InvalidInput,
         fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
         filament_semantic_value::catalog::CatalogCode::new(
@@ -1363,7 +628,7 @@ fn digital_closed_refusal(timed: &TimedSystem<'_, '_>) -> Option<Refusal> {
             "strict-clock-constraint",
         ),
         detail,
-    ))
+    )
 }
 
 /// The instances a timed state-graph item runs over, `None` alone for a claim
@@ -1628,7 +893,7 @@ fn run_timed(
             };
             let replay = evidence.as_ref().map(|evidence| {
                 let candidate = evidence.clone();
-                graph_replay_data(read, &candidate, Some(&stored), false, cancel, output_owner)
+                graph_replay_data(read, &candidate, Some(&stored), cancel)
                     .map_err(|failure| *failure)
             });
             fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion(
@@ -1656,7 +921,6 @@ fn run_timed(
                 evidence.as_ref(),
                 &mut over,
                 (Some(&stored), &native_reading),
-                None,
                 cancel,
                 output_owner,
             )
@@ -1990,24 +1254,6 @@ fn bound_instance(
         .map(Some)
 }
 
-/// Where a run's evidence replays from.
-#[derive(Clone, Copy)]
-enum Source<'a> {
-    /// The source route: the checked package, recompiled from its
-    /// provision.
-    Checked {
-        package: &'a CheckedPackage,
-        provision: &'a SourceProvision,
-    },
-    /// The package route (FR-940): the admitted package bytes and the
-    /// handoff supply, never a source provision.
-    Bytes {
-        package_bytes: &'a [u8],
-        supply: fsl_replay::HandoffSupply<'a>,
-        input: &'a PackageModelInput<'a>,
-    },
-}
-
 #[implements("FR-621-AC-37")]
 fn resolved_constraint(
     read: &Run<'_, '_>,
@@ -2049,81 +1295,62 @@ fn graph_replay_data<'a>(
     read: &Run<'_, 'a>,
     evidence: &GraphEvidence,
     certificate: Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
-    digital: bool,
     cancel: &Cancel,
-    output_owner: &mut OutputAdmission,
 ) -> Result<fsl_replay::GraphReplayData<'a>, Box<ReplayRefusal>> {
-    let fault =
-        |cause: &'static str| Box::new(ReplayRefusal::Fault(InternalFault::new("analyze", cause)));
-    let occurrence = read
-        .claim
-        .occurrence()
-        .cloned()
-        .ok_or_else(|| fault("graph-claim-occurrence"))?;
-    let node = occurrence.node().clone();
-    let obligation = ObligationIdentity::new(node.clone(), None, 0);
-    let subject_obligation = ItemObligation {
-        subject: SubjectIdentity::of(&ModelSubject {
-            simulation: read.simulation(),
-            proof_bounds: read.form.proof_bounds.clone(),
-        }),
-        kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
-        reductions: read.form.reductions.obligation_identity(),
-    };
-    let system = ModelSystem::new_with_cancel(read.simulation(), cancel)
-        .map_err(|error| Box::new(ReplayRefusal::Admission(error)))?
-        .with_identity_limits(read.form.limits.identity);
-    system.cancel_plan_with(cancel);
-    let over = match (read.claim.over(), evidence.over().first()) {
-        (Some(parameter), Some(instance)) => Some(
-            system
-                .written_reference(parameter.object().clone(), instance)
-                .map_err(|_| fault("graph-over-reference"))?,
-        ),
-        _ => None,
-    };
-    let document =
-        evidence_wire(read, &evidence, over.as_ref()).map_err(|_| fault("graph-evidence-wire"))?;
-    let document = filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
-        .map_err(|_| fault("graph-evidence-bytes"))?;
-    let mut envelope = GraphEvidenceEnvelope::new(
-        obligation.clone(),
-        subject_obligation,
-        occurrence,
-        node,
-        Vec::<ProfileSelection>::new(),
-        read.limits.subject.meter,
-        Vec::new(),
-        fsl_foundation::BackendId::new(en1::BACKEND_ID),
-        document,
-    );
-    if let Some(certificate) = certificate {
-        envelope = envelope.with_zone_certificate(certificate.clone());
-    }
-    let route = match read.source {
-        Source::Checked { package, provision } => fsl_replay::TraceReplayRoute::Source {
-            bytes: provision.wire_entries(),
-            dependencies: super::request::dependency_wires(package),
-            emission_selections: super::clause_item::acquire_clock_selections(package, provision),
-        },
-        Source::Bytes {
-            package_bytes,
-            supply,
-            ..
-        } => fsl_replay::TraceReplayRoute::Package {
-            bytes: package_bytes,
-            supply,
-        },
-    };
-    Ok(fsl_replay::GraphReplayData {
-        expected_over: None,
-        envelope,
-        route,
-        limits: read.limits.replay,
-        stage_limits: read
-            .limits
+    let method = graph_method(read);
+    let budget = super::clause_item::replay_budget(read.input);
+    fsl_replay_engine::graph_replay_preparation::prepare_graph_replay_data(
+        graph_run_request(read, &method, budget.as_ref()),
+        read.source,
+        evidence,
+        certificate,
+        read.form.reductions.obligation_identity(),
+        read.limits.replay,
+        read.limits
             .replay_stage_limits_with_zone_certificate(certificate.is_some()),
-    })
+        cancel,
+    )
+}
+
+fn graph_method(read: &Run<'_, '_>) -> fsl_replay::StateGraphMethod {
+    fsl_replay::StateGraphMethod {
+        limits: read.form.limits,
+        max_depth: read
+            .form
+            .max_depth
+            .and_then(|depth| u64::try_from(depth).ok()),
+        seed: read.form.seed.unwrap_or_default(),
+        state_constraint: read.form.reductions.constraint.is_some(),
+    }
+}
+
+fn graph_run_request<'r, 'p>(
+    read: &'r Run<'_, 'p>,
+    method: &'r fsl_replay::StateGraphMethod,
+    budget: Option<&'r fsl_eval::simulation::model::ReferenceBudget>,
+) -> GraphRunRequest<'r, 'p> {
+    let package = match read.source {
+        Source::Checked { package, .. } => fsl_replay::SubjectPackage::Source {
+            package,
+            read: read.input.source_read,
+        },
+        Source::Bytes { input, .. } => fsl_replay::SubjectPackage::Package(input),
+    };
+    GraphRunRequest {
+        method,
+        witness_samples: read.form.witness_samples.unwrap_or(1),
+        package,
+        binding: read.binding,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            expansion: ExpansionLimits {
+                max_candidates: read.form.max_candidates,
+            },
+            ..read.limits.subject
+        },
+        proof_bounds: &read.form.proof_bounds,
+        reference_budget: budget,
+        claim: read.claim,
+    }
 }
 
 /// Keep original acquisition and typed refusal order while the settlement
@@ -2138,19 +1365,30 @@ fn checked_native_graph_record(
         Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
         &fsl_replay::TimedReplay,
     ),
-    holding: Option<(fsl_replay::ProofBasis, fsl_replay::Certification)>,
     cancel: &Cancel,
     output: &mut OutputAdmission,
 ) -> Result<StateGraphRecord, Box<ReplayRefusal>> {
-    let method = fsl_replay::StateGraphMethod {
-        limits: read.form.limits,
-        max_depth: read
-            .form
-            .max_depth
-            .and_then(|depth| u64::try_from(depth).ok()),
-        seed: read.form.seed.unwrap_or_default(),
-        state_constraint: read.form.reductions.constraint.is_some(),
+    let fault = || {
+        Box::new(ReplayRefusal::Fault(InternalFault::new(
+            "analyze",
+            "graph-evidence-reproduced",
+        )))
     };
+    let candidate = evidence.ok_or_else(fault)?.clone();
+    let data = graph_replay_data(read, &candidate, timed.0, cancel)?;
+    settle_native_graph_candidate(read, candidate, over, timed.1, data, cancel, output)
+}
+
+fn settle_native_graph_candidate(
+    read: &Run<'_, '_>,
+    candidate: GraphEvidence,
+    over: &mut Option<ObjectReference>,
+    reading: &fsl_replay::TimedReplay,
+    data: fsl_replay::GraphReplayData<'_>,
+    cancel: &Cancel,
+    output: &mut OutputAdmission,
+) -> Result<StateGraphRecord, Box<ReplayRefusal>> {
+    let method = graph_method(read);
     let witness_samples = read.form.witness_samples.unwrap_or(1);
     let fault = || {
         Box::new(ReplayRefusal::Fault(InternalFault::new(
@@ -2158,23 +1396,6 @@ fn checked_native_graph_record(
             "graph-evidence-reproduced",
         )))
     };
-    if let Some((basis, certification)) = holding {
-        if let Some(evidence) = evidence {
-            let checked =
-                replay_instance(read, evidence.clone(), timed.0, timed.1, cancel, output)?;
-            if !matches!(checked.settlement, GraphReplaySettlement::Reproduced) {
-                return Err(fault());
-            }
-        }
-        return Ok(StateGraphRecord::proved(
-            basis,
-            certification,
-            &method,
-            witness_samples,
-        ));
-    }
-    let candidate = evidence.ok_or_else(fault)?.clone();
-    let data = graph_replay_data(read, &candidate, timed.0, timed.1.digital, cancel, output)?;
     let selected = fsl_replay::checked_subject(&read.simulation(), read.form.proof_bounds.clone())
         .ok_or_else(|| {
             Box::new(ReplayRefusal::Fault(InternalFault::new(
@@ -2210,7 +1431,7 @@ fn checked_native_graph_record(
         fsl_replay_settle::model_check::graph_settle::settle_graph_refutation(
             instance,
             (&method, &selected, read.claim),
-            timed.1,
+            reading,
             witness_samples,
             Ok(data),
             cancel,
@@ -2229,14 +1450,7 @@ fn replay_instance(
     cancel: &Cancel,
     output_owner: &mut OutputAdmission,
 ) -> Result<GraphReplayResult, Box<ReplayRefusal>> {
-    let data = graph_replay_data(
-        read,
-        &evidence,
-        certificate,
-        reading.digital,
-        cancel,
-        output_owner,
-    )?;
+    let data = graph_replay_data(read, &evidence, certificate, cancel)?;
     let selected = fsl_replay::checked_subject(&read.simulation(), read.form.proof_bounds.clone())
         .ok_or_else(|| {
             Box::new(ReplayRefusal::Fault(InternalFault::new(

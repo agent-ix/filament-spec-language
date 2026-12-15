@@ -75,6 +75,7 @@ pub mod request;
 pub mod result;
 pub mod shared_wire;
 pub mod solver_status;
+pub mod source_provision;
 pub mod supplied_limits;
 pub mod target;
 pub mod task_transition;

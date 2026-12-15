@@ -19,6 +19,8 @@ pub mod refinement_query;
 pub mod scalar;
 pub mod scalar_smt;
 pub mod source_replay;
+pub mod source_acquisition;
+pub mod graph_replay_preparation;
 pub mod settlement_replay;
 /// Checked-owner graph replay request data.
 pub mod graph_settlement_replay;

@@ -825,6 +825,7 @@ pub(crate) const FSL: Policy = Policy {
         "fsl_replay_settle::model_check::graph_settle::settle_state_graph",
         "fsl_replay_settle::model_check::graph_settle::settle_graph_refutation",
         "fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion",
+        "fsl_replay_settle::model_check::digital_graph_settle::settle_digital_graph_completion",
         "fsl_replay_settle::model_check::refinement_settle::settle_refinement",
         "fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety",
         "fsl_replay_settle::model_check::refinement_settle::settle_refinement_with_assumption_replay",

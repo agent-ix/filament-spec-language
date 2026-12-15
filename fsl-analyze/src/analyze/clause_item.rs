@@ -31,6 +31,7 @@ use fsl_eval::simulation::protocol::{PackageProtocolProgram, ProtocolTransition}
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
+use fsl_replay_engine::source_acquisition::acquire_clock_selections;
 use fsl_replay::{
     replay_model_subject, replay_model_trace_with_temporal_selections,
     replay_protocol_trace_from_model_subject_package, replay_protocol_trace_from_package,
@@ -451,7 +452,7 @@ impl<'a> ClauseSubject<'a> {
         trace_replay_data(
             fsl_replay::TraceReplayRoute::Source {
                 bytes: self.provision.wire_entries(),
-                dependencies: super::request::dependency_wires(self.package),
+                dependencies: fsl_replay_engine::source_acquisition::dependency_wires(self.package),
                 emission_selections: acquire_clock_selections(self.package, self.provision),
             },
             &self.binding,
@@ -733,7 +734,7 @@ pub(crate) fn source_replay_data<'a>(
     trace_replay_data(
         fsl_replay::TraceReplayRoute::Source {
             bytes: inputs.provision.wire_entries(),
-            dependencies: super::request::dependency_wires(inputs.package),
+            dependencies: fsl_replay_engine::source_acquisition::dependency_wires(inputs.package),
             emission_selections: acquire_clock_selections(inputs.package, inputs.provision),
         },
         inputs.binding,
@@ -771,7 +772,7 @@ pub(super) fn replay_over(
         let (wire, target, envelope) = request_and_envelope_model_subject(
             WireParts {
                 package,
-                dependencies: super::request::dependency_wires(inputs.package),
+                dependencies: fsl_replay_engine::source_acquisition::dependency_wires(inputs.package),
                 binding: inputs.binding,
                 limits: inputs.limits,
                 byte_provision: inputs.provision.wire_entries(),
@@ -954,25 +955,6 @@ pub(super) fn complete_provision(
     ))
 }
 
-/// Preserve the checked acquisition's selections, deriving only model-owned rows
-/// not already supplied by that acquisition.
-pub(crate) fn acquire_clock_selections(
-    package: &CheckedPackage,
-    provision: &super::SourceProvision,
-) -> Result<Vec<fsl_package::TemporalClockSelection>, Box<fsl_replay::spine::CompileRefusal>> {
-    let mut selections = provision.temporal_selections().to_vec();
-    for derived in fsl_replay::spine::request_model_selections(package)? {
-        if !selections.iter().any(|held| {
-            held.source == derived.source
-                && held.declaration_span == derived.declaration_span
-                && held.trace == derived.trace
-        }) {
-            selections.push(derived);
-        }
-    }
-    Ok(selections)
-}
-
 /// Legacy emission acquisition for callers outside the settlement boundary.
 pub(crate) fn clock_selections(
     package: &CheckedPackage,
@@ -1037,7 +1019,7 @@ pub(super) fn replay_wire_over<T: Clone + fsl_eval::simulation::SubjectTransitio
     request_and_envelope(
         WireParts {
             package,
-            dependencies: super::request::dependency_wires(inputs.package),
+            dependencies: fsl_replay_engine::source_acquisition::dependency_wires(inputs.package),
             binding: inputs.binding,
             limits: inputs.limits,
             byte_provision: inputs.provision.wire_entries(),

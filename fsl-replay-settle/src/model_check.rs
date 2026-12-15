@@ -2,6 +2,7 @@
 //! Settlement of model and step outcomes.
 
 pub mod graph_settle;
+pub mod digital_graph_settle;
 mod graph_record;
 pub mod step_safety;
 pub mod step_records;

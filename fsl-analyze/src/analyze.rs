@@ -72,8 +72,9 @@ pub(crate) use request::{analyze_bound, AnalyzeExecution};
 pub use request::{
     analyze, ClaimItem, ClaimRefusal, CompositionItem, FiniteHyperItem, HybridItem, ItemForm,
     ItemOptions, NegotiatedItem, ProbabilisticItem, ProbabilisticLimits, ProvisionRefusal,
-    SourceProvision, TemporalItem,
+    TemporalItem,
 };
+pub use fsl_replay_base::source_provision::SourceProvision;
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
@@ -112,7 +113,7 @@ use crate::engine_kernel::admission_refusal::admission_refusal;
 pub use crate::engine_kernel::claim_identity::claim_identity;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
-    acquire_clock_selections, clock_selections, read_package, request_and_envelope,
+    clock_selections, read_package, request_and_envelope,
     request_and_envelope_model_subject, trace_replay_data, ReplayShape, WireParts,
 };
 pub use clause_item::{

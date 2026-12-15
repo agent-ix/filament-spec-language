@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Native digital holding records consume their original immutable completion.
+
+use fsl_foundation::budget::OutputAdmission;
+use fsl_replay_base::proof_result::{Certification, ProofBasis, SettlementBasis};
+use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_replay_engine::model_check::digital_graph_execution::DigitalGraphHolding;
+
+use super::graph_settle::{record_of, retain_graph_binding_context, StateGraphRecord};
+use super::settle::row_proof;
+
+/// Retain the digital engine's actual all-instances holding completion.
+/// The caller cannot supply a basis, certification, verdict or replay result.
+///
+/// # Errors
+/// Returns the SAME completion with its original typed retention refusal.
+pub fn settle_digital_graph_completion<'r, 'p>(
+    completion: DigitalGraphHolding<'r, 'p>,
+    output: &mut OutputAdmission,
+) -> Result<
+    (StateGraphRecord, DigitalGraphHolding<'r, 'p>),
+    (DigitalGraphHolding<'r, 'p>, ReplayRefusal),
+> {
+    let request = completion.request();
+    let mut record = record_of(
+        row_proof(
+            ProofBasis::Exhaustive,
+            Certification::Uncertified,
+            SettlementBasis::ClosedScope,
+        ),
+        0,
+        request.method,
+        None,
+        None,
+    );
+    record.witness_samples = request.witness_samples;
+    match retain_graph_binding_context(
+        &mut record,
+        request.package,
+        request.binding,
+        request.proof_bounds,
+        request.claim,
+        output,
+    ) {
+        Ok(()) => Ok((record, completion)),
+        Err(refusal) => Err((completion, refusal)),
+    }
+}
