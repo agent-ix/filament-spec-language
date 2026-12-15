@@ -276,6 +276,7 @@ fn encode(
     segments(tag, parts.iter().map(Vec::as_slice), budget)
 }
 
+#[implements("FR-940-AC-84")]
 fn segments<'a>(
     tag: &'a [u8],
     parts: impl Iterator<Item = &'a [u8]> + Clone,
@@ -388,6 +389,7 @@ pub(super) enum Slot {
 }
 
 impl Slot {
+    #[implements("FR-940-AC-84")]
     fn normal(
         &self,
         swap: Option<(usize, usize)>,
@@ -447,6 +449,7 @@ enum Scope {
     Conjunct,
 }
 
+#[implements("FR-940-AC-84")]
 fn local(
     id: &CheckedNodeId,
     body: &CheckedTerm,
@@ -477,7 +480,7 @@ fn local(
     })
 }
 
-#[implements("FR-176-AC-7")]
+#[implements("FR-176-AC-7", "FR-940-AC-84")]
 #[ix_trace_rs::string_edge]
 fn expression(
     inputs: &Inputs<'_, '_>,
@@ -803,7 +806,7 @@ struct EncodedBody {
     opaque: bool,
 }
 
-#[implements("FR-940-AC-16")]
+#[implements("FR-940-AC-16", "FR-940-AC-84")]
 fn body(
     inputs: &Inputs<'_, '_>,
     formula: &[PackageFormulaNode],
@@ -971,7 +974,7 @@ pub(super) fn new_budget(node: &CheckedNodeId) -> Budget<'_> {
 }
 
 /// The normal form of each conjunct's condition (FR-174), under no swap.
-#[implements("FR-940-AC-16")]
+#[implements("FR-940-AC-16", "FR-940-AC-84")]
 pub(super) fn conjunct_normals(
     inputs: &Inputs<'_, '_>,
     conjuncts: &[Conjunct<'_>],
@@ -1001,6 +1004,7 @@ pub(super) fn conjunct_normals(
 
 /// In-place heap sort can stop at a refused comparison without changing
 /// the ordering relation mid-sort or allocating temporary operand copies.
+#[implements("FR-940-AC-84")]
 fn sort_operands(
     operands: &mut [Vec<u8>],
     budget: &mut Budget<'_>,
@@ -1035,6 +1039,7 @@ fn sort_operands(
 
 /// The conjunction of the universal conjuncts under `swap`, and whether an
 /// opaque node reads a trace variable.
+#[implements("FR-940-AC-84")]
 fn mu_universal(
     inputs: &Inputs<'_, '_>,
     conjuncts: &[Conjunct<'_>],
@@ -1065,7 +1070,7 @@ fn mu_universal(
     Ok((encode(b"conjunction", &operands, budget)?, opaque))
 }
 
-#[implements("FR-174-AC-5", "FR-940-AC-82")]
+#[implements("FR-174-AC-5", "FR-940-AC-82", "FR-940-AC-84")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn copy_group_with_budget(
     inputs: Inputs<'_, '_>,
@@ -1177,6 +1182,7 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    #[trace("FR-940-AC-84")]
     #[test]
     fn argument_identity_preserves_segments_and_swaps_only_the_trace() {
         let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
@@ -1230,6 +1236,7 @@ mod tests {
         }
     }
 
+    #[trace("FR-940-AC-84")]
     #[test]
     fn argument_normals_and_swap_spend_one_cumulative_allowance() {
         let root: CheckedNodeId = serde_json::from_value(serde_json::json!({

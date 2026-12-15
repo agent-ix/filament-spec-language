@@ -5,6 +5,7 @@ use super::{ArgumentRead, EffectiveId, Identifier, OperationKey, StateModel, Ste
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::{OperationDeclaration, OperationTable};
 use filament_semantic_value::declaration::TypeEnvironment;
+use ix_trace_rs::implements;
 
 type Charge<'a, E> = dyn FnMut(usize, usize) -> Result<(), E> + 'a;
 type Candidate<'a> = (&'a EffectiveId, &'a OperationDeclaration);
@@ -14,6 +15,7 @@ mod tests;
 
 /// The caller selects the unique parameter on the resolved declaration.
 /// Its index and payload come from that same declaration on both routes.
+#[implements("FR-172-AC-7", "FR-940-AC-84")]
 pub(super) fn read(
     trace: String,
     operation: OperationKey,
@@ -35,6 +37,7 @@ pub(super) fn read(
 ///
 /// # Errors
 /// Preserves the reader's first denied reservation.
+#[implements("FR-940-AC-84")]
 pub fn package_argument_read<E>(
     (model, types, operations): (&StateModel, &TypeEnvironment, &OperationTable),
     (written, owner): (&DeclarationKey, &EffectiveId),
@@ -99,6 +102,7 @@ pub fn package_argument_read<E>(
 /// Enumerate the same candidates via declared_by on each admitted object.
 /// A candidate is hidden exactly when another declaring type conforms to it.
 /// Two unhidden declarations, even on the same type, are ambiguous.
+#[implements("FR-940-AC-84")]
 fn resolve<'a, E>(
     types: &'a TypeEnvironment,
     operations: &'a OperationTable,
@@ -152,6 +156,7 @@ fn resolve<'a, E>(
 }
 
 /// The provider's lookup APIs consume a full effective identity by value.
+#[implements("FR-940-AC-84")]
 fn fund_identity<E>(id: &EffectiveId, charge: &mut Charge<'_, E>) -> Result<(), E> {
     charge(1, size_of_val(id.owner_chain()))?;
     for row in id.owner_chain() {
@@ -163,6 +168,7 @@ fn fund_identity<E>(id: &EffectiveId, charge: &mut Charge<'_, E>) -> Result<(), 
 
 /// Compare the exact payload (including every nested Option) without invoking
 /// unbounded recursive type equality on a malformed declaration.
+#[implements("FR-940-AC-84")]
 fn same_payload<E>(
     mut declared: &ValueType,
     mut projected: &ValueType,

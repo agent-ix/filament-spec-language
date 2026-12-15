@@ -356,6 +356,7 @@ impl BarePackage<'_> {
     ///
     /// # Errors
     /// Returns the reader's first refusal or `shape` on a failed typed join.
+    #[implements("FR-940-AC-84")]
     pub fn hyper_clause_form_with_model<E: From<BareClauseRefusal>>(
         &self,
         claim: &OccurrenceKey,
@@ -383,7 +384,7 @@ impl BarePackage<'_> {
         .map_err(E::from)
     }
 
-    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
+    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82", "FR-940-AC-84")]
     #[ix_trace_rs::string_edge]
     fn read_hyper<E: From<BareClauseRefusal>>(
         &self,
@@ -521,7 +522,7 @@ impl BarePackage<'_> {
         self.hyper_body(claim, body, &mut budget, mode)
     }
 
-    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
+    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82", "FR-940-AC-84")]
     #[ix_trace_rs::string_edge]
     fn hyper_body<E: From<BareClauseRefusal>>(
         &self,

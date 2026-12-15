@@ -2851,6 +2851,7 @@ fn note_variable(names: &mut Vec<String>, name: &str) {
 }
 
 /// The typed read of a step label (FR-172 "Indexed atoms and step labels").
+#[implements("FR-172-AC-7")]
 fn step_read(
     trace: &str,
     label: &StepLabelForm,

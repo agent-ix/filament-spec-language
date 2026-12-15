@@ -90,6 +90,7 @@ fn clause(condition: &str) -> String {
 const SAME: &str = "a.step.Counter::setTo.m = b.step.Counter::setTo.m";
 const CROSS: &str = "a.step.Counter::setTo.m = b.step.Counter::setTo.n";
 
+#[trace("FR-940-AC-84", "FR-174-AC-5")]
 #[test]
 fn swaps_keep_the_written_owner_and_parameter_even_when_declarations_coincide() {
     let docs = [model()];
@@ -128,6 +129,7 @@ fn swaps_keep_the_written_owner_and_parameter_even_when_declarations_coincide() 
     }
 }
 
+#[trace("FR-940-AC-84")]
 #[test]
 fn each_trace_selects_its_own_vault_declaration() {
     use hyper_world::Vault;
@@ -198,6 +200,7 @@ fn transition(n: &str, m: &str) -> ModelTransition {
     .unwrap()
 }
 
+#[trace("FR-940-AC-84")]
 #[test]
 fn equivalent_escape_keeps_the_binder_and_another_valid_parameter_selects_its_own_index() {
     let docs = [model()];
@@ -244,6 +247,7 @@ fn equivalent_escape_keeps_the_binder_and_another_valid_parameter_selects_its_ow
     }
 }
 
+#[trace("FR-940-AC-84")]
 #[test]
 fn free_slots_preserve_the_boundary_between_malformed_names_and_typed_shape() {
     let docs = [model()];
@@ -305,6 +309,7 @@ fn free_slots_preserve_the_boundary_between_malformed_names_and_typed_shape() {
     );
 }
 
+#[trace("FR-940-AC-84")]
 #[test]
 fn repeated_reads_and_local_near_misses_keep_their_original_binders() {
     let docs = [model()];

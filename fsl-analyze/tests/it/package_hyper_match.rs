@@ -179,6 +179,7 @@ fn assert_reset_loop(entry: &Value, trace: &Value) {
     );
 }
 
+#[trace("FR-940-AC-84")]
 #[test]
 fn package_hyper_argument_matching_replays_the_fair_leaky_vault() {
     let (_, _, item) = vault_parity(
@@ -206,6 +207,7 @@ fn package_hyper_argument_matching_replays_the_fair_leaky_vault() {
 
 /// The universal guard admits reset (absent i) and step(0). If the
 /// existential match carries that guard, step(1) has no partner.
+#[trace("FR-940-AC-84")]
 #[test]
 fn package_hyper_argument_matching_keeps_repeated_universal_reads_in_scope() {
     vault_parity(
@@ -222,6 +224,7 @@ fn package_hyper_argument_matching_keeps_repeated_universal_reads_in_scope() {
 }
 
 /// Both inputs have type Bit. The postcondition observes only j.
+#[trace("FR-940-AC-84")]
 #[test]
 fn package_hyper_argument_matching_uses_the_named_data_index() {
     for (parameter, expected, exit) in [("j", "proved", 0), ("i", "refuted", 10)] {

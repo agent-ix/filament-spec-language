@@ -13,6 +13,7 @@ use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::state::StateModel;
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -63,6 +64,7 @@ enum Label {
 
 /// Only a complete reserved spelling denotes a slot. Other parameters must
 /// resolve to in-scope locals in the normal-form walk.
+#[implements("FR-940-AC-84")]
 #[ix_trace_rs::string_edge]
 fn read_name(name: &str) -> Option<(String, Label)> {
     let (prefix, rest) = name.split_once("_s")?;
@@ -98,6 +100,7 @@ pub(super) struct Selection<'a, 'p> {
 }
 
 impl<'a, 'p> Selection<'a, 'p> {
+    #[implements("FR-940-AC-84")]
     fn object(
         &self,
         trace: usize,
@@ -152,6 +155,7 @@ impl<'a, 'p> Selection<'a, 'p> {
         found.ok_or_else(bad)
     }
 
+    #[implements("FR-940-AC-84")]
     fn payload(&self, id: &CheckedNodeId) -> Result<&ValueType, BareClauseRefusal> {
         let Some(ValueType::Option(value)) = self
             .package
@@ -165,6 +169,7 @@ impl<'a, 'p> Selection<'a, 'p> {
         Ok(value)
     }
 
+    #[implements("FR-940-AC-84")]
     fn slot<E: From<BareClauseRefusal>>(
         &self,
         id: &CheckedNodeId,
@@ -251,6 +256,7 @@ impl<'a, 'p> Selection<'a, 'p> {
         Ok((index, slot, read))
     }
 
+    #[implements("FR-940-AC-16", "FR-940-AC-84")]
     pub(super) fn conjunct<E: From<BareClauseRefusal>>(
         &self,
         root: &'p CheckedNodeId,
@@ -334,8 +340,10 @@ impl<'a, 'p> Selection<'a, 'p> {
 #[cfg(test)]
 mod tests {
     use super::{read_name, Label};
+    use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-940-AC-84")]
     fn argument_slot_decodes_whole_fields_including_noncanonical_escapes() {
         let plain = read_name("arg_sa_sVault_sstep_si");
         assert_eq!(plain, read_name("arg_s_x61_sVault_sstep_si"));

@@ -2,6 +2,7 @@
 use super::{package_argument_read, DeclarationKey, StateModel, StepRead, ValueType};
 use crate::check::StateModelAssembly;
 use crate::model::accounting::ModelNormalizationLimits;
+use ix_trace_rs::trace;
 
 #[derive(Debug, PartialEq)]
 enum Denial {
@@ -10,6 +11,7 @@ enum Denial {
 }
 
 #[test]
+#[trace("FR-940-AC-84")]
 fn argument_joins_preserve_cumulative_work_and_storage_denials() {
     let bytes = include_bytes!("../../../../../examples/switch-transition/switch.semantic-ir.json");
     let packages = crate::test_package_input([bytes.as_slice()]).unwrap();

@@ -2113,7 +2113,7 @@ impl<'p> PackageModelInput<'p> {
         Ok((clause, source))
     }
 
-    #[implements("FR-940-AC-82")]
+    #[implements("FR-940-AC-82", "FR-940-AC-84")]
     fn rebuild_hyper_clause(
         &self,
         claim: &OccurrenceKey,
@@ -2140,7 +2140,7 @@ impl<'p> PackageModelInput<'p> {
         self.selected_hyper_form(claim)
     }
 
-    #[implements("FR-940-AC-82")]
+    #[implements("FR-940-AC-82", "FR-940-AC-84")]
     fn selected_hyper_form(
         &self,
         claim: &OccurrenceKey,
