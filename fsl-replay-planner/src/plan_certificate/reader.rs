@@ -1080,7 +1080,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         Ok(())
     }
 
-    fn policy_capacity<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), RuleStop> {
+    fn policy_capacity<V>(&self, values: &mut Vec<V>, extra: usize) -> Result<(), RuleStop> {
         use filament_exact::{Charge, ChargePoint};
         let needed = values
             .len()
@@ -1088,7 +1088,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
         if needed > values.capacity() {
             let bytes = needed
-                .checked_mul(std::mem::size_of::<T>())
+                .checked_mul(std::mem::size_of::<V>())
                 .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
             self.policy_charge(
                 Charge::new(ChargePoint::ModelCandidate)
@@ -1954,7 +1954,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         }
         let value_type = self
             .synthesis
-            .objective()
+            .objective_node()
             .map(|body| plan_nodes::step_sum_node(body).value_type().clone())
             .unwrap_or(ValueType::Integer);
         let added = collections::sum_exact(
