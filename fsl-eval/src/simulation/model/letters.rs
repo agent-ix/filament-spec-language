@@ -317,7 +317,7 @@ impl<'a> ModelSystem<'a> {
             }
         }
         Ok(PreparedClauseLetters {
-            identity: IdentityLimits::default(),
+            identity: self.identity_limits(),
             system: self,
             node: ClauseSource::Source(node),
             capture_reads: Vec::new(),
