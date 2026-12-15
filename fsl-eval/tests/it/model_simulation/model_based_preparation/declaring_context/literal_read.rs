@@ -57,6 +57,31 @@ fn read_literal_body(
         .project_value_function_in_world(&function, &declaration, &world, &mut preparation)?
         .expect("the helper's typed literals have a complete native body projection");
     assert_eq!(projection.selected_function().unwrap().parameters.len(), 1);
+    let mut texts = std::collections::BTreeSet::new();
+    let mut json_objects = std::collections::BTreeSet::new();
+    for node in &projection.nodes {
+        let filament_checked::node::NodeKind::Literal(literal) = &node.kind else {
+            continue;
+        };
+        match &literal.0 {
+            filament_exact::Value::Text(value) => {
+                texts.insert(value.as_str());
+            }
+            filament_exact::Value::JsonObject(value) => {
+                json_objects.insert(value.canonical_text());
+            }
+            _ => {}
+        }
+    }
+    if texts.is_empty() {
+        assert_eq!(
+            json_objects,
+            std::collections::BTreeSet::from(["1.5", "1e+30"])
+        );
+    } else {
+        assert_eq!(texts, std::collections::BTreeSet::from(["b", "é"]));
+        assert!(json_objects.is_empty());
+    }
     Ok(())
 }
 
