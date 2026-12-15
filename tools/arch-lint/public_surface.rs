@@ -2987,6 +2987,7 @@ impl ExportCollector<'_> {
 
 /// The payload type of an `Option<T>` or `Result<T, E>` path, by name. Whether
 /// the path really is the std wrapper is decided where it is resolved.
+#[implements("FR-060-AC-11")]
 fn std_wrapper_argument(path: &syn::TypePath) -> Option<&syn::Type> {
     let segment = path.path.segments.last()?;
     if !matches!(logical_name(&segment.ident).as_str(), "Option" | "Result") {
@@ -3878,6 +3879,7 @@ fn locally_constructed_variants(
 /// All collectors consume this same production-only syntax tree.
 struct ProductionSyntax;
 
+#[implements("FR-060-AC-11")]
 fn logical_name(name: impl ToString) -> String {
     let name = name.to_string();
     name.strip_prefix("r#").unwrap_or(&name).to_owned()
@@ -4040,6 +4042,7 @@ impl VisitMut for ProductionSyntax {
         syn::visit_mut::visit_expr_match_mut(self, expression);
     }
 
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
     fn visit_expr_struct_mut(&mut self, expression: &mut syn::ExprStruct) {
         expression.fields = std::mem::take(&mut expression.fields)
             .into_iter()
