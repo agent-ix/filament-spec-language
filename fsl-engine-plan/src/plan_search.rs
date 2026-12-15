@@ -1561,7 +1561,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 for (policy, monitor) in outcome.monitors.iter().enumerate() {
                     if !self
                         .ops
-                        .policy_accepts(self.rules, policy, monitor, &outcome.state)
+                        .policy_accepts(self.rules, policy, monitor, view, &outcome.state)
                         .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
                     {
                         return Ok(false);

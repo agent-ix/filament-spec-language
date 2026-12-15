@@ -134,9 +134,10 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
         rules: &mut CheckedPlanReader<'a>,
         policy: usize,
         monitor: &[u8],
+        prefix: PlanPrefix<'_, Self::Step>,
         last: &ModelSimState,
     ) -> Result<bool, Self::Stop> {
-        PlanRules::policy_accepts(rules, policy, monitor, last)
+        PlanRules::policy_accepts(rules, policy, monitor, &native_view(prefix), last)
     }
     fn goal(
         &self,

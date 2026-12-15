@@ -127,9 +127,10 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
         rules: &mut R,
         policy: usize,
         monitor: &[u8],
+        prefix: PlanPrefix<'_, Self::Step>,
         last: &ModelSimState,
     ) -> Result<bool, Self::Stop> {
-        PlanRules::policy_accepts(rules, policy, monitor, last)
+        PlanRules::policy_accepts(rules, policy, monitor, &native_view(prefix), last)
     }
     fn goal(&self, rules: &mut R, prefix: PlanPrefix<'_, Self::Step>) -> Result<bool, Self::Stop> {
         PlanRules::goal(rules, &native_view(prefix))
@@ -539,6 +540,7 @@ impl PlanRules for Counter<'_> {
         &mut self,
         policy: usize,
         monitor: &[u8],
+        _plan: &PlanView<'_>,
         last: &ModelSimState,
     ) -> Result<bool, RuleStop> {
         let seen = monitor.first().copied().unwrap_or(0);
@@ -1542,7 +1544,7 @@ fn source_policy_reads_share_the_request_work_counter() {
         let stopped = match next {
             "other-policy" => rules.policy_start(1, &state).map(|_| ()),
             "advance" => rules.policy_advance(0, &monitor, &state).map(|_| ()),
-            "terminal" => rules.policy_accepts(0, &monitor, &state).map(|_| ()),
+            "terminal" => rules.policy_accepts(0, &monitor, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state).map(|_| ()),
             _ => unreachable!("the listed read modes are exhaustive"),
         };
         assert!(
@@ -1657,7 +1659,7 @@ fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
         };
         assert_eq!(
             rules
-                .policy_accepts(0, &monitor, &state)
+                .policy_accepts(0, &monitor, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state)
                 .expect("the closed policy reads"),
             empty
         );
@@ -3190,9 +3192,10 @@ impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
         &mut self,
         policy: usize,
         monitor: &[u8],
+        plan: &PlanView<'_>,
         last: &ModelSimState,
     ) -> Result<bool, RuleStop> {
-        self.source.policy_accepts(policy, monitor, last)
+        self.source.policy_accepts(policy, monitor, plan, last)
     }
     fn goal(&mut self, plan: &PlanView<'_>) -> Result<bool, RuleStop> {
         self.source.goal(plan)
@@ -4467,7 +4470,7 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
                 Err(RuleStop::Cancelled(actual)) if actual == cause
             ));
             assert!(matches!(
-                rules.policy_accepts(0, &bytes, &initial),
+                rules.policy_accepts(0, &bytes, &PlanView { states: std::slice::from_ref(&initial), steps: &[], scenarios: &[], probability: None }, &initial),
                 Err(RuleStop::Cancelled(actual)) if actual == cause
             ));
         }
@@ -4541,7 +4544,7 @@ fn positive_source_policy_instances_preserve_order_and_original_denials() {
         let MonitorStep::Continue(bytes) = rules.policy_start(0, &state).unwrap() else {
             panic!("all admitted instances are safe")
         };
-        assert!(rules.policy_accepts(0, &bytes, &state).unwrap());
+        assert!(rules.policy_accepts(0, &bytes, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state).unwrap());
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
@@ -4784,7 +4787,7 @@ fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
     );
     assert!(intervals[1].0 > 0, "warm reads still pay atom/monitor work");
     let end = preparation_totals(&system);
-    assert!(rules.policy_accepts(0, &before, &state).unwrap());
+    assert!(rules.policy_accepts(0, &before, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state).unwrap());
     let closed = preparation_totals(&system);
     assert!(closed.0 > end.0, "terminal/admission visits are paid");
     assert!(
@@ -5024,7 +5027,7 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 Err(RuleStop::Cancelled(actual)) if actual == cause
             ));
             assert!(matches!(
-                rules.policy_accepts(0, &before, &state),
+                rules.policy_accepts(0, &before, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state),
                 Err(RuleStop::Cancelled(actual)) if actual == cause
             ));
             assert_eq!(preparation_totals(&system), after);
@@ -5148,7 +5151,7 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
     for _ in 0..2 {
         let start = preparation_totals(&system);
         assert!(
-            rules.policy_accepts(0, &before, &state).unwrap(),
+            rules.policy_accepts(0, &before, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state).unwrap(),
             "valid empty close retains its checked preparation"
         );
         close_work.push(preparation_totals(&system).0 - start.0);
