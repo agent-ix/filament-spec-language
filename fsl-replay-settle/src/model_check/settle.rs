@@ -961,13 +961,20 @@ fn prepare_model_certificate<'r, 'p: 'r>(
         .as_ref()
         .unwrap_or(&request.package_provision);
     if !provision_refused(provision) {
-        fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
+        match fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
             &request.subject,
             request.item,
             request.temporal_clock_selections,
             clocks,
-        )
-        .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))?;
+        ) {
+            Ok(()) => {}
+            Err(error) if missing_source_root(request, &error) => {}
+            Err(error) => {
+                return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
+                    error,
+                )))
+            }
+        }
     }
     Ok(
         package_provision.map(|package_provision| CertificateRequest {
@@ -978,6 +985,29 @@ fn prepare_model_certificate<'r, 'p: 'r>(
             package_provision,
         }),
     )
+}
+
+/// The clock reader reports the same refusal for an absent declaration and
+/// a bad clock on a present declaration. Only the former belongs to the
+/// certificate checker's own unlisted-clause refusal (FR-338).
+fn missing_source_root(request: &CertificateRequest<'_>, error: &ReplayRefusal) -> bool {
+    use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
+    use fsl_replay_base::model_check::item::CheckItem;
+
+    let (
+        SubjectPackage::Source { package, .. },
+        CheckItem::Clause { claim },
+        ReplayRefusal::ModelTrace(trace),
+    ) = (request.subject.package, request.item, error)
+    else {
+        return false;
+    };
+    matches!(trace.as_ref(), ModelTraceRefusal::ClockSelection(root) if &root.root == claim)
+        && !package
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .any(|node| node.identity() == claim.node() && node.claim() == claim.origin())
 }
 
 /// A native acquisition denial remains the checker's original refusal.
