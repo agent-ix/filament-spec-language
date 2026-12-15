@@ -130,9 +130,7 @@ fn check_claim(
     let value = match &check {
         ClosedFormCheck::Agrees => agreed,
         ClosedFormCheck::Cancelled(source) => {
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: source.clone(),
-            })
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: *source })
         }
         // The checker reproduced no value for the evidence, so the replayed
         // verdict is the inconclusive one.

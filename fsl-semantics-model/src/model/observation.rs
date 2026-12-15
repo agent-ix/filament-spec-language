@@ -2030,8 +2030,10 @@ pub struct ModelView {
     source: bool,
 }
 
+/// An effective view with its declaration identity and clock tables.
 #[derive(Debug)]
 pub struct ModelViewData {
+    /// The effective view used for model reads.
     pub view: EffectiveView,
     by_effective_id: BTreeMap<EffectiveId, DeclarationKey>,
     pub(crate) clock_declarations:

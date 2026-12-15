@@ -1628,7 +1628,7 @@ pub(super) fn rekey_graph(
     graph.initial = rekey(&graph.initial)?;
     graph.initial_states = std::mem::take(&mut graph.initial_states)
         .iter()
-        .map(|key| rekey(key))
+        .map(rekey)
         .collect::<Result<_, ProbabilityDocumentError>>()?;
     graph.scheduler_actions = std::mem::take(&mut graph.scheduler_actions)
         .into_iter()

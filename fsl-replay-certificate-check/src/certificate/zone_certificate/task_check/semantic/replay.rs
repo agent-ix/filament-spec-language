@@ -132,7 +132,7 @@ struct Replay<'k, 's, 'a, 'r, R> {
 /// `post_keys` contains the actual wire steps; a synthetic final terminal
 /// marker alone may have no recorded post-state.
 #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
-pub(in super::super) fn replay<R: ReplayResources>(
+pub(super) fn replay<R: ReplayResources>(
     source: &TimedSystem<'_, '_>,
     plan: &TaskProductPlan<'_>,
     source_ceilings: &[Rational],
@@ -1296,11 +1296,11 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         while at < trace.steps.len() {
             self.charge(1)?;
             let recorded = self.entry(&trace.steps, at)?;
-            if !self.delay(&mut state, &recorded.delay)? {
+            if !self.delay(&mut state, recorded.delay)? {
                 return self.member(
                     Some(at),
                     "/delay",
-                    self.rational(&recorded.delay)?,
+                    self.rational(recorded.delay)?,
                     self.message(&["a delay the rebuilt product admits"])?,
                 );
             }
@@ -1315,11 +1315,11 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     let source = self.source.steps(&state.source).map_err(|stop| {
                         ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop))
                     })?;
-                    if !self.cmp(&recorded.delay, &zero())?.is_gt() {
+                    if !self.cmp(recorded.delay, &zero())?.is_gt() {
                         return self.member(
                             Some(at),
                             "/delay",
-                            self.rational(&recorded.delay)?,
+                            self.rational(recorded.delay)?,
                             self.message(&["a positive terminal-stutter delay"])?,
                         );
                     }
@@ -1431,7 +1431,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             return self.member(
                                 Some(index),
                                 "/transition",
-                                self.shown(Diagnostic::Step(&step.transition))?,
+                                self.shown(Diagnostic::Step(step.transition))?,
                                 self.activation(derived, false)?,
                             );
                         };
@@ -1439,7 +1439,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             return self.member(
                                 Some(index),
                                 "/transition",
-                                self.shown(Diagnostic::Step(&step.transition))?,
+                                self.shown(Diagnostic::Step(step.transition))?,
                                 self.activation(derived, false)?,
                             );
                         }
@@ -1448,7 +1448,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                                 return self.member(
                                     Some(index),
                                     "/delay",
-                                    self.rational(&step.delay)?,
+                                    self.rational(step.delay)?,
                                     self.message(&["0"])?,
                                 );
                             }

@@ -52,7 +52,7 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::{ReductionKind, Setting, SettingLimits};
+use fsl_foundation::{ReductionKind, Setting};
 use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,

@@ -539,18 +539,20 @@ pub fn temporal_clock_selection(
     }
 }
 
+type SourceRecordMemberFields<'a> = (
+    &'a str,
+    &'a str,
+    filament_exact::Presence,
+    Option<&'a filament_contract_model::CheckedNodeId>,
+    Option<&'a filament_exact::ValueType>,
+    Option<&'a str>,
+    &'a [filament_contract_model::SelectedClockCollectionLayer],
+);
+
 /// Inspect one source-record member through the package implementation boundary.
 pub fn source_record_member_fields(
     row: &crate::SelectedSourceRecordMemberRow,
-) -> (
-    &str,
-    &str,
-    filament_exact::Presence,
-    Option<&filament_contract_model::CheckedNodeId>,
-    Option<&filament_exact::ValueType>,
-    Option<&str>,
-    &[filament_contract_model::SelectedClockCollectionLayer],
-) {
+) -> SourceRecordMemberFields<'_> {
     (
         &row.original_member_identity,
         &row.admitted_name,
@@ -1109,13 +1111,15 @@ pub fn set_emission_evidence(
     emission.evidence = evidence;
 }
 
+type TemporalBindingRowsPartsMut<'a> = (
+    &'a mut Vec<(NodeKey, filament_contract_model::TemporalBinding)>,
+    &'a mut Vec<(NodeKey, u64, filament_contract_model::CheckedNodeId)>,
+);
+
 /// Mutably access temporal binding rows for the package writer's rekey pass.
 pub fn temporal_binding_rows_parts_mut(
     rows: &mut crate::TemporalBindingRows,
-) -> (
-    &mut Vec<(NodeKey, filament_contract_model::TemporalBinding)>,
-    &mut Vec<(NodeKey, u64, filament_contract_model::CheckedNodeId)>,
-) {
+) -> TemporalBindingRowsPartsMut<'_> {
     (&mut rows.rows, &mut rows.declarations)
 }
 

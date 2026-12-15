@@ -443,6 +443,17 @@ struct EvaluationFrame {
     completed: Vec<(filament_checked::node::NodeId, Clif, Ty)>,
 }
 
+struct EvaluationContinuation<'a> {
+    saved_children: &'a [(filament_checked::node::NodeId, usize, Ty)],
+    current_child: filament_checked::node::NodeId,
+    current_ty: Ty,
+    captured_slots: &'a [(usize, usize, Ty)],
+    captured_states: &'a [(filament_checked::node::NodeId, EvaluationStateKind, usize)],
+    prepared_children: &'a [(filament_checked::node::NodeId, filament_checked::node::NodeId)],
+    parent_callback: Option<FuncId>,
+    outermost: bool,
+}
+
 /// The translator of one prepared value: the functions it has translated, the
 /// operation table their shim calls index, and the prepare meter.
 pub(crate) struct Compiler<'a, 'm> {
@@ -872,10 +883,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 continue;
             }
             let mut stack = vec![(start, 0usize)];
-            loop {
-                let Some((node, next_edge)) = stack.last_mut() else {
-                    break;
-                };
+            while let Some((node, next_edge)) = stack.last_mut() {
                 let successors = edges.get(node).map_or(&[][..], Vec::as_slice);
                 if *next_edge < successors.len() {
                     let successor = successors[*next_edge];
@@ -1519,18 +1527,18 @@ impl Emitter<'_, '_, '_> {
         &mut self,
         node: CheckedNode<'_>,
         tail_position: bool,
-        saved_children: &[(filament_checked::node::NodeId, usize, Ty)],
-        current_child: filament_checked::node::NodeId,
-        current_ty: Ty,
-        captured_slots: &[(usize, usize, Ty)],
-        captured_states: &[(filament_checked::node::NodeId, EvaluationStateKind, usize)],
-        prepared_children: &[(
-            filament_checked::node::NodeId,
-            filament_checked::node::NodeId,
-        )],
-        parent_callback: Option<FuncId>,
-        outermost: bool,
+        continuation: EvaluationContinuation<'_>,
     ) -> Result<FuncId, Failure> {
+        let EvaluationContinuation {
+            saved_children,
+            current_child,
+            current_ty,
+            captured_slots,
+            captured_states,
+            prepared_children,
+            parent_callback,
+            outermost,
+        } = continuation;
         let cleanup = if outermost {
             Some(self.continuation_cleanup(node)?)
         } else {
@@ -2366,14 +2374,16 @@ impl Emitter<'_, '_, '_> {
                 EvaluationFrameKind::Node => self.evaluation_continuation(
                     node.at(parent.node),
                     parent.tail_position,
-                    &saved_by_frame[index],
-                    child,
-                    child_ty,
-                    &captured_slots,
-                    &captured_states,
-                    &prepared_children,
-                    callback,
-                    index == 0,
+                    EvaluationContinuation {
+                        saved_children: &saved_by_frame[index],
+                        current_child: child,
+                        current_ty: child_ty,
+                        captured_slots: &captured_slots,
+                        captured_states: &captured_states,
+                        prepared_children: &prepared_children,
+                        parent_callback: callback,
+                        outermost: index == 0,
+                    },
                 )?,
             });
         }
@@ -2554,14 +2564,16 @@ impl Emitter<'_, '_, '_> {
                 EvaluationFrameKind::Node => self.evaluation_continuation(
                     node.at(parent.node),
                     parent.tail_position,
-                    &saved_by_frame[index],
-                    child,
-                    child_ty,
-                    &captured_slots,
-                    &captured_states,
-                    &prepared_children,
-                    callback,
-                    index == 0,
+                    EvaluationContinuation {
+                        saved_children: &saved_by_frame[index],
+                        current_child: child,
+                        current_ty: child_ty,
+                        captured_slots: &captured_slots,
+                        captured_states: &captured_states,
+                        prepared_children: &prepared_children,
+                        parent_callback: callback,
+                        outermost: index == 0,
+                    },
                 )?,
             });
         }

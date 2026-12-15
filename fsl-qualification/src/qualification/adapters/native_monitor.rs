@@ -346,8 +346,8 @@ fn validate_references(
 }
 
 #[implements("FR-350-AC-34")]
-fn collect_file_references_with_pointers<'a>(
-    value: &'a Value,
+fn collect_file_references_with_pointers(
+    value: &Value,
     pointer: &str,
     references: &mut Vec<(String, String)>,
 ) {

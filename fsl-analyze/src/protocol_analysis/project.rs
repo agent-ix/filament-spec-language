@@ -153,16 +153,20 @@ impl ProjectionOperations for NativeProjectionOperations {
         structure.classify(role, choice)
     }
 
+    #[implements("FR-276-AC-7")]
     fn merge_with_cancel(
         &self,
         structure: &Self::Structure,
         role: &CheckedNodeId,
         event_index: usize,
         cases: [&CheckedNodeId; 2],
-        max_depth: u64,
-        calls: &mut u64,
-        cancel: &Cancel,
+        controls: fsl_engine_protocol::protocol_analysis::project::ProjectionMergeControls<'_>,
     ) -> Result<Option<BranchMerge>, CancelCause> {
+        let fsl_engine_protocol::protocol_analysis::project::ProjectionMergeControls {
+            max_depth,
+            calls,
+            cancel,
+        } = controls;
         let Some(event) = structure.events().get(event_index) else {
             return Ok(None);
         };

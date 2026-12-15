@@ -230,15 +230,20 @@ pub enum TransferSettlementRefusal {
     /// Original initialization admission, including its stable catalog cause.
     #[error("{side} initial {index}: {source}")]
     Model {
+        /// The concrete or abstract side being initialized.
         side: &'static str,
+        /// The selected initial state's index.
         index: usize,
+        /// The original model admission refusal.
         #[source]
         source: fsl_semantics::model::observation::AdmissionFailure,
     },
     /// Original strict explicit-universe admission.
     #[error("{side} universe: {source}")]
     SelectedUniverse {
+        /// The concrete or abstract side whose universe was selected.
         side: &'static str,
+        /// The original explicit-universe selection refusal.
         #[source]
         source: fsl_replay_base::proof_result::subject_universes::UniverseSelectionRefusal,
     },

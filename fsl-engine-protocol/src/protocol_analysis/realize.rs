@@ -406,13 +406,8 @@ where
         let roles = self.operations.names(&self.arena).roles().len();
         // A pending node: its state, the parent move it hangs off, its
         // play's initial state, its depth and what its play showed the roles.
-        let mut stack: Vec<(
-            ProtocolState<Sc>,
-            Option<(usize, usize)>,
-            usize,
-            usize,
-            O::History,
-        )> = self
+        type PendingNode<H> = (ProtocolState<Sc>, Option<(usize, usize)>, usize, usize, H);
+        let mut stack: Vec<PendingNode<O::History>> = self
             .operations
             .system(&self.arena)
             .try_initial()
@@ -803,6 +798,7 @@ pub fn realize<O: RealizabilityOperations>(
     )
 }
 
+/// Realize the checked package while reporting the retained run budget to `capture`.
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
 pub fn realize_accounted<O: RealizabilityOperations>(

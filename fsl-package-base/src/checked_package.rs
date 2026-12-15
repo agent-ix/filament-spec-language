@@ -573,15 +573,6 @@ impl CheckedPackage {
     }
 }
 
-/// A dependency path written `a -> b -> c`.
-#[cfg(feature = "std")]
-fn display_path(path: &[LibraryName]) -> String {
-    path.iter()
-        .map(LibraryName::as_str)
-        .collect::<Vec<_>>()
-        .join(" -> ")
-}
-
 /// A chain of `length` packages over one empty checked graph, each
 /// depending on the next under a distinct library name: the shape a
 /// `length`-long library import chain links to, for the stack-depth tests.

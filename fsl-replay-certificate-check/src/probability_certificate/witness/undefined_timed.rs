@@ -5,7 +5,6 @@ use super::*;
 use filament_checked::model::probabilistic::Event;
 use filament_semantic_value::bound::TimedInterval;
 use fsl_eval::simulation::model::{TimedState, TimedSystem};
-use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 
 #[implements("FR-202-AC-24", "FR-202-AC-25", "FR-202-AC-26")]
 #[allow(clippy::too_many_arguments)]
@@ -1398,7 +1397,7 @@ fn key_matches_timed_state(
                 != Some(tail.tag()),
         ),
     ];
-    if let Some((name, _)) = mismatches.iter().find(|(_, mismatch)| *mismatch) {
+    if mismatches.iter().any(|(_, mismatch)| *mismatch) {
         return Ok(false);
     }
     if let Some(clocks) = crate::probability_certificate::digital_key_clocks(system, claim, key) {

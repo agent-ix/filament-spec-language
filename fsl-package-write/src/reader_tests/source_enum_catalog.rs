@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use fsl_package_read::source_enum_catalog::*;
 use fsl_package_read::source_enum_catalog::test_support::{locus, node_equal};
-use fsl_package_read::internal::read::wire_graph;
 use fsl_package_base::*;
 use fsl_package_base::internal::native_row::NativeRowError;
 use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocusSource, SelectedExactIdentities};
@@ -136,7 +135,7 @@ mod tests {
                 .unwrap();
         let catalog = build(&fixture, &mut budget).unwrap();
         let cloned = catalog.clone();
-        assert!(Arc::ptr_eq(&catalog.retained_data_for_test(), &cloned.retained_data_for_test()));
+        assert!(Arc::ptr_eq(catalog.retained_data_for_test(), cloned.retained_data_for_test()));
         for row in &original {
             let EnumScope::NamedSource { name } = catalog
                 .classify_shape(&row.declaration.shape, &mut budget)
@@ -569,13 +568,13 @@ mod tests {
             qualified_declaration,
             generated.declaration.qualified_declaration.as_slice()
         );
-        let strong_count = Arc::strong_count(&catalog.retained_data_for_test());
+        let strong_count = Arc::strong_count(catalog.retained_data_for_test());
         let mut no_work = NativeJoinBudget::new(0, u64::MAX);
         assert!(matches!(
             catalog.unsupported_scope_refusal(index, &mut no_work),
             fsl_package_base::SourceEnumCatalogError::Native(_)
         ));
-        assert_eq!(Arc::strong_count(&catalog.retained_data_for_test()), strong_count);
+        assert_eq!(Arc::strong_count(catalog.retained_data_for_test()), strong_count);
         let mut no_storage = NativeJoinBudget::new(u64::MAX, 0);
         let fsl_package_base::SourceEnumCatalogError::Native(error) =
             catalog.unsupported_scope_refusal(index, &mut no_storage)
@@ -584,9 +583,9 @@ mod tests {
         };
         assert_eq!(error.denied().unwrap().kind, NativeJoinChargeKind::Storage);
         assert_eq!(error.denied().unwrap().amount, 1);
-        assert_eq!(Arc::strong_count(&catalog.retained_data_for_test()), strong_count);
+        assert_eq!(Arc::strong_count(catalog.retained_data_for_test()), strong_count);
         let refusal = catalog.unsupported_scope_refusal(index, &mut budget);
-        assert_eq!(Arc::strong_count(&catalog.retained_data_for_test()), strong_count + 1);
+        assert_eq!(Arc::strong_count(catalog.retained_data_for_test()), strong_count + 1);
         let second = catalog.unsupported_scope_refusal(index, &mut budget);
         assert_eq!(
             refusal, second,

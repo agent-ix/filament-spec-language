@@ -5,7 +5,6 @@ use crate::certificate::hyper_match::{has_existential_match, has_universal_match
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_checked::model::hyper::CheckedHyperClause;
-use filament_checked::model::hyper::CopyGroup;
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -631,7 +630,7 @@ fn check(
         }
     })?;
     for (parameter, (name, key)) in clause.parameters().iter().zip(&certificate.instance) {
-        if name != &parameter.name() {
+        if name != parameter.name() {
             return Err(ProductClosureRefusal::Input("parameter"));
         }
         let found = tuples
@@ -666,7 +665,7 @@ fn check(
             return Err(ProductClosureRefusal::Input("copy-group"));
         }
     }
-    let group = copy.map(|_| fsl_eval::hyper::copy_symmetry(&evaluator_copy));
+    let group = copy.map(|_| fsl_eval::hyper::copy_symmetry(evaluator_copy));
     let variables: Vec<&str> = clause.quantifiers().iter().map(|q| q.variable()).collect();
     let mut product = Product::build(ProductBuild {
         clause,
@@ -677,7 +676,7 @@ fn check(
         matcher: &matcher,
         copy_swap: copy.map(|_| CopySwapInputs {
             variables: variables.clone(),
-            group: &evaluator_copy,
+            group: evaluator_copy,
         }),
         limits: *limits,
         meter: request.meter,
@@ -1057,18 +1056,16 @@ fn product_stop(
 }
 
 #[implements("FR-255-AC-1")]
-fn encoding_product_stop(
-    halt: fsl_eval::hyper::HyperProductHalt,
-) -> ProductClosureRefusal {
+fn encoding_product_stop(halt: fsl_eval::hyper::HyperProductHalt) -> ProductClosureRefusal {
     match halt {
         fsl_eval::hyper::HyperProductHalt::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-        ) => {
-            ProductClosureRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::allocation(requested),
-            )
+        ) => ProductClosureRefusal::NativeConstruction(
+            fsl_eval::simulation::ExpansionStop::allocation(requested),
+        ),
+        fsl_eval::hyper::HyperProductHalt::Encoding(other) => {
+            ProductClosureRefusal::Identity(other)
         }
-        fsl_eval::hyper::HyperProductHalt::Encoding(other) => ProductClosureRefusal::Identity(other),
         _ => ProductClosureRefusal::Recompute("product-halt"),
     }
 }
@@ -1088,16 +1085,22 @@ mod identity_stop_tests {
     fn a_recorded_encoding_halt_keeps_its_limit_at_the_product_stop() {
         let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
         let ProductClosureRefusal::Identity(EncodingRefusal::Limit(carried)) =
-            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::Limit(limit.clone())))
+            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::Limit(
+                limit.clone(),
+            )))
         else {
             panic!("the recorded encoding halt keeps its typed limit");
         };
         assert_eq!(carried, limit);
-        let allocation = encoding_product_stop(HyperProductHalt::Encoding(
-            EncodingRefusal::Allocation { requested: 64 },
-        ));
+        let allocation =
+            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::Allocation {
+                requested: 64,
+            }));
         assert_eq!(allocation.allocation_requested(), Some(64));
-        assert!(matches!(allocation, ProductClosureRefusal::NativeConstruction(_)));
+        assert!(matches!(
+            allocation,
+            ProductClosureRefusal::NativeConstruction(_)
+        ));
         assert!(matches!(
             encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::NoEncoding(
                 "non-finite float".to_owned()

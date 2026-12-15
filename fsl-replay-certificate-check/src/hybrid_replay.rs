@@ -26,6 +26,7 @@ mod exact;
 mod expand;
 mod flow;
 mod interval;
+#[cfg(test)]
 use fsl_replay_base::hybrid_replay::locus;
 use fsl_replay_base::hybrid_replay::poly;
 mod poly2;
@@ -48,8 +49,7 @@ use filament_exact::LimitKind;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridModelIndex};
 
-pub(crate) use certificate::Rule;
-pub(crate) use certificate::{box_advance, box_hull, box_tube, box_within, probe_flowpipe_claim};
+pub(crate) use certificate::{box_advance, box_tube};
 pub use certificate::{
     check_certificate, read_certificate, Acceptance, CertificateOutcome, CertificateRefusal,
     Decisive, Expect, Fired, HybridBox, HybridCertificate, HybridCertificateBody,

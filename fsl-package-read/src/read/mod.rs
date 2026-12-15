@@ -33,7 +33,7 @@ use fsl_semantics::model::intake::ModelPackageInput;
 pub(crate) use fsl_package_base::V2ReadLimits;
 pub(crate) use fsl_package_base::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};
 
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::{Origin, Role};
 use fsl_package_base::EmitRefusal;
 
 mod clause_root;
@@ -300,7 +300,6 @@ pub(crate) use state_graph_root::emitted_identity as emitted_state_graph_identit
 pub use state_graph_root::{
     resolve_state_graph_root, state_graph_roots, StateGraphKind, StateGraphRoot,
 };
-pub(crate) use timed_model::ClockPlaces;
 pub use timed_model::{
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
     CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
@@ -480,7 +479,7 @@ fn package_source_map(
         .iter()
         .map(|entry| occurrence(graph, entry))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(PackageSourceMap::from_entries(entries).map_err(SourceMapDefect::Provenance)?)
+    PackageSourceMap::from_entries(entries).map_err(SourceMapDefect::Provenance)
 }
 
 /// Return the diagnostic code for one Contract IR checked-package refusal.

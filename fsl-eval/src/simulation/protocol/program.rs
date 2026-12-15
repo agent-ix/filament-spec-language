@@ -2703,20 +2703,17 @@ impl<'a> Program<'a> {
     }
 }
 
+type ProtocolSlots = (
+    Vec<Option<ProtocolNodeId>>,
+    BTreeMap<ProtocolNodeId, usize>,
+    Vec<BTreeSet<ProtocolNodeId>>,
+);
+
 #[implements("FR-1048-AC-1", "FR-1048-AC-2", "FR-1048-AC-3", "FR-1048-AC-4")]
 #[implements("FR-1048-AC-5", "FR-1048-AC-6", "FR-1048-AC-7", "FR-1048-AC-8")]
 #[implements("FR-208-AC-1", "FR-208-AC-3", "FR-208-AC-6", "FR-940-AC-6")]
 #[implements("FR-1048-AC-3", "FR-1048-AC-5", "FR-226-AC-9")]
-fn protocol_slots(
-    protocol: &CheckedProtocol,
-) -> Result<
-    (
-        Vec<Option<ProtocolNodeId>>,
-        BTreeMap<ProtocolNodeId, usize>,
-        Vec<BTreeSet<ProtocolNodeId>>,
-    ),
-    ProtocolRefusal,
-> {
+fn protocol_slots(protocol: &CheckedProtocol) -> Result<ProtocolSlots, ProtocolRefusal> {
     let slots: Vec<Option<ProtocolNodeId>> = protocol
         .slots()
         .scopes()

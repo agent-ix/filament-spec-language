@@ -207,6 +207,11 @@ impl From<fsl_eval::simulation::ExpansionStop> for Halt {
     }
 }
 
+type CombineDigitalInstances = fn(
+    NonZeroUsize,
+    &mut dyn FnMut() -> Result<Option<InstanceVerdict<ModelCheckOutcome>>, DigitalRefusal>,
+) -> Result<Option<Combined<ModelCheckOutcome>>, DigitalRefusal>;
+
 /// FR-243's digital-clock producer run over `request`.
 ///
 /// The caller supplies faithful instance combination: pull verdicts in canonical
@@ -224,10 +229,7 @@ impl From<fsl_eval::simulation::ExpansionStop> for Halt {
 pub fn run_digital<L: ModelLetters>(
     request: &DigitalRequest<'_, '_, '_, L>,
     cancel: &Cancel,
-    combine_instances: fn(
-        NonZeroUsize,
-        &mut dyn FnMut() -> Result<Option<InstanceVerdict<ModelCheckOutcome>>, DigitalRefusal>,
-    ) -> Result<Option<Combined<ModelCheckOutcome>>, DigitalRefusal>,
+    combine_instances: CombineDigitalInstances,
 ) -> Result<DigitalCheckOutcome, DigitalRefusal> {
     // FR-337 "Capture observation" (QSL-4251): this route keeps no capture
     // lanes, so a clause whose `holds` condition reads a capture is refused

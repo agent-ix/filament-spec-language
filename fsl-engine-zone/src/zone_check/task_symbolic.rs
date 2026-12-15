@@ -1246,7 +1246,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
 
 fn template_of(template: &TaskTemplate) -> TaskTransitionTemplate {
     TaskTransitionTemplate {
-        action: template.action.into(),
+        action: template.action,
         task_set: template.task_set.clone(),
         task: template.task.clone(),
         job_rank: template.job_rank,
