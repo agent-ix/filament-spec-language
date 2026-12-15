@@ -419,6 +419,8 @@ baseline	fsl-analyze	method	provider::ProviderRequest::manifest
 baseline	fsl-analyze	method	provider::ProviderRequest::package
 baseline	fsl-analyze	method	provider::ProviderRequest::scalar_query_selection
 baseline	fsl-analyze	method	provider::ProviderRequest::targets
+# QSL-4821 coordinator ruling 3cf30116; consumer filament-driver fsl-cli/src/analyze_provider.rs:282 (#291 head 0a716a15, open PR, not Driver main)
+baseline	fsl-analyze	method	provider::ProviderResultArrayOffset::new
 baseline	fsl-analyze	method	provider::ProviderResults::document
 baseline	fsl-analyze	method	provider::ScalarQuerySelection::item
 baseline	fsl-analyze	method	step_simulation::StepSimulationRecords::safety
@@ -460,6 +462,8 @@ baseline	fsl-analyze	struct	provider::ProviderAnswer
 baseline	fsl-analyze	struct	provider::ProviderItemInput
 baseline	fsl-analyze	struct	provider::ProviderRegistrationRefusal
 baseline	fsl-analyze	struct	provider::ProviderRequest
+# QSL-4821 coordinator ruling 3cf30116; consumer filament-driver fsl-cli/src/analyze_provider.rs:282 (#291 head 0a716a15, open PR, not Driver main)
+baseline	fsl-analyze	struct	provider::ProviderResultArrayOffset
 baseline	fsl-analyze	struct	provider::ScalarQuerySelection
 baseline	fsl-analyze	struct	statistical::provider::RoutedItem
 baseline	fsl-analyze	struct	step_simulation::StepRecordResult
