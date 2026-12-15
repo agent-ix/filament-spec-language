@@ -1311,7 +1311,6 @@ fn undefined(
         replay.evaluator_clause.formula(),
         replay.evaluator_clause.profile(),
         u64::MAX,
-        None,
     )
     .map_err(|_| fault("the-recompiled-body-translates"))?;
     let mut found = None;
