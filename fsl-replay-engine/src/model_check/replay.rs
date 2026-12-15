@@ -114,7 +114,16 @@ pub fn replay_model_trace_with_temporal_selections<
     match step {
         SourcePhase::Input((wire, packages, (), evidence, budget, clocks, limits, cancel)) => {
             prepare_model_trace(
-                wire, packages, None, evidence, budget, clocks, limits, cancel,
+                wire,
+                packages,
+                None,
+                evidence,
+                budget,
+                TraceReplayControls {
+                    temporal_selections: clocks,
+                    replay_limits: limits,
+                    cancel,
+                },
             )
             .map(ControlFlow::Continue)
         }
@@ -137,9 +146,11 @@ pub fn replay_model_subject<'a, P: FamilyPayload + Borrow<TemporalCounterexample
                 Some(target),
                 evidence,
                 budget,
-                clocks,
-                limits,
-                cancel,
+                TraceReplayControls {
+                    temporal_selections: clocks,
+                    replay_limits: limits,
+                    cancel,
+                },
             )
             .map(ControlFlow::Continue)
         }
@@ -147,6 +158,13 @@ pub fn replay_model_subject<'a, P: FamilyPayload + Borrow<TemporalCounterexample
             replay_model_trace_with_target(source).map(ControlFlow::Break)
         }
     }
+}
+
+/// Original clock selections, effective replay limits and cancellation.
+struct TraceReplayControls<'a> {
+    temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
+    replay_limits: ReplayLimits,
+    cancel: &'a Cancel,
 }
 
 /// Validate the target before recompiling the source request.
@@ -157,10 +175,13 @@ fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>, S>
     model_target: Option<ModelSubjectTarget>,
     evidence: ModelTraceEvidence<'a, P>,
     reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
-    replay_limits: ReplayLimits,
-    cancel: &'a Cancel,
+    controls: TraceReplayControls<'a>,
 ) -> Result<SourceRequest<'a, TraceInput<'a, P, S>>, ReplayRefusal> {
+    let TraceReplayControls {
+        temporal_selections,
+        replay_limits,
+        cancel,
+    } = controls;
     let subject = replay::preflight_model_trace(
         wire,
         packages,
@@ -227,9 +248,11 @@ pub fn replay_protocol_trace_from_model_subject<
                 subject,
                 envelope,
                 budget,
-                clocks,
-                limits,
-                cancel,
+                TraceReplayControls {
+                    temporal_selections: clocks,
+                    replay_limits: limits,
+                    cancel,
+                },
             )
             .map(ControlFlow::Continue)
         }
@@ -263,9 +286,11 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
             subject,
             envelope,
             budget,
-            clocks,
-            limits,
-            cancel,
+            TraceReplayControls {
+                temporal_selections: clocks,
+                replay_limits: limits,
+                cancel,
+            },
         )
         .map(ControlFlow::Continue),
         SourcePhase::Compiled(source) => replay_protocol_trace(source).map(ControlFlow::Break),
@@ -291,10 +316,13 @@ fn prepare_protocol_trace<
     subject: &'a ProtocolTraceSubject,
     envelope: &'a WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
-    temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
-    replay_limits: ReplayLimits,
-    cancel: &'a Cancel,
+    controls: TraceReplayControls<'a>,
 ) -> Result<SourceRequest<'a, ProtocolInput<'a, P, S>>, ReplayRefusal> {
+    let TraceReplayControls {
+        temporal_selections,
+        replay_limits,
+        cancel,
+    } = controls;
     let subject = replay::preflight_protocol_trace(
         wire,
         packages,
@@ -355,7 +383,17 @@ pub fn replay_protocol_trace_with_temporal_selections<
     match step {
         SourcePhase::Input((wire, packages, (), subject, envelope, budget, clocks, limits, cancel)) => {
             prepare_protocol_trace(
-                wire, packages, None, subject, envelope, budget, clocks, limits, cancel,
+                wire,
+                packages,
+                None,
+                subject,
+                envelope,
+                budget,
+                TraceReplayControls {
+                    temporal_selections: clocks,
+                    replay_limits: limits,
+                    cancel,
+                },
             )
             .map(ControlFlow::Continue)
         }

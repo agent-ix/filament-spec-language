@@ -16,20 +16,32 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use std::ops::ControlFlow;
 
-/// Validate the graph envelope before the producer recompiles the request.
-#[implements("FR-170-AC-4")]
-fn prepare_model_graph<'a>(
-    wire: ReplayRequestWire,
+/// Original model owners and graph evidence borrowed for preflight.
+struct GraphReplayEvidence<'a> {
     packages: &'a ModelPackageInput,
     subject: &'a ModelTraceSubject,
     temporal_clock_selections: &'a [fsl_package_base::TemporalClockSelection],
     provision: &'a PackageProvision,
     expected: Option<&'a fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+}
+
+/// Validate the graph envelope before the producer recompiles the request.
+#[implements("FR-170-AC-4")]
+fn prepare_model_graph<'a>(
+    wire: ReplayRequestWire,
+    evidence: GraphReplayEvidence<'a>,
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
     cancel: &'a Cancel,
 ) -> Result<SourceRequest<'a, GraphInput<'a>>, ReplayRefusal> {
+    let GraphReplayEvidence {
+        packages,
+        subject,
+        temporal_clock_selections,
+        provision,
+        expected,
+    } = evidence;
     let subject =
         graph_replay::preflight_graph(wire, packages, subject, provision, expected, reference_budget, identity, replay_limits, cancel)?;
     Ok(SourceRequest {
@@ -85,7 +97,18 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
     match step {
         SourcePhase::Input((wire, packages, subject, selections, provision, expected, reference_budget, identity, limits, cancel)) => {
             prepare_model_graph(
-                wire, packages, subject, selections, provision, expected, reference_budget, identity, limits, cancel,
+                wire,
+                GraphReplayEvidence {
+                    packages,
+                    subject,
+                    temporal_clock_selections: selections,
+                    provision,
+                    expected,
+                },
+                reference_budget,
+                identity,
+                limits,
+                cancel,
             )
             .map(ControlFlow::Continue)
         }

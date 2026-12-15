@@ -1445,7 +1445,7 @@ fn replay_function(
     {
         return Err(ReplayRefusal::UnusedObjectEnvironment);
     }
-    let model = argument::reference_model(&compiled, package);
+    let model = argument::reference_model(compiled, package);
     replay_selected_function(
         request,
         &call,

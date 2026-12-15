@@ -154,10 +154,12 @@ pub fn settle_state_graph(
                 ))
             })?;
             request.replay?.check(
-                subject,
-                Some(instance),
-                occurrence,
-                None,
+                fsl_replay_engine::graph_settlement_replay::GraphReplaySelection {
+                    selected: subject,
+                    instance: Some(instance),
+                    claim: occurrence,
+                    reading: None,
+                },
                 method.limits,
                 request.cancel,
                 owner,

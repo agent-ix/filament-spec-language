@@ -74,7 +74,9 @@ use fsl_replay_certificate_check::certificate::smt::{
 use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult,
 };
-pub use fsl_replay_engine::settlement_replay::{TraceReplayData, TraceReplayRoute};
+pub use fsl_replay_engine::settlement_replay::{
+    ModelTraceReplaySelection, TraceReplayData, TraceReplayRoute,
+};
 
 /// The sole checked selection for a model proof and its independent replay.
 ///
@@ -831,10 +833,12 @@ pub fn settle_model_check(
         |payload, owner| {
             request.replay.and_then(|data| {
                 data.model(
-                    request.certificate,
-                    request.limits,
-                    &request.clocks,
-                    request.reading.as_ref(),
+                    ModelTraceReplaySelection {
+                        selected: request.certificate,
+                        identity: request.limits.identity,
+                        clocks: &request.clocks,
+                        reading: request.reading.as_ref(),
+                    },
                     payload,
                     false,
                     owner,
@@ -876,10 +880,12 @@ pub fn settle_model_check_with_source(
         |payload, owner| {
             request.replay.and_then(|data| {
                 data.model(
-                    request.certificate,
-                    request.limits,
-                    &request.clocks,
-                    request.reading.as_ref(),
+                    ModelTraceReplaySelection {
+                        selected: request.certificate,
+                        identity: request.limits.identity,
+                        clocks: &request.clocks,
+                        reading: request.reading.as_ref(),
+                    },
                     payload,
                     false,
                     owner,
@@ -1347,10 +1353,12 @@ pub fn settle_model_check_over_stutter_closure(
         |payload, owner| {
             request.replay.and_then(|data| {
                 data.model(
-                    certificate,
-                    limits,
-                    &request.clocks,
-                    request.reading.as_ref(),
+                    ModelTraceReplaySelection {
+                        selected: certificate,
+                        identity: limits.identity,
+                        clocks: &request.clocks,
+                        reading: request.reading.as_ref(),
+                    },
                     payload,
                     true,
                     owner,

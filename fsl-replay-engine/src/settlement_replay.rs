@@ -83,12 +83,32 @@ fn fault(cause: &'static str) -> ReplayRefusal {
 
 enum PreparedTraceReplay<'a> {
     Wire {
-        wire: ReplayRequestWire,
+        wire: Box<ReplayRequestWire>,
         supply: Option<HandoffSupply<'a>>,
         emission_selections: Vec<fsl_package_base::TemporalClockSelection>,
         native_clause: bool,
     },
     Retained,
+}
+
+/// Original model replay subject, identity limits and clock selection.
+pub struct ModelTraceReplaySelection<'s, 'p, 'c, 'r> {
+    /// The original checked certificate request.
+    pub selected: &'s CertificateRequest<'p>,
+    /// Identity limits selected by the original model-check request.
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
+    /// The original settlement clock selection.
+    pub clocks: &'c fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
+    /// The selected timing evidence, when present.
+    pub reading: Option<&'r TimedReplay>,
+}
+
+struct TraceWireSubject<'s, 'p, 'e, 'r, P: FamilyPayload> {
+    selected: &'s CheckedSubject<'p>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    envelope: &'e WitnessEnvelope<P>,
+    model: bool,
+    retained_clause: Option<&'r OccurrenceKey>,
 }
 
 impl<'a> TraceReplayData<'a> {
@@ -153,17 +173,20 @@ impl<'a> TraceReplayData<'a> {
     #[implements("FR-1051-AC-43")]
     fn wire<P: FamilyPayload>(
         self,
-        selected: &CheckedSubject<'_>,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        envelope: &WitnessEnvelope<P>,
-        model: bool,
-        retained_clause: Option<&OccurrenceKey>,
+        subject: TraceWireSubject<'_, '_, '_, '_, P>,
         clock_item: CheckItem<'_>,
         native_clocks: &[fsl_package_base::TemporalClockSelection],
         clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
         owner: &mut OutputAdmission,
         cancel: &Cancel,
     ) -> Result<PreparedTraceReplay<'a>, ReplayRefusal> {
+        let TraceWireSubject {
+            selected,
+            identity,
+            envelope,
+            model,
+            retained_clause,
+        } = subject;
         replay::poll_cancel(cancel)?;
         let (package, dependencies, byte_provision, supply, emission_selections) = match (
             self.route,
@@ -299,7 +322,10 @@ impl<'a> TraceReplayData<'a> {
             declared_domains: envelope.declared_domains().to_vec(),
             documents: documents(selected, &self.excluded_documents, owner)?,
         };
-        Ok(PreparedTraceReplay::Wire { wire, supply, emission_selections,
+        Ok(PreparedTraceReplay::Wire {
+            wire: Box::new(wire),
+            supply,
+            emission_selections,
             native_clause: retained_clause.is_some_and(|claim| fsl_replay_certificate_check::certificate::clock_selection::requires_checked_source_replay(selected, claim)),
         })
     }
@@ -308,10 +334,7 @@ impl<'a> TraceReplayData<'a> {
     #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
     pub fn model(
         self,
-        selected: &CertificateRequest<'_>,
-        limits: &fsl_replay_base::limits::model_check_limits::ModelCheckLimits,
-        clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
-        reading: Option<&TimedReplay>,
+        selection: ModelTraceReplaySelection<'_, '_, '_, '_>,
         payload: &TemporalCounterexample,
         stutter: bool,
         owner: &mut OutputAdmission,
@@ -319,16 +342,13 @@ impl<'a> TraceReplayData<'a> {
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         if stutter {
             fsl_replay_certificate_check::certificate::clock_selection::validate_stutter_reading(
-                &selected.subject,
-                selected.item,
-                reading.is_some(),
+                &selection.selected.subject,
+                selection.selected.item,
+                selection.reading.is_some(),
             )?;
         }
         self.model_bound(
-            selected,
-            limits.identity,
-            clocks,
-            reading,
+            selection,
             payload,
             stutter,
             false,
@@ -368,10 +388,12 @@ impl<'a> TraceReplayData<'a> {
             smt_encoding: Default::default(),
         };
         self.model_bound(
-            &request,
-            selected.identity,
-            clocks,
-            Some(&timed),
+            ModelTraceReplaySelection {
+                selected: &request,
+                identity: selected.identity,
+                clocks,
+                reading: Some(&timed),
+            },
             payload,
             false,
             time_lock,
@@ -383,16 +405,19 @@ impl<'a> TraceReplayData<'a> {
     #[implements("FR-1051-AC-43")]
     fn model_bound(
         self,
-        selected: &CertificateRequest<'_>,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
-        reading: Option<&TimedReplay>,
+        selection: ModelTraceReplaySelection<'_, '_, '_, '_>,
         payload: &TemporalCounterexample,
         stutter: bool,
         time_lock: bool,
         owner: &mut OutputAdmission,
         cancel: &Cancel,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+        let ModelTraceReplaySelection {
+            selected,
+            identity,
+            clocks,
+            reading,
+        } = selection;
         let (envelope, target) = self.envelope(payload)?;
         bind_item(selected.item, &envelope)?;
         if time_lock {
@@ -423,11 +448,13 @@ impl<'a> TraceReplayData<'a> {
             _ => None,
         };
         let result = match self.wire(
-            &selected.subject,
-            identity,
-            &envelope,
-            target.is_some(),
-            retained,
+            TraceWireSubject {
+                selected: &selected.subject,
+                identity,
+                envelope: &envelope,
+                model: target.is_some(),
+                retained_clause: retained,
+            },
             selected.item,
             selected.temporal_clock_selections,
             clocks,
@@ -456,6 +483,7 @@ impl<'a> TraceReplayData<'a> {
                         cancel,
                     )?
                 } else {
+                    let wire = *wire;
                     match (supply, target) {
                         (None, Some(target)) => crate::source_replay::replay_model_subject(
                             wire,
@@ -565,11 +593,13 @@ impl<'a> TraceReplayData<'a> {
             emission_selections,
             native_clause: _,
         } = self.wire(
-            &native.model,
-            limits.identity,
-            &envelope,
-            target.is_some(),
-            None,
+            TraceWireSubject {
+                selected: &native.model,
+                identity: limits.identity,
+                envelope: &envelope,
+                model: target.is_some(),
+                retained_clause: None,
+            },
             selected.item.as_ref(),
             selected.temporal_clock_selections,
             clocks,
@@ -579,6 +609,7 @@ impl<'a> TraceReplayData<'a> {
         else {
             return Err(fault("protocol-replay-requires-package"));
         };
+        let wire = *wire;
         let repeat = match selected.item.as_ref() {
             CheckItem::LoopInvariant { repeat } | CheckItem::LoopTermination { repeat } => {
                 Some(repeat)
@@ -619,11 +650,15 @@ impl<'a> TraceReplayData<'a> {
                 None => {
                     crate::source_replay::replay_protocol_model_subject_with_temporal_selections(
                         wire,
-                        native.model.binding.packages,
-                        target.clone(),
-                        occurrence,
-                        &subject,
-                        &envelope,
+                        crate::source_replay::ProtocolReplayEvidence {
+                            packages: native.model.binding.packages,
+                            subject: &subject,
+                            envelope: &envelope,
+                        },
+                        crate::source_replay::ProtocolModelSubjectSelection {
+                            target: target.clone(),
+                            protocol_occurrence: occurrence,
+                        },
                         native.model.reference_budget.clone(),
                         &emission_selections,
                         replay_limits,
@@ -648,10 +683,12 @@ impl<'a> TraceReplayData<'a> {
                 (None, Some(target)) => {
                     crate::source_replay::replay_protocol_trace_from_model_subject(
                         wire,
-                        native.model.binding.packages,
+                        crate::source_replay::ProtocolReplayEvidence {
+                            packages: native.model.binding.packages,
+                            subject: &subject,
+                            envelope: &envelope,
+                        },
                         target,
-                        &subject,
-                        &envelope,
                         native.model.reference_budget.clone(),
                         replay_limits,
                         cancel,
@@ -660,9 +697,11 @@ impl<'a> TraceReplayData<'a> {
                 (None, None) => {
                     crate::source_replay::replay_protocol_trace_with_temporal_selections(
                         wire,
-                        native.model.binding.packages,
-                        &subject,
-                        &envelope,
+                        crate::source_replay::ProtocolReplayEvidence {
+                            packages: native.model.binding.packages,
+                            subject: &subject,
+                            envelope: &envelope,
+                        },
                         native.model.reference_budget.clone(),
                         &emission_selections,
                         replay_limits,

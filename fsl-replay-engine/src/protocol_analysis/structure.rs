@@ -781,7 +781,6 @@ impl GlobalStructure {
     ///
     /// Returns the cancellation cause when a charged comparison is cancelled.
     #[implements("FR-276-AC-7")]
-    #[must_use]
     pub fn merge_with_cancel(
         &self,
         role: &CheckedNodeId,

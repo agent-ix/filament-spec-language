@@ -1181,6 +1181,7 @@ pub use fsl_replay_certificate_check::execute::refusal::causes::{
     ParityBoundRefusal, ScalarIdentityMismatch,
 };
 pub use fsl_replay_engine::source_replay::{
+    GraphSourceReplayEvidence, ProtocolModelSubjectSelection, ProtocolReplayEvidence,
     check_closed_form, check_probability_certificate, check_probability_certificate_package,
     check_probability_certificate_source, replay_model_graph,
     replay_model_graph_with_cancel_and_temporal_selections,
@@ -1189,6 +1190,7 @@ pub use fsl_replay_engine::source_replay::{
     replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_with_temporal_selections,
 };
+pub use fsl_replay_engine::graph_settlement_replay::GraphReplaySelection;
 pub use fsl_replay_settle::hybrid_plugin_proof_record;
 pub use fsl_replay_settle::settle::exact_probabilistic::settle_exact_prob_build_issue;
 pub use fsl_replay_settle::settle::exact_probabilistic::ExactProbBuildRecord;
@@ -1340,7 +1342,7 @@ pub use model_check::settle::{
     settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
     smt_query_digest, try_map_model_diagnostics, GlobalConformanceRequest,
     ModelCheckTerminalRetentionError, ModelSettlementRequest, ProtocolSettlementRequest,
-    SmtProofSettlement, TraceReplayData, TraceReplayRoute, Truth, EXPLICIT_STATE, K_INDUCTION,
+    SmtProofSettlement, ModelTraceReplaySelection, TraceReplayData, TraceReplayRoute, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{

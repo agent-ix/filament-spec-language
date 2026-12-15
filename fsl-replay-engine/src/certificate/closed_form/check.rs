@@ -65,20 +65,22 @@ fn prepare_closed_form<'a>(
     })
 }
 
+type ClosedFormStep<'a> = SourcePhase<
+    (
+        ReplayRequest,
+        &'a ModelPackageInput,
+        &'a fsl_package_base::ObligationIdentity,
+        &'a ClaimTriple,
+        &'a ClosedFormResult,
+        &'a Cancel,
+    ),
+    SourceResult<ClosedFormInput<'a>>,
+>;
+
 /// Read the recompiled task set and independently check the evidence in exact rationals.
 #[implements("FR-248-AC-1", "FR-201-AC-87")]
 pub fn check_closed_form<'a>(
-    step: SourcePhase<
-        (
-            ReplayRequest,
-            &'a ModelPackageInput,
-            &'a fsl_package_base::ObligationIdentity,
-            &'a ClaimTriple,
-            &'a ClosedFormResult,
-            &'a Cancel,
-        ),
-        SourceResult<ClosedFormInput<'a>>,
-    >,
+    step: ClosedFormStep<'a>,
 ) -> Result<ControlFlow<ClosedFormCheck, SourceRequest<'a, ClosedFormInput<'a>>>, CertificateRefusal>
 {
     match step {

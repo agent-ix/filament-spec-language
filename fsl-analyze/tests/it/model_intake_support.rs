@@ -111,10 +111,12 @@ pub(crate) fn replay_model_graph(
     let provision = package_provision(package, &[]);
     fsl_replay::replay_model_graph(
         wire,
-        &packages,
-        subject,
-        &provision,
-        None,
+        fsl_replay::GraphSourceReplayEvidence {
+            packages: &packages,
+            subject,
+            provision: &provision,
+            expected: None,
+        },
         None,
         fsl_replay::ModelCheckLimits::default().identity,
         limits,
@@ -132,11 +134,13 @@ pub(crate) fn replay_model_graph_with_temporal_selections(
     let provision = package_provision(package, selections);
     fsl_replay::replay_model_graph_with_temporal_selections(
         wire,
-        &packages,
-        subject,
+        fsl_replay::GraphSourceReplayEvidence {
+            packages: &packages,
+            subject,
+            provision: &provision,
+            expected: None,
+        },
         selections,
-        &provision,
-        None,
         None,
         fsl_replay::ModelCheckLimits::default().identity,
         limits,
@@ -179,9 +183,11 @@ where
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_protocol_trace_with_temporal_selections(
         wire,
-        &packages,
-        subject,
-        envelope,
+        fsl_replay::ProtocolReplayEvidence {
+            packages: &packages,
+            subject,
+            envelope,
+        },
         reference_budget,
         &[],
         limits,
@@ -206,9 +212,11 @@ where
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_protocol_trace_with_temporal_selections(
         wire,
-        &packages,
-        subject,
-        envelope,
+        fsl_replay::ProtocolReplayEvidence {
+            packages: &packages,
+            subject,
+            envelope,
+        },
         reference_budget,
         selections,
         limits,

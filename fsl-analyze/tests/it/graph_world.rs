@@ -829,11 +829,13 @@ impl World {
         let ReplayResult::ModelGraph(replayed) =
             fsl_replay::replay_model_graph_with_temporal_selections(
                 wire,
-                &packages,
-                &subject,
+                fsl_replay::GraphSourceReplayEvidence {
+                    packages: &packages,
+                    subject: &subject,
+                    provision: &package_provision,
+                    expected: None,
+                },
                 &temporal_clock_selections,
-                &package_provision,
-                None,
                 reference_budget,
                 identity,
                 limits,

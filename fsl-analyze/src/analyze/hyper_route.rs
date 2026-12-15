@@ -1154,11 +1154,13 @@ impl ReplayEnvelope<'_, '_> {
         };
         match fsl_replay::replay_model_graph_with_cancel_and_temporal_selections(
             wire,
-            self.binding.packages,
-            &subject,
+            fsl_replay::GraphSourceReplayEvidence {
+                packages: self.binding.packages,
+                subject: &subject,
+                provision: &package_provision,
+                expected: None,
+            },
             &selections,
-            &package_provision,
-            None,
             super::clause_item::replay_budget(&self.simulation.input),
             self.form.limits.identity,
             self.limits.replay,
