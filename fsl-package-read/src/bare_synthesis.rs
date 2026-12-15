@@ -5,7 +5,9 @@
 use filament_contract_model::{
     BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedTerm, ClaimForm,
 };
-use filament_exact::{Integer, IntegerInterval, NodeKey};
+use filament_exact::{EffectiveId, Integer, IntegerInterval, NodeKey, ValueType};
+
+mod plan;
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
 
@@ -56,6 +58,8 @@ pub struct BareSynthesis {
     satisfies: ReaderProtocolProjection,
     objective: Option<BareSynthesisObjective>,
     owner: std::sync::Arc<()>,
+    plan_type: Option<ValueType>,
+    grammar: Option<EffectiveId>,
 }
 
 impl BareSynthesis {
@@ -211,6 +215,8 @@ impl BarePackage<'_> {
             satisfies,
             objective,
             owner: self.owner(),
+            plan_type: None,
+            grammar: None,
         })
     }
 }

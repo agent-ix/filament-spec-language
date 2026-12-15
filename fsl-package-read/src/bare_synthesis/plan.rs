@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Original package plan terms under the invocation's preparation capability.
+
+use crate::input_preparation::InputPreparation;
+use crate::reader_protocol_projection::preparation::native_expression::NativeExpressionCaller;
+use crate::wire_id::WireGraph;
+use filament_contract_model::{
+    BoundedDomainForm, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind, ClaimForm, ModelForm,
+    SelectedExactIdentity,
+};
+use filament_exact::{IntegerInterval, Meter, ValueType};
+use filament_semantic_value::declaration::CompositeShape;
+use filament_semantic_value::location::ExpressionOwner;
+use std::cell::RefCell;
+
+use super::{BareSynthesis, BareSynthesisObjective};
+use crate::bare::BarePackage;
+use crate::bare_slot::{BareProtocolPreparationError, SlotAdmission, SlotFailure};
+use crate::internal::plan_candidate::reference;
+use crate::protocol_selection::SlotSelectionFailure;
+
+use crate::reader_protocol_projection::{
+    BareWalker, LookupPreparation, ReaderProtocolProjection, ReaderProvision,
+};
+use crate::BareWorld;
+
+impl BarePackage<'_> {
+    /// Read a selected state-model plan declaration using the original world,
+    /// native preparation budget and scalar meter. This projects original
+    /// expressions; it neither checks source nor constructs source graph nodes.
+    ///
+    /// # Errors
+    /// Original selection, world, structural preparation or literal failures.
+    pub(crate) fn project_plan_synthesis_with(
+        &self,
+        declaration: &CheckedNodeId,
+        world: &BareWorld,
+        graph: &WireGraph,
+        input: &mut InputPreparation<'_>,
+        meter: &mut Meter,
+    ) -> Result<BareSynthesis, BareProtocolPreparationError> {
+        if !world.belongs_to(self) {
+            return Err(BareProtocolPreparationError::ForeignWorld);
+        }
+        let package = self.package();
+        let (_, identities) = self.witness()?;
+        let input = RefCell::new(input);
+        let lookup = LookupPreparation::new(&input);
+        let walker = BareWalker::new_with_retained_graph(
+            package,
+            identities,
+            self.equality_decisions(),
+            self.exact_type_projections(),
+            self.dependency_views(),
+            graph,
+            &lookup,
+        )
+        .map_err(BareProtocolPreparationError::Input)?;
+        let caller = NativeExpressionCaller::new(&input, meter, &lookup);
+        let admission = SlotAdmission(Some(&caller));
+        let result = (|| {
+            let selected = caller.key(graph, declaration)?;
+            let malformed = || malformed(&admission, &selected);
+            let node = admission
+                .lookup(package, declaration)?
+                .ok_or_else(malformed)?;
+            if caller.node_kind(package, declaration)?
+                != Some(CheckedNodeKind::Claim(ClaimForm::SynthesisRequest))
+            {
+                return Err(malformed());
+            }
+            let grammar_id = admission
+                .group(&node.body, "grammar")?
+                .and_then(reference)
+                .ok_or_else(malformed)?;
+            if caller.node_kind(package, grammar_id)?
+                != Some(CheckedNodeKind::Model(ModelForm::ObjectType))
+            {
+                return Err(malformed());
+            }
+            let mut grammar = None;
+            for row in identities.declaration_rows() {
+                caller.work(1)?;
+                if caller
+                    .compare_ids(&row.structural_node, grammar_id)?
+                    .is_eq()
+                {
+                    let SelectedExactIdentity::Object(object) = &row.exact_identity else {
+                        return Err(malformed());
+                    };
+                    grammar = Some(caller.copy_effective(object)?);
+                    break;
+                }
+            }
+            let grammar = grammar.ok_or_else(malformed)?;
+            let candidate_id = admission
+                .group(&node.body, "candidate")?
+                .and_then(reference)
+                .ok_or_else(malformed)?;
+            let domain_id = admission
+                .group(&node.body, "domain")?
+                .and_then(reference)
+                .ok_or_else(malformed)?;
+            let satisfies_id = admission
+                .group(&node.body, "satisfies")?
+                .and_then(reference)
+                .ok_or_else(malformed)?;
+            let domain_node = admission
+                .lookup(package, domain_id)?
+                .ok_or_else(malformed)?;
+            if caller.node_kind(package, domain_id)?
+                != Some(CheckedNodeKind::BoundedDomain(
+                    BoundedDomainForm::IntegerRange,
+                ))
+            {
+                return Err(malformed());
+            }
+            let bound = |name| {
+                let term = admission
+                    .group(&domain_node.body, name)?
+                    .ok_or_else(malformed)?;
+                match caller.literal_read(term)?.map(|literal| literal.value) {
+                    Some(CheckedLiteralValue::Integer(value)) => Ok(value),
+                    _ => Err(malformed()),
+                }
+            };
+            let domain =
+                IntegerInterval::new(bound("min")?, bound("max")?).map_err(|_| malformed())?;
+            let candidate = caller.key(graph, candidate_id)?;
+            let satisfies_key = caller.key(graph, satisfies_id)?;
+            let project =
+                |root: &filament_exact::NodeKey| -> Result<ReaderProtocolProjection, SlotFailure> {
+                    let projection = admission.map_projection_result(walker.project_term_with(
+                        root,
+                        std::slice::from_ref(&candidate),
+                        0,
+                        ExpressionOwner::Expression,
+                        &caller,
+                    ))?;
+                    if projection.has_unrepresented_types_with(world.types(), &caller)? {
+                        return Err(malformed());
+                    }
+                    Ok(projection)
+                };
+            let candidate_projection = project(&candidate)?;
+            let candidate_type = caller.copy_type(
+                candidate_projection
+                    .value_type(candidate_projection.root())
+                    .ok_or_else(malformed)?,
+            )?;
+            let ValueType::Composite(record) = &candidate_type else {
+                return Err(malformed());
+            };
+            let record = world
+                .types()
+                .composite(caller.copy_key(record)?)
+                .ok_or_else(malformed)?;
+            if !matches!(record.shape(), CompositeShape::Record(_)) {
+                return Err(malformed());
+            }
+            let satisfies = project(&satisfies_key)?;
+            let candidate_slot = satisfies
+                .local_slot_with(&candidate, &caller)?
+                .ok_or_else(malformed)?;
+            let objective = match admission.group(&node.body, "objective")? {
+                None => None,
+                Some(filament_contract_model::CheckedTerm::Aggregate { members, .. })
+                    if members.is_empty() =>
+                {
+                    None
+                }
+                Some(term) => {
+                    let text = |name| {
+                        let term = admission.group(term, name)?.ok_or_else(malformed)?;
+                        match caller.literal_read(term)?.map(|literal| literal.value) {
+                            Some(CheckedLiteralValue::Text(value)) => Ok(caller.text(value)?),
+                            _ => Err(malformed()),
+                        }
+                    };
+                    let direction = text("direction")?;
+                    let text = text("text")?;
+                    let root = admission
+                        .group(term, "expression")?
+                        .and_then(reference)
+                        .ok_or_else(malformed)?;
+                    let is_candidate = caller.compare_ids(root, candidate_id)?.is_eq();
+                    let root = caller.key(graph, root)?;
+                    Some(BareSynthesisObjective {
+                        direction,
+                        text,
+                        is_candidate,
+                        expression: project(&root)?,
+                    })
+                }
+            };
+            Ok(BareSynthesis {
+                candidate,
+                candidate_slot,
+                domain,
+                satisfies,
+                objective,
+                plan_type: Some(candidate_type),
+                grammar: Some(grammar),
+                owner: self.owner(),
+            })
+        })();
+        crate::reader_protocol_projection::preparation_finish(
+            &caller,
+            result.map_err(|original| admission.error(original)),
+        )
+    }
+}
+
+fn malformed(admission: &SlotAdmission<'_>, selected: &filament_exact::NodeKey) -> SlotFailure {
+    match admission.key_copy(selected) {
+        Ok(key) => SlotFailure::Selection(SlotSelectionFailure::MalformedNode(key).into()),
+        Err(original) => original,
+    }
+}

@@ -14,6 +14,7 @@ pub(super) mod body;
 pub mod caller;
 pub(super) mod equality;
 pub(crate) mod native_type;
+pub(crate) mod native_expression;
 pub(super) mod node_map;
 pub(super) mod protocol_rows;
 #[doc(hidden)]

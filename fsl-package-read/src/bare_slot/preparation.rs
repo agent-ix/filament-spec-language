@@ -20,6 +20,8 @@ pub enum BareProtocolPreparationError {
     Native(Box<DiagnosticStop>),
     /// The supplied original world belongs to a different BarePackage owner.
     ForeignWorld,
+    /// The original package input allowance, codec or cancellation stop.
+    Input(crate::input_preparation::InputPreparationFailure),
 }
 
 impl From<BareSelectionFailure> for BareProtocolPreparationError {
