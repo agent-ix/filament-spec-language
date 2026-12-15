@@ -212,10 +212,6 @@ baseline	fsl-analyze	field	analyze::document::effect_decision::ReceiptLocation::
 baseline	fsl-analyze	field	analyze::document::effect_decision::ReceiptLocation::selector
 baseline	fsl-analyze	field	analyze::document::effect_decision::SelectorRefusal::message
 baseline	fsl-analyze	field	analyze::document::effect_decision::SelectorRefusal::pointer
-baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::family
-baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::node
-baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::note
-baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::request_index
 baseline	fsl-analyze	field	analyze::items::ModelItem::certificate
 baseline	fsl-analyze	field	analyze::items::ModelItem::engines
 baseline	fsl-analyze	field	analyze::items::ModelItem::replay
@@ -1319,7 +1315,6 @@ baseline	fsl-engine-explicit	trait-item	model_check::check::ProtocolFinalizer::u
 baseline	fsl-engine-kernel	field	model_check::product::ProductKey::model
 baseline	fsl-engine-kernel	field	model_check::product::ProductKey::property
 baseline	fsl-engine-kernel	function	claim_family::claim_family
-baseline	fsl-engine-kernel	method	engine_kernel::document_selection::DocumentSelection::of
 baseline	fsl-engine-kernel	method	engine_kernel::document_selection::DocumentSelection::reference
 baseline	fsl-engine-kernel	method	engine_kernel::document_selection::DocumentSelection::wire
 baseline	fsl-engine-kernel	method	model_check::graph::ProductStateId::from_index
@@ -2840,7 +2835,6 @@ baseline	fsl-foundation	method	diagnostic::RefusalRecord::new
 baseline	fsl-foundation	method	diagnostic::budget::BudgetDenial::actual
 baseline	fsl-foundation	method	intake_limits::IntakeLimits::with_input_bytes
 baseline	fsl-foundation	method	intake_limits::IntakeLimits::with_sequence_maximum
-baseline	fsl-foundation	method	qualified_name::QualifiedName::parse
 baseline	fsl-foundation	method	runtime_subject::WorkflowInstanceKey::try_new
 baseline	fsl-foundation	method	runtime_value_path_wire::RuntimeValuePathWire::validate_shape
 baseline	fsl-foundation	method	value_wire::ValueWireContext::object_type
@@ -2850,7 +2844,6 @@ baseline	fsl-foundation	reexport	IntakeLimits::with_input_bytes
 baseline	fsl-foundation	reexport	IntakeLimits::with_sequence_maximum
 baseline	fsl-foundation	reexport	PopulationRef::model
 baseline	fsl-foundation	reexport	PopulationRef::population
-baseline	fsl-foundation	reexport	QualifiedName::parse
 baseline	fsl-foundation	reexport	WorkflowInstanceKey::try_new
 baseline	fsl-foundation	variant	budget::diagnostic::wire::DiagnosticProjectionError::SizeOverflow
 baseline	fsl-inspect	field	query::BoundQuery::options
@@ -2976,10 +2969,7 @@ baseline	fsl-package-read	field	reader_protocol_projection::ReaderProjectedNode:
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProjectedNode::occurrence
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProjectedNode::selected_region
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProjectedNode::term
-baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFunction::body
-baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFunction::body_location
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFunction::name
-baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFunction::parameters
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFunction::result_type
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolParameter::name
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolParameter::node
@@ -7257,7 +7247,6 @@ baseline	fsl-eval	field	simulation::model::frames::judge::Judged::judgement
 baseline	fsl-eval	field	simulation::model::frames::judge::Judged::transition
 baseline	fsl-eval	field	simulation::model::frames::judge::ResolvedStep::result
 baseline	fsl-eval	field	simulation::model::input::BodyReads::literals
-baseline	fsl-eval	field	simulation::model::input::ModelCheckInput::source_packages
 baseline	fsl-eval	field	simulation::model::input::ModelTerminal::declaration
 baseline	fsl-eval	field	simulation::model::input::ModelTerminal::model
 baseline	fsl-eval	field	simulation::model::input::ModelTerminal::node
@@ -7708,10 +7697,8 @@ baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::timed_model
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::with_work_observer
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::invariant_domain_kinds
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::of_source_objects_with_native_budget
-baseline	fsl-eval	method	simulation::model::input::PackageModelInput::prepare_node_key
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::probability_claim_form
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::refinement_world_owner
-baseline	fsl-eval	method	simulation::model::input::PackageModelInput::state_clause_at
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::task_input_refusals
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::task_source_unavailable
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::temporal_clause
