@@ -2114,7 +2114,7 @@ pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row
 }
 
 /// A refused replay: `ReplayRefused` with its code, or `failed` for a
-/// fault.
+/// fault. Cancellation keeps its original cause in the existing stopped row.
 #[implements("FR-127-AC-3")]
 #[implements("FR-1051-AC-43", "FR-128-AC-20")]
 pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettlementError> {
