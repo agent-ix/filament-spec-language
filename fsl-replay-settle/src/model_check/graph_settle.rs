@@ -101,6 +101,7 @@ pub struct GraphSettlementRequest<'a, 's, 'p> {
 /// Only refuting candidate forms can issue a refuted native record; a
 /// caller's holding outcome or replay observation supplies no authority.
 /// The original over-reference moves back to the adapter without copying.
+#[implements("FR-289-AC-3", "FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_graph_refutation(
     instance: StateGraphInstanceOutcome,
     selection: (
@@ -179,6 +180,7 @@ pub fn settle_graph_refutation(
 
 /// Retain the decisive row's original unqualified scope after the independent
 /// native check. A stopped or refused row keeps its original failure priority.
+#[implements("FR-289-AC-3", "FR-1030-AC-13", "FSpec-FR-331-AC-87")]
 fn retain_graph_context(
     record: &mut StateGraphRecord,
     subject: &fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'_>,

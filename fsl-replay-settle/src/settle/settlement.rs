@@ -399,6 +399,7 @@ fn interval_entries(
 }
 
 impl TerminalRecordSettlement for TerminalRecord {
+    #[implements("FR-289-AC-3", "FSpec-FR-331-AC-87")]
     fn of_state_graph(
         request_index: RequestIndex,
         backend: BackendId,

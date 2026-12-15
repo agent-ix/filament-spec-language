@@ -12,6 +12,7 @@ use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use ix_trace_rs::implements;
 
 use super::graph_settle::{record_of, StateGraphMethod};
 use super::settle::{row_inconclusive, row_proof};
@@ -34,6 +35,7 @@ use super::settle::{row_inconclusive, row_proof};
 /// fn observe(record: &StateGraphRecord) -> &TerminalValue { record.value() }
 /// ```
 #[derive(Debug)]
+#[implements("FR-289-AC-3")]
 pub struct StateGraphRecord {
     pub(crate) value: TerminalValue,
     pub(crate) state_constraint: bool,
@@ -55,6 +57,7 @@ pub struct StateGraphRecord {
 
 impl StateGraphRecord {
     /// A run that admitted no decisive instance. This cannot issue a refutation.
+    #[implements("FR-289-AC-3")]
     pub fn inconclusive(
         cause: InconclusiveCause,
         method: &StateGraphMethod,
@@ -67,6 +70,7 @@ impl StateGraphRecord {
 
     /// The provider's holding result. Decisive refutations have a separate
     /// request-taking settlement and cannot be supplied here.
+    #[implements("FR-289-AC-3")]
     pub fn proved(
         basis: ProofBasis,
         certification: Certification,
@@ -85,6 +89,7 @@ impl StateGraphRecord {
     }
 
     /// The unchanged terminal value.
+    #[implements("FR-289-AC-3")]
     pub fn value(&self) -> &TerminalValue {
         &self.value
     }
@@ -147,6 +152,7 @@ impl StateGraphRecord {
 
     /// Retain this closed record's original value and checked context for its
     /// terminal row. Return the same record and native denial on refusal.
+    #[implements("FR-289-AC-3", "FSpec-FR-331-AC-87", "FR-1030-AC-13")]
     pub fn retain_terminal(
         mut self,
         index: RequestIndex,
@@ -175,6 +181,7 @@ impl fsl_replay_base::instance_records::InstanceRecord for StateGraphRecord {
     fn terminal_value(&self) -> &TerminalValue {
         &self.value
     }
+    #[implements("FR-621-AC-25")]
     fn state_constraint(&self) -> bool {
         self.state_constraint
     }

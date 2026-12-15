@@ -2090,6 +2090,7 @@ fn graph_replay_data<'a>(
 /// Keep original acquisition and typed refusal order while the settlement
 /// owner independently issues a refutation. The candidate copy is the same
 /// copy previously passed to replay; its fields move into the native row.
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 fn checked_native_graph_record(
     read: &Run<'_, '_>,
     evidence: Option<&GraphEvidence>,
