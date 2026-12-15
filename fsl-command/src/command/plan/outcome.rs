@@ -311,7 +311,7 @@ fn result_value(
     Ok(match result {
         PlanResult::PackageRefused { request_index, failure: original } => {
             let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the package failure has one result owner")).map_err(NativeRunResultError::from)?;
-            let mut value = super::super::RunError::new(super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value().map_err(NativeRunResultError::from)?;
+            let mut value = super::super::RunError::new(fsl_replay::Operation::Analyze, super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value().map_err(NativeRunResultError::from)?;
             let details = value.as_object_mut().expect("an owned run failure is an object").entry("details").or_insert_with(|| json!({}));
             details.as_object_mut().expect("failure details are an object").insert("request_index".to_owned(), json!(request_index.get()));
             value
