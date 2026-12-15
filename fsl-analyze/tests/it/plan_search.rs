@@ -3261,7 +3261,7 @@ fn lambda_objective_world_for_domain(
 /// Cancellation must survive the new typed addition and offset paths as
 /// requested/deadline cancellation, independently from named accounting stops.
 #[test]
-#[trace("FSpec-FR-801-AC-2", "FSpec-FR-802")]
+#[trace("FSpec-FR-801-AC-2", "FSpec-FR-801-AC-3", "FSpec-FR-802-AC-7")]
 fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     use fsl_engine_plan::plan_search::StepTotal;
     use fsl_replay::plan_certificate::CheckedPlanReader;
