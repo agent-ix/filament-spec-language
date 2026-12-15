@@ -34,6 +34,16 @@ use fsl_replay_base::spine::protocol_structure::vocabulary::StructureError;
 
 use super::profile::{unsupported_construct_for_profile, Profile};
 
+/// Remaining controls for one native branch merge.
+pub struct ProjectionMergeControls<'a> {
+    /// Maximum native merge depth.
+    pub max_depth: u64,
+    /// Accumulated merge calls, updated by the native merge.
+    pub calls: &'a mut u64,
+    /// Original cancellation handle.
+    pub cancel: &'a Cancel,
+}
+
 /// Borrowed facts of the original role-events vector, sorted by the producer.
 pub trait ProjectionRoleEvents {
     /// The number of selected events.
@@ -120,9 +130,7 @@ pub trait ProjectionOperations {
         role: &CheckedNodeId,
         event_index: usize,
         cases: [&CheckedNodeId; 2],
-        max_depth: u64,
-        calls: &mut u64,
-        cancel: &Cancel,
+        controls: ProjectionMergeControls<'_>,
     ) -> Result<Option<BranchMerge>, CancelCause>;
     /// Find the original canonical shortest causal path.
     fn shortest_path(
@@ -371,9 +379,11 @@ pub fn project_accounted<O: ProjectionOperations>(
                             role,
                             event_index,
                             [case_first, case_second],
-                            max_depth,
-                            &mut merge_calls,
-                            cancel,
+                            ProjectionMergeControls {
+                                max_depth,
+                                calls: &mut merge_calls,
+                                cancel,
+                            },
                         )
                         .map_err(ProjectionRefusal::Cancelled)?
                         .ok_or(ProjectionRefusal::Inconsistent(

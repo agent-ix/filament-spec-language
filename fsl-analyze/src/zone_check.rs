@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Facade for EN-6 zone checking, implemented by `fsl-engine-zone`.
 
-pub(crate) use fsl_engine_zone::zone_check::dbm;
 pub use fsl_engine_zone::zone_check::manifest;
 pub(crate) use fsl_engine_zone::zone_check::state_graph_certificate;
 pub use fsl_engine_zone::zone_check::{
@@ -20,9 +19,7 @@ pub use fsl_engine_zone::zone_check::{
     ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest, ZoneReduction, ZoneStats, ZoneStop,
     ZoneUndecided,
 };
-pub(crate) use fsl_engine_zone::zone_check::{
-    check_timed_refinement_retaining_systems, TimedRefinementRun,
-};
+pub(crate) use fsl_engine_zone::zone_check::check_timed_refinement_retaining_systems;
 
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::{
@@ -64,7 +61,7 @@ fn read_back(
     claim: &OccurrenceKey,
     source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    let checked = read_stored_certificate(&built).ok()?;
+    let checked = read_stored_certificate(built).ok()?;
     let wire = match source {
         Some(source) => checked.to_wire_with_source(identity.clone(), source),
         None => checked.to_wire(identity.clone()),

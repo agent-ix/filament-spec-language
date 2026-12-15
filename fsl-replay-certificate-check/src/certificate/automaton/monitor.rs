@@ -37,9 +37,6 @@ pub(crate) trait SafetyAutomaton {
     /// The number of acceptance sets; a safety automaton carries none.
     fn acceptance_sets(&self) -> usize;
 
-    /// The number of automaton states materialized so far.
-    fn state_count(&self) -> usize;
-
     /// The state before position 0's letter.
     ///
     /// # Errors
@@ -56,14 +53,6 @@ pub(crate) trait SafetyAutomaton {
     /// [`AutomatonError::StateLimit`] when reaching a target would exceed the
     /// automaton's limit.
     fn row(&mut self, from: StateId) -> Result<Vec<Transition>, AutomatonError>;
-
-    /// Whether `state` owes an interval eventuality that only a counted
-    /// step can close (ADR-027 PB-3): a pending `eventually` or `until`
-    /// deadline, or one waiting out its lower bound. An explicit automaton
-    /// keeps no counters.
-    fn owes_eventuality(&self, _state: StateId) -> bool {
-        false
-    }
 
     /// The FR-338 elementary configuration of `state`, which only a
     /// translated clause has: an explicit automaton keeps no occurrences.
@@ -88,10 +77,6 @@ impl SafetyAutomaton for &Gba {
         Gba::acceptance_sets(self).len()
     }
 
-    fn state_count(&self) -> usize {
-        Gba::state_count(self)
-    }
-
     fn initial_state(&mut self) -> Result<StateId, AutomatonError> {
         Ok(Gba::INITIAL)
     }
@@ -104,10 +89,6 @@ impl SafetyAutomaton for &Gba {
 impl SafetyAutomaton for Gba {
     fn acceptance_sets(&self) -> usize {
         Self::acceptance_sets(self).len()
-    }
-
-    fn state_count(&self) -> usize {
-        Self::state_count(self)
     }
 
     fn initial_state(&mut self) -> Result<StateId, AutomatonError> {
@@ -127,20 +108,12 @@ impl SafetyAutomaton for PropertyAutomaton {
         self.acceptance_set_count()
     }
 
-    fn state_count(&self) -> usize {
-        self.reached_states()
-    }
-
     fn initial_state(&mut self) -> Result<StateId, AutomatonError> {
         self.initial()
     }
 
     fn row(&mut self, from: StateId) -> Result<Vec<Transition>, AutomatonError> {
         self.transitions(from)
-    }
-
-    fn owes_eventuality(&self, state: StateId) -> bool {
-        PropertyAutomaton::owes_eventuality(self, state)
     }
 
     fn configuration(
@@ -160,20 +133,12 @@ impl<A: SafetyAutomaton + ?Sized> SafetyAutomaton for Box<A> {
         (**self).acceptance_sets()
     }
 
-    fn state_count(&self) -> usize {
-        (**self).state_count()
-    }
-
     fn initial_state(&mut self) -> Result<StateId, AutomatonError> {
         (**self).initial_state()
     }
 
     fn row(&mut self, from: StateId) -> Result<Vec<Transition>, AutomatonError> {
         (**self).row(from)
-    }
-
-    fn owes_eventuality(&self, state: StateId) -> bool {
-        (**self).owes_eventuality(state)
     }
 
     fn configuration(
@@ -207,58 +172,7 @@ pub(crate) struct Monitor<A> {
     subsets: Numbering<BTreeSet<StateId>>,
 }
 
-impl Monitor<PropertyAutomaton> {
-    /// Close a single origin-activated bounded eventuality under false
-    /// extension directly from its real state. Other translations return
-    /// `None`; this operation creates no artificial stutter states.
-    pub(crate) fn bounded_eventually_terminal(
-        &self,
-        state: StateId,
-    ) -> Result<Option<super::BoundedState>, AutomatonError> {
-        if self.automaton.origin_bounded_kind()? != Some(super::BoundedKind::Eventually) {
-            return Ok(None);
-        }
-        let members = self
-            .members(state)
-            .ok_or(AutomatonError::UnknownState { state })?;
-        for member in members {
-            if self.automaton.is_settled(*member)? {
-                return Ok(Some(super::BoundedState::Accept));
-            }
-            self.automaton.bounded_deadline(*member)?;
-        }
-        Ok(Some(super::BoundedState::Reject))
-    }
-}
-
 impl<A: SafetyAutomaton> Monitor<A> {
-    /// Whether the all-false extension of `from` rejects. Reading stops at
-    /// rejection or a repeated monitor state; no model transitions are
-    /// enumerated. This is the bounded profile's terminal closure operation.
-    ///
-    /// # Errors
-    ///
-    /// A state lookup or resource limit failure from the real monitor.
-    pub(crate) fn false_extension_rejects(
-        &mut self,
-        from: StateId,
-    ) -> Result<bool, AutomatonError> {
-        if self.is_rejecting(from)? {
-            return Ok(true);
-        }
-        let mut state = from;
-        let mut seen = BTreeSet::from([state]);
-        loop {
-            state = self.step(state, Letter::default())?;
-            if self.is_rejecting(state)? {
-                return Ok(true);
-            }
-            if !seen.insert(state) {
-                return Ok(false);
-            }
-        }
-    }
-
     /// The monitor of `automaton`, numbering at most `max_states` monitor
     /// states. Nothing of the automaton is read yet.
     ///
@@ -393,11 +307,6 @@ impl<A: SafetyAutomaton> Monitor<A> {
             .iter()
             .map(|member| self.automaton.configuration(*member, max_key_bytes))
             .collect()
-    }
-
-    /// The number of monitor states numbered so far.
-    pub(crate) fn state_count(&self) -> usize {
-        self.subsets.len()
     }
 
     fn members_of(&self, state: StateId) -> Result<Vec<StateId>, AutomatonError> {

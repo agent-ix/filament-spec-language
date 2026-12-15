@@ -5,7 +5,6 @@ mod admission;
 mod bare_cursor;
 mod hyper;
 pub(crate) use hyper::{evaluate_hyper_atom, evaluate_hyper_match_condition};
-mod calls;
 mod carried_sum;
 mod collections;
 mod composite;

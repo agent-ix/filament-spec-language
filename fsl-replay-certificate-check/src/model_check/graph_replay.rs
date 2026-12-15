@@ -143,6 +143,7 @@ pub fn preflight_graph<'a>(
 /// }
 /// ```
 #[implements("FR-170-AC-4", "FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-170-AC-12")]
 #[implements("FR-1051-AC-4", "FR-1051-AC-20")]
 pub fn check_graph(
     input: GraphInput<'_>,
@@ -237,9 +238,27 @@ pub fn check_graph(
             emit: caller.spine.package.emit().with_read(caller.spine.imports),
         },
     };
-    let system = ModelSystem::new_with_cancel(simulation.clone(), cancel)
-        .map_err(ReplayRefusal::Admission)?
-        .with_identity_limits(identity);
+    // The envelope still binds the full simulation. A closed HP-5 path
+    // reads keys and enabled operations only in the quantified model.
+    let system = if let Some(clause) = hyper_clause.filter(|clause| {
+        clause.form() == Some(HyperForm::SingleExistential)
+            && clause.profile() == TemporalProfile::EventPositionFalseExtension
+    }) {
+        let [trace] = clause.quantifiers() else {
+            return Err(fault("an-HP-5-clause-has-one-quantifier"));
+        };
+        let model = package
+            .checked()
+            .model_package_identity(trace.model_alias())
+            .ok_or(ReplayRefusal::ModelGraphMismatch {
+                member: "claim_identity",
+            })?;
+        ModelSystem::for_model_identity_with_cancel(simulation.clone(), model, cancel)
+    } else {
+        ModelSystem::new_with_cancel(simulation.clone(), cancel)
+    }
+    .map_err(ReplayRefusal::Admission)?
+    .with_identity_limits(identity);
     system.cancel_plan_with(cancel);
     // The kind is what the replay resolved, never a caller's say-so: a
     // state-graph claim or a single-existential clause.

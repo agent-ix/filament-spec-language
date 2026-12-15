@@ -41,6 +41,7 @@ struct EqualityRows {
 }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 test_support_api! {
 fn admitted_equality(
     emission: &Emission,

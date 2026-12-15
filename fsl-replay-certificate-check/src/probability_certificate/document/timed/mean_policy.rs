@@ -4,7 +4,6 @@
 use super::super::super::{ProbabilisticSchedulerChoice, ValueRelation};
 use super::*;
 use filament_checked::model::probabilistic::ProbScheduler;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 
 type Policy = BTreeMap<ProbabilityProductKey, Vec<(usize, Rational)>>;

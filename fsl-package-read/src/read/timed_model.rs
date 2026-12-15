@@ -5,8 +5,7 @@ use std::str::FromStr;
 
 use filament_contract_model::{
     CheckedDeclaration, CheckedNodeId, CheckedNodeOwner, CheckedNodeTag, CheckedOccurrence,
-    CheckedOccurrenceRole, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, LiteralKind,
-    TimedModelForm,
+    CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, LiteralKind, TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
@@ -19,7 +18,6 @@ mod input_preparation_tests;
 mod owned_guard_tests;
 pub use funding::TimedModelReadFailure;
 
-pub(crate) use error::ClockPlaces;
 pub use error::TimedModelError;
 
 /// One admitted timed model, reconstructed from its closed graph nodes.
@@ -670,6 +668,7 @@ impl TimedModelNodes {
     }
 
     #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
+    #[cfg(test)]
     pub(crate) fn from_nodes(
         wire_nodes: &[CheckedSemanticNodeV2],
     ) -> Result<Vec<Self>, TimedModelError> {
@@ -1510,14 +1509,17 @@ fn project_place(node: &CheckedSemanticNodeV2) -> Result<CheckedClockPlace, Time
     project_place_funded(node, &funding::Funding::unfunded())
 }
 
+#[cfg(test)]
 fn project_source(node: &CheckedSemanticNodeV2) -> Result<CheckedTimeSource, TimedModelError> {
     project_source_funded(node, &funding::Funding::unfunded())
 }
 
+#[cfg(test)]
 fn project_reset(node: &CheckedSemanticNodeV2) -> Result<ClockResetNode, TimedModelError> {
     project_reset_funded(node, &funding::Funding::unfunded())
 }
 
+#[cfg(test)]
 fn project_constraint(
     node: &CheckedSemanticNodeV2,
 ) -> Result<ClockConstraintNode, TimedModelError> {
@@ -1528,6 +1530,7 @@ fn project_path_step(value: &CheckedTerm) -> Result<ClockPathStep, TimedModelErr
     project_path_step_funded(value, &funding::Funding::unfunded())
 }
 
+#[cfg(test)]
 fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<UrgencyNode, TimedModelError> {
     project_urgency_funded(node, &funding::Funding::unfunded())
 }
@@ -1536,6 +1539,7 @@ fn aggregate(value: &CheckedTerm) -> Result<&[CheckedTerm], TimedModelError> {
     aggregate_funded(value, &funding::Funding::unfunded())
 }
 
+#[cfg(test)]
 fn literal_type(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
     literal_type_funded(value, &funding::Funding::unfunded())
 }

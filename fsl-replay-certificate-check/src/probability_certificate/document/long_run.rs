@@ -3,7 +3,6 @@
 
 use super::*;
 use filament_canonical::{Encode, Error, Sink, Writer};
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 

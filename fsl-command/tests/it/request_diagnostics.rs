@@ -1289,8 +1289,7 @@ fn a_monitor_request_requires_a_trace_unless_it_selects_a_protocol() {
         "invalid request: missing required members /request/models, /request/program, /request/trace, /request/records",
         &json!({"missing": ["/request/models", "/request/program", "/request/trace", "/request/records"]}),
     );
-    let protocol =
-        json!({"format": "native-monitor/1", "request": {"protocol": {"name": "Flow"}}});
+    let protocol = json!({"format": "native-monitor/1", "request": {"protocol": {"name": "Flow"}}});
     assert_refusal(
         Entry::Monitor,
         &protocol,

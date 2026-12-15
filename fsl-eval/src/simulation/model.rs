@@ -3078,10 +3078,33 @@ impl<'a> ModelSystem<'a> {
         request: ModelSimulationRequest<'a>,
         identity: &str,
     ) -> Result<Self, AdmissionFailure> {
+        Self::for_model_identity_scoped(request, identity, None)
+    }
+
+    /// Admit one hyper trace's model with the caller's cancellation token.
+    ///
+    /// # Errors
+    /// As [`Self::for_model_identity`], including cancellation during admission.
+    #[implements("FR-170-AC-12", "FR-1051-AC-43")]
+    pub fn for_model_identity_with_cancel(
+        request: ModelSimulationRequest<'a>,
+        identity: &str,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::for_model_identity_scoped(request, identity, Some(cancel))
+    }
+
+    #[implements("FR-940-AC-61", "FR-170-AC-12")]
+    fn for_model_identity_scoped(
+        request: ModelSimulationRequest<'a>,
+        identity: &str,
+        cancel: Option<&filament_exact::Cancel>,
+    ) -> Result<Self, AdmissionFailure> {
         if request.input.model_selections.len() > 1 {
-            Self::over_model_of(request, identity, true, None)
+            Self::over_model_of(request, identity, true, cancel)
         } else {
-            Self::new(request)
+            let selections = request.input.model_inputs();
+            Self::over(request, selections, cancel, None)
         }
     }
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Facade access to the base crate's checked-body scans.
 
-pub(crate) use fsl_package_base::internal::term_scan::first_literal_type;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use fsl_package_base::internal::term_scan::step_identity_field;
 #[cfg(feature = "test-support")]

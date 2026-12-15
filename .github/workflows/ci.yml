@@ -28,6 +28,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Lints with minimal features
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+      - name: Lints with test support disabled per crate
+        run: make check-test-support-off-clippy
       - name: Native behavior with minimal features
         run: |
           cargo test --locked --workspace --exclude fsl-analyze --no-default-features

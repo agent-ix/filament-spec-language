@@ -1,16 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Why timed-model nodes do not project from, or write to, a checked graph.
 
-use std::collections::BTreeMap;
-
-use filament_contract_model::CheckedNodeId;
-
-use super::CheckedClockPlace;
-
-/// Each node's reading as a clock place.
-#[doc(hidden)]
-pub(crate) type ClockPlaces = BTreeMap<CheckedNodeId, Result<CheckedClockPlace, TimedModelError>>;
-
 /// A timed-model node, edge or term the closed graph form does not admit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{}", self.invariant())]

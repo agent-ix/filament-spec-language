@@ -499,7 +499,6 @@ baseline	function	fsl-jit/src/kernel.rs	run#1	931
 baseline	function	fsl-model-intake/src/model_unit.rs	compile_model_unit_with_causes#1	935
 baseline	function	fsl-model-intake/src/model_unit.rs	read_object#1	350
 baseline	function	fsl-package-read/src/bare_world.rs	world_of#1	327
-baseline	function	fsl-package-read/src/checked_views/hyper/normal.rs	expression#1	324
 baseline	function	fsl-package-write/src/emit.rs	emit_package_nodes#1	963
 baseline	function	fsl-package-write/src/emit.rs	project_clock_union_resets#1	397
 baseline	function	fsl-package-write/src/emit.rs	source_object_rows#1	370

@@ -149,36 +149,56 @@ pub(super) enum Ordering<'a> {
     },
 }
 
+/// Channel metadata retained for recording assessment.
 pub struct Channel<'a> {
+    /// Checked channel name.
     pub name: String,
     pub(super) ordering: Ordering<'a>,
+    /// Checked delivery policy.
     pub delivery: filament_semantic_value::protocol::ChannelDelivery,
+    /// Checked capacity policy.
     pub capacity: filament_semantic_value::protocol::ChannelCapacity,
+    /// Checked overflow policy.
     pub overflow: filament_semantic_value::protocol::ChannelOverflow,
 }
 
+/// Role metadata retained for recording assessment.
 pub struct Role {
+    /// Checked role name.
     pub name: String,
+    /// Whether the checked role is replicated.
     pub replicated: bool,
 }
 
+/// Compensation obligations and their optional package-backed program.
 pub struct Obligations<'a> {
+    /// Checked compensation templates.
     pub compensations: Vec<Compensation<'a>>,
+    /// Package program used to resolve package-backed templates.
     pub package: Option<Box<PackageProtocolProgram<'a>>>,
 }
 
+/// A compensation template from checked source or a checked package.
 pub enum Compensation<'a> {
+    /// Original checked source template.
     Source(&'a filament_checked::model::protocol::CheckedCompensation),
+    /// Template metadata retained from a checked package.
     Package {
+        /// Template index in the package program.
         index: usize,
+        /// Compensated effect node.
         effect: ProtocolNodeId,
+        /// Checked commit policy.
         commit: filament_checked::model::protocol::CheckedCommit,
+        /// Clock named by the template.
         clock: &'a str,
+        /// Checked compensation deadline.
         within: filament_checked::model::protocol::CheckedDeadline,
     },
 }
 
 impl Compensation<'_> {
+    /// Resolve the template name from its original source or package program.
     pub fn name<'view>(
         &'view self,
         obligations: &'view Obligations<'_>,
@@ -193,6 +213,7 @@ impl Compensation<'_> {
         }
     }
 
+    /// Return the compensated effect node.
     pub fn effect(&self) -> ProtocolNodeId {
         match self {
             Self::Source(value) => value.effect(),
@@ -228,22 +249,30 @@ impl Compensation<'_> {
     }
 }
 
+/// An await control from checked source or a checked package.
 pub enum Await<'a> {
+    /// Original checked source control.
     Source(&'a filament_checked::model::protocol::CheckedAwait),
+    /// Control metadata retained from a checked package.
     Package {
+        /// Await control node.
         node: ProtocolNodeId,
+        /// Clock named by the control.
         clock: &'a str,
+        /// Checked await deadline.
         within: filament_checked::model::protocol::CheckedDeadline,
     },
 }
 
 impl Await<'_> {
+    /// Return the await control node.
     pub fn node(&self) -> ProtocolNodeId {
         match self {
             Self::Source(value) => value.node(),
             Self::Package { node, .. } => *node,
         }
     }
+    /// Return the clock named by the control.
     pub fn clock(&self) -> &str {
         match self {
             Self::Source(value) => value.clock(),
@@ -346,18 +375,22 @@ impl ProtocolOrderKeys {
         &self.controls
     }
 
+    /// Resolve a checked control's publication subject.
     pub fn subject(&self, node: ProtocolNodeId) -> Result<NodeSubject, RecordingRefusal> {
         self.controls.get(&node).cloned().ok_or_else(missing_key)
     }
 
+    /// Resolve a checked channel's structural identity.
     pub fn channel(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.channels.get(&index).cloned().ok_or_else(missing_key)
     }
 
+    /// Resolve a checked role's structural identity.
     pub fn role(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.roles.get(&index).cloned().ok_or_else(missing_key)
     }
 
+    /// Resolve a compensation template's structural identity.
     pub fn compensation(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.compensations
             .get(&index)
@@ -365,6 +398,7 @@ impl ProtocolOrderKeys {
             .ok_or_else(missing_key)
     }
 
+    /// Resolve a checked requirement's structural identity.
     pub fn requirement(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.requirements
             .get(&index)
@@ -600,20 +634,34 @@ pub(super) fn package_required_clause(
 }
 /// The assessment's metadata; this is never a rebuilt source protocol.
 pub struct Protocol<'a> {
+    /// Checked structural identities used for publication ordering.
     pub order_keys: ProtocolOrderKeys,
+    /// Checked protocol name.
     pub name: String,
+    /// Whether activation is `on each`.
     pub on_each: bool,
+    /// Checked compensation obligations.
     pub obligations: Obligations<'a>,
+    /// Checked control tree.
     pub controls: CheckedControlTree,
+    /// Mapping from package control nodes to assessment control nodes.
     pub package_control_nodes: Option<std::collections::BTreeMap<ProtocolNodeId, ProtocolNodeId>>,
+    /// Checked role metadata.
     pub roles: Vec<Role>,
+    /// Checked ownership declarations.
     pub owners: Vec<filament_checked::model::protocol::CheckedOwner>,
+    /// Checked via declarations.
     pub vias: Vec<filament_checked::model::protocol::CheckedVia>,
+    /// Checked causal edges.
     pub edges: Vec<filament_checked::model::protocol::CausalEdge>,
+    /// Optional finish node and name.
     pub finish: Option<(ProtocolNodeId, String)>,
     pub(super) slots: Slots<'a>,
+    /// Checked channel metadata.
     pub channels: Vec<Channel<'a>>,
+    /// Checked requirements selected for assessment.
     pub requirements: Vec<Requirement<'a>>,
+    /// Checked await controls.
     pub awaits: Vec<Await<'a>>,
     pub(super) parallels: Vec<Parallel<'a>>,
     /// Each checked `recommend` control and the role that owns it.
@@ -621,6 +669,7 @@ pub struct Protocol<'a> {
 }
 
 impl<'a> Protocol<'a> {
+    /// Retain recording metadata from the original checked source protocol.
     #[implements("FR-895-AC-36", "FSpec-FR-737-AC-16", "FR-895-AC-70")]
     pub fn source(
         source: &'a filament_checked::model::protocol::CheckedProtocol,
@@ -1391,7 +1440,7 @@ pub(super) fn raw_budget_charge(
     budget.accounted_charge(kind, amount, locus).map_err(|_| {
         match fsl_package::NativeRowError::from_budget(budget) {
             Some(error) => RecordingRefusal::native_denial(
-                fsl_package_base::NativeJoinFailure::Rows(error).with_budget(&budget),
+                fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
             ),
             None => RecordingRefusal::fault(
                 "recording-package-original-budget",
@@ -1424,9 +1473,13 @@ fn member<'a>(
     })
 }
 
+/// Checked source or package input used by recording assessment.
 pub enum Input<'a, 'input> {
+    /// Borrowed checked source package.
     Source(&'a fsl_package::CheckedPackage),
+    /// Owned package model-check input.
     Package(Box<ModelCheckInput<'a>>),
+    /// Borrowed package model-check input.
     PackageBorrowed(&'input ModelCheckInput<'a>),
 }
 

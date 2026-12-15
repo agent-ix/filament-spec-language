@@ -487,19 +487,19 @@ pub enum SandboxRun {
 /// Inputs for one bounded sandbox invocation.
 pub struct SandboxInvocation<'a> {
     /// The namespace launcher selected by the host.
-    bubblewrap: &'a Probed,
+    _bubblewrap: &'a Probed,
     /// The executable selected for this phase.
-    tool: &'a Probed,
+    _tool: &'a Probed,
     /// Arguments passed to the executable.
-    args: &'a [OsString],
+    _args: &'a [OsString],
     /// Private workspace mounted read-only in the sandbox.
-    workspace: &'a Path,
+    _workspace: &'a Path,
     /// One child directory mounted writable.
-    writable: &'a Path,
+    _writable: &'a Path,
     /// Host paths and environment roots admitted for this run.
-    host: &'a HostTools,
+    _host: &'a HostTools,
     /// Environment entries passed to the child.
-    environment: &'a [(OsString, OsString)],
+    _environment: &'a [(OsString, OsString)],
 }
 
 impl<'a> SandboxInvocation<'a> {
@@ -514,13 +514,13 @@ impl<'a> SandboxInvocation<'a> {
         environment: &'a [(OsString, OsString)],
     ) -> Self {
         Self {
-            bubblewrap,
-            tool,
-            args,
-            workspace,
-            writable,
-            host,
-            environment,
+            _bubblewrap: bubblewrap,
+            _tool: tool,
+            _args: args,
+            _workspace: workspace,
+            _writable: writable,
+            _host: host,
+            _environment: environment,
         }
     }
 }
@@ -533,21 +533,21 @@ pub fn run_sandboxed(invocation: SandboxInvocation<'_>, budget: &mut EvidenceBud
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (invocation, budget);
-        return SandboxRun::Unavailable(
+        SandboxRun::Unavailable(
             "the evidence sandbox requires Linux namespace isolation".to_owned(),
-        );
+        )
     }
 
     #[cfg(target_os = "linux")]
     {
         let SandboxInvocation {
-            bubblewrap,
-            tool,
-            args,
-            workspace,
-            writable,
-            host,
-            environment,
+            _bubblewrap: bubblewrap,
+            _tool: tool,
+            _args: args,
+            _workspace: workspace,
+            _writable: writable,
+            _host: host,
+            _environment: environment,
         } = invocation;
         let canonical = |path: &Path| -> Result<PathBuf, SandboxPathError> {
             if !path.is_absolute() {

@@ -22,7 +22,9 @@ use thiserror::Error;
 
 use super::{BudgetRefusal, InconclusiveCause, SolverBudget};
 use crate::proof_result::plugin_read::read_plugin_inconclusive_cause;
-use crate::proof_result::{PluginInconclusiveRefused, PluginResultRefusal, TerminalRecord};
+use crate::proof_result::{PluginInconclusiveRefused, PluginResultRefusal};
+#[cfg(test)]
+use crate::proof_result::TerminalRecord;
 
 /// A package document that may nest as deeply as the admitted package does;
 /// dropped without recursing.
@@ -524,7 +526,8 @@ impl AdmittedHybridProcessRequest {
     pub fn read_no_initial_state_result<A>(
         &self,
         entry: &Value,
-    ) -> Result<fsl_replay_base::proof_result::TerminalStorage<A>, HybridProcessRequestRefusal> {
+    ) -> Result<fsl_replay_base::proof_result::TerminalStorage<A>, HybridProcessRequestRefusal>
+    {
         let index = entry["request_index"]
             .as_u64()
             .filter(|index| *index <= MAX_SAFE_COUNT)
@@ -554,8 +557,12 @@ impl AdmittedHybridProcessRequest {
         if !matches!(&cause, InconclusiveCause::NoInitialState) {
             return Err(HybridProcessRequestRefusal::ResultMismatch);
         }
-        fsl_replay_base::proof_result::TerminalStorage::<A>::from_plugin_inconclusive(item.request_index, backend, cause)
-            .map_err(|refusal| HybridProcessRequestRefusal::ResultInconclusive(Box::new(refusal)))
+        fsl_replay_base::proof_result::TerminalStorage::<A>::from_plugin_inconclusive(
+            item.request_index,
+            backend,
+            cause,
+        )
+        .map_err(|refusal| HybridProcessRequestRefusal::ResultInconclusive(Box::new(refusal)))
     }
 }
 

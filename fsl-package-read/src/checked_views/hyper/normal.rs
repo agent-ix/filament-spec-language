@@ -16,7 +16,6 @@ use std::mem::{size_of, size_of_val};
 pub(super) struct Inputs<'a, 'p> {
     pub(super) nodes: &'a Nodes<'p>,
     pub(super) graph: &'a crate::wire_id::WireGraph,
-    pub(super) root: &'a CheckedNodeId,
     /// The admitted kind of a package node.
     pub(super) kind: &'a dyn Fn(&CheckedNodeId) -> Option<CheckedNodeKind>,
 }
@@ -274,15 +273,28 @@ fn encode(
     parts: &[Vec<u8>],
     budget: &mut Budget<'_>,
 ) -> Result<Vec<u8>, BareClauseRefusal> {
-    let size = std::iter::once(tag)
-        .chain(parts.iter().map(Vec::as_slice))
+    segments(tag, parts.iter().map(Vec::as_slice), budget)
+}
+
+#[implements("FR-940-AC-84")]
+fn segments<'a>(
+    tag: &'a [u8],
+    parts: impl Iterator<Item = &'a [u8]> + Clone,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<u8>, BareClauseRefusal> {
+    let fields = std::iter::once(tag).chain(parts);
+    let size = fields
+        .clone()
         .try_fold(0usize, |total, part| {
             total.checked_add(8)?.checked_add(part.len())
         })
         .ok_or_else(|| pending(budget.node, "hyper-normal-form-work"))?;
     budget.charge(size, size)?;
-    let mut bytes = Vec::with_capacity(size);
-    for part in std::iter::once(tag).chain(parts.iter().map(Vec::as_slice)) {
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(size)
+        .map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
+    for part in fields {
         bytes.extend_from_slice(&u64::try_from(part.len()).unwrap_or(u64::MAX).to_be_bytes());
         bytes.extend_from_slice(part);
     }
@@ -365,12 +377,116 @@ fn is_lookup(identity: &str) -> bool {
     identity == "filament.op.model.lookup"
 }
 
-#[implements("FR-176-AC-7")]
+/// Argument labels preserve the written owner even for inherited operations.
+pub(super) enum Slot {
+    Ordinary(usize, usize),
+    Argument {
+        trace: usize,
+        object: String,
+        operation: String,
+        parameter: String,
+    },
+}
+
+impl Slot {
+    #[implements("FR-940-AC-84")]
+    fn normal(
+        &self,
+        swap: Option<(usize, usize)>,
+        budget: &mut Budget<'_>,
+        claim: &OccurrenceKey,
+    ) -> Result<Encoded, BareClauseRefusal> {
+        let &trace = match self {
+            Self::Ordinary(_, trace) | Self::Argument { trace, .. } => trace,
+        };
+        let trace = match swap {
+            Some((first, second)) if trace == first => second,
+            Some((first, second)) if trace == second => first,
+            _ => trace,
+        };
+        let number = |n| {
+            u64::try_from(n)
+                .map(u64::to_be_bytes)
+                .map_err(|_| malformed(claim))
+        };
+        let index = number(trace)?;
+        budget.charge(1, size_of::<usize>())?;
+        let bytes = match self {
+            Self::Ordinary(code, _) => segments(
+                b"slot",
+                [number(*code)?.as_slice(), index.as_slice()].into_iter(),
+                budget,
+            )?,
+            Self::Argument {
+                object,
+                operation,
+                parameter,
+                ..
+            } => segments(
+                b"argument",
+                [
+                    index.as_slice(),
+                    object.as_bytes(),
+                    operation.as_bytes(),
+                    parameter.as_bytes(),
+                ]
+                .into_iter(),
+                budget,
+            )?,
+        };
+        Ok(Encoded {
+            bytes,
+            associative: None,
+            traces: BTreeSet::from([trace]),
+            opaque: false,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Scope {
+    Atom,
+    Conjunct,
+}
+
+#[implements("FR-940-AC-84")]
+fn local(
+    id: &CheckedNodeId,
+    body: &CheckedTerm,
+    locals: &BTreeMap<&CheckedNodeId, BTreeSet<usize>>,
+    scope: Scope,
+    budget: &mut Budget<'_>,
+    claim: &OccurrenceKey,
+) -> Result<Encoded, BareClauseRefusal> {
+    let level = super::group_member(body, "level")
+        .and_then(super::integer)
+        .ok_or_else(|| malformed(claim))?;
+    let traces = locals.get(id).ok_or_else(|| match scope {
+        Scope::Conjunct => malformed(claim),
+        Scope::Atom => pending(id, "hyper-local-binder"),
+    })?;
+    budget.charge(
+        traces.len(),
+        traces.len().saturating_mul(size_of::<Encoded>()),
+    )?;
+    let level = u64::try_from(level)
+        .map_err(|_| malformed(claim))?
+        .to_be_bytes();
+    Ok(Encoded {
+        bytes: encode(b"local", &[budget.copy(&level)?], budget)?,
+        associative: None,
+        traces: traces.clone(),
+        opaque: false,
+    })
+}
+
+#[implements("FR-176-AC-7", "FR-940-AC-84")]
 #[ix_trace_rs::string_edge]
 fn expression(
     inputs: &Inputs<'_, '_>,
     root: &CheckedNodeId,
-    slots: &BTreeMap<CheckedNodeId, (usize, usize)>,
+    slots: &BTreeMap<CheckedNodeId, Slot>,
+    scope: Scope,
     swap: Option<(usize, usize)>,
     budget: &mut Budget<'_>,
     claim: &OccurrenceKey,
@@ -386,31 +502,8 @@ fn expression(
         )?;
         match work {
             Work::Node(id) => {
-                if let Some(&(parameter, trace)) = slots.get(id) {
-                    let trace = match swap {
-                        Some((first, second)) if trace == first => second,
-                        Some((first, second)) if trace == second => first,
-                        _ => trace,
-                    };
-                    values.push(Encoded {
-                        bytes: encode(
-                            b"slot",
-                            &[
-                                u64::try_from(parameter)
-                                    .map_err(|_| malformed(claim))?
-                                    .to_be_bytes()
-                                    .to_vec(),
-                                u64::try_from(trace)
-                                    .map_err(|_| malformed(claim))?
-                                    .to_be_bytes()
-                                    .to_vec(),
-                            ],
-                            budget,
-                        )?,
-                        associative: None,
-                        traces: BTreeSet::from([trace]),
-                        opaque: false,
-                    });
+                if let Some(slot) = slots.get(id) {
+                    values.push(slot.normal(swap, budget, claim)?);
                     continue;
                 }
                 let node = inputs.nodes.get(id).ok_or_else(|| malformed(claim))?;
@@ -419,25 +512,7 @@ fn expression(
                 {
                     pending_work.push(Work::Term(&node.body));
                 } else if (inputs.kind)(id) == Some(CheckedNodeKind::Value(ValueForm::Parameter)) {
-                    let level = super::group_member(&node.body, "level")
-                        .and_then(super::integer)
-                        .ok_or_else(|| malformed(claim))?;
-                    let traces = locals
-                        .get(id)
-                        .ok_or_else(|| pending(id, "hyper-local-binder"))?;
-                    budget.charge(
-                        traces.len(),
-                        traces.len().saturating_mul(std::mem::size_of::<Encoded>()),
-                    )?;
-                    let level = u64::try_from(level)
-                        .map_err(|_| malformed(claim))?
-                        .to_be_bytes();
-                    values.push(Encoded {
-                        bytes: encode(b"local", &[budget.copy(&level)?], budget)?,
-                        associative: None,
-                        traces: traces.clone(),
-                        opaque: false,
-                    });
+                    values.push(local(id, &node.body, &locals, scope, budget, claim)?);
                 } else {
                     values.push(Encoded {
                         bytes: encode(b"declaration", &[inputs.key(id, claim, budget)?], budget)?,
@@ -474,11 +549,19 @@ fn expression(
                 } => {
                     let read = operation.read().map_err(|_| malformed(claim))?;
                     let identity = read.identity;
-                    if (identity.starts_with("filament.op.control.")
-                        && identity != "filament.op.control.let")
-                        || identity.starts_with("filament.op.collection.")
-                    {
-                        return Err(pending(root, "hyper-normal-form-operation"));
+                    match identity {
+                        "filament.op.control.if" if arguments.len() != 3 => {
+                            return Err(malformed(claim));
+                        }
+                        // The ordinary application walk preserves condition,
+                        // then and else order and normalizes all three children.
+                        "filament.op.control.if" | "filament.op.control.let" => {}
+                        _ if identity.starts_with("filament.op.control.")
+                            || identity.starts_with("filament.op.collection.") =>
+                        {
+                            return Err(pending(root, "hyper-normal-form-operation"));
+                        }
+                        _ => {}
                     }
                     // FR-940's opaque table: `lookup` is opaque, and its mode (the
                     // FR-084 absence result) and type argument are part of its tag.
@@ -723,12 +806,12 @@ struct EncodedBody {
     opaque: bool,
 }
 
-#[implements("FR-940-AC-16")]
+#[implements("FR-940-AC-16", "FR-940-AC-84")]
 fn body(
     inputs: &Inputs<'_, '_>,
     formula: &[PackageFormulaNode],
     atoms: &[(usize, filament_exact::NodeKey, usize)],
-    slots: &BTreeMap<CheckedNodeId, (usize, usize)>,
+    slots: &BTreeMap<CheckedNodeId, Slot>,
     swap: Option<(usize, usize)>,
     budget: &mut Budget<'_>,
     claim: &OccurrenceKey,
@@ -755,7 +838,7 @@ fn body(
             }
         }
         let id = found.ok_or_else(|| malformed(claim))?;
-        let value = expression(inputs, id, slots, swap, budget, claim)?;
+        let value = expression(inputs, id, slots, Scope::Atom, swap, budget, claim)?;
         atom_bytes.push(budget.copy(&value.bytes)?);
         by_index.insert(*at, value);
     }
@@ -874,10 +957,10 @@ fn exchange(
 }
 
 /// One `match` conjunct: its condition node and the slot parameter nodes it
-/// reads, each as `(read form, trace index)`.
+/// reads, with their decoded identities.
 pub(super) struct Conjunct<'p> {
     pub(super) root: &'p CheckedNodeId,
-    pub(super) slots: BTreeMap<CheckedNodeId, (usize, usize)>,
+    pub(super) slots: BTreeMap<CheckedNodeId, Slot>,
     /// Whether it reads universal variables only (`mu_U`).
     pub(super) universal: bool,
 }
@@ -891,13 +974,17 @@ pub(super) fn new_budget(node: &CheckedNodeId) -> Budget<'_> {
 }
 
 /// The normal form of each conjunct's condition (FR-174), under no swap.
-#[implements("FR-940-AC-16")]
+#[implements("FR-940-AC-16", "FR-940-AC-84")]
 pub(super) fn conjunct_normals(
     inputs: &Inputs<'_, '_>,
     conjuncts: &[Conjunct<'_>],
     claim: &OccurrenceKey,
+    budget: &mut Budget<'_>,
 ) -> Result<Vec<Vec<u8>>, BareClauseRefusal> {
-    let mut budget = new_budget(inputs.root);
+    budget.charge(
+        conjuncts.len(),
+        conjuncts.len().saturating_mul(size_of::<Vec<u8>>()),
+    )?;
     conjuncts
         .iter()
         .map(|conjunct| {
@@ -905,8 +992,9 @@ pub(super) fn conjunct_normals(
                 inputs,
                 conjunct.root,
                 &conjunct.slots,
+                Scope::Conjunct,
                 None,
-                &mut budget,
+                budget,
                 claim,
             )
             .map(|encoded| encoded.bytes)
@@ -914,8 +1002,44 @@ pub(super) fn conjunct_normals(
         .collect()
 }
 
+/// In-place heap sort can stop at a refused comparison without changing
+/// the ordering relation mid-sort or allocating temporary operand copies.
+#[implements("FR-940-AC-84")]
+fn sort_operands(
+    operands: &mut [Vec<u8>],
+    budget: &mut Budget<'_>,
+) -> Result<(), BareClauseRefusal> {
+    let mut less = |a: &[u8], b: &[u8]| {
+        budget.charge(1 + a.len().min(b.len()), 0)?;
+        Ok::<_, BareClauseRefusal>(a < b)
+    };
+    let mut sift = |heap: &mut [Vec<u8>], mut root: usize| {
+        while root < heap.len() / 2 {
+            let mut child = root * 2 + 1;
+            if child + 1 < heap.len() && less(&heap[child], &heap[child + 1])? {
+                child += 1;
+            }
+            if !less(&heap[root], &heap[child])? {
+                break;
+            }
+            heap.swap(root, child);
+            root = child;
+        }
+        Ok::<_, BareClauseRefusal>(())
+    };
+    for root in (0..operands.len() / 2).rev() {
+        sift(operands, root)?;
+    }
+    for end in (1..operands.len()).rev() {
+        operands.swap(0, end);
+        sift(&mut operands[..end], 0)?;
+    }
+    Ok(())
+}
+
 /// The conjunction of the universal conjuncts under `swap`, and whether an
 /// opaque node reads a trace variable.
+#[implements("FR-940-AC-84")]
 fn mu_universal(
     inputs: &Inputs<'_, '_>,
     conjuncts: &[Conjunct<'_>],
@@ -923,24 +1047,36 @@ fn mu_universal(
     budget: &mut Budget<'_>,
     claim: &OccurrenceKey,
 ) -> Result<(Vec<u8>, bool), BareClauseRefusal> {
-    let mut operands = Vec::new();
+    budget.charge(
+        conjuncts.len(),
+        conjuncts.len().saturating_mul(size_of::<Vec<u8>>()),
+    )?;
+    let mut operands = Vec::with_capacity(conjuncts.len());
     let mut opaque = false;
     for conjunct in conjuncts.iter().filter(|conjunct| conjunct.universal) {
-        let encoded = expression(inputs, conjunct.root, &conjunct.slots, swap, budget, claim)?;
+        let encoded = expression(
+            inputs,
+            conjunct.root,
+            &conjunct.slots,
+            Scope::Conjunct,
+            swap,
+            budget,
+            claim,
+        )?;
         opaque |= encoded.opaque;
         operands.push(encoded.bytes);
     }
-    operands.sort();
+    sort_operands(&mut operands, budget)?;
     Ok((encode(b"conjunction", &operands, budget)?, opaque))
 }
 
-#[implements("FR-174-AC-5", "FR-940-AC-82")]
+#[implements("FR-174-AC-5", "FR-940-AC-82", "FR-940-AC-84")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn copy_group_with_budget(
     inputs: Inputs<'_, '_>,
     formula: &[PackageFormulaNode],
     atoms: &[(usize, filament_exact::NodeKey, usize)],
-    slots: &BTreeMap<CheckedNodeId, (usize, usize)>,
+    slots: &BTreeMap<CheckedNodeId, Slot>,
     quantifiers: &[PackageHyperQuantifier],
     conjuncts: &[Conjunct<'_>],
     claim: &OccurrenceKey,
@@ -1046,6 +1182,138 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    #[trace("FR-940-AC-84")]
+    #[test]
+    fn argument_identity_preserves_segments_and_swaps_only_the_trace() {
+        let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
+            "package": "test", "path": ["claim"], "ordinal": 0
+        }))
+        .unwrap();
+        let graph = crate::wire_id::WireGraph::new([&root]).unwrap();
+        let claim = OccurrenceKey::new(
+            graph.key(&root).unwrap(),
+            filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+        );
+        let mut budget = new_budget(&root);
+        let ordinary = Slot::Ordinary(1, 0)
+            .normal(None, &mut budget, &claim)
+            .unwrap();
+        assert_eq!(
+            ordinary.bytes,
+            encode(
+                b"slot",
+                &[1_u64.to_be_bytes().to_vec(), 0_u64.to_be_bytes().to_vec()],
+                &mut budget
+            )
+            .unwrap()
+        );
+        let argument = |trace, object: &str, operation: &str, parameter: &str| Slot::Argument {
+            trace,
+            object: object.into(),
+            operation: operation.into(),
+            parameter: parameter.into(),
+        };
+        let left = argument(0, "AB", "C", "DE");
+        let swapped = left.normal(Some((0, 1)), &mut budget, &claim).unwrap();
+        assert_eq!(swapped.traces, BTreeSet::from([1]));
+        assert_eq!(
+            swapped.bytes,
+            argument(1, "AB", "C", "DE")
+                .normal(None, &mut budget, &claim)
+                .unwrap()
+                .bytes
+        );
+        for other in [
+            left,
+            argument(1, "A", "BC", "DE"),
+            argument(1, "AB", "CD", "E"),
+            Slot::Ordinary(2, 1),
+        ] {
+            assert_ne!(
+                swapped.bytes,
+                other.normal(None, &mut budget, &claim).unwrap().bytes
+            );
+        }
+    }
+
+    #[trace("FR-940-AC-84")]
+    #[test]
+    fn argument_normals_and_swap_spend_one_cumulative_allowance() {
+        let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
+            "package": "test", "path": ["claim"], "ordinal": 0
+        }))
+        .unwrap();
+        let graph = crate::wire_id::WireGraph::new([&root]).unwrap();
+        let claim = OccurrenceKey::new(
+            graph.key(&root).unwrap(),
+            filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+        );
+        let nodes = BTreeMap::new();
+        let rows = [1, 0].map(|trace| Conjunct {
+            root: &root,
+            slots: BTreeMap::from([(
+                root.clone(),
+                Slot::Argument {
+                    trace,
+                    object: "C".into(),
+                    operation: "setTo".into(),
+                    parameter: "n".into(),
+                },
+            )]),
+            universal: true,
+        });
+        let quantifiers = ["a", "b"].map(|variable| PackageHyperQuantifier {
+            variable: variable.to_owned(),
+            kind: fsl_forms::QuantifierKind::Forall,
+            alias: "M".into(),
+            fairness: vec![],
+        });
+        let run = |budget: &mut Budget<'_>, swaps: bool| {
+            let inputs = Inputs {
+                nodes: &nodes,
+                graph: &graph,
+                kind: &|_| None,
+            };
+            // A successful earlier join consumes a nonzero prefix on both axes.
+            budget.charge(31, 47)?;
+            let normals = conjunct_normals(&inputs, &rows, &claim, budget)?;
+            assert_ne!(normals[0], normals[1]);
+            if swaps {
+                let (_, group) = copy_group_with_budget(
+                    inputs,
+                    &[PackageFormulaNode::Constant(true)],
+                    &[],
+                    &BTreeMap::new(),
+                    &quantifiers,
+                    &rows,
+                    &claim,
+                    budget,
+                )?;
+                assert_eq!(group.generators().len(), 1);
+            }
+            Ok::<_, BareClauseRefusal>(())
+        };
+        for swaps in [false, true] {
+            let mut budget = new_budget(&root);
+            let (work, storage) = (budget.work, budget.storage);
+            run(&mut budget, swaps).unwrap();
+            let (work, storage) = (work - budget.work, storage - budget.storage);
+            run(
+                &mut Budget {
+                    node: &root,
+                    work,
+                    storage,
+                },
+                swaps,
+            )
+            .unwrap();
+            for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
+                assert!(matches!(run(&mut Budget {node:&root,work,storage}, swaps),
+                    Err(BareClauseRefusal::Pending { fact:"hyper-normal-form-work", node }) if node == root));
+            }
+        }
+    }
+
     #[trace("FR-940-AC-82")]
     #[test]
     #[allow(
@@ -1134,7 +1402,6 @@ mod tests {
                 Inputs {
                     nodes: &nodes,
                     graph: &graph,
-                    root: &root,
                     kind: &|_| None,
                 },
                 &formula,

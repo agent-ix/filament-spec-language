@@ -1300,7 +1300,7 @@ impl<'g> Expander<'g> {
                 function,
                 node: state.body(),
                 frame: 0,
-                locus: in_body_locus(&locus, function, state.body().id().index()),
+                locus: in_body_locus(locus, function, state.body().id().index()),
             },
             meter,
             vec![Frame { slots }],

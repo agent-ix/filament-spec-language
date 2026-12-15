@@ -76,6 +76,7 @@ impl RegistrySnapshot {
         self.registry.candidates_for_evidence(kind, evidence, None)
     }
 
+    #[cfg(test)]
     fn build_registrations(
         registrations: impl IntoIterator<Item = BackendDescriptor>,
         mut register: impl FnMut(

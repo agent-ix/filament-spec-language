@@ -355,7 +355,12 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
         .as_array()
         .unwrap()
         .iter()
-        .chain(item["counterexample"]["loop"].as_array().into_iter().flatten())
+        .chain(
+            item["counterexample"]["loop"]
+                .as_array()
+                .into_iter()
+                .flatten(),
+        )
         .map(|step| &step["transition"]["recommendation"])
         .find(|record| record["type"] == "protocol-recommendation")
         .expect("counterexample carries the recommendation")
@@ -367,9 +372,12 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
         "effect_request":{},"transport_receipt":{},"lineage":{}});
     case.write("wrong-receipt.json", receipt.to_string().as_bytes());
     let reference = json!({"authority":"receipt-authority","identity":"wrong-receipt"});
-    prove["request"]["documents"].as_array_mut().unwrap().push(json!({
-        "file":"wrong-receipt.json","identity":reference
-    }));
+    prove["request"]["documents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "file":"wrong-receipt.json","identity":reference
+        }));
     prove["request"]["items"][0]["effect_decisions"] = json!([reference]);
     let source_bound_path = case.json("prove-source-bound.json", &prove);
     packaged["request"] = prove["request"].clone();

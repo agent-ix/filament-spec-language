@@ -27,7 +27,7 @@ mod reader;
 mod wire;
 mod witness;
 
-pub(crate) use reader::{box_advance, box_hull, box_tube, box_within};
+pub(crate) use reader::{box_advance, box_tube};
 pub use reader::{Fired, HybridBox, InitialHull, ModelReader, ReadStop};
 pub use wire::{read_certificate, CertificateRefusal, Expect, HybridCertificate, RefusalCode};
 pub use wire::{
@@ -205,43 +205,8 @@ pub fn check_certificate(
     check_with(graph, claim, certificate, coverage, trace, meter, true)
 }
 
-/// Every rule of `flowpipe` except the containment half of rule `initial`
-/// (the first box covering the initial states), for a provider that wants to
-/// know whether a sub-box of the initial states still meets the claim's
-/// violation. It settles nothing: a core settlement uses
-/// [`check_certificate`] only.
-///
-/// # Errors
-///
-/// As [`check_certificate`].
-#[doc(hidden)]
-pub(crate) fn probe_flowpipe_claim(
-    graph: &SourceCheckedGraph,
-    claim: &CheckedHybridClaim,
-    certificate: &HybridCertificate,
-    coverage: &ProofCoverage,
-    meter: &mut HybridReplayMeter,
-) -> Result<ProbeOutcome, HybridReplayRefusal> {
-    Ok(
-        match check_with(
-            graph,
-            claim,
-            certificate,
-            Some(coverage),
-            None,
-            meter,
-            false,
-        )? {
-            CertificateOutcome::Rejected(Rejection {
-                rule: Rule::Claim, ..
-            }) => ProbeOutcome::ClaimRejected,
-            _ => ProbeOutcome::NotRejected,
-        },
-    )
-}
-
-/// What [`probe_flowpipe_claim`] found. It is never a proof: the initial
-/// containment was not checked.
+/// An interval claim probe's result without initial containment. It is never
+/// a proof.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProbeOutcome {
     /// The claim rule rejects the flowpipe.

@@ -32,8 +32,7 @@ use super::{check_clause_admitted, ClauseCheck, CompiledRun};
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_engine::execute::{
     check_envelope_target, clone_witness_with_funding, consumed, separate,
-    separating_records_equal_with_funding, separation_refusal, settle_separation,
-    stopped_reason, wrong_target, SeparationOutcome,
+    separating_records_equal_with_funding, settle_separation, wrong_target,
 };
 use fsl_replay_engine::compile_entry::recompile;
 use fsl_replay_certificate_check::execute::recompile::{request_limits, Recompiled};
@@ -41,25 +40,19 @@ use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_base::identity::DefinitionSourceRef;
 use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::result::{
-    DecidingElement, EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict,
-    SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessArmResult, WitnessCheck,
+    EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict,
+    SeparatingWitnessRecord, WitnessArmResult, WitnessCheck,
     WitnessFailure,
 };
-use fsl_replay_spine::spine::{CallOutcome, CallRefusal, CallValue};
-use fsl_replay_spine::spine::call::convert_outcome;
+use fsl_replay_spine::spine::{CallOutcome, CallValue};
 use super::ClauseDisposition;
 use fsl_replay_base::target::{ReplayEntry, TargetMember};
 use fsl_replay_base::result::StateClauseCounterexample;
 use fsl_replay_base::witness::EnvelopeSource;
 use fsl_replay_base::witness::WitnessEnvelope;
-use filament_eval::{CallFailure, FamilyOutcome};
-use filament_exact::{Meter, Outcome};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::source::Source;
-use fsl_foundation::QualifiedName;
-use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::model::observation::AdmittedObservations;
 
 /// FR-122 Outputs: an FR-072 result on the envelope's arm, with the
 /// identities the replay kept: the source unit's reference, the

@@ -221,6 +221,11 @@ impl From<fsl_eval::simulation::ExpansionStop> for Halt {
     }
 }
 
+type CombineDigitalInstances = fn(
+    NonZeroUsize,
+    &mut dyn FnMut() -> Result<Option<InstanceVerdict<ModelCheckOutcome>>, DigitalRefusal>,
+) -> Result<Option<Combined<ModelCheckOutcome>>, DigitalRefusal>;
+
 /// FR-243's digital-clock producer run over `request`.
 ///
 /// The caller supplies faithful instance combination: pull verdicts in canonical
@@ -242,10 +247,7 @@ pub fn run_digital<L: ModelLetters>(
     fingerprint: Option<FingerprintOptions>,
     ceiling: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-    combine_instances: fn(
-        NonZeroUsize,
-        &mut dyn FnMut() -> Result<Option<InstanceVerdict<ModelCheckOutcome>>, DigitalRefusal>,
-    ) -> Result<Option<Combined<ModelCheckOutcome>>, DigitalRefusal>,
+    combine_instances: CombineDigitalInstances,
 ) -> Result<DigitalCheckOutcome, DigitalRefusal> {
     if ceiling == Some(0) {
         return Err(DigitalRefusal::SpillMemoryCeiling);

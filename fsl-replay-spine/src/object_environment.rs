@@ -14,7 +14,7 @@ pub use crate::request::ObjectEnvironmentRef;
 pub use fsl_semantics::model::observation::{
     EnvironmentLabels, EnvironmentModel, EnvironmentObject, EnvironmentPopulation,
 };
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 const MEMBER: &str = "object_environment";
 const LABELS: [&str; 2] = ["authority", "identity"];

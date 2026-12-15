@@ -14,13 +14,15 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{
-    Cancel, Integer, IntegerDecimalBudget, ObjectReference, Rational, Reservation, Value,
+    Cancel, Integer, IntegerDecimalBudget, ObjectReference, Rational, Value,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
+#[cfg(feature = "test-support")]
+use fsl_eval::simulation::model::ModelKeyBudget;
 use fsl_eval::simulation::model::{
-    ClockValuation, ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem, PredicateReading,
+    ClockValuation, ModelKeyError, ModelSimState, ModelSystem, PredicateReading,
     TimedState, TimedStop, TimedSystem,
 };
 use fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl;

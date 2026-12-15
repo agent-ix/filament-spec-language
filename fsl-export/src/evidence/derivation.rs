@@ -71,6 +71,7 @@ impl ReplayDerivation {
     }
 
     /// Consume this derivation without its original initial observation.
+    #[cfg(feature = "test-support")]
     pub(crate) fn without_initial(mut self) -> Self {
         self.initial = None;
         self

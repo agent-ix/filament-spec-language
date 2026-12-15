@@ -488,7 +488,7 @@ fn copy_inconclusive(cause: &InconclusiveCause) -> Option<InconclusiveCause> {
         InconclusiveCause::PremiseUnproved { premise, result } => {
             Some(InconclusiveCause::PremiseUnproved {
                 premise: *premise,
-                result: result.clone(),
+                result: *result,
             })
         }
         InconclusiveCause::ProofNotCertified {
@@ -540,7 +540,7 @@ fn kept_cause(
             let copied = match cause {
                 IncompleteCause::TimedOut => IncompleteCause::TimedOut,
                 IncompleteCause::Cancelled { source } => IncompleteCause::Cancelled {
-                    source: source.clone(),
+                    source: *source,
                 },
                 IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
                 IncompleteCause::LimitReached {

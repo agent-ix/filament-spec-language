@@ -406,7 +406,7 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
     let rate = filament_exact::Rational::new(1_i64.into(), 500_i64.into()).unwrap();
     let zero = filament_exact::Rational::from_integer(0_i64.into());
     let plan = MonitorPlanWire {
-        clause: &key,
+        clause: key,
         formula,
         counter: "counter",
         counter_width_bits: 12,

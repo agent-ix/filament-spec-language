@@ -3019,7 +3019,6 @@ baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_form_fo
 baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_run_form
 baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_run_form_for_use
 baseline	fsl-package-read	method	bare_terminal::BarePackage::terminal_declarations
-baseline	fsl-package-read	method	checked_views::hyper::BarePackage::hyper_clause_form
 baseline	fsl-package-read	method	checked_views::mapping::Classification::selection
 baseline	fsl-package-read	method	checked_views::subject::TemporalSubjectView::clock
 baseline	fsl-package-read	method	checked_views::subject::TemporalSubjectView::formula

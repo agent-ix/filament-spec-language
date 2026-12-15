@@ -1225,7 +1225,7 @@ pub(in crate::emit::tests) fn tc134_selections(
     for temporal in graph.checked().temporal_clauses() {
         selections.push((
             crate::emit::tests::node_id(temporal.identity()),
-            crate::emit::tests::temporal_span(&graph, temporal),
+            crate::emit::tests::temporal_span(graph, temporal),
         ));
     }
     for (hyper, facts) in graph

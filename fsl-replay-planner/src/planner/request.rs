@@ -1813,11 +1813,10 @@ fn find_fixed_point_result(
             .checked_add(1)
             .ok_or_else(|| Fault::invalid("/guarantees".to_owned()))?;
         validate_fixed_point_candidate(base, result.key(), candidate_sources, pool_index)?;
-        if result.key() == expected {
-            if matched.replace(pool_index).is_some() {
+        if result.key() == expected
+            && matched.replace(pool_index).is_some() {
                 return Err(Fault::invalid(format!("/guarantees/{pool_index}")).into());
             }
-        }
     }
     matched
         .map(PoolResultSearch::Found)

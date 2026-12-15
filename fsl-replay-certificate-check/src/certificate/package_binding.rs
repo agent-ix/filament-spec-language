@@ -14,14 +14,14 @@ use filament_contract_model::CheckedPackageV2;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_package_read::checked_views;
-use fsl_package_read::source_read::resolve_clause_root;
-use fsl_package_read::bare::BarePackage;
 use fsl_package_base::CheckedPackage;
 use fsl_package_base::{
     AnalysisEmission, EmissionGraph, EmissionIdentityKind, EmitRefusal, EmittedPackage,
     PackageProvision, V2ReadLimits,
 };
+use fsl_package_read::bare::BarePackage;
+use fsl_package_read::checked_views;
+use fsl_package_read::source_read::resolve_clause_root;
 use fsl_package_read::{
     resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, ClauseRootUnresolved,
 };
@@ -208,7 +208,7 @@ fn read_back(
             return Ok(Read::Retained(Box::new(graph.clone())))
         }
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
-            return Err(ClauseRootRefusal::Cancelled(cause.clone()))
+            return Err(ClauseRootRefusal::Cancelled(*cause))
         }
         AnalysisEmission::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()))
