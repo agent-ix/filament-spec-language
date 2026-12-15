@@ -2,7 +2,7 @@
 //! Bound induction evidence across repeated occurrences and provider invocations.
 
 use super::*;
-use filament_exact::{Origin, Role, ValueType};
+use filament_exact::ValueType;
 use fsl_route::ProviderParty;
 
 const EXTENT: ExtentClassification = ExtentClassification::Unbounded {
@@ -10,6 +10,7 @@ const EXTENT: ExtentClassification = ExtentClassification::Unbounded {
 };
 
 fn induction_fixture(property: bool, base: bool) -> Fixture {
+    let property = if property { "x = x" } else { "x != x" };
     let (package, source) = crate::value_validity_support::package_with_source(&format!(
         "predicate P using v(x: Integer): Boolean {{ {property} }}
          predicate B using v(x: Integer): Boolean {{ {base} }}
@@ -24,7 +25,12 @@ fn induction_fixture(property: bool, base: bool) -> Fixture {
         .node(property.identity().clone())
         .and_then(|node| node.function_body())
         .unwrap();
-    let claim = OccurrenceKey::new(body, Origin::new(Role::new("declaration"), 0));
+    let (_, origin, _) = package
+        .checker_record()
+        .occurrences()
+        .find(|(node, origin, _)| *node == body && origin.role().as_str() == "declaration")
+        .expect("the selected property has a declaration occurrence");
+    let claim = OccurrenceKey::new(body, origin);
     Fixture {
         package,
         source,
