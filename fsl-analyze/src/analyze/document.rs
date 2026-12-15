@@ -3704,6 +3704,7 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
 /// FR-620's default items: one per checked claim and kind, the claims in
 /// source order across every declaration family, followed by the derived
 /// items of the model subject.
+#[implements("FR-224-AC-9")]
 fn default_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -4110,6 +4111,7 @@ fn derived_claim(
 /// model is weak and an access is non-atomic, a `race-freedom` item.
 #[implements("FSpec-FR-336-AC-20", "FSpec-FR-368-AC-14")]
 #[implements("FSpec-FR-521-AC-2")]
+#[implements("FR-224-AC-7", "FR-224-AC-8", "FR-224-AC-9")]
 fn protocol_derived_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -6138,6 +6140,7 @@ struct Negotiation {
 /// Negotiate `items` with `negotiate`, reading the package through `reads`:
 /// the one negotiation both routes share.
 #[implements("FR-633-AC-1", "FR-633-AC-2", "FR-633-AC-3")]
+#[implements("FR-224-AC-9")]
 fn negotiate_items(
     items: Vec<ResolvedItem>,
     negotiate: &dyn Negotiate,

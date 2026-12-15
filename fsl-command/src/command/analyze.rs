@@ -2704,6 +2704,7 @@ fn source_protocol_control_ordinals(
 #[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-940-AC-65")]
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+#[implements("FR-224-AC-9")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,

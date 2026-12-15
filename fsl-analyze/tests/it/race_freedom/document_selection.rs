@@ -117,6 +117,7 @@ fn delayed_rmw_document_selection_on_source_and_strict_package() {
 
 /// The candidate receivers are x and y, even though IsX will only admit x.
 /// Limit selection alone and rerun the same request at the default bound.
+#[trace("FR-224-AC-9")]
 #[test]
 fn stopped_candidate_selection_never_returns_a_partial_item_list() {
     use crate::analyze_cli_support::{Fr290, Run};

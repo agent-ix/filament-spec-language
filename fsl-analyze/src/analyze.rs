@@ -1055,6 +1055,7 @@ impl EngineBounds {
     /// [`AnalyzeRefusal::EngineConflict`], [`AnalyzeRefusal::CallerBound`], or
     /// [`AnalyzeRefusal::ProtocolSelection`] for an incomplete obligation scan.
     #[implements("FR-255-AC-25", "FR-255-AC-49")]
+    #[implements("FR-224-AC-9")]
     pub fn admit_items(
         &self,
         selections: &[document::ItemSelection],
@@ -2613,6 +2614,7 @@ impl AnalyzeRefusal {
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-237-AC-16")]
     #[implements("FR-255-AC-68")]
+    #[implements("FR-224-AC-9")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::ProtocolSelection { stop, bound } => {

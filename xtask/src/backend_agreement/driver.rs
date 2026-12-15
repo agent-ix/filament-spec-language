@@ -369,6 +369,7 @@ struct CompiledVector {
 }
 
 #[implements("FR-940-AC-77")]
+#[implements("FR-224-AC-9")]
 fn retain_resolution(
     vector: &Vector,
     resolved: Vec<ResolvedItem>,

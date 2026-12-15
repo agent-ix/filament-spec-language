@@ -516,6 +516,7 @@ impl CommandLimits {
 
     /// `limits` with each set setting it carries replaced.
     #[implements("FR-281-AC-26")]
+    #[implements("FR-224-AC-9")]
     pub(super) fn apply_to_analyze(&self, limits: &mut AnalyzeLimits) {
         #[cfg(feature = "test-support")]
         {
