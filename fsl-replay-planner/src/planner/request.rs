@@ -94,6 +94,7 @@ pub(crate) enum PremiseRecord {
 }
 
 impl PremiseRecord {
+    #[implements("FR-289-AC-3")]
     pub(crate) fn value(&self) -> &TerminalValue {
         match self {
             Self::Native(record) => record.value(),
@@ -101,6 +102,7 @@ impl PremiseRecord {
         }
     }
 
+    #[implements("FR-289-AC-3")]
     pub(super) fn cause_value(&self) -> Option<Value> {
         match self {
             Self::Native(record) => fsl_replay_outcome::outcome::cause_value(record),
@@ -117,7 +119,7 @@ impl PremiseResult {
 
     /// A premise result built in process from FSL's own terminal record: its
     /// certification, `certified` included, is the record's.
-    #[implements("FR-530-AC-12")]
+    #[implements("FR-530-AC-12", "FR-289-AC-3")]
     pub fn from_record(item: PremiseItem, record: TerminalRecord) -> Self {
         let certification = record.value().certification();
         Self {
