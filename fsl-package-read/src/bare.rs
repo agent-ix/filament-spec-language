@@ -222,7 +222,7 @@ impl<'p> BarePackage<'p> {
         }
         for artifact in artifacts {
             self.dependency_views
-                .push(Self::new(&artifact.package).with_supply(
+                .push(Self::new(&artifact.package).with_canonical_bytes(&artifact.bytes).with_supply(
                     BareSupply {
                         identities: &artifact.identities,
                         equality: Some(&artifact.equality),
