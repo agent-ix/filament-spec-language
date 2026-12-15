@@ -128,6 +128,7 @@ impl RefinementReplayOutput {
         self.replay_row_value()
     }
 
+    #[implements("FR-630-AC-15", "FSpec-FR-323-AC-53")]
     fn replay_row_value(&self) -> Result<Value, CauseCodecError> {
         self.validate_shape()?;
         Ok(match self {

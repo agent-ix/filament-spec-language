@@ -656,6 +656,7 @@ impl TimedModelNodes {
         Self::project_admitted_funded(package, preparation)
     }
 
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn project_admitted_funded(
         package: &CheckedPackageV2,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
