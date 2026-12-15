@@ -227,7 +227,7 @@ fn producer_native_join_refusal(
 /// #     projection_bytes: u64::MAX,
 /// # };
 /// # let key = site.site.declaration.clone();
-/// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation","revision_namespace":"test-revisions","revision":"test-revision-1"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
+/// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
 /// # let pre_snapshot = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"ix://test/pre"},"observation":"pre","invocation":{"authority":"test","identity":"ix://test/invocation"},"populations":[]}"#.to_vec();
 /// let wire = ReplayRequestWire {
 ///     certificate: None,
@@ -330,7 +330,7 @@ fn producer_native_join_refusal(
 /// #     projection_bytes: u64::MAX,
 /// # };
 /// # let key = site.site.declaration.clone();
-/// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation","revision_namespace":"test-revisions","revision":"test-revision-1"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
+/// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
 /// # let pre_snapshot = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"ix://test/pre"},"observation":"pre","invocation":{"authority":"test","identity":"ix://test/invocation"},"populations":[]}"#.to_vec();
 /// let wire = ReplayRequestWire {
 ///     certificate: None,

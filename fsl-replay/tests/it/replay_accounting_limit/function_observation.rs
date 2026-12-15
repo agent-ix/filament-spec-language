@@ -3,22 +3,27 @@
 
 use super::{request, ReplayLimits, ReplayRefusal, ReplayRequestWire, SOURCE};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_replay::{EvaluatedValue, InputSettlement, ReplayJob, ReplayResult, ReplayRoute};
+use fsl_replay::{
+    EvaluatedValue, InputSettlement, InvocationIdentityCause, ReplayJob, ReplayRequestRefusal,
+    ReplayResult, ReplayRoute, ReplaySource, Witness, WitnessSettlement,
+};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn fixture() -> ReplayRequestWire {
-    let mut wire = request(SOURCE, "p", 7);
+    let wire = request(SOURCE, "p", 7);
     let reference = wire.source_invocation.as_ref().unwrap();
     assert_eq!(wire.invocation.as_ref(), Some(reference));
     assert_eq!(reference.revision_namespace, "test-revisions");
     assert_eq!(reference.revision, "test-revision-1");
-    let mut document: Value = serde_json::from_slice(&wire.documents[0]).unwrap();
-    document["identity"] = json!({
-        "authority": reference.authority,
-        "identity": reference.identity,
-    });
-    wire.documents[0] = serde_json::to_vec(&document).unwrap();
+    let document: Value = serde_json::from_slice(&wire.documents[0]).unwrap();
+    assert_eq!(
+        document["identity"],
+        json!({
+            "authority": reference.authority,
+            "identity": reference.identity,
+        })
+    );
     wire
 }
 
@@ -73,4 +78,188 @@ fn source_replay_accepts_a_two_label_invocation_document() {
 #[test]
 fn strict_replay_accepts_a_two_label_invocation_document() {
     assert_input(fixture(), true);
+}
+
+fn with_witness(mut wire: ReplayRequestWire) -> ReplayRequestWire {
+    let ReplaySource::Input(assignments) = &wire.source else {
+        panic!("an input fixture supplies the original parameter key")
+    };
+    let parameter = fsl_replay_base::test_support::pn(&assignments[0].parameter);
+    wire.source = ReplaySource::Witness(
+        Witness::parse(format!("<<<assertion|p|c|{parameter}=7>>>")).unwrap(),
+    );
+    wire
+}
+
+fn assert_refusal(wire: ReplayRequestWire, expected: ReplayRequestRefusal) {
+    for arm in [with_witness(wire.clone()), wire] {
+        for package in [false, true] {
+            let refusal = run(arm.clone(), package).expect_err("invalid provenance refused");
+            assert_eq!(refusal.code(), expected.code(), "{refusal:?}");
+            assert_eq!(refusal.cause(), Some("invalid-value"), "{refusal:?}");
+            assert_eq!(
+                refusal.pointer().as_deref(),
+                expected.pointer(),
+                "{refusal:?}"
+            );
+            let ReplayRefusal::Request(found) = refusal else {
+                panic!("expected a request refusal: {refusal:?}");
+            };
+            assert_eq!(found, expected);
+        }
+    }
+}
+
+fn observation_failure(cause: InvocationIdentityCause) -> ReplayRequestRefusal {
+    ReplayRequestRefusal::ObservationIdentity {
+        pointer: "/replay/observation",
+        cause,
+    }
+}
+
+fn edit_document(wire: &mut ReplayRequestWire, index: usize, edit: impl FnOnce(&mut Value)) {
+    let mut document: Value = serde_json::from_slice(&wire.documents[index]).unwrap();
+    edit(&mut document);
+    wire.documents[index] = serde_json::to_vec(&document).unwrap();
+}
+
+#[trace(
+    "FR-071-AC-33",
+    "FSpec-FR-197-AC-23",
+    "FSpec-FR-197-AC-24",
+    "FSpec-FR-197-AC-29"
+)]
+#[test]
+fn both_revision_labels_are_external_and_must_match_on_both_routes() {
+    let mut wire = fixture();
+    for namespace in [false, true] {
+        let reference = wire.invocation.as_mut().unwrap();
+        if namespace {
+            reference.revision_namespace = "different-namespace".to_owned();
+        } else {
+            reference.revision = "different-revision".to_owned();
+        }
+        assert_refusal(
+            wire.clone(),
+            ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/invocation",
+                cause: InvocationIdentityCause::Invalid,
+            },
+        );
+        wire.source_invocation = wire.invocation.clone();
+        for package in [false, true] {
+            assert_input(wire.clone(), package);
+            let ReplayResult::Witness(result) = run(with_witness(wire.clone()), package).unwrap()
+            else {
+                panic!("the witness transcript selects the witness arm");
+            };
+            assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
+            assert_eq!(
+                result.settlement(),
+                WitnessSettlement::ReproducedWithEvaluatedWitness
+            );
+        }
+    }
+}
+
+#[trace(
+    "FR-071-AC-33",
+    "FSpec-FR-197-AC-25",
+    "FSpec-FR-197-AC-27",
+    "FSpec-FR-197-AC-28",
+    "FSpec-FR-197-AC-29"
+)]
+#[test]
+fn both_routes_require_the_selected_invocation_and_its_bound_pre_snapshot() {
+    let original = fixture();
+    for index in [0, 1] {
+        let mut missing = original.clone();
+        missing.documents.remove(index);
+        assert_refusal(
+            missing,
+            observation_failure(InvocationIdentityCause::SourceUnavailable),
+        );
+    }
+
+    let mut bound = original.clone();
+    let reference = bound.invocation.as_ref().unwrap();
+    let pair = json!({"authority": reference.authority, "identity": reference.identity});
+    edit_document(&mut bound, 1, |snapshot| snapshot["invocation"] = pair);
+    for package in [false, true] {
+        assert_input(bound.clone(), package);
+    }
+    let invalid = observation_failure(InvocationIdentityCause::Invalid);
+    for label in ["authority", "identity"] {
+        let mut wrong = bound.clone();
+        edit_document(&mut wrong, 1, |snapshot| {
+            snapshot["invocation"][label] = json!("foreign")
+        });
+        assert_refusal(wrong, invalid.clone());
+    }
+    let mut changed_observation = original.clone();
+    changed_observation.observation.as_mut().unwrap().identity = "other-pre".to_owned();
+    assert_refusal(changed_observation, invalid);
+}
+
+#[trace("FR-071-AC-33", "FSpec-FR-197-AC-27", "FSpec-FR-197-AC-29")]
+#[test]
+fn invocation_header_is_exactly_the_selected_pair_on_both_routes() {
+    let original = fixture();
+    let invalid = observation_failure(InvocationIdentityCause::Invalid);
+    let reference = original.invocation.as_ref().unwrap();
+    for label in ["authority", "identity"] {
+        let mut keyed = original.clone();
+        edit_document(&mut keyed, 0, |document| {
+            document["identity"][label] = json!("foreign")
+        });
+        keyed.byte_provision.push((
+            reference.authority.clone(),
+            reference.identity.clone(),
+            keyed.documents.remove(0),
+        ));
+        assert_refusal(keyed, invalid.clone());
+    }
+    for (label, value) in [
+        ("revision_namespace", &reference.revision_namespace),
+        ("revision", &reference.revision),
+        ("extra", &reference.identity),
+    ] {
+        let mut extra = original.clone();
+        edit_document(&mut extra, 0, |document| {
+            document["identity"][label] = json!(value)
+        });
+        assert_refusal(extra, invalid.clone());
+    }
+    let mut old = original.clone();
+    edit_document(&mut old, 0, |document| {
+        document["identity"]["revision_namespace"] = json!(reference.revision_namespace);
+        document["identity"]["revision"] = json!(reference.revision);
+    });
+    assert_refusal(old, invalid);
+}
+
+#[trace("FSpec-FR-197-AC-26", "FSpec-FR-197-AC-29")]
+#[test]
+fn both_routes_compare_selected_document_bytes_across_provisions() {
+    let original = fixture();
+    for index in [0, 1] {
+        let mut repeated = original.clone();
+        let bytes = &original.documents[index];
+        let document: Value = serde_json::from_slice(bytes).unwrap();
+        let pair = &document["identity"];
+        repeated.byte_provision.push((
+            pair["authority"].as_str().unwrap().to_owned(),
+            pair["identity"].as_str().unwrap().to_owned(),
+            bytes.clone(),
+        ));
+        for package in [false, true] {
+            assert_input(repeated.clone(), package);
+        }
+        // Equivalent JSON with different raw bytes is still a conflict.
+        let mut conflict = repeated.clone();
+        conflict.byte_provision.last_mut().unwrap().2.push(b' ');
+        assert_refusal(conflict, ReplayRequestRefusal::IdentityContentConflict);
+        repeated.documents[index].push(b' ');
+        assert_refusal(repeated, ReplayRequestRefusal::IdentityContentConflict);
+    }
 }

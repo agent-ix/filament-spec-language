@@ -1765,7 +1765,7 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         .clone();
     let invocation_bytes = serde_json::to_vec(&json!({
         "format":"filament.state.invocation/v1",
-        "identity":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},
+        "identity":{"authority":source_invocation.authority,"identity":source_invocation.identity},
         "context":"fixture","operation":"negative","self":null,
         "pre":{"identity":{"authority":observation.authority,"identity":observation.identity}}
     })).unwrap();
@@ -2175,10 +2175,16 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
     snapshot["observation"] = json!("current");
     replace_snapshot_artifact(&mut wrong_role, serde_json::to_vec(&snapshot).unwrap());
 
+    // Keep each altered document under the original caller-selected provision key.
     let mut wrong_header = original.clone();
     let mut invocation: Value = serde_json::from_slice(&wrong_header.documents[0]).unwrap();
-    invocation["identity"]["revision"] = json!("another-revision");
+    invocation["identity"]["identity"] = json!("another-invocation");
     replace_invocation_artifact(&mut wrong_header, serde_json::to_vec(&invocation).unwrap());
+
+    let mut extra_revision = original.clone();
+    let mut invocation: Value = serde_json::from_slice(&extra_revision.documents[0]).unwrap();
+    invocation["identity"]["revision"] = json!("another-revision");
+    replace_invocation_artifact(&mut extra_revision, serde_json::to_vec(&invocation).unwrap());
 
     let mut wrong_request_observation = original.clone();
     wrong_request_observation
@@ -2203,6 +2209,7 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
         ("wrong invocation kind", wrong_kind),
         ("wrong snapshot role", wrong_role),
         ("invocation header mismatch", wrong_header),
+        ("extra invocation revision", extra_revision),
         ("request observation mismatch", wrong_request_observation),
         ("changed invocation pre reference", changed_pre),
     ] {
