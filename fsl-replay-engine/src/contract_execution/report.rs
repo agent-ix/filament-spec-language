@@ -276,6 +276,7 @@ fn package_record<'r, 'p>(
     })
 }
 
+#[implements("FR-146-AC-8")]
 fn query_part(selected: &ContractClaim) -> Result<Option<QueryPart>, ContractRefusal> {
     Ok(match &selected.target {
         fsl_replay_base::contract_check::vocabulary::ContractSubject::Simulation { row } => {
@@ -290,6 +291,7 @@ fn query_part(selected: &ContractClaim) -> Result<Option<QueryPart>, ContractRef
     })
 }
 
+#[implements("FR-289-AC-3", "FSpec-FR-485-AC-6")]
 fn issued_refusal<'r, 'p>(
     request: &'r ContractReplayRequest<'p>,
     selected: ContractClaim,
