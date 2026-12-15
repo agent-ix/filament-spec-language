@@ -279,7 +279,7 @@ fn monitor_failure(
     }
     RecordingRefusal::fault(
         "requirement-evaluation",
-        format!("requirement `{name}` could not be evaluated: {failure:?}"),
+        format!("requirement `{name}` could not be evaluated"),
     )
 }
 
@@ -320,9 +320,7 @@ fn package_requirement(
         &filament_exact::NodeKey,
     ),
     records: &[String],
-    budget: Option<
-        std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
-    >,
+    budget: Option<std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>>,
     name: &str,
     closed: bool,
     cancel: &filament_exact::Cancel,
@@ -336,23 +334,24 @@ fn package_requirement(
             .collect(),
     );
     let input = owner.input();
-    let report = fsl_replay::spine::run_package_sampled(&fsl_replay::spine::PackageSampledRequest {
-        package: bare,
-        sources: &[],
-        ledger: None,
-        progress_capacity: fsl_replay::spine::SpineLimits::default()
-            .progress
-            .covered_positions,
-        evaluator: bare.into(),
-        name,
-        clause: Some((clause, key)),
-        types: input.types,
-        trace: &trace,
-        authenticated: None,
-        native_join_budget: budget,
-        cancel,
-        accounting,
-    });
+    let report =
+        fsl_replay::spine::run_package_sampled(&fsl_replay::spine::PackageSampledRequest {
+            package: bare,
+            sources: &[],
+            ledger: None,
+            progress_capacity: fsl_replay::spine::SpineLimits::default()
+                .progress
+                .covered_positions,
+            evaluator: bare.into(),
+            name,
+            clause: Some((clause, key)),
+            types: input.types,
+            trace: &trace,
+            authenticated: None,
+            native_join_budget: budget,
+            cancel,
+            accounting,
+        });
     let report = report.map_err(|error| {
         if let Some(cause) = cancel.cause() {
             return cancelled(cause);
@@ -367,7 +366,13 @@ fn package_requirement(
 
 /// Interpret the original clause report on both routes. The recording
 /// engine applies closure to missing evidence after temporal evaluation.
-#[implements("FR-895-AC-8", "FR-895-AC-67", "FR-895-AC-68", "FR-895-AC-72", "FR-895-AC-73")]
+#[implements(
+    "FR-895-AC-8",
+    "FR-895-AC-67",
+    "FR-895-AC-68",
+    "FR-895-AC-72",
+    "FR-895-AC-73"
+)]
 fn temporal_verdict(
     name: &str,
     disposition: &fsl_replay::spine::ClauseDisposition,
@@ -414,9 +419,13 @@ fn temporal_verdict(
         | V::SharedFamilyIncomplete(_)
         | V::SharedWindowFamilyIncomplete(_) => Err(RecordingRefusal::fault(
             "requirement-evaluation",
-            format!("requirement `{name}` could not be decided: {verdict:?}"),
+            undecided_requirement_detail(name),
         )),
     }
+}
+
+fn undecided_requirement_detail(name: &str) -> String {
+    format!("requirement `{name}` could not be decided")
 }
 
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
@@ -652,6 +661,33 @@ mod tests {
     use fsl_replay::NativeProtocolPrefixRefusal;
     use ix_trace_rs::trace;
     use std::sync::{Arc, Mutex};
+
+    #[trace("FR-895-AC-67")]
+    #[test]
+    fn monitor_failure_detail_omits_debug_variant_payload() {
+        let failure = fsl_foundation::diagnostic::StageFailure::Refused(
+            fsl_monitor::monitor::MonitorRefusal::UnknownClause {
+                name: "Safety".to_owned(),
+            },
+        );
+        let refusal = super::monitor_failure("Safety", failure);
+        let detail = refusal.to_string();
+        assert!(
+            detail.contains("requirement `Safety` could not be evaluated"),
+            "{detail}"
+        );
+        assert!(!detail.contains("UnknownClause"), "{detail}");
+        assert!(!detail.contains('{') && !detail.contains('}'), "{detail}");
+    }
+
+    #[trace("FR-895-AC-67")]
+    #[test]
+    fn undecided_requirement_detail_has_no_temporal_variant_or_braces() {
+        let detail = super::undecided_requirement_detail("Safety");
+        assert_eq!(detail, "requirement `Safety` could not be decided");
+        assert!(!detail.contains("FamilyIncomplete"), "{detail}");
+        assert!(!detail.contains('{') && !detail.contains('}'), "{detail}");
+    }
 
     fn with_original(
         work: u64,
