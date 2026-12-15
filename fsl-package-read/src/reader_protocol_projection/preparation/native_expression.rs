@@ -406,7 +406,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             value,
             type_id,
             index,
-            Some(&mut **self.meter.borrow_mut()),
+            Some(&mut *self.meter.borrow_mut()),
             Some(self),
         );
         self.check()?;
