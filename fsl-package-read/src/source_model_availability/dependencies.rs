@@ -8,12 +8,12 @@ use std::collections::HashMap;
 
 struct Traversal<'a, 'b>(&'a mut InputPreparation<'b>);
 impl CheckedTraversalBudget for Traversal<'_, '_> {
-    type Error = PendingPackageForm;
+    type Error = SourceModelInputReadError;
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
         self.0
             .charge(event)
-            .map_err(|stop| PendingPackageForm::Preparation(stop.into()))
+            .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))
     }
 }
 
@@ -30,17 +30,17 @@ impl Positions<'_, '_> {
         target: &CheckedNodeId,
         preparation: &mut InputPreparation<'_>,
         row: usize,
-    ) -> Result<Option<usize>, PendingPackageForm> {
+    ) -> Result<Option<usize>, SourceModelInputReadError> {
         let key = self
             .package
             .package()
             .structural_key_with_budget(target, preparation, locus(row))
             .map_err(|error| match error {
                 CheckedNodeComparisonError::Budget(stop) => {
-                    PendingPackageForm::Preparation(stop.into())
+                    SourceModelInputReadError::Preparation(stop.into())
                 }
                 CheckedNodeComparisonError::Allocation { requested, source } => {
-                    PendingPackageForm::Preparation(InputPreparationFailure::Graph(
+                    SourceModelInputReadError::Preparation(InputPreparationFailure::Graph(
                         fsl_package_base::wire_id::NativeWireGraphError::NativeAllocation {
                             requested,
                             source,
@@ -60,7 +60,7 @@ fn edge(
     source: usize,
     target: &CheckedNodeId,
     preparation: &mut InputPreparation<'_>,
-) -> Result<(), PendingPackageForm> {
+) -> Result<(), SourceModelInputReadError> {
     // Do not deduplicate: each repeated reference is an original traversal and
     // retained edge, even when the later fixed-point visit has seen its target.
     charge(preparation, source, NativeJoinChargeKind::Work, 1)?;
@@ -75,7 +75,7 @@ fn edge(
 fn indices<'a, 'package>(
     package: &'a BarePackage<'package>,
     preparation: &mut InputPreparation<'_>,
-) -> Result<(Positions<'a, 'package>, Vec<Vec<usize>>), PendingPackageForm> {
+) -> Result<(Positions<'a, 'package>, Vec<Vec<usize>>), SourceModelInputReadError> {
     let mut rows = HashMap::new();
     let mut reverse = Vec::new();
     for row in 0..package.package().resolved_graph().nodes.len() {
@@ -91,9 +91,9 @@ fn indices<'a, 'package>(
                 bytes: std::mem::size_of::<(*const CheckedNodeId, usize)>(),
                 locus: locus(row),
             })
-            .map_err(|stop| PendingPackageForm::Preparation(stop.into()))?;
+            .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
         rows.try_reserve(1).map_err(|error| {
-            PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+            SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
                 WireGraphPreparationError::Allocation(error),
             ))
         })?;
@@ -107,7 +107,7 @@ fn graph_edges(
     positions: &Positions<'_, '_>,
     reverse: &mut [Vec<usize>],
     preparation: &mut InputPreparation<'_>,
-) -> Result<(), PendingPackageForm> {
+) -> Result<(), SourceModelInputReadError> {
     for (row, node) in positions
         .package
         .package()
@@ -124,7 +124,7 @@ fn graph_edges(
             .map_err(|error| match error {
                 CheckedReferenceTraversalError::Budget(original) => original,
                 CheckedReferenceTraversalError::Allocation { requested } => {
-                    PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+                    SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
                         WireGraphPreparationError::References(
                             CheckedReferenceTraversalError::Allocation { requested },
                         ),
@@ -142,7 +142,7 @@ fn unit_edges(
     reverse: &mut [Vec<usize>],
     units: &[(String, Vec<CheckedNodeId>)],
     preparation: &mut InputPreparation<'_>,
-) -> Result<(), PendingPackageForm> {
+) -> Result<(), SourceModelInputReadError> {
     for (row, (_, declarations)) in units.iter().enumerate() {
         charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
         let Some(first) = declarations.first() else {
@@ -170,7 +170,7 @@ fn affected(
     positions: &Positions<'_, '_>,
     reverse: &[Vec<usize>],
     preparation: &mut InputPreparation<'_>,
-) -> Result<Vec<Option<usize>>, PendingPackageForm> {
+) -> Result<Vec<Option<usize>>, SourceModelInputReadError> {
     let mut affected = Vec::new();
     let mut pending = Vec::new();
     for row in 0..reverse.len() {
@@ -214,7 +214,7 @@ fn task_edge(
     row: usize,
     claim: &filament_contract_model::CheckedSchedulabilityClaimRef<'_>,
     declaring: &CheckedNodeId,
-) -> Result<(), PendingPackageForm> {
+) -> Result<(), SourceModelInputReadError> {
     charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
     let Some(index) = positions
         .find(declaring, preparation, row)?
@@ -235,7 +235,7 @@ fn task_edge(
                 claim.declaration(),
                 preparation,
             )
-            .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
+            .map_err(|error| SourceModelInputReadError::Preparation(error.into()))?;
         }
     }
     charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
@@ -250,7 +250,7 @@ fn task_edges(
     positions: &Positions<'_, '_>,
     affected: &[Option<usize>],
     preparation: &mut InputPreparation<'_>,
-) -> Result<(), PendingPackageForm> {
+) -> Result<(), SourceModelInputReadError> {
     for (row, claim) in positions
         .package
         .package()
@@ -290,7 +290,7 @@ pub(super) fn read(
     units: &[(String, Vec<CheckedNodeId>)],
     preparation: &mut InputPreparation<'_>,
     supplied_keys: Option<&WireGraph>,
-) -> Result<(), PendingPackageForm> {
+) -> Result<(), SourceModelInputReadError> {
     let (positions, mut reverse) = indices(package, preparation)?;
     graph_edges(&positions, &mut reverse, preparation)?;
     unit_edges(&positions, &mut reverse, units, preparation)?;
@@ -305,7 +305,7 @@ pub(super) fn read(
             &graph.operand_rows,
             preparation,
         )
-        .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
+        .map_err(|error| SourceModelInputReadError::Preparation(error.into()))?;
         &owned_keys
     };
     for (row, index) in affected.iter().enumerate() {
@@ -314,12 +314,12 @@ pub(super) fn read(
         let node = &graph.nodes[row].node_id;
         let key = keys
             .try_key_native(node, preparation)
-            .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
+            .map_err(|error| SourceModelInputReadError::Preparation(error.into()))?;
         charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
         for original in output.dependents.keys() {
             for _ in 0..2 {
                 fsl_package_base::wire_id::compare_node_ids_native(original, node, preparation)
-                    .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
+                    .map_err(|error| SourceModelInputReadError::Preparation(error.into()))?;
             }
         }
         output
@@ -331,7 +331,7 @@ pub(super) fn read(
     for (row, ((node, ordinal), index)) in output.task_dependents.iter().enumerate() {
         let key = keys
             .try_key_native(node, preparation)
-            .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
+            .map_err(|error| SourceModelInputReadError::Preparation(error.into()))?;
         key_index::insert_task(
             &mut output.task_keys,
             key,

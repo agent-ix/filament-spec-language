@@ -7,7 +7,6 @@ use fsl_command::command::{self, CheckInputs};
 use fsl_forms::cst::{self, CompleteCause, CompleteCode};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::compile_model_unit;
-use fsl_replay::Operation;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -171,10 +170,7 @@ fn original_effective_identity_reaches_native_requests() {
         .err()
         .expect("sibling redefiners expose no executable view");
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(Operation::Package),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
     assert_eq!(error.category().exit_code(), 20, "{outcome}");
@@ -786,14 +782,9 @@ fn format_cases(directory: &Path) -> [(String, String, &'static str); 2] {
     ]
 }
 
-fn assert_selected_model_format_refusal(
-    error: &command::RunError,
-    operation: Operation,
-    file: &str,
-    reason: &str,
-) {
+fn assert_selected_model_format_refusal(error: &command::RunError, file: &str, reason: &str) {
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(operation))
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
             .expect("model format refusal outcome serializes"),
     )
     .expect("model format refusal outcome is JSON");
@@ -916,10 +907,8 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         .expect("Ghost refuses");
     let ghost = refusal(&ghost_error);
     let ghost_outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &ghost_error.outcome_document(Operation::Package),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&ghost_error.outcome_document())
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(ghost["code"], "missing_declaration", "{ghost}");
@@ -944,10 +933,8 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         "{not_a_unit}"
     );
     let not_a_unit_outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &not_a_unit_error.outcome_document(Operation::Package),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&not_a_unit_error.outcome_document())
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -973,10 +960,8 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
     let malformed = refusal(&malformed_error);
     assert_eq!(malformed["code"], "invalid_model_binding", "{malformed}");
     let malformed_outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &malformed_error.outcome_document(Operation::Package),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&malformed_error.outcome_document())
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -1081,7 +1066,7 @@ object Cell { relationship owns: Cell [0, 2] inverse ownedBy [0, 2]; }
                 Err(error) => {
                     let outcome: Value = serde_json::from_slice(
                         &fsl_command::outcome_format::outcome_document_bytes(
-                            &error.outcome_document(Operation::Package),
+                            &error.outcome_document(),
                         )
                         .unwrap(),
                     )
@@ -1246,10 +1231,8 @@ fn canonical_relationship_candidates_refuse_without_order_or_kind_precedence() {
                     .all(|key| key.package == "test/relationship-export"));
                 assert_eq!(&RELATIONSHIP_PROTOCOL[span.start..span.end], "M::owns");
                 let outcome: Value = serde_json::from_slice(
-                    &fsl_command::outcome_format::outcome_document_bytes(
-                        &error.outcome_document(Operation::Package),
-                    )
-                    .unwrap(),
+                    &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                        .unwrap(),
                 )
                 .unwrap();
                 let [diagnostic] = outcome["diagnostics"].as_array().unwrap().as_slice() else {
@@ -1327,10 +1310,8 @@ fn canonical_relationship_selection_uses_its_protocol_unit_and_declared_name() {
             .err()
             .expect("the target role is no source spelling");
         let outcome: Value = serde_json::from_slice(
-            &fsl_command::outcome_format::outcome_document_bytes(
-                &error.outcome_document(Operation::Package),
-            )
-            .unwrap(),
+            &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .unwrap(),
         )
         .unwrap();
         let diagnostic = &outcome["diagnostics"][0];
@@ -1355,10 +1336,8 @@ fn canonical_relationship_selection_uses_its_protocol_unit_and_declared_name() {
             .err()
             .expect("the declared relationship exists but cannot be a role context");
         let outcome: Value = serde_json::from_slice(
-            &fsl_command::outcome_format::outcome_document_bytes(
-                &error.outcome_document(Operation::Package),
-            )
-            .unwrap(),
+            &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .unwrap(),
         )
         .unwrap();
         let [diagnostic] = outcome["diagnostics"].as_array().unwrap().as_slice() else {
@@ -1465,7 +1444,7 @@ fn canonical_relationship_name_is_independent_of_roles_and_hyphenated_boundaries
                 Err(error) => {
                     let outcome: Value = serde_json::from_slice(
                         &fsl_command::outcome_format::outcome_document_bytes(
-                            &error.outcome_document(Operation::Package),
+                            &error.outcome_document(),
                         )
                         .unwrap(),
                     )
@@ -1674,7 +1653,7 @@ fn clause_request_honors_model_format_without_content_sniffing() {
         let error = command::read_clause_run_request(&path)
             .err()
             .expect("the selected format must be enforced");
-        assert_selected_model_format_refusal(&error, Operation::Execute, &file, reason);
+        assert_selected_model_format_refusal(&error, &file, reason);
     }
 }
 
@@ -1702,7 +1681,7 @@ fn analyze_package_request_honors_model_format_without_content_sniffing() {
         let error = command::prepare_analyze(&path, command::RunLimits::default())
             .err()
             .expect("the selected format must be enforced");
-        assert_selected_model_format_refusal(&error, Operation::Analyze, &file, reason);
+        assert_selected_model_format_refusal(&error, &file, reason);
     }
 }
 
@@ -1732,7 +1711,7 @@ fn package_run_request_honors_model_format_without_content_sniffing() {
         })
         .err()
         .expect("the selected format must be enforced");
-        assert_selected_model_format_refusal(&error, Operation::Execute, &file, reason);
+        assert_selected_model_format_refusal(&error, &file, reason);
     }
 }
 
@@ -1767,10 +1746,8 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
         .err()
         .expect("duplicate selected package identities refuse");
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(Operation::Analyze),
-        )
-        .expect("typed package conflict outcome serializes"),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+            .expect("typed package conflict outcome serializes"),
     )
     .expect("typed package conflict outcome is JSON");
     assert_eq!(outcome["last_stage"], "I1", "{outcome}");
@@ -2027,10 +2004,8 @@ fn run_instances(snapshot: &Value) -> (u8, Value) {
         Err(error) => (
             error.category().exit_code(),
             serde_json::from_slice(
-                &fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(Operation::Execute),
-                )
-                .unwrap(),
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .unwrap(),
             )
             .unwrap(),
         ),
@@ -2272,10 +2247,8 @@ fn model_unit_file_with_parent_segment_inside_root() {
         panic!(
             "FR-026-AC-5 admits the parent-relative model file: {}",
             String::from_utf8(
-                fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(Operation::Execute),
-                )
-                .unwrap(),
+                fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(),)
+                    .unwrap(),
             )
             .unwrap()
         )
@@ -2433,7 +2406,7 @@ fn model_unit_operation_bounded_int_parameter() {
                     "bounded-operation run refused: {}",
                     String::from_utf8(
                         fsl_command::outcome_format::outcome_document_bytes(
-                            &error.outcome_document(Operation::Execute),
+                            &error.outcome_document(),
                         )
                         .unwrap(),
                     )

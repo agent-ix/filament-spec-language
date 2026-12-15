@@ -10,8 +10,7 @@ use fsl_foundation::value_wire::ValueWireError;
 use fsl_foundation::Code;
 use ix_trace_rs::trace;
 
-/// Owner-denied rows publish no partial replay result and keep the native
-/// counters. The counter assertion additionally follows QSL-3899's ruling.
+/// Owner-denied rows publish no partial result and retain native counters.
 #[test]
 #[trace("FR-286-AC-21")]
 fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
@@ -45,17 +44,17 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
             .output_admission_failure()
             .expect("original typed denial");
         let pointer = std::ptr::from_ref(original);
-        let (kind, limit, consumed, requested) = match original {
+        let (setting, limit, consumed, requested) = match original {
             OutputAdmissionFailure::Work {
                 limit,
                 consumed,
                 requested,
-            } => ("work", limit, consumed, requested),
+            } => ("accounting.work_units", limit, consumed, requested),
             OutputAdmissionFailure::OutputBytes {
                 limit,
                 consumed,
                 requested,
-            } => ("output_bytes", limit, consumed, requested),
+            } => ("emit.output_bytes", limit, consumed, requested),
         };
         let (code, cause) = fsl_replay_base::shared_wire::diagnostic::output_admission_catalog(original);
         let diagnostic = fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&error);
@@ -65,7 +64,8 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
         assert_eq!(
             wire["details"],
             serde_json::json!({
-                "limit_kind": kind, "limit": limit, "consumed": consumed,
+                "kind": cause, "setting": setting, "bound": limit.to_string(),
+                "actual": (u128::from(*consumed) + u128::from(*requested)).to_string(),
             })
         );
         assert_eq!(
@@ -75,7 +75,7 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
                 .keys()
                 .map(String::as_str)
                 .collect::<Vec<_>>(),
-            ["consumed", "limit", "limit_kind"]
+            ["actual", "bound", "kind", "setting"]
         );
         assert!(matches!(error.output_admission_failure().unwrap(),
             OutputAdmissionFailure::Work { requested: actual, .. }
@@ -86,6 +86,7 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
         assert_eq!(row.category(), code.category());
         assert!(!row.has_result());
         assert_eq!(row.diagnostics()[0].details(), wire["details"].as_object());
+        assert!(row.diagnostics()[0].message().contains(setting));
         assert_eq!(
             std::ptr::from_ref(error.output_admission_failure().unwrap()),
             pointer

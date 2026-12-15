@@ -190,10 +190,13 @@ fn exact_rational(value: fsl_package_base::number::ExactRational) -> filament_ex
 }
 
 /// The request-stage cause a session refusal stands for.
+#[implements("FR-285-AC-3")]
 fn cause_of(failure: StageFailure<MonitorRefusal>) -> RunCause {
     match failure {
         StageFailure::Refused(refusal) => RunCause::MonitorRefused(Box::new(refusal)),
-        StageFailure::Cancelled(_) => RunCause::MonitorCancelled,
+        StageFailure::Cancelled(cause) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+        }
         StageFailure::Fault(_) => RunCause::MonitorFault,
         StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
             invalid("limits", format!("{limit:?}"))
@@ -1085,6 +1088,7 @@ fn drive(
 /// Run the records through `session` and write the summary.
 #[implements("FR-644-AC-6")]
 #[implements("FR-644-AC-7", "FR-644-AC-12")]
+#[implements("FR-853-AC-1", "FR-853-AC-2", "FR-853-AC-3")]
 fn stream(
     directory: &Path,
     mut session: MonitorSession<'_>,
@@ -1110,7 +1114,6 @@ fn stream(
             break;
         }
         let Some((index, line)) = records.next() else {
-            stopped = cancel.cause();
             break;
         };
         let line = line?;
@@ -1183,12 +1186,13 @@ fn stream(
             Err(other) => return Err(cause_of(other)),
         }
     }
-    if stopped.is_none() {
-        stopped = cancel.cause();
-    }
+    // This is the terminal cancellation decision. finish consumes the
+    // session, so a second read of the live handle there could discard all
+    // admitted records and settlements instead of reporting the prefix.
+    let stopped = stopped.or_else(|| cancel.cause());
     let outcome = match stopped {
         Some(cause) => session.cancelled(cause),
-        None => session.finish(cancel),
+        None => session.finish(&Cancel::new()),
     }
     .map_err(cause_of)?;
     let mut clauses = Vec::new();
@@ -1404,6 +1408,7 @@ struct MonitorExecution<'a, 'prepare, InputRecords> {
     target_preparer: Option<&'prepare mut TargetPreparer<'prepare>>,
 }
 
+#[implements("FR-287-AC-15")]
 fn monitor_inner<InputRecords>(
     execution: MonitorExecution<'_, '_, InputRecords>,
 ) -> std::result::Result<MonitorSummary, Box<RunError>>
@@ -1429,18 +1434,25 @@ where
         .require(super::limits::LimitedOperation::Monitor)
         .map_err(|mismatch| {
             Box::new(RunError::new(
+                fsl_replay::Operation::Monitor,
                 invalid("limits", mismatch.to_string()),
                 crate::Sources::default(),
             ))
         })?;
-    let engines = super::analyze::engines_with(providers, options)
-        .map_err(|cause| Box::new(RunError::new(cause, crate::Sources::default())))?;
+    let engines = super::analyze::engines_with(providers, options).map_err(|cause| {
+        Box::new(RunError::new(
+            fsl_replay::Operation::Monitor,
+            cause,
+            crate::Sources::default(),
+        ))
+    })?;
     let settle = Settle {
         negotiate,
         engines: &engines,
         cancel,
     };
-    super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
+    let operation = fsl_replay::Operation::Monitor;
+    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
         super::request_shape::admit(super::request_shape::Family::Monitor, bytes)?;
         drive(
             DriveRequest {
@@ -1561,6 +1573,32 @@ fn chained<T>(outer: &Cancel, work: impl FnOnce(&Cancel) -> T) -> T {
 mod tests {
     use super::severity_exit;
     use ix_trace_rs::trace;
+
+    // The handle can trip between the stream's last cause() and finish's
+    // own cancellation check. Feed that exact stop to the command adapter.
+    #[test]
+    #[trace("FR-285-AC-3")]
+    fn cancellation_at_monitor_finish_is_incomplete() {
+        use filament_exact::CancelCause;
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let failure = super::cause_of(super::StageFailure::Cancelled(cause));
+            let error = super::RunError::new(
+                fsl_replay::Operation::Monitor,
+                failure,
+                crate::Sources::default(),
+            );
+            let outcome = error.outcome_document();
+            let value = error.value().unwrap();
+            assert_eq!(outcome.category().exit_code(), 22);
+            assert_eq!(value["code"], "cancelled", "exit 22 {value}");
+            assert_eq!(outcome.diagnostics()[0].code(), "cancelled");
+            assert_eq!(outcome.operation(), fsl_replay::Operation::Monitor);
+            assert_eq!(
+                outcome.diagnostics()[0].cause(),
+                Some(super::cancel_cause(cause))
+            );
+        }
+    }
 
     #[trace("TC-769", "FR-285-AC-2")]
     #[test]

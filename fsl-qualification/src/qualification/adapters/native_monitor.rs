@@ -143,6 +143,7 @@ pub(super) fn request<'a>(
     Ok(selected)
 }
 
+#[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-32", "FR-350-AC-33", "FR-350-AC-35", "FR-350-AC-36")]
 #[ix_trace_rs::string_edge]
 pub(super) fn execute(
@@ -235,7 +236,7 @@ pub(super) fn execute(
             (bytes, category, true)
         }
         Err(error) => {
-            let outcome = error.outcome_document(fsl_replay::Operation::Monitor);
+            let outcome = error.outcome_document();
             let category = outcome.category();
             let bytes = fsl_command::outcome_format::outcome_document_bytes(&outcome)
                 .map_err(|error| Failure::decode("", error.to_string()))?;

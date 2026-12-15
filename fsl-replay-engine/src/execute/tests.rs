@@ -95,8 +95,8 @@ fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
                 consumed: 8,
                 requested: 2,
             }),
-            Code::ResourceExhausted,
-            "insufficient-next-charge",
+            Code::StageLimitExceeded,
+            "work-budget-exceeded",
         ),
         (
             CompareFailure::Admission(OutputAdmissionFailure::OutputBytes {
@@ -115,8 +115,8 @@ fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
                     requested: 2,
                 },
             )),
-            Code::ResourceExhausted,
-            "insufficient-next-charge",
+            Code::StageLimitExceeded,
+            "work-budget-exceeded",
         ),
         (
             CompareFailure::ValueFunding(filament_exact::ValueFundingError::Policy(
@@ -245,8 +245,8 @@ fn witness_codec_refusal_preserves_native_admission_diagnostic() {
             requested: 2,
         },
     ));
-    assert_eq!(refusal.code(), Code::ResourceExhausted);
-    assert_eq!(refusal.cause(), Some("insufficient-next-charge"));
+    assert_eq!(refusal.code(), Code::StageLimitExceeded);
+    assert_eq!(refusal.cause(), Some("work-budget-exceeded"));
     assert!(matches!(
         refusal.output_admission_failure(),
         Some(OutputAdmissionFailure::Work {

@@ -605,11 +605,13 @@ mod tests {
                 location: None,
             }
         ));
-        let failure = crate::command::RunError::new(error, crate::Sources::default());
-        let document = crate::outcome_format::outcome_document_value(
-            &failure.outcome_document(fsl_replay::Operation::Export),
-        )
-        .unwrap();
+        let failure = crate::command::RunError::new(
+            fsl_replay::Operation::Export,
+            error,
+            crate::Sources::default(),
+        );
+        let document =
+            crate::outcome_format::outcome_document_value(&failure.outcome_document()).unwrap();
         assert_eq!(document["category"], "incomplete");
         let diagnostic = &document["diagnostics"][0];
         assert_eq!(diagnostic["code"], "resource_exhausted");

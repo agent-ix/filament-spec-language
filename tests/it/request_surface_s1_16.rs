@@ -2918,10 +2918,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let error = fsl_command::command::execute_tl_lowering(*prepared)
         .expect_err("the stage limit refuses TL lowering execution");
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(fsl_replay::Operation::Execute),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
     assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
@@ -2958,10 +2955,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let error = fsl_command::command::execute_tl_lowering(*prepared)
         .expect_err("the emit limit refuses TL lowering execution");
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(fsl_replay::Operation::Execute),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
     assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
@@ -5927,22 +5921,30 @@ fn a_package_clause_run_applies_the_callers_limits_as_the_source_run_does() {
 
 /// FR-255-AC-31: a clause run over a model under the caller's one-byte
 /// `emit.output_bytes` ceiling stops at output, retaining the output-byte
-/// limit and the consumed counter in its refusal.
+/// counters in the typed refusal and their sum on the wire.
 #[test]
-#[trace("FR-255-AC-31")]
+#[trace("FR-255-AC-31", "FR-255-AC-68")]
 fn a_clause_run_over_a_model_stops_at_the_callers_emit_limit() {
     let unit = bump_low();
     let directory = bump_directory(&unit, &["a"], true);
     let clause = low_over_a_snapshot(directory.path());
     let one_byte = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
-    let [(code, value), _] = source_and_package(
-        &unit,
-        ("clause", clause),
-        &fsl_command::command::RequestOverrides {
+    let path = directory.path().join("request.json");
+    let request = json!({"format": "native-run/1", "request": {
+        "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
+        "program": {"source": source("unit.native")}, "clause": clause}});
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides: fsl_command::command::RequestOverrides {
             limits: Some(&one_byte),
             ..Default::default()
         },
-    );
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .err()
+    .expect("clause output exceeds one byte");
+    let code = error.category().exit_code();
+    let value = error.value().unwrap();
     assert_eq!(code, 22, "{value}");
     assert_eq!(value["stage"].as_str(), Some("output"), "{value}");
     assert_eq!(value["basis"].as_str(), Some("unavailable"), "{value}");
@@ -5956,14 +5958,28 @@ fn a_clause_run_over_a_model_stops_at_the_callers_emit_limit() {
         Some("output-bytes-exceeded"),
         "{value}"
     );
-    let details = &value["details"];
+    let fsl_command::command::RunCause::ClauseOutput(output) = &error.cause else {
+        panic!("{error:?}");
+    };
+    let fsl_replay::spine::NativeRunResultError::Witness(codec) = &**output else {
+        panic!("{error:?}");
+    };
+    let Some(fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+        limit: 1,
+        consumed: 0,
+        requested,
+    }) = codec.output_admission_failure()
+    else {
+        panic!("{error:?}");
+    };
+    assert!(*requested > 1);
     assert_eq!(
-        details["limit_kind"].as_str(),
-        Some("output_bytes"),
-        "{value}"
+        value["details"],
+        json!({
+            "kind": "output-bytes-exceeded", "setting": "emit.output_bytes",
+            "bound": "1", "actual": requested.to_string(),
+        })
     );
-    assert_eq!(details["limit"].as_u64(), Some(1), "{value}");
-    assert_eq!(details["consumed"].as_u64(), Some(0), "{value}");
 }
 
 /// FR-255-AC-32: a `tl_lowering` cross-evaluation charges the caller's

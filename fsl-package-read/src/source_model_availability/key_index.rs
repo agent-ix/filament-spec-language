@@ -8,8 +8,11 @@ use std::cmp::Ordering;
 pub(super) fn position<T>(
     entries: &[T],
     preparation: &mut InputPreparation<'_>,
-    mut compare: impl FnMut(&T, &mut InputPreparation<'_>) -> Result<Ordering, PendingPackageForm>,
-) -> Result<Result<usize, usize>, PendingPackageForm> {
+    mut compare: impl FnMut(
+        &T,
+        &mut InputPreparation<'_>,
+    ) -> Result<Ordering, SourceModelInputReadError>,
+) -> Result<Result<usize, usize>, SourceModelInputReadError> {
     let (mut low, mut high) = (0, entries.len());
     while low < high {
         charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
@@ -28,10 +31,10 @@ pub(super) fn key(
     entries: &[(NodeKey, usize)],
     wanted: &NodeKey,
     preparation: &mut InputPreparation<'_>,
-) -> Result<Result<usize, usize>, PendingPackageForm> {
+) -> Result<Result<usize, usize>, SourceModelInputReadError> {
     position(entries, preparation, |(candidate, _), preparation| {
         fsl_package_base::wire_id::compare_node_keys_native(candidate, wanted, preparation)
-            .map_err(|original| PendingPackageForm::Preparation(original.into()))
+            .map_err(|original| SourceModelInputReadError::Preparation(original.into()))
     })
 }
 
@@ -41,14 +44,14 @@ pub(super) fn task_key(
     wanted: &NodeKey,
     ordinal: u64,
     preparation: &mut InputPreparation<'_>,
-) -> Result<Result<usize, usize>, PendingPackageForm> {
+) -> Result<Result<usize, usize>, SourceModelInputReadError> {
     position(
         entries,
         preparation,
         |((candidate, occurrence), _), preparation| {
             let order =
                 fsl_package_base::wire_id::compare_node_keys_native(candidate, wanted, preparation)
-                    .map_err(|original| PendingPackageForm::Preparation(original.into()))?;
+                    .map_err(|original| SourceModelInputReadError::Preparation(original.into()))?;
             if !order.is_eq() {
                 return Ok(order);
             }
@@ -65,7 +68,7 @@ pub(super) fn insert(
     value: usize,
     preparation: &mut InputPreparation<'_>,
     row: usize,
-) -> Result<(), PendingPackageForm> {
+) -> Result<(), SourceModelInputReadError> {
     match key(entries, &original, preparation)? {
         Ok(at) => {
             charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
@@ -93,7 +96,7 @@ pub(super) fn insert_task(
     value: usize,
     preparation: &mut InputPreparation<'_>,
     row: usize,
-) -> Result<(), PendingPackageForm> {
+) -> Result<(), SourceModelInputReadError> {
     match task_key(entries, &original, ordinal, preparation)? {
         Ok(at) => {
             charge(preparation, row, NativeJoinChargeKind::Work, 1)?;

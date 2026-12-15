@@ -4,7 +4,6 @@
 use fsl_command::command::{self, RunCause};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{CompileRefusal, NativeRunLimits};
-use fsl_replay::Operation;
 use fsl_semantics::check::CheckCause;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -101,7 +100,7 @@ fn refusals(model: &Value, native_model: bool, label: &str) -> Vec<(Value, Value
         assert_eq!(native["stage"],"check","{native}");
         assert_eq!(native["code"],"ill_typed","{native}");
         assert_eq!(native["cause"],"subsetting-type","{native}");
-        let bytes = fsl_command::outcome_format::outcome_document_bytes(&failure.outcome_document(Operation::Package)).unwrap();
+        let bytes = fsl_command::outcome_format::outcome_document_bytes(&failure.outcome_document()).unwrap();
         let canonical: Value = serde_json::from_slice(&bytes).unwrap();
         let diagnostics = fsl_replay::read_outcome_diagnostics(&bytes,NativeRunLimits::UNBOUNDED).unwrap();
         assert_eq!(diagnostics.len(),canonical["diagnostics"].as_array().unwrap().len());

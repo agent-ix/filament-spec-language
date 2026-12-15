@@ -402,7 +402,11 @@ mod tests {
         let error = read(&member, &Default::default()).expect_err("closed protocol binding");
         assert_eq!(error.code(), fsl_foundation::Code::InvalidRequest);
         let output = super::super::super::output::error(
-            &super::super::super::RunError::new(error, crate::Sources::default()),
+            &super::super::super::RunError::new(
+                fsl_replay::Operation::Export,
+                error,
+                crate::Sources::default(),
+            ),
             false,
         )
         .expect("serialize request failure");

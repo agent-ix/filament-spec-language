@@ -70,7 +70,7 @@ mod backend_conformance {
     }
 }
 
-fn source(file: &str) -> Value {
+pub(super) fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:package-run:{file}"),
         "document": "PackageRun", "formal_revision": 1})
 }
@@ -178,10 +178,8 @@ fn run_with_read_storage_limit(
         Ok(result) => (result.exit_code, result.value.as_value().clone(), None),
         Err(error) => {
             let outcome: serde_json::Value = serde_json::from_slice(
-                &fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(fsl_replay::Operation::Execute),
-                )
-                .unwrap(),
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .unwrap(),
             )
             .unwrap();
             (
@@ -1214,7 +1212,7 @@ fn graph_snapshot() -> Value {
 /// Writes the graph model unit, program and snapshot, and compiles the
 /// program to `package.json` and the `handoff` directory under the source
 /// route's package name. The program source stays until a test removes it.
-fn compile_graph(directory: &Path) -> Value {
+pub(super) fn compile_graph(directory: &Path) -> Value {
     std::fs::write(directory.join("graph.fsl"), GRAPH_MODEL).unwrap();
     std::fs::write(directory.join("program.fsl"), GRAPH_PROGRAM).unwrap();
     std::fs::create_dir_all(directory.join("data")).unwrap();
@@ -1262,7 +1260,7 @@ fn from_source_then_package(
     (from_source, from_package)
 }
 
-fn graph_clause(name: &str, key: &str) -> Value {
+pub(super) fn graph_clause(name: &str, key: &str) -> Value {
     json!({"selection": {"clause": {"name": name, "observation": "current",
         "self": {"population": "ix://example/graph/nodes", "key": key},
         "anchor": {"kind": "handler", "name": "validate"}}},

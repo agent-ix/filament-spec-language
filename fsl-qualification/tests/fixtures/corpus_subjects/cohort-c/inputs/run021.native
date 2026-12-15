@@ -1,0 +1,11 @@
+language "ix:native" edition "1-draft";
+profile p = "filament.temporal.infinite-trace/v1";
+profile v = "filament.value.complete/v1";
+model M = "example/plan-counter";
+pre IncPre using v on M::Counter::inc { self.value < 20 }
+post IncPost using v on M::Counter::inc { self.value = pre(self.value) + 1 }
+pre DoublePre using v on M::Counter::double { self.value <= 10 }
+post DoublePost using v on M::Counter::double { self.value = 2 * pre(self.value) }
+type Upto5 = Int[0, 5];
+temporal NotFour using p over (c: M::Counter) clock "model-steps" on origin { always holds(c.value != 4) }
+synthesis Reach using p grammar M::Counter domain Upto5 satisfies { Reach.final.value = 8 };

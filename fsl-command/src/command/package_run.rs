@@ -145,6 +145,14 @@ pub(super) struct AdmittedCommandPackage {
 }
 
 impl PreparedPackageRun {
+    #[implements("FR-287-AC-15")]
+    pub(super) fn operation(&self) -> fsl_replay::Operation {
+        match self.work {
+            Work::Clause(_) | Work::State(_) | Work::Claim(_) => fsl_replay::Operation::Monitor,
+            Work::Call(..) | Work::Lowering(_) => fsl_replay::Operation::Execute,
+        }
+    }
+
     pub(super) fn bind_population_argument(
         &mut self,
         parameter: &str,

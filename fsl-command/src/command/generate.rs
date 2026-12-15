@@ -646,6 +646,10 @@ pub enum GeneratePackageItemError {
         function: String,
         /// The reader's refusal.
         reason: String,
+        /// The supplier's typed cause when the join itself failed. A function
+        /// claim has no requirement row index to identify it as a row join.
+        #[source]
+        native_join: Option<Box<fsl_package_base::NativeJoinFailure>>,
     },
     /// A canonical package reader refused the exact route context.
     #[error("strict package route context at row {row_index} was refused: {field}")]
@@ -732,19 +736,28 @@ impl GeneratePackageItemError {
     /// therefore called only after the executor has resolved the row's item.
     #[implements("FSpec-FR-834-AC-5")]
     #[implements("FR-255-AC-19")]
+    #[implements("FR-287-AC-15")]
     pub fn settlement_for_item(
         &self,
         request_index: usize,
         item: &GenerateRequestItem,
         claim: Option<&GenerateClaimContext>,
     ) -> GenerateSettlement {
-        let limit = match self {
-            Self::NativeJoin { failure, .. } => failure.limit().cloned(),
-            Self::HybridRead(error) => error.limit_exceeded(),
+        let native_join = match self {
+            Self::NativeJoin { failure, .. }
+            | Self::FunctionClauseUnread {
+                native_join: Some(failure),
+                ..
+            } => Some(failure.as_ref()),
             _ => None,
+        };
+        let limit = match self {
+            Self::HybridRead(error) => error.limit_exceeded(),
+            _ => native_join.and_then(|failure| failure.limit()).cloned(),
         };
         if let Some(limit) = limit {
             let original = super::RunError::new(
+                fsl_replay::Operation::Generate,
                 super::RunCause::PackageReadLimit {
                     limit: Box::new(limit),
                     pointer: None,
@@ -753,7 +766,7 @@ impl GeneratePackageItemError {
                 },
                 crate::Sources::default(),
             )
-            .outcome_document(fsl_replay::Operation::Generate);
+            .outcome_document();
             return match GenerateSettlement::from_diagnostics(
                 GenerateTerminal::Incomplete,
                 original.diagnostics().to_vec(),
@@ -764,18 +777,15 @@ impl GeneratePackageItemError {
                 }
             };
         }
-        let allocation = match self {
-            Self::CompositionAllocation(_) | Self::FairnessAllocation(_) => true,
-            Self::NativeJoin { failure, .. } => {
-                match fsl_package_base::NativeJoinFailure::native(failure) {
-                    fsl_package_base::NativeJoinFailure::SourceEnum(
-                        fsl_package_base::SourceEnumCatalogError::Allocation,
-                    ) => true,
-                    _ => false,
-                }
-            }
-            _ => false,
-        };
+        let allocation = matches!(
+            self,
+            Self::CompositionAllocation(_) | Self::FairnessAllocation(_)
+        ) || matches!(
+            native_join.map(fsl_package_base::NativeJoinFailure::native),
+            Some(fsl_package_base::NativeJoinFailure::SourceEnum(
+                fsl_package_base::SourceEnumCatalogError::Allocation,
+            ))
+        );
         if allocation {
             // These existing owners retain no requested-byte amount. Keep
             // their typed refusal and resource class without inventing the
@@ -816,7 +826,9 @@ impl GeneratePackageItemError {
                 "the requested function is not a form",
                 serde_json::Map::from_iter([("function".to_owned(), json!(function))]),
             ),
-            Self::FunctionClauseUnread { function, reason } => (
+            Self::FunctionClauseUnread {
+                function, reason, ..
+            } => (
                 "unsupported_projection",
                 "unsupported-requested-capability",
                 "the clause of the requested function is not readable from the admitted package",
@@ -1307,6 +1319,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     /// [`GeneratePackageItemError::FunctionClauseUnread`] when the identity
     /// supply or the function's projection is refused: the extent is never
     /// guessed.
+    #[implements("FR-255-AC-19")]
     fn function_clause_extent(
         &self,
         claim: &fsl_analyze::analyze::document::ValueClaim,
@@ -1322,6 +1335,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let unread = |reason: String| GeneratePackageItemError::FunctionClauseUnread {
             function: function.name.clone(),
             reason,
+            native_join: None,
         };
         let identities = self
             .identity_rows
@@ -1334,7 +1348,11 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 },
                 native_join_budget,
             )
-            .map_err(|failure| unread(format!("{failure:?}")))?;
+            .map_err(|failure| GeneratePackageItemError::FunctionClauseUnread {
+                function: function.name.clone(),
+                reason: failure.to_string(),
+                native_join: Some(Box::new(failure)),
+            })?;
         match fsl_analyze::analyze::document::clause_target(&bare, function, claim) {
             fsl_analyze::analyze::document::ClauseTarget::Target(target) => Ok(target
                 .clause_extent()
@@ -3334,6 +3352,7 @@ fn cancelled_result(
 #[implements("FR-280-AC-12")]
 #[implements("FSpec-FR-834-AC-9")]
 #[implements("FR-255-AC-16")]
+#[implements("FR-287-AC-15")]
 pub fn generate_bytes<E: GenerateExecutor>(
     directory: &Path,
     bytes: &[u8],
@@ -3354,8 +3373,12 @@ pub fn generate_bytes<E: GenerateExecutor>(
     ) {
         Ok(inputs) => inputs,
         Err(cause) => {
-            let original = super::RunError::new(cause, crate::Sources::from_sources([]))
-                .outcome_document(fsl_replay::Operation::Generate);
+            let original = super::RunError::new(
+                fsl_replay::Operation::Generate,
+                cause,
+                crate::Sources::from_sources([]),
+            )
+            .outcome_document();
             let terminal = terminal_for_category(original.category())?;
             let settlement =
                 GenerateSettlement::from_diagnostics(terminal, original.diagnostics().to_vec())?;

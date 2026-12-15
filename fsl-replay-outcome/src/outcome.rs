@@ -6698,6 +6698,7 @@ impl OutcomeDocument {
     #[implements("FR-286-AC-21")]
     #[implements("FR-286-AC-43")]
     #[implements("FR-255-AC-1")]
+    #[implements("FR-255-AC-68")]
     pub fn from_replay_refusal_with_context(
         refusal: &ReplayRefusal,
         request_path: Option<&str>,
@@ -6756,7 +6757,7 @@ impl OutcomeDocument {
                     Some(cause),
                     code.as_str(),
                     locus,
-                    refusal.to_string(),
+                    "replay output admission",
                 )
                 .with_output_admission_details(failure)]);
         }
@@ -7136,12 +7137,14 @@ fn package_artifact_pointer(pointer: &str) -> String {
 /// stage, S8 for every other refusal (the replay itself refused), and none
 /// for a fault, whose stage is untyped.
 #[implements("FR-286-AC-21")]
+#[implements("FR-255-AC-68")]
 fn replay_row_output_failure(row_position: usize, error: &CauseCodecError) -> OutcomeDocument {
     let mut diagnostic = OutcomeDiagnostic::from_cause_codec_error(error);
-    diagnostic::set_message(
-        &mut diagnostic,
-        format!("replay result row at position {row_position} did not serialize: {error}"),
+    let message = format!(
+        "replay result row at position {row_position} did not serialize: {}",
+        diagnostic.message()
     );
+    diagnostic::set_message(&mut diagnostic, message);
     OutcomeDocument::new(Operation::Replay, None, error.catalog().0.category())
         .with_diagnostics(vec![diagnostic])
 }
@@ -10740,21 +10743,23 @@ mod tests {
         assert_eq!(document.diagnostics()[0].code(), "runtime_invariant");
     }
 
-    /// FR-286-AC-21: owner-denied replay has no result row. QSL-3899 also
-    /// requires the unchanged native denial counters in its diagnostic.
-    #[trace("FR-286-AC-21", "FR-286-AC-43")]
+    /// Owner-denied replay has no result row. Native counts remain on the
+    /// original refusal and the wire carries the closed stage-limit fields.
+    #[trace("FR-286-AC-21", "FR-286-AC-43", "TC-720", "FR-255-AC-68")]
     #[test]
     fn replay_output_admission_preserves_native_denial_details() {
         use fsl_foundation::budget::OutputAdmissionFailure;
         use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure;
-        for (failure, kind) in [
+        for (failure, setting, kind, actual) in [
             (
                 OutputAdmissionFailure::Work {
                     limit: 13,
                     consumed: 11,
                     requested: 3,
                 },
-                "work",
+                "accounting.work_units",
+                "work-budget-exceeded",
+                "14",
             ),
             (
                 OutputAdmissionFailure::OutputBytes {
@@ -10762,7 +10767,9 @@ mod tests {
                     consumed: u64::MAX - 1,
                     requested: 2,
                 },
-                "output_bytes",
+                "emit.output_bytes",
+                "output-bytes-exceeded",
+                "18446744073709551616",
             ),
         ] {
             for refusal in [
@@ -10805,23 +10812,24 @@ mod tests {
                 };
                 assert_eq!(diagnostic.code(), code.as_str());
                 assert_eq!(diagnostic.cause(), Some(cause));
+                assert_eq!(diagnostic.code(), "stage_limit_exceeded");
+                assert_eq!(diagnostic.cause(), Some(kind));
                 assert_eq!(
-                    diagnostic.details(),
-                    json!({
-                        "limit_kind": kind, "limit": limit,
-                        "consumed": consumed,
-                    })
-                    .as_object()
+                    (u128::from(consumed) + u128::from(requested)).to_string(),
+                    actual
                 );
-                assert_eq!(
-                    diagnostic
-                        .details()
-                        .unwrap()
-                        .keys()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
-                    ["consumed", "limit", "limit_kind"],
-                );
+                let details = json!({
+                    "kind": kind, "bound": limit.to_string(), "setting": setting, "actual": actual,
+                });
+                assert_eq!(diagnostic.details(), details.as_object());
+                let wire = json!({
+                    "format": "filament-outcome/1", "operation": "replay",
+                    "category": "incomplete", "last_stage": "S8",
+                    "diagnostics": outcome.diagnostics(), "items": [], "artifacts": [], "result": null,
+                });
+                let bytes = fsl_foundation::canonical_json::encode(&wire).unwrap();
+                let read = read_outcome_document(&bytes).expect("replay limit meets the schema");
+                assert_eq!(read.diagnostics()[0]["details"], details);
                 let after = refusal
                     .output_admission_failure()
                     .expect("same native denial");
@@ -10834,8 +10842,7 @@ mod tests {
                 ));
             }
         }
-        // Physical allocation remains on the positive canonical/schema/reader
-        // path; the owner-form exception never weakens the shared validator.
+        // Only physical allocation carries the allocator's requested count.
         let physical = OutcomeDocument::from_replay_refusal(&ReplayRefusal::WitnessCodec(
             fsl_replay_base::result::CauseCodecError::ProofBasisAllocation { requested: 4096 },
         ));

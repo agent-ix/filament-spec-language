@@ -3,7 +3,6 @@
 //! `subsets` its objects declare, after completeness and closure.
 
 use fsl_command::command;
-use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -186,10 +185,8 @@ fn run_files(
         Err(error) => (
             error.category().exit_code(),
             serde_json::from_slice(
-                &fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(Operation::Execute),
-                )
-                .unwrap(),
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .unwrap(),
             )
             .unwrap(),
         ),

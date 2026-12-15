@@ -148,6 +148,7 @@ mod receipt_failure_tests {
             location: None,
         });
         let error = RunError {
+            operation: fsl_replay::Operation::Analyze,
             recording_retained: None,
             cause: native_construction_shared_cause(Arc::clone(&source)),
             sources: crate::Sources::default(),
@@ -156,10 +157,8 @@ mod receipt_failure_tests {
             panic!("the original shared source must remain retained");
         };
         assert!(Arc::ptr_eq(retained, &source));
-        let document = crate::outcome_format::outcome_document_value(
-            &error.outcome_document(fsl_replay::Operation::Analyze),
-        )
-        .expect("the original allocation has its native diagnostic");
+        let document = crate::outcome_format::outcome_document_value(&error.outcome_document())
+            .expect("the original allocation has its native diagnostic");
         assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
         assert_eq!(
@@ -170,6 +169,7 @@ mod receipt_failure_tests {
 
         let source = Arc::new(ClauseOutcome::NotBoolean);
         let error = RunError {
+            operation: fsl_replay::Operation::Analyze,
             recording_retained: None,
             cause: native_construction_shared_cause(Arc::clone(&source)),
             sources: crate::Sources::default(),
@@ -189,14 +189,13 @@ mod receipt_failure_tests {
         // Typed failure-boundary projection; host allocator exhaustion is
         // deliberately not induced. This is the actual intake error adapter.
         let error = RunError::new(
+            fsl_replay::Operation::Analyze,
             receipt_failure(ReceiptError::Allocation { requested: 8193 }),
             crate::Sources::default(),
         );
         assert_eq!(error.category().exit_code(), 22);
-        let document = crate::outcome_format::outcome_document_value(
-            &error.outcome_document(fsl_replay::Operation::Analyze),
-        )
-        .unwrap();
+        let document =
+            crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
         assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
         assert_eq!(
@@ -205,14 +204,13 @@ mod receipt_failure_tests {
         );
         assert_eq!(document["last_stage"], serde_json::Value::Null);
         let error = RunError::new(
+            fsl_replay::Operation::Analyze,
             receipt_failure(ReceiptError::Fault),
             crate::Sources::default(),
         );
         assert_eq!(error.category().exit_code(), 30);
-        let document = crate::outcome_format::outcome_document_value(
-            &error.outcome_document(fsl_replay::Operation::Analyze),
-        )
-        .unwrap();
+        let document =
+            crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
         assert_eq!(document["diagnostics"][0]["code"], "runtime_invariant");
     }
 }
@@ -425,11 +423,13 @@ impl PreparedAnalyze {
 /// `invalid-request` for a malformed, wrong-format or unknown-member
 /// request; FR-026's resource causes for a byte or file limit; the source
 /// refusal of an unreadable program.
+#[implements("FR-287-AC-15")]
 pub fn prepare_analyze(
     path: &Path,
     limits: RunLimits,
 ) -> std::result::Result<PreparedAnalyze, Box<RunError>> {
-    super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
+    let operation = fsl_replay::Operation::Analyze;
+    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
         prepare_bytes(directory, bytes, limits)
     })
 }
@@ -1558,6 +1558,7 @@ pub fn analyze_with_providers_and_limits(
     reason = "The established analyze command arguments plus one scoped visitor preserve direct ownership and call-site parity."
 )]
 #[implements("FR-620-AC-20")]
+#[implements("FR-287-AC-15")]
 pub fn with_analyze_execution<R>(
     path: &Path,
     limits: RunLimits,
@@ -1572,12 +1573,17 @@ pub fn with_analyze_execution<R>(
         .require(super::limits::LimitedOperation::Analyze)
         .map_err(|mismatch| {
             Box::new(RunError::new(
+                fsl_replay::Operation::Analyze,
                 invalid("limits", mismatch.to_string()),
                 crate::Sources::default(),
             ))
         })?;
-    super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
-        match read(
+    let operation = fsl_replay::Operation::Analyze;
+    super::with_request_limits(
+        operation,
+        path,
+        limits.request_bytes,
+        |directory, bytes| match read(
             directory,
             bytes,
             limits,
@@ -1604,8 +1610,8 @@ pub fn with_analyze_execution<R>(
                 fsl_replay::Operation::Analyze,
                 visit,
             ),
-        }
-    })
+        },
+    )
 }
 
 /// The scoped command execution over its original admitted source owners.
@@ -1722,6 +1728,7 @@ impl<'a> AnalyzeExecution<'a> {
     reason = "The Prove entry forwards the command limits and original provider and cancellation inputs."
 )]
 #[implements("FSpec-FR-833-AC-2")]
+#[implements("FR-287-AC-15")]
 pub(super) fn run_prove(
     path: &Path,
     limits: RunLimits,
@@ -1736,13 +1743,14 @@ pub(super) fn run_prove(
         .require(super::limits::LimitedOperation::Prove)
         .map_err(|mismatch| {
             Box::new(RunError {
+                operation: fsl_replay::Operation::Prove,
                 recording_retained: None,
                 cause: invalid("limits", mismatch.to_string()),
                 sources: crate::Sources::default(),
             })
         })?;
     let operation = fsl_replay::Operation::Prove;
-    super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
+    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
         let (input, mut intake) = match read(
             directory,
             bytes,
@@ -3277,13 +3285,7 @@ fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
         AnalyzeRefusal::EngineConflict { position, setting } => {
             engine_conflict((position, setting))
         }
-        AnalyzeRefusal::CallerBound { setting, .. } => invalid(
-            setting.name(),
-            format!(
-                "`--limit {}` must be from 1 to 9007199254740991",
-                setting.name()
-            ),
-        ),
+        AnalyzeRefusal::CallerBound { setting, .. } => invalid(setting.name(), refusal.to_string()),
         other => RunCause::AnalyzeRefused(Box::new(other)),
     }
 }

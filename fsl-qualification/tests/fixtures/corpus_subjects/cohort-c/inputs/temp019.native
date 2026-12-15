@@ -1,0 +1,5 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile e = "filament.temporal.event-position.false-extension/v1";
+record Counter { level: Int[0, 9]; }
+temporal C using e over (c: Counter) clock "events" on each (q: Counter) { always[0,3] holds(c.level <= 2) }
