@@ -138,7 +138,12 @@ pub fn run_model_based_test(
   retained temporal facts, SHALL also preserve that original context's native
   lookup charges and cancellation before use. A valid prepared hit that stops
   there SHALL retain the original typed preparation failure and run no case;
-  an absent or wrong-target preparation remains the request refusal above.
+  an absent or wrong-target preparation remains the request refusal above
+  after a completed authority lookup. Request/owner/selector validation still
+  precedes native work. If native funding stops the authority lookup itself,
+  the original native failure SHALL survive; it SHALL NOT be labelled a
+  completed lookup or an absent preparation. Failed preparation or consuming
+  reads SHALL not publish authorization for the failed target/limit tuple.
 - Parameter facts used by plan input classification SHALL come from the same
   checked callable signature used by the tester. On the package route,
   `PackageModelInput::value_world_for(&self, package: &BarePackage<'_>) ->
