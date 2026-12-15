@@ -967,6 +967,7 @@ pub enum StateGraphCertificateDecision {
 /// certificate has no decision.
 #[implements("FSpec-FR-712-AC-1", "FSpec-FR-712-AC-2", "FSpec-FR-712-AC-3")]
 #[implements("FR-1051-AC-4")]
+#[implements("FR-289-AC-3")]
 pub fn check_state_graph_certificate<'a, O: Clone + Eq + ZoneObligation>(
     mut request: ZoneCertificateRequest<'a>,
     item: &O,
@@ -1008,6 +1009,7 @@ pub fn check_state_graph_certificate<'a, O: Clone + Eq + ZoneObligation>(
 ///     }
 /// }
 /// ```
+#[implements("FR-289-AC-3")]
 pub struct CheckedStateGraphCertificate<'a> {
     request: ZoneCertificateRequest<'a>,
     verdict: ZoneCertificateVerdict,
@@ -1025,21 +1027,25 @@ impl std::fmt::Debug for CheckedStateGraphCertificate<'_> {
 
 impl<'a> CheckedStateGraphCertificate<'a> {
     /// The original checked subject, claim and instance retained by the check.
+    #[implements("FR-289-AC-3")]
     pub fn request(&self) -> &ZoneCertificateRequest<'a> {
         &self.request
     }
 
     /// The unchanged native check verdict.
+    #[implements("FR-289-AC-3")]
     pub fn verdict(&self) -> &ZoneCertificateVerdict {
         &self.verdict
     }
 
     /// The form decision, only when the native checker established one.
+    #[implements("FR-289-AC-3")]
     pub fn decision(&self) -> Option<StateGraphCertificateDecision> {
         self.decision
     }
 
     /// Consume the completion as observations, giving up its native custody.
+    #[implements("FR-289-AC-3")]
     pub fn into_observations(
         self,
     ) -> (
