@@ -1838,6 +1838,18 @@ fn native_timed_empty_plan_reads_truth_and_requires_divergent_tail() {
             "time invariant TailBound when { false } { self.x <= 0 s }",
             PlanStatus::Optimal,
         ),
+        (
+            "on origin",
+            "always[0 s,4 s] holds(not c.done)",
+            "urgent Eager when { true };",
+            PlanStatus::Infeasible,
+        ),
+        (
+            "on origin",
+            "always[0 s,4 s] holds(not c.done)",
+            "urgent Eager when { false };",
+            PlanStatus::Optimal,
+        ),
     ] {
         let world = timed_empty_policy_world(activation, formula, invariant);
         let system = world_system(&world);
@@ -5962,5 +5974,73 @@ fn native_timed_policy_tail_keeps_original_session_stops() {
             matches!(tail, Err(PolicyStateError::NativeKey(ModelKeyError::Cancelled(actual))) if actual == cause),
             "{tail:?}",
         );
+    }
+}
+/// Canonical policy histories retain this model operation's exact identity
+/// allowance, including zero and the exact encoded byte boundary.
+#[test]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-1012-AC-19")]
+fn native_policy_histories_keep_the_original_identity_byte_allowance() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::automaton::{policy_states_equal, retain_policy_trace, PolicyStateError};
+    use fsl_eval::simulation::model::ModelKeyError;
+    use fsl_foundation::diagnostic::EncodingRefusal;
+    let world = native_plan_world(
+        POLICY_DIAMOND_MODEL,
+        "type Lengths = Int[0,0]; synthesis Reach using t grammar M::Counter domain Lengths satisfies { true };",
+        &[("c", json!({"number":{"integer":"0"}}))],
+    );
+    let wide = world_system(&world);
+    let initial = wide.try_initial().unwrap().remove(0);
+    let bytes = wide
+        .state_key(
+            &initial,
+            IdentityLimits {
+                input_bytes: u64::MAX,
+            },
+        )
+        .unwrap()
+        .0;
+    let exact = u64::try_from(bytes.len()).unwrap();
+    assert!(exact > 0);
+    for bound in [0, exact - 1, exact, u64::MAX] {
+        let system =
+            world_system(&world).with_identity_limits(IdentityLimits { input_bytes: bound });
+        system.share_evaluation_meter(UNLIMITED);
+        let initial = system.try_initial().unwrap().remove(0);
+        let equal =
+            policy_states_equal(&system, &initial, &initial, &mut system.evaluation_meter());
+        let prefix = vec![initial];
+        let mut traces = Vec::new();
+        let mut index = Vec::new();
+        let retained = retain_policy_trace(
+            &system,
+            0,
+            prefix,
+            Vec::new(),
+            &mut traces,
+            &mut index,
+            &mut system.evaluation_meter(),
+        );
+        if bound >= exact {
+            assert!(equal.unwrap());
+            assert!(retained.is_ok(), "{retained:?}");
+            assert_eq!(traces.len(), 1);
+            assert_eq!(index.len(), 1);
+        } else {
+            for original in [equal.map(|_| ()), retained.map(|_| ())] {
+                let Err(PolicyStateError::NativeKey(ModelKeyError::Encoding(
+                    EncodingRefusal::Limit(limit),
+                ))) = original
+                else {
+                    panic!("the original key's exact configured byte refusal is required: {original:?}");
+                };
+                assert_eq!(limit.configured_bound(), bound);
+                assert!(limit.actual() > u128::from(bound));
+                assert_eq!(limit.setting().name(), "identity.input_bytes");
+            }
+            assert!(traces.is_empty());
+            assert!(index.is_empty());
+        }
     }
 }
