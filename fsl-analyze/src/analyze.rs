@@ -6812,23 +6812,13 @@ fn settle(
             })
         })?,
         EngineReport::Zone(zone, zone_over, output) => fallible_arm(|| {
-            let (zone, terminal_value) =
-                zone.try_split_for_retention(output_admission)
+            let (zone, terminal_record) =
+                zone.retain_terminal(index, backend, output_admission)
                     .map_err(|(original, failure)| AnalyzeRefusal::ZoneValueRetention {
                         original,
                         failure,
                     })?;
-            // A refuted value without its reproduced counterexample is an
-            // engine fault, never a verdict.
-            let settlement = terminal(
-                TerminalRecord::of_model_settlement(
-                    index,
-                    backend.clone(),
-                    terminal_value,
-                    zone.counterexample(),
-                )
-                .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
-            );
+            let settlement = terminal(terminal_record);
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 zone_check: Some(zone),
                 over_reference: zone_over,

@@ -400,7 +400,7 @@ fn record_of_value(
     value: TerminalValue,
 ) -> TerminalRecord {
     if matches!(value.native_value(), TerminalValue::Refuted) {
-        refuted_record(request_index, backend, None)
+        crate::settling::checked_record_value(request_index, backend, value)
     } else {
         settled_record(request_index, backend, value, SettledEvidence::default())
     }
@@ -730,12 +730,10 @@ pub fn model_terminal<T: SubjectTransition>(
         warnings,
         ..
     } = record;
-    let terminal = TerminalRecord::of_model_settlement(
-        request_index,
-        backend,
-        value,
-        counterexample.as_deref(),
-    )?;
+    if matches!(value.native_value(), TerminalValue::Refuted) && counterexample.is_none() {
+        return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
+    }
+    let terminal = record_of_value(request_index, backend, value);
     let terminal = attach_warnings(warnings, terminal);
     let terminal = crate::settling::retain_transfer_context(terminal, transfer_context);
     Ok(record_provenance(

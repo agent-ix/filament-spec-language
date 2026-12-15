@@ -213,6 +213,22 @@ pub(crate) fn refuted_record(
     record
 }
 
+/// Transfer a closed native result's original value without replacing its
+/// retained source handle. Callers have already established the refutation
+/// under that result's own checked selection.
+pub(crate) fn checked_record_value(
+    request_index: RequestIndex,
+    backend: BackendId,
+    value: TerminalValue,
+) -> TerminalRecord {
+    let mut record = TerminalRecord::failed(request_index, backend);
+    record.write_settlement(
+        Authority(()),
+        SettlementWrite::Verdict(value, None, None, None, None),
+    );
+    record
+}
+
 /// `record` with the members `provenance` names.
 #[implements(
     "FR-226-AC-6",
