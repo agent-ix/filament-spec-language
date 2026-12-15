@@ -222,39 +222,46 @@ fn a_package_root_clock_predicate_does_not_borrow_a_foreign_place() {
         };
         let root_index = position(&left.metadata.node_id);
         let foreign_index = position(&right.clock_places[0].metadata.node_id);
-        let nodes = value["semantic_graph"]["nodes"].as_array_mut().unwrap();
-        let order: Vec<_> = nodes
+        let mut ordered = bare.package().resolved_graph().nodes.clone();
+        let order: Vec<_> = ordered
             .iter()
             .enumerate()
-            .map(|(index, node)| (node["node_id"].clone(), &keys.keys()[index]))
+            .map(|(index, node)| (node.node_id.clone(), &keys.keys()[index]))
             .collect();
-        let foreign_place = nodes[foreign_index]["node_id"].clone();
-        let root = &mut nodes[root_index];
-        let places = root["body"]["members"]
-            .as_array_mut()
-            .unwrap()
+        let foreign_place = ordered[foreign_index].node_id.clone();
+        let root = &mut ordered[root_index];
+        let filament_contract_model::CheckedTerm::Aggregate { members, .. } = &mut root.body else {
+            panic!("the admitted timed root body")
+        };
+        let places = members
             .iter_mut()
-            .find(|member| member["name"] == "clock_places")
+            .find_map(|member| match member {
+                filament_contract_model::CheckedTerm::Binding { name, value, .. }
+                    if name.as_ref() == "clock_places" =>
+                {
+                    Some(value.as_mut())
+                }
+                _ => None,
+            })
             .unwrap();
-        let old_place = places["value"]["members"][0]["target"].clone();
-        places["value"]["members"][0]["target"] = foreign_place.clone();
-        let dependency = root["dependencies"]
-            .as_array_mut()
-            .unwrap()
+        let filament_contract_model::CheckedTerm::Aggregate { members, .. } = places else {
+            panic!("the admitted clock place list")
+        };
+        let filament_contract_model::CheckedTerm::Reference { target } = &mut members[0] else {
+            panic!("the admitted clock place reference")
+        };
+        let old_place = std::mem::replace(target, foreign_place.clone());
+        let dependency = root
+            .dependencies
             .iter_mut()
             .find(|dependency| **dependency == old_place)
             .unwrap();
         *dependency = foreign_place;
         // Keep the emitter's canonical dependency order before the timed-owner gate.
-        root["dependencies"]
-            .as_array_mut()
-            .unwrap()
-            .sort_by(|left, right| {
-                let key = |id: &Value| order.iter().find(|(node, _)| node == id).unwrap().1;
-                key(left).cmp(key(right))
-            });
-        let mut ordered: Vec<filament_contract_model::CheckedSemanticNodeV2> =
-            serde_json::from_value(Value::Array(nodes.clone())).unwrap();
+        root.dependencies.sort_by(|left, right| {
+            let key = |id: &CheckedNodeId| order.iter().find(|(node, _)| node == id).unwrap().1;
+            key(left).cmp(key(right))
+        });
         crate::emit::timed_order::order_timed_aggregates(&mut ordered, bare.package().source_map())
             .unwrap();
         assert_eq!(
