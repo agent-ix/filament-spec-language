@@ -1,0 +1,10 @@
+language "ix:native" edition "1-draft";
+profile values = "filament.value.complete/v1";
+profile paths = "filament.temporal.infinite-trace/v1";
+model Queue = "test/counter";
+temporal BelowTwo using paths over (q: Queue::Counter) clock "model-steps" on origin { always holds(q.value <= 1) }
+pre SpaceAvailable using values on Queue::Counter::inc { self.value < 2 }
+post AppendOne using values on Queue::Counter::inc { self.value - pre(self.value) = 1 }
+temporal Bounded using paths over (q: Queue::Counter) clock "model-steps" on origin {
+always holds(q.value <= 2)
+}
