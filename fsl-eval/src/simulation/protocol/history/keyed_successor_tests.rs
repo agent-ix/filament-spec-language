@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Compare the pending-delivery journal's retained sort keys to ordinary expansion.
+
+use crate::simulation::model::ModelSystem;
+use crate::simulation::protocol::{
+    MemoryModel, MemorySelection, ProtocolSystem, Ra, ResolvedMemory, Tso,
+};
+use crate::simulation::{SubjectSystem, TransitionSystem};
+use filament_semantic_value::memory::MemoryModelName;
+use ix_trace_rs::trace;
+
+fn compare<M: MemoryModel>(system: ProtocolSystem<'_, M>) {
+    let system = system.with_cycle_keys(Default::default());
+    let mut state = system.initial_iter().next().unwrap().unwrap();
+    let mut branched = false;
+    for _ in 0..8 {
+        let (ordinary, cut) = system.successors_bounded(&state).unwrap();
+        let (keyed, retained_cut) = system.successors_with_transition_keys(&state).unwrap();
+        assert_eq!(cut, retained_cut);
+        assert_eq!(ordinary.successors.len(), keyed.successors.len());
+        branched |= ordinary.successors.len() > 1;
+        let mut previous = None;
+        for ((transition, post), ((key, retained), next)) in
+            ordinary.successors.iter().zip(&keyed.successors)
+        {
+            assert_eq!(transition, retained);
+            assert_eq!(&system.transition_key(transition).unwrap(), key);
+            assert!(previous.is_none_or(|earlier| earlier <= key));
+            previous = Some(key);
+            assert_eq!(
+                system.state_key(post).unwrap(),
+                system.state_key(next).unwrap()
+            );
+        }
+        let Some((_, next)) = ordinary.successors.into_iter().next() else {
+            break;
+        };
+        state = next;
+    }
+    assert!(
+        branched,
+        "exercise the sort order of multiple admitted successors"
+    );
+}
+
+#[trace("FR-101-AC-1")]
+#[test]
+fn keyed_successors_reuse_ordered_transition_bytes_for_sc_tso_and_ra() {
+    let models = fsl_model_intake::package_input([include_bytes!(
+        "../../../../../examples/config-version/model.semantic-ir.json"
+    )
+    .as_slice()])
+    .unwrap();
+    let text = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "example/config-version";
+protocol Flow using p over (input: Boolean) on origin {
+    role Observer on M::ConfigVersion;
+    run parallel Both {
+        branch left sequence Left { check A using v { true }; }
+        branch right sequence Right { check B using v { true }; }
+    } join all [left, right];
+    finish End as (finished: Boolean) { true };
+}
+"#;
+    super::over_domain_tests::fixture_source_with_models_and_subjects(
+        text,
+        &models,
+        |source, package, subject, _| {
+            let protocol = source
+                .model
+                .source_package()
+                .unwrap()
+                .checked()
+                .protocol("Flow")
+                .unwrap();
+            let selected = |model| {
+                let mut selected = (*subject).clone();
+                let parallel = subject.memory.parallels()[0].parallel.clone();
+                selected.memory =
+                    ResolvedMemory::resolve(protocol, &[MemorySelection { parallel, model }])
+                        .unwrap();
+                selected
+            };
+            let model = || ModelSystem::new(subject.model.simulation.clone()).unwrap();
+            compare(
+                ProtocolSystem::new(model(), &selected(MemoryModelName::Tso), Tso::new(4)).unwrap(),
+            );
+            compare(
+                ProtocolSystem::new(model(), &selected(MemoryModelName::Ra), Ra::new(4)).unwrap(),
+            );
+            compare(source);
+            compare(package);
+        },
+    );
+}
