@@ -14,6 +14,9 @@
 //! typed beside their dependent declarations; independent items retain the
 //! available prepared owners.
 
+mod dense_data;
+#[cfg(test)]
+mod dense_limits_tests;
 mod imported;
 mod package_preparation;
 mod prepared_facts;
@@ -30,8 +33,7 @@ use std::collections::BTreeSet;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::observation::Observation;
-use filament_checked::model::operation::OperationDeclaration;
-use filament_checked::model::operation::OperationTable;
+use filament_checked::model::operation::{OperationDeclaration, OperationTable};
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
@@ -1150,6 +1152,8 @@ pub type TaskProductSelection<'a> = (
 
 /// Inputs for one package route that admits refinements before publishing the model.
 struct TraceInputRequest<'package, 'request> {
+    #[cfg(test)]
+    dense_observer: Option<&'request mut dense_limits_tests::Observer<'request>>,
     package: &'package BarePackage<'package>,
     packages: &'request fsl_semantics::model::intake::ModelPackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
@@ -1492,6 +1496,8 @@ impl<'p> PackageModelInput<'p> {
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
             package,
             packages,
             normalization,
@@ -1519,6 +1525,8 @@ impl<'p> PackageModelInput<'p> {
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         let input = Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
             package,
             packages,
             normalization,
@@ -1610,6 +1618,8 @@ impl<'p> PackageModelInput<'p> {
         native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
             package,
             packages,
             normalization,
@@ -1630,6 +1640,8 @@ impl<'p> PackageModelInput<'p> {
         request: TraceInputRequest<'p, '_>,
     ) -> Result<Self, PendingPackageForm> {
         let TraceInputRequest {
+            #[cfg(test)]
+            dense_observer,
             package,
             packages,
             normalization,
@@ -1769,9 +1781,16 @@ impl<'p> PackageModelInput<'p> {
                     )
                 })?
         };
-        world
-            .read_dense_model_data(&mut model, &time_sources, &unit_names)
-            .map_err(PendingPackageForm::Operations)?;
+        dense_data::restore(
+            &mut world,
+            &mut model,
+            &time_sources,
+            &unit_names,
+            cancel,
+            native_budget.as_deref_mut(),
+            #[cfg(test)]
+            dense_observer,
+        )?;
         let time_sources = time_sources
             .iter()
             .map(|source| source.checked_ref())
