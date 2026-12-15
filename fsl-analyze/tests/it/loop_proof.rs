@@ -390,6 +390,21 @@ fn analyze_case_items(
         .collect()
 }
 
+#[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-34", "FR-730-AC-1")]
+#[test]
+fn spill_search_parity_for_both_loop_obligations() {
+    let body = loop_unit("got.left >= 0", "got.left", "got.left > 0", "dec");
+    let case = Case::new(&body, &[2]);
+    let protocol = case.checked.checked().protocol("P").unwrap();
+    let repeat = protocol.slots().repeats().iter().next().unwrap().node();
+    for item in [
+        ModelCheckItem::LoopInvariant { repeat },
+        ModelCheckItem::LoopTermination { repeat },
+    ] {
+        crate::model_settle_support::search::assert_protocol(|| case.subject("P"), &[], item);
+    }
+}
+
 /// FR-730-AC-1: a repeat with no maximum, the loop proof
 /// `invariant { got.left >= 0 } variant { got.left }` and a body that
 /// decreases `got.left` by one from `2` settles both loop items `proved`

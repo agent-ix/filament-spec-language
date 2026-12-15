@@ -55,7 +55,7 @@ pub use check::check_model_with_probe_counters;
 #[doc(hidden)]
 pub use check::check_protocol_finalizing;
 #[cfg(feature = "test-support")]
-pub use check::choose_protocol_ample_for_test;
+pub use check::{choose_protocol_ample_for_test, observe_discoveries_for_test};
 #[cfg(not(feature = "test-support"))]
 #[doc(hidden)]
 pub use check::ProtocolFinalizer;
