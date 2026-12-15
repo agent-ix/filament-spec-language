@@ -277,6 +277,41 @@ fn protocol_certificate_baseline_is_accepted() {
 }
 
 #[test]
+#[trace("FR-217-AC-12")]
+fn protocol_certificate_prefix_retains_finish_summary_on_the_concrete_wire() {
+    let proof = protocol_certificate(&protocol_world(0));
+    let mut position = usize::try_from(proof.initial[0]).unwrap();
+    let mut prefix = Vec::new();
+    for _ in 0..3 {
+        let edge = &proof.successors[position][0];
+        position = usize::try_from(edge.post).unwrap();
+        prefix.push(fsl_replay::ModelStep {
+            transition: edge.transition.clone().expect("send, receive, finish"),
+            post_state: proof.positions[position].concrete.clone(),
+            delay: None,
+        });
+    }
+    let trace = fsl_replay::TemporalCounterexample {
+        initial_state: 0,
+        prefix,
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: fsl_replay::CounterexampleKind::Formula,
+        lasso: None,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let wire = fsl_replay::temporal_wire(&trace, None, None).expect("a concrete trace");
+    let steps = &wire["prefix"];
+    assert!(steps[0]["send_record"].is_object());
+    assert_eq!(steps[2]["transition"]["step"], "finish");
+    assert_eq!(steps[2]["recovery_summary"], "untriggered");
+    assert!(steps[2]["transition"].get("recovery_summary").is_none());
+}
+
+#[test]
 #[trace("FR-149-AC-13", "FR-141-AC-18")]
 fn protocol_certificate_changed_queue_at_initial_and_non_initial_post() {
     let world = protocol_world(0);

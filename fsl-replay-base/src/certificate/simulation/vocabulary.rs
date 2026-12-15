@@ -51,7 +51,8 @@ pub enum ConcreteTransition {
 }
 
 impl ConcreteTransition {
-    /// Operation attempted by this step, including a failed attempt.
+    /// The model operation or successful protocol application. Compensation
+    /// failure and timeout outcomes carry no application.
     pub fn application(&self) -> Option<&ModelTransition> {
         match self {
             Self::Model(operation) => Some(operation),

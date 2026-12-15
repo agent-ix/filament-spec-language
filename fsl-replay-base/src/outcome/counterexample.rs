@@ -1662,6 +1662,13 @@ pub trait Spelling: SubjectTransition {
 use crate::certificate::simulation::vocabulary::{ConcreteFairness, ConcreteTransition};
 
 impl Spelling for ConcreteTransition {
+    fn recovery_summary(&self) -> Option<&str> {
+        match self {
+            Self::Model(step) => step.recovery_summary(),
+            Self::Protocol(step) => step.recovery_summary(),
+        }
+    }
+
     #[implements("FR-630-AC-14")]
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
         match self {

@@ -46,6 +46,7 @@ use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::model::{
     check_model_bounds, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem,
 };
+use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{TransitionSystem, BOUND_POSITIONS};
 use fsl_package_base::CheckedPackage;
@@ -116,6 +117,17 @@ pub(crate) fn position_matches(
         keys.push(StateKey::from_canonical_bytes(bytes));
     }
     Ok(listed.abstract_states == keys)
+}
+
+/// Match the transition identity and its independently recomputed results.
+pub(crate) fn protocol_step_matches(
+    listed: &ProtocolTransition,
+    actual: &ProtocolTransition,
+) -> bool {
+    listed == actual
+        && listed.send_record() == actual.send_record()
+        && listed.memory_component() == actual.memory_component()
+        && listed.finished_recovery_summary() == actual.finished_recovery_summary()
 }
 
 /// The limit an incomplete evaluation of `limit` ran out of.
@@ -768,17 +780,12 @@ impl Run<'_, '_> {
                 .iter()
                 .zip(&computed)
                 .all(|(edge, (_, _, transition, _, _))| {
-                    // A send's record and weak-memory result are evidence,
-                    // outside the equality of transition identities.
+                    // Step results are evidence outside transition identity.
                     match (&edge.transition, transition) {
                         (
                             Some(ConcreteTransition::Protocol(listed)),
                             Some(ConcreteTransition::Protocol(actual)),
-                        ) => {
-                            listed == actual
-                                && listed.send_record() == actual.send_record()
-                                && listed.memory_component() == actual.memory_component()
-                        }
+                        ) => protocol_step_matches(listed, actual),
                         _ => edge.transition == *transition,
                     }
                 });

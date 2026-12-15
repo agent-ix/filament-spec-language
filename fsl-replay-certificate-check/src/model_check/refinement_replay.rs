@@ -217,7 +217,7 @@ fn protocol_assumption_witness_on(
                 let expansion = protocol_successors(owner, state)
                     .map_err(|_| fault("assumption-replay-concrete-protocol-expands"))?;
                 let Some((_, next)) = expansion.successors.into_iter().find(|(edge, next)| {
-                    edge == transition
+                    crate::certificate::simulation::protocol_step_matches(edge, transition)
                         && protocol_state_key(owner, next)
                             .is_ok_and(|(_, key)| key == step.concrete_post)
                 }) else {
