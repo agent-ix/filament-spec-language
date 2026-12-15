@@ -7229,15 +7229,15 @@ mod tests {
 
     #[test]
     #[trace("FR-060-AC-11")]
-    fn qsl4755_cause3_excluded_fuzz_support_boundary_requires_disposition() {
+    fn qsl4755_cause3_excluded_non_fuzz_binary_never_credits_support_use() {
         let root = workspace_use_fixture("", "");
         fs::write(root.path().join("Cargo.toml"), "[workspace]\nmembers = [\"provider\", \"consumer\"]\nexclude = [\"fuzz\"]\nresolver = \"2\"\n").expect("workspace");
         fs::write(root.path().join("provider/src/lib.rs"), "#[cfg(any(feature = \"test-support\", test))] pub mod support { pub fn fuzzed() {} pub fn unused() {} }").expect("provider");
         fs::create_dir_all(root.path().join("fuzz/src")).expect("fuzz directory");
-        fs::write(root.path().join("fuzz/Cargo.toml"), "[package]\nname = \"fuzz\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").expect("fuzz manifest");
+        fs::write(root.path().join("fuzz/Cargo.toml"), "[package]\nname = \"fuzz\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n[[bin]]\nname = \"ordinary\"\npath = \"src/main.rs\"\n").expect("non-fuzz manifest");
         fs::write(
-            root.path().join("fuzz/src/lib.rs"),
-            "pub fn fuzz() { provider::support::fuzzed(); }",
+            root.path().join("fuzz/src/main.rs"),
+            "fn main() { provider::support::fuzzed(); }",
         )
         .expect("fuzz consumer");
         let scan = scan_public_surface(root.path()).expect("excluded fuzz scan");
@@ -7394,6 +7394,54 @@ mod tests {
                 scan.unused.contains_key(&key),
                 unused,
                 "verified test-use qualification for {path}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_cause3_tool_root_discovery_respects_cargo_target_flags() {
+        let root = workspace_use_fixture("", "");
+        fs::write(
+            root.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"provider\", \"consumer\", \"xtask\"]\nresolver = \"2\"\n",
+        )
+        .expect("workspace");
+        fs::write(root.path().join("provider/src/lib.rs"), "#[cfg(feature = \"test-support\")] pub mod support { pub fn accepted() {} pub fn orphan() {} pub fn disabled_unit() {} }").expect("provider");
+        for directory in ["xtask/src", "xtask/tests", "xtask/checks"] {
+            fs::create_dir_all(root.path().join(directory)).expect("tool roots");
+        }
+        fs::write(root.path().join("xtask/Cargo.toml"), "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2021\"\nautotests = false\n[lib]\ntest = false\n[dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n[[test]]\nname = \"accepted\"\npath = \"checks/accepted.rs\"\n").expect("tool manifest");
+        fs::write(
+            root.path().join("xtask/src/lib.rs"),
+            "#[cfg(test)] mod tests { #[test] fn check() { provider::support::disabled_unit(); } }",
+        )
+        .expect("disabled unit root");
+        fs::write(
+            root.path().join("xtask/tests/orphan.rs"),
+            "#[test] fn check() { provider::support::orphan(); }",
+        )
+        .expect("disabled automatic target");
+        fs::write(
+            root.path().join("xtask/checks/accepted.rs"),
+            "#[test] fn check() { provider::support::accepted(); }",
+        )
+        .expect("declared target");
+        let scan = scan_public_surface(root.path()).expect("Cargo target flags");
+        for (path, unused) in [
+            ("support::accepted", false),
+            ("support::orphan", true),
+            ("support::disabled_unit", true),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "function".into(),
+                path: path.into(),
+            };
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "manifest target identity for {path}"
             );
         }
     }
