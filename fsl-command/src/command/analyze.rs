@@ -2852,8 +2852,10 @@ fn with_settled_items<'u, R>(
             message: ambiguity.to_string(),
         })?;
     let mut resolved = resolve_items_with_protocol_ordinals(
-        package,
-        &routed.subject,
+        fsl_analyze::analyze::document::ItemResolutionSubject {
+            package,
+            subject: &routed.subject,
+        },
         routed.items.as_deref(),
         &registry,
         &labels,
