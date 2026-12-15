@@ -243,16 +243,19 @@ pub(crate) fn validate_package_clock(
             return Err(fail());
         }
         let binding = view.clock_of(occurrence).ok_or_else(fail)?;
-        let source = package
+        // Clock selections carry the whole declaration region (FR-322),
+        // while the occurrence source map can contain only its name token.
+        let declaration = package
             .package()
-            .source_map()
+            .temporal_clause_names()
+            .ok_or_else(fail)?
             .iter()
-            .find(|entry| {
-                entry.node_id == *view.declaration()
-                    && entry.role.as_wire() == claim.origin().role().as_str()
-                    && entry.ordinal == claim.origin().ordinal()
+            .find(|row| {
+                row.declaration == *view.declaration()
+                    && row.occurrence == occurrence.ordinal
             })
             .ok_or_else(fail)?;
+        let region = &declaration.declaration_region;
         // The label fixes the native interpretation; each row below binds
         // the complete selected definition, including its authority.
         if Some(fsl_package_base::clock_kind(&binding.clock))
@@ -262,12 +265,10 @@ pub(crate) fn validate_package_clock(
             || selections.iter().any(|row| {
                 row.clock != binding.clock
                     || row.definition != view.profile().definition
-                    || !source.regions.iter().any(|region| {
-                        row.source.authority() == region.source.authority.as_ref()
-                            && row.source.identity() == region.source.identity.as_ref()
-                            && u64::try_from(row.declaration_span.start).ok() == Some(region.start)
-                            && u64::try_from(row.declaration_span.end).ok() == Some(region.end)
-                    })
+                    || row.source.authority() != region.source.authority.as_ref()
+                    || row.source.identity() != region.source.identity.as_ref()
+                    || u64::try_from(row.declaration_span.start).ok() != Some(region.start)
+                    || u64::try_from(row.declaration_span.end).ok() != Some(region.end)
             })
         {
             return Err(fail());
