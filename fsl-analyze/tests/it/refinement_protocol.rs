@@ -2362,6 +2362,120 @@ fn lost_update_protocol_counterexample_replays() {
 }
 
 #[test]
+#[trace(
+    "TC-3245",
+    "FR-126-AC-33",
+    "FR-126-AC-34",
+    "FR-126-AC-35",
+    "FR-621-AC-37",
+    "FR-148-AC-3"
+)]
+fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    use fsl_engine_kernel::model_check::spill::{inject_failure_once, Resident};
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+    let world = World::with_internals(
+        Variant {
+            peek: false,
+            ..Variant::LOST_UPDATE
+        },
+        &cas_twice(false, true),
+        serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
+    );
+    let selected = FingerprintOptions {
+        bits: FingerprintBits::Bits128,
+        seed: FingerprintSeed::from_hex(&"27".repeat(32)).unwrap(),
+    };
+    let cancel = Cancel::new();
+    let run = |fingerprint, spill_memory_ceiling_bytes| {
+        let mut accounting = ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            AccountingSettlement::Result,
+        );
+        let result = fsl_engine_explicit::model_check::check_refinement_with_accounting(
+            RefinementCheckRequest {
+                concrete_protocol_binding: None,
+                fingerprint,
+                spill_memory_ceiling_bytes,
+                refinement: &world.refinement(),
+                concrete: ModelSubject {
+                    simulation: world.concrete_request(UNLIMITED),
+                    proof_bounds: Vec::new(),
+                },
+                abstract_package: world.package(),
+                abstract_initial: vec![world.abstract_initial()].into(),
+                abstract_protocol_binding: Some(protocol_binding(&world)),
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                retained: None,
+            },
+            &cancel,
+            &mut accounting,
+        );
+        let core = accounting.unwrap();
+        assert_eq!(
+            core.spill_memory_ceiling_bytes(),
+            spill_memory_ceiling_bytes
+        );
+        (
+            result.map(|outcome| outcome.safety),
+            core.fingerprint().map(|fp| fp.key_inputs()),
+        )
+    };
+    let minimum = Resident::minimum() + Resident::nested_index_bytes();
+    let (denied, inputs) = run(Some(selected), Some(minimum - 1));
+    assert!(matches!(denied.unwrap(), SafetyOutcome::Stopped {
+        cause: fsl_replay::IncompleteCause::ResourceExhausted,
+        limit: Some(fsl_replay::ReachedLimit {limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes, value}), ..
+    } if value == minimum - 1));
+    assert_eq!(inputs, Some(0));
+    let (
+        Ok(SafetyOutcome::Violated {
+            counterexample,
+            stats,
+        }),
+        None,
+    ) = run(None, None)
+    else {
+        panic!("lost update must refute without search options")
+    };
+    assert_eq!(
+        counterexample.refinement,
+        Some(fsl_replay::RefinementFailure::NoAbstractMatch { position: 4 })
+    );
+    for fp in [None, Some(selected)] {
+        let mut expected = None;
+        for spill in [None, Some(minimum), Some(minimum + 1), Some(1024)] {
+            let (result, inputs) = run(fp, spill);
+            let SafetyOutcome::Violated {
+                counterexample: actual,
+                stats: reached,
+            } = result.unwrap()
+            else {
+                panic!("the first failed abstract match must be preserved")
+            };
+            assert_eq!(actual, counterexample);
+            assert_eq!(reached, stats);
+            assert_eq!(inputs.is_some(), fp.is_some());
+            if let Some(inputs) = inputs {
+                assert!(inputs > stats.product_edges);
+                assert_eq!(*expected.get_or_insert(inputs), inputs);
+            }
+            assert!(matches!(
+                replay_refinement_trace(&replay_request(&world, &cancel), &actual).unwrap(),
+                RefinementTraceSettlement::Reproduced { .. }
+            ));
+        }
+    }
+    inject_failure_once("seen-set", "write");
+    let (result, inputs) = run(Some(selected), Some(minimum));
+    assert!(
+        matches!(result, Err(ModelCheckRefusal::SpillStorage(error)) if error.operation == "write")
+    );
+    assert_eq!(inputs, Some(1));
+}
+
+#[test]
 #[trace("FR-630-AC-14", "FSpec-FR-379-AC-15")]
 fn changed_protocol_refinement_failure_kind_and_position_are_actual_replay_parity() {
     let world = World::with_internals(
