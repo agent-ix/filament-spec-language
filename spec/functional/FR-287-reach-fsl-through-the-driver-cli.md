@@ -56,9 +56,10 @@ package. No core crate depends on `fsl-command`, and its filesystem intake
 stays outside the qualified core
 ([FR-284](FR-284-keep-the-qualified-core-separable-by-crate.md)).
 
-`RunError::outcome_document(operation: fsl_replay::Operation)` returns a
-`fsl_replay::OutcomeDocument` through the command owner's pure projection
-of its existing typed failure. It SHALL retain the original category,
+`RunError::outcome_document()` returns a `fsl_replay::OutcomeDocument`
+through the command owner's pure projection of its existing typed failure.
+The command owner SHALL bind the operation when it constructs the error.
+It SHALL retain the original category,
 catalog code, typed cause and available location. It SHALL retain the
 spine's reached stage for a stage refusal and `last_stage` null for a
 pre-stage intake failure, cancellation or fault as FR-286 specifies.
@@ -218,6 +219,33 @@ FR-298) and takes FR-285's exit code.
 | FR-287-AC-12 | `quire prove --provider-config providers.json` with no `--provider-limit` sends the fixture plugin a request whose `deadline_ms` is 600000 and enforces a 67108864-byte frame limit; with `--provider-limit deadline_ms=250 --provider-limit max_frame_bytes=1048576` the request carries `deadline_ms` 250 and a 1048577-byte result frame settles the item `failed` with `{"type": "tool-failure", "defect": "frame-length", "limit": 1048576, "value": 1048577}`. `--provider-limit max_frames=4`, `deadline_ms`, `deadline_ms=0`, `deadline_ms=10s`, `deadline_ms=010`, `max_total_bytes=9007199254740992` and `deadline_ms=5` given twice each refuse `invalid-request` naming `--provider-limit` and the argument, exit 20 with empty stdout, and start no plugin; `quire parse --provider-limit deadline_ms=5` refuses the option as unknown, exit 20. | Test (TC-2626) |
 | FR-287-AC-13 | `fsl run req.json --limit observation.input_bytes=N` over FR-312-AC-9's request without `observation_limits` and with its snapshot one byte over `N` writes the same outcome document as FR-312-AC-9's request with `clause.observation_limits.document_bytes` `N`, exit 22, its item cause `stage_limit_exceeded` naming `observation.input_bytes`; `fsl run req.json --limit observation.document_bytes=N` exits 20 with the settings operation's unknown-setting refusal naming the operand; FR-312-AC-9's request with `--limit observation.input_bytes=N` as well refuses `invalid-request` naming `observation_limits`, exit 20. | Test (TC-2985) |
 | FR-287-AC-14 | `fsl export req.json --output m.tla` over FR-756-AC-1's counter request exits 0 and writes a file byte-identical to the one FSL writes for the same request carrying `export.output` naming `m.tla`, and stdout is the FR-286 document with operation `export` that FSL returns, unchanged in machine mode; `fsl export req.json --limit export.output_bytes=1` exits 22 naming `export.output_bytes`; `fsl export --evidence e.json` writes FSL's evidence outcome document with operation `export`; `fsl export --evidence e.json --output m.tla` and `fsl export req.json --evidence e.json` each refuse `invalid-request` naming `--evidence`, exit 20, reading no file; `--evidence` on `compile` refuses as an unknown option, exit 20. | Driver test (TC-2995): the `fsl` binary parses the options and hands the path, so the code ticket adds the test in the filament-driver repository. |
+| FR-287-AC-15 | The command owner binds each failure to the operation in the table below. The caller obtains that operation from `RunError::outcome_document()` without supplying an operation. | Test |
+
+### Failure operations for FR-287-AC-15
+
+An ordinary `run` starts as `execute`. Once the command admits a request
+shape, its selected route owns subsequent failures, including failures
+reading dependent files. A direct verb selects its operation at entry.
+
+| Command entry or admitted route | Operation |
+| --- | --- |
+| `run` before admission, including a missing request file or malformed JSON | `execute` |
+| `run` of an ordinary `native-run/1` call or another selection without a dedicated operation | `execute` |
+| `run` of a `native-run/1` clause | `monitor` |
+| `run` of a `native-monitor/1` batch | `monitor` |
+| `run` of a `native-replay/1` request | `replay` |
+| `run` selecting `export` | `export` |
+| `run` selecting `export_evidence` | `export` |
+| `run` with `argv` selecting `check` | `check` |
+| Direct `check` | `check` |
+| Direct `compile` | `package` |
+| Direct `analyze` | `analyze` |
+| Direct `prove` | `prove` |
+| Direct `monitor` | `monitor` |
+| Direct `replay` | `replay` |
+| Direct `generate` | `generate` |
+| Direct `export` (`RunRequest.export` set to ordinary or evidence) | `export` |
+| Direct clause request reader | `monitor` |
 
 ## Dependencies
 
