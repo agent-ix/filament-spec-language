@@ -10,9 +10,9 @@ use fsl_package_read::ClauseBinder;
 pub(super) enum TemporalTarget<'a> {
     Source(&'a CheckedTemporalClauseNode),
     Package {
-        clause: Box<CheckedTemporalClause>,
-        claim: OccurrenceKey,
-        capture_atoms: std::collections::BTreeSet<usize>,
+        clause: std::sync::Arc<CheckedTemporalClause>,
+        claim: std::sync::Arc<OccurrenceKey>,
+        capture_atoms: std::sync::Arc<std::collections::BTreeSet<usize>>,
     },
 }
 
@@ -101,9 +101,9 @@ impl<'a> TemporalTarget<'a> {
             }
         }
         Ok(Some(Self::Package {
-            clause: Box::new(clause),
-            claim,
-            capture_atoms,
+            clause: std::sync::Arc::new(clause),
+            claim: std::sync::Arc::new(claim),
+            capture_atoms: std::sync::Arc::new(capture_atoms),
         }))
     }
 

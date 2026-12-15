@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Direct users of the single tester must retain selected preparation authority.
+
+use super::*;
+use fsl_eval::simulation::model::{ModelBasedTestInput, ModelBasedTestRequest, PackageModelInput};
+
+fn with_input<T>(root: &Path, run: impl FnOnce(&PackageModelInput<'_>, &fsl_analyze::analyze::AnalyzeLimits) -> T) -> T {
+    let compiled = fsl_command::checked_handoff::compile(&root.join("handoff")).unwrap();
+    let package = compiled.checked();
+    let emit = compiled.emit_limits();
+    let emission = fsl_package::emit(package, &fsl_package::EmitRequest::original(emit)).unwrap();
+    let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    let read = fsl_package::read_evaluation_emission(
+        package, &emission,
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).unwrap(),
+        compiled.packages(), limits, emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    ).unwrap();
+    let mut budget = limits.native_join_limits().budget();
+    let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
+    let bare = supply.bare(&read, &mut budget).unwrap();
+    let analyze = fsl_analyze::analyze::AnalyzeLimits::published(fsl_analyze::analyze::DeadlineSupply::Unbounded);
+    let owner = PackageModelInput::of_item_inputs_cancellable(
+        &bare, None, &[], compiled.packages(), analyze.subject.normalization,
+        &filament_exact::Cancel::new(), &mut budget,
+    ).unwrap().with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
+    run(&owner, &analyze)
+}
+
+fn request(identity: filament_exact::NodeKey, limits: &fsl_analyze::analyze::AnalyzeLimits) -> ModelBasedTestRequest<'static> {
+    ModelBasedTestRequest {
+        clause: Some(identity),
+        profile: filament_semantic_value::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").unwrap(),
+        seed: 7, max_cases: 20, max_trace_length: None,
+        max_steps: limits.simulation.max_steps, max_value_bits: None, subject: None,
+        expansion: limits.subject.expansion, accounting: limits.subject.meter,
+        normalization: limits.subject.normalization, observation: limits.subject.observation,
+        emit: limits.subject.emit, exploration: fsl_eval::simulation::ExplorationLimits::default(),
+        position_limit: limits.position_limit,
+    }
+}
+
+#[trace("FR-752-AC-25")]
+#[test]
+fn direct_package_library_calls_require_the_exact_complete_preparation() {
+    let directory = super::controls::library_fixture();
+    let root = directory.path();
+    let document: Value = serde_json::from_slice(&std::fs::read(root.join("handoff/verification-plans/0.json")).unwrap()).unwrap();
+    let identity: filament_contract_model::CheckedNodeId = serde_json::from_value(document["nodes"][0]["claim"]["node"].clone()).unwrap();
+    let identity = fsl_package::wire_id::structural_key(&identity).unwrap();
+    with_input(root, |owner, limits| {
+        let request = request(identity, limits);
+        let run = |request| fsl_eval::simulation::model::run_model_based_test(
+            ModelBasedTestInput::Package(owner), request,
+            &fsl_eval::simulation::model::NativeAdmission, &filament_exact::Cancel::new(),
+        );
+        let missing = run(&request).unwrap_err();
+        assert_eq!((missing.member, missing.code, missing.cause), ("package", "invalid_model_binding", "malformed-declaration"));
+        owner.prepare_model_based_target(&request).unwrap();
+        let tested = run(&request).unwrap();
+        assert_eq!(tested.counts.generated, 20);
+        assert_eq!(tested.clause_node, request.clause);
+        use fsl_package::AnalysisView;
+        let library = owner.package().dependency_views().iter().find(|view| view.package().name() == "lib").unwrap();
+        let function = library.value_function("Other").unwrap();
+        let mut other = request.clone();
+        other.clause = library.node_key(&function.node);
+        let mismatched = run(&other).unwrap_err();
+        assert_eq!((mismatched.member, mismatched.code, mismatched.cause), ("package", "invalid_model_binding", "malformed-declaration"));
+    });
+}

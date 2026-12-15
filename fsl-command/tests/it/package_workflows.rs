@@ -9,6 +9,33 @@ use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+mod controls;
+mod preparation;
+
+fn assert_json_equal(actual: &Value, expected: &Value) {
+    fn mismatch(actual: &Value, expected: &Value, path: &str) -> Option<String> {
+        match (actual, expected) {
+            (Value::Object(actual), Value::Object(expected)) => {
+                if actual.keys().ne(expected.keys()) { return Some(format!("{path}: object members differ")); }
+                actual.iter().find_map(|(key, value)| mismatch(value, &expected[key], &format!("{path}/{key}")))
+            }
+            (Value::Array(actual), Value::Array(expected)) => {
+                if actual.len() != expected.len() { return Some(format!("{path}: array lengths {} != {}", actual.len(), expected.len())); }
+                actual.iter().zip(expected).enumerate().find_map(|(index, (a, b))| mismatch(a, b, &format!("{path}/{index}")))
+            }
+            _ if actual == expected => None,
+            _ => Some(format!("{path}: {} != {}", actual.to_string().chars().take(160).collect::<String>(), expected.to_string().chars().take(160).collect::<String>())),
+        }
+    }
+    let difference = mismatch(actual, expected, "");
+    assert!(difference.is_none(), "{}", difference.unwrap_or_default());
+}
+
+fn assert_run_equal(actual: &(u8, Value), expected: &(u8, Value)) {
+    assert_eq!(actual.0, expected.0, "unexpected exit; actual code {}, cause {}", actual.1["code"], actual.1["cause"]);
+    assert_json_equal(&actual.1, &expected.1);
+}
+
 const MODEL: &str = r#"language "ix:native" edition "1-draft";
 domain "test/workflows";
 object Counter {
@@ -200,7 +227,7 @@ fn state_tester_plans_share_complete_universes_and_exact_unbounded_roots_without
         std::fs::copy(root.join("handoff/verification-plans/0.json"), root.join("plan.json")).unwrap();
         std::fs::remove_file(root.join("program.native")).unwrap();
         let actual = run(root, true, package_plan(request.clone()), &BTreeMap::new());
-        assert_eq!(actual, expected);
+        assert_run_equal(&actual, &expected);
         assert_eq!(run(root, true, package_plan(request), &BTreeMap::new()), actual);
     }
 }
@@ -270,7 +297,7 @@ fn handoff_emits_zero_or_two_sidecars_and_document_alone_selects_the_second() {
     source_request["verification_plan"]["document"] = json!({"file":"handoff/verification-plans/1.json"});
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, source_request, &BTreeMap::new());
-    assert_eq!(actual, expected);
+    assert_run_equal(&actual, &expected);
     assert_eq!(bytes, std::fs::read(root.join("handoff/checked-package.json")).unwrap());
     let before = std::fs::read(root.join("handoff/verification-plans/1.json")).unwrap();
     std::fs::write(root.join("program.native"), second).unwrap();
@@ -294,12 +321,12 @@ fn matching_model_test_retains_the_source_record_without_source() {
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, request.clone(), &BTreeMap::new());
     assert_eq!(actual.0, expected.0, "{actual:?}");
-    assert_eq!(actual.1["model_based_test"], expected.1["model_based_test"]);
+    assert_json_equal(&actual.1["model_based_test"], &expected.1["model_based_test"]);
     let repeated = run(root, true, request, &BTreeMap::new());
     assert_eq!(repeated.1["model_based_test"], actual.1["model_based_test"]);
 }
 
-#[trace("FR-1039-AC-20", "FR-752-AC-23", "FSpec-FR-190-AC-10")]
+#[trace("FR-1039-AC-20", "FR-752-AC-23", "FR-940-AC-71", "FSpec-FR-190-AC-10")]
 #[test]
 fn value_model_tests_share_generation_shrinking_and_replayable_assignments() {
     let program = format!("{PROGRAM}\npredicate Bounded using v (x: Int[0, 5]): Boolean {{ x <= 3 }}\n");
@@ -311,10 +338,15 @@ fn value_model_tests_share_generation_shrinking_and_replayable_assignments() {
     assert_eq!(expected.1["model_based_test"]["result"], "refuted");
     assert!(expected.1["model_based_test"]["counterexample"].is_object(), "{expected:?}");
     assert_eq!(expected.1["model_based_test"]["counterexample"]["values"][0]["value"], json!({"type":"integer","value":"4"}));
+    use fsl_package::AnalysisView;
+    let admitted = fsl_command::checked_handoff::verify(&root.join("handoff")).unwrap();
+    let view = fsl_package::BarePackage::new(&admitted);
+    let function = view.value_function("Bounded").unwrap_or_else(|| panic!("Bounded must be a value function; named declarations: {:?}", view.declared_names().iter().map(|(name, _)| name).collect::<Vec<_>>()));
+    assert!(view.node_key(&function.node).is_some(), "the admitted callable has a structural key");
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, request.clone(), &BTreeMap::new());
     assert_eq!(actual.0, expected.0, "{actual:?}");
-    assert_eq!(actual.1["model_based_test"], expected.1["model_based_test"]);
+    assert_json_equal(&actual.1["model_based_test"], &expected.1["model_based_test"]);
     assert_eq!(run(root, true, request, &BTreeMap::new()).1["model_based_test"], actual.1["model_based_test"]);
 }
 
@@ -346,7 +378,7 @@ fn failing_model_test_reproduces_the_shrunk_trace_and_evidence() {
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, request.clone(), &BTreeMap::new());
     assert_eq!(actual.0, 10, "{actual:?}");
-    assert_eq!(actual.1["model_based_test"], *record);
+    assert_json_equal(&actual.1["model_based_test"], record);
     let repeated = run(root, true, request, &BTreeMap::new());
     assert_eq!(repeated.1["model_based_test"], *record);
 }
@@ -377,7 +409,7 @@ fn multistep_plan_preserves_independent_evidence_and_blocking() {
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, package_plan(request), &BTreeMap::new());
     assert_eq!(actual.0, expected.0, "{actual:?}");
-    assert_eq!(actual.1["verification_plan"], *outcome);
+    assert_json_equal(&actual.1["verification_plan"], outcome);
 }
 
 #[trace(
@@ -443,7 +475,7 @@ fn missing_plan_bound_matches_source_and_names_first_consumer() {
     assert!(expected.1["message"].as_str().unwrap().contains("tested"));
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, package_plan(request), &BTreeMap::new());
-    assert_eq!(actual, expected);
+    assert_run_equal(&actual, &expected);
 }
 
 #[trace("FR-1039-AC-20")]
@@ -465,5 +497,5 @@ fn exhausted_model_expansion_preserves_incomplete_cause_and_setting() {
     std::fs::remove_file(root.join("program.native")).unwrap();
     let actual = run(root, true, request, &limits);
     assert_eq!(actual.0, 22, "{actual:?}");
-    assert_eq!(actual.1["model_based_test"], *record);
+    assert_json_equal(&actual.1["model_based_test"], record);
 }

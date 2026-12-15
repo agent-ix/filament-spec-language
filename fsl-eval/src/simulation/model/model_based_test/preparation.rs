@@ -7,7 +7,7 @@ use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFail
 
 #[derive(Clone)]
 pub(in crate::simulation::model) enum PreparedTarget {
-    Value(ValueTarget<'static>),
+    Value(std::sync::Arc<ValueTarget<'static>>),
     Temporal(TemporalTarget<'static>),
     State,
 }
@@ -142,8 +142,8 @@ impl super::super::PackageModelInput<'_> {
         let target = match previous {
             Some(entry) => entry.target,
             None => match selected {
-                Selection::Value { .. } => PreparedTarget::Value(ValueTarget::prepare_package(self, key.node())?
-                    .ok_or(ModelBasedTestError::Unspelled)?),
+                Selection::Value { .. } => PreparedTarget::Value(std::sync::Arc::new(ValueTarget::prepare_package(self, key.node())?
+                    .ok_or(ModelBasedTestError::Unspelled)?)),
                 Selection::Temporal { .. } => PreparedTarget::Temporal(TemporalTarget::prepare_package(self, key.node(), request.position_limit)?
                     .ok_or(ModelBasedTestError::Unspelled)?),
                 Selection::State { .. } => PreparedTarget::State,
