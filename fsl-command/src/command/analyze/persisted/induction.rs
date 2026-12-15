@@ -13,6 +13,7 @@ use ix_trace_rs::implements;
 /// FR-120 writes an enum's declaration as canonical {node, package} text.
 /// The witness reader needs the structural node text instead. Only replace
 /// the name after matching the checked domain's exact spelling and case.
+#[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
 pub(super) fn resolve_enum_names(
     obligation: &InductionObligation,
