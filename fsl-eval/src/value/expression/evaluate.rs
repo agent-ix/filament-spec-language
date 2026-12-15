@@ -1245,16 +1245,6 @@ struct AbsentParameter {
     key: Option<ObjectReference>,
 }
 
-struct ModelReadObservations<'a> {
-    pre_objects: Option<&'a ObjectEnvironment>,
-    reads: Option<
-        &'a std::collections::BTreeMap<
-            Location,
-            filament_checked::model::observation::Observation,
-        >,
-    >,
-}
-
 impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// A value-family evaluator over the declarations held by a bytes-only
     /// package and the caller's admitted object environment.
@@ -1267,10 +1257,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             World::Bytes(world),
             None,
             objects,
-            ModelReadObservations {
-                pre_objects: None,
-                reads: None,
-            },
+            None,
+            None,
             meter,
             &[],
             EvaluationFamily::Value,
@@ -1312,10 +1300,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             },
             clocks,
             objects,
-            ModelReadObservations {
-                pre_objects: None,
-                reads: None,
-            },
+            None,
+            None,
             meter,
             dispatch_tables,
             EvaluationFamily::Value,
@@ -1450,7 +1436,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             },
             clocks,
             objects,
-            ModelReadObservations { pre_objects, reads },
+            pre_objects,
+            reads,
             meter,
             dispatch_tables,
             EvaluationFamily::Protocol,
@@ -1477,7 +1464,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             world,
             None,
             objects,
-            ModelReadObservations { pre_objects, reads },
+            pre_objects,
+            reads,
             meter,
             dispatch_tables,
             EvaluationFamily::Protocol,
@@ -1490,12 +1478,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         >,
         objects: &'a ObjectEnvironment,
-        observations: ModelReadObservations<'a>,
+        pre_objects: Option<&'a ObjectEnvironment>,
+        reads: Option<
+            &'a std::collections::BTreeMap<
+                Location,
+                filament_checked::model::observation::Observation,
+            >,
+        >,
         meter: &'m mut Meter,
         dispatch_tables: &'a [DispatchTable],
         family: EvaluationFamily,
     ) -> Self {
-        let ModelReadObservations { pre_objects, reads } = observations;
         let enum_members = world.enum_member_index();
         Self {
             world,
