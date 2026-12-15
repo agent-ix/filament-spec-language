@@ -1137,6 +1137,7 @@ fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
 /// The typed outcome of a denied or cancelled funded read of the invariant
 /// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
 /// with the first unpaid charge, a cancel is the request's cancellation.
+#[implements("FR-255-AC-66")]
 fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
     use filament_contract_model::{
         CheckedReferenceTraversalError as Traversal, CheckedTraversalBudgetError as Budget,
@@ -1148,12 +1149,32 @@ fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
         pointer: None,
         message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
     };
+    let native_join_limit = |setting, bound, actual| RunCause::NativeJoinLimit {
+        limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
+            setting, bound, actual,
+        )),
+        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
+    };
     match failure {
         Traversal::Budget(Budget::Cancelled { cause, .. }) => cancelled_cause(*cause),
-        Traversal::Budget(Budget::Exhausted { denied, .. }) => stage_limit(match denied.kind {
-            NativeJoinChargeKind::Work => fsl_foundation::Setting::I2WorkUnits,
-            NativeJoinChargeKind::Storage => fsl_foundation::Setting::I2NativeJoinStorage,
-        }),
+        Traversal::Budget(Budget::Exhausted {
+            denied,
+            bound,
+            paid,
+            ..
+        }) => {
+            let (setting, attempted_total) = match denied.kind {
+                NativeJoinChargeKind::Work => (
+                    fsl_foundation::Setting::I2WorkUnits,
+                    u128::from(paid.work) + denied.amount,
+                ),
+                NativeJoinChargeKind::Storage => (
+                    fsl_foundation::Setting::I2NativeJoinStorage,
+                    u128::from(paid.storage) + denied.amount,
+                ),
+            };
+            native_join_limit(setting, *bound, attempted_total)
+        }
         Traversal::Budget(Budget::ReadStorageExhausted { .. }) => {
             stage_limit(fsl_foundation::Setting::I2ReadStorageBytes)
         }
