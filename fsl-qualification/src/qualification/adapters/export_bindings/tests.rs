@@ -398,8 +398,28 @@ fn malformed_ambiguous_and_unsafe_export_inputs_fail_closed() {
     }
     for kind in [InputKind::Source, InputKind::Input] {
         let mut fixture = config_fixture(true);
+        let original = match kind {
+            InputKind::Source => "unit.native",
+            _ => "items.json",
+        };
+        std::fs::copy(
+            fixture.directory.path().join(original),
+            fixture.directory.path().join("second.input"),
+        )
+        .unwrap();
         fixture.vector.input.files.push(InputFile {
             kind,
+            path: "second.input".into(),
+        });
+        assert_eq!(
+            fixture.run(),
+            (VectorOutcome::ToolFailure, CapabilityOutcome::ToolFailure)
+        );
+    }
+    {
+        let mut fixture = config_fixture(true);
+        fixture.vector.input.files.push(InputFile {
+            kind: InputKind::Source,
             path: "unit.native".into(),
         });
         assert_eq!(
@@ -424,4 +444,24 @@ fn malformed_ambiguous_and_unsafe_export_inputs_fail_closed() {
         fixture.run(),
         (VectorOutcome::ToolFailure, CapabilityOutcome::ToolFailure)
     );
+}
+
+#[test]
+#[trace("FR-350-AC-81", "FR-255-AC-15")]
+fn effective_source_and_emission_limits_keep_the_original_stage_refusals() {
+    let fixture = config_fixture(true);
+    let inputs = Inputs::read(&fixture.vector, fixture.directory.path()).unwrap();
+    let mut limits = CallerLimits::default();
+    limits.spine.source.source_bytes = 1;
+    let result = execute(&inputs, &limits).expect("original source-stage refusal");
+    assert_eq!(result.actual["code"], "stage_limit_exceeded");
+    assert_eq!(result.actual["cause"], "input-bytes-exceeded");
+    assert!(result.actual.get("items").is_none());
+
+    let mut limits = CallerLimits::default();
+    limits.spine.package.output_bytes = 1;
+    let result = execute(&inputs, &limits).expect("original emission-stage refusal");
+    assert_eq!(result.actual["code"], "stage_limit_exceeded");
+    assert!(result.actual.to_string().contains("emit.output_bytes"));
+    assert!(result.actual.get("items").is_none());
 }

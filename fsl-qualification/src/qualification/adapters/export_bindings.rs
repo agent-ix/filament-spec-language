@@ -263,7 +263,7 @@ fn binding((key, binding): &(AbstractionKey, CheckedBinding)) -> Result<Binding<
             let binding = checked.binding();
             let frame_nodes = checked
                 .frame_nodes()
-                .map(|nodes| {
+                .map(|nodes| -> Result<FrameNodes, Failure> {
                     Ok(FrameNodes {
                         frame: node_text(&nodes.frame())?,
                         anchor: node_text(&nodes.anchor())?,
