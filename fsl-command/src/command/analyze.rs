@@ -789,6 +789,7 @@ mod package_intake_tests {
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::setting::Setting;
     use fsl_foundation::Span;
+    use fsl_package::{BareSelectionFailure, SlotSelectionFailure::Fault};
     use fsl_semantics::check::{
         AssemblyCause, AssemblyError, AssemblyRefusal, PackageClauseRefusal,
     };
@@ -809,9 +810,7 @@ mod package_intake_tests {
             },
         ));
         let cause = package_input_refusal(
-            PendingPackageForm::World(Box::new(fsl_package::BareSelectionFailure::NativeJoin(
-                failure,
-            ))),
+            PendingPackageForm::World(BareSelectionFailure::NativeJoin(failure).into()),
             "test",
         );
 
@@ -833,11 +832,7 @@ mod package_intake_tests {
     #[trace("FR-850-AC-3", "FR-940-AC-6")]
     #[test]
     fn package_input_failures_preserve_the_typed_form() {
-        let slot = || {
-            fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(
-                InternalFault::new("test", "world-invariant"),
-            ))
-        };
+        let slot = || Box::new(Fault(InternalFault::new("test", "world-invariant")).into());
         let record = || AdmissionRecord {
             catalog: CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
             fields: Default::default(),
@@ -845,10 +840,7 @@ mod package_intake_tests {
             kernel: None,
         };
         let failures = [
-            (
-                PendingPackageForm::World(Box::new(slot())),
-                "runtime_invariant",
-            ),
+            (PendingPackageForm::World(slot()), "runtime_invariant"),
             (
                 PendingPackageForm::Model(AdmissionFailure::Refused(Box::new(record()))),
                 "invalid_model_binding",
@@ -883,10 +875,7 @@ mod package_intake_tests {
                 ),
                 "runtime_invariant",
             ),
-            (
-                PendingPackageForm::Reward(Box::new(slot())),
-                "runtime_invariant",
-            ),
+            (PendingPackageForm::Reward(slot()), "runtime_invariant"),
         ];
         for (failure, code) in failures {
             let cause = package_input_refusal(failure, "test");

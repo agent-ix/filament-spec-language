@@ -1851,11 +1851,7 @@ fn resolve_names<'s>(
                             )),
                         }));
                     }
-                    Err(_) => {
-                        return Err(PackageRunError::Document(Box::new(
-                            AnalyzeDocumentError::Fault,
-                        )))
-                    }
+                    Err(_) => return Err(PackageRunError::from(AnalyzeDocumentError::Fault)),
                 }
             } else {
                 false
@@ -1923,9 +1919,7 @@ fn resolve_names<'s>(
                     fsl_package::checked_views::temporal_subject(view.package(), &row.declaration)
                         .ok()
                         .and_then(|subject| subject.declaration_key())
-                        .ok_or(PackageRunError::Document(Box::new(
-                            AnalyzeDocumentError::Fault,
-                        )))?;
+                        .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
                 // W58: the declaration is its own `claim` occurrence of a
                 // node structurally equal clauses may share.
                 let claim = OccurrenceKey::new(
@@ -2134,9 +2128,7 @@ fn resolve_names<'s>(
             {
                 let occurrences =
                     super::package_operation_contract_simulation_occurrences(view, &declaration)
-                        .ok_or(PackageRunError::Document(Box::new(
-                            AnalyzeDocumentError::Fault,
-                        )))?;
+                        .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
                 for occurrence in occurrences {
                     let index = RequestIndex::new(named.len());
                     named.push(Named::RefinementOperationContract {
