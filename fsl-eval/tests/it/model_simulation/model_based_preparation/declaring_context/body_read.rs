@@ -14,7 +14,8 @@ fn read_body(
         .value_parameters_for(input.package(), &function, &declaration)
         .unwrap();
     assert_eq!(parameters.unwrap().len(), 1);
-    let original = input.input().reference_budget().unwrap().0;
+    let model_input = input.input();
+    let original = model_input.reference_budget().unwrap().0;
     let mut budget = original.lock().unwrap();
     let mut preparation = fsl_package::input_preparation::InputPreparation::new(
         Some(&mut budget),
