@@ -6,8 +6,7 @@
 use std::collections::BTreeMap;
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedOccurrenceRole, CheckedPackageV2, CheckedSourceMapEntry,
-    CheckedSourceRef,
+    CheckedNodeId, CheckedOccurrenceRole, CheckedPackageV2, CheckedSourceMapEntry, CheckedSourceRef,
 };
 use ix_trace_rs::implements;
 
@@ -110,8 +109,11 @@ mod tests {
     }
 
     fn locked(identities: &[&str]) -> Vec<CheckedSourceRef> {
-        serde_json::from_value(json!(identities.iter().map(|i| source(i)).collect::<Vec<_>>()))
-            .expect("locked sources")
+        serde_json::from_value(json!(identities
+            .iter()
+            .map(|i| source(i))
+            .collect::<Vec<_>>()))
+        .expect("locked sources")
     }
 
     fn agree(left: &[serde_json::Value], right: &[serde_json::Value]) -> bool {

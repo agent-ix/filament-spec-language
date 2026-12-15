@@ -51,27 +51,36 @@ fn selected_recording_root(source: &str, protocol: &str) -> Value {
 }
 
 fn selected_recording_routes(name: &str, protocol: &str, item: Value) -> (Run, Run) {
-    let ws = Workspace::new(name);
-    let path = litmus_request(&ws, protocol, json!({"items":[item]}));
-    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     // Selection retention is independent of later recording evidence admission.
     let mut recording = recording_document("Flow");
     recording["execution_instance"] = workflow_key();
     for observation in recording["observations"].as_array_mut().unwrap() {
         observation["instance"] = workflow_key();
     }
+    recording_routes(name, protocol, json!([item]), recording)
+}
+
+fn recording_routes(name: &str, protocol: &str, items: Value, recording: Value) -> (Run, Run) {
+    let ws = Workspace::new(name);
+    let path = litmus_request(&ws, protocol, json!({"items":items}));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     ws.write("selected-recording.json", recording.to_string().as_bytes());
     request["request"]["documents"]
         .as_array_mut()
         .unwrap()
         .push(json!({"file":"selected-recording.json"}));
     let (mut members, _) = package_selection(&ws, &request["request"]);
-    if request["request"]["items"][0].get("recording").is_some()
-        && request["request"]["items"][0]["kind"] == "global-conformance"
+    for (index, item) in request["request"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
     {
-        let root = selected_recording_root(&crate::litmus::unit_text(protocol), "Flow");
-        request["request"]["items"][0]["assessed_root"] = root.clone();
-        members["items"][0]["assessed_root"] = root;
+        if item.get("recording").is_some() && item["kind"] == "global-conformance" {
+            let root = selected_recording_root(&crate::litmus::unit_text(protocol), "Flow");
+            item["assessed_root"] = root.clone();
+            members["items"][index]["assessed_root"] = root;
+        }
     }
     ws.write("analyze.json", request.to_string().as_bytes());
     let source = analyze(&path);
@@ -1983,22 +1992,148 @@ fn a_predicate_join_over_a_package_preserves_the_source_verdict_and_obligations(
     assert_eq!(package.item(0), source.item(0));
 }
 
-/// FR-895-AC-46 (TC-2531): package recording assessment refuses a protocol
-/// containing `repeat` as one typed unsupported result, without obligation
-/// verdicts.
+fn repeat_order() -> String {
+    order_protocol(false)
+        .replace("overflow reject", "overflow block")
+        .replace("run sequence Main {", "run sequence Main { repeat Loop by Buyer visible () max 2 while { true } sequence Body {")
+        .replace("as (placed: Ack) { true };", "as (placed: Ack) { placed.ok };\n\
+            receive Got via Order of Main::Loop::Body::Placed as (got: Ack) { true };\n\
+            } exhausted sequence Out { }")
+        .replace("(zz: Boolean) { true }", "(d: Boolean) { d }")
+}
+
+fn recording_item() -> Value {
+    json!({"claim":"Flow","kind":"global-conformance",
+        "recording":{"authority":"test","identity":"recording"},
+        "execution_instance":workflow_key(),
+        "temporal":{"subject":bound_protocol_subject("core")}})
+}
+
+fn repeat_order_prefix(protocol: &str) -> Value {
+    let checked = crate::litmus::package_called("analyze-unit", protocol);
+    let prefix = order_steps_for_protocol_with_roles_selecting(
+        &checked,
+        "Flow",
+        &["Buyer", "Seller"],
+        &[StepKind::Send, StepKind::Receive],
+        |_| true,
+    );
+    let observed = |kind: &str, node: &str, role: &str, delivery: &str| {
+        json!({"kind":kind, "node":format!("Flow::Main::Loop::Body::{node}"), "role":role,
+            "instance":workflow_key(), "keys":{"message":"m-1","delivery":delivery},
+            "record":{"ok":true}})
+    };
+    json!({
+        "format":"filament.protocol-recording/1", "protocol":"Flow",
+        "execution_instance":workflow_key(), "identity":{"authority":"test","identity":"recording"},
+        "observations":[observed("send","Placed","Buyer","d-0"),
+            observed("receive","Got","Seller","d-0")],
+        "local_order":{"Buyer":[0],"Seller":[1]},
+        "correlations":[{"send":0,"receive":1}],
+        "closure":{"state":"open","premises":[]},
+        "lifecycle":{"initial_state":0,"prefix":prefix,
+            "bindings":[{"observation":0,"transition":0},{"observation":1,"transition":1}],
+            "horizon":{"observations":2,"checkpoint":2}}
+    })
+}
+
 #[trace("TC-2531", "FR-895-AC-46")]
 #[test]
-fn a_repeat_over_a_package_recording_has_no_partial_obligation_verdicts() {
-    let mut protocol = order_protocol(false).replace(
-        "run sequence Main {",
-        "run sequence Main { repeat Loop by Seller visible () max 2 while { true } sequence Body {",
+fn repeat_duplicate_delivery_refuses_the_later_binding_on_both_routes() {
+    let protocol = repeat_order();
+    let mut recording = repeat_order_prefix(&protocol);
+    recording["observations"][1]["keys"]["delivery"] = json!("d-1");
+    let mut second = recording["observations"][1].clone();
+    second["keys"]["delivery"] = json!("d-2");
+    recording["observations"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    recording["local_order"]["Seller"] = json!([1, 2]);
+    recording["correlations"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"send":0,"receive":2}));
+    recording["closure"] =
+        json!({"state":"closed","premises":[{"kind":"execution","node":"Flow::Done"}]});
+    recording["lifecycle"]["bindings"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"observation":2,"transition":1}));
+    recording["lifecycle"]["horizon"]["observations"] = json!(3);
+    let (source, package) = recording_routes(
+        "repeat-duplicate-delivery",
+        &protocol,
+        json!([recording_item()]),
+        recording,
     );
-    let finish = protocol.find("finish Done").expect("finish terminal");
-    let close = protocol[..finish]
-        .rfind(" }")
-        .expect("the main sequence closes");
-    protocol.replace_range(close..close + 2, " } exhausted sequence Out { } }");
+    for run in [&source, &package] {
+        assert_eq!(run.exit, 20, "{}", run.document());
+        let item = run.item(0);
+        let diagnostic = &item["record"]["diagnostic"];
+        assert_eq!(diagnostic["code"], "invalid_runtime_input", "{item}");
+        assert_eq!(diagnostic["cause"], "invalid-value", "{item}");
+        assert_eq!(
+            diagnostic["detail"]["pointer"], "/lifecycle/bindings/2/transition",
+            "{item}"
+        );
+        let rows = item["obligations"]
+            .as_array()
+            .expect("recording obligations");
+        let closure = rows
+            .iter()
+            .find(|row| row["obligation"]["kind"] == "closure")
+            .expect("the workflow's closure obligation");
+        assert_eq!(closure["verdict"], "violated", "{item}");
+        assert_eq!(closure["cause"], "missing", "{item}");
+        let finish = rows
+            .iter()
+            .find(|row| {
+                row["obligation"]["kind"] == "constraint"
+                    && row["obligation"]["node"] == "Flow::Done"
+            })
+            .expect("the finish constraint");
+        assert_eq!(finish["verdict"], "pending", "{item}");
+        assert!(finish["cause"].is_null(), "{item}");
+    }
+    assert_equal(&source, &package);
+}
 
+#[trace("TC-2531", "FR-895-AC-46")]
+#[test]
+fn an_open_repeat_prefix_settles_on_source_and_package_routes() {
+    let protocol = repeat_order();
+    let (source, package) = recording_routes(
+        "repeat-open-prefix",
+        &protocol,
+        json!([recording_item()]),
+        repeat_order_prefix(&protocol),
+    );
+    let item = source.item(0);
+    assert_eq!(label(&item), "inconclusive", "{item}");
+    assert!(
+        item["obligations"]
+            .as_array()
+            .expect("recording obligations")
+            .iter()
+            .any(|row| row["obligation"]["kind"] == "closure" && row["verdict"] == "pending"),
+        "{item}"
+    );
+    assert_equal(&source, &package);
+}
+
+#[trace("FR-940-AC-83")]
+#[test]
+fn unsupported_replicated_recording_identifies_the_item_after_a_supported_sibling() {
+    let supported = order_protocol(false).replace("protocol Flow", "protocol Ready");
+    let replicated = order_protocol(true).replace(
+        "role Buyer on M::Cell;",
+        "role Buyer each M::Cell from cells max 2 lifetime workflow;",
+    );
+    let (_, flow) = replicated
+        .split_once("protocol Flow")
+        .expect("Flow declaration");
+    let protocol = format!("{supported}\nprotocol Flow{flow}");
     let recording = json!({
         "format": "filament.protocol-recording/1", "protocol": "Flow",
         "execution_instance": workflow_key(),
@@ -2008,41 +2143,46 @@ fn a_repeat_over_a_package_recording_has_no_partial_obligation_verdicts() {
         "lifecycle": {"initial_state": 0, "prefix": [], "bindings": [],
             "horizon": {"observations": 0, "checkpoint": 0}}
     });
-    let ws = Workspace::new("package-repeat-recording-assessment");
-    let items = json!([{"claim": "Flow", "kind": "global-conformance",
-        "recording": {"authority": "test", "identity": "recording"},
-        "execution_instance": workflow_key(),
-        "temporal": {"subject": bound_protocol_subject("core")}}]);
-    let path = litmus_request(&ws, &protocol, json!({"items": items}));
-    let mut request: Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
-    request["request"]["items"][0]["assessed_root"] =
-        selected_recording_root(&crate::litmus::unit_text(&protocol), "Flow");
-    ws.write("recording.json", recording.to_string().as_bytes());
-    request["request"]["documents"]
-        .as_array_mut()
-        .expect("documents")
-        .push(json!({"file": "recording.json"}));
-    ws.write("analyze.json", request.to_string().as_bytes());
-
-    let (members, _) = package_selection(&ws, &request["request"]);
-    std::fs::remove_file(ws.path("program.fsl")).expect("remove authored source");
-    let sources = ws.path(&format!("{HANDOFF}/sources"));
-    std::fs::remove_dir_all(&sources).expect("remove retained source files");
-    let package = analyze(
-        &ws.write(
-            "analyze-package.json",
-            json!({"format": "native-analyze/1", "request": members})
-                .to_string()
-                .as_bytes(),
-        ),
-    );
+    let items = json!([{"claim":"Ready","kind":"global-conformance",
+        "temporal":{"subject":bound_protocol_subject_for("Ready","core")}},recording_item()]);
+    let (_, package) = recording_routes("replicated-recording", &protocol, items, recording);
     let settled = package.document();
+    assert_eq!(package.exit, 21, "{settled}");
     assert_eq!(settled["category"], "unsupported", "{settled}");
     let diagnostic = &settled["diagnostics"][0];
     assert_eq!(diagnostic["code"], "unsupported_construct", "{settled}");
     assert_eq!(diagnostic["cause"], "not-yet-implemented", "{settled}");
-    let item = &settled["items"][0];
-    assert!(item.get("record").is_none(), "{settled}");
+    let read = fsl_replay::read_outcome_document(&package.stdout)
+        .expect("unsupported package response is a strict outcome document");
+    let item = read
+        .items()
+        .iter()
+        .find(|item| item["request_index"] == 1)
+        .unwrap_or_else(|| panic!("the unsupported item retains its index: {settled}"));
+    assert_eq!(item["claim_name"], "Flow", "{settled}");
+    assert_eq!(item["category"], "unsupported", "{settled}");
+    assert_eq!(item["record"]["result"], "unsupported", "{settled}");
+    assert_eq!(item.get("request"), Some(&Value::Null), "{settled}");
+    for key in ["code", "cause"] {
+        assert_eq!(
+            item["record"]["diagnostic"][key], diagnostic[key],
+            "{settled}"
+        );
+    }
+    assert_eq!(item["record"]["settled_by"], "disposition", "{settled}");
+    assert_eq!(item["accounting"]["request_index"], 1, "{settled}");
+    assert_eq!(item["accounting"]["settled_by"], "disposition", "{settled}");
+    assert_eq!(
+        item["axes"],
+        json!({"activation":"unavailable","execution":null,
+        "truth":null,"settlement":"unavailable"}),
+        "{settled}"
+    );
     assert!(item.get("obligations").is_none(), "{settled}");
+    assert!(
+        read.items()
+            .iter()
+            .all(|row| row["request_index"] != 0 || row["category"] != "unsupported"),
+        "{settled}"
+    );
 }

@@ -134,14 +134,23 @@ requirements that S4 derives from these nodes.
   and `scheduling` members, binders with their scopes), each optional member
   present or absent as written.
 - The package's clause profile selections: the `protocol_profile` row of
-  `profile_selections`, and its `temporal_profile` row when the protocol
-  holds an `await` or a `compensate`.
+  `profile_selections`, and each `await` or `compensate` declaration's own
+  checked temporal-profile selection, resolved from its `using` alias.
 - The nodes of the same graph the protocol names: its model and relationship
   nodes (FR-094), the operation anchor and state clause nodes of its attempts
   and templates (FR-105), the temporal clause nodes it requires (FR-337), its
   type nodes and its value and parameter nodes (FR-092, FR-093).
 
 ## Outputs
+
+Every emitted `await` and `compensate` application SHALL carry its own checked
+selection as a complete `body.temporal_profile` definition reference, including
+when that profile needs no clock binding. The lock SHALL cover every such
+reference exactly by role, authority and identity. The reference is retained
+through lowering, reference remapping and node interning; neither header nor
+lock order supplies the association. It is outside the application's arguments
+and operation laws and is not copied into a temporal-binding row. Other
+application bodies SHALL omit it, as FSpec FR-322 and FR-466 require.
 
 S4 emits one node for each row below, for every checked protocol. The closed
 body and key shapes are those FSpec FR-464, FR-465 and FR-466 define; the
@@ -702,7 +711,14 @@ refusal changes no other protocol's result (see "Per-protocol results").
 | FR-383-AC-67 | Passes now: over TC-1407 fixture E-S, whose `Refunds` is `over (view: Node)` with `Node` source-declared, S3 checks the protocol and the source route evaluates its slots, and S4 emits the package per FR-995 and FR-996, refusing only a case they name. The E-S clause carries `owner_model` the source-declared `Node` node, in its preimage and exact `dependencies`; in TC-1408 variant S-M the role `Seller on Order` writes the source-declared `Order` node as its `model`; IR's reader admits both | Test (TC-1407, TC-1408) |
 | FR-383-AC-68 | Compiling ADR-027 §7's `Fill` with `role w on M` through S4 gives no refusal and writes a package whose `role` node for `w` carries the text `identity` of the package `M` selects as its `model` argument, an empty `replication` Group and no `model` dependency, and FSL's I2 reader admits it; the same unit with `role w each M from cells max 2 lifetime workflow` writes no package and S3 refuses `invalid_model_binding`/`malformed-declaration` at `M`. | Test (TC-2020) |
 | FR-383-AC-69 | Over the ConfigVersion model, a clause with `observe role Auditor on Config::ConfigVersion;`, `run observe sequence Review { check Gate using v { true }; recommend Advise by Auditor on Config::ConfigVersion::attemptUpdate contracts [] as (r: Boolean) { true }; }` emits a package IR's strict reader admits, in which the `Auditor` role node and the `Review` control node each carry the last argument `boundary` with text `observe-only`, no other role or control node carries `boundary`, and `Advise` is a `control` node of operator `recommend` with arguments `role`, `operation`, `contracts`, `binder`, `related`, `constraint`; the same clause without `observe` emits the same node ids, no `boundary` argument, and node bodies that differ only at those two nodes. | Test (TC-2991) |
+| FR-383-AC-70 | Every emitted await and compensation carries its checked `using` selection as the complete `body.temporal_profile` reference, and the lock covers each reference. Two compensations selecting different profiles retain their own references in both header orders; a compensation beside an infinite-trace clause and a combined compensation/await package read back. A timed control carries its reference with no clock-binding row. Reference remapping and debug output retain the profile, and node interning distinguishes applications whose profiles differ. | Test |
+
 ## Dependencies
+
+The governing temporal-profile carrier follows FSpec FR-322's closed
+application body and FR-466's control-body contract. Source profile aliases
+resolve to the checked profile; the complete emitted definition identifies
+the selection independently of the lock's ordering.
 
 - FR-383-AC-15 rests on FSpec FR-322 "Operand index segments" (QSL-1695): inside a node every operand is an operand slot `{"operand": k}` into the document's required `semantic_graph.operand_rows`, numbered by first occurrence in the node's serialization, and only ids outside nodes keep `{"node": i}`. A node's bytes therefore hold no graph index of its own graph, so adding a node ahead of an operand a protocol reaches changes no protocol node's bytes, only `operand_rows`; node equality across documents is equality of resolved structural keys (each operand slot replaced by the key of the node it names). The path-stability gate (STD-653) is closed by that wire form.
 - Contract IR IR-1310: the reader sees the declaration kinds of the selected model package, which a Port role's `model_member` check needs (FSpec FR-465).

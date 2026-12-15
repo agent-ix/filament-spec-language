@@ -810,6 +810,7 @@ pub(super) fn run_unsupported_if_missing_provider(
     if supported {
         return Err(super::RunCause::AnalyzeNotYetImplemented {
             member: "synthesis",
+            item: None,
             detail:
                 "the registered hybrid provider cannot be called before a scheduled item is built"
                     .to_owned(),

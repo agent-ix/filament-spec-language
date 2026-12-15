@@ -131,6 +131,7 @@ impl Lowering<'_> {
     /// layouts"), each declared at `P`, `run` and the names from the root
     /// down, with the root's key and the binders readable after it.
     #[implements("FR-1048-AC-2")]
+    #[implements("FR-383-AC-70")]
     pub(super) fn run_nodes(
         &mut self,
         protocol: &ProtocolInput<'_>,
@@ -248,24 +249,41 @@ impl Lowering<'_> {
             }
             let (operator, arguments) =
                 self.control_arguments(&controls, node, &keys, &compensations, &location)?;
+            let operation = Operation {
+                laws: vec![inputs.law.clone()],
+                member: Some(Member::ProfileOperator {
+                    operator: identifier(operator, &location)?,
+                }),
+                ..Operation::plain("filament.op.protocol.control")
+            };
+            let body = if control.kind() == ProtocolNodeKind::Await {
+                let profile = checked
+                    .awaits
+                    .iter()
+                    .find(|awaited| awaited.node() == node)
+                    .and_then(|awaited| awaited.profile())
+                    .ok_or_else(unchecked)?;
+                BodyTerm::temporal_application(
+                    operation,
+                    inputs.boolean.clone(),
+                    arguments,
+                    profile,
+                )
+            } else {
+                BodyTerm::application(
+                    Operator::ProtocolControl,
+                    operation,
+                    inputs.boolean.clone(),
+                    arguments,
+                )
+            };
             let key = self.protocol_member_ref(
                 &location,
                 "control",
                 inputs.boolean.clone(),
                 declaration,
                 None,
-                BodyTerm::application(
-                    Operator::ProtocolControl,
-                    Operation {
-                        laws: vec![inputs.law.clone()],
-                        member: Some(Member::ProfileOperator {
-                            operator: identifier(operator, &location)?,
-                        }),
-                        ..Operation::plain("filament.op.protocol.control")
-                    },
-                    inputs.boolean.clone(),
-                    arguments,
-                ),
+                body,
             )?;
             keys.insert(node, key);
         }

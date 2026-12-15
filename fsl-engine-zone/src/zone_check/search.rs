@@ -565,6 +565,7 @@ impl From<DbmError> for Halt {
     "FR-239-AC-15"
 )]
 #[implements("FR-235-AC-10")]
+#[implements("FR-230-AC-78")]
 pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
     cancel: &Cancel,
@@ -651,7 +652,37 @@ pub fn check_timed_model<S: Clone>(
     let plans = match request.item {
         ZoneCheckItem::Clause { clause, .. } => {
             let over = system.claim_instances(&clause.over().1);
-            let started = claim_start(request.subject.initial()?.len(), over);
+            let initial_count =
+                match request
+                    .subject
+                    .visit_initials(&mut budget.meter(), cancel, |_| Err(()))
+                {
+                    Ok(result) => usize::from(result.is_err()),
+                    Err(TimedStop::MaxClocks { max_clocks }) => {
+                        return Ok(ZoneCheckOutcome::Stopped {
+                            cause: ZoneStop::LimitReached(ZoneCheckLimit::MaxClocks(max_clocks)),
+                            stats: ZoneStats::default(),
+                        })
+                    }
+                    Err(_) if cancel.cause().is_some() => {
+                        return Ok(ZoneCheckOutcome::Stopped {
+                            cause: ZoneStop::Cancelled,
+                            stats: ZoneStats::default(),
+                        })
+                    }
+                    Err(TimedStop::Expansion(stop)) if stop.limit.is_some() => {
+                        let cause = ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop));
+                        return Ok(ZoneCheckOutcome::Undecided {
+                            limit_reached: evaluation_limit(&cause, &system.meter_limits()),
+                            cause,
+                            non_zeno: None,
+                            stats: ZoneStats::default(),
+                        });
+                    }
+                    Err(TimedStop::Expansion(stop)) => return Err(stop.into()),
+                    Err(_) => return Err(ZoneCheckRefusal::Fault("timed-initial")),
+                };
+            let started = claim_start(initial_count, over);
             let instances = match started.map_err(not_simulated)? {
                 Ok(instances) => instances.as_slice().to_vec(),
                 Err(vacuity) => {
@@ -1370,13 +1401,52 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         Ok(())
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn timed<T>(&self, result: Result<T, TimedStop>) -> Result<T, Halt> {
         result.map_err(|stop| match stop {
+            TimedStop::Expansion(_) if self.cancel.cause().is_some() => {
+                self.stop(ZoneStop::Cancelled)
+            }
             TimedStop::MaxClocks { max_clocks } => self.stop(ZoneStop::LimitReached(
                 ZoneCheckLimit::MaxClocks(max_clocks),
             )),
             stop => self.undecided(ZoneUndecided::UndecidedSuccessor(stop)),
         })
+    }
+
+    /// Admit each initial before generating the next shape. Consumers may
+    /// stop for resources or a lookup, but must defer nested verdicts.
+    #[implements("FR-230-AC-78")]
+    pub(super) fn visit_starts<T>(
+        &mut self,
+        mut visit: impl FnMut(
+            &mut Self,
+            usize,
+            fsl_eval::simulation::model::TimedState,
+        ) -> Result<Option<T>, Halt>,
+    ) -> Result<Option<T>, Halt> {
+        let mut index = 0usize;
+        let mut meter = self.budget.meter();
+        let result = self.timed.visit_initials(&mut meter, self.cancel, |state| {
+            match visit(self, index, state) {
+                Ok(None) => {
+                    index = index
+                        .checked_add(1)
+                        .ok_or_else(|| Err(Halt::from(ZoneCheckRefusal::Fault("initial-index"))))?;
+                    Ok(())
+                }
+                outcome => Err(outcome),
+            }
+        });
+        match result {
+            Ok(Ok(())) => Ok(None),
+            Ok(Err(outcome)) => outcome,
+            Err(TimedStop::Expansion(stop)) if stop.limit.is_none() => {
+                self.poll()?;
+                Err(stop.into())
+            }
+            Err(stop) => self.timed(Err(stop)),
+        }
     }
 
     pub(super) fn scaled(&self, value: &Rational) -> BigInt {
@@ -1502,6 +1572,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     }
 
     /// [`Self::settle`] with bounds in units of `1 / factor`.
+    #[implements("FR-230-AC-78")]
     pub(super) fn settle_at(
         &self,
         state: &ModelSimState,
@@ -1513,6 +1584,28 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         if !zone.is_empty() && self.elapses(state)? {
             self.up_zone(zone)?;
             constrain_at(zone, &invariants, factor)?;
+        }
+        self.free_inactive_banks(state, zone)
+    }
+
+    #[implements("FR-230-AC-78")]
+    pub(super) fn free_inactive_banks(
+        &self,
+        state: &ModelSimState,
+        zone: &mut Dbm,
+    ) -> Result<(), Halt> {
+        if self.timed.has_nested_banks() && !zone.is_empty() {
+            let mask = self.timed(fsl_eval::simulation::model::TimedSystem::live_mask(
+                self.timed,
+                state,
+                &mut self.budget.meter(),
+                self.cancel,
+            ))?;
+            for (i, live) in mask.into_iter().enumerate() {
+                if self.timed.bank_start(i).is_some() && !live {
+                    zone.free(i + 1)?;
+                }
+            }
         }
         Ok(())
     }
@@ -1588,42 +1681,37 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         Ok(found)
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn search(&mut self) -> Result<Searched, Halt> {
-        let initial = self
-            .timed
-            .initial()
-            .map_err(|stop| Halt::from(ZoneCheckRefusal::NativeConstruction(stop)))?;
-        if initial.is_empty() {
-            return Err(self.undecided(TimedVacuity::NoInitialState.into()));
-        }
-        if self.window.is_some() && self.limits.max_automaton_states == 0 {
-            return Err(
-                self.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxAutomatonStates(
-                    0,
-                ))),
-            );
-        }
         let dim = self.dim();
         let mut queue = VecDeque::new();
         let mut roots = Vec::new();
         let mut graph_initials = Vec::new();
         let mut delayed_deadlock = false;
-        for (index, state) in initial.iter().enumerate() {
+        // A later nested shape can exceed the live-clock bound. Keep doing
+        // funded insertion in order, but judge only after the last shape.
+        let defer = self.timed.has_nested_banks() && !matches!(self.judged, Judged::StateGraph);
+        self.visit_starts::<()>(|run, index, state| {
+            if run.window.is_some() && run.limits.max_automaton_states == 0 {
+                return Err(
+                    run.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxAutomatonStates(
+                        0,
+                    ))),
+                );
+            }
             let discrete = state.discrete().clone();
             let mut zone = Dbm::zero(dim);
             // Position 0 is read at time 0, before time elapses.
-            let q = match self.window {
-                Some(_) => {
-                    self.window_position(None, &discrete, Stamp::At(&zero_stamp()), false)?
-                }
+            let q = match run.window {
+                Some(_) => run.window_position(None, &discrete, Stamp::At(&zero_stamp()), false)?,
                 None => 0,
             };
-            self.settle(&discrete, &mut zone)?;
+            run.settle(&discrete, &mut zone)?;
             if zone.is_empty() {
-                continue;
+                return Ok(None);
             }
-            if matches!(self.judged, Judged::StateGraph) {
-                match self.insert_at(discrete, q, zone, Some(index), None)? {
+            if matches!(run.judged, Judged::StateGraph) {
+                match run.insert_at(discrete, q, zone, Some(index), None)? {
                     Inserted::New(node) => {
                         roots.push(node);
                         graph_initials.push(node);
@@ -1631,9 +1719,18 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                     }
                     Inserted::Covered(node) => graph_initials.push(node),
                 }
-            } else if let Some(node) = self.insert(discrete, q, zone, Some(index), None)? {
+            } else if let Some(node) = run.insert(discrete, q, zone, Some(index), None)? {
                 roots.push(node);
                 queue.push_back(node);
+                if !defer {
+                    delayed_deadlock |= run.judged(node)?;
+                }
+            }
+            Ok(None)
+        })?;
+        if defer {
+            for &node in &roots {
+                self.poll()?;
                 delayed_deadlock |= self.judged(node)?;
             }
         }
@@ -1771,6 +1868,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// covered. A covered state is charged to no storage budget, so the
     /// coverage test comes before the charge.
     #[implements("FR-239-AC-16")]
+    #[implements("FR-230-AC-78")]
     pub(super) fn insert_at(
         &mut self,
         state: ModelSimState,
@@ -1784,8 +1882,21 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         // `Option<Clock>`, a union case that does not hold) has no valuation
         // (FR-230 "Presence bit"): its dimension is free, so nodes differing
         // only in a dead clock are one.
+        let mask = if self.timed.has_nested_banks() {
+            Some(
+                self.timed(
+                    self.timed
+                        .live_mask(&state, &mut self.budget.meter(), self.cancel),
+                )?,
+            )
+        } else {
+            None
+        };
         for (index, place) in self.timed.places().iter().enumerate() {
-            if !self.timed.live(place, &state) {
+            if !mask
+                .as_ref()
+                .map_or_else(|| self.timed.live(place, &state), |mask| mask[index])
+            {
                 zone.free(index + 1)?;
             }
         }

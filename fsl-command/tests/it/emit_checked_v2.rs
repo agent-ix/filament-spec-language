@@ -9,6 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::package_inputs_helpers::{producer_bytes, read_back};
 use filament_contract_model::{
     ApplicationOperator, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageSidecarsRef, CheckedPackageV2,
@@ -17,7 +18,6 @@ use filament_contract_model::{
 use fsl_command::package_inputs::{emit, run, Error, Request};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
-use crate::package_inputs_helpers::{producer_bytes, read_back};
 
 fn args(items: &[&Path]) -> Vec<OsString> {
     items
@@ -1024,14 +1024,10 @@ fn an_over_cap_points_file_is_refused_explicitly() {
     let points = directory.path().join("big-points.json");
     std::fs::write(&points, vec![b' '; MAX_SOURCE_BYTES + 1]).unwrap();
     let mut command = strings(&["--package-name", PACKAGE_NAME, "--model"]);
-    command.extend(args(&[Path::new(
-        SWITCH_MODEL,
-    )]));
+    command.extend(args(&[Path::new(SWITCH_MODEL)]));
     command.extend(strings(&["--execution-points"]));
     command.extend(args(&[&points]));
-    command.extend(args(&[Path::new(
-        SWITCH_SOURCE,
-    )]));
+    command.extend(args(&[Path::new(SWITCH_SOURCE)]));
     let mut stdout = Vec::new();
     let refusal = run(&command, &mut stdout).expect_err("an over-cap points file");
     assert!(matches!(refusal, Error::TooLarge { .. }), "{refusal:?}");

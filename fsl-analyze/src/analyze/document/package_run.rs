@@ -10,9 +10,8 @@
 //! from the package bytes and the handoff supply. They are negotiated,
 //! echoed and written by the source route's own negotiation and writer, so
 //! an item settles with the source route's record, counterexample, replay
-//! and summary. An item whose family has no package form yet refuses the
-//! request whole, typed and naming the family, rather than settle
-//! `unsupported` for a fact the source route reads.
+//! and summary. A family without a package form stops admission before
+//! execution. Its diagnostic retains the selected item's disposition.
 //!
 //! Authored operation-contract items select their exact admitted requirement
 //! row and execute through the same model-system contract adapter as source.
@@ -62,7 +61,8 @@ mod resolution_helpers;
 pub use operation_contract::simulation_extents;
 pub use operation_contract::OperationContractFact;
 pub(crate) use operation_contract::PackageSimulationInput;
-use resolution_helpers::{declaration_pending_family, protocol_parallel_name};
+pub use resolution_helpers::PendingPackageItem;
+use resolution_helpers::{declaration_pending_family, pending_refinement, protocol_parallel_name};
 mod probability;
 mod schedule;
 mod source_availability;
@@ -75,17 +75,12 @@ use super::{
     SubjectSelection,
 };
 
-/// A `package` request (FR-850) whose item names a family the package route
-/// does not settle yet (FR-940 "Package forms of the source-checked
-/// evaluators"): the request is refused whole rather than settle that item
-/// `unsupported`. External operation-contract providers retain their explicit
-/// unsupported boundary.
+/// A package family that stops the request before execution (FR-940).
+/// An indexed refusal retains the responsible item's disposition.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PendingPackageFamily {
-    /// The request index of the first such item, `None` for the default
-    /// items of a request with no `items` member and for a form the
-    /// package's model-check input does not read.
-    pub request_index: Option<RequestIndex>,
+    /// The first affected item, absent for a package-wide input failure.
+    pub item: Option<PendingPackageItem>,
     /// What the item names.
     pub family: PendingFamily,
     /// The package node that carries the pending fact, when one does.
@@ -113,7 +108,7 @@ impl PendingPackageFamily {
             .node
             .as_ref()
             .map_or_else(String::new, |node| format!(" at {node:?}"));
-        match (self.request_index, self.family) {
+        match (self.item.as_ref().map(|item| item.index), self.family) {
             (Some(index), PendingFamily::ProbabilisticSourceModel) => format!(
                 ": items[{}] names the probabilistic claim {}, which cannot run on the package route: the model has source objects and the package rows carry no effects, fields or populations to step it{}",
                 index.get(),
@@ -772,7 +767,10 @@ fn with_package_settlement<R>(
     let mut protocol_refinements = Vec::new();
     for selected in &named {
         let Named::Refinement {
-            index, declaration, ..
+            index,
+            declaration,
+            selection,
+            ..
         } = selected
         else {
             continue;
@@ -788,14 +786,7 @@ fn with_package_settlement<R>(
         }
         let view = package
             .refinement_with_fairness(declaration)
-            .map_err(|refusal| {
-                PackageRunError::Pending(PendingPackageFamily {
-                    request_index: Some(*index),
-                    family: PendingFamily::RefinementFact(refusal.fact),
-                    node: Some(declaration.clone()),
-                    note: None,
-                })
-            })?;
+            .map_err(|refusal| pending_refinement(*index, selection, declaration, refusal.fact))?;
         protocol_refinements.push(view);
     }
     let mut selected_tasks = Vec::new();
@@ -1748,14 +1739,6 @@ fn resolve_names<'s>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
 ) -> Result<Vec<Named<'s>>, PackageRunError> {
-    let pending = |request_index, family| {
-        PackageRunError::Pending(PendingPackageFamily {
-            request_index,
-            note: None,
-            family,
-            node: None,
-        })
-    };
     let clauses = view.clause_names();
     let declared = view.declared_names();
     let unnamed = !view.unnamed_claims().is_empty();
@@ -1776,7 +1759,14 @@ fn resolve_names<'s>(
             continue;
         }
         let resolved = (|| {
-            let pending = |family| pending(Some(index), family);
+            let pending = |family| {
+                PackageRunError::Pending(PendingPackageFamily {
+                    item: Some(PendingPackageItem::selected(index, selection, family)),
+                    note: None,
+                    family,
+                    node: None,
+                })
+            };
             let item_kind = selection
                 .temporal
                 .as_ref()
@@ -2488,14 +2478,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
         let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
-        let pending = |fact| {
-            PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
-                family: PendingFamily::RefinementFact(fact),
-                node: Some(declaration.clone()),
-                note: None,
-            })
-        };
+        let pending = |fact| pending_refinement(index, selection, declaration, fact);
         let input = self.input.ok_or_else(fault)?;
         let package = input.package();
         let key = package.node_key(declaration).ok_or_else(fault)?;
@@ -2668,7 +2651,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             && protocol.is_none()
         {
             return Err(PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
+                item: Some(PendingPackageItem::temporal(index, selection)),
                 note: None,
                 family: PendingFamily::Derived,
                 node: None,
@@ -2709,7 +2692,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
             ClauseItemRefusal::Pending { fact, node } => {
                 PackageRunError::Pending(PendingPackageFamily {
-                    request_index: Some(index),
+                    item: Some(PendingPackageItem::temporal(index, selection)),
                     note: None,
                     family: PendingFamily::ClauseFact(fact),
                     node: Some(node),
@@ -2824,19 +2807,21 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         selection: &ItemSelection,
         selected_claim: Option<&OccurrenceKey>,
     ) -> Result<Resolution<Option<PackageValue<'a>>>, PackageRunError> {
-        let pending = || {
+        let kind = Capability::ValueValidity;
+        let unavailable = |family, note| {
             PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
-                note: None,
-                family: PendingFamily::Declaration,
+                item: Some(PendingPackageItem::new(index, name, kind)),
+                note,
+                family,
                 node: None,
             })
         };
+        let pending = || unavailable(PendingFamily::Declaration, None);
+        let shape_refusal = |note| unavailable(PendingFamily::ValueShape, Some(note));
         let inapplicable = |function: fsl_package::ValueFunction| {
             let ValueClaim::NotAForm { claim, .. } = not_a_form(self.package, function) else {
                 return Err(pending());
             };
-            let kind = Capability::ValueValidity;
             let named = selection.backend.as_deref().map(BackendId::new);
             let candidates = tie(
                 self.registry.candidates(kind, named.as_ref()),
@@ -2880,21 +2865,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 return inapplicable(function);
             }
             ClauseTarget::NotAForm => {
-                return Err(PackageRunError::Pending(PendingPackageFamily {
-                    request_index: Some(index),
-                    note: Some("Selection(NoForm)".to_owned()),
-                    family: PendingFamily::ValueShape,
-                    node: None,
-                }));
+                return Err(shape_refusal("Selection(NoForm)".to_owned()));
             }
-            ClauseTarget::Unread(refusal) => {
-                return Err(PackageRunError::Pending(PendingPackageFamily {
-                    request_index: Some(index),
-                    note: Some(format!("{refusal:?}")),
-                    family: PendingFamily::ValueShape,
-                    node: None,
-                }));
-            }
+            ClauseTarget::Unread(refusal) => return Err(shape_refusal(format!("{refusal:?}"))),
         };
         // Union and enum domains use the admitted world's complete member
         // identities and the source route's bounded value enumeration.
@@ -2928,14 +2901,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     _ => None,
                 })
                 .unwrap_or_else(|| "unavailable-type".to_owned());
-            return Err(PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
-                note: Some(shape),
-                family: PendingFamily::ValueShape,
-                node: None,
-            }));
+            return Err(shape_refusal(shape));
         }
-        let kind = Capability::ValueValidity;
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
         if capability_applies_to_declaration(kind, DeclarationFamily::Value) {
@@ -3026,6 +2993,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     #[implements("FR-896-AC-8", "FR-896-AC-9", "FR-896-AC-10", "FR-990-AC-11")]
     #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+    #[implements("FR-895-AC-46", "FR-940-AC-83")]
     fn supplied_protocol(
         &self,
         index: RequestIndex,
@@ -3077,12 +3045,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             .map_err(|_| fault())?
         {
             return Err(PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
+                item: Some(PendingPackageItem::new(index, name, kind)),
                 family: PendingFamily::Declaration,
                 node: Some(declaration),
-                note: Some(format!(
-                    "`{name}`: supplied protocol slice requires origin activation, static roles, unordered literal-capacity channels and sequence/choice/message/check controls; temporal requirements, captures, negative replay and behavioral conformance remain pending"
-                )),
+                note: None,
             }));
         }
         let candidates = self.registry.candidates(kind, named.as_ref());
@@ -3481,7 +3447,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         }
         let pending = |fact| {
             PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
+                item: Some(PendingPackageItem::temporal(index, selection)),
                 family: PendingFamily::ClauseFact(fact),
                 node: Some(declaration.clone()),
                 note: None,
@@ -3734,7 +3700,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             )
             .map_err(|fact| {
                 PackageRunError::Pending(PendingPackageFamily {
-                    request_index: Some(index),
+                    item: Some(PendingPackageItem::new(index, name, kind)),
                     family: PendingFamily::OperationContractRequirementRecord,
                     node: Some(declaration.clone()),
                     note: Some(fact.fact().to_owned()),
@@ -3848,7 +3814,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         )
         .map_err(|refusal| {
             PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
+                item: Some(PendingPackageItem::temporal(index, selection)),
                 note: None,
                 family: refusal
                     .pending_fact()
@@ -4155,7 +4121,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     ) -> Result<Resolution<()>, PackageRunError> {
         let pending = |family| {
             PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
+                item: Some(PendingPackageItem::contract(index, selection)),
                 note: None,
                 family,
                 node: Some(declaration.clone()),
@@ -4168,7 +4134,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         // them up there first turns the expected pending package record into
         // an internal fault.
         let requirement_record_family = || PendingPackageFamily {
-            request_index: Some(index),
+            item: Some(PendingPackageItem::contract(index, selection)),
             family: PendingFamily::OperationContractRequirementRecord,
             node: Some(declaration.clone()),
             note: Some(format!("`{name}` (claim occurrence {ordinal})")),
@@ -4975,7 +4941,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
 fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
     match refusal {
         PendingPackageForm::Form { form, node } => PackageRunError::Pending(PendingPackageFamily {
-            request_index: None,
+            item: None,
             note: None,
             family: PendingFamily::ModelForm(form),
             node: Some(node),
@@ -5480,9 +5446,17 @@ fn is_schedulability(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
 
 /// The refusal of a declaration whose package rows the route cannot read as
 /// a closed-form subject: typed, naming the declaration.
-fn pending_declaration(index: RequestIndex, declaration: &CheckedNodeId) -> PackageRunError {
+fn pending_declaration(
+    index: RequestIndex,
+    name: &str,
+    declaration: &CheckedNodeId,
+) -> PackageRunError {
     PackageRunError::Pending(PendingPackageFamily {
-        request_index: Some(index),
+        item: Some(PendingPackageItem::new(
+            index,
+            name,
+            Capability::Schedulability,
+        )),
         note: None,
         family: PendingFamily::Declaration,
         node: Some(declaration.clone()),

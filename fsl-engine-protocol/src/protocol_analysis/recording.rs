@@ -2148,14 +2148,13 @@ pub fn assess_selected_recording_native_prefixes<
     Ok((settled, Some(prefixes)))
 }
 
-/// Whether the selected declaration belongs to the implemented supplied-protocol slice.
+/// The package recording reader owns admission, including repeat controls.
 #[implements("FR-895-AC-46")]
 pub fn package_recording_supported(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     name: &str,
 ) -> Result<bool, RecordingRefusal> {
-    CheckedProtocol::package(input, name)
-        .map(|protocol| protocol.is_some_and(|protocol| protocol.slots.repeats.is_empty()))
+    Ok(CheckedProtocol::package(input, name)?.is_some())
 }
 
 /// The checked protocol `name` of `package`, from source or package facts.

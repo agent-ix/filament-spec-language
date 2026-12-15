@@ -1076,6 +1076,7 @@ mod tests {
             operation,
             result_type: crate::term_scan::deep::id(60),
             arguments,
+            temporal_profile: None,
         }
     }
 

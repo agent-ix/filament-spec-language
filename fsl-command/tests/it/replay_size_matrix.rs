@@ -7,8 +7,8 @@ use fsl_foundation::{Setting, SettingLimits, SourceIdentity};
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    DependencyInput, Identifier, QualifiedName, ReplayLimits, ReplayPackage,
-    ReplayRequestRefusal, ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
+    DependencyInput, Identifier, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequestRefusal,
+    ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -439,14 +439,16 @@ fn command_replay_with_exact_input_bound(wire: &ReplayRequestWire) -> Value {
 
     // FR-071 charges the package, target, backend and provided source bytes;
     // the fixed-size JSON envelope punctuation is not part of that counter.
-    let exact_input_bytes =
-        match fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default().with_input_bytes(0)) {
-            Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
-                usize::try_from(limit.actual).expect("measured replay bytes fit usize")
-            }
-            Err(other) => panic!("unexpected zero-bound replay request result: {other:?}"),
-            Ok(_) => panic!("zero-byte replay input bound admitted the request"),
-        };
+    let exact_input_bytes = match fsl_replay::decode_replay_request(
+        wire.clone(),
+        ReplayLimits::default().with_input_bytes(0),
+    ) {
+        Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
+            usize::try_from(limit.actual).expect("measured replay bytes fit usize")
+        }
+        Err(other) => panic!("unexpected zero-bound replay request result: {other:?}"),
+        Ok(_) => panic!("zero-byte replay input bound admitted the request"),
+    };
     let mut caller = CommandLimits::replay();
     assert!(caller.set_bound(Setting::ReplayInputBytes, exact_input_bytes as u64));
     let run_limits = RunLimits {
@@ -490,14 +492,16 @@ fn timed_command_replay_with_exact_input_bound(
     let setup_ms = setup_started.elapsed().as_millis();
 
     let decode_started = Instant::now();
-    let exact_input_bytes =
-        match fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default().with_input_bytes(0)) {
-            Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
-                usize::try_from(limit.actual).expect("measured replay bytes fit usize")
-            }
-            Err(other) => panic!("unexpected zero-bound replay request result: {other:?}"),
-            Ok(_) => panic!("zero-byte replay input bound admitted the request"),
-        };
+    let exact_input_bytes = match fsl_replay::decode_replay_request(
+        wire.clone(),
+        ReplayLimits::default().with_input_bytes(0),
+    ) {
+        Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
+            usize::try_from(limit.actual).expect("measured replay bytes fit usize")
+        }
+        Err(other) => panic!("unexpected zero-bound replay request result: {other:?}"),
+        Ok(_) => panic!("zero-byte replay input bound admitted the request"),
+    };
     let decode_ms = decode_started.elapsed().as_millis();
 
     let mut caller = CommandLimits::replay();
@@ -527,14 +531,16 @@ fn timed_command_replay_with_exact_input_bound(
 }
 
 fn set_s1_input_bytes_from_serialized_request(wire: &mut ReplayRequestWire) -> (usize, u64) {
-    let reader_bytes =
-        match fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default().with_input_bytes(0)) {
-            Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
-                usize::try_from(limit.actual).expect("measured replay bytes fit usize")
-            }
-            Err(other) => panic!("unexpected zero-bound replay request result: {other:?}"),
-            Ok(_) => panic!("zero-byte replay input bound admitted the request"),
-        };
+    let reader_bytes = match fsl_replay::decode_replay_request(
+        wire.clone(),
+        ReplayLimits::default().with_input_bytes(0),
+    ) {
+        Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
+            usize::try_from(limit.actual).expect("measured replay bytes fit usize")
+        }
+        Err(other) => panic!("unexpected zero-bound replay request result: {other:?}"),
+        Ok(_) => panic!("zero-byte replay input bound admitted the request"),
+    };
     let setting = Setting::S1InputBytes.name();
     let mut bound = u64::try_from(
         serde_json::to_vec(&request_file_value(wire))

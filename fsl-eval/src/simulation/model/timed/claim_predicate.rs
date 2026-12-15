@@ -319,7 +319,7 @@ impl TimedSystem<'_, '_> {
     ///
     /// # Errors
     /// As [`Self::claim_readings`] and the original bound predicate reader.
-    #[implements("FR-875-AC-9", "FR-875-AC-10", "FR-921-AC-33")]
+    #[implements("FR-875-AC-9", "FR-875-AC-10", "FR-921-AC-33", "FR-230-AC-78")]
     pub fn claim_readings_bound_with_cancel(
         &self,
         state: &TimedState,
@@ -371,7 +371,13 @@ impl TimedSystem<'_, '_> {
                 };
                 match data {
                     PredicateReading::True => {
-                        placed.push(self.placed(state.discrete(), object, part.clocks())?);
+                        let layout = self.layout(state.discrete(), None)?;
+                        placed.push(self.placed(
+                            state.discrete(),
+                            object,
+                            part.clocks(),
+                            &layout,
+                        )?);
                     }
                     PredicateReading::False => {}
                     other => {
