@@ -276,7 +276,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .map_err(default_expansion_stop)
     }
 
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-101-AC-1")]
     pub(super) fn expand_keyed(
         &self,
         state: &ProtocolState<M>,
