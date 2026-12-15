@@ -984,14 +984,7 @@ where
         spill_memory_ceiling_bytes,
     } = config;
     let spill_memory_ceiling_bytes = spill_memory_ceiling_bytes.map(|admitted| admitted.0);
-    let mut graph = RetainedGraph {
-        states: Vec::new(),
-        edges: Vec::new(),
-        transitions: Vec::new(),
-        outgoing: Vec::new(),
-        initial: Vec::new(),
-        fingerprint_key_inputs: 0,
-    };
+    let mut graph = RetainedGraph::store();
     let mut transition_ids = BTreeMap::<Vec<u8>, Vec<usize>>::new();
     if let Some(bytes) = spill_memory_ceiling_bytes {
         if let Some(accounting) = accounting.as_deref_mut() {
