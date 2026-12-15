@@ -21,6 +21,9 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_semantics::check::{CheckedComposition, ClauseConstraint, ClauseRef, SlotRole};
 use ix_trace_rs::implements;
 
+mod package;
+pub use package::PackageMismatchRefusal;
+
 /// The original declaration or output owner refused native mismatch issuance.
 #[derive(Debug)]
 pub enum MismatchSettlementRefusal {
@@ -28,6 +31,8 @@ pub enum MismatchSettlementRefusal {
     Selection,
     /// The supplied witness is not the declaration's first mismatch.
     Witness,
+    /// Original typed package selection, native read or ledger refusal.
+    Package(PackageMismatchRefusal),
     /// Retaining the newly issued terminal's original claim was refused.
     Retention {
         /// The independently computed declaration mismatch.
@@ -66,19 +71,84 @@ pub fn settle_source_interface_mismatch(
     if &original != candidate {
         return Err(MismatchSettlementRefusal::Witness);
     }
+    seal_mismatch(
+        index,
+        backend,
+        Owner::Source(package),
+        claim,
+        original,
+        output,
+    )
+}
+
+/// Recompute a package composition's mismatch from its actual admitted owner
+/// and original query, then compare the caller's candidate before issuance.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "original checked selection, candidate and distinct native/output owners"
+)]
+pub fn settle_package_interface_mismatch(
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+    package: &fsl_package::BarePackage<'_>,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    candidate: &InterfaceMismatch,
+    budget: &mut NativeJoinBudget,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<crate::TerminalRecord, MismatchSettlementRefusal> {
+    let original = package::check(package, claim, budget)
+        .map_err(MismatchSettlementRefusal::Package)?
+        .ok_or(MismatchSettlementRefusal::Witness)?;
+    if &original != candidate {
+        return Err(MismatchSettlementRefusal::Witness);
+    }
+    seal_mismatch(
+        index,
+        backend,
+        Owner::Admitted(package.package()),
+        claim,
+        original,
+        output,
+    )
+}
+
+enum Owner<'a> {
+    Source(&'a fsl_package::CheckedPackage),
+    Admitted(&'a filament_contract_model::CheckedPackageV2),
+}
+
+fn seal_mismatch(
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+    owner: Owner<'_>,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    original: InterfaceMismatch,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<crate::TerminalRecord, MismatchSettlementRefusal> {
     use fsl_replay_base::proof_result::transfer_context::{TransferContextInput, TransferOwner};
+    let package_bytes = match owner {
+        Owner::Source(_) => 0,
+        Owner::Admitted(package) => package.name().len(),
+    };
     let retained = output.admit_work(1).and_then(|()| {
         output.admit_output_materialization(
             std::mem::size_of::<TransferContextInput>()
                 .saturating_add(2 * std::mem::size_of::<usize>())
-                .saturating_add(claim.origin().role().as_str().len()),
+                .saturating_add(claim.origin().role().as_str().len())
+                .saturating_add(package_bytes),
         )
     });
     if let Err(failure) = retained {
         return Err(MismatchSettlementRefusal::Retention { original, failure });
     }
     let context = std::sync::Arc::new(TransferContextInput {
-        owner: TransferOwner::Source(package.shared_graph()),
+        owner: match owner {
+            Owner::Source(package) => TransferOwner::Source(package.shared_graph()),
+            Owner::Admitted(package) => TransferOwner::Admitted {
+                binding: package.admission_binding().clone(),
+                package: package.name().to_owned(),
+            },
+        },
         claim: claim.clone(),
         kind: filament_checked::model::capability::Capability::Composition,
         contract: None,
