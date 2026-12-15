@@ -261,6 +261,14 @@ impl PlanView<'_> {
 /// Why an evaluation the search or the checker asked for stopped it.
 #[derive(Debug)]
 pub enum RuleStop {
+    /// The original temporal refusal, without string projection or cancellation.
+    Temporal(fsl_eval::temporal::TemporalRefusal),
+    /// The original refusal of native clause bindings.
+    Letters(fsl_eval::simulation::model::LettersRefusal),
+    /// A native temporal settlement that supplies no Boolean policy decision.
+    TemporalOutcome(fsl_eval::temporal::TemporalOutcome),
+    /// An original family cause already retained by its native shared owner.
+    SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original evaluator contract fault, distinct from cancellation.
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The original native model constructor stopped before a state existed.

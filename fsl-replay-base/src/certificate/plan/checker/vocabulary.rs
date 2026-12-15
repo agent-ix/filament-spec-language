@@ -45,6 +45,12 @@ pub enum PlanCertificateOutcome {
 /// The native failures encountered while independently re-deriving a plan.
 #[derive(Debug)]
 pub enum PlanCertificateCheckFailure {
+    /// The original independent temporal refusal.
+    Temporal(fsl_eval::temporal::TemporalRefusal),
+    /// The original independent native clause binding refusal.
+    Letters(fsl_eval::simulation::model::LettersRefusal),
+    /// The original independent temporal settlement without a policy truth.
+    TemporalOutcome(fsl_eval::temporal::TemporalOutcome),
     /// The original independent evaluator contract fault.
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The model system could not expand the requested native state.
@@ -89,6 +95,10 @@ pub enum PlanCertificateCheckStop {
     },
     /// A semantic family could not complete the requested evaluation.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    /// The original family cause retained in its native shared storage.
+    SharedFamilySemanticIncomplete(
+        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+    ),
     /// The original native clause outcome retaining its source authority.
     RetainedFamilySemanticIncomplete(SharedClauseOutcome),
 }

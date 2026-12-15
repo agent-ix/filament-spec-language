@@ -156,6 +156,10 @@ pub enum PlanStopCause<E: std::fmt::Debug, T> {
     },
     /// A family-specific semantic result stopped an evaluation.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    /// The original family cause retained in its native shared storage.
+    SharedFamilySemanticIncomplete(
+        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+    ),
     /// The original semantic cause retained in its native conjunction table.
     RetainedFamilySemanticIncomplete(T),
     /// The evaluation meter denied a funded semantic-incomplete projection.

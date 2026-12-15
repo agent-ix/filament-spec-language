@@ -587,6 +587,9 @@ fn cause_member(
         PlanStopCause::InvariantUndetermined { invariant, .. } => {
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
+        PlanStopCause::SharedFamilySemanticIncomplete(cause) => {
+            family_incomplete_member(&cause, output_owner.as_deref_mut())?
+        }
         PlanStopCause::FamilySemanticIncomplete(cause) => {
             family_incomplete_member(&cause, output_owner.as_deref_mut())?
         }
