@@ -198,6 +198,7 @@ fn a_package_schedulability_claim_rejects_a_backend_outside_its_requirements() {
 /// outcome on the source and package routes (FR-249-AC-19).
 #[trace("TC-3009", "FR-246-AC-5")]
 #[trace("TC-3009", "FR-075-AC-23")]
+#[trace("FR-249-AC-19")]
 #[test]
 fn package_release_backing_admits_task_product_candidates() {
     let declarations = "language \"ix:native\" edition \"1-draft\";\n\
