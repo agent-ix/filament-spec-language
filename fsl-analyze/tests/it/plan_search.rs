@@ -5908,7 +5908,7 @@ fn native_policy_timestamps_keep_distinct_times_and_original_stops() {
 #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
 fn native_timed_policy_tail_keeps_original_session_stops() {
     use fsl_eval::automaton::{policy_plan_tail_diverges, policy_timed_initial, PolicyStateError};
-    use fsl_eval::simulation::model::TimedSystem;
+    use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
     let world = timed_empty_policy_world(
         "on origin",
         "always[0 s,4 s] holds(not c.done)",
@@ -5921,10 +5921,7 @@ fn native_timed_policy_tail_keeps_original_session_stops() {
         .initial()
         .expect("original native initial state")
         .remove(0);
-    assert_eq!(
-        policy_plan_tail_diverges(&timed, &state).unwrap().unwrap(),
-        true
-    );
+    assert!(policy_plan_tail_diverges(&timed, &state).unwrap().unwrap());
     for (limits, counter) in [
         (
             ScalarLimits {
@@ -5955,11 +5952,15 @@ fn native_timed_policy_tail_keeps_original_session_stops() {
         let cancel = Cancel::new();
         system.cancel_plan_with(&cancel);
         cancel.cancel(cause);
+        let initial = policy_timed_initial(&timed);
         assert!(
-            matches!(policy_timed_initial(&timed), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(initial, Err(PolicyStateError::NativeKey(ModelKeyError::Cancelled(actual))) if actual == cause),
+            "{initial:?}",
         );
+        let tail = policy_plan_tail_diverges(&timed, &state);
         assert!(
-            matches!(policy_plan_tail_diverges(&timed, &state), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(tail, Err(PolicyStateError::NativeKey(ModelKeyError::Cancelled(actual))) if actual == cause),
+            "{tail:?}",
         );
     }
 }
