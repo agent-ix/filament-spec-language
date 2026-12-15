@@ -217,7 +217,7 @@ impl Tri {
 }
 
 /// Why evaluation stopped before a value.
-enum Stop {
+pub(super) enum Stop {
     Incomplete(Incomplete),
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     Refused(TemporalRefusal),
@@ -643,6 +643,51 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
     letters: &mut L,
     meter: &mut Meter,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
+    evaluate_formula_at(formula, trace, position, letters, meter, false)
+}
+
+/// Read an activation's actual entry in the shared unrolled table, preserving
+/// its transient past instead of mapping it to the settled final copy.
+pub(super) fn evaluate_activation_at<L: TemporalLetters>(
+    clause: &CheckedTemporalClause,
+    trace: &TimedTrace,
+    position: TemporalPosition,
+    letters: &mut L,
+    meter: &mut Meter,
+) -> Result<TemporalOutcome, TemporalRefusal> {
+    if clause.profile() != TemporalProfile::Timed {
+        return Err(TemporalRefusal::NotTimedProfile {
+            profile: clause.profile(),
+        });
+    }
+    evaluate_formula_at(clause.formula(), trace, position, letters, meter, true)
+}
+
+/// Enumerate the prefix, every transient loop copy and one settled loop copy.
+/// The existing stabilization proof bounds all past memories of the body.
+pub(super) fn activation_positions(
+    clause: &CheckedTemporalClause,
+    trace: &TimedTrace,
+    meter: &mut Meter,
+) -> Result<std::ops::Range<usize>, Stop> {
+    let end = match clause.activation() {
+        filament_checked::model::temporal::Activation::Origin => 1,
+        filament_checked::model::temporal::Activation::Each { .. } => match &trace.looping {
+            Some(looping) => unrolled(trace, looping, clause.formula(), meter)?.len(),
+            None => trace.stamps.len(),
+        },
+    };
+    Ok(0..end)
+}
+
+fn evaluate_formula_at<L: TemporalLetters>(
+    formula: &CheckedFormula,
+    trace: &TimedTrace,
+    position: TemporalPosition,
+    letters: &mut L,
+    meter: &mut Meter,
+    activation: bool,
+) -> Result<TemporalOutcome, TemporalRefusal> {
     let represented = trace.stamps.len();
     let (stamps, tail, loop_start) = match &trace.looping {
         None => (trace.stamps.clone(), None, 0),
@@ -668,7 +713,7 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
         Some(_) => {
             let position =
                 usize::try_from(position.index()).map_err(|_| TemporalRefusal::TraceTooLong)?;
-            if position < represented {
+            if position < represented || (activation && position < stamps.len()) {
                 position
             } else {
                 stamps.len() - loop_len + (position - loop_start) % loop_len
