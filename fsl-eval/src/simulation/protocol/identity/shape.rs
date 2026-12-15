@@ -2,12 +2,12 @@
 //! FR-425 and FR-426 protocol identities. The same fields drive the borrowed
 //! projection, retained keys and the supplied trace reader.
 
-use ix_trace_rs::implements;
 use super::{
     BusinessEffectOccurrence, ChannelIdentity, IdentityProjection, IdentityValue, Members,
     MemoryChoice, MemoryStepId, MessageOccurrence, ProtocolTransition, RecommendationIdentity,
     RegistrationKey, SendOutcome, SendRecord, StepKind, ThreadPath,
 };
+use ix_trace_rs::implements;
 
 /// A closed object in the protocol wire grammar.
 #[derive(Clone, Copy)]

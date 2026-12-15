@@ -2,10 +2,10 @@
 //! Validate complete FR-433 steps against the projections that wrote them.
 //! State-dependent equality is decided later by replay.
 
-use ix_trace_rs::implements;
 use super::{escape, DefectKind, TraceDefect};
 use fsl_eval::simulation::protocol::wire_shape::{self, Kind, Object};
 use fsl_replay_base::shared_wire::validate_protocol_value;
+use ix_trace_rs::implements;
 use serde_json::Value;
 use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
 
