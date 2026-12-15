@@ -2,6 +2,7 @@
 //! Independent pending-delivery and closure checks for a global protocol claim.
 
 use super::*;
+use ix_trace_rs::implements;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
@@ -96,6 +97,7 @@ impl GlobalConformanceRequest<'_, '_> {
         Ok(())
     }
 
+    #[implements("FR-1051-AC-43")]
     fn premises(&self) -> Result<(bool, bool), ReplayRefusal> {
         let simulation = crate::certificate::subject::subject_simulation(&self.subject.model);
         match simulation.input.protocol_definition(&self.subject.protocol) {
