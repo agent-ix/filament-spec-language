@@ -84,8 +84,8 @@ pub enum WitnessSource {
 }
 
 pub enum WitnessPath {
-    Path(ModelPath),                    // a state-graph `possible` witness
-    Lasso(ModelLasso),                  // an HP-5 witness (FR-181)
+    Path(ModelPath),                    // state-graph possible or event-position HP-5
+    Lasso(ModelLasso),                  // infinite-trace HP-5 (FR-181)
 }
 
 pub enum TrapClosure {
@@ -111,7 +111,7 @@ pub enum GraphEvidence {
 - An FR-072 replay result on the `ModelGraph` arm carrying the evaluated
   predicate values, as FR-128 carries its evaluated value; or a typed
   `ReplayRefusal` with no partial result.
-- For a trap, the replay result also carries the closure exploration's
+- For a `StateGraph` trap, the replay result also carries the closure exploration's
   node count and, when the closure holds a target node, the first such
   node in FR-101 canonical breadth-first order of that exploration, as its
   `filament.simulation.state-key/v1` state key.
@@ -156,6 +156,31 @@ pub enum GraphEvidence {
   An undefined cause is read as its catalogued reason, and two causes agree
   when their reasons do.
 
+### Event-position single-existential replay
+
+For HP-5 the executor SHALL select the replay rule from the resolved clause's
+temporal profile. Under event-position false-extension, standalone replay of
+each instance SHALL use FR-173's closed finite executions (FSpec FR-393-AC-9
+and FR-394-AC-10).
+
+- A witness SHALL carry one `Explored` path per initial state in index order,
+  with no `loop_entry`. After the common step checks, each path SHALL end at
+  the body's horizon or at an earlier terminal state. An open prefix or a
+  path beyond the horizon SHALL refuse `HyperShape`. The executor SHALL
+  evaluate the whole body on each execution with false extension, without
+  stuttering or checking fairness. All true SHALL reproduce the witness.
+  A false body SHALL settle `inconclusive`, `Verdicts`.
+- For a `Product` trap with an empty stem the executor SHALL independently
+  search from its indexed initial state, keeping distinct histories even
+  when they reach the same state. Only a complete search in which every
+  closed execution fails the body SHALL reproduce the trap. A satisfying
+  execution SHALL settle `inconclusive`, `Verdicts`. An undefined or refused
+  guard SHALL leave the check inconclusive.
+- The trap search SHALL count one state per prefix including the root and
+  one transition per traversed edge against the request's limits. Exhaustion
+  SHALL return `Stopped` naming the reached limit. Cancellation SHALL refuse
+  `Cancelled` with the original cause and settle no result.
+
 ### Witness
 
 - If the `Witness` arm does not hold exactly one path per initial state of
@@ -169,15 +194,15 @@ pub enum GraphEvidence {
   rules, as FR-181 states, so an unfair lasso refuses
   `invalid_runtime_input`/`invalid-value` and FR-169 settles it V-6
   `ReplayRefused`, as FR-127 settles an unfair counterexample lasso. The
-  rest of this section is for `WitnessPath::Path`.
+  rest of this section is for a state-graph `possible` witness.
 - The executor SHALL evaluate the target at each path's last state. True at
   every last state SHALL settle `reproduced-with-evaluated-witness`; false
   at one SHALL settle `inconclusive`, `Verdicts`.
 
 ### Trap
 
-- A `TrapClosure::Product` trap SHALL replay as FR-181 states. The rest of
-  this section is for `TrapClosure::StateGraph`.
+- An infinite-trace `TrapClosure::Product` trap SHALL replay as FR-181 states.
+  The rest of this section is for `TrapClosure::StateGraph`.
 - The executor SHALL re-execute the stem and evaluate `from` (for
   `always possible` and `unique path`) at its last state; a `possible` trap
   SHALL have an empty stem. A `from` that is false there SHALL settle
@@ -267,12 +292,13 @@ no result.
 | FR-170-AC-3 | Disagreements settle `inconclusive`, `Verdicts`: a `ReachesTwo` witness truncated to end at `(1, 0)`; a `CanStillWin` trap whose stem ends at `Mid` (its closure reaches `Won`); a path pair whose two sequences are equal; the `CanStillWin` trap in an envelope for its `from (x.phase != Lost)` variant, both claims in one unit (the stem's last state fails `from`). | Test (TC-595) |
 | FR-170-AC-4 | A `ModelGraph` request has no generic replay target and resolves the claim from its envelope identity. Refusals settle no result: a witness step replaced by a transition that is not enabled; a witness with no path for one of two initial states; an `initial` index of 1 over a one-snapshot subject. `ReachesThree`'s trap replayed with `max_states` 2 returns the replay result stopped at `max_states`, value 2. Replaying one envelope twice gives equal results. | Test (TC-595) |
 | FR-170-AC-5 | FR-168-AC-5's `Undefined` evidence replays to `reproduced-with-evaluated-witness`; the same stem with its last step removed settles `inconclusive`, `Verdicts`, and so does the evidence with `where.locus` naming another expression, with the same cause. Over the same subject, `always possible PDiv using v over (c: Config::ConfigVersion) from (c.versionNumber >= 1) { quotient(2 - c.versionNumber) = 2 }` for `c = a`, calling FR-168-AC-5's `quotient`, a claim with two predicates, returns `Undefined` evidence with the same stem whose `where.predicate` names the body; it replays to `reproduced-with-evaluated-witness`, and the same evidence with `where.predicate` naming the `from` predicate `c.versionNumber >= 1`, same cause, settles `inconclusive`, `Verdicts`. | Test (TC-612) |
-| FR-170-AC-6 | A `Witness` arm holding a `WitnessPath::Lasso` over §7.1's subject whose loop is `upd(a)` from `(2, 0)` back to `(2, 0)`, for `possible c.versionNumber = 2`, replays the loop by FR-128's rules; the same lasso with its loop entry moved so the loop does not close refuses as FR-128 refuses. A `Trap` with `TrapClosure::Product` is routed to FR-181's product replay and never explored as a state-graph closure. | Test (TC-595) |
+| FR-170-AC-6 | A `Witness` arm holding a `WitnessPath::Lasso` over §7.1's subject whose loop is `upd(a)` from `(2, 0)` back to `(2, 0)`, for `possible c.versionNumber = 2`, replays the loop by FR-128's rules; the same lasso with its loop entry moved so the loop does not close refuses as FR-128 refuses. An infinite-trace `Trap` with `TrapClosure::Product` is routed to FR-181's product replay and never explored as a state-graph closure. | Test (TC-595) |
 | FR-170-AC-7 | FR-168-AC-11's guard evidence, FR-168-AC-12's terminal-predicate evidence and FR-168-AC-13's state-constraint evidence each replay to `reproduced-with-evaluated-witness`, and FR-168-AC-13's evidence does so through a request that selects `Half` and through one that selects no constraint, since the replay reads `Half` from `where.locus`; the guard evidence with `where.transition` naming another transition, or with its stem's last step removed, settles `inconclusive`, `Verdicts`. FR-168-AC-13's evidence with its stem's last step removed, which ends at `va = 1` where `Half` is defined, and with its cause changed to another reason, each settle `inconclusive`, `Verdicts`. | Test (TC-612) |
 | FR-170-AC-8 | Over ADR-022 §7.2's game model, `CanStillWin`'s trap at `Lost` replays by exploring its forward closure `{Lost}`, which holds no target node, reports node count 1, reproduces, and FR-169 settles it `refuted`, `closed-scope` (V-10) with no certificate checked. The same trap with its stem ending at `Mid`, whose forward closure reaches `Won`, settles `inconclusive`, `Verdicts`, and its replay result names `Won`'s state key as the first target node. | Test (TC-595) |
 | FR-170-AC-9 | Over a timed subject, a state-graph replay with no timed reading, and a zone reading whose envelope carries no zone certificate, each refuse `stale_dependency`/`content-mismatch`, from source and from package bytes. | Test (TC-595) |
 | FR-170-AC-10 | On both source and package routes, a `digital-clocks` reading over a closed timed subject reproduces a hand-true empty witness and a hand-false empty trap. A strict clock constraint in a guard or time invariant refuses `stale_dependency`/`content-mismatch` before any evidence form is read and settles no result. | Test (TC-595) |
 | FR-170-AC-11 | The envelope of a state-graph claim carries a subject part holding the subject's identity projection, the claim's occurrence and the item's reductions; two envelopes with equal evidence whose subjects differ only in a universe's key order have different identities (FSpec FR-393-AC-4). Replay of an envelope whose subject part names another claim kind, another universe order or other initial states than the replayed subject refuses naming `obligation_identity` and settles no result, whether the envelope is a state-graph claim's or a single-existential clause's. | Test (TC-595) |
+| FR-170-AC-12 | For event-position `exists trace a of Config { eventually [0, 2] holds(c.versionNumber @ a = 2) }` with one initial version 0 and one increment per step, standalone replay reproduces the analyzer's explored path 0, 1, 2. For target 3 it reproduces the empty-stem trap. Exchanging the arms between these bodies settles each inconclusive with `Verdicts`. For target 1 the path 0, 1 reproduces if 1 is terminal and refuses `HyperShape` if still open, as does 0, 1, 2 at horizon 1. Adding a loop entry fails the evidence read. A disabled step and a forged post-state refuse `NotEnabled` and `PostState` respectively. The trap fits three states and two transitions. Setting either limit to one stops at that limit. Cancellation preserves its cause and gives no result. | Test |
 
 ## Dependencies
 

@@ -27,16 +27,21 @@ relationships:
 FSL's layer-A `fsl-analyze` engine EN-1 (ADR-029 CB-3) SHALL check an HP-5 claim, a `hyper` clause over
 `behaviours` whose prefix is exactly one `exists trace b of M`, as a
 possibility claim with a temporal body (ADR-023 SE-1 to SE-5): from every
-initial state of the subject, some behaviour fair under the clause's
-fairness set satisfies the body. It is settled by the possible family's
-verdict map and evidence shapes (ADR-022 GV-1, GV-2, GV-5, GV-7, GX-1, RU-5):
-a witness lasso per initial state proves it once exploration of the product
+initial state of the subject, some admitted behaviour satisfies the body.
+It is settled by the possible family's verdict map and evidence shapes
+(ADR-022 GV-1, GV-2, GV-5, GV-7, GX-1, RU-5).
+
+Under infinite-trace, a behaviour must be fair under the clause's fairness
+set. A witness lasso per initial state proves it once exploration of the product
 has completed with no open node and no undefined evaluation of the body, a
 closed part of the product with no fair accepting cycle refutes it, an
 undefined evaluation of the body at a reachable position refutes it, and
-anything else stays undecided. The
-possible family's requirements (FR-166, FR-169 and FR-170) apply as stated
-here.
+anything else stays undecided.
+
+The possible family's requirements (FR-166, FR-169 and FR-170) apply as
+stated here. The fairness, sampling, lasso and accepting-cycle rules apply to
+infinite-trace clauses. Under event-position false-extension, the search
+instead ranges over FR-173's closed finite executions from each initial state.
 
 ## Use case
 
@@ -55,6 +60,11 @@ A claim of 2 is refused statically by the checker as `BodyUnproved`.
   `witness_samples` and the seed (FR-166).
 
 ## Outputs
+
+Under event-position false-extension a witness carries one closed
+`WitnessPath::Path` per initial state and a `Product` trap names an initial
+state with no satisfying closed execution, with an empty stem.
+Under infinite-trace the outputs are as follows.
 
 - FR-168's `StateGraphOutcome` shapes: `Witnessed` with one lasso per
   initial state and its source, `WitnessedUnchecked` with the same lassos,
@@ -179,6 +189,10 @@ A claim of 2 is refused statically by the checker as `BodyUnproved`.
   causes.
 
 ### Replay
+
+Event-position witnesses and traps SHALL replay by FR-170's event-position
+single-existential rule. The following lasso and product re-exploration
+rules apply to infinite-trace clauses.
 
 - A witness lasso SHALL replay by FR-128's step, loop and stutter rules and
   refusals, with fairness checked on its loop and the body evaluated by
