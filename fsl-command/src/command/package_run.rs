@@ -1533,6 +1533,7 @@ pub(super) fn execute_with_settle(
 #[ix_trace_rs::string_edge]
 #[implements("FR-945-AC-1")]
 #[implements("FR-1039-AC-20")]
+#[implements("FR-1051-AC-43")]
 fn execute_inner(
     prepared: PreparedPackageRun,
     settle: Option<&super::settle::Settle<'_>>,

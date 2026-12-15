@@ -576,6 +576,7 @@ fn package_composition_cause(
 #[implements("FR-620-AC-19")]
 #[implements("FR-620-AC-22")]
 #[implements("FR-964-AC-5")]
+#[implements("FR-1051-AC-43")]
 fn run_package_with<R>(
     selection: PackageSelection,
     negotiate: &dyn Negotiate,

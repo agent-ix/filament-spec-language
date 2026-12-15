@@ -88,6 +88,7 @@ impl Selection {
     }
 }
 
+#[implements("FR-752-AC-23", "FR-752-AC-26")]
 pub(super) fn select(
     package: &super::super::PackageModelInput<'_>,
     request: &ModelBasedTestRequest<'_>,
@@ -269,6 +270,7 @@ impl super::super::PackageModelInput<'_> {
         self.prepare_selected_model_based_target(request, &selected)
     }
 
+    #[implements("FR-752-AC-25", "FR-752-AC-26")]
     fn prepare_selected_model_based_target(
         &self,
         request: &ModelBasedTestRequest<'_>,
@@ -387,6 +389,7 @@ impl super::super::PackageModelInput<'_> {
         Ok(())
     }
 
+    #[implements("FR-752-AC-26")]
     fn prepared_owner(&self, index: usize, node: &NodeKey)
         -> Result<&fsl_package_read::BarePackage<'_>, ModelBasedTestError> {
         self.fund_cache_access(node, "model-based-owner", |preparation| {

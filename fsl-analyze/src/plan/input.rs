@@ -353,6 +353,7 @@ fn package_claim<'p>(
     Err(malformed(&format!("{pointer}/claim/{member}"), "the selected claim node is absent"))
 }
 
+#[implements("FR-753-AC-8")]
 fn source_claim(
     package: &CheckedPackage,
     node: &VerificationPlanNode,

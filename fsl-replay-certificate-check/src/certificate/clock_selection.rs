@@ -228,6 +228,7 @@ pub(crate) fn validate_package_clock(
 
 /// Authenticate the selected reading from admitted metadata. Formula admission
 /// remains with the original clause reader and its original limits.
+#[implements("FR-1051-AC-43")]
 fn package_clock_binding(
     owner: &fsl_eval::simulation::model::PackageModelInput<'_>,
     claim: &OccurrenceKey,

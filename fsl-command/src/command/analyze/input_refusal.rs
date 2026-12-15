@@ -8,6 +8,7 @@ use ix_trace_rs::implements;
 /// refusal or a preparation failure is final, including codec errors that
 /// have no native stop.
 #[implements("FR-531-AC-69", "FR-940-AC-67")]
+#[implements("FR-752-AC-25")]
 pub(super) fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
     use fsl_eval::simulation::model::PendingPackageForm;
     match failure {

@@ -2126,6 +2126,7 @@ impl<'p> PackageModelInput<'p> {
         self.temporal_run_clause_for_owner(self.package, claim, position_limit)
     }
 
+    #[implements("FR-940-AC-39", "FR-752-AC-26")]
     pub(in crate::simulation::model) fn temporal_run_clause_for_owner(
         &self,
         declaring: &BarePackage<'_>,
