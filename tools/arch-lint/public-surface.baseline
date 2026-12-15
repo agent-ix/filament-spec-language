@@ -1653,6 +1653,8 @@ baseline	fsl-command	function	command::inspect_handoff
 baseline	fsl-command	function	command::inspect_handoff_with_operand
 baseline	fsl-command	function	command::monitor::monitor_with_target_preparer
 baseline	fsl-command	function	command::monitor::validate_summary_context
+# QSL-4754, coordinator ruling bb66136b, for agent-ix/filament-driver fsl-cli/src/cli.rs::run_setting_names
+baseline	fsl-command	function	command::overrides::accepted_settings
 baseline	fsl-command	function	command::plan::outcome::dispositions
 baseline	fsl-command	function	command::plan::request::read
 baseline	fsl-command	function	command::plan_request::exit_code

@@ -701,9 +701,11 @@ impl CallerLimits {
         Ok(limits)
     }
 
-    fn parts(&self) -> [&dyn SettingLimits; 11] {
+    #[implements("FR-255-AC-3", "FR-255-AC-59")]
+    fn parts(&self) -> [&dyn SettingLimits; 12] {
         [
             &self.spine,
+            &self.spine.evidence,
             &self.library,
             &self.admission,
             &self.observation,
@@ -764,6 +766,7 @@ impl CallerLimitsExt for CallerLimits {
 }
 
 impl SettingLimits for CallerLimits {
+    #[implements("FR-255-AC-3", "FR-255-AC-59")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let mut bounds: Vec<_> = self.parts().iter().flat_map(|part| part.bounds()).collect();
         bounds.push((
@@ -773,7 +776,13 @@ impl SettingLimits for CallerLimits {
         bounds
     }
 
+    #[implements("FR-255-AC-59")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        // Evidence is stored alongside the spine for callers, but it is
+        // never a compile-stage setting.
+        if self.spine.evidence.set_bound(setting, bound) {
+            return true;
+        }
         let parts: [&mut dyn SettingLimits; 11] = [
             &mut self.spine,
             &mut self.library,
@@ -803,7 +812,9 @@ mod tests {
     use super::spine_limits::StageLimits;
     use super::*;
 
-    const COMMAND_OWNED_SETTINGS: [Setting; 8] = [
+    const OUTSIDE_CALLER_LIMITS: [Setting; 10] = [
+        Setting::ExtractionSourceBytes,
+        Setting::ExtractionLines,
         Setting::GenerateOutputBytes,
         Setting::GenerateWorkUnits,
         Setting::MonitorMaxWindowValues,
@@ -969,9 +980,9 @@ mod tests {
     #[test]
     fn the_settings_operation_and_a_request_take_every_setting() {
         for setting in Setting::ALL {
-            // The monitor and generate settings belong to their command's own limits
-            // (`fsl_command::command::CommandLimits`), not to a replayed stage.
-            if COMMAND_OWNED_SETTINGS.contains(setting) {
+            // S0 extraction belongs to the library's CheckLimits. Monitor
+            // and generate own their respective command settings.
+            if OUTSIDE_CALLER_LIMITS.contains(setting) {
                 let operand = format!("{}=123456789", setting.name());
                 let refusal = CallerLimits::from_operands([operand.as_str()]).unwrap_err();
                 assert_eq!(refusal.cause, UsageCause::UnavailableSetting);
