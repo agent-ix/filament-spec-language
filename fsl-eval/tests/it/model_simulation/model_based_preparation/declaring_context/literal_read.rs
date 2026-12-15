@@ -65,7 +65,8 @@ fn read_literal_body(
         };
         match &literal.0 {
             filament_exact::Value::Text(value) => {
-                texts.insert(value.as_str());
+                assert_eq!(value.text_type().profile(), filament_exact::TextProfile::Nfc);
+                texts.insert(value.retained());
             }
             filament_exact::Value::JsonObject(value) => {
                 json_objects.insert(value.canonical_text());
