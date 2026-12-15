@@ -1150,6 +1150,8 @@ pub type TaskProductSelection<'a> = (
 
 /// Inputs for one package route that admits refinements before publishing the model.
 struct TraceInputRequest<'package, 'request> {
+    #[cfg(test)]
+    dense_observer: Option<&'request mut dense_limits_tests::Observer<'request>>,
     package: &'package BarePackage<'package>,
     packages: &'request fsl_semantics::model::intake::ModelPackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
@@ -1492,6 +1494,8 @@ impl<'p> PackageModelInput<'p> {
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
             package,
             packages,
             normalization,
@@ -1519,6 +1523,8 @@ impl<'p> PackageModelInput<'p> {
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         let input = Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
             package,
             packages,
             normalization,
@@ -1610,6 +1616,8 @@ impl<'p> PackageModelInput<'p> {
         native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
+            #[cfg(test)]
+            dense_observer: None,
             package,
             packages,
             normalization,
@@ -1630,6 +1638,8 @@ impl<'p> PackageModelInput<'p> {
         request: TraceInputRequest<'p, '_>,
     ) -> Result<Self, PendingPackageForm> {
         let TraceInputRequest {
+            #[cfg(test)]
+            mut dense_observer,
             package,
             packages,
             normalization,
@@ -1769,9 +1779,32 @@ impl<'p> PackageModelInput<'p> {
                     )
                 })?
         };
-        world
-            .read_dense_model_data(&mut model, &time_sources, &unit_names)
-            .map_err(PendingPackageForm::Operations)?;
+        #[cfg(test)]
+        if let Some(observer) = dense_observer.as_deref_mut() {
+            observer(
+                dense_limits_tests::Stage::Before,
+                &model,
+                &time_sources,
+                native_budget.as_deref(),
+                cancel,
+            );
+        }
+        let dense_result = world.read_dense_model_data(&mut model, &time_sources, &unit_names);
+        #[cfg(test)]
+        if let Some(observer) = dense_observer.as_deref_mut() {
+            observer(
+                if dense_result.is_ok() {
+                    dense_limits_tests::Stage::Admitted
+                } else {
+                    dense_limits_tests::Stage::Refused
+                },
+                &model,
+                &time_sources,
+                native_budget.as_deref(),
+                cancel,
+            );
+        }
+        dense_result.map_err(PendingPackageForm::Operations)?;
         let time_sources = time_sources
             .iter()
             .map(|source| source.checked_ref())
@@ -5715,3 +5748,7 @@ fn source_predicate<'p>(
 }
 
 include!("input_tests.rs");
+
+#[cfg(test)]
+#[path = "input/dense_limits_tests.rs"]
+mod dense_limits_tests;

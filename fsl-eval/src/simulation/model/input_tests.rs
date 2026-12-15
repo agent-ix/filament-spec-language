@@ -55,14 +55,25 @@ mod tests {
         fsl_package::CheckedPackage,
         fsl_semantics::model::intake::ModelPackageInput,
     ) {
-        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-        use fsl_semantics::model::accounting::ModelNormalizationLimits;
-        let parser = fsl_cst::ParserContext::new();
         let packages = fsl_model_intake::package_input([include_bytes!(
             "../../../../examples/config-version/model.semantic-ir.json"
         )
         .as_slice()])
         .unwrap();
+        owner_fixture_with_packages(profiles, extra, packages)
+    }
+
+    pub(super) fn owner_fixture_with_packages(
+        profiles: &str,
+        extra: &str,
+        packages: fsl_semantics::model::intake::ModelPackageInput,
+    ) -> (
+        fsl_package::CheckedPackage,
+        fsl_semantics::model::intake::ModelPackageInput,
+    ) {
+        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+        use fsl_semantics::model::accounting::ModelNormalizationLimits;
+        let parser = fsl_cst::ParserContext::new();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{profiles}\nmodel M = \"example/config-version\";\n{extra}\ninvariant Valid using v on M::ConfigVersion at current {{ self.versionNumber >= 0 }}\n"
         );
