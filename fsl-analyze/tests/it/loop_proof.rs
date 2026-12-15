@@ -812,6 +812,64 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
 }
 
 #[test]
+#[trace("TC-3245", "FR-126-AC-34", "FR-1048-AC-4", "FR-255-AC-49")]
+fn loop_search_spill_preserves_both_obligations_and_termination_replay() {
+    use crate::analyze_cli_support::{
+        analyze, analyze_under, function_invocation, package_selection, request_over, Workspace,
+    };
+    use fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes;
+    use serde_json::{json, Value};
+
+    let ws = Workspace::new("loop-spill");
+    let body = loop_unit("got.left >= 0", "got.left", "got.left > 0", "touch");
+    let mut documents = crate::fill::documents();
+    documents.start("s0", &[("c", 2)]);
+    let source = request_over(
+        &ws,
+        &crate::fill::unit_text(&body),
+        &crate::fill::document(),
+        &documents.snapshots.into_values().collect::<Vec<_>>(),
+        json!({"invocation":function_invocation(), "subject":{"protocol":{"protocol":"P",
+        "over":{"reference":{"population":"ix://test/fill/cells","key":"c"}},
+        "roles":{"w":{"type":"model-binding","selection":"test/fill"}}}},
+        "items":[
+          {"claim":"P::Main::Retry","temporal":{"item_kind":"loop-invariant"}},
+          {"claim":"P::Main::Retry","temporal":{"item_kind":"loop-termination"}}
+        ]}),
+    );
+    let request: Value = serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
+    let (members, _) = package_selection(&ws, &request["request"]);
+    let package = ws.write(
+        "package.json",
+        json!({"format":"native-analyze/1","request":members})
+            .to_string()
+            .as_bytes(),
+    );
+    let control = analyze(&source);
+    assert_eq!(control.item(0)["record"]["result"], "proved");
+    assert_eq!(control.item(1)["record"]["result"], "refuted");
+    for path in [source, package] {
+        let run = analyze_under(&path, &[(ModelCheckSpillMemoryCeilingBytes, 1024)]);
+        let cut = analyze_under(&path, &[(ModelCheckSpillMemoryCeilingBytes, 1)]);
+        fsl_replay::read_outcome_document(&run.stdout).unwrap();
+        for index in 0..2 {
+            let item = run.item(index);
+            assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], 1024);
+            assert_eq!(item["record"], control.item(index)["record"]);
+            assert_eq!(
+                cut.item(index)["record"]["cause"]["limit"],
+                "spill_memory_bytes"
+            );
+        }
+        assert_eq!(
+            run.item(1)["counterexample"],
+            control.item(1)["counterexample"]
+        );
+        assert_eq!(run.item(1)["replay"]["reproduced"], true);
+    }
+}
+
+#[test]
 #[trace("TC-3215", "FR-1048-AC-4")]
 fn package_protocol_forms_nonliteral_loop_proofs_preserve_both_items_and_replay() {
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};

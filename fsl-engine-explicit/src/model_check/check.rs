@@ -589,7 +589,7 @@ impl NodeIdentity {
 /// A product state's key: the model state's key bytes, the monitor state of
 /// each instance and, where it decides which later positions the claim
 /// reads, the counted distance (see [`Run::product`]).
-type ProductKey = (Vec<u8>, Vec<StateId>, usize, Vec<BoundedState>);
+type ProductKey<'a> = (&'a [u8], &'a [StateId], usize, &'a [BoundedState]);
 
 /// FR-255 "Retained bytes": the fixed overhead of one stored EN-1 state.
 pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
@@ -718,7 +718,7 @@ enum AtomReadingCacheStop {
 /// canonicalised it.
 type Successor<S> = (
     Vec<u8>,
-    Vec<u8>,
+    product::Original,
     Option<<S as TransitionSystem>::TransitionId>,
     <S as TransitionSystem>::State,
     Permutation,
@@ -2901,12 +2901,13 @@ fn check_reduced<'a>(
             run.capture_search_entry();
             let explored = run.explore();
             total = sum(total, run.stats());
-            fingerprint_key_inputs =
-                fingerprint_key_inputs.saturating_add(run.fingerprint_key_inputs);
             let halt = match explored {
                 Err(halt) => halt,
                 Ok(()) => {
                     run.cleanup_spill_storage()?;
+                    fingerprint_key_inputs = fingerprint_key_inputs
+                        .checked_add(run.fingerprint_key_inputs)
+                        .ok_or_else(|| fault("fingerprint-input-count-fits-u64"))?;
                     boundary = boundary.saturating_add(run.boundary);
                     horizon |= run.horizon_cut;
                     if symmetric {
@@ -4138,15 +4139,19 @@ where
             return Ok(state.as_ref().clone());
         }
 
+        // No path allocation during spill recovery. Sparse checkpoints
+        // bound repeated link traversal to one checkpoint interval.
         let mut path = Vec::new();
         let mut root = index;
         while self.reconstructions.get(root).is_none_or(Option::is_none)
             && self.nodes[root].state.is_none()
         {
-            let Some((parent, transition)) = &self.nodes[root].parent else {
+            let Some((parent, _)) = &self.nodes[root].parent else {
                 break;
             };
-            path.push((root, transition.clone()));
+            if self.spill_memory_ceiling_bytes.is_none() {
+                path.push(root);
+            }
             root = *parent;
         }
         let mut state = if let Some(Some(reconstruction)) = self.reconstructions.get(root) {
@@ -4181,49 +4186,31 @@ where
                 })?;
             self.canonical(initial)?.0
         };
-        for (child, step) in path.into_iter().rev() {
+        while root != index {
+            let child = if let Some(child) = path.pop() {
+                child
+            } else {
+                self.poll()?;
+                let mut child = index;
+                while let Some((parent, _)) = &self.nodes[child].parent {
+                    if *parent == root {
+                        break;
+                    }
+                    child = *parent;
+                }
+                child
+            };
+            let (_, step) = self.nodes[child]
+                .parent
+                .as_ref()
+                .ok_or_else(|| fault("a-recovered-child-has-a-parent"))?;
+            root = child;
             let transition = match step {
                 ParentStep::Stored(transition) => Some(transition),
-                ParentStep::Stutter => {
-                    state = state.clone();
-                    continue;
-                }
+                ParentStep::Stutter => continue,
                 ParentStep::Reconstruct { .. } => None,
             };
-            self.poll()?;
-            let expansion = self
-                .system
-                .successors_bounded_with_identity(&state, self.limits.identity)
-                .map_err(|error| self.key_expansion_stop(error))?
-                .0;
-            let mut successors = Vec::with_capacity(expansion.successors.len());
-            for (candidate, successor) in expansion.successors {
-                if transition
-                    .as_ref()
-                    .is_some_and(|transition| transition != &candidate)
-                {
-                    continue;
-                }
-                let order = self
-                    .system
-                    .encoded_transition_key(&candidate, self.limits.identity)?;
-                let (canonical, _) = self.canonical(successor)?;
-                let key = self
-                    .system
-                    .visited_state_key(&canonical, self.limits.identity)?
-                    .as_bytes()
-                    .to_vec();
-                successors.push((order, key, candidate, canonical));
-            }
-            successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-            let mut restored = None;
-            for (_, key, _, canonical) in successors {
-                if self.matches_identity(child, &key)? {
-                    restored = Some(canonical);
-                    break;
-                }
-            }
-            state = restored.ok_or_else(|| fault("a-parent-transition-replays-to-its-identity"))?;
+            state = self.restore_edge(&state, child, transition)?.1;
         }
         Ok(state)
     }
@@ -4942,9 +4929,9 @@ where
         })
     }
 
-    /// The breadth-first first phase.
+    /// Count initial attempts before canonical coalescing, then seed the FIFO.
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
-    fn explore(&mut self) -> Step<()> {
+    fn seed_frontier(&mut self) -> Step<()> {
         if let Some(ceiling) = self.spill_memory_ceiling_bytes {
             if !Resident::new(Some(ceiling)).fits(product::WORKSPACE) {
                 return Err(Self::stopped(ModelCheckLimit::SpillMemoryBytes, ceiling).into());
@@ -4965,11 +4952,10 @@ where
             self.limits.limits.max_states,
             |_, state| {
                 let (state, permutation) = self.canonical(state)?;
-                let key = self
-                    .system
-                    .visited_state_key(&state, self.limits.identity)?
-                    .as_bytes()
-                    .to_vec();
+                let key = product::Original(
+                    self.system
+                        .visited_state_key(&state, self.limits.identity)?,
+                );
                 if let Some(options) = self.fingerprint {
                     Self::count_attempt(options, &mut attempts, capture.as_deref_mut())?;
                     #[cfg(feature = "engine-probe")]
@@ -5017,6 +5003,13 @@ where
             };
             self.create(key, node, &before, None)?;
         }
+        Ok(())
+    }
+
+    /// The breadth-first first phase.
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
+    fn explore(&mut self) -> Step<()> {
+        self.seed_frontier()?;
         #[cfg(test)]
         let mut merged_states = 0usize;
         drive_fifo(|| {
@@ -5194,20 +5187,18 @@ where
                         .system
                         .encoded_transition_key(&transition, self.limits.identity)?;
                     let (state, permutation) = self.canonical(state)?;
-                    let key = self
-                        .system
-                        .visited_state_key(&state, self.limits.identity)?
-                        .as_bytes()
-                        .to_vec();
+                    let key = product::Original(
+                        self.system
+                            .visited_state_key(&state, self.limits.identity)?,
+                    );
                     steps.push((order, key, Some(transition), state, permutation));
                 }
                 steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
                 if terminal && self.stutters() {
-                    let key = self
-                        .system
-                        .visited_state_key(&state, self.limits.identity)?
-                        .as_bytes()
-                        .to_vec();
+                    let key = product::Original(
+                        self.system
+                            .visited_state_key(&state, self.limits.identity)?,
+                    );
                     steps.push((
                         Vec::new(),
                         key,
@@ -5235,8 +5226,9 @@ where
                                 boundary: false,
                             };
                             let (after, canonical, bad) = self.advance(&node, &before)?;
-                            let product = self.product(key, after, node.distance, &canonical);
-                            let known = self.lookup_product(&product)?;
+                            self.count_candidate()?;
+                            let product = self.product(&key, &after, node.distance, &canonical);
+                            let known = self.lookup_product(product)?;
                             bad.is_some() || known.is_none()
                         }
                         Some(_) => true,
@@ -5323,12 +5315,17 @@ where
         let mut fresh: Vec<bool> = Vec::with_capacity(steps.len());
         let mut readings: Vec<Reading> = Vec::with_capacity(steps.len());
         for (_, key, transition, state, permutation) in steps.iter() {
+            self.count_candidate()?;
             let node = Node {
                 state: Some(Box::new(state.clone())),
                 // C3 reads each candidate's letter before selection. Give
                 // that temporary node its actual state identity so atom
                 // readings from one candidate cannot be reused for another.
-                identity: NodeIdentity::Memory(self.state_identity(key)),
+                identity: NodeIdentity::Memory(if self.spill_memory_ceiling_bytes.is_some() {
+                    Vec::new() // bounded atom readings bypass the state-key cache
+                } else {
+                    self.state_identity(key)
+                }),
                 depth: depth.saturating_add(1),
                 distance: self.distance_after(at, transition.as_ref()),
                 parent: Some((at, transition.clone().into())),
@@ -5338,8 +5335,8 @@ where
                 boundary: false,
             };
             let (after, canonical, bad) = self.advance(&node, before)?;
-            let product = self.product(key.clone(), after.clone(), node.distance, &canonical);
-            let known = self.lookup_product(&product)?;
+            let product = self.product(key, &after, node.distance, &canonical);
+            let known = self.lookup_product(product)?;
             fresh.push(bad.is_some() || known.is_none());
             readings.push((after, canonical, bad));
         }
@@ -5681,7 +5678,10 @@ where
     }
 
     #[implements("FR-126-AC-34")]
-    fn lookup_product(&mut self, product: &ProductKey) -> Result<Option<usize>, ModelCheckRefusal> {
+    fn lookup_product(
+        &mut self,
+        product: ProductKey<'_>,
+    ) -> Result<Option<usize>, ModelCheckRefusal> {
         self.product_identity
             .lookup(
                 product,
@@ -5693,13 +5693,13 @@ where
             .map_err(ModelCheckRefusal::SpillStorage)
     }
 
-    fn product(
+    fn product<'a>(
         &self,
-        key: Vec<u8>,
-        monitor: Vec<StateId>,
+        key: &'a [u8],
+        monitor: &'a [StateId],
         distance: usize,
-        canonical: &[BoundedState],
-    ) -> ProductKey {
+        canonical: &'a [BoundedState],
+    ) -> ProductKey<'a> {
         let reach = match self.item {
             Item::Clause {
                 counting: Counting::ByKind,
@@ -5724,7 +5724,7 @@ where
         // The canonical bounded state is part of the key: the general monitor
         // state alone merges `Open { remaining: 0 }` with `Idle`, which the
         // closure checker keeps apart (FR-338).
-        (key, monitor, distance.min(reach), canonical.to_vec())
+        (key, monitor, distance.min(reach), canonical)
     }
 
     #[implements("FR-126-AC-33", "FR-621-AC-37")]
@@ -5744,28 +5744,11 @@ where
         Ok(())
     }
 
-    /// Create the product state of `node`'s model state reached with the
-    /// monitor states `before`: read its letter for each instance and step
-    /// the monitor, then coalesce it with an existing state of the same key
-    /// or add it to the frontier. A state whose letter is undefined or whose
-    /// monitor rejects is added as the run's first bad state.
-    #[implements("FR-126-AC-26", "FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
-    #[implements("FR-621-AC-37")]
-    fn create(
-        &mut self,
-        key: Vec<u8>,
-        mut node: Node<S::State, S::TransitionId>,
-        before: &[StateId],
-        read: Option<Reading>,
-    ) -> Step<()> {
-        let spill_exact_key = self.spill_memory_ceiling_bytes.is_some();
-        node.identity = NodeIdentity::Memory(if spill_exact_key {
-            Vec::new()
-        } else {
-            self.state_identity(&key)
-        });
-        // Roots were counted before canonical initial-set coalescing.
-        if let (Some(options), Some(_)) = (self.fingerprint, &node.parent) {
+    /// Charge each candidate at its first probe, including C3 probes of
+    /// transitions later discarded by partial-order reduction.
+    #[implements("FR-126-AC-33", "FR-621-AC-37")]
+    fn count_candidate(&mut self) -> Step<()> {
+        if let Some(options) = self.fingerprint {
             Self::count_attempt(
                 options,
                 &mut self.fingerprint_key_inputs,
@@ -5776,13 +5759,41 @@ where
                 probe.fingerprint_key_input();
             }
         }
+        Ok(())
+    }
+
+    /// Create the product state of `node`'s model state reached with the
+    /// monitor states `before`: read its letter for each instance and step
+    /// the monitor, then coalesce it with an existing state of the same key
+    /// or add it to the frontier. A state whose letter is undefined or whose
+    /// monitor rejects is added as the run's first bad state.
+    #[implements("FR-126-AC-26", "FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
+    #[implements("FR-621-AC-37")]
+    fn create(
+        &mut self,
+        key: product::Original,
+        mut node: Node<S::State, S::TransitionId>,
+        before: &[StateId],
+        read: Option<Reading>,
+    ) -> Step<()> {
+        let spill_exact_key = self.spill_memory_ceiling_bytes.is_some();
+        node.identity = NodeIdentity::Memory(if spill_exact_key {
+            Vec::new()
+        } else {
+            self.state_identity(&key)
+        });
+        // Roots were counted before canonical coalescing; an existing
+        // reading is a candidate already charged by the ample-set probe.
+        if node.parent.is_some() && read.is_none() {
+            self.count_candidate()?;
+        }
         let (after, canonical, mut bad) = match read {
             Some(read) => read,
             None => self.advance(&node, before)?,
         };
         node.monitor = after.into_iter().collect();
-        let product = self.product(key, node.monitor.to_vec(), node.distance, &canonical);
-        let existing = self.lookup_product(&product)?;
+        let product = self.product(&key, &node.monitor, node.distance, &canonical);
+        let existing = self.lookup_product(product)?;
         if spill_exact_key
             && self.fingerprint.is_none()
             && !matches!(
@@ -5896,7 +5907,7 @@ where
                 .state_keys
                 .as_mut()
                 .expect("state-key store is created above")
-                .append(&product.0)
+                .append(&key)
                 .map_err(ModelCheckRefusal::SpillStorage)?;
             node.identity = NodeIdentity::Spilled { offset, len };
         }
@@ -5926,14 +5937,14 @@ where
         if self.spill_memory_ceiling_bytes.is_some() && node.parent.is_some() {
             node.state = None;
         }
-        self.retain(&product, self.product_identity.len(), &node, &canonical)?;
+        self.retain(self.product_identity.len(), &node, &canonical)?;
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.product_state();
             if let Some(identity) = node.identity.memory() {
                 probe.model_key(identity);
             } else {
-                probe.model_key(&product.0);
+                probe.model_key(&key);
             }
         }
         let at = self.nodes.len();
@@ -5969,7 +5980,6 @@ where
     #[implements("FR-259-AC-7")]
     fn retain(
         &self,
-        (_, monitor, _, canonical_key): &ProductKey,
         product_identity_len: u64,
         node: &Node<S::State, S::TransitionId>,
         canonical: &[BoundedState],
@@ -5979,11 +5989,10 @@ where
             // The node's state identity and its composite coalescing key.
             sequence(node.identity.resident_len(), 1),
             product_identity_len,
-            sequence(node.monitor.len() + monitor.len(), size_of::<StateId>()),
-            sequence(
-                canonical.len() + canonical_key.len(),
-                size_of::<BoundedState>(),
-            ),
+            // The resident node and the equivalent product retain the same
+            // monitor and bounded-state widths, even when one is on disk.
+            sequence(node.monitor.len() * 2, size_of::<StateId>()),
+            sequence(canonical.len() * 2, size_of::<BoundedState>()),
         ]
         .into_iter()
         .fold(EN1_STATE_OVERHEAD_BYTES, u64::saturating_add);
@@ -6608,31 +6617,45 @@ where
 
     fn replay_transition(&self, parent: usize, child: usize) -> Step<S::TransitionId> {
         let state = self.state_at(parent)?;
+        Ok(self.restore_edge(&state, child, None)?.0)
+    }
+
+    /// Retain just the first canonical match instead of sorting and storing
+    /// another copy of an entire expansion. Recovery is not a new discovery.
+    #[implements("FR-126-AC-34", "FR-126-AC-33")]
+    fn restore_edge(
+        &self,
+        state: &S::State,
+        child: usize,
+        required: Option<&S::TransitionId>,
+    ) -> Step<(S::TransitionId, S::State)> {
         let expansion = self
             .system
-            .successors_bounded_with_identity(&state, self.limits.identity)
+            .successors_bounded_with_identity(state, self.limits.identity)
             .map_err(|error| self.key_expansion_stop(error))?
             .0;
-        let mut successors = Vec::with_capacity(expansion.successors.len());
+        let mut best: Option<(Vec<u8>, StateKey, _, _)> = None;
         for (transition, successor) in expansion.successors {
+            if required.is_some_and(|expected| expected != &transition) {
+                continue;
+            }
             let order = self
                 .system
                 .encoded_transition_key(&transition, self.limits.identity)?;
             let (canonical, _) = self.canonical(successor)?;
             let key = self
                 .system
-                .visited_state_key(&canonical, self.limits.identity)?
-                .as_bytes()
-                .to_vec();
-            successors.push((order, key, transition));
-        }
-        successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-        for (_, key, transition) in successors {
-            if self.matches_identity(child, &key)? {
-                return Ok(transition);
+                .visited_state_key(&canonical, self.limits.identity)?;
+            if self.matches_identity(child, key.as_bytes())?
+                && best.as_ref().is_none_or(|(first, original, _, _)| {
+                    (&order, key.as_bytes()) < (first, original.as_bytes())
+                })
+            {
+                best = Some((order, key, transition, canonical));
             }
         }
-        Err(fault("a-parent-transition-replays-to-its-identity").into())
+        best.map(|(_, _, transition, state)| (transition, state))
+            .ok_or_else(|| fault("a-parent-transition-replays-to-its-identity").into())
     }
 
     /// The canonical path to node `at` of an unreduced run, its steps the

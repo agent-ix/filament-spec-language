@@ -4523,6 +4523,35 @@ fn the_ra_litmus_claim_has_source_and_package_route_parity() {
     assert_eq!(package.exit, source.exit);
 }
 
+#[trace("FR-940-AC-6", "FR-126-AC-34", "FR-255-AC-49", "TC-3245")]
+#[test]
+fn race_freedom_spill_preserves_the_tso_witness_on_both_routes() {
+    use crate::analyze_cli_support::analyze_under;
+    use fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes;
+    let ws = Workspace::new("race-spill");
+    let request = litmus_request(
+        &ws,
+        &sb_unit(&sb_run("", "", "")),
+        request_extra(json!([{
+            "claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}
+        }])),
+    );
+    let control = analyze(&request).item(0);
+    assert_eq!(label(&control), "refuted");
+    let (package, _) = package_request(&ws, &request);
+    for route in [request, package] {
+        let run = analyze_under(&route, &[(ModelCheckSpillMemoryCeilingBytes, 1024)]);
+        fsl_replay::read_outcome_document(&run.stdout).unwrap();
+        let item = run.item(0);
+        assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], 1024);
+        assert_eq!(item["record"], control["record"]);
+        assert_eq!(item["counterexample"], control["counterexample"]);
+        assert_eq!(item["replay"]["reproduced"], true);
+        let cut = analyze_under(&route, &[(ModelCheckSpillMemoryCeilingBytes, 1)]);
+        assert_eq!(cut.item(0)["record"]["cause"]["limit"], "spill_memory_bytes");
+    }
+}
+
 /// FR-940-AC-6: the protocol's race-freedom result reads the same admitted
 /// protocol and memory-model facts on the package route.
 #[trace("TC-2958", "FR-940-AC-6", "TC-3050", "FR-850-AC-11")]

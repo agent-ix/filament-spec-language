@@ -40,6 +40,7 @@ pub(super) enum PendingFinish {
 /// Why the pending-delivery search could not go on.
 #[derive(Debug)]
 pub(super) enum PendingFinishError {
+    Invariant,
     Expansion(ExpansionStop),
     Initial(Box<ProtocolRefusal>),
     Key(EncodingRefusal),
@@ -59,6 +60,9 @@ impl PendingFinishError {
     fn into_refusal(self) -> crate::analyze::Refusal {
         use crate::model_check::refusal::ModelCheckRefusal;
         match self {
+            Self::Invariant => crate::analyze::items::model_refusal(
+                fsl_engine_kernel::model_check::refusal::fault("pending-delivery-search-state"),
+            ),
             Self::Expansion(stop) => crate::analyze::items::native_construction(stop),
             Self::Initial(refusal) => {
                 crate::analyze::items::model_refusal(ModelCheckRefusal::Protocol(*refusal))
@@ -168,14 +172,16 @@ impl<S, E> PendingSearch<S, E> {
     }
 
     #[implements("FR-126-AC-32")]
-    fn pop(&mut self) -> Result<Option<(usize, Box<S>)>, SpillStorageError> {
-        Ok(self.frontier.pop_front()?.map(|handle| {
-            let state = self.nodes[handle]
-                .state
-                .take()
-                .expect("one pop per discovery");
-            (handle, state)
-        }))
+    fn pop(&mut self) -> Result<Option<(usize, Box<S>)>, PendingFinishError> {
+        let Some(handle) = self.frontier.pop_front()? else {
+            return Ok(None);
+        };
+        let state = self
+            .nodes
+            .get_mut(handle)
+            .and_then(|node| node.state.take())
+            .ok_or(PendingFinishError::Invariant)?;
+        Ok(Some((handle, state)))
     }
 
     /// Only a winning path needs a prefix. Move the original edges into it.
@@ -273,13 +279,22 @@ enum Store<S> {
     Disk(bounded::Bounded),
 }
 
-fn cancelled(cancel: &Cancel) -> PendingFinish {
-    PendingFinish::Cut {
+impl<S> Store<S> {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Memory(memory) => memory.frontier.is_empty(),
+            Self::Disk(disk) => disk.frontier.is_empty(),
+        }
+    }
+}
+
+fn cancelled(cancel: &Cancel) -> Result<PendingFinish, PendingFinishError> {
+    Ok(PendingFinish::Cut {
         cause: fsl_replay::IncompleteCause::Cancelled {
-            source: cancel.cause().expect("recovery observed cancellation"),
+            source: cancel.cause().ok_or(PendingFinishError::Invariant)?,
         },
         limit: None,
-    }
+    })
 }
 
 #[implements("FR-896-AC-13", "FR-896-AC-14", "FR-896-AC-15", "FR-126-AC-34")]
@@ -309,10 +324,7 @@ fn scan<M: fsl_eval::simulation::protocol::MemoryModel>(
     };
     let mut expanded = 0_u64;
     let mut transitions = 0_u64;
-    while !match search {
-        Store::Memory(memory) => memory.frontier.is_empty(),
-        Store::Disk(disk) => disk.frontier.is_empty(),
-    } {
+    while !search.is_empty() {
         if let Some(source) = cancel.cause() {
             return Ok(PendingFinish::Cut {
                 cause: fsl_replay::IncompleteCause::Cancelled { source },
@@ -324,13 +336,16 @@ fn scan<M: fsl_eval::simulation::protocol::MemoryModel>(
         }
         let (handle, initial_state, state) = match search {
             Store::Memory(memory) => {
-                let (handle, state) = memory.pop()?.expect("nonempty frontier");
+                let (handle, state) = memory.pop()?.ok_or(PendingFinishError::Invariant)?;
                 (handle, memory.nodes[handle].initial_state, *state)
             }
             Store::Disk(disk) => {
-                let handle = disk.frontier.pop_front()?.expect("nonempty frontier");
+                let handle = disk
+                    .frontier
+                    .pop_front()?
+                    .ok_or(PendingFinishError::Invariant)?;
                 let Some((root, state)) = disk.restore(system, handle, cancel, None)? else {
-                    return Ok(cancelled(cancel));
+                    return cancelled(cancel);
                 };
                 (handle, root, state)
             }
@@ -359,7 +374,7 @@ fn scan<M: fsl_eval::simulation::protocol::MemoryModel>(
                         .restore(system, handle, cancel, Some(&mut prefix))?
                         .is_none()
                     {
-                        return Ok(cancelled(cancel));
+                        return cancelled(cancel);
                     }
                     prefix
                 }
@@ -410,6 +425,23 @@ fn scan<M: fsl_eval::simulation::protocol::MemoryModel>(
     Ok(PendingFinish::Absent)
 }
 
+/// The original named spill stop must survive without a second search.
+#[implements("FR-126-AC-34", "FR-126-AC-35")]
+pub(super) fn can_scan_after(outcome: &fsl_replay::ModelCheckOutcome<ProtocolTransition>) -> bool {
+    use fsl_replay::ModelCheckOutcome::{Stopped, StoppedShared};
+    match outcome {
+        Stopped {
+            limit: Some(reached),
+            ..
+        }
+        | StoppedShared {
+            limit: Some(reached),
+            ..
+        } => reached.limit != fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+        _ => true,
+    }
+}
+
 /// The model check's outcome joined with the pending-delivery search's.
 ///
 /// # Errors
@@ -447,7 +479,9 @@ pub(super) fn with_pending_finish(
             limit,
             stats,
         }),
-        Err(error @ PendingFinishError::Storage(_)) => Err(Box::new(error.into_refusal())),
+        Err(error @ (PendingFinishError::Storage(_) | PendingFinishError::Invariant)) => {
+            Err(Box::new(error.into_refusal()))
+        }
         Err(error) if holding => Err(Box::new(error.into_refusal())),
         Ok(PendingFinish::Cut { .. } | PendingFinish::Absent) | Err(_) => Ok(outcome),
     }
@@ -537,14 +571,7 @@ mod tests {
         assert_eq!(search.prefix(e), ["first", "winning"]);
     }
 
-    /// FR-896-AC-13: a stopped expansion is the search's error with its
-    /// cause; a holding check is refused with it, and a check that already
-    /// reports a violation or a stop keeps its outcome.
-    #[trace("TC-2532", "FR-896-AC-13", "FR-896-AC-14")]
-    #[test]
-    fn a_stopped_pending_delivery_search_reports_its_cause() {
-        use crate::model_check::scripted::{Script, Scripted};
-
+    fn with_flow(test: impl FnOnce(ProtocolSubject<'_>)) {
         let document = crate::counter::symmetric_document();
         let package = crate::counter::package_with_profiles(
             &document,
@@ -579,6 +606,139 @@ mod tests {
             Vec::new(),
         )
         .expect("the protocol subject builds");
+        test(subject);
+    }
+
+    #[trace("FR-126-AC-33", "FR-126-AC-34", "FR-621-AC-37", "TC-3245")]
+    #[test]
+    fn pending_delivery_minimum_and_recovery_count_only_original_attempts() {
+        use crate::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+        use fsl_engine_kernel::model_check::spill::Resident;
+        let minimum = Resident::minimum() + bounded::WORKSPACE;
+        assert!(minimum <= 1024);
+        with_flow(|subject| {
+            let mut control = None;
+            for ceiling in [
+                None,
+                Some(minimum - 1),
+                Some(minimum),
+                Some(minimum + 1),
+                Some(1024),
+            ] {
+                let mut accounting = capture();
+                let result = pending_finish_counterexample(
+                    &subject,
+                    Default::default(),
+                    None,
+                    None,
+                    &Cancel::new(),
+                    ModelCheckSearchOptions {
+                        fingerprint: Some(FingerprintOptions {
+                            bits: FingerprintBits::Bits128,
+                            seed: FingerprintSeed::from_hex(&"19".repeat(32)).unwrap(),
+                        }),
+                        spill_memory_ceiling_bytes: ceiling,
+                    },
+                    &mut accounting,
+                )
+                .unwrap();
+                let count = accounting.unwrap().fingerprint().unwrap().key_inputs();
+                if ceiling == Some(minimum - 1) {
+                    assert!(matches!(result, PendingFinish::Cut {
+                        limit: Some(fsl_replay::ReachedLimit {
+                            limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes, value
+                        }), ..
+                    } if value == minimum - 1));
+                    assert_eq!(count, 0);
+                } else {
+                    assert!(matches!(result, PendingFinish::Absent));
+                    assert!(count > 1);
+                    assert_eq!(*control.get_or_insert(count), count);
+                }
+            }
+        });
+    }
+
+    #[trace("FR-126-AC-35", "FR-896-AC-13", "TC-3245")]
+    #[test]
+    fn pending_delivery_storage_precedes_a_witness_and_primary_spill_stops_skip_search() {
+        use fsl_engine_kernel::model_check::spill::inject_failure_once;
+        use fsl_replay::{IncompleteCause, ModelCheckOutcome};
+        let reached = Some(fsl_replay::ReachedLimit {
+            limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+            value: 1,
+        });
+        for stopped in [
+            ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: reached,
+                stats: Default::default(),
+            },
+            ModelCheckOutcome::StoppedShared {
+                cause: std::sync::Arc::new(IncompleteCause::ResourceExhausted),
+                limit: reached,
+                stats: Default::default(),
+            },
+        ] {
+            assert!(!can_scan_after(&stopped));
+        }
+        with_flow(|subject| {
+            for operation in [
+                "create", "write", "read", "flush", "verify", "close", "remove",
+            ] {
+                inject_failure_once("frontier", operation);
+                let failed = pending_finish_counterexample(
+                    &subject,
+                    Default::default(),
+                    None,
+                    None,
+                    &Cancel::new(),
+                    ModelCheckSearchOptions {
+                        fingerprint: None,
+                        spill_memory_ceiling_bytes: Some(1024),
+                    },
+                    &mut capture(),
+                );
+                let violated = ModelCheckOutcome::Violated {
+                    counterexample: Box::new(TemporalCounterexample {
+                        initial_state: 0,
+                        prefix: Vec::new(),
+                        over_binding: None,
+                        fairness: Vec::new(),
+                        kind: CounterexampleKind::Deadlock,
+                        lasso: None,
+                        blocked: Vec::new(),
+                        refinement: None,
+                        final_delay: None,
+                        closure_stutters: Vec::new(),
+                    }),
+                    stats: Default::default(),
+                };
+                assert!(can_scan_after(&violated));
+                let refusal = with_pending_finish(violated, failed)
+                    .expect_err("no verdict after a storage error");
+                let crate::analyze::Refusal::SpillStorage(error) = *refusal else {
+                    panic!("expected storage refusal for {operation}");
+                };
+                assert_eq!(
+                    (error.store, error.operation, error.category),
+                    ("frontier", operation, "other")
+                );
+            }
+        });
+    }
+
+    /// FR-896-AC-13: a stopped expansion is the search's error with its
+    /// cause; a holding check is refused with it, and a check that already
+    /// reports a violation or a stop keeps its outcome.
+    #[trace("TC-2532", "FR-896-AC-13", "FR-896-AC-14")]
+    #[test]
+    fn a_stopped_pending_delivery_search_reports_its_cause() {
+        with_flow(assert_stopped);
+    }
+
+    fn assert_stopped(subject: ProtocolSubject<'_>) {
+        use crate::model_check::scripted::{Script, Scripted};
         let search = || {
             pending_finish_counterexample(
                 &subject,
