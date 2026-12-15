@@ -31,6 +31,8 @@ pub use contract_state::{
 };
 mod contracts;
 #[cfg(feature = "test-support")]
+pub use crate::value::with_history_update_allocation_probe;
+#[cfg(feature = "test-support")]
 pub use contracts::operation_clause_probe;
 mod diagnostic_frames;
 mod finite_replay;

@@ -172,6 +172,16 @@ impl<'a> SourceRefinement<'a> {
     pub const fn facts(&self) -> &'a RefinementFacts {
         self.facts
     }
+
+    /// Original history rows in the canonical evaluation order (FR-138).
+    pub fn history_in_read_order(
+        &self,
+    ) -> impl Iterator<Item = &'a filament_checked::model::refinement::CheckedHistoryRow> + '_ {
+        self.facts
+            .history_order
+            .iter()
+            .filter_map(|&index| self.refinement.history().get(index))
+    }
 }
 
 impl std::ops::Deref for SourceRefinement<'_> {

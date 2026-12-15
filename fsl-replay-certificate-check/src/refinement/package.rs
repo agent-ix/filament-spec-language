@@ -10,6 +10,9 @@ use filament_semantic_value::fairness::{
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package_read::bare::BarePackage;
 use fsl_package_read::refinement_view::RefinementView;
+use fsl_replay_base::refinement::package::history::{
+    prepare_package_history, PreparedPackageHistory,
+};
 use fsl_semantics::check::AbstractSide;
 use ix_trace_rs::implements;
 
@@ -274,6 +277,9 @@ pub fn read_package_refinement<'a>(
         .declaration_region()
         .ok_or_else(|| unsupported("refinement declaration source"))?;
     let world = input.refinement_world();
+    let PreparedPackageHistory { histories, fields } =
+        prepare_package_history(view, package, input)?;
+    let mut prepared_fields = fields.into_iter();
     let mut populations = Vec::new();
     for row in view.populations() {
         let (abstract_owner, abstract_node) = selected(package, &row.r#abstract)?;
@@ -331,7 +337,13 @@ pub fn read_package_refinement<'a>(
                 key,
                 expression: Expression {
                     world,
-                    projection: package.project_refinement_row(&field.expression, region, world)?,
+                    projection: if histories.is_empty() {
+                        package.project_refinement_row(&field.expression, region, world)?
+                    } else {
+                        prepared_fields
+                            .next()
+                            .ok_or_else(|| unsupported("history refinement field projection"))?
+                    },
                 },
             });
         }
@@ -529,6 +541,7 @@ pub fn read_package_refinement<'a>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(PackageRefinement {
+        histories,
         concrete_fairness,
         abstract_fairness,
         name: view.name(),

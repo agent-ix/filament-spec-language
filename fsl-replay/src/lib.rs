@@ -1397,7 +1397,8 @@ pub use fsl_replay_base::model_check::counterexample::{
 pub use fsl_replay_base::certificate::simulation::vocabulary::{ConcreteFairness, ConcreteTransition};
 pub use fsl_replay_base::refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 pub use fsl_replay_base::refinement::read::vocabulary::{
-    FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
+    FieldMapping, HistoryRow, HistoryUpdate, MappingExpression, MappingTarget, ObjectMapping,
+    PopulationMapping,
     RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
 };
 pub use proof_result::refinement_values::RefinementTraceSettlement;

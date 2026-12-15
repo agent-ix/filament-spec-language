@@ -299,6 +299,41 @@ pub fn evaluate_bare_refinement_row(
     )
 }
 
+/// Use the clause evaluator over a package history update's two observations.
+#[implements("FR-138-AC-3", "FR-138-AC-11")]
+pub(crate) fn evaluate_bare_history_update(
+    world: &BareWorld,
+    expression: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+    (pre, post): (&ObjectEnvironment, &ObjectEnvironment),
+    bindings: Vec<Value>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
+    // The ordinary history observation has no provenance trail. The
+    // machine's lexical `pre` anchor selects the earlier observation,
+    // including reads in a function reached from that anchor.
+    let reads = BTreeMap::new();
+    #[cfg(feature = "test-support")]
+    let mut allocation = super::history_update_allocation::reservation();
+    let machine = Machine::with_world(
+        World::Bytes(world),
+        post,
+        Some(pre),
+        Some(&reads),
+        meter,
+        &[],
+    );
+    #[cfg(feature = "test-support")]
+    let machine = match allocation.as_mut() {
+        Some(allocation) => machine.with_ordinary_allocation(allocation),
+        None => machine,
+    };
+    machine.run(
+        ReaderNode::root(expression),
+        expression.frame_slots(),
+        bindings,
+    )
+}
+
 /// Evaluate an admitted source operation contract clause by its checked
 /// operation anchor on the bytes-only route.
 ///

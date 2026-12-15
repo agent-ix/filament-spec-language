@@ -2511,7 +2511,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             self.limits,
             claim.clone(),
         )
-        .map_err(|refusal| refusal.pending_fact().map_or_else(fault, pending))?;
+        .map_err(|refusal| match refusal {
+            fsl_replay::PackageRefinementRefusal::Preparation(failure) => {
+                input_refusal(PendingPackageForm::Preparation(failure))
+            }
+            refusal => refusal.pending_fact().map_or_else(fault, pending),
+        })?;
         let kind = match selection.kind.as_deref() {
             Some("refinement") | None => Capability::TemporalSatisfaction,
             Some(label) => match capability_from_wire(label) {
