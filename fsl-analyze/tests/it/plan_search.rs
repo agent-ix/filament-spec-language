@@ -4399,7 +4399,7 @@ fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
 /// Positive source policies retain their original cumulative work/storage
 /// denial and request/deadline cancellation, without another per-policy meter.
 #[test]
-#[trace("FR-1011-AC-2")]
+#[trace("FR-1011-AC-2", "FR-1012-AC-19")]
 fn positive_source_policy_accounting_and_cancellation_keep_the_original_session() {
     use filament_exact::{CancelCause, ScalarLimits};
     use fsl_replay::plan_certificate::CheckedPlanReader;
