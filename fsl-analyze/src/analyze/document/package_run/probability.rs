@@ -14,7 +14,7 @@ use super::super::{candidate_list, invalid_kind, unknown_option, ItemSelection, 
 use super::{ClaimReads, PackageRunError, Resolution};
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
-    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    #[implements("FR-940-AC-39", "FR-940-AC-67", "FR-254-AC-16", "FR-254-AC-17")]
     pub(super) fn probability(
         &self,
         index: RequestIndex,

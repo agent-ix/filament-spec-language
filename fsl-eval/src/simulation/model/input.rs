@@ -1266,6 +1266,7 @@ impl<'p> PackageModelInput<'p> {
     ///
     /// # Errors
     /// Preserves the original native stop, authenticated selection and policy.
+    #[implements("FR-254-AC-16", "FR-254-AC-17", "FR-940-AC-67")]
     pub fn probability_claim_policy(
         &self,
         claim: &OccurrenceKey,
@@ -1280,6 +1281,7 @@ impl<'p> PackageModelInput<'p> {
         })
     }
 
+    #[implements("FR-940-AC-67")]
     fn with_probability_preparation<R>(
         &self,
         read: impl FnOnce(

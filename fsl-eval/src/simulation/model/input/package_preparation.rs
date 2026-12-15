@@ -4,7 +4,7 @@
 use super::*;
 use ix_trace_rs::implements;
 
-#[implements("FR-940-AC-67", "FR-940-AC-39", "FR-940-AC-76")]
+#[implements("FR-940-AC-67", "FR-940-AC-39", "FR-940-AC-76", "FR-254-AC-16")]
 pub(super) fn timed_keys(
     package: &BarePackage<'_>,
     native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,

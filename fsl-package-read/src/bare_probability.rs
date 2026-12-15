@@ -142,7 +142,7 @@ impl BarePackage<'_> {
     }
     /// Project closed step F/G syntax and package predicate handles, without
     /// running a monitor or reconstructing a source expression body.
-    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-254-AC-16", "FR-254-AC-17")]
     fn bounded_probability_formula(
         &self,
         claim: &OccurrenceKey,
@@ -341,6 +341,7 @@ impl BarePackage<'_> {
     ///
     /// # Errors
     /// Preserves authenticated selection, package policy and original native stops.
+    #[implements("FR-254-AC-16", "FR-254-AC-17", "FR-940-AC-67")]
     pub fn probability_claim_policy(
         &self,
         claim: &OccurrenceKey,
@@ -359,6 +360,7 @@ impl BarePackage<'_> {
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    #[implements("FR-254-AC-16", "FR-254-AC-17")]
     fn read_probability_claim_form(
         &self,
         claim: &OccurrenceKey,
@@ -721,6 +723,7 @@ impl BarePackage<'_> {
         Ok(false)
     }
 
+    #[implements("FR-254-AC-16", "FR-254-AC-17", "FR-940-AC-67")]
     fn probability_policy(
         &self,
         claim: &OccurrenceKey,
@@ -767,6 +770,7 @@ impl BarePackage<'_> {
         Ok(())
     }
 
+    #[implements("FR-254-AC-16", "FR-254-AC-17", "FR-940-AC-67")]
     fn clock_policy_refusal(
         &self,
         node: &CheckedNodeId,
