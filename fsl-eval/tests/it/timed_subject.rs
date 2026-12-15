@@ -1513,7 +1513,7 @@ fn source_clock_reference_admission_retains_values_per_owner() {
 #[test]
 fn bare_clock_reference_admission_retains_values_per_owner() {
     let world = transported_clock_world();
-    with_bare_system(&world, true, &["c1", "c2"], |system| {
+    with_bare_system(&world, true, &["c1", "c2"], |_, system| {
         let system = system.expect("the Bare route admits transported clock data");
         let initial = &system
             .initial_states()
@@ -1530,7 +1530,7 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
 #[test]
 fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_representation() {
     let world = transported_clock_world();
-    with_bare_system(&world, false, &["c1", "c2"], |system| {
+    with_bare_system(&world, false, &["c1", "c2"], |_, system| {
         let Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record)) = system
         else {
             panic!("a Bare package without a call model refuses");
@@ -1552,6 +1552,7 @@ fn with_bare_system<R>(
     call_model: bool,
     keys: &[&str],
     check: impl FnOnce(
+        &fsl_package::BarePackage<'_>,
         Result<ModelSystem<'_>, fsl_semantics::model::observation::AdmissionFailure>,
     ) -> R,
 ) -> R {
@@ -1603,7 +1604,7 @@ fn with_bare_system<R>(
         input: input.input(),
         ..model_request(world, keys, 1_000_000, METER)
     };
-    check(ModelSystem::new(request))
+    check(&bare, ModelSystem::new(request))
 }
 
 mod imported_queries;

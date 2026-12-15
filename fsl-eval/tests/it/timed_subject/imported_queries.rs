@@ -27,7 +27,7 @@ fn check(guard: &str, cases: &[(&[bool], bool)]) {
         &format!("pre Query using v on M::Call::work {{ {guard} }}\n"),
     );
     let source = system(&world);
-    with_bare_system(&world, true, &["c"], |package| {
+    with_bare_system(&world, true, &["c"], |_, package| {
         let package = package.expect("admitted package");
         for &(bits, expected) in cases {
             assert_eq!(enabled(&source, bits), expected, "source {guard} {bits:?}");
@@ -91,7 +91,68 @@ fn standalone_slot_domain_under_a_record_keeps_the_source_refusal() {
         expected.contains("place-reference-result-type-expected"),
         "{expected}"
     );
-    with_bare_system(&world, true, &["c"], |model| {
+    with_bare_system(&world, true, &["c"], |bare, model| {
+        assert_domain(&world, bare);
         assert_eq!(refusal(&model.expect("package")), expected);
     });
+}
+
+fn assert_domain(world: &super::World, bare: &fsl_package::BarePackage<'_>) {
+    use filament_checked::node::{CheckedLiteral, NodeKind};
+    use filament_exact::{Integer, Value, ValueType};
+    let clause = bare
+        .state_clause_declarations()
+        .unwrap()
+        .into_iter()
+        .find(|clause| clause.name == "Nested")
+        .unwrap();
+    let projected = bare
+        .project_state_clause(&clause.identity, &clause.name)
+        .unwrap();
+    let expression = projected.projection();
+    let (index, node) = expression
+        .nodes
+        .iter()
+        .enumerate()
+        .find(|(i, node)| {
+            matches!(node.kind, NodeKind::PlaceReference { .. })
+                && matches!(expression.value_type(*i), Some(ValueType::Collection(_)))
+        })
+        .expect("collection-typed selector domain");
+    let NodeKind::PlaceReference {
+        reference,
+        place,
+        slots,
+    } = &node.kind
+    else {
+        unreachable!()
+    };
+    assert!(
+        matches!(expression.kind(*reference), Some(NodeKind::Local(slot)) if *slot == projected.parameters()[0].1)
+    );
+    let [outer] = slots.as_slice() else {
+        panic!("one retained selector")
+    };
+    assert!(
+        matches!(expression.kind(*outer), Some(NodeKind::Literal(CheckedLiteral(Value::Integer(n)))) if *n == Integer::from(0_i64))
+    );
+    let body = world
+        .package
+        .checked()
+        .state_clause("Nested")
+        .unwrap()
+        .body();
+    let mut pending = vec![body.root()];
+    while let Some(node) = pending.pop() {
+        if let NodeKind::PlaceReference {
+            place: original, ..
+        } = node.kind()
+        {
+            assert_eq!(place, original);
+            assert_eq!(expression.value_type(index), Some(node.value_type()));
+            return;
+        }
+        pending.extend(node.children());
+    }
+    panic!("source has no checked selector domain")
 }
