@@ -189,7 +189,7 @@ impl OutcomeAccounting {
     #[doc(hidden)]
     pub fn from_graph(
         index: RequestIndex,
-        record: &fsl_replay_base::proof_result::state_graph_record::StateGraphRecord,
+        record: &crate::model_check::graph_settle::StateGraphRecord,
     ) -> Self {
         let core = (|| {
             let mut core = ItemAccounting::new(index, AccountingSettlement::Result)?;

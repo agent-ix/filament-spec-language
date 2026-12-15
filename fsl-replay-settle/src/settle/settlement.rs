@@ -58,6 +58,15 @@ pub trait ProofBasisSettlement: Sized {
 /// The terminal records a checker's accepted certificate, a reproduced
 /// refutation or a settlement's own record yields.
 pub trait TerminalRecordSettlement: Sized {
+    /// Retain only a closed state-graph settlement, returning its original
+    /// record and the request owner's native failure on denial.
+    fn of_state_graph(
+        request_index: RequestIndex,
+        backend: BackendId,
+        record: crate::model_check::graph_settle::StateGraphRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(Self, crate::model_check::graph_settle::StateGraphRecord),
+        (crate::model_check::graph_settle::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)>;
     /// FR-203: a `proved` record with basis `ExactValue` for an exact
     /// probability the EN-5 certificate checker accepted. The accepted check
     /// is the only evidence taken: its value is the record's value, and a
@@ -390,6 +399,16 @@ fn interval_entries(
 }
 
 impl TerminalRecordSettlement for TerminalRecord {
+    fn of_state_graph(
+        request_index: RequestIndex,
+        backend: BackendId,
+        record: crate::model_check::graph_settle::StateGraphRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(Self, crate::model_check::graph_settle::StateGraphRecord),
+        (crate::model_check::graph_settle::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)>
+    {
+        record.retain_terminal(request_index, backend, owner)
+    }
     fn proved_by_exact_certificate(
         request_index: RequestIndex,
         backend: BackendId,

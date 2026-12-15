@@ -40,47 +40,8 @@ use filament_exact::Rational;
 use ix_trace_rs::implements;
 
 use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceRecordStep, InstanceVerdict};
-use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
 use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
-
-/// A record whose terminal value participates in FR-621 instance selection.
-pub trait InstanceRecord {
-    /// The terminal value settled for this instance.
-    fn terminal_value(&self) -> &TerminalValue;
-
-    /// Whether the instance's proof run used a state constraint
-    /// (FR-621-AC-25(k)).
-    fn state_constraint(&self) -> bool {
-        false
-    }
-}
-
-impl InstanceRecord for StateGraphRecord {
-    fn terminal_value(&self) -> &TerminalValue {
-        &self.value
-    }
-
-    #[implements("FR-621-AC-25")]
-    fn state_constraint(&self) -> bool {
-        self.state_constraint
-    }
-}
-
-impl<A> InstanceRecord for fsl_replay_base::proof_result::TerminalStorage<A> {
-    fn terminal_value(&self) -> &TerminalValue {
-        self.value()
-    }
-}
-
-impl<T: InstanceRecord + ?Sized> InstanceRecord for &T {
-    fn terminal_value(&self) -> &TerminalValue {
-        (*self).terminal_value()
-    }
-
-    fn state_constraint(&self) -> bool {
-        (*self).state_constraint()
-    }
-}
+pub use fsl_replay_base::instance_records::InstanceRecord;
 
 /// The fold read fewer instances than it was given and was not stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -300,33 +261,18 @@ mod tests {
     use super::*;
     use fsl_replay_base::model_check::state_graph::WitnessSource;
     use fsl_replay_base::proof_result::solver_basis::{SolverHorizon, SolverMethod};
-    use fsl_replay_base::proof_result::{InconclusiveCause, state_graph_record::StateGraphRecord};
+    use fsl_replay_base::proof_result::InconclusiveCause;
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
 
-    fn record(value: TerminalValue) -> StateGraphRecord {
-        StateGraphRecord {
-            value,
-            state_constraint: false,
-            label: fsl_replay_base::proof_result::verdict_label::ResultLabel::Inconclusive,
-            basis: fsl_replay_base::proof_result::SettlementBasis::Unsettled,
-            execution: fsl_replay_base::proof_result::verdict_label::Execution::Completed,
-            truth: fsl_replay_base::proof_result::verdict_label::Truth::Pending,
-            method: "explicit-state",
-            max_depth: None,
-            limits: [
-                (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates, 0),
-                (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxTransitions, 0),
-                (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxAutomatonStates, 0),
-            ],
-            limit_reached: None,
-            seed: 0,
-            witness_samples: 0,
-            walks_stopped: 0,
-            end: None,
-            undefined: None,
-        }
+    struct Record { value: TerminalValue, state_constraint: bool }
+
+    impl InstanceRecord for Record {
+        fn terminal_value(&self) -> &TerminalValue { &self.value }
+        fn state_constraint(&self) -> bool { self.state_constraint }
     }
+
+    fn record(value: TerminalValue) -> Record { Record { value, state_constraint: false } }
 
     #[trace("TC-3219", "FR-621-AC-9")]
     #[test]

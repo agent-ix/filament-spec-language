@@ -81,7 +81,7 @@ fn item_instance(
     claim: &CheckedStateGraphClaim,
     over: Option<&ObjectReference>,
 ) -> Result<Option<fsl_replay::StateGraphInstance>, fsl_replay::CounterexampleWireError> {
-    if matches!(record.value.native_value(), TerminalValue::Proved { .. }) {
+    if matches!(record.value().native_value(), TerminalValue::Proved { .. }) {
         return Ok(None);
     }
     let (Some(parameter), Some(over)) = (claim.over(), over) else {
@@ -311,7 +311,7 @@ fn run_with_accounting(
                     if let Some(alter) = read.alter {
                         alter(&mut evidence);
                     }
-                    graph_replay_data(read, evidence, None, false, cancel, owner)
+                    graph_replay_data(read, &evidence, None, false, cancel, owner)
                         .map_err(|error| *error)
                 })();
                 acquired.push(data);
@@ -395,18 +395,18 @@ fn run_with_accounting(
     };
     accounting::update(accounting, |core| {
         core.set_method(
-            settlement::accounting::exploration_method(&record.value),
-            record.max_depth,
+            settlement::accounting::exploration_method(record.value()),
+            record.max_depth(),
         )?;
-        accounting::reached(core, record.limit_reached)
+        accounting::reached(core, record.limit_reached())
     });
     let spelled = evidence_of(&system, claim, instance)
         .map(|evidence| evidence_wire(read, &evidence, instance.over.as_ref()));
-    let refuted = matches!(record.value.native_value(), TerminalValue::Refuted);
+    let refuted = matches!(record.value().native_value(), TerminalValue::Refuted);
     // A refuted record and a proof by witnesses (FR-628 Outputs) each carry
     // their evidence; one that cannot be spelled is a fault of the engine, never
     // a record without it.
-    let witnessed = matches!(record.value.native_value(), TerminalValue::Proved { .. })
+    let witnessed = matches!(record.value().native_value(), TerminalValue::Proved { .. })
         && matches!(
             instance.outcome,
             StateGraphOutcome::Witnessed { .. }
@@ -559,7 +559,7 @@ fn run_digital(
         Err(report) => return *report,
     };
     for instance in instances {
-        let over = match (read.claim.over(), instance.as_ref()) {
+        let mut over = match (read.claim.over(), instance.as_ref()) {
             (None, None) => None,
             (Some(parameter), Some(instance)) => {
                 match system.written_reference(parameter.object().clone(), instance) {
@@ -735,29 +735,30 @@ fn run_digital(
                 })
             }
         };
-        if let Some(evidence) = evidence.as_ref() {
-            match replay_instance(
-                read,
-                evidence.clone(),
-                None,
-                &native_reading,
-                cancel,
-                output_owner,
-            ) {
-                Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
-                Err(refusal) => {
-                    if super::is_replay_materialization_failure(refusal.as_ref()) {
-                        return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
-                    }
-                    let allocation = super::document::effect_decision::ReplayAllocation::default();
-                    let _: Result<(), _> = allocation.capture(Err(*refusal));
-                    return allocation.report().unwrap_or_else(|| {
-                        EngineReport::Refused(Refusal::Failed(super::items::BROKEN))
-                    });
+        let record = match checked_native_graph_record(
+            read,
+            evidence.as_ref(),
+            &mut over,
+            (None, &native_reading),
+            held.then_some((
+                fsl_replay::ProofBasis::Exhaustive,
+                fsl_replay::Certification::Uncertified,
+            )),
+            cancel,
+            output_owner,
+        ) {
+            Ok(record) => record,
+            Err(refusal) => {
+                if super::is_replay_materialization_failure(refusal.as_ref()) {
+                    return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
                 }
-                _ => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+                let allocation = super::document::effect_decision::ReplayAllocation::default();
+                let _: Result<(), _> = allocation.capture(Err(*refusal));
+                return allocation.report().unwrap_or_else(|| {
+                    EngineReport::Refused(Refusal::Failed(super::items::BROKEN))
+                });
             }
-        }
+        };
         let wire = evidence
             .as_ref()
             .map(|evidence| evidence_wire(read, evidence, over.as_ref()))
@@ -765,48 +766,6 @@ fn run_digital(
         let wire = match wire {
             Ok(wire) => wire,
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-        };
-        let record = StateGraphRecord {
-            value: if held {
-                TerminalValue::Proved {
-                    basis: fsl_replay::ProofBasis::Exhaustive,
-                    certification: fsl_replay::Certification::Uncertified,
-                }
-            } else {
-                TerminalValue::Refuted
-            },
-            state_constraint: read.form.reductions.constraint.is_some(),
-            label: if held {
-                fsl_replay::ResultLabel::Proved
-            } else {
-                fsl_replay::ResultLabel::Refuted
-            },
-            basis: if held {
-                fsl_replay::SettlementBasis::ClosedScope
-            } else {
-                fsl_replay::SettlementBasis::DecisiveCounterexample
-            },
-            execution: fsl_replay::Execution::Completed,
-            truth: if held {
-                fsl_replay::Truth::Satisfied
-            } else {
-                fsl_replay::Truth::Violated
-            },
-            method: fsl_replay::EXPLICIT_STATE,
-            max_depth: read
-                .form
-                .max_depth
-                .and_then(|depth| u64::try_from(depth).ok()),
-            limits: read.form.limits.used(),
-            limit_reached: None,
-            seed: read.form.seed.unwrap_or_default(),
-            witness_samples: read.form.witness_samples.unwrap_or(1),
-            walks_stopped: 0,
-            end: None,
-            undefined: evidence.as_ref().and_then(|evidence| match evidence {
-                GraphEvidence::Undefined { undefined, .. } => Some(undefined.clone()),
-                _ => None,
-            }),
         };
         let Ok(selected_instance) = item_instance(&record, read.claim, over.as_ref()) else {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
@@ -1545,7 +1504,7 @@ fn run_timed(
         Err(report) => return *report,
     };
     for instance in instances {
-        let over = match (read.claim.over(), instance.as_ref()) {
+        let mut over = match (read.claim.over(), instance.as_ref()) {
             (None, None) => None,
             (Some(parameter), Some(instance)) => {
                 match system.written_reference(parameter.object().clone(), instance) {
@@ -1653,31 +1612,30 @@ fn run_timed(
             Ok(evidence) => evidence,
             Err(refusal) => return stopped(refusal, read, cancel),
         };
-        if let Some(evidence) = evidence.as_ref() {
-            match replay_instance(
-                read,
-                evidence.clone(),
-                Some(&stored),
-                &native_reading,
-                cancel,
-                output_owner,
-            ) {
-                Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
-                Err(refusal) => {
-                    if super::is_replay_materialization_failure(refusal.as_ref()) {
-                        return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
-                    }
-                    let allocation = super::document::effect_decision::ReplayAllocation::default();
-                    let _: Result<(), _> = allocation.capture(Err(*refusal));
-                    return allocation.report().unwrap_or_else(|| {
-                        EngineReport::Refused(Refusal::Failed(super::items::BROKEN))
-                    });
+        let record = match checked_native_graph_record(
+            read,
+            evidence.as_ref(),
+            &mut over,
+            (Some(&stored), &native_reading),
+            held.then_some((
+                fsl_replay::ProofBasis::ZoneCertified,
+                fsl_replay::Certification::Certified,
+            )),
+            cancel,
+            output_owner,
+        ) {
+            Ok(record) => record,
+            Err(refusal) => {
+                if super::is_replay_materialization_failure(refusal.as_ref()) {
+                    return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
                 }
-                _ => {
-                    return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
-                }
+                let allocation = super::document::effect_decision::ReplayAllocation::default();
+                let _: Result<(), _> = allocation.capture(Err(*refusal));
+                return allocation.report().unwrap_or_else(|| {
+                    EngineReport::Refused(Refusal::Failed(super::items::BROKEN))
+                });
             }
-        }
+        };
         let wire = evidence
             .as_ref()
             .map(|evidence| evidence_wire(read, evidence, over.as_ref()))
@@ -1685,50 +1643,6 @@ fn run_timed(
         let wire = match wire {
             Ok(wire) => wire,
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-        };
-        let undefined = evidence.as_ref().and_then(|evidence| match evidence {
-            GraphEvidence::Undefined { undefined, .. } => Some(undefined.clone()),
-            _ => None,
-        });
-        let limit_values = read.form.limits.used();
-        let record = StateGraphRecord {
-            value: if held {
-                TerminalValue::Proved {
-                    basis: fsl_replay::ProofBasis::ZoneCertified,
-                    certification: fsl_replay::Certification::Certified,
-                }
-            } else {
-                TerminalValue::Refuted
-            },
-            state_constraint: read.form.reductions.constraint.is_some(),
-            label: if held {
-                fsl_replay::ResultLabel::Proved
-            } else {
-                fsl_replay::ResultLabel::Refuted
-            },
-            basis: if held {
-                fsl_replay::SettlementBasis::ClosedScope
-            } else {
-                fsl_replay::SettlementBasis::DecisiveCounterexample
-            },
-            execution: fsl_replay::Execution::Completed,
-            truth: if held {
-                fsl_replay::Truth::Satisfied
-            } else {
-                fsl_replay::Truth::Violated
-            },
-            method: fsl_replay::EXPLICIT_STATE,
-            max_depth: read
-                .form
-                .max_depth
-                .and_then(|depth| u64::try_from(depth).ok()),
-            limits: limit_values,
-            limit_reached: None,
-            seed: read.form.seed.unwrap_or_default(),
-            witness_samples: read.form.witness_samples.unwrap_or(1),
-            walks_stopped: 0,
-            end: None,
-            undefined,
         };
         let certificate_document = serde_json::json!({
             "state_graph": {
@@ -2095,7 +2009,7 @@ fn evidence_wire(
 #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
 fn graph_replay_data<'a>(
     read: &Run<'_, 'a>,
-    evidence: GraphEvidence,
+    evidence: &GraphEvidence,
     certificate: Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
     digital: bool,
     cancel: &Cancel,
@@ -2173,6 +2087,100 @@ fn graph_replay_data<'a>(
     })
 }
 
+/// Keep original acquisition and typed refusal order while the settlement
+/// owner independently issues a refutation. The candidate copy is the same
+/// copy previously passed to replay; its fields move into the native row.
+fn checked_native_graph_record(
+    read: &Run<'_, '_>,
+    evidence: Option<&GraphEvidence>,
+    over: &mut Option<ObjectReference>,
+    timed: (
+        Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
+        &fsl_replay::TimedReplay,
+    ),
+    holding: Option<(fsl_replay::ProofBasis, fsl_replay::Certification)>,
+    cancel: &Cancel,
+    output: &mut OutputAdmission,
+) -> Result<StateGraphRecord, Box<ReplayRefusal>> {
+    let method = fsl_replay::StateGraphMethod {
+        limits: read.form.limits,
+        max_depth: read
+            .form
+            .max_depth
+            .and_then(|depth| u64::try_from(depth).ok()),
+        seed: read.form.seed.unwrap_or_default(),
+        state_constraint: read.form.reductions.constraint.is_some(),
+    };
+    let witness_samples = read.form.witness_samples.unwrap_or(1);
+    let fault = || {
+        Box::new(ReplayRefusal::Fault(InternalFault::new(
+            "analyze",
+            "graph-evidence-reproduced",
+        )))
+    };
+    if let Some((basis, certification)) = holding {
+        if let Some(evidence) = evidence {
+            let checked =
+                replay_instance(read, evidence.clone(), timed.0, timed.1, cancel, output)?;
+            if !matches!(checked.settlement, GraphReplaySettlement::Reproduced) {
+                return Err(fault());
+            }
+        }
+        return Ok(StateGraphRecord::proved(
+            basis,
+            certification,
+            &method,
+            witness_samples,
+        ));
+    }
+    let candidate = evidence.ok_or_else(fault)?.clone();
+    let data = graph_replay_data(read, &candidate, timed.0, timed.1.digital, cancel, output)?;
+    let selected = fsl_replay::checked_subject(&read.simulation(), read.form.proof_bounds.clone())
+        .ok_or_else(|| {
+            Box::new(ReplayRefusal::Fault(InternalFault::new(
+                "analyze",
+                "graph-checked-owner",
+            )))
+        })?;
+    let outcome = match candidate {
+        GraphEvidence::Trap { stem, .. } => StateGraphOutcome::Trapped { stem },
+        GraphEvidence::PathPair {
+            stem,
+            first,
+            second,
+            ..
+        } => StateGraphOutcome::PathPair {
+            stem,
+            first,
+            second,
+        },
+        GraphEvidence::Undefined {
+            stem, undefined, ..
+        } => StateGraphOutcome::Undefined { stem, undefined },
+        GraphEvidence::Witness { .. } => StateGraphOutcome::NoInstance,
+    };
+    let instance = StateGraphInstanceOutcome {
+        over: over.take(),
+        outcome,
+        sampled: Vec::new(),
+        walks_stopped: 0,
+        boundary_states: 0,
+    };
+    let (record, original_over) =
+        fsl_replay_settle::model_check::graph_settle::settle_graph_refutation(
+            instance,
+            (&method, &selected, read.claim),
+            timed.1,
+            witness_samples,
+            Ok(data),
+            cancel,
+            output,
+        )
+        .map_err(Box::new)?;
+    *over = original_over;
+    record.ok_or_else(fault)
+}
+
 fn replay_instance(
     read: &Run<'_, '_>,
     evidence: GraphEvidence,
@@ -2183,7 +2191,7 @@ fn replay_instance(
 ) -> Result<GraphReplayResult, Box<ReplayRefusal>> {
     let data = graph_replay_data(
         read,
-        evidence,
+        &evidence,
         certificate,
         reading.digital,
         cancel,

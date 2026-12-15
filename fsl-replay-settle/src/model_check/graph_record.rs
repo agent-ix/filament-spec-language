@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Native state-graph records issued only by their owning settlement.
+
+use std::sync::Arc;
+
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
+use fsl_replay_base::proof_result::transfer_context::TransferContextInput;
+use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
+use fsl_replay_base::proof_result::{
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
+};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+
+use super::graph_settle::{record_of, StateGraphMethod};
+use super::settle::{row_inconclusive, row_proof};
+
+/// One closed state-graph item's original native settlement and metadata.
+///
+/// ```compile_fail,E0616
+/// use fsl_replay_settle::model_check::graph_settle::StateGraphRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn relabel(mut record: StateGraphRecord) { record.value = TerminalValue::Refuted; }
+/// ```
+///
+/// ```
+/// use fsl_replay_settle::model_check::graph_settle::StateGraphRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observe(record: &StateGraphRecord) -> &TerminalValue { record.value() }
+/// ```
+#[derive(Debug)]
+pub struct StateGraphRecord {
+    pub(crate) value: TerminalValue,
+    pub(crate) state_constraint: bool,
+    pub(crate) label: ResultLabel,
+    pub(crate) basis: SettlementBasis,
+    pub(crate) execution: Execution,
+    pub(crate) truth: Truth,
+    pub(crate) method: &'static str,
+    pub(crate) max_depth: Option<u64>,
+    pub(crate) limits: [(ModelCheckLimit, u64); 3],
+    pub(crate) limit_reached: Option<ReachedLimit>,
+    pub(crate) seed: u64,
+    pub(crate) witness_samples: u64,
+    pub(crate) walks_stopped: u64,
+    pub(crate) end: Option<RunEnd>,
+    pub(crate) undefined: Option<GraphUndefined>,
+    pub(crate) transfer_context: Option<Arc<TransferContextInput>>,
+}
+
+impl StateGraphRecord {
+    /// A run that admitted no decisive instance. This cannot issue a refutation.
+    pub fn inconclusive(
+        cause: InconclusiveCause,
+        method: &StateGraphMethod,
+        witness_samples: u64,
+    ) -> Self {
+        let mut record = record_of(row_inconclusive(cause), 0, method, None, None);
+        record.witness_samples = witness_samples;
+        record
+    }
+
+    /// The provider's holding result. Decisive refutations have a separate
+    /// request-taking settlement and cannot be supplied here.
+    pub fn proved(
+        basis: ProofBasis,
+        certification: Certification,
+        method: &StateGraphMethod,
+        witness_samples: u64,
+    ) -> Self {
+        let mut record = record_of(
+            row_proof(basis, certification, SettlementBasis::ClosedScope),
+            0,
+            method,
+            None,
+            None,
+        );
+        record.witness_samples = witness_samples;
+        record
+    }
+
+    /// The unchanged terminal value.
+    pub fn value(&self) -> &TerminalValue {
+        &self.value
+    }
+    /// Whether the original run used its state constraint.
+    pub fn state_constraint(&self) -> bool {
+        self.state_constraint
+    }
+    /// The result label.
+    pub fn label(&self) -> ResultLabel {
+        self.label
+    }
+    /// The settlement basis.
+    pub fn basis(&self) -> SettlementBasis {
+        self.basis
+    }
+    /// The execution status.
+    pub fn execution(&self) -> Execution {
+        self.execution
+    }
+    /// The truth status.
+    pub fn truth(&self) -> Truth {
+        self.truth
+    }
+    /// The actual run method.
+    pub fn method(&self) -> &'static str {
+        self.method
+    }
+    /// The actual search horizon.
+    pub fn max_depth(&self) -> Option<u64> {
+        self.max_depth
+    }
+    /// The run's original numeric limits.
+    pub fn limits(&self) -> &[(ModelCheckLimit, u64); 3] {
+        &self.limits
+    }
+    /// The original reached limit.
+    pub fn limit_reached(&self) -> Option<ReachedLimit> {
+        self.limit_reached
+    }
+    /// The original phase-zero seed.
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+    /// The original phase-zero walks per initial state.
+    pub fn witness_samples(&self) -> u64 {
+        self.witness_samples
+    }
+    /// The original stopped-walk count.
+    pub fn walks_stopped(&self) -> u64 {
+        self.walks_stopped
+    }
+    /// The unchanged native run end.
+    pub fn end(&self) -> Option<&RunEnd> {
+        self.end.as_ref()
+    }
+    /// The independently reproduced undefined reading.
+    pub fn undefined(&self) -> Option<&GraphUndefined> {
+        self.undefined.as_ref()
+    }
+
+    /// Retain this closed record's original value and checked context for its
+    /// terminal row. Return the same record and native denial on refusal.
+    pub fn retain_terminal(
+        mut self,
+        index: RequestIndex,
+        backend: BackendId,
+        output: &mut OutputAdmission,
+    ) -> Result<(crate::TerminalRecord, Self), (Self, OutputAdmissionFailure)> {
+        match self.value.try_split_for_retention(output) {
+            Ok((native, terminal)) => {
+                self.value = native;
+                let terminal = crate::settling::checked_record_value(index, backend, terminal);
+                let terminal = crate::settling::retain_transfer_context(
+                    terminal,
+                    self.transfer_context.clone(),
+                );
+                Ok((terminal, self))
+            }
+            Err((original, failure)) => {
+                self.value = original;
+                Err((self, failure))
+            }
+        }
+    }
+}
+
+impl fsl_replay_base::instance_records::InstanceRecord for StateGraphRecord {
+    fn terminal_value(&self) -> &TerminalValue {
+        &self.value
+    }
+    fn state_constraint(&self) -> bool {
+        self.state_constraint
+    }
+}

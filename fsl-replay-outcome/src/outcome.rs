@@ -4629,7 +4629,7 @@ impl OutcomeItem {
     #[implements("FR-628-AC-3", "FR-286-AC-32")]
     pub fn from_state_graph_using<A>(
         record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
-        graph: &fsl_replay_base::proof_result::state_graph_record::StateGraphRecord,
+        graph: &fsl_replay_settle::model_check::graph_settle::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, OutcomeItemError> {
         let mut item = Self::from_terminal_using(record, owner)?;
@@ -4639,9 +4639,9 @@ impl OutcomeItem {
             .record
             .as_mut()
             .expect("a state-graph item has its terminal record");
-        output_record.seed = Some(graph.seed.to_string());
-        output_record.witness_samples = Some(graph.witness_samples);
-        item.limit_reached = graph.limit_reached.map(|reached| ReachedLimitWire {
+        output_record.seed = Some(graph.seed().to_string());
+        output_record.witness_samples = Some(graph.witness_samples());
+        item.limit_reached = graph.limit_reached().map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
             setting: reached.limit.setting(),

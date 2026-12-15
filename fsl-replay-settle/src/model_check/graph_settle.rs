@@ -47,7 +47,7 @@ use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_base::model_check::graph_settle::vocabulary;
 pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
 
-pub use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
+pub use super::graph_record::StateGraphRecord;
 
 pub use fsl_replay_engine::graph_settlement_replay::GraphReplayData;
 
@@ -95,6 +95,137 @@ pub struct GraphSettlementRequest<'a, 's, 'p> {
     pub replay: Result<GraphReplayData<'p>, ReplayRefusal>,
     /// The original invocation cancellation handle.
     pub cancel: &'a Cancel,
+}
+
+/// Replay the original timed graph's candidate under its checked request.
+/// Only refuting candidate forms can issue a refuted native record; a
+/// caller's holding outcome or replay observation supplies no authority.
+/// The original over-reference moves back to the adapter without copying.
+pub fn settle_graph_refutation(
+    instance: StateGraphInstanceOutcome,
+    selection: (
+        &StateGraphMethod,
+        &fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'_>,
+        &filament_checked::model::state_graph::CheckedStateGraphClaim,
+    ),
+    reading: &fsl_replay_base::certificate::subject::vocabulary::TimedReplay,
+    witness_samples: u64,
+    replay: Result<GraphReplayData<'_>, ReplayRefusal>,
+    cancel: &Cancel,
+    output: &mut OutputAdmission,
+) -> Result<
+    (
+        Option<StateGraphRecord>,
+        Option<filament_exact::ObjectReference>,
+    ),
+    ReplayRefusal,
+> {
+    let (method, subject, claim) = selection;
+    let occurrence = claim.occurrence().ok_or_else(|| {
+        ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+            "replay",
+            "graph-claim-occurrence",
+        ))
+    })?;
+    let result = replay?.check(
+        subject,
+        Some(&instance),
+        occurrence,
+        Some(reading),
+        method.limits,
+        cancel,
+        output,
+    )?;
+    if !matches!(result.settlement, GraphReplaySettlement::Reproduced) {
+        return Ok((None, instance.over));
+    }
+    let undefined = match instance.outcome {
+        StateGraphOutcome::Trapped { .. } | StateGraphOutcome::PathPair { .. } => None,
+        StateGraphOutcome::Undefined { undefined, .. } => Some(undefined),
+        _ => return Ok((None, instance.over)),
+    };
+    // A source claim handle is admitted by its own checked owner, even when
+    // another package has an identical structural occurrence.
+    use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
+    if claim.claim().kind() != filament_checked::model::capability::Capability::TemporalSatisfaction
+    {
+        return Err(ReplayRefusal::ModelGraphMismatch {
+            member: "claim_kind",
+        });
+    }
+    if let SubjectPackage::Source { package, .. } = subject.package {
+        if !package
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .any(|own| std::ptr::eq(own, claim))
+        {
+            return Err(ReplayRefusal::ModelGraphMismatch {
+                member: "claim_identity",
+            });
+        }
+    }
+    let mut record = record_of(
+        row_refuted(SettlementBasis::DecisiveCounterexample),
+        0,
+        method,
+        None,
+        undefined,
+    );
+    record.witness_samples = witness_samples;
+    retain_graph_context(&mut record, subject, claim, output)?;
+    Ok((Some(record), instance.over))
+}
+
+/// Retain the decisive row's original unqualified scope after the independent
+/// native check. A stopped or refused row keeps its original failure priority.
+fn retain_graph_context(
+    record: &mut StateGraphRecord,
+    subject: &fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'_>,
+    claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
+    output: &mut OutputAdmission,
+) -> Result<(), ReplayRefusal> {
+    if !subject.proof_bounds.is_empty()
+        || !matches!(
+            record.value.native_value(),
+            TerminalValue::Proved { .. } | TerminalValue::Refuted
+        )
+    {
+        return Ok(());
+    }
+    use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
+    use fsl_replay_base::proof_result::transfer_context::TransferOwner;
+    let occurrence = claim.occurrence().ok_or_else(|| {
+        ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+            "replay",
+            "graph-claim-occurrence",
+        ))
+    })?;
+    let package = match subject.package {
+        SubjectPackage::Source { package, .. } => package.checked().package_name(),
+        SubjectPackage::Package(input) => input.package().package().name(),
+    };
+    crate::settling::admit_transfer_context(package, occurrence, &subject.binding, None, output)
+        .map_err(ReplayRefusal::OutputAdmission)?;
+    let owner = match subject.package {
+        SubjectPackage::Source { package, .. } => TransferOwner::Source(package.shared_graph()),
+        SubjectPackage::Package(input) => TransferOwner::Admitted {
+            binding: input.package().package().admission_binding(),
+            package: package.to_owned(),
+        },
+    };
+    record.transfer_context = Some(crate::settling::transfer_context(
+        owner,
+        occurrence,
+        &subject.binding,
+        None,
+        false,
+        &record.value,
+        claim.claim().kind(),
+        None,
+        None,
+    ));
+    Ok(())
 }
 
 /// FR-169: settle `instance`, decided by a run under `method`, as one
@@ -162,7 +293,13 @@ pub fn settle_state_graph(
         },
     );
     match result {
-        Ok(record) => Ok((record, instance)),
+        Ok(mut record) => match retain_graph_context(&mut record, subject, claim, output) {
+            Ok(()) => Ok((record, instance)),
+            Err(refusal) => Err((
+                instance,
+                ModelCheckSettlementError::ReplayMaterialization(Box::new(refusal)),
+            )),
+        },
         Err(error) => Err((instance, error)),
     }
 }
@@ -427,7 +564,7 @@ fn shared_end(end: &RunEnd) -> RunEnd {
 
 /// `row` as the terminal record of `instance` under `method`.
 #[implements("FR-621-AC-25")]
-fn record_of(
+pub(super) fn record_of(
     row: Row,
     walks_stopped: u64,
     method: &StateGraphMethod,
@@ -435,6 +572,7 @@ fn record_of(
     undefined: Option<GraphUndefined>,
 ) -> StateGraphRecord {
     StateGraphRecord {
+        transfer_context: None,
         value: row.value,
         state_constraint: method.state_constraint,
         label: row.label,

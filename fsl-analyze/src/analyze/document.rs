@@ -6706,7 +6706,7 @@ fn write_run(
                 .find(|found| found.request_index == index)
                 .map(|found| &found.counterexample)
             {
-                axes.settlement = Some(graph.record.basis);
+                axes.settlement = Some(graph.record.basis());
             }
         }
         let mut item = item_document(

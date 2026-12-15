@@ -164,8 +164,10 @@ pub mod hybrid_replay {
 }
 
 pub mod instance_records {
+    pub mod record;
     pub mod vocabulary;
 
+    pub use record::InstanceRecord;
     pub use vocabulary::{Combined, InstanceRecordStep, InstanceVerdict};
 }
 

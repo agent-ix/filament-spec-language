@@ -2991,43 +2991,6 @@ impl<A> TerminalStorage<A> {
         )
     }
 
-    /// The record of a settled state-graph instance (FR-169) produced by
-    /// `backend`, retaining its original native report under the same owner.
-    ///
-    /// # Errors
-    /// Returns the original report and the actual shared-storage denial.
-    #[implements("FSpec-FR-331-AC-87")]
-    #[allow(
-        clippy::result_large_err,
-        reason = "Return the original native report on denial"
-    )]
-    pub fn of_state_graph(
-        request_index: RequestIndex,
-        backend: BackendId,
-        mut record: crate::proof_result::state_graph_record::StateGraphRecord,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<
-        (
-            Self,
-            crate::proof_result::state_graph_record::StateGraphRecord,
-        ),
-        (
-            crate::proof_result::state_graph_record::StateGraphRecord,
-            fsl_foundation::budget::OutputAdmissionFailure,
-        ),
-    > {
-        match record.value.try_split_for_retention(owner) {
-            Ok((native, terminal)) => {
-                record.value = native;
-                Ok((Self::with_backend(request_index, backend, terminal), record))
-            }
-            Err((original, failure)) => {
-                record.value = original;
-                Err((record, failure))
-            }
-        }
-    }
-
     /// Retain a provider's nonrefuting value. A refutation requires its
     /// native owning settlement, not a value and caller-supplied evidence.
     ///

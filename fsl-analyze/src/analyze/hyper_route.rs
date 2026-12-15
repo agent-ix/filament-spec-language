@@ -525,9 +525,9 @@ fn single(
                 }
             }
         }
-        let refuted = matches!(settled.record.value.native_value(), TerminalValue::Refuted);
+        let refuted = matches!(settled.record.value().native_value(), TerminalValue::Refuted);
         let proved = matches!(
-            settled.record.value.native_value(),
+            settled.record.value().native_value(),
             TerminalValue::Proved { .. }
         );
         // FSpec FR-390: a non-proved record names its instance,
