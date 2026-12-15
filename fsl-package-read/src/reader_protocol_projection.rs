@@ -6486,6 +6486,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 }
 
+#[derive(Debug)]
 pub enum TypeError {
     /// The paid entry returns its unchanged side-slot error.
     Preparation,
