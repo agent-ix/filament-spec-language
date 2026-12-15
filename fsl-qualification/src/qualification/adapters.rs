@@ -26,6 +26,7 @@ mod corpus_subject_tests;
 mod decided_contracts;
 mod export;
 mod export_bindings;
+mod incremental_monitor;
 mod library_subjects;
 mod linked_protocol;
 mod native_analyze;
@@ -50,6 +51,13 @@ mod runtime_query_components_input;
 mod runtime_query_context_input;
 mod runtime_query_input;
 mod specialized_run;
+
+/// Caller-owned capabilities shared by every adapter in one dispatch.
+#[derive(Clone, Copy)]
+pub(super) struct Dispatch<'a> {
+    pub(super) analysis: Option<&'a dyn crate::qualify::NativeAnalysis>,
+    pub(super) cancel: &'a Cancel,
+}
 
 #[cfg(test)]
 mod runtime_owner_lifetime_tests;
@@ -659,23 +667,25 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     "FR-350-AC-68"
 )]
 #[implements("FR-350-AC-77", "FR-350-AC-78", "FR-350-AC-79", "FR-350-AC-80")]
+#[implements("FR-350-AC-86")]
 fn execute(
     vector: &Vector,
     root: &Path,
     limits: &fsl_replay::CallerLimits,
     overrides: &[String],
     schemas: &Schemas,
-    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    dispatch: Dispatch<'_>,
     inputs: &Inputs<'_>,
 ) -> Result<Execution, Failure> {
+    let Dispatch { analysis, cancel } = dispatch;
     let parser_context = fsl_cst::ParserContext::new();
     match (vector.subject.consumer_type, &vector.subject.operation) {
         (ConsumerType::Runtime, Operation::Replay) => {
-            replay::execute(inputs, root, limits, overrides, &schemas.replay)
+            replay::execute(inputs, root, limits, overrides, &schemas.replay, cancel)
         }
         (ConsumerType::Runtime, Operation::Run) => {
             if let Some((file, bytes)) = native_monitor::request(inputs)? {
-                return native_monitor::execute(inputs, file, bytes, overrides, analysis);
+                return native_monitor::execute(inputs, file, bytes, overrides, analysis, cancel);
             }
             if let Some((file, bytes)) =
                 native_run::request(inputs, fsl_foundation::wire_format::WireFormat::RunRequest)?
@@ -685,11 +695,13 @@ fn execute(
                 if specialized_run::selects(&document)
                     || crate::lowering_run_input::selects(&document)
                 {
-                    return specialized_run::execute(inputs, file, bytes, overrides, analysis);
+                    return specialized_run::execute(
+                        inputs, file, bytes, overrides, analysis, cancel,
+                    );
                 }
-                native_run::execute(inputs, file, bytes, overrides)
+                native_run::execute(inputs, file, bytes, overrides, cancel)
             } else {
-                run(inputs, limits, overrides, &schemas.call)
+                run(inputs, limits, overrides, &schemas.call, cancel)
             }
         }
         (ConsumerType::Runtime, Operation::Analyze) => {
@@ -703,7 +715,7 @@ fn execute(
                     "analyze requires one native-analyze/1 request",
                 )
             })?;
-            native_analyze::execute(inputs, file, bytes, overrides, analysis)
+            native_analyze::execute(inputs, file, bytes, overrides, analysis, cancel)
         }
         (ConsumerType::Language, Operation::Compile) => {
             if let Some((request_file, request_bytes)) = inputs.native_compile_request()? {
@@ -758,7 +770,7 @@ fn execute(
             }
         }
         (consumer, operation) => library_subjects::execute(
-            inputs, consumer, operation, overrides, analysis, schemas, limits,
+            inputs, consumer, operation, overrides, dispatch, schemas, limits,
         )
         .unwrap_or_else(|| {
             Err(Failure::decode(
@@ -818,11 +830,13 @@ pub(super) fn front_end_failure(failure: spine::FrontEndFailure) -> Result<Execu
 }
 
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-350-AC-86")]
 fn run(
     inputs: &Inputs<'_>,
     limits: &fsl_replay::CallerLimits,
     overrides: &[String],
     schema: &jsonschema::JSONSchema,
+    cancel: &Cancel,
 ) -> Result<Execution, Failure> {
     let (source, bytes) = inputs.one(InputKind::Source)?;
     let (_, call_bytes) = inputs.one(InputKind::Call)?;
@@ -837,7 +851,6 @@ fn run(
             )))
         }
     };
-    let cancel = Cancel::new();
     let parsed = match spine::parse(
         &spine::ParseRequest {
             source: &source_identity,
@@ -845,12 +858,12 @@ fn run(
             bytes,
         },
         limits.spine.source,
-        &cancel,
+        cancel,
     ) {
         Ok(parsed) => parsed.into_value(),
         Err(failure) => return front_end_failure(failure),
     };
-    let selected = match spine::select(&parsed, &packages, limits.spine.model, &cancel) {
+    let selected = match spine::select(&parsed, &packages, limits.spine.model, cancel) {
         Ok(selected) => selected.into_value(),
         Err(failure) => return front_end_failure(failure),
     };
@@ -861,13 +874,13 @@ fn run(
             &selected,
             &spine::DependencyInput::default(),
             limits.spine,
-            &cancel,
+            cancel,
         ),
     ) {
         Ok(checked) => checked.into_value(),
         Err(failure) => return front_end_failure(failure),
     };
-    let emitted = match spine::package(&checked, limits.spine.package, &cancel) {
+    let emitted = match spine::package(&checked, limits.spine.package, cancel) {
         Ok(emitted) => emitted.into_value(),
         Err(failure) => return front_end_failure(failure),
     };
@@ -1089,7 +1102,7 @@ fn run(
         limits.spine,
         &call,
         &objects,
-        &cancel,
+        cancel,
     ))
     .map(|execution| execution.outcome);
     let document = match OutcomeDocument::from_run(&mut result, Some(&mut output_owner)) {
@@ -1485,13 +1498,14 @@ fn panic_to_tool<T>(run: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failu
 /// Owner-native values outlive the callback that constructs the full report.
 #[implements("FR-1062-AC-3", "FR-1063-AC-2", "FR-1063-AC-3")]
 #[implements("FR-563-AC-22")]
+#[implements("FR-350-AC-86")]
 pub(super) fn with_settlement<R>(
     vector: &Vector,
     root: &Path,
     limits: &fsl_replay::CallerLimits,
     overrides: &[String],
     schemas: &Schemas,
-    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    dispatch: Dispatch<'_>,
     settle: impl Fn(Result<Execution, Failure>) -> R,
 ) -> R {
     let inputs = match panic_to_tool(|| Inputs::read(vector, root)) {
@@ -1507,7 +1521,7 @@ pub(super) fn with_settlement<R>(
             Err(failure) => return settle(Err(failure)),
             Ok(Some(_)) => {
                 return settle(panic_to_tool(|| {
-                    execute(vector, root, limits, overrides, schemas, analysis, &inputs)
+                    execute(vector, root, limits, overrides, schemas, dispatch, &inputs)
                 }));
             }
             Ok(None) => {}
@@ -1521,6 +1535,7 @@ pub(super) fn with_settlement<R>(
                     bytes,
                     &vector.expected,
                     limits.spine,
+                    dispatch.cancel,
                     |execution, _, _| settle(execution),
                 )
             }
@@ -1541,6 +1556,6 @@ pub(super) fn with_settlement<R>(
         }
     }
     let result =
-        panic_to_tool(|| execute(vector, root, limits, overrides, schemas, analysis, &inputs));
+        panic_to_tool(|| execute(vector, root, limits, overrides, schemas, dispatch, &inputs));
     settle(result)
 }

@@ -140,6 +140,10 @@ name = "it_probabilistic"
 path = "tests/it/probabilistic.rs"
 
 [[test]]
+name = "it_probabilistic_product"
+path = "tests/it/probabilistic_product.rs"
+
+[[test]]
 name = "qsl_3680_timed_windows"
 path = "tests/it/qsl_3680_timed_windows.rs"
 

@@ -88,6 +88,7 @@ impl Corpus {
         ];
         let execution =
             fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
+                cancel: None,
                 fspec: self.fspec.clone(),
                 operands,
                 matrix,
@@ -438,6 +439,7 @@ fn the_checkout_vectors_for_gates_and_corpus_qualification_pass() {
     }
     let execution =
         fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
+            cancel: None,
             fspec: fspec.path().to_path_buf(),
             operands,
             matrix: None,

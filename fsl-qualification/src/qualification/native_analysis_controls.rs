@@ -40,6 +40,7 @@ pub fn assert_protocol_oracles(
             &prepared.args.limits,
             &prepared.adapters,
             Some(analysis),
+            &fsl_replay::Cancel::new(),
         );
         assert_eq!(
             report.outcome,
@@ -111,6 +112,7 @@ pub fn assert_protocol_oracles(
                 &prepared.args.limits,
                 &prepared.adapters,
                 Some(analysis),
+                &fsl_replay::Cancel::new(),
             );
             assert_eq!(
                 failed.outcome,

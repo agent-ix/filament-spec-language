@@ -207,7 +207,7 @@ mod numbers;
 mod options;
 mod package;
 mod unit;
-pub use numbers::number_lexeme_inexactness;
+pub use numbers::{number_lexeme_inexactness, parse_neutral_document};
 pub(crate) use numbers::{first_inexact_number, out_of_range_number};
 pub use package::{DuplicatePackageIdentity, ModelPackageInput};
 pub use unit::SelectedModelsParts;

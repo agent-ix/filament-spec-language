@@ -419,10 +419,9 @@ pub(crate) use probabilistic::{
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
-    package_schedule_claim, package_schedule_claim_with, package_task_mode_switch,
-    package_task_release, package_task_set, package_task_set_with, package_task_sets,
-    package_task_time_type_with, schedule_claim_occurrence, schedule_claim_requirements,
-    task_fixed_work, PackageTaskFunding, PackageTaskRefusal, TaskSetDeclaration,
+    package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
+    package_task_sets, schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work,
+    PackageTask, PackageTaskRefusal, TaskSetDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub mod stratum;

@@ -452,6 +452,7 @@ impl Fixture {
         operands.extend(extra.iter().map(OsString::from));
         fsl_qualification::qualify::execute_with_backends_and_analysis(
             &fsl_qualification::qualify::QualifyInputs {
+                cancel: None,
                 fspec: self.fspec.clone(),
                 operands,
                 matrix: None,
@@ -530,6 +531,7 @@ impl fsl_qualification::qualify::NativeAnalysis for MonitorHost {
             providers: Vec::new(),
             options: fsl_analyze::provider::ProviderOptions::default(),
             cancel: Some(cancel),
+            execution_cancel: Some(cancel),
             ..fsl_command::command::RunRequest::new(path, &RejectItems(&self.negotiations))
         })
     }
@@ -543,6 +545,7 @@ fn qualify(
 ) -> fsl_qualification::error::Result<fsl_qualification::qualification::Execution> {
     fsl_qualification::qualify::execute_with_backends(
         &fsl_qualification::qualify::QualifyInputs {
+            cancel: None,
             fspec: fspec.to_path_buf(),
             operands,
             matrix: None,

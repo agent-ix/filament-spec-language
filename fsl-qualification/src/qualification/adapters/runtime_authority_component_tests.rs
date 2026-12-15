@@ -142,6 +142,7 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
         selected_bytes,
         &expected,
         compilation,
+        &fsl_replay::Cancel::new(),
         |execution, native, budget| {
             let native = native.expect("the actual native authority result is alive");
             let admitted = native
@@ -208,6 +209,7 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
         &descriptor,
         &Expected::Value { value },
         compilation,
+        &fsl_replay::Cancel::new(),
         |execution, native, budget| {
             assert!(native.is_none());
             assert!(budget.is_some());

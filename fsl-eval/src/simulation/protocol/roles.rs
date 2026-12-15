@@ -225,6 +225,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-731-AC-3")]
     pub(super) fn by_owner_typed<E: From<ExpansionStop> + From<ProtocolRefusal>>(
         &self,
         instance: &Instance,
@@ -243,6 +244,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             return Ok(());
         };
         let fresh: Vec<_> = gathered.successors.drain(from..).collect();
+        // Diagnostic replay expands just this node, with every candidate
+        // replicated below in order for each of its possible actors.
+        if let Some(rejected) = &mut gathered.rejected {
+            debug_assert!(only.is_none() && from == 0);
+            for (start, _) in rejected {
+                *start *= actors.len();
+            }
+        }
         for (transition, next) in fresh {
             if only.is_some_and(|kinds| !kinds.contains(&transition.kind())) {
                 gathered.successors.push((transition, next));
@@ -557,6 +566,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// An [`ExpansionStop`] when the guard's evaluation stops.
     pub fn instance_limited(&self, state: &ProtocolState<M>) -> Result<bool, ExpansionStop> {
         let mut scratch = Gathered {
+            rejected: None,
             identity: self.identity_limits(),
             budget: self.model.budget(),
             successors: Vec::new(),

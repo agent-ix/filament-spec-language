@@ -1657,7 +1657,7 @@ pub(crate) fn closure_check_over(
 }
 
 /// [`closure_check_over`] under `limits`.
-fn closure_check_with(
+pub(crate) fn closure_check_with(
     case: &Case,
     protocol: &str,
     letters: &dyn ModelLetters,
@@ -1684,25 +1684,25 @@ fn closure_check_bounded(
     limits: &ModelCheckLimits,
     (max_store_buffer, max_messages, max_live_instances): (Option<u64>, Option<u64>, Option<u64>),
 ) -> TemporalCertificateCheck {
-    check_protocol_closure(
-        &fsl_analyze::model_check::protocol_certificate_request(
-            case.subject(protocol),
-            &case.temporal_clock_selections,
-            ModelCheckItem::Clause {
-                clause: case.clause(),
-                letters,
-            },
-            max_store_buffer,
-            max_messages,
-            max_live_instances,
-            None,
-        )
-        .expect("the protocol item names its package"),
-        certificate,
-        limits,
-        &Cancel::new(),
+    let mut request = fsl_analyze::model_check::protocol_certificate_request(
+        case.subject(protocol),
+        &case.temporal_clock_selections,
+        ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters,
+        },
+        max_store_buffer,
+        max_messages,
+        max_live_instances,
+        None,
     )
-    .expect("the request is checked")
+    .expect("the protocol item names its package");
+    request.package_provision = Ok(Some(crate::model_intake_support::package_provision(
+        &case.checked,
+        &case.temporal_clock_selections,
+    )));
+    check_protocol_closure(&request, certificate, limits, &Cancel::new())
+        .expect("the request is checked")
 }
 
 /// Whether `state` is a bounded monitor state that still owes its interval.

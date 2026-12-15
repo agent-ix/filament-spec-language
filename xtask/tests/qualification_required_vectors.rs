@@ -109,6 +109,7 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
     }
     let execution = fsl_qualification::qualify::execute_with_analysis(
         &fsl_qualification::qualify::QualifyInputs {
+            cancel: None,
             fspec: fspec.to_path_buf(),
             operands,
             #[cfg(feature = "test-support")]
@@ -219,6 +220,7 @@ fn text_output_prints_the_gap() {
     remove_vector(corpus.path(), "V1-SRC-001-positive");
     let execution = fsl_qualification::qualify::execute_with_analysis(
         &fsl_qualification::qualify::QualifyInputs {
+            cancel: None,
             fspec: fspec.path().to_path_buf(),
             operands: vec![
                 "--corpus".into(),
