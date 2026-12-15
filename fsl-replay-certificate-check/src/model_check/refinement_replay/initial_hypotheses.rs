@@ -177,7 +177,7 @@ mod tests {
         let world = World::with_mode(
             Variant::CAS,
             &format!(
-                "profile d = \"filament.value.integer-division.euclidean/v1\";\n{}\ninvariant UndefinedH using v on Impl::Counter at current {{ 1 div 0 = 0 }}",
+                "function remainder using v(x: Integer): Integer pure {{ 1 mod x }}\n{}\ninvariant UndefinedH using v on Impl::Counter at current {{ remainder(0) = 0 }}",
                 cas_refines_counter()
             ),
             filament_semantic_value::checking::CheckMode::Kernel,

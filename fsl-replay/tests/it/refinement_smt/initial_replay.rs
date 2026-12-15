@@ -294,7 +294,7 @@ fn with_hypothesis(body: &str) -> World {
             ..Variant::CAS
         },
         &format!(
-            "profile d = \"filament.value.integer-division.euclidean/v1\";\n{}\ninvariant Hypothesis using v on Impl::Counter at current {{ {body} }}\n",
+            "function remainder using v(x: Integer): Integer pure {{ 1 mod x }}\n{}\ninvariant Hypothesis using v on Impl::Counter at current {{ {body} }}\n",
             cas_refines_counter()
         ),
         filament_semantic_value::checking::CheckMode::Kernel,
@@ -307,7 +307,7 @@ fn an_initial_candidate_requires_its_defined_true_concrete_hypotheses() {
     for (body, expected) in [
         ("self.value = 1", true),
         ("self.value = 0", false),
-        ("1 div 0 = 0", false),
+        ("remainder(0) = 0", false),
     ] {
         let world = with_hypothesis(body);
         let payload = initial_failure(&world);
