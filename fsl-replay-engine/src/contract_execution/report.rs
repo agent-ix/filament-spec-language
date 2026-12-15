@@ -58,6 +58,7 @@ impl<'r, 'p> ContractReport<'r, 'p> {
     }
 
     /// The immutable checked request that actually produced this completion.
+    #[implements("FR-289-AC-3")]
     pub fn request(&self) -> &'r ContractReplayRequest<'p> {
         self.request
     }
@@ -91,6 +92,7 @@ pub fn check_contract_record<'r, 'p>(
 
 /// Read one supplied contract counterexample through the same native selected
 /// query and original subject. The caller supplies data, never replay behavior.
+#[implements("FR-289-AC-3", "FR-968-AC-3", "FSpec-FR-483-AC-3")]
 pub fn read_contract_record<'r, 'p>(
     request: &'r ContractReplayRequest<'p>,
     simulation: Option<&PackageSimulationInput<'_, 'p>>,
@@ -109,6 +111,7 @@ pub fn read_contract_record<'r, 'p>(
     )
 }
 
+#[implements("FR-289-AC-3", "FR-146-AC-8")]
 fn native_record<'r, 'p>(
     request: &'r ContractReplayRequest<'p>,
     simulation: Option<&PackageSimulationInput<'_, 'p>>,
@@ -277,6 +280,7 @@ fn package_record<'r, 'p>(
     })
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn admit_documents(
     documents: &[fsl_semantics::model::observation::DocumentRef],
     output: &mut fsl_foundation::budget::OutputAdmission,
@@ -294,6 +298,7 @@ fn admit_documents(
 
 // Only the newly prepared held-binding copies are funded here. The existing
 // source/package input constructors and native model accounting stay unchanged.
+#[implements("FSpec-FR-331-AC-87")]
 fn prepared_subject<'p>(
     request: &ContractReplayRequest<'p>,
     output: &mut fsl_foundation::budget::OutputAdmission,

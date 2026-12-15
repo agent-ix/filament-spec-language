@@ -31,6 +31,7 @@ pub struct PackageSimulationInput<'r, 'p> {
 impl<'r, 'p> PackageSimulationInput<'r, 'p> {
     /// Read the same package body once, preserving its original owner and
     /// type-walk limit. The acquired input is shared by routing and execution.
+    #[implements("FR-940-AC-54", "FR-146-AC-8")]
     pub fn from_package(
         package: &'r BarePackage<'p>,
         input: &'r PackageModelInput<'p>,

@@ -32,6 +32,7 @@ impl std::fmt::Debug for ContractRecordRefusal<'_, '_> {
 /// Consume only a completion issued by the actual native contract execution.
 /// Its original checked selection, rather than a result-taking caller, earns
 /// the operation-contract custody used by refinement rows and hypotheses.
+#[implements("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8", "FR-1030-AC-13")]
 pub fn settle_contract_report<'r, 'p>(
     index: RequestIndex,
     backend: BackendId,

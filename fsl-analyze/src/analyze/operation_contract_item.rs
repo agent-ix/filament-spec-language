@@ -311,6 +311,7 @@ fn check_item(
     )
 }
 
+#[implements("FR-262-AC-14", "FR-968-AC-3", "FSpec-FR-483-AC-3")]
 pub(crate) fn read_item(
     index: RequestIndex,
     backend: fsl_foundation::BackendId,
@@ -332,6 +333,7 @@ pub(crate) fn read_item(
     )
 }
 
+#[implements("FR-289-AC-3", "FR-1030-AC-13", "FSpec-FR-331-AC-87")]
 fn complete_item(
     index: RequestIndex,
     request: ContractRequest<'_>,
@@ -460,6 +462,7 @@ fn complete_item(
     }
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn admit_document_copy(
     documents: &[fsl_semantics::model::observation::DocumentRef],
     output: &mut fsl_foundation::budget::OutputAdmission,
