@@ -74,11 +74,14 @@ fn finished(
     controls: (Option<RunBudget>, Option<RunLimit>),
     output: &mut OutputAdmission,
 ) -> EngineReport {
-    let mut record = AnalyzeRecord::of(index, crate::analyze::terminal(terminal));
-    record.protocol_analysis = artifact.map(Box::new);
-    *record.accounting = accounting(index, controls);
-    crate::analyze::settlement::accounting::finish(&mut record, engine, output);
-    EngineReport::Settled(Box::new(record))
+    crate::analyze::finish_protocol_analysis(
+        index,
+        engine,
+        terminal,
+        artifact,
+        accounting(index, controls),
+        output,
+    )
 }
 
 fn projection(

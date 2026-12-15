@@ -197,7 +197,22 @@ impl ProjectionOperations for NativeProjectionOperations {
         structure: &Self::Structure,
         counterexample: &ProjectionCounterexample,
         max_depth: u64,
-    ) -> Result<(), WalkDisagreement> {
-        replay_projection_counterexample(structure, counterexample, max_depth)
+        controls: Option<(RunBudget, ProjectionMergeControls<'_>)>,
+    ) -> Result<Result<(), WalkDisagreement>, StructureError> {
+        match controls {
+            Some((budget, controls)) => {
+                crate::protocol_analysis::artifact::replay_projection_controlled(
+                    structure,
+                    counterexample,
+                    budget,
+                    controls,
+                )
+            }
+            None => Ok(replay_projection_counterexample(
+                structure,
+                counterexample,
+                max_depth,
+            )),
+        }
     }
 }

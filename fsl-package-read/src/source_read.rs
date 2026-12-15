@@ -409,6 +409,11 @@ pub struct SourceRead<'a> {
 }
 
 impl<'a> SourceRead<'a> {
+    /// The original checked source whose emission this read admitted.
+    pub fn source(&self) -> &'a CheckedPackage {
+        self.source
+    }
+
     /// The borrow of `read`, which was read against `domain_packages` and
     /// whose bytes were emitted under `selections`.
     pub fn new(

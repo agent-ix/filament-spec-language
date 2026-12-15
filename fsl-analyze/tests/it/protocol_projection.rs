@@ -89,8 +89,8 @@ fn assert_projection_result_fields(
     expected: &ProjectionOutcome,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
-    assert_eq!(actual.key, expected.key);
-    match (&actual.outcome, &expected.outcome) {
+    assert_eq!(actual.0, expected.0);
+    match (&actual.1, &expected.1) {
         (AnalysisOutcome::Proved(actual), AnalysisOutcome::Proved(expected)) => {
             assert_eq!(actual, expected)
         }
@@ -328,14 +328,14 @@ fn run(package: &CheckedPackageV2, role: &str) -> ProjectionOutcome {
 }
 
 fn witness(outcome: ProjectionOutcome) -> ProjectionWitness {
-    match outcome.outcome {
+    match outcome.1 {
         AnalysisOutcome::Proved(witness) => witness,
         other => panic!("expected a sound projection: {other:?}"),
     }
 }
 
 fn counterexample(outcome: ProjectionOutcome) -> ProjectionCounterexample {
-    match outcome.outcome {
+    match outcome.1 {
         AnalysisOutcome::Refuted(counterexample) => counterexample,
         other => panic!("expected a counterexample: {other:?}"),
     }
@@ -530,9 +530,9 @@ fn a_send_against_a_receive_and_differing_sends_do_not_merge() {
         let package = worked(&ship, &cancel, "");
         let outcome = run(&package, "Warehouse");
         assert!(
-            matches!(outcome.outcome, AnalysisOutcome::Refuted(_)),
+            matches!(outcome.1, AnalysisOutcome::Refuted(_)),
             "{ship} against {cancel}: {:?}",
-            outcome.outcome
+            outcome.1
         );
     }
 }
@@ -714,7 +714,7 @@ fn a_horizon_short_of_the_protocol_is_inconclusive() {
     short.bounds = Some(ProjectionBoundsDraft { max_depth: Some(2) });
     let outcome = project(&package, short).unwrap();
     assert!(matches!(
-        outcome.outcome,
+        outcome.1,
         AnalysisOutcome::Inconclusive(InconclusiveCause::Horizon)
     ));
 }
@@ -729,7 +729,7 @@ fn a_run_limit_fails_the_run_naming_the_limit() {
         max_states: 3,
         max_transitions: 10_000,
     };
-    match project(&package, limited).unwrap().outcome {
+    match project(&package, limited).unwrap().1 {
         AnalysisOutcome::Failed(limit) => {
             assert_eq!((limit.limit, limit.value), (ModelCheckLimit::MaxStates, 3));
         }
@@ -741,7 +741,7 @@ fn a_run_limit_fails_the_run_naming_the_limit() {
         max_transitions: 1,
     };
     assert!(matches!(
-        project(&package, limited).unwrap().outcome,
+        project(&package, limited).unwrap().1,
         AnalysisOutcome::Failed(limit) if limit.limit == ModelCheckLimit::MaxTransitions
     ));
 }
@@ -841,9 +841,9 @@ fn constructs_outside_the_profile_answer_unsupported_with_no_graph() {
         }
         let outcome = run(&package, "Warehouse");
         assert!(
-            matches!(&outcome.outcome, AnalysisOutcome::Unsupported(found) if found.slug == slug),
+            matches!(&outcome.1, AnalysisOutcome::Unsupported(found) if found.slug == slug),
             "{node}: {:?}",
-            outcome.outcome
+            outcome.1
         );
     }
     let package = worked(PICK, "", "");
@@ -886,7 +886,7 @@ fn a_decisive_counterexample_carries_one_record_and_a_missing_root_is_refused() 
     assert_eq!(record.value_path.observation.identity, "protocol-claim");
     // A sound projection carries no record.
     let sound = run(&worked(PICK, CANCELLED, ""), "Warehouse");
-    assert!(matches!(sound.outcome, AnalysisOutcome::Proved(_)));
+    assert!(matches!(sound.1, AnalysisOutcome::Proved(_)));
     // The root is a request input, not a key member.
     let mut other = request(&package, "Warehouse");
     other.assessed_root.as_mut().unwrap().observation = Some(ObservationIdentity {
@@ -894,7 +894,7 @@ fn a_decisive_counterexample_carries_one_record_and_a_missing_root_is_refused() 
         identity: "another".to_owned(),
     });
     let second = project(&package, other).unwrap();
-    assert_eq!(second.key, run(&package, "Warehouse").key);
+    assert_eq!(second.0, run(&package, "Warehouse").0);
     // Absent root and absent components.
     for (edit, member) in [
         (0, "assessed_root"),
@@ -1078,7 +1078,7 @@ fn a_decision_reading_a_message_the_role_took_no_part_in_does_not_inform_it() {
     ));
     // The owner is told in both protocols.
     assert!(matches!(
-        run(&package, "Seller").outcome,
+        run(&package, "Seller").1,
         AnalysisOutcome::Proved(_)
     ));
 }
@@ -1092,7 +1092,7 @@ fn a_divergence_before_the_horizon_is_found_though_later_events_are_cut() {
     let package = worked(&tail, "", "");
     let mut shallow = request(&package, "Warehouse");
     shallow.bounds = Some(ProjectionBoundsDraft { max_depth: Some(5) });
-    let found = match project(&package, shallow).unwrap().outcome {
+    let found = match project(&package, shallow).unwrap().1 {
         AnalysisOutcome::Refuted(found) => found,
         other => panic!("expected the shallow counterexample: {other:?}"),
     };
@@ -1115,7 +1115,7 @@ fn compensation_answers_unsupported() {
     assert_eq!(cause.node, named(&compensating, "Refund"));
     let outcome = run(&compensating, "w");
     assert!(matches!(
-        outcome.outcome,
+        outcome.1,
         AnalysisOutcome::Unsupported(ref found) if found.slug == UnsupportedSlug::Compensation
     ));
 }
@@ -1430,7 +1430,7 @@ fn comparing_nested_runs_is_charged_to_the_transition_limit() {
         max_states: 4096,
         max_transitions: built,
     };
-    match project(&package, tight).unwrap().outcome {
+    match project(&package, tight).unwrap().1 {
         AnalysisOutcome::Failed(limit) => {
             assert_eq!(
                 (limit.limit, limit.value),
@@ -1445,7 +1445,7 @@ fn comparing_nested_runs_is_charged_to_the_transition_limit() {
         max_transitions: built + 8,
     };
     assert!(matches!(
-        project(&package, enough).unwrap().outcome,
+        project(&package, enough).unwrap().1,
         AnalysisOutcome::Proved(_)
     ));
 }
@@ -1476,9 +1476,9 @@ fn the_bounded_profile_projects_every_construct() {
         for role in ["Buyer", "Seller", "Warehouse"] {
             let outcome = bounded(&package, role);
             assert!(
-                !matches!(outcome.outcome, AnalysisOutcome::Unsupported(_)),
+                !matches!(outcome.1, AnalysisOutcome::Unsupported(_)),
                 "{run_text} onto {role}: {:?}",
-                outcome.outcome
+                outcome.1
             );
         }
     }
@@ -1486,7 +1486,7 @@ fn the_bounded_profile_projects_every_construct() {
         &source(MEMBERS, "sequence Main { }").replace("on origin", "on each (t: M::Cell)"),
     );
     assert!(!matches!(
-        bounded(&each, "Seller").outcome,
+        bounded(&each, "Seller").1,
         AnalysisOutcome::Unsupported(_)
     ));
 }
@@ -1541,7 +1541,7 @@ fn on_each_projects() {
     let mut asked = request(&package, "Seller");
     asked.profile = Some("bounded".to_owned());
     let outcome = project(&package, asked).unwrap();
-    let graph = match outcome.outcome {
+    let graph = match outcome.1 {
         AnalysisOutcome::Proved(witness) => witness.local_graph,
         other => panic!("expected an on-each projection: {other:?}"),
     };
@@ -1570,8 +1570,8 @@ fn a_symbolic_capacity_projects() {
     let mut asked = request(&package, "Seller");
     asked.profile = Some("bounded".to_owned());
     let outcome = project(&package, asked).unwrap();
-    assert!(matches!(outcome.outcome, AnalysisOutcome::Proved(_)));
-    let ProtocolAnalysisKey::Projection(key) = outcome.key else {
+    assert!(matches!(outcome.1, AnalysisOutcome::Proved(_)));
+    let ProtocolAnalysisKey::Projection(key) = outcome.0 else {
         panic!("projection key");
     };
     assert!(key.channels.iter().any(|channel| matches!(
@@ -1675,9 +1675,9 @@ fn a_replicated_role_that_sends_first_is_refuted() {
     request.profile = Some("bounded".to_owned());
     let outcome = project(&package, request).unwrap();
     assert!(
-        matches!(outcome.outcome, AnalysisOutcome::Refuted(_)),
+        matches!(outcome.1, AnalysisOutcome::Refuted(_)),
         "{:?}",
-        outcome.outcome
+        outcome.1
     );
     let found = counterexample(outcome);
     assert!(matches!(

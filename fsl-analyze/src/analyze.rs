@@ -6458,6 +6458,23 @@ fn terminal(record: TerminalRecord) -> AnalysisSettlement {
     AnalysisSettlement::Terminal(Box::new(record))
 }
 
+/// Complete accounting once for a protocol verdict already decided by its
+/// original native operation, before independently owned diagnostic output.
+pub(crate) fn finish_protocol_analysis(
+    index: RequestIndex,
+    engine: &Engine,
+    terminal_record: TerminalRecord,
+    artifact: Option<crate::protocol_analysis::ProtocolAnalysisArtifact>,
+    accounting: Result<fsl_replay::outcome::accounting::ItemAccounting, fsl_replay::outcome::accounting::AccountingError>,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> EngineReport {
+    let mut record = AnalyzeRecord::of(index, terminal(terminal_record));
+    record.protocol_analysis = artifact.map(Box::new);
+    *record.accounting = accounting;
+    settlement::accounting::finish(&mut record, engine, output);
+    EngineReport::Settled(Box::new(record))
+}
+
 enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
     Metadata {
         original: Box<ModelCheckRecord<T>>,

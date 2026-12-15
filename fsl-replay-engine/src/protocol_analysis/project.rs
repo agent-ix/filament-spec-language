@@ -161,7 +161,8 @@ pub trait ProjectionOperations {
         structure: &Self::Structure,
         counterexample: &ProjectionCounterexample,
         max_depth: u64,
-    ) -> Result<(), WalkDisagreement>;
+        controls: Option<(RunBudget, ProjectionMergeControls<'_>)>,
+    ) -> Result<Result<(), WalkDisagreement>, StructureError>;
 }
 
 /// A projection request (PA-5). Key members are optional so that the key
@@ -252,20 +253,8 @@ pub fn project_native<'r, 'p>(
         crate::spine::protocol_premises::protocol_premises_from_view,
         Some(output),
     )
-    .and_then(|observations| {
-        if !super::native_result::definition_matches(
-            package,
-            &request.protocol,
-            request.definition_key.as_deref(),
-        ) {
-            return Err(ProjectionRefusal::Binding("selected protocol definition"));
-        }
-        Ok(super::ProtocolAnalysisResult::projection(
-            package,
-            request,
-            cancel,
-            observations,
-        ))
+    .map(|observations| {
+        super::ProtocolAnalysisResult::projection(package, request, cancel, observations)
     });
     (outcome, budget)
 }
@@ -332,6 +321,7 @@ fn project_inner<O: ProjectionOperations>(
     ) -> Result<ProtocolPremises, PremiseRefusal>,
     mut output: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
+    let native_replay = output.is_some();
     let premises = read_premises(package, &request.protocol)?;
     let role_text = node_text(&request.role).map_err(|_| MissingMember::new("role"))?;
     let definition_key = match &mut request {
@@ -392,6 +382,15 @@ fn project_inner<O: ProjectionOperations>(
         };
         return Err(ProjectionRefusal::UnknownRole(role));
     }
+    if native_replay
+        && !super::native_result::definition_matches(
+            package,
+            &request.protocol,
+            request.definition_key.as_deref(),
+        )
+    {
+        return Err(ProjectionRefusal::Binding("selected protocol definition"));
+    }
     if let Some(cause) = unsupported_construct_for_profile(package, &request.protocol, profile)? {
         return Ok(result(key, AnalysisOutcome::Unsupported(cause)));
     }
@@ -444,20 +443,37 @@ fn project_inner<O: ProjectionOperations>(
                 .unwrap_or_default();
             let separating_witness = operations.record(&root, &at.node, position)?;
             poll_cancel(cancel)?;
-            return Ok(result(
-                key.clone(),
-                AnalysisOutcome::Refuted(ProjectionCounterexample {
-                    key,
-                    role: role.clone(),
-                    decision: ProjectionDecision::ActingInstance {
-                        event: (*at).clone(),
-                        owner: DecisionOwner::Environment,
-                        instances: [0, 1],
-                        maximum: replication_maximum.unwrap_or(0),
+            let counterexample = ProjectionCounterexample {
+                key: key.clone(),
+                role: role.clone(),
+                decision: ProjectionDecision::ActingInstance {
+                    event: (*at).clone(),
+                    owner: DecisionOwner::Environment,
+                    instances: [0, 1],
+                    maximum: replication_maximum.unwrap_or(0),
+                },
+                separating_witness,
+            };
+            let mut remaining = request
+                .budget
+                .max_transitions
+                .saturating_sub(operations.transition_count(&structure));
+            let outcome = replay_candidate(
+                operations,
+                &structure,
+                counterexample,
+                max_depth,
+                native_replay.then_some((
+                    request.budget,
+                    ProjectionMergeControls {
+                        max_depth,
+                        calls: &mut remaining,
+                        cancel,
                     },
-                    separating_witness,
-                }),
-            ));
+                )),
+            )?;
+            poll_cancel(cancel)?;
+            return Ok(result(key, outcome));
         }
     }
 
@@ -566,14 +582,20 @@ fn project_inner<O: ProjectionOperations>(
     poll_cancel(cancel)?;
     if let Some(candidate) = best {
         let counterexample = candidate.finish(operations, &structure, key.clone(), role, &root)?;
-        let outcome = match operations.replay_projection_counterexample(
+        let outcome = replay_candidate(
+            operations,
             &structure,
-            &counterexample,
+            counterexample,
             max_depth,
-        ) {
-            Ok(()) => AnalysisOutcome::Refuted(counterexample),
-            Err(_) => AnalysisOutcome::Inconclusive(InconclusiveCause::ReplayDisagreed),
-        };
+            native_replay.then_some((
+                request.budget,
+                ProjectionMergeControls {
+                    max_depth,
+                    calls: &mut merge_calls,
+                    cancel,
+                },
+            )),
+        )?;
         poll_cancel(cancel)?;
         return Ok(result(key, outcome));
     }
@@ -603,6 +625,29 @@ fn project_inner<O: ProjectionOperations>(
             Ok(result(key, AnalysisOutcome::Failed(limit)))
         }
         Err(WitnessFailure::Inconsistent(reason)) => Err(ProjectionRefusal::Inconsistent(reason)),
+    }
+}
+
+fn replay_candidate<O: ProjectionOperations>(
+    operations: &O,
+    structure: &O::Structure,
+    counterexample: ProjectionCounterexample,
+    max_depth: u64,
+    controls: Option<(RunBudget, ProjectionMergeControls<'_>)>,
+) -> Result<AnalysisOutcome<ProjectionWitness, ProjectionCounterexample>, ProjectionRefusal> {
+    match operations.replay_projection_counterexample(
+        structure,
+        &counterexample,
+        max_depth,
+        controls,
+    ) {
+        Ok(Ok(())) => Ok(AnalysisOutcome::Refuted(counterexample)),
+        Ok(Err(_)) => Ok(AnalysisOutcome::Inconclusive(
+            InconclusiveCause::ReplayDisagreed,
+        )),
+        Err(StructureError::Limit(limit)) => Ok(AnalysisOutcome::Failed(limit)),
+        Err(StructureError::Cancelled(cause)) => Err(ProjectionRefusal::Cancelled(cause)),
+        Err(other) => Err(ProjectionRefusal::Structure(other)),
     }
 }
 

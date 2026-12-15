@@ -335,6 +335,27 @@ pub fn replay_projection_counterexample(
     counterexample: &ProjectionCounterexample,
     max_depth: u64,
 ) -> Result<(), WalkDisagreement> {
+    replay_projection_inner(structure, counterexample, max_depth, None, &mut None)
+}
+
+pub(super) fn replay_projection_controlled(
+    structure: &GlobalStructure,
+    counterexample: &ProjectionCounterexample,
+    budget: super::RunBudget,
+    controls: super::project::ProjectionMergeControls<'_>,
+) -> Result<Result<(), WalkDisagreement>, fsl_replay_base::spine::protocol_structure::vocabulary::StructureError> {
+    let mut stop = None;
+    let result = replay_projection_inner(structure, counterexample, controls.max_depth, Some((budget, controls)), &mut stop);
+    match stop { Some(stop) => Err(stop), None => Ok(result) }
+}
+
+fn replay_projection_inner(
+    structure: &GlobalStructure,
+    counterexample: &ProjectionCounterexample,
+    max_depth: u64,
+    controls: Option<(super::RunBudget, super::project::ProjectionMergeControls<'_>)>,
+    stop: &mut Option<fsl_replay_base::spine::protocol_structure::vocabulary::StructureError>,
+) -> Result<(), WalkDisagreement> {
     let ce = counterexample;
     match &ce.decision {
         ProjectionDecision::Choice {
@@ -384,13 +405,27 @@ pub fn replay_projection_counterexample(
             let choice_event = structure
                 .event(&choice_port)
                 .ok_or(WalkDisagreement::UnknownChoice)?;
-            match structure.merge(
-                &ce.role,
-                choice_event,
-                [&cases[0], &cases[1]],
-                max_depth,
-                &mut unlimited,
-            ) {
+            let merge = match controls {
+                Some((budget, controls)) => match structure.merge_with_cancel(
+                    &ce.role, choice_event, [&cases[0], &cases[1]], max_depth,
+                    controls.calls, controls.cancel,
+                ) {
+                    Ok(BranchMerge::Exhausted) => {
+                        *stop = Some(fsl_replay_base::spine::protocol_structure::vocabulary::StructureError::Limit(super::RunLimit {
+                            limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxTransitions,
+                            value: budget.max_transitions,
+                        }));
+                        return Err(WalkDisagreement::Cut);
+                    }
+                    Err(cause) => {
+                        *stop = Some(fsl_replay_base::spine::protocol_structure::vocabulary::StructureError::Cancelled(cause));
+                        return Err(WalkDisagreement::Cut);
+                    }
+                    Ok(merge) => merge,
+                },
+                None => structure.merge(&ce.role, choice_event, [&cases[0], &cases[1]], max_depth, &mut unlimited),
+            };
+            match merge {
                 BranchMerge::Cut | BranchMerge::Exhausted => Err(WalkDisagreement::Cut),
                 BranchMerge::Merged(_) => Err(WalkDisagreement::NotTheStatedDivergence),
                 BranchMerge::Diverged(found) => {

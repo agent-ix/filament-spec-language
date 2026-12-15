@@ -328,21 +328,21 @@ pub(crate) const CANCELLED: &str = "send Cn via Cancelled as (c: CancelMsg) { tr
     receive Cn2 via Cancelled of Cn as (d: CancelMsg) { true };";
 
 fn witness(outcome: RealizabilityOutcome) -> RealizabilityWitness {
-    match outcome.outcome {
+    match outcome.1 {
         AnalysisOutcome::Proved(witness) => witness,
         other => panic!("expected a witness: {other:?}"),
     }
 }
 
 pub(crate) fn refuted(outcome: RealizabilityOutcome) -> RealizabilityCounterexample {
-    match outcome.outcome {
+    match outcome.1 {
         AnalysisOutcome::Refuted(counterexample) => counterexample,
         other => panic!("expected a refutation: {other:?}"),
     }
 }
 
 fn inconclusive(outcome: RealizabilityOutcome) -> InconclusiveCause {
-    match outcome.outcome {
+    match outcome.1 {
         AnalysisOutcome::Inconclusive(cause) => cause,
         other => panic!("expected an inconclusive result: {other:?}"),
     }
@@ -578,7 +578,7 @@ fn an_unstated_premise_or_the_horizon_is_inconclusive() {
         ..RunBudget::default()
     };
     assert!(matches!(
-        fixture.decide(request).outcome,
+        fixture.decide(request).1,
         AnalysisOutcome::Failed(RunLimit {
             limit: ModelCheckLimit::MaxStates,
             value: 1
@@ -712,8 +712,8 @@ fn assert_realizability_equal(
     expected: &RealizabilityOutcome,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
-    assert_eq!(actual.key, expected.key);
-    match (&actual.outcome, &expected.outcome) {
+    assert_eq!(actual.0, expected.0);
+    match (&actual.1, &expected.1) {
         (AnalysisOutcome::Proved(a), AnalysisOutcome::Proved(b)) => assert_eq!(a, b),
         (AnalysisOutcome::Inconclusive(a), AnalysisOutcome::Inconclusive(b)) => assert_eq!(a, b),
         (AnalysisOutcome::Unsupported(a), AnalysisOutcome::Unsupported(b)) => assert_eq!(a, b),
@@ -801,9 +801,9 @@ fn realizability_limits_and_assessed_root_do_not_change_the_key() {
     let mut states = fixture.request(64);
     states.budget.max_states = 1;
     let stopped_states = fixture.decide(states);
-    assert_eq!(stopped_states.key, baseline.key);
+    assert_eq!(stopped_states.0, baseline.0);
     assert!(matches!(
-        stopped_states.outcome,
+        stopped_states.1,
         AnalysisOutcome::Failed(RunLimit {
             limit: ModelCheckLimit::MaxStates,
             value: 1
@@ -813,9 +813,9 @@ fn realizability_limits_and_assessed_root_do_not_change_the_key() {
     let mut transitions = fixture.request(64);
     transitions.budget.max_transitions = 0;
     let stopped_transitions = fixture.decide(transitions);
-    assert_eq!(stopped_transitions.key, baseline.key);
+    assert_eq!(stopped_transitions.0, baseline.0);
     assert!(matches!(
-        stopped_transitions.outcome,
+        stopped_transitions.1,
         AnalysisOutcome::Failed(RunLimit {
             limit: ModelCheckLimit::MaxTransitions,
             value: 0
@@ -837,17 +837,17 @@ fn realizability_limits_and_assessed_root_do_not_change_the_key() {
         ..crate::counter::UNLIMITED
     };
     let stopped_meter = meter_fixture.decide(meter);
-    assert_eq!(stopped_meter.key, meter_baseline.key);
+    assert_eq!(stopped_meter.0, meter_baseline.0);
     assert!(
         matches!(
-            stopped_meter.outcome,
+            stopped_meter.1,
             AnalysisOutcome::Failed(RunLimit {
                 limit: ModelCheckLimit::EvaluationMeter { .. },
                 ..
             })
         ),
         "evaluation-meter outcome: {:?}",
-        stopped_meter.outcome
+        stopped_meter.1
     );
 
     let mut changed_root = fixture.request(64);
@@ -859,7 +859,7 @@ fn realizability_limits_and_assessed_root_do_not_change_the_key() {
         .as_mut()
         .expect("the fixture has an observation identity")
         .identity = "protocol-claim-other".to_owned();
-    assert_eq!(fixture.decide(changed_root).key, baseline.key);
+    assert_eq!(fixture.decide(changed_root).0, baseline.0);
 }
 
 /// TC-1415: a step binder `fsl-eval` cannot enumerate is unsupported with
@@ -872,7 +872,7 @@ fn an_unenumerable_step_binder_is_unsupported_with_the_evaluator_cause() {
         "sequence Main { send Said via Words as (said: Txt) { true };\n\
          receive Heard via Words of Said as (heard: Txt) { true }; }",
     );
-    match fixture.run().outcome {
+    match fixture.run().1 {
         AnalysisOutcome::Unsupported(cause) => {
             assert_eq!(cause.slug, UnsupportedSlug::EvaluatorUnsupported);
             assert_eq!(
@@ -896,7 +896,7 @@ fn an_activation_on_each_is_unsupported() {
         &format!("sequence Main {{ {PICK} }}"),
         &[0],
     );
-    match fixture.run().outcome {
+    match fixture.run().1 {
         AnalysisOutcome::Unsupported(cause) => {
             assert_eq!(cause.slug, UnsupportedSlug::ActivationOnEach);
             assert_eq!(cause.node, clause(&fixture.admitted));
@@ -1043,7 +1043,7 @@ fn the_realizability_replay_arm_reproduces_both_forms_and_refuses_edits() {
         ),
         Err(RealizabilityDisagreement::RecordMismatch)
     );
-    let foreign = hidden.decide(hidden.request(63)).key;
+    let foreign = hidden.decide(hidden.request(63)).0;
     assert_eq!(
         edited_counterexample(
             &hidden,
@@ -1199,7 +1199,7 @@ fn a_role_that_can_wait_is_not_refuted() {
          } }",
         &[0],
     );
-    let outcome = fixture.run().outcome;
+    let outcome = fixture.run().1;
     assert!(
         !matches!(outcome, AnalysisOutcome::Refuted(_)),
         "a role that can wait is not refuted: {outcome:?}"
@@ -1227,7 +1227,7 @@ fn a_history_ending_at_a_finding_is_refused() {
         };
         request
     };
-    let key = costly.decide(tight()).key;
+    let key = costly.decide(tight()).0;
     let finish = costly.named("Done");
     let at_finding = Play {
         initial: 0,
@@ -1272,7 +1272,7 @@ fn indistinguishable_histories_without_disjoint_not_lost_sets_are_refused() {
            branch b sequence Bee { send Sb via Order as (sb: Ack) { true }; }\n\
          } join all [a, b]; }",
     );
-    let key = fixture.run().key;
+    let key = fixture.run().0;
     let finish = fixture.named("Done");
     let (empty, send) = to_two_sends(&fixture);
     let claim = RealizabilityCounterexample::IndistinguishableHistories {
@@ -1333,7 +1333,7 @@ fn a_pair_ending_where_another_role_can_move_is_refused() {
            branch c sequence Cee { send St via Tell as (st: Ack) { true }; }\n\
          } join all [a, b, c]; }",
     );
-    let key = fixture.run().key;
+    let key = fixture.run().0;
     let finish = fixture.named("Done");
     let (at, _) = to_two_sends(&fixture);
     let position = at.steps.len().saturating_sub(1);
@@ -1412,7 +1412,7 @@ fn the_engine_settles_an_edited_refutation_inconclusive() {
     let mut output_admission = request_output_admission(&request);
     let untouched =
         realize_tampered(&hidden.admitted, request, &|_| {}, &mut output_admission).unwrap();
-    assert!(matches!(untouched.outcome, AnalysisOutcome::Refuted(_)));
+    assert!(matches!(untouched.1, AnalysisOutcome::Refuted(_)));
     let request = hidden.request(64);
     let mut output_admission = request_output_admission(&request);
     let edited = realize_tampered(
@@ -1908,9 +1908,9 @@ fn realizability_settles_over_activation_on_each() {
     // Measured output: 57,154,269 Work and 89,464,586 bytes (85.3 MiB).
     let outcome = fixture.decide_needing_output(request, 59_000_000, 92_000_000);
     assert!(
-        !matches!(outcome.outcome, AnalysisOutcome::Unsupported(_)),
+        !matches!(outcome.1, AnalysisOutcome::Unsupported(_)),
         "{:?}",
-        outcome.outcome
+        outcome.1
     );
 }
 
@@ -1928,9 +1928,9 @@ fn realizability_settles_over_each_control() {
     request.strategy_profile = Some("bounded".to_owned());
     let outcome = fixture.decide(request);
     assert!(
-        !matches!(outcome.outcome, AnalysisOutcome::Unsupported(_)),
+        !matches!(outcome.1, AnalysisOutcome::Unsupported(_)),
         "{:?}",
-        outcome.outcome
+        outcome.1
     );
 }
 
@@ -2061,7 +2061,7 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
         )
     };
     let premise = |outcome: &RealizabilityOutcome| {
-        let ProtocolAnalysisKey::Realizability(key) = &outcome.key else {
+        let ProtocolAnalysisKey::Realizability(key) = &outcome.0 else {
             panic!("a realizability key");
         };
         key.premises
@@ -2081,7 +2081,7 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
             value: Some(2)
         }
     );
-    assert_ne!(at_two.key, at_one.key);
+    assert_ne!(at_two.0, at_one.0);
     assert_eq!(
         premise(&unbound),
         CapacityPremise::Symbolic {
@@ -2091,10 +2091,10 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
     );
     for outcome in [&at_two, &unbound] {
         assert!(
-            matches!(&outcome.outcome, AnalysisOutcome::Unsupported(cause)
+            matches!(&outcome.1, AnalysisOutcome::Unsupported(cause)
                 if cause.slug == UnsupportedSlug::SymbolicQueueCapacity),
             "{:?}",
-            outcome.outcome
+            outcome.1
         );
     }
     assert!(matches!(
@@ -2178,7 +2178,7 @@ fn a_symbolic_capacity_is_decided_at_its_bound_value_under_bounded() {
         fixture.decide(request)
     };
     let premise = |outcome: &RealizabilityOutcome| {
-        let ProtocolAnalysisKey::Realizability(key) = &outcome.key else {
+        let ProtocolAnalysisKey::Realizability(key) = &outcome.0 else {
             panic!("a realizability key");
         };
         key.premises
@@ -2205,22 +2205,22 @@ fn a_symbolic_capacity_is_decided_at_its_bound_value_under_bounded() {
             value: Some(2)
         }
     );
-    assert_ne!(at_one.key, at_two.key);
+    assert_ne!(at_one.0, at_two.0);
     for outcome in [&at_one, &at_two] {
         assert!(
             matches!(
-                outcome.outcome,
+                outcome.1,
                 AnalysisOutcome::Proved(_) | AnalysisOutcome::Refuted(_)
             ),
             "decided: {:?}",
-            outcome.outcome
+            outcome.1
         );
     }
     // Two sends at capacity 1 under `reject` lose the second message, so the
     // environment defeats the protocol; the defeat equals the literal's in
     // every member but the key, which holds the premise as written.
     let literal = decided(&fixture("1"), &[]);
-    let defeat = |outcome: &RealizabilityOutcome| match &outcome.outcome {
+    let defeat = |outcome: &RealizabilityOutcome| match &outcome.1 {
         AnalysisOutcome::Refuted(RealizabilityCounterexample::EnvironmentDefeat {
             defeats_per_branch,
             obligation,

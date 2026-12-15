@@ -391,13 +391,10 @@ fn a_node_text_is_the_canonical_wire_text_of_the_id() {
 #[test]
 fn a_run_limit_is_carried_by_the_outcome_not_the_key() {
     let key = built(projection());
-    let failed = |value| ProtocolAnalysisResult::<(), ()> {
-        key: key.clone(),
-        outcome: AnalysisOutcome::Failed(RunLimit {
+    let failed = |value| (key.clone(), AnalysisOutcome::<(), ()>::Failed(RunLimit {
             limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
             value,
-        }),
-    };
-    assert_eq!(failed(1).key, failed(2).key);
+        }));
+    assert_eq!(failed(1).0, failed(2).0);
     assert_ne!(failed(1), failed(2));
 }

@@ -668,8 +668,39 @@ fn admit<'a, O: RealizabilityOperations>(
     operations: &O,
     package: &CheckedPackageV2,
     request: &'a RealizabilityRequest<'a>,
+    native_binding: bool,
 ) -> Result<Admitted<'a, O>, OperationsRefusal<O>> {
     let mut premises = operations.premises(package, &request.protocol)?;
+    if native_binding {
+        let input = &request.subject.model.simulation.input;
+        let binding = package.admission_binding();
+        let same_owner = if let Some(source) = input.reference_source_owner() {
+            input.source_read.is_some_and(|read| {
+                std::ptr::eq(read.source(), source) && read.admitted().retains(&binding)
+            })
+        } else {
+            input
+                .package_owner()
+                .is_some_and(|owner| owner.package().package().retains(&binding))
+        };
+        let selected = request
+            .definition_key
+            .as_deref()
+            .and_then(|value| value.strip_prefix("ix://"))
+            .and_then(|value| value.rsplit_once('/'));
+        if !same_owner
+            || !super::native_result::definition_matches(
+                package,
+                &request.protocol,
+                request.definition_key.as_deref(),
+            )
+            || !selected.is_some_and(|(_, name)| name == request.subject.protocol)
+        {
+            return Err(RealizabilityRefusal::Binding(
+                "original protocol owner and full definition",
+            ));
+        }
+    }
     let protocol = request
         .subject
         .model
@@ -681,6 +712,13 @@ fn admit<'a, O: RealizabilityOperations>(
                 protocol: request.subject.protocol.clone(),
             })
         })?;
+    if native_binding
+        && matches!(&protocol, fsl_eval::simulation::model::ProtocolDefinition::Package(form) if form.protocol.clause() != &request.protocol)
+    {
+        return Err(RealizabilityRefusal::Binding(
+            "selected package protocol clause",
+        ));
+    }
     let capacities = Capacities::admit_definition(&protocol, &request.subject.capacities)
         .map_err(RealizabilityRefusal::Protocol)?;
     premises.state_capacities(|name| capacities.value(name));
@@ -825,6 +863,7 @@ pub fn realize_accounted<O: RealizabilityOperations>(
         &|_| {},
         capture,
         output_admission,
+        false,
     )
 }
 
@@ -850,29 +889,10 @@ pub fn realize_native<'r, 'p>(
         &|_| {},
         &mut |value| budget = Some(value),
         output,
+        true,
     )
-    .and_then(|observations| {
-        let selected = request
-            .definition_key
-            .as_deref()
-            .and_then(|value| value.strip_prefix("ix://"))
-            .and_then(|value| value.rsplit_once('/'));
-        if !super::native_result::definition_matches(
-            package,
-            &request.protocol,
-            request.definition_key.as_deref(),
-        ) || !selected.is_some_and(|(_, name)| name == request.subject.protocol)
-        {
-            return Err(RealizabilityRefusal::Binding(
-                "selected protocol definition",
-            ));
-        }
-        Ok(super::ProtocolAnalysisResult::realizability(
-            package,
-            request,
-            cancel,
-            observations,
-        ))
+    .map(|observations| {
+        super::ProtocolAnalysisResult::realizability(package, request, cancel, observations)
     });
     (outcome, budget)
 }
@@ -900,6 +920,7 @@ pub fn realize_tampered<O: RealizabilityOperations>(
         edit,
         &mut |_| {},
         output_admission,
+        false,
     )
 }
 
@@ -930,6 +951,7 @@ fn decide<O: RealizabilityOperations>(
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     capture: &mut dyn FnMut(RunBudget),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    native_binding: bool,
 ) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     if cancel.poll() {
         return Err(RealizabilityRefusal::Cancelled(
@@ -940,7 +962,7 @@ fn decide<O: RealizabilityOperations>(
     }
     let budget = request.budget;
     let meter = request.subject.model.simulation.limits.meter;
-    let admitted = admit(operations, package, request)?;
+    let admitted = admit(operations, package, request, native_binding)?;
     let key = admitted.key.clone();
     Ok(result(
         &key,
@@ -1060,7 +1082,7 @@ pub fn replay_strategy<O: RealizabilityOperations>(
 ) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     let budget = request.budget;
     let meter = request.subject.model.simulation.limits.meter;
-    let admitted = admit(operations, package, &request)?;
+    let admitted = admit(operations, package, &request, false)?;
     let key = admitted.key.clone();
     let settled = match admitted.system {
         Err(outcome) => Ok(outcome),
@@ -1100,7 +1122,7 @@ pub fn replay_counterexample<O: RealizabilityOperations>(
     counterexample: &RealizabilityCounterexample,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Option<Result<(), RealizabilityDisagreement>>, OperationsRefusal<O>> {
-    let admitted = admit(operations, package, &request)?;
+    let admitted = admit(operations, package, &request, false)?;
     let Ok(system) = admitted.system else {
         return Ok(None);
     };

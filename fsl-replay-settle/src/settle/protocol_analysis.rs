@@ -42,6 +42,36 @@ enum Observations {
 
 /// Read-only observations of an already issued native terminal.
 /// No constructor or consuming conversion grants settlement standing.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::settle::protocol_analysis::ProtocolAnalysisArtifact;
+/// use fsl_replay_engine::protocol_analysis::project::ProjectionOutcome;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn supplied(observations: ProjectionOutcome) {
+///     let _ = ProtocolAnalysisArtifact::Projection(Box::new(observations));
+/// }
+/// ```
+///
+/// ```compile_fail,E0451
+/// use fsl_replay_settle::settle::protocol_analysis::ProtocolAnalysisArtifact;
+/// use fsl_replay_spine::spine::ProtocolAnalysisSettlement;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn relabel(original: ProtocolAnalysisArtifact, settlement: ProtocolAnalysisSettlement) {
+///     let _ = ProtocolAnalysisArtifact { settlement, ..original };
+/// }
+/// ```
+///
+/// ```
+/// use fsl_replay_settle::settle::protocol_analysis::ProtocolAnalysisArtifact;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn read(issued: &ProtocolAnalysisArtifact) {
+///     let _ = issued.settlement();
+///     let _ = issued.record();
+/// }
+/// ```
 #[derive(Debug)]
 pub struct ProtocolAnalysisArtifact {
     key: Arc<ProtocolAnalysisKey>,
@@ -58,6 +88,26 @@ impl ProtocolAnalysisArtifact {
     /// The settlement already issued by the original native operation.
     pub fn settlement(&self) -> &ProtocolAnalysisSettlement {
         &self.settlement
+    }
+
+    /// The actual projection outcome, if this was a projection operation.
+    pub fn projection_outcome(
+        &self,
+    ) -> Option<&AnalysisOutcome<ProjectionWitness, ProjectionCounterexample>> {
+        match &self.observations {
+            Observations::Projection(outcome) => Some(outcome),
+            _ => None,
+        }
+    }
+
+    /// The actual realizability outcome, if this was a strategy search.
+    pub fn realizability_outcome(
+        &self,
+    ) -> Option<&AnalysisOutcome<RealizabilityWitness, RealizabilityCounterexample>> {
+        match &self.observations {
+            Observations::Realizability(outcome) => Some(outcome),
+            _ => None,
+        }
     }
 
     /// The decisive counterexample, relinquishing these readback observations.
@@ -102,7 +152,8 @@ impl ProtocolAnalysisArtifact {
         )
     }
 
-    fn separating_witness(&self) -> Option<&SeparatingWitnessRecord> {
+    /// The original decisive witness, without a consuming settlement conversion.
+    pub fn separating_witness(&self) -> Option<&SeparatingWitnessRecord> {
         match &self.observations {
             Observations::Projection(AnalysisOutcome::Refuted(found)) => {
                 Some(&found.separating_witness)
@@ -137,6 +188,27 @@ pub fn settle_protocol_projection(
         Ok(completed) => completed,
         Err(error) => return (Err((None, error)), (budget, None)),
     };
+    finish_projection(index, backend, completed, budget, output)
+}
+
+fn finish_projection(
+    index: RequestIndex,
+    backend: BackendId,
+    completed: fsl_replay_engine::protocol_analysis::ProtocolAnalysisResult<
+        '_,
+        '_,
+        ProjectionWitness,
+        ProjectionCounterexample,
+    >,
+    budget: Option<RunBudget>,
+    output: &mut OutputAdmission,
+) -> (
+    Result<
+        (TerminalRecord, Option<ProtocolAnalysisArtifact>),
+        (Option<ProjectionOutcome>, ProjectionRefusal),
+    >,
+    (Option<RunBudget>, Option<RunLimit>),
+) {
     let reached = reached(completed.outcome());
     let cancellation = VerdictCancellation::capture(completed.cancel());
     let (key, outcome) = completed.into_observations();
@@ -193,6 +265,30 @@ pub fn settle_protocol_realizability<'p>(
         Ok(completed) => completed,
         Err(error) => return (Err((None, error)), (budget, None)),
     };
+    finish_realizability(index, backend, completed, budget, output)
+}
+
+fn finish_realizability(
+    index: RequestIndex,
+    backend: BackendId,
+    completed: fsl_replay_engine::protocol_analysis::ProtocolAnalysisResult<
+        '_,
+        '_,
+        RealizabilityWitness,
+        RealizabilityCounterexample,
+    >,
+    budget: Option<RunBudget>,
+    output: &mut OutputAdmission,
+) -> (
+    Result<
+        (TerminalRecord, Option<ProtocolAnalysisArtifact>),
+        (
+            Option<RealizabilityOutcome>,
+            RealizabilityRefusal<ReplayRefusal>,
+        ),
+    >,
+    (Option<RunBudget>, Option<RunLimit>),
+) {
     let reached = reached(completed.outcome());
     let cancellation = VerdictCancellation::capture(completed.cancel());
     let (key, outcome) = completed.into_observations();

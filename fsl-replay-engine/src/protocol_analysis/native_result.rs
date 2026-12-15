@@ -42,6 +42,15 @@ enum OriginalRequest<'r, 'p> {
 
 /// An actual fixed native execution, retaining its original checked request.
 /// Generic producer observations and stored wire data cannot construct one.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_engine::protocol_analysis::{ProtocolAnalysisResult, ProtocolAnalysisKey, AnalysisOutcome};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn supplied(key: ProtocolAnalysisKey) {
+///     let _ = ProtocolAnalysisResult::new(key, AnalysisOutcome::<(), ()>::Proved(()));
+/// }
+/// ```
 #[derive(Debug)]
 pub struct ProtocolAnalysisResult<'r, 'p, A, C> {
     key: ProtocolAnalysisKey,
