@@ -124,9 +124,11 @@ pub fn recording_assessment_package_cancellable(
         input,
         selected_protocol,
         bytes,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        compensation_limits,
+        producer::RecordingPackageSelection {
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+            compensation_limits,
+        },
         cancel,
         monitor_requirement,
     )

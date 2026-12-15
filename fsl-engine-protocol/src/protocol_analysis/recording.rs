@@ -6623,6 +6623,18 @@ fn evaluate_body_value_with_meter<'a>(
     }
 }
 
+/// Caller-selected execution, workflow bindings, and compensation limits for a
+/// recording assessment of admitted package slots.
+#[cfg(feature = "test-support")]
+pub struct RecordingPackageSelection<'execution, 'bindings, 'limits> {
+    /// Original selected execution instance, when one was selected.
+    pub execution_instance: Option<&'execution WorkflowInstanceKey>,
+    /// Original workflow bindings associated with the selected execution.
+    pub workflow_bindings: Option<&'bindings RecordingWorkflowBindings>,
+    /// Caller-owned compensation limits used by the recording assessor.
+    pub compensation_limits: &'limits RecordingCompensationLimits,
+}
+
 /// Assess original admitted package slots through the recording domain owner.
 ///
 /// # Errors
@@ -6632,12 +6644,15 @@ pub fn recording_assessment_package(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     selected_protocol: &str,
     bytes: &[u8],
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    compensation_limits: &RecordingCompensationLimits,
+    selection: RecordingPackageSelection<'_, '_, '_>,
     cancel: &Cancel,
     monitor_requirement: RequirementMonitor,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
+    let RecordingPackageSelection {
+        execution_instance: selected_execution_instance,
+        workflow_bindings: selected_workflow_bindings,
+        compensation_limits,
+    } = selection;
     if input.reference_budget().is_none() {
         return Err(RecordingRefusal::unavailable(
             "package recording requires original invocation authority",
@@ -8476,7 +8491,6 @@ mod walk_tests {
     use super::super::recording_input::{Obligations, Slots};
     use super::*;
     use filament_checked::model::protocol::CheckedControl;
-    use filament_checked::model::protocol::CheckedControlTree;
     use filament_exact::{NodeKey, PathSegment, Presence};
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
@@ -8535,7 +8549,7 @@ mod walk_tests {
         sort_for_publication(&mut absent);
         assert_eq!(retained, 1);
         assert!(
-            absent[retained].witness.first().is_none(),
+            absent[retained].witness.is_empty(),
             "absence acquires no observation sentinel"
         );
         assert_eq!(absent[retained].cause, Some(RecordingCause::Missing));
@@ -8584,13 +8598,13 @@ mod walk_tests {
                     })
                     .count()
             }
-            "sequence" => counts(&control.children()),
+            "sequence" => counts(control.children()),
             "choice" => choice_observations(protocol, document, position, control).len(),
             "parallel" => control
                 .children()
                 .iter()
                 .filter_map(|branch| protocol.controls.control(*branch))
-                .map(|branch| counts(&branch.children()))
+                .map(|branch| counts(branch.children()))
                 .max()
                 .unwrap_or(0),
             _ => 0,
