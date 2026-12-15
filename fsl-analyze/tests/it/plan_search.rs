@@ -3746,9 +3746,11 @@ fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellatio
         "5",
         "100000000000000000000000000000000000000000000000000000000000000000000",
     ] {
-        let world = native_plan_world(
+        let world = native_plan_world_with_profile(
             POLICY_DIAMOND_MODEL,
-            &format!("dimension Time; unit ms : Time = rational(1,1); time M tick M::Counter::right period {period} ms unit ms; type Lengths = Int[1,1]; synthesis Reach using v grammar M::Counter domain Lengths satisfies {{ Reach.elapsed = {period} ms }};"),
+            &format!("dimension Time; unit ms : Time = rational(1,1); time M tick M::Counter::right period {period} ms unit ms; type Lengths = Int[1,1]; synthesis Reach using t grammar M::Counter domain Lengths satisfies {{ Reach.elapsed = {period} ms }};"),
+            "filament.temporal.complete/v1",
+            &[],
             &[("c", json!({"number":{"integer":"0"}}))],
         );
         let system = world_system(&world);
