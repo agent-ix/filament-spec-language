@@ -21,6 +21,82 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_semantics::check::{CheckedComposition, ClauseConstraint, ClauseRef, SlotRole};
 use ix_trace_rs::implements;
 
+/// The original declaration or output owner refused native mismatch issuance.
+#[derive(Debug)]
+pub enum MismatchSettlementRefusal {
+    /// The occurrence is not this owner's original acyclic composition query.
+    Selection,
+    /// The supplied witness is not the declaration's first mismatch.
+    Witness,
+    /// Retaining the newly issued terminal's original claim was refused.
+    Retention {
+        /// The independently computed declaration mismatch.
+        original: InterfaceMismatch,
+        /// The original invocation's first unpaid output charge.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+}
+
+/// Recompute a source composition's declaration-only mismatch and issue its
+/// terminal under that same checked owner and original claim. A supplied
+/// mismatch is candidate data; it does not authorize a refutation.
+pub fn settle_source_interface_mismatch(
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+    package: &fsl_package::CheckedPackage,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    candidate: &InterfaceMismatch,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<crate::TerminalRecord, MismatchSettlementRefusal> {
+    // Composition queries use the original claim occurrence, independently of
+    // the declaration occurrence used by package emission.
+    let expected = filament_exact::Origin::new(filament_exact::Role::new("claim"), 0);
+    if claim.origin() != &expected {
+        return Err(MismatchSettlementRefusal::Selection);
+    }
+    let graph = package.checker_record();
+    let composition = graph
+        .compositions()
+        .iter()
+        .find(|composition| composition.node() == claim.node())
+        .filter(|composition| composition.cycles().is_empty())
+        .ok_or(MismatchSettlementRefusal::Selection)?;
+    let original = interface_mismatch(composition).ok_or(MismatchSettlementRefusal::Witness)?;
+    if &original != candidate {
+        return Err(MismatchSettlementRefusal::Witness);
+    }
+    use fsl_replay_base::proof_result::transfer_context::{TransferContextInput, TransferOwner};
+    let retained = output.admit_work(1).and_then(|()| {
+        output.admit_output_materialization(
+            std::mem::size_of::<TransferContextInput>()
+                .saturating_add(2 * std::mem::size_of::<usize>())
+                .saturating_add(claim.origin().role().as_str().len()),
+        )
+    });
+    if let Err(failure) = retained {
+        return Err(MismatchSettlementRefusal::Retention { original, failure });
+    }
+    let context = std::sync::Arc::new(TransferContextInput {
+        owner: TransferOwner::Source(package.shared_graph()),
+        claim: claim.clone(),
+        kind: filament_checked::model::capability::Capability::Composition,
+        contract: None,
+        contract_query: None,
+        initial: Vec::new(),
+        universe_selectors: Vec::new(),
+        universes: Vec::new(),
+        documents: Vec::new(),
+        abstract_initial: None,
+        stutter_closure: false,
+        label: fsl_replay_base::outcome::label::ItemLabel::Refuted,
+        certification: None,
+    });
+    Ok(crate::settling::retain_transfer_context(
+        crate::settling::refuted_record(index, backend, None),
+        Some(context),
+    ))
+}
+
 /// Why a declared interface does not meet a premise (FSpec FR-492 "Interface
 /// mismatch").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -2079,6 +2079,8 @@ pub(crate) enum ProviderReport {
     ),
     /// A composition's interface mismatch the checked declaration gives.
     Mismatch(InterfaceMismatch),
+    /// A source mismatch already issued under its actual checked declaration.
+    SettledMismatch(TerminalRecord, InterfaceMismatch),
 }
 
 /// Keep a terminal and its owner diagnostic together through item settlement.
@@ -2984,6 +2986,7 @@ pub(crate) fn finish(
         _ => None,
     };
     let mut contract = None;
+    let mut source_composition = None;
     let mut universe_selectors = &[][..];
     let target = match work.selection {
         ProviderSelection::Value(Ok(target)) => Some(*target),
@@ -3014,7 +3017,12 @@ pub(crate) fn finish(
             universe_selectors = selectors;
             None
         }
-        ProviderSelection::Composition(_) => None,
+        ProviderSelection::Composition(target) => {
+            if let WorkPackage::Checked(package) = &work.package {
+                source_composition = Some((*package, target.claim));
+            }
+            None
+        }
     };
     let answer = match settled {
         Some(Ok(answer)) => answer,
@@ -3058,6 +3066,7 @@ pub(crate) fn finish(
                     target,
                     contract,
                     declared,
+                    source_composition,
                     composition,
                     index,
                     universe_selectors,
@@ -3098,6 +3107,7 @@ pub(crate) fn finish(
         target,
         contract,
         declared,
+        source_composition,
         composition,
         index,
         universe_selectors,
@@ -3282,6 +3292,7 @@ fn finish_supported(
     target: Option<ValueTarget>,
     contract: Option<crate::contract_check::ContractRequest<'_>>,
     declared: Option<InterfaceMismatch>,
+    source_composition: Option<(&CheckedPackage, OccurrenceKey)>,
     composition: bool,
     index: RequestIndex,
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
@@ -3311,7 +3322,31 @@ fn finish_supported(
             // admitted only when it equals the first mismatch the declaration
             // gives; any other is the reader's `invalid_result`.
             ProviderVerdict::Mismatch(claimed) if declared.as_ref() == Some(&claimed) => {
-                EngineReport::Provider(Box::new(ProviderReport::Mismatch(claimed)))
+                if let Some((package, claim)) = source_composition {
+                    use fsl_replay_settle::settle::mismatch::{
+                        settle_source_interface_mismatch, MismatchSettlementRefusal,
+                    };
+                    match settle_source_interface_mismatch(
+                        index, engine.id().clone(), package, &claim, &claimed, output,
+                    ) {
+                        Ok(record) => EngineReport::Provider(Box::new(
+                            ProviderReport::SettledMismatch(record, claimed),
+                        )),
+                        Err(MismatchSettlementRefusal::Retention { original, failure }) => {
+                            return Err(crate::analyze::AnalyzeRefusal::InterfaceMismatchRetention {
+                                original,
+                                failure,
+                            });
+                        }
+                        Err(MismatchSettlementRefusal::Selection | MismatchSettlementRefusal::Witness) => {
+                            EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                                "invalid_result", "invalid-value",
+                            )))
+                        }
+                    }
+                } else {
+                    EngineReport::Provider(Box::new(ProviderReport::Mismatch(claimed)))
+                }
             }
             ProviderVerdict::Mismatch(_) => {
                 let mut detail = serde_json::Map::new();
@@ -3525,6 +3560,10 @@ pub(crate) fn settle_record(
         }
         ProviderReport::Mismatch(found) => (
             TerminalRecord::refuted_by_interface_mismatch(index, backend),
+            Some(ProviderCounterexample::Mismatch(Box::new(found))),
+        ),
+        ProviderReport::SettledMismatch(record, found) => (
+            record,
             Some(ProviderCounterexample::Mismatch(Box::new(found))),
         ),
     }

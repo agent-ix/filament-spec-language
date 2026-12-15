@@ -2136,6 +2136,14 @@ pub enum AnalyzeRefusal {
     /// or result preparation; preserve the original funding fields.
     #[error("external provider output admission refused: {0:?}")]
     ProviderOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Original declaration mismatch retained when its new context is refused.
+    #[error("interface mismatch terminal retention refused: {failure}")]
+    InterfaceMismatchRetention {
+        /// The mismatch independently read from the actual checked declaration.
+        original: fsl_replay::planner::InterfaceMismatch,
+        /// The original invocation's first unpaid output charge.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// The original invocation refused preparing a new native contract input.
     #[error("native contract output admission refused: {0}")]
     ContractOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
@@ -2669,6 +2677,7 @@ impl AnalyzeRefusal {
                     )])
             }
             Self::ProviderOutputAdmission(failure)
+            | Self::InterfaceMismatchRetention { failure, .. }
             | Self::ContractOutputAdmission(failure)
             | Self::ContractTerminalRetention { failure, .. }
             | Self::HybridCertificateRetention { failure, .. }
