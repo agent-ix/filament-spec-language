@@ -2158,6 +2158,9 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
     }
     Ok(match &refusal {
         ReplayRefusal::Fault(_) => row_failed(),
+        ReplayRefusal::Cancelled(source) => {
+            row_stopped_run(IncompleteCause::Cancelled { source: *source }, None)
+        }
         refusal => row_inconclusive(InconclusiveCause::from(refusal)),
     })
 }
