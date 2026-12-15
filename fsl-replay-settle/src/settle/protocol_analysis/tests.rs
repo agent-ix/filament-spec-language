@@ -49,14 +49,19 @@ fn same_subject<'a>(subject: &ProtocolSubject<'a>) -> ProtocolSubject<'a> {
     }
 }
 
-fn both_routes(
+fn both_routes(check: impl FnMut(&str, &CheckedPackageV2, ProtocolSubject<'_>, &ObjectReference)) {
+    both_routes_with(PROTOCOL, check)
+}
+
+fn both_routes_with(
+    protocol: &str,
     mut check: impl FnMut(&str, &CheckedPackageV2, ProtocolSubject<'_>, &ObjectReference),
 ) {
     let document = counter::document(false);
     let checked = counter::package_with_profiles(
         &document,
         "profile pp = \"filament.protocol.finite-global/v1\";\n",
-        PROTOCOL,
+        protocol,
     );
     let mut documents = ModelDocuments::new(document);
     let initial = documents.start("protocol-initial", &[("c", 0)]);
@@ -299,6 +304,86 @@ fn assert_cancelled(
         before,
         "cancel wins before any publication charge"
     );
+}
+
+#[test]
+#[trace("FR-289-AC-3", "FR-621-AC-37", "FR-1051-AC-43")]
+fn native_protocol_original_meter_stop_and_late_cancel_keep_their_own_accounting_on_both_routes() {
+    const METER_PROTOCOL: &str = r#"
+record Ack { ok: Boolean; }
+function both using v(left: Boolean, right: Boolean): Boolean pure { left and right }
+protocol Flow using pp over (k: M::Counter) on origin {
+    role Left on M::Counter;
+    role Right on M::Counter;
+    run sequence Main {
+        parallel Both memory sc {
+            branch left sequence LeftRun { event L by Left as (l: Ack) { true }; }
+            branch right sequence RightRun { event R by Right as (r: Ack) { true }; }
+        } join predicate(both) [left, right] outstanding cancel;
+    }
+    finish Done as (zz: Boolean) { true };
+}
+"#;
+    both_routes_with(METER_PROTOCOL, |route, package, subject, object| {
+        let budget = RunBudget {
+            max_states: 1_000,
+            max_transitions: 1_000,
+        };
+        let request = |subject| {
+            let mut request = realizability(package, subject, object, budget);
+            request.subject.model.simulation.limits.meter.work_units = 0;
+            request
+        };
+        let cancel = Cancel::new();
+        let mut owner = original_output();
+        let request = request(same_subject(&subject));
+        let (result, controls) = settle_protocol_realizability(
+            RequestIndex::new(19),
+            BackendId::new("protocol-analysis"),
+            package,
+            &request,
+            &cancel,
+            &mut owner,
+        );
+        let (_, artifact) = result.expect("the actual native evaluation-meter stop publishes");
+        let expected = Some(ModelCheckLimit::EvaluationMeter {
+            counter: filament_exact::LimitKind::WorkUnits,
+        });
+        assert_native_outcome(
+            artifact.as_ref().unwrap().realizability_outcome().unwrap(),
+            expected,
+            route,
+        );
+        assert_eq!(controls.1.as_ref().map(|reached| reached.limit), expected);
+        assert_eq!(controls.1.unwrap().value, 0);
+
+        let cancel = Cancel::new();
+        let mut owner = original_output();
+        let (completed, captured) = fsl_replay_engine::protocol_analysis::realize::realize_native(
+            package, &request, &cancel, &mut owner,
+        );
+        let completed = completed.expect("the genuine metered search completes with its stop");
+        assert_native_outcome(completed.outcome(), expected, route);
+        exhaust_publication(&mut owner, false);
+        let before = (owner.work_units(), owner.output_bytes());
+        cancel.cancel(CancelCause::Requested);
+        assert!(cancel.poll());
+        let (result, controls) = finish_realizability(
+            RequestIndex::new(20),
+            BackendId::new("protocol-analysis"),
+            completed,
+            captured,
+            &mut owner,
+        );
+        assert_cancelled(
+            result.expect("original cancellation precedes publication denial"),
+            controls,
+            budget,
+            expected,
+            before,
+            &owner,
+        );
+    });
 }
 
 #[test]
