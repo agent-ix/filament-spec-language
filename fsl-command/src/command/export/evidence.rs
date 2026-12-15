@@ -94,6 +94,7 @@ pub(super) fn run(
     "FR-1022-AC-20",
     "FR-1022-AC-23"
 )]
+#[implements("FR-255-AC-59")]
 fn run_with_host(
     directory: &Path,
     bytes: &[u8],

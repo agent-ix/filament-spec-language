@@ -3208,6 +3208,7 @@ struct ExtensionSetFile {
     "FR-355-AC-8",
     "FR-355-AC-9"
 )]
+#[implements("FR-255-AC-59")]
 fn check_argv(
     directory: &Path,
     bytes: &[u8],
@@ -5682,6 +5683,7 @@ impl RequestOverrides<'_> {
     }
 
     /// Only a target-tool run takes these settings, after route admission.
+    #[implements("FR-255-AC-59")]
     fn evidence_limits(&self) -> fsl_replay::spine::EvidenceLimits {
         let mut limits = fsl_replay::spine::EvidenceLimits::default();
         for (setting, bound) in self.limits.into_iter().flatten() {

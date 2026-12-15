@@ -197,6 +197,7 @@ enum StageSettings {
 }
 
 impl Reads {
+    #[implements("FR-255-AC-24", "FR-255-AC-37", "FR-255-AC-59")]
     fn accepts(self, name: SettingName) -> bool {
         let SettingName::Stage(setting) = name else {
             return self.accounting;
@@ -220,6 +221,7 @@ impl Reads {
 /// Use [`RunRoute::ExportEvidence`] for the target-tool run and
 /// [`RunRoute::Export`] for ordinary source export.
 #[must_use]
+#[implements("FR-255-AC-24", "FR-255-AC-59")]
 pub fn accepted_settings(route: RunRoute) -> Vec<SettingName> {
     let reads = route.reads();
     Setting::ALL
@@ -390,6 +392,7 @@ pub(super) fn refuse_request_clocks(route: RunRoute, clocks: &RequestClocks) -> 
     "FR-255-AC-37",
     "FR-255-AC-38"
 )]
+#[implements("FR-255-AC-59")]
 pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result<()> {
     // Every override member is named, so a new one is decided here.
     let RequestOverrides {

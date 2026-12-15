@@ -701,6 +701,7 @@ impl CallerLimits {
         Ok(limits)
     }
 
+    #[implements("FR-255-AC-3", "FR-255-AC-59")]
     fn parts(&self) -> [&dyn SettingLimits; 12] {
         [
             &self.spine,
@@ -765,6 +766,7 @@ impl CallerLimitsExt for CallerLimits {
 }
 
 impl SettingLimits for CallerLimits {
+    #[implements("FR-255-AC-3", "FR-255-AC-59")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let mut bounds: Vec<_> = self.parts().iter().flat_map(|part| part.bounds()).collect();
         bounds.push((
@@ -774,6 +776,7 @@ impl SettingLimits for CallerLimits {
         bounds
     }
 
+    #[implements("FR-255-AC-59")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         // Evidence is stored alongside the spine for callers, but it is
         // never a compile-stage setting.

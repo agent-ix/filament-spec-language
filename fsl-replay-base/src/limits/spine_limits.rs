@@ -77,6 +77,7 @@ impl Default for SpineLimits {
 
 /// FR-255: every compile stage's settings, each owned by one part.
 impl fsl_foundation::SettingLimits for SpineLimits {
+    #[implements("FR-255-AC-59")]
     fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
         let mut bounds = self.source.bounds();
         bounds.extend(self.model.bounds());
@@ -90,6 +91,7 @@ impl fsl_foundation::SettingLimits for SpineLimits {
         bounds
     }
 
+    #[implements("FR-255-AC-59")]
     fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
         self.source.set_bound(setting, bound)
             || self.model.set_bound(setting, bound)
