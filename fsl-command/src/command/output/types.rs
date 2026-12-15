@@ -126,6 +126,8 @@ pub(super) enum Details<'a> {
         source: &'a SourceIdentity,
         path: &'a str,
         span: Option<LocatedSpan>,
+        #[serde(flatten)]
+        emission: Option<serde_json::Map<String, serde_json::Value>>,
     },
     /// An extension-definition refusal with its caller-input position.
     SpineInputLocus {
