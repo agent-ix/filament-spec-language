@@ -1709,6 +1709,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         self.merges
     }
 
+    #[implements("FR-1012-AC-20")]
     fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop> {
         let delay = if self.timed.is_some() {
             let copied = fsl_eval::automaton::copy_policy_delay(

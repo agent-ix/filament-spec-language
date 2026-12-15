@@ -17,6 +17,7 @@ use crate::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSimState, Mod
 ///
 /// # Errors
 /// The original accounting, cancellation or native copy refusal.
+#[implements("FR-1012-AC-20", "FR-1012-AC-19")]
 pub fn copy_policy_delay(
     system: &ModelSystem<'_>,
     delay: &Rational,
