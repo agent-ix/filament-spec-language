@@ -175,6 +175,8 @@ fn corpus_domain_keeps_ordered_keys_bounds_and_row_cancellation() {
         read_corpus_declared_domain(&raw, "/domains/0", &graph, limit, &Cancel::new()).unwrap();
     let original = declared_domain(&value, "/domains/0", &graph).unwrap();
     assert_eq!(actual, original);
+    assert!(matches!(actual.domain(), DomainKey::Node { path, .. } if path == &[2,0,3]));
+    assert_eq!(actual.bound().kind(), fsl_replay::FiniteBoundKind::Variants);
     assert!(matches!(
         read_corpus_declared_domain(
             &raw,
@@ -211,4 +213,101 @@ fn corpus_domain_keeps_ordered_keys_bounds_and_row_cancellation() {
         })
     ));
     assert_eq!(count.load(Ordering::SeqCst), 4);
+}
+
+#[test]
+fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
+    let (graph, declaration) = tuple_graph();
+    let cases: Vec<(Value, fn(&WitnessValue) -> bool)> = vec![
+        (json!({"kind":"integer","decimal":"-17"}), |v| {
+            matches!(v, WitnessValue::Integer(-17))
+        }),
+        (
+            json!({"kind":"exact_integer","decimal":"340282366920938463463374607431768211456"}),
+            |v| matches!(v, WitnessValue::ExactInteger(n) if n.to_string() == "340282366920938463463374607431768211456"),
+        ),
+        (
+            json!({"kind":"text","value":"λ"}),
+            |v| matches!(v, WitnessValue::Text(s) if s == "λ"),
+        ),
+        (
+            json!({"kind":"string","value":"λ"}),
+            |v| matches!(v, WitnessValue::String(s) if s == "λ"),
+        ),
+        (
+            json!({"kind":"uuid","value":"00000000-0000-0000-0000-000000000000"}),
+            |v| matches!(v, WitnessValue::Uuid(s) if s == "00000000-0000-0000-0000-000000000000"),
+        ),
+        (
+            json!({"kind":"timestamp","decimal":"-17"}),
+            |v| matches!(v, WitnessValue::Timestamp(s) if s == "-17"),
+        ),
+        (
+            json!({"kind":"rational","numerator":"1","denominator":"3"}),
+            |v| matches!(v, WitnessValue::Rational { numerator, denominator } if numerator.to_string() == "1" && denominator.to_string() == "3"),
+        ),
+        (
+            json!({"kind":"decimal","coefficient":"-123","scale":"2"}),
+            |v| matches!(v, WitnessValue::Decimal { coefficient, scale } if coefficient.to_string() == "-123" && scale.to_string() == "2"),
+        ),
+        (json!({"kind":"float32","bits":"1065353216"}), |v| {
+            matches!(v, WitnessValue::Float32(0x3f800000))
+        }),
+        (
+            json!({"kind":"float64","bits":"4607182418800017408"}),
+            |v| matches!(v, WitnessValue::Float64(0x3ff0000000000000)),
+        ),
+        (json!({"kind":"option","value":null}), |v| {
+            matches!(v, WitnessValue::Option(None))
+        }),
+        (
+            json!({"kind":"enum","declaration":declaration,"member":"Arm"}),
+            |v| matches!(v, WitnessValue::Enum { member, .. } if member == "Arm"),
+        ),
+        (
+            json!({"kind":"tuple","declaration":declaration,"components":[{"kind":"boolean","value":true},{"kind":"integer","decimal":"9"}]}),
+            |v| matches!(v, WitnessValue::Tuple { components, .. } if matches!(&components[..], [WitnessValue::Boolean(true), WitnessValue::ExactInteger(n)] if n.to_string() == "9")),
+        ),
+        (
+            json!({"kind":"union","declaration":declaration,"member":"Arm","components":[{"kind":"boolean","value":false}]}),
+            |v| matches!(v, WitnessValue::Union { member, components, .. } if member == "Arm" && matches!(&components[..], [WitnessValue::Boolean(false)])),
+        ),
+        (
+            json!({"kind":"quantity","unit":declaration,"magnitude":{"kind":"rational","numerator":"1","denominator":"3"}}),
+            |v| matches!(v, WitnessValue::Quantity { magnitude: fsl_replay::QuantityMagnitude::Rational { numerator, denominator }, .. } if numerator.to_string() == "1" && denominator.to_string() == "3"),
+        ),
+        (
+            json!({"kind":"reference","universe":declaration,"object_type":declaration,"identity":[0,1,255]}),
+            |v| matches!(v, WitnessValue::Reference { identity, .. } if identity == &[0,1,255]),
+        ),
+    ];
+    for (value, oracle) in cases {
+        let raw = serde_json::to_vec(&value).unwrap();
+        let actual = read_corpus_witness_value(
+            &raw,
+            "/value",
+            &graph,
+            ReplayLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap_or_else(|error| panic!("{value}: {error:?}"));
+        assert!(
+            oracle(&actual),
+            "native representation must survive for {value}"
+        );
+    }
+    let noncanonical = br#"{"kind":"set","elements":[{"kind":"boolean","value":true},{"kind":"boolean","value":false}]}"#;
+    assert!(
+        matches!(
+            read_corpus_witness_value(
+                noncanonical,
+                "/set",
+                &graph,
+                ReplayLimits::default(),
+                &Cancel::new()
+            ),
+            Err(ReplayLeafReadError::Request { .. })
+        ),
+        "native canonical collection admission stays authoritative"
+    );
 }

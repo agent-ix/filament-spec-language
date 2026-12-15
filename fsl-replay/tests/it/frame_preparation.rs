@@ -398,8 +398,8 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
     let source = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.model.complete/v1\";\n\
         profile w = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
-        model Config = \"example/config-version\";\n\
         import \"test/clocklib\" as L;\n\
+        model Config = \"example/config-version\";\n\
         record Reading { level: Int[0, 9]; }\n\
         pre Guard using v on Config::ConfigVersion::attemptUpdate { true }\n\
         temporal UnitLate using w over (r: Reading) clock \"shared\" on origin { eventually[0,5] holds(r.level > 0) }\n";
