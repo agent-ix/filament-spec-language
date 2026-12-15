@@ -12,6 +12,8 @@
 
 use fsl_replay_base::shared_wire::request_clocks::RequestClocksExt as _;
 use std::collections::BTreeSet;
+#[cfg(test)]
+use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::TemporalProfile;

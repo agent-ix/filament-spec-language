@@ -10,6 +10,10 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::Value;
+#[cfg(test)]
+use crate::result::CauseCodecError;
+#[cfg(test)]
+use fsl_eval::temporal::TemporalOutcome;
 
 use super::wire::{present, Category, Disposition, Outcome, Stage};
 use crate::result::wire::temporal::{

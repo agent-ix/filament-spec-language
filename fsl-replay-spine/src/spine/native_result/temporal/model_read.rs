@@ -2,6 +2,8 @@
 //! Structural model-arm members of FR-267's temporal result reader.
 
 use fsl_replay_base::result::wire::fairness::EffectiveIdReadExt as _;
+#[cfg(test)]
+use crate::shared_wire::model_step::ModelTransitionRead;
 use filament_exact::{ObjectId, ObjectReference, UniverseId};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer};

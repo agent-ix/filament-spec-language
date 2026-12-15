@@ -96,6 +96,16 @@ pub mod scalar {
 }
 
 use filament_checked::integer_division::AdmittedIntegerDivision;
+#[cfg(test)]
+use bounds::ReplayLimits;
+#[cfg(test)]
+use fsl_semantics::check::admit_integer_division;
+#[cfg(test)]
+use limits::spine_limits::StageLimits;
+#[cfg(test)]
+use spine::compile::CompileUnit;
+#[cfg(test)]
+use spine::{ClauseRunStage, RunRequest};
 use fsl_replay_base::{
     bounds, fault, id_text, identity, limits, model_check, outcome, proof_result, reference_budget,
     reference_codec, refinement, request, result, shared_wire, witness,
