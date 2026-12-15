@@ -931,7 +931,7 @@ pub(crate) fn evaluate_state_clause_frame_with_points_diagnostic<
     result
 }
 
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FR-380-AC-7")]
 fn evaluate_state_clause_frame_diagnostic_using<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
@@ -3965,7 +3965,7 @@ fn evaluate_hyper_holds_inner(
 /// Original source clause admission, S6a dispatch and raw result adapter,
 /// with the explicitly lent ordinary native allocation capability.
 #[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23")]
-#[implements("FR-940-AC-78")]
+#[implements("FR-940-AC-78", "FR-380-AC-7")]
 pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
     package: &CheckedPackage,
     clause: &QualifiedName,

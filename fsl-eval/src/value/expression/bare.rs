@@ -1271,7 +1271,7 @@ pub(crate) fn evaluate_prepared_package_state_clause_frame_with_points_diagnosti
     result
 }
 
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FR-380-AC-7")]
 fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
@@ -1965,6 +1965,7 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
     run_state_clause(package, &clause, observations, types, meter, limits, allocation)
 }
 
+#[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23", "FR-380-AC-7")]
 fn run_state_clause(
     package: &BarePackage<'_>,
     clause: &fsl_package_read::BareStateClause,
