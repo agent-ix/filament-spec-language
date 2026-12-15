@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The pending-delivery-at-finish search of an every-behaviour global
-//! conformance claim (FR-896), its join with the model check's outcome and
-//! the replay of its counterexample.
+//! conformance claim (FR-896) and its join with the model check's outcome.
 
 mod bounded;
 
@@ -485,45 +484,6 @@ pub(super) fn with_pending_finish(
         Err(error) if holding => Err(Box::new(error.into_refusal())),
         Ok(PendingFinish::Cut { .. } | PendingFinish::Absent) | Err(_) => Ok(outcome),
     }
-}
-
-pub(super) fn replay_pending_finish<M: fsl_eval::simulation::protocol::MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    counterexample: &TemporalCounterexample<ProtocolTransition>,
-) -> bool {
-    if !matches!(counterexample.kind, CounterexampleKind::Deadlock) {
-        return false;
-    }
-    let Ok(initial) = system.try_initial() else {
-        return false;
-    };
-    let Some(mut state) = initial.into_iter().nth(counterexample.initial_state) else {
-        return false;
-    };
-    for step in &counterexample.prefix {
-        let Ok(expansion) = system.successors(&state) else {
-            return false;
-        };
-        let Some((_, next)) = expansion.successors.into_iter().find(|(transition, next)| {
-            if transition != &step.transition {
-                return false;
-            }
-            system
-                .state_key(next)
-                .is_ok_and(|(_, key)| key == step.post_state)
-        }) else {
-            return false;
-        };
-        state = next;
-    }
-    let Ok(expansion) = system.successors(&state) else {
-        return false;
-    };
-    system.has_pending_exactly_once_delivery(&state)
-        && expansion
-            .successors
-            .iter()
-            .any(|(transition, _)| transition.kind() == StepKind::Finish)
 }
 
 #[cfg(test)]

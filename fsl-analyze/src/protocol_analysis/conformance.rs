@@ -15,14 +15,13 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
     live_instance_bound, ProtocolRefusal, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
 };
-use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{
     AccountingError, AccountingSettlement, FingerprintAccounting, ItemAccounting,
 };
 use fsl_replay::outcome::recording_accounting::RecordingAccountingStorage;
 use fsl_replay::outcome::{ProtocolConformanceOutput, RecordingConformanceOutput};
-use fsl_replay::{CounterexampleKind, FamilyPayload, ReplayLimits, TerminalRecord};
+use fsl_replay::{FamilyPayload, ReplayLimits, TerminalRecord};
 use fsl_replay::{SeparatingWitnessRecordWire, TemporalCounterexample};
 use ix_trace_rs::implements;
 
