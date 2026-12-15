@@ -34,7 +34,7 @@ pub mod bare;
 #[doc(hidden)]
 pub mod bare_probability;
 #[cfg(feature = "std")]
-pub use bare_probability::ProbabilityReadFailure;
+pub use bare_probability::{ProbabilityPolicyRefusal, ProbabilityReadFailure};
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod bare_slot;

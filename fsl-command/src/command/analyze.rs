@@ -30,6 +30,7 @@ use ix_trace_rs::implements;
 use crate::replay_request::RequestDefect;
 use deadline::with_deadline;
 pub(super) use input_refusal::package_input_refusal;
+pub(super) use input_refusal::package_run_cause;
 pub(super) use input_refusal::preparation_cause;
 mod input_refusal;
 use execution::normalize_then_bind;
@@ -712,31 +713,6 @@ fn run_package_with<R>(
                 .map_err(|failure| package_run_cause(failure, package.package().name()))
         }
     })
-}
-
-#[implements("FR-620-AC-21")]
-#[implements("FR-940-AC-83")]
-pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
-    match failure {
-        PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
-        PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, *refusal),
-        PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::InvalidPackage,
-            cause: refusal.operation_effect_cause().map(str::to_owned),
-            pointer: None,
-            message: refusal.to_string(),
-        },
-        PackageRunError::Pending(pending) => RunCause::AnalyzeNotYetImplemented {
-            member: "package",
-            detail: pending.detail(),
-            locus: pending.locus(),
-            item: pending.item.map(Box::new),
-        },
-        PackageRunError::Document(error) => document_cause(error),
-        PackageRunError::Composition { node, refusal } => {
-            package_composition_cause(&node, &refusal)
-        }
-    }
 }
 
 /// A selected clause is distinct from an absent claim name, including when
@@ -3933,3 +3909,6 @@ fn loop_proof_projection_requires_fallback(
 
 #[cfg(test)]
 mod loop_proof_projection_fallback_tests;
+
+#[cfg(test)]
+mod probability_policy_fallback_tests;

@@ -4870,7 +4870,6 @@ baseline	fsl-semantics-model	field	model::state::ModelDeclarationTable::types
 baseline	fsl-semantics-model	field	model::state::StateModel::limits
 baseline	fsl-semantics-model	field	model::state::StateModel::observation_facts
 baseline	fsl-semantics-model	field	model::state::StateModel::types
-baseline	fsl-semantics-model	field	model::state::StateModel::views
 baseline	fsl-semantics-model	field	model::state::StateModelMembers::relationships
 baseline	fsl-semantics-model	field	model::state::StatePopulation::symmetric
 baseline	fsl-semantics-model	field	model::systems::ResolvedElement::key
@@ -9396,7 +9395,6 @@ baseline	fsl-package-read	method	bare_type_invariant::BareTypeInvariant::project
 baseline	fsl-package-read	method	bare_type_invariant::BareTypeInvariant::reads_self
 baseline	fsl-package-read	method	bare_world::BareWorld::enum_members
 baseline	fsl-package-read	method	bare_world::BareWorld::has_ieee_profile
-baseline	fsl-package-read	method	bare_world::BareWorld::read_dense_model_data
 baseline	fsl-package-read	method	bare_world::BareWorld::read_state_object_types
 baseline	fsl-package-read	method	bare_world::BareWorld::require_model_object_attributes
 baseline	fsl-package-read	method	bare_world::BareWorld::source_enums
@@ -9556,7 +9554,6 @@ baseline	fsl-package-read	reexport	BareTypeInvariant::projection
 baseline	fsl-package-read	reexport	BareTypeInvariant::reads_self
 baseline	fsl-package-read	reexport	BareWorld::enum_members
 baseline	fsl-package-read	reexport	BareWorld::has_ieee_profile
-baseline	fsl-package-read	reexport	BareWorld::read_dense_model_data
 baseline	fsl-package-read	reexport	BareWorld::read_state_object_types
 baseline	fsl-package-read	reexport	BareWorld::require_model_object_attributes
 baseline	fsl-package-read	reexport	BareWorld::source_enums
