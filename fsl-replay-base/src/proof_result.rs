@@ -2088,6 +2088,7 @@ impl<A, D> TerminalStorage<A, D> {
     /// The converter is called once, including when the original field is absent.
     /// This transfer allocates nothing itself and supplies no diagnostic completion
     /// or provenance authority; the converter retains its own admission policy.
+    #[implements("FR-226-AC-6", "FR-226-AC-16", "FR-1030-AC-13")]
     pub fn map_load_buffering_diagnostics<E>(
         self,
         convert: impl FnOnce(Option<D>) -> Option<E>,

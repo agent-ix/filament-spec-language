@@ -4697,6 +4697,7 @@ impl<Record> AnalyzeRecord<Record> {
 
     /// Map the original terminal once; dispositions keep their original owner.
     /// Every sibling field moves unchanged, without allocation or admission.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
     fn map_terminal<E>(self, convert: impl FnOnce(Record) -> E) -> AnalyzeRecord<E> {
         let Self {
             precomputed_outcome,
