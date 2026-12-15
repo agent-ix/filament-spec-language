@@ -700,6 +700,113 @@ fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison
 }
 
 #[test]
+#[trace("FR-1051-AC-43", "FR-991-AC-5")]
+fn global_settlement_retains_the_original_native_key_denial_on_both_routes() {
+    use filament_contract_model::{
+        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use std::error::Error;
+    use std::sync::{Arc, Mutex};
+
+    let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
+    let selected = selection_of(&case, "Fill");
+    crate::package_protocol_forms::with_routes(
+        &case.checked,
+        || case.subject("Fill"),
+        "Fill",
+        |source, package, _| {
+            for route in [source, package] {
+                for exhausted in [false, true] {
+                    let cancel = Cancel::new();
+                    let limits = ModelCheckLimits::default();
+                    let outcome = native_outcome(route, &cancel);
+                    assert!(
+                        matches!(&outcome, ModelCheckOutcome::Violated { counterexample, .. }
+                        if !counterexample.blocked.is_empty())
+                    );
+                    let work = if exhausted { 1 } else { 1_000_000_000 };
+                    let budget = Arc::new(Mutex::new(NativeJoinBudget::new(work, 1_000_000_000)));
+                    budget
+                        .lock()
+                        .unwrap()
+                        .accounted_charge(
+                            NativeJoinChargeKind::Work,
+                            1,
+                            NativeJoinLocus {
+                                source: NativeJoinLocusSource::Package,
+                                form: "global-settlement-prior-work",
+                            },
+                        )
+                        .expect("the same invocation has already paid one work unit");
+                    let before = budget.lock().unwrap().consumed();
+                    let mut native = crate::package_protocol_forms::copied_subject(route);
+                    native.model.simulation.input = native
+                        .model
+                        .simulation
+                        .input
+                        .clone()
+                        .with_reference_budget(Arc::clone(&budget), limits.identity);
+                    let checked = fsl_analyze::model_check::protocol_certificate_request(
+                        native,
+                        &[],
+                        ModelCheckItem::DeadlockFreedom,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .expect("the checked subject retains its original native ledger");
+                    assert!(Arc::ptr_eq(
+                        &checked.subject.model.reference_budget.as_ref().unwrap().0,
+                        &budget,
+                    ));
+                    let request = request(&checked.subject, &selected, &limits, &cancel);
+                    let settled =
+                        fsl_replay::settle_global_conformance(outcome, &request, &mut owner());
+                    if !exhausted {
+                        let record = settled
+                            .expect("funded global settlement reproduces the genuine violation");
+                        assert_eq!(record.label, ResultLabel::Refuted);
+                        assert!(record.counterexample.is_some());
+                        assert!(budget.lock().unwrap().consumed().work > before.work);
+                        continue;
+                    }
+                    let error =
+                        settled.expect_err("settlement preserves the original first native denial");
+                    let original = error
+                        .source()
+                        .and_then(|cause| cause.downcast_ref::<ReplayRefusal>())
+                        .expect("the settlement error carries the typed replay refusal");
+                    let ReplayRefusal::NativeProtocolKey(original) = original else {
+                        panic!(
+                            "the native key denial must not become a code-only row: {original:?}"
+                        );
+                    };
+                    let fsl_replay::NativeProtocolPrefixRefusal::Budget {
+                        denied,
+                        consumed,
+                        limits: native_limits,
+                        locus,
+                    } = original.as_ref()
+                    else {
+                        panic!("the original budget denial remains typed: {original:?}");
+                    };
+                    let ledger = budget.lock().unwrap();
+                    assert_eq!(ledger.consumed(), before);
+                    assert_eq!(*consumed, before);
+                    assert_eq!(Some(*denied), ledger.first_unpaid());
+                    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+                    assert_eq!(native_limits.work, 1);
+                    assert_eq!(native_limits.storage, ledger.storage_limit());
+                    assert_eq!(*locus, ledger.first_unpaid_locus());
+                    assert_eq!(locus.as_ref().unwrap().form, "global-protocol-state-key");
+                }
+            }
+        },
+    );
+}
+
+#[test]
 #[trace("FR-896-AC-14", "FR-991-AC-5")]
 fn every_original_pending_scan_poll_retains_its_cancel_cause_on_both_routes() {
     use std::sync::atomic::Ordering;
