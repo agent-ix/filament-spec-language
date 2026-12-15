@@ -3,8 +3,6 @@
 
 use ix_trace_rs::implements;
 
-#[cfg(feature = "test-support")]
-pub(crate) use fsl_engine_explicit::model_check::check_protocol_finalizing;
 pub use fsl_engine_explicit::model_check::manifest;
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use fsl_engine_explicit::model_check::scripted;

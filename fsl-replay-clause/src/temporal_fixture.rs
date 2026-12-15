@@ -253,7 +253,7 @@ pub(crate) fn try_clock_selections(
 ) -> Result<Vec<fsl_package_base::TemporalClockSelection>, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use fsl_forms::DeclarationForm;
-    use fsl_package::{ClockConfiguration, TemporalClockSelection};
+    use fsl_package::ClockConfiguration;
 
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,

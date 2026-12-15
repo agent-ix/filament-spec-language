@@ -52,7 +52,7 @@ use fsl_replay::{
 };
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::{
-    admit_integer_division, check_hyper_clauses, CheckCause, CheckedHyper, PackageDeclarations,
+    admit_integer_division, check_hyper_clauses, CheckCause, PackageDeclarations,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;

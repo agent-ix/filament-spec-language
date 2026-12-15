@@ -35,7 +35,7 @@ use fsl_replay::{
     check_protocol_closure, CertificateRule, CounterexampleKind, DisagreementCause,
     IncompleteCause, MemoryBound, MemoryBoundMember, ModelCheckItem, ModelCheckLimit,
     ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceObservation, ProofCertificate,
-    ProtocolCertificateRequest, Race, ResultLabel, TemporalCertificateCheck,
+    Race, ResultLabel, TemporalCertificateCheck,
     TemporalCounterexample, TerminalValue,
 };
 use fsl_route::deadlock::{
@@ -266,15 +266,6 @@ fn violated(
         panic!("{outcome:?}");
     };
     *counterexample
-}
-
-fn violated_ref(
-    outcome: &ModelCheckOutcome<ProtocolTransition>,
-) -> &TemporalCounterexample<ProtocolTransition> {
-    let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
-        panic!("{outcome:?}");
-    };
-    counterexample
 }
 
 /// The position the trace reaches by the step at `node`.

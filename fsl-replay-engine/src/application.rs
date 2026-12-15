@@ -631,6 +631,7 @@ fn reachable_composites(
 );
 
 test_support_public!(pub(crate),
+/// Resolve the nominal form shared by the declaration and its checked composite shape.
 fn nominal_declaration_form(
     form: filament_checked::model::type_node::CompositeForm,
     shape: &CompositeShape,
@@ -1018,13 +1019,16 @@ impl CheckedClosureHandle {
 
 #[cfg(feature = "test-support")]
 impl CheckedClosureHandle {
+    /// Borrow the original checked package retained by this fixture handle.
     pub fn fixture_package(&self) -> &Arc<CheckedPackage> { &self.package }
 }
 #[cfg(feature = "test-support")]
 impl CallableSelection {
+    /// Replace this fixture selection\'s callable key.
     pub fn replace_fixture_key(&mut self, key: NodeKey) { self.key = key; }
 }
 #[cfg(feature = "test-support")]
 impl NestedCallOccurrence {
+    /// Borrow the call node key retained by this fixture occurrence.
     pub fn fixture_node(&self) -> &NodeKey { &self.call_node }
 }

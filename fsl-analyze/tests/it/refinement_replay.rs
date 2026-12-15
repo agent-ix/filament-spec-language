@@ -793,13 +793,6 @@ fn a_loop_that_does_not_close_in_the_product_is_refused() {
     );
 }
 
-fn proved(certification: Certification) -> TerminalValue {
-    TerminalValue::Proved {
-        basis: ProofBasis::Exhaustive,
-        certification,
-    }
-}
-
 /// FR-144-AC-2 (TC-549 step 2) and FR-144-AC-7 (TC-556 step 5):
 /// `CasRefinesCounter` settles `proved`, `closed-scope`, `Uncertified`, its
 /// safety half `Certified` and its liveness half `Uncertified`; without its

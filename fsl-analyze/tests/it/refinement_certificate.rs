@@ -1423,7 +1423,7 @@ fn a_concrete_contract_over_the_budget_stops_the_check() {
             limit: ModelCheckLimit::EvaluationMeter {
                 counter: filament_exact::LimitKind::WorkUnits,
             },
-            value: b,
+            value: _b,
             required: None,
         })
     ));

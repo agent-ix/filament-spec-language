@@ -33,7 +33,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
 use fsl_eval::simulation::model::{read_clause, ClauseReading, PreparedClauseLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
-use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
+use fsl_eval::simulation::NotSimulated;
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
@@ -41,7 +41,7 @@ use fsl_semantics::model::state::StateObject;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
-use num_traits::{CheckedMul, One};
+use num_traits::One;
 
 use super::types::{
     Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanRules, PlanStep, PlanView,
