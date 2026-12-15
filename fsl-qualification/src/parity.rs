@@ -23,7 +23,6 @@ use fsl_eval::execution::{
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
 use fsl_foundation::QualifiedName;
 use fsl_foundation::SourceIdentity;
-use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_replay::spine::{
     admit_parsed_unit_list, package, parse, preflight_unit_list, select_units, AdmittedModels,
@@ -970,19 +969,19 @@ fn compare_unit(
             }
         }
 
-        compare_functions(
-            reference_prepared.as_ref(),
-            prepared.as_ref(),
+        compare_functions(FunctionComparison {
+            reference_prepared: reference_prepared.as_ref(),
+            prepared: prepared.as_ref(),
             choice,
             unit,
             seed,
             limits,
             cancel,
             report,
-            &reference_faults,
-            &call_limits,
+            reference_faults: &reference_faults,
+            call_limits: &call_limits,
             environment,
-        )?;
+        })?;
         for (clause_index, clause) in unit.clauses.iter().enumerate() {
             let Some(name) = QualifiedName::unqualified(&clause.name).ok() else {
                 continue;
@@ -1107,6 +1106,20 @@ fn selected_entries(unit: &ParityUnit) -> Vec<EntrySelection> {
     selections
 }
 
+struct FunctionComparison<'a> {
+    reference_prepared: &'a dyn PreparedEntries,
+    prepared: &'a dyn PreparedEntries,
+    choice: &'a ExecutionBackendChoice,
+    unit: &'a ParityUnit,
+    seed: u64,
+    limits: &'a ParityLimits,
+    cancel: &'a Cancel,
+    report: &'a mut BackendReport,
+    reference_faults: &'a std::collections::BTreeMap<usize, (CallFailure, Vec<Value>)>,
+    call_limits: &'a CallLimits,
+    environment: &'a ObjectEnvironment,
+}
+
 #[implements(
     "FR-295-AC-1",
     "FR-295-AC-2",
@@ -1114,19 +1127,20 @@ fn selected_entries(unit: &ParityUnit) -> Vec<EntrySelection> {
     "FR-295-AC-4",
     "FR-295-AC-6"
 )]
-fn compare_functions(
-    reference_prepared: &dyn PreparedEntries,
-    prepared: &dyn PreparedEntries,
-    choice: &ExecutionBackendChoice,
-    unit: &ParityUnit,
-    seed: u64,
-    limits: &ParityLimits,
-    cancel: &Cancel,
-    report: &mut BackendReport,
-    reference_faults: &std::collections::BTreeMap<usize, (CallFailure, Vec<Value>)>,
-    call_limits: &CallLimits,
-    environment: &ObjectEnvironment,
-) -> Result<(), ParityRefusal> {
+fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusal> {
+    let FunctionComparison {
+        reference_prepared,
+        prepared,
+        choice,
+        unit,
+        seed,
+        limits,
+        cancel,
+        report,
+        reference_faults,
+        call_limits,
+        environment,
+    } = request;
     for (function_index, function) in unit.functions.iter().enumerate() {
         let Some(name) = QualifiedName::unqualified(&function.name).ok() else {
             continue;

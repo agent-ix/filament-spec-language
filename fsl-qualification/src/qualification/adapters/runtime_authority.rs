@@ -19,7 +19,7 @@ use fsl_analyze::monitor_root::{
 use fsl_replay::{spine::SpineLimits, Cancel};
 use fsl_semantics::{
     library::LibraryName,
-    model::{intake, normalize::ModelRefusal},
+    model::normalize::ModelRefusal,
 };
 use ix_trace_rs::implements;
 

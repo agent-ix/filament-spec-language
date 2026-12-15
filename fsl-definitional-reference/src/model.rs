@@ -505,7 +505,7 @@ fn formula_holds(
     };
     match &checked.formula().nodes()[node.index()] {
         FormulaNode::Constant(value) => Ok(*value),
-        FormulaNode::Holds { .. } => {
+        FormulaNode::Holds => {
             let predicate = checked
                 .condition(node.index())
                 .ok_or_else(|| refuse("holds atom without a checked condition"))?;

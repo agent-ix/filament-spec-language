@@ -808,7 +808,7 @@ impl Printer<'_> {
                     // the comparison it wraps and prints as that comparison.
                     let inner = plan[1];
                     let own = inner.1.ok_or(CanonicalAtomError::OperandBinderScope)?;
-                    let mut needed = self.reads.get(&inner).cloned().ok_or_else(|| {
+                    let mut needed = self.reads.get(&inner).cloned().ok_or({
                         CanonicalAtomError::Malformed(Malformation::OperandBinderOutsideOrdering)
                     })?;
                     if !needed.remove(&own) {

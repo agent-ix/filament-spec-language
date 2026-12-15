@@ -11,7 +11,7 @@
 //! declaration's profile.
 
 use fsl_replay_base::shared_wire::request_clocks::RequestClocksExt as _;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::TemporalProfile;
@@ -25,7 +25,7 @@ use fsl_package_base::{ClockSelectionRefusal, EmitRefusal, TemporalClockSelectio
 use fsl_package_base::ClockSelectionCause;
 use ix_trace_rs::implements;
 
-use crate::shared_wire::request_clocks::{InvalidClock, RequestClocks};
+use crate::shared_wire::request_clocks::RequestClocks;
 use super::{region, CheckedUnit, CompileRefusal, ParsedUnitSource};
 
 #[derive(Clone, Copy)]

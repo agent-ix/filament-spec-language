@@ -9,7 +9,6 @@ use fsl_replay_base::result::wire::fairness::FairnessReadExt as _;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use serde_json::Value;
 
 use super::wire::{present, Category, Disposition, Outcome, Stage};
@@ -30,7 +29,6 @@ use crate::model_check::counterexample::{
 };
 use crate::result::terminal_data::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
-use crate::result::CauseCodecError;
 use crate::result::wire::fairness::nullable;
 pub(crate) use crate::result::wire::fairness::{fairness_wire, DeclarationKeyWire};
 pub use crate::result::wire::fairness::{
@@ -44,15 +42,12 @@ use fsl_foundation::progress::{
     ContradictedDimension, ObservedPosition, ProgressClosure, ProgressCompleteness,
     ProgressContradiction,
 };
-use fsl_eval::temporal::ObservedLocus;
-use fsl_eval::temporal::TemporalOutcome;
 use ix_trace_rs::implements;
 
 mod model_read;
 mod native_owned;
 pub(crate) use crate::shared_wire::model_step::ModelStepRead;
 pub(crate) use crate::shared_wire::model_step::ModelTransitionRead;
-pub(crate) use crate::shared_wire::model_step::StepTag;
 use crate::shared_wire::StateLocus;
 pub use model_read::ModelBindingRead;
 pub(super) use native_owned::decode_native;
@@ -528,7 +523,7 @@ pub fn verdict_wire(
                 return Err(NativeRunResultError::Counterexample);
             };
             (
-                retained_family_wire(cause, output_owner.as_deref_mut())?,
+                retained_family_wire(cause, output_owner)?,
                 None,
             )
         }

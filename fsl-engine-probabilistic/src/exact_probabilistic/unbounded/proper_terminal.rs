@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::exact_probabilistic::route::{ProbabilityFunding, ProbabilityOperations};
-use filament_exact::{IntegerDecimalBudget, RationalArithmetic, Reservation};
+use filament_exact::RationalArithmetic;
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget};
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use ix_trace_rs::implements;
@@ -72,12 +72,12 @@ pub fn solve<N: ProbabilityOperations>(
     product: &ProbProduct,
     terminal: &[Option<Rational>],
     objective: UnboundedObjective,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    controls: crate::exact_probabilistic::ExactProbabilityControls<'_, '_>,
     meter: &mut Meter,
     storage: &mut u64,
     operations: N,
 ) -> Result<UnboundedResult, UnboundedError> {
+    let crate::exact_probabilistic::ExactProbabilityControls { limits, cancel } = controls;
     if terminal.len() != product.states.len() {
         return Err(UnboundedError::InvalidState);
     }

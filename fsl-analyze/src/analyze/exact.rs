@@ -1985,8 +1985,10 @@ pub(super) fn on_each_window_document(
         system,
         timed,
         claim,
-        accounting::timed_model(accounting, limits),
-        cancel,
+        crate::exact_probabilistic::ExactProbabilityControls {
+            limits: accounting::timed_model(accounting, limits),
+            cancel,
+        },
         Some(false),
         crate::exact_probabilistic::TimedRoots {
             states: vec![start],

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1051's checked-expression interpreter for finite untimed state clauses.
 
-use filament_checked::model::timed::CheckedTimedModel;
 use std::collections::BTreeMap;
 
 use filament_checked::node::{Arithmetic, Connective, NodeKind, OrderedKind};
@@ -73,7 +72,7 @@ pub fn checked_support_probability(
         let mut bound = locals.to_vec();
         bound[parameter_slot] = support.value().0.clone();
         if evaluate_boolean(graph, predicate, &bound, pre_state, current_state)? {
-            probability = probability.add(&support.probability());
+            probability = probability.add(support.probability());
         }
     }
     Ok(probability)
@@ -198,7 +197,7 @@ pub fn checked_random_operation_mdp(
             let mass = distribution
                 .entry(destination)
                 .or_insert_with(|| Rational::from_integer(filament_exact::Integer::zero()));
-            *mass = mass.add(&support.probability());
+            *mass = mass.add(support.probability());
         }
         if distribution.is_empty() {
             return Err(unsupported("random operation disabled at a finite state"));
@@ -826,6 +825,7 @@ impl ReferenceClockState {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn clock_comparison(
     value: &Rational,
     operator: filament_checked::model::task::ClockOp,

@@ -909,8 +909,8 @@ pub struct ProtocolCheckSite {
 }
 
 impl CheckedUnit {
-    /// The shared checked package used by the evaluator's retained closure.
     test_support_public!(pub(crate),
+    /// The shared checked package used by the evaluator's retained closure.
     fn shared_package(&self) -> &Arc<pkg::CheckedPackage> {
         &self.package
     }
