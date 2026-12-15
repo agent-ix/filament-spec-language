@@ -53,6 +53,7 @@ fn rpc_empty_snapshot() -> Vec<u8> {
 /// replayed, certified witness `send` then `reply`; `Late` is unreachable
 /// within the server deadline and refutes.
 #[trace("TC-2412", "FR-852-AC-1")]
+#[trace("FR-289-AC-3")]
 #[trace("TC-2412", "FSpec-FR-712-AC-1")]
 #[trace("FR-621-AC-37")]
 #[test]
@@ -275,6 +276,7 @@ fn en_6_advertises_the_state_graph_forms() {
 /// subject's state-graph items settle on `en-1` over the digitized subject,
 /// the proof with basis `exhaustive`; EN-1 lists the forms.
 #[trace("TC-2412", "FR-852-AC-6")]
+#[trace("FR-289-AC-3")]
 #[trace("TC-2412", "FSpec-FR-712-AC-4")]
 #[test]
 fn digital_clocks_decide_timed_state_graph_items_on_en_1() {
@@ -2456,9 +2458,9 @@ impl NativeFr852Facts {
                 .state_graph
                 .as_ref()
                 .map(|graph| NativeFr852GraphFacts {
-                    label: graph.record.label,
-                    basis: graph.record.basis,
-                    execution: graph.record.execution,
+                    label: graph.record.label(),
+                    basis: graph.record.basis(),
+                    execution: graph.record.execution(),
                     has_counterexample: graph.counterexample.is_some(),
                 }),
         }

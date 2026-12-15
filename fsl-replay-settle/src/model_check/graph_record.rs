@@ -27,6 +27,16 @@ use super::settle::{row_inconclusive, row_proof};
 /// fn relabel(mut record: StateGraphRecord) { record.value = TerminalValue::Refuted; }
 /// ```
 ///
+/// ```compile_fail,E0451
+/// use fsl_replay_settle::model_check::graph_settle::StateGraphRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn shared(original: StateGraphRecord) -> StateGraphRecord {
+///     StateGraphRecord { value: TerminalValue::Shared(std::sync::Arc::new(TerminalValue::Refuted)), ..original }
+/// }
+/// ```
+///
 /// ```
 /// use fsl_replay_settle::model_check::graph_settle::StateGraphRecord;
 /// use fsl_replay_base::proof_result::TerminalValue;
