@@ -3249,6 +3249,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-255-AC-70", "FR-941-AC-16")]
     #[implements("FR-230-AC-78")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,

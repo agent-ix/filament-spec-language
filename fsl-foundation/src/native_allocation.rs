@@ -29,6 +29,7 @@ impl Reservation for NoQuotaReservation {
 ///
 /// # Errors
 /// Returns the unrepresentable capacity or the original physical request.
+#[implements("FR-286-AC-43")]
 pub fn try_grow_vec<T>(
     output: &mut Vec<T>,
     additional: usize,
