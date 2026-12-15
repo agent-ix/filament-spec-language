@@ -13,6 +13,10 @@ pub(crate) use crate::proof_result::bound_dimension::BoundDimension;
 pub(crate) use crate::proof_result::solver_basis::{
     ClaimHorizon, SolverCoverage, SolverMethod, SolverOutcome, SolverStop,
 };
+#[cfg(test)]
+pub(crate) use crate::proof_result::solver_basis::SolverHorizon;
+#[cfg(test)]
+use std::collections::BTreeSet;
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use ix_trace_rs::implements;
 

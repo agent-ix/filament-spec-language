@@ -23,6 +23,8 @@ use thiserror::Error;
 use super::{BudgetRefusal, InconclusiveCause, SolverBudget};
 use crate::proof_result::plugin_read::read_plugin_inconclusive_cause;
 use crate::proof_result::{PluginInconclusiveRefused, PluginResultRefusal};
+#[cfg(test)]
+use crate::proof_result::TerminalRecord;
 
 /// A package document that may nest as deeply as the admitted package does;
 /// dropped without recursing.
