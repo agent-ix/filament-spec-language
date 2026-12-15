@@ -743,10 +743,11 @@ mod tests {
         names
     }
 
-    /// The engine settings `analyze` accepts, and `monitor` beside routed items.
-    fn engine_names() -> Vec<&'static str> {
+    /// Only engine settings with a published default appear in fresh bounds.
+    fn default_engine_names() -> Vec<&'static str> {
         ENGINE_SETTINGS
             .iter()
+            .filter(|setting| setting.default_bound().is_some())
             .map(|setting| setting.name())
             .collect()
     }
@@ -783,7 +784,7 @@ mod tests {
             "emit.use_location_work_units",
             "emit.use_location_storage",
         ];
-        analyze.extend(engine_names());
+        analyze.extend(default_engine_names());
         assert_eq!(names(&CommandLimits::analyze()), expected(&analyze));
         assert_eq!(
             names(&CommandLimits::generate()),
@@ -801,7 +802,7 @@ mod tests {
                 "emit.use_location_work_units",
                 "emit.use_location_storage",
             ];
-            monitor.extend(engine_names());
+            monitor.extend(default_engine_names());
             expected(&monitor)
         });
         assert_eq!(
@@ -877,13 +878,57 @@ mod tests {
         assert_eq!(limits.subject.meter, published.subject.meter);
     }
 
-    /// FR-255-AC-49: `analyze` and `monitor` list `expansion.max_candidates`,
-    /// and take every engine bound an item reads.
+    #[trace("FR-255-AC-49")]
+    #[test]
+    fn spill_ceiling_overrides_only_the_effective_search_option() {
+        use fsl_analyze::analyze::DeadlineSupply;
+
+        let ceiling = Setting::ModelCheckSpillMemoryCeilingBytes;
+        for mut caller in [CommandLimits::analyze(), monitor(), CommandLimits::prove()] {
+            let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+            caller.apply_to_analyze(&mut limits);
+            assert_eq!(
+                limits
+                    .effective_model_check_search()
+                    .spill_memory_ceiling_bytes,
+                None
+            );
+            limits.model_check_search.spill_memory_ceiling_bytes = Some(777);
+            caller.apply_to_analyze(&mut limits);
+            assert_eq!(
+                limits
+                    .effective_model_check_search()
+                    .spill_memory_ceiling_bytes,
+                Some(777)
+            );
+            assert!(caller.set_bound(ceiling, 1024));
+            caller.apply_to_analyze(&mut limits);
+            assert_eq!(limits.engines.get(ceiling), Some(1024));
+            assert_eq!(
+                limits
+                    .effective_model_check_search()
+                    .spill_memory_ceiling_bytes,
+                Some(1024)
+            );
+            assert_eq!(
+                limits.model_check_search.spill_memory_ceiling_bytes,
+                Some(777)
+            );
+        }
+    }
+
+    /// FR-255-AC-49: the accepted setting names include optional engine bounds.
     #[trace("TC-721", "FR-255-AC-49")]
     #[test]
     fn analyze_lists_every_engine_setting_it_accepts() {
-        for limits in [CommandLimits::analyze(), monitor()] {
-            let listed = names(&limits);
+        for route in [
+            crate::command::RunRoute::Analyze,
+            crate::command::RunRoute::Monitor,
+        ] {
+            let listed: Vec<_> = crate::command::accepted_settings(route)
+                .into_iter()
+                .map(|setting| setting.name())
+                .collect();
             for name in [
                 "expansion.max_candidates",
                 "model_check.max_states",
@@ -896,6 +941,7 @@ mod tests {
                 "model_check.max_live_instances",
                 "model_check.max_store_buffer",
                 "model_check.max_messages",
+                "model_check.spill_memory_ceiling_bytes",
                 "hybrid.max_solver_steps",
                 "hybrid.max_solver_time",
                 "certificate_check.max_certificate_edges",
