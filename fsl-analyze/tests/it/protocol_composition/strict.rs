@@ -110,3 +110,33 @@ fn extra_step_member_escapes_the_tilde_in_its_pointer() {
         Some(0),
     );
 }
+
+#[trace("FR-941-AC-10")]
+#[test]
+fn interval_send_requires_the_count_and_a_complete_entry() {
+    let body =
+        super::order_protocol(true).replace("delivery exactly-once-premise", "delivery [1,1]");
+    let package = crate::litmus::package_called("analyze-unit", &body);
+    let steps = super::order_steps_over(&package, &[StepKind::Send]);
+    let trace = trace_document("interval", &steps);
+    let replay = |trace| super::replay_item_over("interval", &body, trace).item(0);
+    let emitted = replay(&trace);
+    assert_eq!(label(&emitted), "proved", "{emitted}");
+    for (parent, member) in [
+        ("/transition", "count"),
+        ("/send_record/entries/0", "outcome"),
+    ] {
+        let mut changed = trace.clone();
+        changed["prefix"][0]
+            .pointer_mut(parent)
+            .and_then(Value::as_object_mut)
+            .and_then(|object| object.remove(member))
+            .expect("a required member");
+        declined(
+            replay(&changed),
+            "missing-member",
+            &format!("/prefix/0{parent}/{member}"),
+            Some(0),
+        );
+    }
+}

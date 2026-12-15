@@ -97,6 +97,19 @@ undefined violation without accepting an undefined success or true violation.
   `post_state` is FSpec FR-331's `State`: a `key` that is not the canonical
   unpadded base64url of any octets is `invalid-value` at its `post_state/key`.
   The first defect in document order is reported.
+- **Strict input.** The reader SHALL reject duplicate member names at every
+  depth before constructing the replay prefix. Compare names after JSON
+  decoding. A duplicate is `invalid_runtime_input`/`duplicate-member`
+  at the repeated member, with the step position when inside the prefix.
+  All defect pointers use RFC 6901, encoding `~` as `~0` and `/` as `~1`
+  within a member name. Nested transition and send-record objects use
+  the same closed member tables as their writers (FSpec FR-425 and FR-426).
+  A well-shaped but disabled step remains a replay decision.
+- **Provision.** A supplied trace identity SHALL contain exactly two nonempty
+  strings, `authority` and `identity`. The command loader applies this rule to
+  the document declaration and any stated identity before resolving items,
+  reporting `invalid-request` at the offending provision member. A caller
+  supplying the trace directly receives the corresponding document defect.
 - **Replay.** A trace that reads SHALL then be replayed step by step as FR-217
   replays a counterexample. A step that is stale or not enabled at its
   pre-state, or whose recorded post-state, send record or finish summary differs from the
@@ -259,6 +272,10 @@ The order fixture is FR-636's.
 | FR-941-AC-7 | The worked canonical requirement selection, in both authored orders, reports the first `violated` or `undefined` clause in the admitted resolved-key order: with `K_F < K_U`, `Fails`'s position-0 `violated` disposition and formula counterexample, never `Undefined`'s diagnostic; with the opposite key order, `Undefined`'s position-0 undefined-evaluation locus and division-by-zero cause. Source and source-deleted package intakes select the same clause and evidence in each case; a preceding pending clause does not mask a later refutation, and all-holding requirements still settle `proved`. | Test |
 | FR-941-AC-8 | Source and admitted-package finite replay publish FSpec FR-520-AC-20's exact generic dispositions for empty, nonterminal and complete bare traces, malformed and stale traces, and undefined protocol expressions, without a synthetic temporal row. The shared reader round-trips the generic undefined violation and rejects the same undefined outcome as success, with truth true or with an added refusal. Required formulas retain their actual complete temporal disposition; terminal records, trace/step counts, counterexamples and replay status remain unchanged. | Test |
 | FR-941-AC-9 | The supplied `Placed`, `Got`, `Ship` trace with `recovery_summary` equal to `untriggered` on the finish wrapper replays. Removing the member, placing it on `Got` or supplying null declines with `missing-member`, `unknown-member` or `wrong-value-kind` respectively at that member. Substituting `recovered` declines with `invalid-value` at the finish position. | Test |
+| FR-941-AC-10 | Given a stale receive followed by a send, removing the send's message path or record channel, adding a member to its thread or send record, or mistyping its message ordinal or record payload declines the item before replay. The cause is respectively `missing-member`, `unknown-member` or `wrong-value-kind` at position 1 and the exact nested pointer. An interval send with one entry replays. Removing the transition count or the entry outcome instead declines at the missing member. | Test |
+| FR-941-AC-11 | Repeating `prefix` at the document root or repeating the first transition's `step` through an escaped spelling declines with `duplicate-member` at `/prefix` or `/prefix/0/transition/step`. Only the latter has position 0. | Test |
+| FR-941-AC-12 | An empty `authority` or `identity` in a provisioned trace refuses the request at `/documents/<index>/identity/<label>`. Direct reading reports `invalid-value` at `/identity/<label>`. | Test |
+| FR-941-AC-13 | The extra root member `extra/name` declines with `unknown-member` at `/extra~1name`. The extra first step member `extra~1name` declines at `/prefix/0/extra~01name` with position 0. | Test |
 
 ## Dependencies
 
