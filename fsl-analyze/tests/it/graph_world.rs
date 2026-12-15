@@ -227,6 +227,12 @@ pub(crate) struct GraphExtra {
 /// claims, and the provisioned documents and initial snapshots.
 pub(crate) type World = crate::shared_world::World<GraphExtra>;
 
+/// The original replay limits and output owner for one evidence read.
+pub(crate) struct GraphReplayControls<'owner> {
+    pub(crate) limits: ReplayLimits,
+    pub(crate) output_owner: &'owner mut fsl_foundation::budget::OutputAdmission,
+}
+
 impl World {
     /// The world of `model` with `body` after the unit header, and one
     /// initial snapshot per entry of `starts`, each `(key, [(field,
@@ -336,7 +342,7 @@ impl World {
         let population = json!({"population": self.extra.model.ident(self.extra.model.population),
             "complete": true, "objects": objects});
         self.documents
-            .write(name, &self.extra.model.package, vec![population])
+            .write(name, self.extra.model.package, vec![population])
     }
 
     /// The binding `analyze` takes over this world's subject, with the
@@ -372,7 +378,7 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: meter,
+                    meter,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -536,6 +542,10 @@ impl World {
 
     /// Run the native engine and pass only its raw evidence to independent
     /// settlement, retaining the original subject, clocks and resource owner.
+    #[expect(
+        clippy::result_large_err,
+        reason = "FR-169-AC-8 and FSpec-FR-331-AC-87 require the original graph evidence instance and stop to return without allocation on denial; preserve StateGraphPipelineRefusal's inline original-instance transport."
+    )]
     pub(crate) fn settle_requested_graph(
         &self,
         request: StateGraphRequest<'_>,
@@ -677,8 +687,10 @@ impl World {
             keys,
             document,
             keys,
-            limits,
-            output_owner,
+            GraphReplayControls {
+                limits,
+                output_owner,
+            },
         )
     }
 
@@ -718,9 +730,12 @@ impl World {
         identity_keys: &[&str],
         document: Vec<u8>,
         keys: &[&str],
-        limits: ReplayLimits,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        controls: GraphReplayControls<'_>,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
+        let GraphReplayControls {
+            limits,
+            output_owner,
+        } = controls;
         let original_source = self.package.checker_record().source();
         let source_bytes = fsl_analyze::analyze::copy_replay_documents(
             std::iter::once(self.extra.source.as_slice()),

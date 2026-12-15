@@ -38,6 +38,17 @@ use fsl_replay::{
 };
 use fsl_route::model_request::ModelRequest;
 
+type ScopedDiagnosticRecord = (
+    fsl_analyze::analyze::AnalyzeRecord<
+        fsl_replay::TerminalRecord<
+            fsl_eval::simulation::protocol::OwnedDiagnosticStream<fsl_replay::DiagnosticWhere>,
+        >,
+    >,
+    Option<Result<fsl_replay::OutcomeItem, fsl_replay::OutcomeItemError>>,
+    Option<fsl_replay::RecordedDiagnosticStream>,
+    Option<Result<fsl_replay::DiagnosticStreamReservation, fsl_foundation::budget::BudgetStop>>,
+);
+
 use crate::fill::Reached;
 use crate::litmus::{
     attempt, core, document, field, key, package, protocol_profiled_package, sb_unit,
@@ -170,7 +181,7 @@ impl Case {
                 diagnostics: &diagnostics,
                 output_owner,
             };
-            let terminal = fsl_analyze::model_check::check_protocol_finalizing_published(
+            fsl_analyze::model_check::check_protocol_finalizing_published(
                 ProtocolCheckRequest {
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
@@ -190,9 +201,7 @@ impl Case {
                 &cancel,
                 &mut finalizer,
             )
-            .expect("the actual original checker retains a protocol system for this fixture");
-            drop(finalizer);
-            terminal
+            .expect("the actual original checker retains a protocol system for this fixture")
         };
         (terminal, grant, applicable)
     }
@@ -206,16 +215,7 @@ impl Case {
         cancel: &Cancel,
         diagnostics: &fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'_>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> (
-        fsl_analyze::analyze::AnalyzeRecord<
-            fsl_replay::TerminalRecord<
-                fsl_eval::simulation::protocol::OwnedDiagnosticStream<fsl_replay::DiagnosticWhere>,
-            >,
-        >,
-        Option<Result<fsl_replay::OutcomeItem, fsl_replay::OutcomeItemError>>,
-        Option<fsl_replay::RecordedDiagnosticStream>,
-        Option<Result<fsl_replay::DiagnosticStreamReservation, fsl_foundation::budget::BudgetStop>>,
-    ) {
+    ) -> ScopedDiagnosticRecord {
         let engine = fsl_analyze::analyze::Engine::model_check().expect("actual EN-1 registry");
         fsl_analyze::analyze::settle_protocol_item_retaining_native(
             fsl_analyze::analyze::ProtocolItem {
@@ -1156,12 +1156,10 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                 .finish(original),
         };
         // This caller observes only the original terminal; move its stream once.
-        let terminal = terminal
-            .try_map_load_buffering_diagnostics(|previous| {
-                assert!(previous.is_none());
-                Ok::<_, (Option<RecordedDiagnosticStream>, core::convert::Infallible)>(Some(stream))
-            })
-            .expect("the original diagnostic stream moves into the existing terminal");
+        let terminal = terminal.map_load_buffering_diagnostics(|previous| {
+            assert!(previous.is_none());
+            Some(stream)
+        });
         Ok(terminal)
     }
 }
