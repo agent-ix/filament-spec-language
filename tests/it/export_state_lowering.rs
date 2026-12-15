@@ -415,6 +415,80 @@ fn enum_spec_models() -> Vec<(&'static str, &'static str, Vec<u8>)> {
     vec![("spec.json", refinement_cas::SPEC, enum_spec_doc())]
 }
 
+fn expected_enum_case_rows(owners: &[&str]) -> Vec<(String, String)> {
+    let mut expected = Vec::new();
+    for package in owners {
+        let identity = format!("ix://{package}/Tier");
+        let declaration = fsl_semantics::model::key::model_declaration_key(
+            package,
+            "model",
+            "variant_type",
+            &identity,
+        )
+        .expect("the enum declaration key");
+        let binding = fsl_foundation::node_wire::node_key_to_text(&declaration)
+            .expect("the enum declaration key has wire text");
+        for case in ["Gold", "Silver"] {
+            expected.push((format!("e_{case}"), binding.clone()));
+        }
+    }
+    expected.sort();
+    expected
+}
+
+fn assert_enum_case_rows(name_map: &[Value], owners: &[&str]) {
+    let actual: Vec<(String, String)> = name_map
+        .iter()
+        .filter_map(|entry| {
+            let name = entry["name"].as_str()?;
+            name.starts_with("e_").then(|| {
+                (
+                    name.to_owned(),
+                    entry["binding"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+        })
+        .collect();
+    assert_eq!(actual, expected_enum_case_rows(owners), "{name_map:?}");
+
+    let mut owner_by_binding = std::collections::BTreeMap::new();
+    for entry in name_map.iter().filter(|entry| {
+        entry["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("e_"))
+    }) {
+        let binding = entry["binding"].as_str().expect("the enum type binding");
+        let case = entry["name"].as_str().unwrap().strip_prefix("e_").unwrap();
+        let node: Value = serde_json::from_str(
+            entry["node"]
+                .as_str()
+                .expect("the enum value node is wire JSON"),
+        )
+        .expect("the enum value node parses");
+        assert_eq!(node["package"], "test:lowering:unit", "{entry}");
+        assert!(node["ordinal"].as_u64().is_some(), "{entry}");
+        let path = node["path"].as_array().expect("the enum value path");
+        assert_eq!(path.len(), 4, "{entry}");
+        assert_eq!(path[0], "value", "{entry}");
+        assert_eq!(path[1], "enum_value", "{entry}");
+        assert_eq!(path[3], case, "{entry}");
+        let owner = path[2]["node"]
+            .as_u64()
+            .expect("the declaration wire reference");
+        match owner_by_binding.entry(binding.to_owned()) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(owner);
+            }
+            std::collections::btree_map::Entry::Occupied(slot) => {
+                assert_eq!(*slot.get(), owner, "same declaration binding: {entry}");
+            }
+        }
+    }
+    let distinct_owners: std::collections::BTreeSet<u64> =
+        owner_by_binding.values().copied().collect();
+    assert_eq!(distinct_owners.len(), owners.len(), "{owner_by_binding:?}");
+}
+
 fn spec_member(profile: &str) -> Value {
     json!({"profile": profile, "obligations": ["Low"]})
 }
@@ -630,7 +704,7 @@ fn two_exported_object_types_frame_each_other() {
 }
 
 #[test]
-#[trace("FSpec-FR-812")]
+#[trace("FSpec-FR-814")]
 fn enum_fields_lower_to_finite_tla_values_and_lean_constructors() {
     let models = enum_spec_models();
     let (exit, tla_value) = exported(
@@ -641,24 +715,11 @@ fn enum_fields_lower_to_finite_tla_values_and_lean_constructors() {
     assert_eq!(exit, 0, "{tla_value}");
     let tla = text(&tla_value);
     let name_map = tla_value["export"]["name_map"].as_array().unwrap();
-    let enum_cases: Vec<&str> = name_map
-        .iter()
-        .filter_map(|entry| entry["name"].as_str())
-        .filter(|name| name.starts_with("e_ix_u3A_"))
-        .collect();
-    assert_eq!(enum_cases.len(), 2, "{name_map:?}");
-    assert!(enum_cases.iter().all(|name| tla.contains(name)), "{tla}");
-    for name in enum_cases {
-        let entry = name_map
-            .iter()
-            .find(|entry| entry["name"] == name)
-            .expect("enum case is in the name map");
-        assert!(
-            entry["node"].as_str().unwrap().contains("object_type"),
-            "{entry}"
-        );
-        assert_eq!(entry["binding"], entry["node"], "{entry}");
+    assert_enum_case_rows(name_map, &["example/counter-spec"]);
+    for case in ["Gold", "Silver"] {
+        assert!(tla.contains(&format!("\"e_{case}\"")), "{tla}");
     }
+    assert!(!tla.contains("e_ix_u3A_"), "{tla}");
 
     let (exit, lean_value) = exported(
         &models,
@@ -667,30 +728,31 @@ fn enum_fields_lower_to_finite_tla_values_and_lean_constructors() {
     );
     assert_eq!(exit, 0, "{lean_value}");
     let lean = text(&lean_value);
-    let lean_type = lean_value["export"]["name_map"]
-        .as_array()
-        .unwrap()
+    let lean_name_map = lean_value["export"]["name_map"].as_array().unwrap();
+    assert_enum_case_rows(lean_name_map, &["example/counter-spec"]);
+    let lean_type = lean_name_map
         .iter()
         .find_map(|entry| {
             entry["name"]
                 .as_str()
-                .filter(|name| name.starts_with("E_ix_u3A_"))
+                .filter(|name| name.starts_with("T_ix_u3A_"))
         })
         .expect("Lean enum type is in the name map");
-    let lean_cases: Vec<&str> = lean_value["export"]["name_map"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|entry| entry["name"].as_str())
-        .filter(|name| name.starts_with("e_ix_u3A_"))
-        .collect();
+    assert_eq!(
+        lean_type,
+        "T_ix_u3A__u2F__u2F_example_u2F_counter_u2D_spec_u2F_Tier"
+    );
     assert!(lean.contains(lean_type), "{lean}");
-    assert!(lean_cases.iter().all(|name| lean.contains(name)), "{lean}");
+    for case in ["Gold", "Silver"] {
+        assert!(lean.contains(&format!("| e_{case}")), "{lean}");
+    }
+    assert!(!lean.contains("E_ix_u3A_"), "{lean}");
+    assert!(!lean.contains("e_ix_u3A_"), "{lean}");
     assert!(lean.contains(&format!("fld_tier : {lean_type}")), "{lean}");
 }
 
 #[test]
-#[trace("FSpec-FR-812")]
+#[trace("FSpec-FR-814")]
 fn enum_names_and_name_map_preserve_distinct_declaration_owners() {
     let models = enum_collision_models();
     let unit = format!(
@@ -699,43 +761,43 @@ fn enum_names_and_name_map_preserve_distinct_declaration_owners() {
          invariant Low using m on Spec::Counter at current {{ self.value <= 2 }}\n\
          invariant High using m on Other::Gauge at current {{ self.value <= 2 }}\n"
     );
-    let (exit, value) = exported(
-        &models,
-        &unit,
-        &json!({"profile": "filament.output.lean4/v1", "obligations": ["Low", "High"]}),
-    );
-    assert_eq!(exit, 0, "{value}");
-    let name_map = value["export"]["name_map"].as_array().unwrap();
-    let enum_types: Vec<&str> = name_map
-        .iter()
-        .filter_map(|entry| entry["name"].as_str())
-        .filter(|name| name.starts_with("E_ix_u3A_"))
-        .collect();
-    let enum_cases: Vec<&str> = name_map
-        .iter()
-        .filter_map(|entry| entry["name"].as_str())
-        .filter(|name| name.starts_with("e_ix_u3A_"))
-        .collect();
-    assert_eq!(enum_types.len(), 2, "{name_map:?}");
-    assert_ne!(enum_types[0], enum_types[1], "{name_map:?}");
-    assert_eq!(enum_cases.len(), 4, "{name_map:?}");
-    assert_eq!(
-        enum_cases
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len(),
-        4
-    );
-    let target = text(&value);
-    assert!(
-        enum_types.iter().all(|name| target.contains(name)),
-        "{target}"
-    );
-    assert!(
-        enum_cases.iter().all(|name| target.contains(name)),
-        "{target}"
-    );
+    for profile in ["filament.output.tla2/v1", "filament.output.lean4/v1"] {
+        let (exit, value) = exported(
+            &models,
+            &unit,
+            &json!({"profile": profile, "obligations": ["Low", "High"]}),
+        );
+        assert_eq!(exit, 0, "{profile}: {value}");
+        let name_map = value["export"]["name_map"].as_array().unwrap();
+        assert_enum_case_rows(name_map, &["example/counter-spec", "example/other-spec"]);
+        let target = text(&value);
+        assert!(!target.contains("E_ix_u3A_"), "{target}");
+        assert!(!target.contains("e_ix_u3A_"), "{target}");
+        if profile.contains("tla") {
+            assert!(target.contains("\"e_Gold\""), "{target}");
+            assert!(target.contains("\"e_Silver\""), "{target}");
+        } else {
+            let type_names: Vec<&str> = name_map
+                .iter()
+                .filter_map(|entry| entry["name"].as_str())
+                .filter(|name| name.starts_with("T_ix_u3A_"))
+                .collect();
+            assert_eq!(
+                type_names,
+                [
+                    "T_ix_u3A__u2F__u2F_example_u2F_counter_u2D_spec_u2F_Tier",
+                    "T_ix_u3A__u2F__u2F_example_u2F_other_u2D_spec_u2F_Tier",
+                ],
+                "each enum declaration has a full owner type name: {name_map:?}"
+            );
+            for type_name in type_names {
+                assert!(target.contains(type_name), "{target}");
+            }
+            for case in ["Gold", "Silver"] {
+                assert!(target.contains(&format!("| e_{case}")), "{target}");
+            }
+        }
+    }
 }
 
 /// Population bounds (`bound`, FSpec FR-812-AC-6) are not lowered, so an
