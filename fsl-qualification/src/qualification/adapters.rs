@@ -205,9 +205,21 @@ struct Inputs<'a> {
 
 impl<'a> Inputs<'a> {
     fn read(vector: &'a Vector, root: &Path) -> Result<Self, Failure> {
+        Self::read_files(
+            &vector.input.files,
+            root,
+            vector.subject.operation == Operation::Replay,
+        )
+    }
+
+    fn read_files(
+        files: &'a [InputFile],
+        root: &Path,
+        allow_unreadable_bytes: bool,
+    ) -> Result<Self, Failure> {
         let mut inputs = Vec::new();
         let mut unreadable_bytes = Vec::new();
-        for file in &vector.input.files {
+        for file in files {
             let read = || -> Result<Vec<u8>, Failure> {
                 let path = fs::canonicalize(root.join(&file.path))
                     .map_err(|error| Failure::io(&file.path, error.to_string()))?;
@@ -221,10 +233,7 @@ impl<'a> Inputs<'a> {
             };
             match read() {
                 Ok(bytes) => inputs.push((file, bytes)),
-                Err(error)
-                    if file.kind == InputKind::Bytes
-                        && vector.subject.operation == Operation::Replay =>
-                {
+                Err(error) if file.kind == InputKind::Bytes && allow_unreadable_bytes => {
                     unreadable_bytes.push((file.path.as_str(), error.message))
                 }
                 Err(error) => return Err(error),
@@ -284,6 +293,11 @@ impl<'a> Inputs<'a> {
             .filter(|(file, _)| file.kind == InputKind::Model)
             .map(|(_, bytes)| bytes.as_slice())
     }
+}
+
+pub(super) fn admits_monitor_batch(root: &Path, input: &super::Input) -> bool {
+    Inputs::read_files(&input.files, root, false)
+        .is_ok_and(|inputs| native_monitor::is_valid_batch(&inputs))
 }
 
 /// Execute a corpus native-compile request through the public command route.

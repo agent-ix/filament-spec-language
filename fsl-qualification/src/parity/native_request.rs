@@ -135,6 +135,19 @@ pub(super) fn build(
             }
         };
         if document.get("format").and_then(Value::as_str)
+            == Some(fsl_foundation::wire_format::WireFormat::MonitorRequest.as_str())
+        {
+            let input = crate::qualification::Input {
+                files: serde_json::from_value(Value::Array(files.to_vec()))
+                    .map_err(|_| UnbuildableCause::InvalidCall(path.to_owned()))?,
+            };
+            return if crate::qualification::admits_monitor_batch(root, &input) {
+                Ok(NativeCase::NotSelected)
+            } else {
+                Err(UnbuildableCause::InvalidCall(path.to_owned()))
+            };
+        }
+        if document.get("format").and_then(Value::as_str)
             != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
             && !crate::runtime_owner_input::selects(&document)
         {
@@ -672,7 +685,7 @@ mod corpus_subject_tests {
             serde_json::to_vec(&json!({"vectors":vectors})).unwrap(),
         )
         .unwrap();
-        let cases = super::super::corpus_units(root.path(), &Cancel::new()).unwrap();
+        let cases = super::super::corpus_units(root.path(), &Cancel::new(), None).unwrap();
         assert_eq!(cases.units.len(), 1, "the function still builds");
         assert_eq!(cases.units[0].id, "function");
         assert_eq!(cases.not_selected, 2);

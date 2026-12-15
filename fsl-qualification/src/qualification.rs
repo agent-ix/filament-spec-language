@@ -17,9 +17,15 @@ use crate::error::{Error, Result};
 use crate::Outcome;
 
 mod adapters;
+
+pub(crate) fn admits_monitor_batch(root: &Path, input: &Input) -> bool {
+    adapters::admits_monitor_batch(root, input)
+}
 pub mod runtime_i11;
 #[cfg(feature = "test-support")]
 pub mod runtime_owner_test_fixture;
+#[cfg(test)]
+mod scoped_parity_tests;
 #[cfg(feature = "test-support")]
 pub mod specialized_test_fixture;
 
@@ -764,6 +770,36 @@ pub struct PreparedCorpus {
     default_scope: bool,
 }
 
+/// Vector identities admitted for every part of one qualification execution.
+pub(crate) struct ResolvedSelection {
+    vector_ids: BTreeSet<String>,
+}
+
+impl ResolvedSelection {
+    fn resolve(prepared: &PreparedCorpus) -> Self {
+        Self {
+            vector_ids: prepared
+                .corpus
+                .vectors
+                .iter()
+                .filter(|vector| {
+                    prepared.scope_ids.contains(&vector.capability_id)
+                        && vector
+                            .applicability
+                            .consumer_types
+                            .contains(&vector.subject.consumer_type)
+                        && is_fsl_subject(&vector.subject)
+                })
+                .map(|vector| vector.id.clone())
+                .collect(),
+        }
+    }
+
+    pub(crate) fn contains(&self, vector_id: &str) -> bool {
+        self.vector_ids.contains(vector_id)
+    }
+}
+
 /// Qualification over the preflight corpus and the selected lifecycle matrix.
 pub(crate) fn execute_with_parts(
     fspec: &Path,
@@ -774,7 +810,8 @@ pub(crate) fn execute_with_parts(
 }
 
 /// Runs the `parity` part over the corpus directory it is given.
-pub(crate) type ParityRunner<'a> = &'a dyn Fn(&Path) -> Result<crate::qualify::PartReport>;
+pub(crate) type ParityRunner<'a> =
+    &'a dyn Fn(&Path, &ResolvedSelection) -> Result<crate::qualify::PartReport>;
 
 /// Execute with an optional test-only parity runner. Production callers pass
 /// `None`; test-support substitution does not enter the command-line parser.
@@ -805,13 +842,10 @@ pub(crate) fn execute_with_host(
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution> {
     let prepared = prepare(fspec, operands)?;
-    require_analysis_host(&prepared, analysis)?;
+    let selection = ResolvedSelection::resolve(&prepared);
+    require_analysis_host(&prepared, &selection, analysis)?;
     if prepared.corpus.vectors.iter().any(|vector| {
-        prepared.scope_ids.contains(&vector.capability_id)
-            && vector
-                .applicability
-                .consumer_types
-                .contains(&vector.subject.consumer_type)
+        selection.contains(&vector.id)
             && adapters::requires_i11_caller(vector, &prepared.corpus_root)
     }) {
         return Err(Error::QualificationHostRefusal {
@@ -821,6 +855,7 @@ pub(crate) fn execute_with_host(
     }
     execute_prepared(
         prepared,
+        &selection,
         matrix,
         parity_runner,
         |vector, root, limits, overrides, schemas| {
@@ -839,9 +874,11 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     caller: &C,
 ) -> Result<Execution> {
     let prepared = prepare(fspec, operands)?;
-    require_analysis_host(&prepared, analysis)?;
+    let selection = ResolvedSelection::resolve(&prepared);
+    require_analysis_host(&prepared, &selection, analysis)?;
     execute_prepared(
         prepared,
+        &selection,
         matrix,
         parity_runner,
         |vector, root, limits, overrides, schemas| {
@@ -865,15 +902,12 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
 )]
 fn require_analysis_host(
     prepared: &PreparedCorpus,
+    selection: &ResolvedSelection,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<()> {
     if analysis.is_none()
         && prepared.corpus.vectors.iter().any(|vector| {
-            prepared.scope_ids.contains(&vector.capability_id)
-                && vector
-                    .applicability
-                    .consumer_types
-                    .contains(&vector.subject.consumer_type)
+            selection.contains(&vector.id)
                 && (vector.subject.operation == Operation::Analyze
                     && matches!(
                         vector.subject.consumer_type,
@@ -912,6 +946,7 @@ fn require_analysis_host(
 )]
 fn execute_prepared(
     prepared: PreparedCorpus,
+    selection: &ResolvedSelection,
     matrix: Option<&[crate::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
     mut run_vector: impl FnMut(
@@ -942,13 +977,7 @@ fn execute_prepared(
     let mut vector_counts = BTreeMap::<String, BTreeMap<String, ClassVectorCounts>>::new();
     let mut outputs = BTreeMap::new();
     for vector in &corpus.vectors {
-        if !scope_ids.iter().any(|id| id == &vector.capability_id)
-            || !vector
-                .applicability
-                .consumer_types
-                .contains(&vector.subject.consumer_type)
-            || !is_fsl_subject(&vector.subject)
-        {
+        if !selection.contains(&vector.id) {
             continue;
         }
         let (report, bytes) = run_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
@@ -1032,9 +1061,9 @@ fn execute_prepared(
     }];
     parts.push(crate::qualify::lifecycle_part(matrix));
     parts.push(if let Some(runner) = parity_runner {
-        runner(&corpus_root)?
+        runner(&corpus_root, selection)?
     } else {
-        crate::qualify::parity_part(&corpus_root)?
+        crate::qualify::parity_part(&corpus_root, selection)?
     });
     let qualified = parts.iter().all(crate::qualify::PartReport::passed);
     let report = Report {
@@ -2084,7 +2113,7 @@ mod tests {
             "--capability".into(),
             "CAP-F".into(),
         ];
-        let parity = |_corpus: &std::path::Path| {
+        let parity = |_corpus: &std::path::Path, _selection: &super::ResolvedSelection| {
             Ok(crate::qualify::PartReport {
                 part: "parity",
                 result: crate::qualify::PartResult::Passed,
@@ -2209,7 +2238,7 @@ mod tests {
         // The parity part is stubbed and the lifecycle matrix is empty: the
         // generated parity run and the lifecycle matrix each need more than
         // 512 KiB of stack in a debug build and have no part in the oracle path.
-        let parity = |_corpus: &std::path::Path| {
+        let parity = |_corpus: &std::path::Path, _selection: &super::ResolvedSelection| {
             Ok(crate::qualify::PartReport {
                 part: "parity",
                 result: crate::qualify::PartResult::Passed,

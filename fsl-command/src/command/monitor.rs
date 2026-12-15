@@ -1301,6 +1301,19 @@ pub struct MonitorPreparation<'a> {
     target_preparer: &'a mut TargetPreparer<'a>,
 }
 
+/// Admit the shape of an executable batch request without reading dependencies
+/// or starting a monitor. Qualification uses the command owner's strict reader
+/// to distinguish a nonfunction batch from a malformed parity input.
+///
+/// # Errors
+/// Returns the monitor request's ordinary intake refusal for a malformed
+/// envelope, missing batch members or invalid typed request fields.
+pub fn validate_batch_request(bytes: &[u8]) -> std::result::Result<(), Box<RunError>> {
+    super::request_shape::admit(super::request_shape::Family::Run, bytes)
+        .and_then(|_| super::request::<wire::MonitorRequest>(bytes).map(drop))
+        .map_err(|cause| RunError::unlocated(fsl_replay::Operation::Monitor, cause))
+}
+
 impl<'a> MonitorPreparation<'a> {
     /// Construct the preparation handoff for one monitor request.
     pub fn new(caller: &'a CommandLimits, target_preparer: &'a mut TargetPreparer<'a>) -> Self {

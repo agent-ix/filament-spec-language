@@ -522,7 +522,11 @@ mod tests {
             },
         }];
         assert!(matches!(
-            qualification::require_analysis_host(&prepared, None),
+            qualification::require_analysis_host(
+                &prepared,
+                &qualification::ResolvedSelection::resolve(&prepared),
+                None,
+            ),
             Err(crate::error::Error::QualificationHostRefusal {
                 cause: crate::error::QualificationCause::MissingAnalysisHost,
                 locus: crate::error::QualificationLocus::AnalysisHost

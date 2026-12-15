@@ -420,7 +420,7 @@ pub fn run_parity(
     cancel: &Cancel,
 ) -> Result<ParityReport, ParityRefusal> {
     let interpreter = Interpreter;
-    run_with_reference(&interpreter, backends, inputs, limits, cancel)
+    run_with_reference(&interpreter, backends, inputs, limits, cancel, None)
 }
 
 /// Test-only parity entry point that substitutes the reference evaluator.
@@ -432,7 +432,36 @@ pub fn run_parity_with_reference(
     limits: &ParityLimits,
     cancel: &Cancel,
 ) -> Result<ParityReport, ParityRefusal> {
-    run_with_reference(reference, backends, inputs, limits, cancel)
+    run_with_reference(reference, backends, inputs, limits, cancel, None)
+}
+
+pub(crate) fn run_selected(
+    backends: &[BackendEntry<'_>],
+    inputs: &ParityInputs,
+    limits: &ParityLimits,
+    cancel: &Cancel,
+    selection: &crate::qualification::ResolvedSelection,
+) -> Result<ParityReport, ParityRefusal> {
+    run_with_reference(
+        &Interpreter,
+        backends,
+        inputs,
+        limits,
+        cancel,
+        Some(selection),
+    )
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn run_selected_with_reference(
+    reference: &dyn SuppliedBackend,
+    backends: &[BackendEntry<'_>],
+    inputs: &ParityInputs,
+    limits: &ParityLimits,
+    cancel: &Cancel,
+    selection: &crate::qualification::ResolvedSelection,
+) -> Result<ParityReport, ParityRefusal> {
+    run_with_reference(reference, backends, inputs, limits, cancel, Some(selection))
 }
 
 struct ParityFunction {
@@ -494,6 +523,7 @@ fn run_with_reference(
     inputs: &ParityInputs,
     limits: &ParityLimits,
     cancel: &Cancel,
+    selection: Option<&crate::qualification::ResolvedSelection>,
 ) -> Result<ParityReport, ParityRefusal> {
     if backends.is_empty() {
         return Err(ParityRefusal::EmptyScope);
@@ -502,7 +532,7 @@ fn run_with_reference(
         return Err(ParityRefusal::Cancelled);
     }
 
-    let corpus = corpus_units(&inputs.corpus, cancel)?;
+    let corpus = corpus_units(&inputs.corpus, cancel, selection)?;
     let not_selected = corpus.not_selected;
     #[allow(unused_mut)]
     let mut units = corpus.units;
@@ -1508,7 +1538,11 @@ enum CorpusCase {
 /// refuses the run, its vector ids included: a selected vector that cannot be
 /// built is listed.
 #[implements("FR-563-AC-12", "FR-563-AC-18")]
-fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefusal> {
+fn corpus_units(
+    path: &Path,
+    cancel: &Cancel,
+    selection: Option<&crate::qualification::ResolvedSelection>,
+) -> Result<CorpusUnits, ParityRefusal> {
     let corpus_path = path.join("complete-v1.json");
     let corpus_bytes = std::fs::read(&corpus_path)
         .map_err(|_| ParityRefusal::UnreadableCorpus(corpus_path.clone()))?;
@@ -1536,6 +1570,9 @@ fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefus
     let schemas = CallSchemas::published();
     for (id, vector) in identified {
         check_cancel(cancel)?;
+        if selection.is_some_and(|selection| !selection.contains(id)) {
+            continue;
+        }
         let selected = vector
             .pointer("/subject/consumer_type")
             .and_then(|value| value.as_str())

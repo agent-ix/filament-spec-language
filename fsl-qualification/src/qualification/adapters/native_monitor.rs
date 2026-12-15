@@ -163,31 +163,7 @@ pub(super) fn execute(
             "expected native-monitor/1 request",
         ));
     }
-    let request = document.get("request").and_then(Value::as_object);
-    let mut references = Vec::new();
-    if let Some(records) = request
-        .and_then(|request| request.get("records"))
-        .and_then(Value::as_str)
-    {
-        references.push((records.to_owned(), "/request/records".to_owned()));
-    }
-    if let Some(observations) = request
-        .and_then(|request| request.get("observations"))
-        .and_then(Value::as_object)
-    {
-        for (key, value) in observations {
-            let Some(path) = value.as_str() else {
-                continue;
-            };
-            references.push((
-                path.to_owned(),
-                format!("/request/observations/{}", pointer_segment(key)),
-            ));
-        }
-    }
-    let mut file_references = Vec::new();
-    collect_file_references_with_pointers(&document, "", &mut file_references);
-    references.extend(file_references);
+    let references = listed_references(&document);
     validate_references(inputs, file, &references)?;
     let additional_references: Vec<String> =
         references.iter().map(|(path, _)| path.clone()).collect();
@@ -259,6 +235,50 @@ pub(super) fn execute(
         bytes: Some(encoded),
         partition: super::partition(category),
     })
+}
+
+pub(super) fn is_valid_batch(inputs: &Inputs<'_>) -> bool {
+    let Ok(Some((file, bytes))) = request(inputs) else {
+        return false;
+    };
+    if fsl_command::command::monitor::validate_batch_request(bytes).is_err() {
+        return false;
+    }
+    let Ok(document) = fsl_foundation::unique_json::read(bytes) else {
+        return false;
+    };
+    validate_references(inputs, file, &listed_references(&document)).is_ok()
+}
+
+fn listed_references(document: &Value) -> Vec<(String, String)> {
+    let request = document.get("request").and_then(Value::as_object);
+    let mut references = Vec::new();
+    for member in ["records", "ledger", "state"] {
+        if let Some(path) = request
+            .and_then(|request| request.get(member))
+            .and_then(Value::as_str)
+        {
+            references.push((path.to_owned(), format!("/request/{member}")));
+        }
+    }
+    if let Some(observations) = request
+        .and_then(|request| request.get("observations"))
+        .and_then(Value::as_object)
+    {
+        for (key, value) in observations {
+            let Some(path) = value.as_str() else {
+                continue;
+            };
+            references.push((
+                path.to_owned(),
+                format!("/request/observations/{}", pointer_segment(key)),
+            ));
+        }
+    }
+    let mut file_references = Vec::new();
+    collect_file_references_with_pointers(document, "", &mut file_references);
+    references.extend(file_references);
+    references
 }
 
 #[implements("FR-350-AC-34")]
