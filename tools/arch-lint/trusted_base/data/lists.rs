@@ -85,6 +85,8 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay_spine::spine::lifecycle::select",
 ];
 pub(super) const B12_TYPE_ITEMS: &[&str] = &[
+    "fsl_replay_settle::settle::premise::TransferPremiseValue",
+    "fsl_replay_settle::settle::premise::PremiseDecision",
     "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
     "fsl_eval_kernel::automaton::capture_vector::CaptureVector",
     "fsl_eval_kernel::automaton::capture_vector::CapturedLane",
@@ -609,6 +611,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity::clause", "C-3"),
     ("fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity::subjects", "C-3"),
     ("fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity::instance", "C-3"),
+    ("fsl_replay_settle::settle::premise::PremiseDecision::value", "C-3"),
+    ("fsl_replay_settle::settle::premise::PremiseDecision::transfer_context", "C-3"),
+    ("fsl_replay_settle::settle::premise::PremiseDecision::matches_original", "C-3"),
+    ("fsl_replay_settle::settle::premise::PremiseDecision::request_index", "C-3"),
     ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceSettlement::observation", "C-3"),
     ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceSettlement::into_observation", "C-3"),
     ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceReplayResult::settlement", "C-3"),

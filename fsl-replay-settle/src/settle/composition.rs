@@ -75,7 +75,6 @@ pub fn settle_package_component_refutation(
         )?
         || context.claim().node() != &selected.node
         || context.claim().origin() != &Origin::new(Role::new("claim"), 0)
-        || (context.stutter_closure() && !selected.stutter_closure)
     {
         return Err(ComponentRefutationRefusal::Binding(
             "admitted owner, clause or mode",
@@ -202,18 +201,6 @@ pub fn settle_source_component_refutation(
     if !same_bytes(model.as_bytes(), component.subject.model.as_bytes(), output)? {
         return Err(ComponentRefutationRefusal::Binding("source selected model"));
     }
-    let clause = composition
-        .clauses()
-        .iter()
-        .find(|clause| &clause.reference == selected)
-        .ok_or(ComponentRefutationRefusal::Slot)?;
-    // An ordinary reproduced lasso remains a failed liveness guarantee:
-    // closure adds behaviors; it does not remove that actual counterexample.
-    // A closure-stutter witness still requires the checked liveness form.
-    if context.stutter_closure()
-        && clause.form != filament_semantic_value::fairness::PropertyForm::Liveness {
-        return Err(ComponentRefutationRefusal::Binding("source property mode"));
-    }
     same_subject(context, binding, output)?;
     crate::settling::admit_transfer_context(
         package.checked().package_name(),
@@ -258,6 +245,13 @@ fn native_refutation(
         || context.abstract_initial().is_some()
     {
         return Err(ComponentRefutationRefusal::Premise);
+    }
+    // Assume-guarantee slots execute their declared clause ordinarily.
+    // This projection holds no trace to distinguish a closure-only failure.
+    if context.stutter_closure() {
+        return Err(ComponentRefutationRefusal::Binding(
+            "ordinary component mode",
+        ));
     }
     Ok(context)
 }

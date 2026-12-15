@@ -2426,7 +2426,7 @@ fn a_composition_outside_the_rule_scope_settles_unsupported_before_its_premises(
 /// EN-1's `Grows` refuted only after the certificate-check replay
 /// reproduces the lasso it wrote, and the native item carries that
 /// reproduced lasso and replay, with no certification of its own.
-#[trace("FR-1044-AC-19", "TC-3307")]
+#[trace("FR-1044-AC-19", "TC-3307", "FR-289-AC-3", "FR-940-AC-64")]
 #[test]
 fn a_real_liveness_refutation_refutes_the_composition() {
     let ws = Workspace::new("compose-ac19-live");
@@ -2434,8 +2434,8 @@ fn a_real_liveness_refutation_refutes_the_composition() {
     let source = analyze(&path);
     let package = analyze(&package_handoff(&ws, &path));
     assert_eq!(
-        source.document()["items"],
-        package.document()["items"],
+        without_run(&source.document()["items"]),
+        without_run(&package.document()["items"]),
         "source: {}; package: {}",
         source.document(),
         package.document()

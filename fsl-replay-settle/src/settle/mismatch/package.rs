@@ -236,7 +236,6 @@ pub(super) fn check(
 pub(in crate::settle) struct ComponentFacts<'a> {
     pub(in crate::settle) owner: &'a filament_contract_model::CheckedPackageV2,
     pub(in crate::settle) node: NodeKey,
-    pub(in crate::settle) stutter_closure: bool,
 }
 
 struct Read<'a> {
@@ -562,14 +561,12 @@ fn read<'a, 'p>(
             if !same_model {
                 return Err(PackageMismatchRefusal::Selection);
             }
-            let property = form
-                .property_form_with_budget(work.budget)?
-                .ok_or(PackageMismatchRefusal::Selection)?;
+            if form.property_form_with_budget(work.budget)?.is_none() {
+                return Err(PackageMismatchRefusal::Selection);
+            }
             Some(ComponentFacts {
                 owner: selected.owner.package(),
                 node: selected.reference.node,
-                stutter_closure: property
-                    == filament_semantic_value::fairness::PropertyForm::Liveness,
             })
         } else {
             None
