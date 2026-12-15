@@ -25,34 +25,6 @@ fn assert_policy(error: ProbabilityReadFailure, claim: &OccurrenceKey, keys: &Wi
     assert_eq!(keys.key(&policy.node).unwrap(), *claim.node());
 }
 
-fn export_decoder_fixture(
-    directory: &std::path::Path,
-    admitted: &CheckedPackageV2,
-    emission: &Emission,
-    documents: &[Vec<u8>],
-    original: &mut filament_contract_model::NativeJoinBudget,
-) {
-    std::fs::create_dir_all(directory).unwrap();
-    std::fs::write(directory.join("package.json"), emission.package().bytes()).unwrap();
-    let identities =
-        crate::emit::identity_rows::identity_rows(emission, admitted, original).unwrap();
-    std::fs::write(
-        directory.join("identities.json"),
-        identities.to_bytes(admitted).unwrap(),
-    )
-    .unwrap();
-    let equality =
-        crate::emit::equality_reader::equality_witness(emission, admitted, original).unwrap();
-    std::fs::write(
-        directory.join("equality.json"),
-        equality.to_bytes(admitted).unwrap(),
-    )
-    .unwrap();
-    for (index, document) in documents.iter().enumerate() {
-        std::fs::write(directory.join(format!("domain-{index}.json")), document).unwrap();
-    }
-}
-
 fn emitted(claims: &[&str], clocks: bool) -> (Arc<CheckedPackageV2>, Emission) {
     let (document, unit) = timed_claims_source_in("time Config dense unit ms;", claims);
     emitted_models(&unit, &[clock_document(&document, clocks)])
@@ -526,26 +498,6 @@ fn a_package_root_clock_predicate_reads_the_selected_timed_place() {
         "probabilistic Alpha using tm on Config over (c: Config::ConfigVersion) under Steady on origin { expected elapsed until holds(c.alpha >= 3 ms) <= 5 ms }",
     ];
     let (admitted, emission) = emitted(&claims, true);
-    if let Some(directory) = std::env::var_os("QSL4817_DECODER_FIXTURE_DIRECTORY") {
-        let directory = std::path::PathBuf::from(directory);
-        let (document, _) = timed_claims_source_in("time Config dense unit ms;", &claims);
-        let mut original = V2ReadLimits::fixture().native_join_budget();
-        export_decoder_fixture(
-            &directory.join("places"),
-            &admitted,
-            &emission,
-            &[clock_document(&document, true)],
-            &mut original,
-        );
-        let (foreign, foreign_emission, documents) = two_models();
-        export_decoder_fixture(
-            &directory.join("foreign"),
-            &foreign,
-            &foreign_emission,
-            &documents,
-            &mut original,
-        );
-    }
     prepared(&admitted, &emission, |bare, timed, keys, preparation| {
         for name in ["Zebra", "Alpha"] {
             let occurrence = occurrence(bare, name);

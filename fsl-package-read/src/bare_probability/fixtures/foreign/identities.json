@@ -1,0 +1,67 @@
+{
+  "format": "filament.checked-handoff.identities/7",
+  "declarations": [
+    {
+      "structural_node": {
+        "package": "example/config-version",
+        "path": [
+          "model",
+          "object_type",
+          "ix://example/config-version/ConfigVersion"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "example/config-version",
+      "form": "object_type",
+      "original_identity": "ix://example/config-version/ConfigVersion",
+      "exact_identity": {
+        "kind": "object",
+        "value": {
+          "chain": [
+            {
+              "node": "ix://example/config-version/ConfigVersion",
+              "package": "example/config-version"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "structural_node": {
+        "package": "example/other-config",
+        "path": [
+          "model",
+          "object_type",
+          "ix://example/other-config/ConfigVersion"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "example/other-config",
+      "form": "object_type",
+      "original_identity": "ix://example/other-config/ConfigVersion",
+      "exact_identity": {
+        "kind": "object",
+        "value": {
+          "chain": [
+            {
+              "node": "ix://example/other-config/ConfigVersion",
+              "package": "example/other-config"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "fields": [],
+  "source_records": [],
+  "source_tuples": [],
+  "source_unions": [],
+  "source_enums": [],
+  "source_objects": [],
+  "source_operations": [],
+  "model_enum_declarations": [],
+  "model_enum_members": [],
+  "model_enum_shapes": [],
+  "model_tuples": [],
+  "model_unions": []
+}

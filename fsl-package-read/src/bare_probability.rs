@@ -36,6 +36,8 @@ use crate::{BarePackage, BareStatePredicate, TimedModelNodes};
 use ix_trace_rs::{implements, string_edge};
 
 mod clock;
+#[cfg(test)]
+mod clock_tests;
 mod projection;
 
 /// An admitted representation whose analysis is excluded by package policy.

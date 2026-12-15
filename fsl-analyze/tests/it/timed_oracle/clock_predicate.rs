@@ -804,17 +804,15 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
             &mut preparation,
         )
         .expect("the original graph prepares");
-        let timed_nodes = fsl_package::TimedModelNodes::from_admitted_funded(
-            bare.package(),
-            &mut preparation,
-        )
-        .expect("the original timed projection prepares");
+        let timed_nodes =
+            fsl_package::TimedModelNodes::from_admitted_funded(bare.package(), &mut preparation)
+                .expect("the original timed projection prepares");
         bare.probability_claim_form(&occurrence, &timed_nodes, &timed_keys, &mut preparation)
     } {
-        Err(fsl_package::ProbabilityReadFailure::Form(BareClauseRefusal::Pending {
-            fact, ..
-        })) => {
-            assert_eq!(fact, "probabilistic-clock-predicate");
+        Err(fsl_package::ProbabilityReadFailure::Policy(policy)) => {
+            assert_eq!(policy.fact, "probabilistic-clock-predicate");
+            assert_eq!(policy.construct, TimedConstruct::ClockReadingPredicate);
+            assert_eq!(bare.node_key(&policy.node).unwrap(), *occurrence.node());
         }
         other => panic!("typed pending, got {other:?}"),
     }
