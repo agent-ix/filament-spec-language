@@ -4483,7 +4483,9 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
     );
     let native = keys.each_ref().map(|item| {
         fsl_replay::TerminalRecord::proved(
-            fsl_replay::RequestIndex::new(item.request_index),
+            fsl_replay::RequestIndex::new(
+                usize::try_from(item.request_index).expect("the fixture request index fits usize"),
+            ),
             fsl_foundation::BackendId::new("public-provider"),
             1,
         )
