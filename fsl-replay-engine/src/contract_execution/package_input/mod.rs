@@ -14,7 +14,6 @@ use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{AnalysisView, BarePackage};
 use fsl_replay_base::contract_check::vocabulary::ContractSimulationData;
 use fsl_replay_base::refinement::package::vocabulary::{OpenArgumentRows, PackageRefinement};
-use fsl_route::request::ExtentClassification;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
@@ -39,7 +38,7 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
         occurrence: &OccurrenceKey,
         abstract_initial: Vec<DocumentRef>,
         position_limit: u64,
-    ) -> Result<(Self, ExtentClassification), OperationContractFact> {
+    ) -> Result<Self, OperationContractFact> {
         if occurrence.origin().role().as_str() != CheckedOccurrenceRole::Generated.as_wire() {
             return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
         }
@@ -76,22 +75,17 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
         if ordinal > super::refinement_kernel::step_mappings(&refinement).count() {
             return Err(OperationContractFact::GeneratedRefinementOrdinalIsOutsideItsStepFamily);
         }
-        let extent = facts
-            .extents
-            .get(ordinal)
-            .ok_or(OperationContractFact::GeneratedRefinementExtent)?;
-        let extent = ExtentClassification::of(extent);
-        Ok((
-            Self {
-                family,
-                ordinal: occurrence.origin().ordinal(),
-                refinement,
-                facts,
-                input,
-                abstract_initial,
-            },
-            extent,
-        ))
+        if facts.extents.get(ordinal).is_none() {
+            return Err(OperationContractFact::GeneratedRefinementExtent);
+        }
+        Ok(Self {
+            family,
+            ordinal: occurrence.origin().ordinal(),
+            refinement,
+            facts,
+            input,
+            abstract_initial,
+        })
     }
 
     /// Borrow the original typed rows without making another family or owner.
@@ -114,6 +108,11 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
     }
     pub(super) fn ordinal(&self) -> u64 {
         self.ordinal
+    }
+
+    /// The acquired query's original domain extent, before route classification.
+    pub fn extent(&self) -> &fsl_semantics::family::ClaimExtent {
+        &self.facts.extents[self.ordinal as usize]
     }
 }
 

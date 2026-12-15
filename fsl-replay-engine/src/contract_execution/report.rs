@@ -177,7 +177,6 @@ fn package_record<'r, 'p>(
     use filament_contract_model::CheckedOccurrenceRole;
     use fsl_replay_base::contract_check::vocabulary::ContractSubject;
     use fsl_replay_base::proof_result::claim_forms::ContractForm;
-    let package = owner.package();
     if request.claim.origin().role().as_str() != CheckedOccurrenceRole::Generated.as_wire() {
         if simulation.is_some() {
             return Err(ContractRefusal::Admission);

@@ -190,7 +190,7 @@ impl<'a> PackageOperationContractInput<'a> {
         abstract_initial: Vec<DocumentRef>,
         position_limit: u64,
     ) -> Result<Self, OperationContractFact> {
-        let (simulation, extent) = PackageSimulationInput::from_package(
+        let simulation = PackageSimulationInput::from_package(
             package,
             input,
             declaration,
@@ -198,6 +198,7 @@ impl<'a> PackageOperationContractInput<'a> {
             abstract_initial,
             position_limit,
         )?;
+        let extent = ExtentClassification::of(simulation.extent());
         let claim = package_simulation_claim(occurrence);
         Ok(Self::Simulation {
             claim,
