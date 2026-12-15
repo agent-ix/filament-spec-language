@@ -1964,6 +1964,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         }
     }
 
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
     fn policy_elapsed<'step>(
         &mut self,
         policy: usize,
@@ -2003,6 +2004,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         "FSpec-FR-803-AC-3",
         "FSpec-FR-803-AC-8"
     )]
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-1")]
     fn policy_advance(
         &mut self,
         policy: usize,

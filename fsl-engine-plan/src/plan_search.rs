@@ -1344,6 +1344,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
 
     /// Admit a fixed action sequence's complete probabilistic support.
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    #[implements("FSpec-FR-808-AC-1")]
     fn admit_scenarios(
         &mut self,
         parent: usize,

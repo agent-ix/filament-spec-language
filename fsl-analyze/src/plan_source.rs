@@ -120,6 +120,7 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     ) -> Result<MonitorStep, Self::Stop> {
         PlanRules::policy_start(rules, policy, state)
     }
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-1")]
     fn policy_advance(
         &self,
         rules: &mut CheckedPlanReader<'a>,
@@ -320,6 +321,7 @@ pub(crate) fn stop_cause(
 }
 
 #[implements("FR-755-AC-2")]
+#[implements("FR-1012-AC-19")]
 pub(crate) fn checker_stop_cause(
     stop: fsl_replay::PlanCertificateCheckStop,
 ) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
