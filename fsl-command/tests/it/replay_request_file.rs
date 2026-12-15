@@ -574,7 +574,7 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
         "backend":"controlled-frame-boundary", "state_environment":[], "accounting_limits":{},
         "stage_limits":{}, "supplied_limits":null,"object_environment":null,"declared_domains":[],
         "byte_provision":[
-            {"authority":identity.authority(),"identity":identity.identity(),"bytes_path":"unit.native"},
+            {"authority":identity.authority,"identity":identity.identity,"bytes_path":"unit.native"},
             {"authority":"model","identity":config_version::PACKAGE_IDENTITY,"bytes_path":"model.json"}
         ]
     });
