@@ -78,8 +78,22 @@ fn with_input<T>(
     run: impl FnOnce(PackageModelInput<'_>, SharedBudget) -> T,
 ) -> T {
     let emit = fsl_package::EmitLimits::fixture();
-    let emission = fsl_package::emit(&world.package, &fsl_package::EmitRequest::original(emit))
-        .expect("the checked fixture emits its actual package bytes");
+    let graph = world.package.checker_record();
+    let selections = [fsl_package::temporal_clock_selection(
+        graph.source().clone(),
+        graph.temporal_clause_facts()[0].span(),
+        filament_contract_model::ClockConfiguration::EventPosition {
+            sequence_authority: "model-steps".into(),
+        },
+    )];
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::original(emit)
+        },
+    )
+    .expect("the checked fixture emits with its genuine event-position clock selection");
     let limits = fsl_package::V2ReadLimits::fixture();
     let read = fsl_package::read_evaluation_emission(
         &world.package,
