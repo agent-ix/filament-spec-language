@@ -344,10 +344,11 @@ fn step_profile_plan_tails_agree_between_source_and_strict_package_runs() {
                     "eventually[0,4] holds(c.number = 2)"
                 };
                 let unit = format!(
-                    "language \"ix:native\" edition \"1-draft\"; profile t = \"{profile}\"; \
+                    "language \"ix:native\" edition \"1-draft\"; \
+                     profile v = \"filament.value.complete/v1\"; profile t = \"{profile}\"; \
                      model M = \"test/plan-tail\"; type Lengths = Int[1,1]; \
                      temporal Policy using t over (c: M::Counter) clock \"model-steps\" on origin {{ {formula} }} \
-                     synthesis Reach using t grammar M::Counter domain Lengths satisfies {{ true }};"
+                     synthesis Reach using v grammar M::Counter domain Lengths satisfies {{ true }};"
                 );
                 std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
                 let models = json!([{"format":"semantic-ir/2.0.0", "source":source("model.json")}]);
