@@ -189,7 +189,7 @@ fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_
 }
 
 #[test]
-#[trace("FR-621-AC-34", "FR-255-AC-69", "FSpec-FR-331-AC-75")]
+#[trace("FR-621-AC-34", "FR-255-AC-71", "FSpec-FR-331-AC-75")]
 fn spill_ceiling_selection_distinguishes_invariants_from_named_operations() {
     use fsl_command::command::{self, CommandLimits};
     use fsl_foundation::RequestIndex;

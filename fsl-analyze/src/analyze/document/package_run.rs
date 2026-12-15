@@ -701,7 +701,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-621-AC-42")]
 #[implements("FR-940-AC-28")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
-#[implements("FR-255-AC-69", "FSpec-FR-331-AC-75")]
+#[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,

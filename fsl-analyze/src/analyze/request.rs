@@ -610,7 +610,7 @@ pub struct NegotiatedItem {
 ///
 /// # Errors
 /// Returns the shared binding or missing-provision refusal before any item runs.
-#[implements("FR-255-AC-69")]
+#[implements("FR-255-AC-71")]
 pub fn analyze(
     package: &fsl_package::CheckedPackage,
     request: &super::AnalyzeRequest<'_>,

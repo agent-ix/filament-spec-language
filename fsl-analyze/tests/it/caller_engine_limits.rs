@@ -109,7 +109,7 @@ fn a_caller_model_check_state_bound_stops_the_item() {
 }
 
 #[trace("TC-3245", "FR-255-AC-49", "FR-255-AC-12", "FR-621-AC-37")]
-#[trace("FR-255-AC-69")]
+#[trace("FR-255-AC-71")]
 #[test]
 fn caller_spill_ceiling_reaches_en1_and_names_the_denied_bound() {
     let ws = Workspace::new("caller-spill-ceiling");
@@ -149,7 +149,7 @@ fn caller_spill_ceiling_reaches_en1_and_names_the_denied_bound() {
     }
 }
 
-#[trace("TC-3245", "FR-255-AC-69")]
+#[trace("TC-3245", "FR-255-AC-71")]
 #[test]
 fn caller_spill_ceiling_bounds_every_search_in_source_and_package_requests() {
     let ws = Workspace::new("caller-spill-mixed");
@@ -200,7 +200,7 @@ fn assert_spill_stops(path: &Path, count: usize) {
     fsl_replay::read_outcome_document(&run.stdout).expect("canonical mixed spill stops");
 }
 
-#[trace("TC-3245", "FR-255-AC-69")]
+#[trace("TC-3245", "FR-255-AC-71")]
 #[test]
 fn caller_spill_ceiling_refuses_no_search_before_negotiation() {
     let ws = Workspace::new("caller-spill-no-search");
@@ -248,7 +248,7 @@ fn assert_unsupported_spill(path: &Path) {
     assert!(message.contains(setting.name()), "{document}");
 }
 
-#[trace("TC-721", "FR-255-AC-69")]
+#[trace("TC-721", "FR-255-AC-71")]
 #[test]
 fn caller_spill_ceiling_bounds_both_review_and_temporal_searches() {
     let ws = Workspace::new("caller-spill-review");
@@ -297,7 +297,7 @@ fn caller_spill_ceiling_bounds_both_review_and_temporal_searches() {
     assert_spill_stops(&path, 2);
 }
 
-#[trace("TC-3245", "FR-255-AC-69")]
+#[trace("TC-3245", "FR-255-AC-71")]
 #[test]
 fn caller_spill_ceiling_leaves_value_validity_alone_beside_an_applicable_search() {
     let ws = Workspace::new("caller-spill-value");

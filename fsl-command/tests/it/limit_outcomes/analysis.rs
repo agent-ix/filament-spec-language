@@ -43,7 +43,7 @@ fn analyze(path: &Path, phase: Phase) -> Outcome {
 
 #[test]
 #[trace("FR-285-AC-3")]
-#[trace("TC-721", "FR-255-AC-69")]
+#[trace("TC-721", "FR-255-AC-71")]
 fn analyze_protocol_limits() {
     use fsl_foundation::{Setting, SettingName};
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -85,7 +85,7 @@ fn analyze_protocol_limits() {
 
 #[test]
 #[trace("FR-285-AC-3")]
-#[trace("FR-255-AC-1", "FR-255-AC-50", "FR-255-AC-69")]
+#[trace("FR-255-AC-1", "FR-255-AC-50", "FR-255-AC-71")]
 fn monitor_limits() {
     use fsl_analyze::analyze::ENGINE_SETTINGS;
     use fsl_foundation::{Setting, SettingName};
