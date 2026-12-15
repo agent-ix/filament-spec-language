@@ -119,6 +119,7 @@ without claiming a certificate route:
 | `fsl_replay_settle::model_check::hyper_settle::settle_package_hyper_check` | Original admitted package scope and independent replay. |
 | `fsl_replay_settle::model_check::graph_settle::settle_state_graph` | Original graph owner, instance and evidence request. |
 | `fsl_replay_settle::model_check::graph_settle::settle_graph_refutation` | Original timed graph candidate, checked occurrence, native reading and resources; one independent replay and private closed-record issuance. |
+| `fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion` | Owned private state-graph certificate completion retaining its original checked request, original witness replay DATA and invocation resources; same completion returned on denial, fixed native proof issuance after its actual Accepted/Holds decision and independent replay. Full input traversal remains in force. |
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement` | Original refinement replay request and native certificate. |
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety` | Original refinement request for its safety half. |
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement_with_assumption_replay` | One original request for refinement and assumption evidence. |
