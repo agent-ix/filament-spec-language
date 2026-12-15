@@ -10,6 +10,41 @@ use serde_json::json;
 
 use super::*;
 
+fn assert_handed_off_accounting<Record>(
+    mut record: crate::analyze::AnalyzeRecord<Record>,
+    accounting: Result<
+        fsl_replay::outcome::accounting::ItemAccounting,
+        fsl_replay::outcome::accounting::AccountingError,
+    >,
+    index: RequestIndex,
+    entry: &str,
+    result_record: bool,
+) {
+    use fsl_replay::outcome::accounting::AccountingSettlement;
+
+    *record.accounting = accounting;
+    let retained = record
+        .accounting
+        .as_ref()
+        .as_ref()
+        .expect("restored accounting");
+    assert_eq!(retained.request_index(), index.get() as u64, "{entry}");
+    assert_eq!(
+        retained.settled_by(),
+        if result_record {
+            AccountingSettlement::Result
+        } else {
+            AccountingSettlement::Disposition
+        },
+        "the entry keeps its result or identity-only disposition"
+    );
+    assert_eq!(
+        retained.spill_memory_ceiling_bytes(),
+        result_record.then_some(4096),
+        "{entry} retains producer spill for results and keeps dispositions identity-only"
+    );
+}
+
 #[trace("FR-226-AC-13", "FR-621-AC-37")]
 #[test]
 fn native_main_record_returns_seeded_accounting_for_each_early_entry() {
@@ -121,35 +156,25 @@ fn native_main_record_returns_seeded_accounting_for_each_early_entry() {
             .expect("seeded accounting")
             .set_spill_memory_ceiling(4096)
             .expect("valid spill ceiling");
-        let mut record = finalizer
-            .main_record(result, None, Some(&mut accounting))
-            .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"));
-
-        assert!(
-            finalizer.accounting_handed_off,
-            "{entry} reports the borrow"
-        );
-        *record.accounting = accounting;
-        let retained = record
-            .accounting
-            .as_ref()
-            .as_ref()
-            .expect("restored accounting");
-        assert_eq!(retained.request_index(), index.get() as u64, "{entry}");
-        assert_eq!(
-            retained.settled_by(),
-            if result_record {
-                AccountingSettlement::Result
-            } else {
-                AccountingSettlement::Disposition
-            },
-            "the entry keeps its result or identity-only disposition"
-        );
-        assert_eq!(
-            retained.spill_memory_ceiling_bytes(),
-            result_record.then_some(4096),
-            "{entry} retains producer spill for results and keeps dispositions identity-only"
-        );
+        if entry.starts_with("unprepared") {
+            let (record, _, _, _) = finalizer
+                .unprepared(result, Some(&mut accounting))
+                .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"));
+            assert!(
+                finalizer.accounting_handed_off,
+                "{entry} reports the borrow"
+            );
+            assert_handed_off_accounting(record, accounting, index, entry, result_record);
+        } else {
+            let record = finalizer
+                .main_record(result, None, Some(&mut accounting))
+                .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"));
+            assert!(
+                finalizer.accounting_handed_off,
+                "{entry} reports the borrow"
+            );
+            assert_handed_off_accounting(record, accounting, index, entry, result_record);
+        }
     }
 }
 
