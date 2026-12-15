@@ -280,6 +280,31 @@ fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_per
 
 #[test]
 #[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
+fn public_step_boundary_rejects_empty_rows_after_actual_request_certification() {
+    let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
+    with_request(&world, |request| {
+        let selected = crate::refinement_proofs::smt_request(request);
+        let cancel = Cancel::new();
+        let certification = fsl_replay::certify_step_records(
+            &selected,
+            None,
+            &CertificateCheckLimits::default(),
+            &cancel,
+            owner(),
+        )
+        .expect("the real checked refinement emits Initial and seven rows");
+        assert!(matches!(
+            fsl_replay::settle_step_records(&[], certification, &[], None, None),
+            Err(StepSimulationRefusal::RecordCount {
+                expected: 8,
+                given: 0
+            })
+        ));
+    });
+}
+
+#[test]
+#[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
 fn native_hypothesis_issuance_preserves_unproved_and_foreign_owner_results() {
     let body = format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter());
     let world = World::new(&body);
