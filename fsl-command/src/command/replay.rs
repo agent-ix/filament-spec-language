@@ -210,19 +210,8 @@ pub(super) fn run_bytes(
                 })?;
             let row: Value = serde_json::from_str(&row).map_err(RunCause::Output)?;
             let outcome = fsl_replay::OutcomeDocument::from_replay_with_row(&result, row.clone());
-            // FR-862 treats a reproduced counterexample as a successful
-            // replay command; the row keeps its violation category.
-            let exit_code = match &result {
-                fsl_replay::ReplayResult::Input(arm)
-                    if arm.settlement()
-                        == fsl_replay::InputSettlement::ReproducedWithoutWitness =>
-                {
-                    0
-                }
-                _ => outcome.category().exit_code(),
-            };
             Ok(RunResult {
-                exit_code,
+                exit_code: outcome.category().exit_code(),
                 value: NativeResult::replay_document(json!({ "results": [row] })),
                 outcome: Some(outcome),
                 requirements: None,

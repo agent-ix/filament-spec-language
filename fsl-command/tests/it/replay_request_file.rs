@@ -7,6 +7,7 @@
 use crate::command_harness::{compile_file, run_file, Output};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::SourceIdentity;
+use fsl_inspect::{render_outcome, RenderForm};
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::{
     call_site, DependencyEntryWire, DependencyInput, QualifiedName, ReplayLimits, ReplayPackage,
@@ -513,7 +514,7 @@ fn counterexample_request(directory: &Path) -> PathBuf {
 }
 
 #[test]
-#[trace("FR-862-AC-9", "FR-098-AC-2")]
+#[trace("FR-862-AC-9", "FR-862-AC-16", "FR-098-AC-2", "FR-865-AC-6")]
 fn a_reproduced_input_counterexample_is_a_successful_replay() {
     let directory = tempfile::tempdir().unwrap();
     let path = counterexample_request(directory.path());
@@ -525,7 +526,7 @@ fn a_reproduced_input_counterexample_is_a_successful_replay() {
     let row = &result.value.as_value()["results"][0];
     assert_eq!(row["arm"], "input", "{row}");
     assert_eq!(row["value"], false, "{row}");
-    let outcome = result.outcome.expect("a replay outcome");
+    let outcome = result.outcome.as_ref().expect("a replay outcome");
     assert_eq!(
         (
             row["settlement"].as_str(),
@@ -540,6 +541,41 @@ fn a_reproduced_input_counterexample_is_a_successful_replay() {
             0
         ),
         "{row}"
+    );
+    let sources = crate::render_sources(result.sources());
+    let json = render_outcome(
+        outcome,
+        RenderForm::Json,
+        &sources,
+        fsl_replay::RenderLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("public JSON outcome renders");
+    let document: Value = serde_json::from_slice(json.value().bytes()).unwrap();
+    assert_eq!(document["category"], "success", "{document}");
+    assert_eq!(document["result"]["results"][0], *row, "{document}");
+
+    let text = render_outcome(
+        outcome,
+        RenderForm::Text,
+        &sources,
+        fsl_replay::RenderLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("public text outcome renders");
+    assert!(
+        text.value()
+            .as_str()
+            .starts_with("replay: success (exit 0) at stage replay\n"),
+        "{}",
+        text.value().as_str()
+    );
+    assert!(
+        text.value()
+            .as_str()
+            .contains("result 0: input reproduced-without-witness"),
+        "{}",
+        text.value().as_str()
     );
 }
 
