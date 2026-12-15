@@ -232,15 +232,15 @@ pub(super) fn check(
     read(root, claim, budget, None).map(|read| read.mismatch)
 }
 
-pub(in crate::settle) struct ComponentFacts<'a, 'p> {
-    pub(in crate::settle) owner: &'a BarePackage<'p>,
+pub(in crate::settle) struct ComponentFacts<'a> {
+    pub(in crate::settle) owner: &'a filament_contract_model::CheckedPackageV2,
     pub(in crate::settle) node: NodeKey,
     pub(in crate::settle) stutter_closure: bool,
 }
 
-struct Read<'a, 'p> {
+struct Read<'a> {
     mismatch: Option<InterfaceMismatch>,
-    component: Option<ComponentFacts<'a, 'p>>,
+    component: Option<ComponentFacts<'a>>,
 }
 
 pub(in crate::settle) fn component<'a, 'p>(
@@ -248,7 +248,7 @@ pub(in crate::settle) fn component<'a, 'p>(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     slot: usize,
     budget: &mut NativeJoinBudget,
-) -> Result<Result<ComponentFacts<'a, 'p>, InterfaceMismatch>, PackageMismatchRefusal> {
+) -> Result<Result<ComponentFacts<'a>, InterfaceMismatch>, PackageMismatchRefusal> {
     let read = read(root, claim, budget, Some(slot))?;
     match read.mismatch {
         Some(mismatch) => Ok(Err(mismatch)),
@@ -264,7 +264,7 @@ fn read<'a, 'p>(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     budget: &mut NativeJoinBudget,
     selected_slot: Option<usize>,
-) -> Result<Read<'a, 'p>, PackageMismatchRefusal> {
+) -> Result<Read<'a>, PackageMismatchRefusal> {
     let mut work = Work {
         budget,
         locus: NativeJoinLocus {
@@ -563,7 +563,7 @@ fn read<'a, 'p>(
                 .property_form_with_budget(work.budget)?
                 .ok_or(PackageMismatchRefusal::Selection)?;
             Some(ComponentFacts {
-                owner: selected.owner,
+                owner: selected.owner.package(),
                 node: selected.reference.node,
                 stutter_closure: property
                     == filament_semantic_value::fairness::PropertyForm::Liveness,

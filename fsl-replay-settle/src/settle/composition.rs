@@ -65,10 +65,10 @@ pub fn settle_package_component_refutation(
         return Err(ComponentRefutationRefusal::Binding);
     };
     output.admit_work(1)?;
-    if *actual != selected.owner.package().admission_binding()
+    if *actual != selected.owner.admission_binding()
         || !same_bytes(
             actual_name.as_bytes(),
-            selected.owner.package().name().as_bytes(),
+            selected.owner.name().as_bytes(),
             output,
         )?
         || context.claim().node() != &selected.node
