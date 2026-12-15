@@ -53,6 +53,24 @@ pub use settling::hybrid_plugin_proof_record;
 /// fn raw() { let _ = TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Refuted); }
 /// ```
 ///
+/// A backend name alone cannot issue a declaration mismatch or component refutation.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn mismatch() { let _ = TerminalRecord::refuted_by_interface_mismatch(RequestIndex::new(0), BackendId::new("caller")); }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn component() { let _ = TerminalRecord::refuted_by_component(RequestIndex::new(0), BackendId::new("caller")); }
+/// ```
+///
 /// Raw observations have a different, non-promotable owner.
 ///
 /// Direct and shared raw refutations are refused by the provider's

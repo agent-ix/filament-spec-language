@@ -2464,23 +2464,6 @@ impl<A> TerminalStorage<A> {
         )
     }
 
-    /// FSpec FR-331, FR-492 "Interface mismatch": a `refuted` record for a
-    /// composition whose declared interface is absent or weaker than a
-    /// premise needs. The caller admits the witness only when it equals the
-    /// mismatch recomputed from the checked declaration, so the record has no
-    /// replay, no certification and no conclusion.
-    pub fn refuted_by_interface_mismatch(request_index: RequestIndex, backend: BackendId) -> Self {
-        Self::with_backend(request_index, backend, TerminalValue::Refuted)
-    }
-
-    /// FSpec FR-176 "Failed component check": a `refuted` record for a
-    /// native composition whose premise item settled `refuted` with a real
-    /// counterexample. The evidence is that premise item's replayed
-    /// counterexample, which the caller writes beside this record.
-    pub fn refuted_by_component(request_index: RequestIndex, backend: BackendId) -> Self {
-        Self::with_backend(request_index, backend, TerminalValue::Refuted)
-    }
-
     /// ADR-036 PA-20 (FSL FR-573): the record of a settled protocol
     /// analysis. The engine establishes its native counterexample before
     /// returning `refuted`; acting-instance projection decisions are typed

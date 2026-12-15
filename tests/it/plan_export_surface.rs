@@ -3423,10 +3423,6 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     for (label, record) in [
         ("incomplete", cancelled.records.into_iter().next().unwrap()),
         (
-            "refuted",
-            fsl_replay::TerminalRecord::refuted_by_interface_mismatch(index, backend.clone()),
-        ),
-        (
             "unsupported",
             fsl_replay::TerminalRecord::disposition_unsupported(
                 index,
@@ -3471,6 +3467,25 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             assert_eq!(result.wire["cause"]["premise"], slot);
             assert_eq!(result.wire["cause"]["result"], label);
         }
+    }
+    // A byte-supplied refutation is an unproved premise observation. It
+    // cannot be promoted into a native record by choosing a backend name.
+    for slot in [0, 1] {
+        let key = if slot == 0 { &refinement_key } else { &claim_key };
+        let supplied = fsl_replay::planner::read_supplied_transfer_premise(
+            &transfer_premise(&key.to_wire().unwrap(), "refuted"),
+        ).unwrap();
+        let inputs = if slot == 0 {
+            [supplied.as_premise(), TransferPremise::native(&claim_key, &admitted.records[0])]
+        } else {
+            [TransferPremise::native(&refinement_key, &native.records[0]), supplied.as_premise()]
+        };
+        let result = settle_transfer(package, refinement.identity().unwrap(), &claim_key.claim,
+            inputs, &admitted_subjects, Budget::default(), fsl_replay::CertificationPolicy::AdmitAny, Some(&read)).unwrap();
+        assert_eq!(result.wire["value"], "inconclusive");
+        assert_eq!(result.wire["cause"]["type"], "premise-unproved");
+        assert_eq!(result.wire["cause"]["premise"], slot);
+        assert_eq!(result.wire["cause"]["result"], "refuted");
     }
     for replacement in [
         fsl_replay::TerminalRecord::proved_by_provider(
