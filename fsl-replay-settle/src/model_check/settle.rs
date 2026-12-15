@@ -929,6 +929,7 @@ fn settle_model_check_product(
     Ok(settled)
 }
 
+#[implements("FR-338-AC-8", "FR-1030-AC-11")]
 fn prepare_model_certificate<'r, 'p: 'r>(
     request: &'r CertificateRequest<'p>,
     clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
@@ -990,6 +991,7 @@ fn prepare_model_certificate<'r, 'p: 'r>(
 /// The clock reader reports the same refusal for an absent declaration and
 /// a bad clock on a present declaration. Only the former belongs to the
 /// certificate checker's own unlisted-clause refusal (FR-338).
+#[implements("FR-338-AC-8", "FR-1030-AC-11")]
 fn missing_source_root(request: &CertificateRequest<'_>, error: &ReplayRefusal) -> bool {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     use fsl_replay_base::model_check::item::CheckItem;
