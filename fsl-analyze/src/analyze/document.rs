@@ -2084,6 +2084,7 @@ fn declared_name(package: &CheckedPackage, node: &filament_exact::NodeKey) -> Op
 /// occurrence of its requirement record; for a `Boolean` function, the
 /// Boolean value clause its body is (FSpec FR-290, FR-484 "Forms"), at its
 /// `claim` or `declaration` occurrence; else its first checked occurrence.
+#[implements("FSpec-FR-347-AC-2")]
 fn claim_occurrence(
     package: &CheckedPackage,
     records: &[fsl_route::request::RequirementItem],
@@ -2149,21 +2150,8 @@ fn claim_occurrence(
     {
         return clause.occurrence().cloned();
     }
-    let body = graph
-        .semantic_graph()
-        .node(node.clone())
-        .and_then(|declaration| declaration.function_body());
-    if let Some(body) = body {
-        let clause = graph
-            .occurrences()
-            .filter(|(key, origin, _)| {
-                *key == body && matches!(origin.role().as_str(), "claim" | "declaration")
-            })
-            .map(|(key, origin, _)| OccurrenceKey::new(key, origin))
-            .find(|clause| crate::claim_family::boolean_expression(graph, clause));
-        if clause.is_some() {
-            return clause;
-        }
+    if let Some(clause) = induction::value_clause_occurrence(package, node) {
+        return Some(clause);
     }
     graph
         .occurrences()
@@ -2267,11 +2255,16 @@ fn value_clause_claim_extent(
 /// declared function whose body it is (FSpec FR-290, FR-484 "Forms");
 /// `None` when no declared function's body is `claim`'s node or its
 /// parameter types do not classify.
+#[implements("FSpec-FR-347-AC-2")]
 pub(crate) fn boolean_value_clause_extent(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
 ) -> Option<fsl_semantics::family::ClaimExtent> {
     let graph = package.checker_record();
+    if let Some(owner) = induction::clause_owner(package, claim) {
+        let function = graph.checked().functions().callable(owner)?;
+        return value_clause_claim_extent(package, owner, function.identity(), claim);
+    }
     declarations(package).into_iter().find_map(|(name, node)| {
         let body = graph
             .semantic_graph()

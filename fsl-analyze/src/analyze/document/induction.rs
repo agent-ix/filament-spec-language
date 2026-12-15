@@ -2,6 +2,56 @@
 //! Eligibility for a checked property with an authored induction.
 
 use super::*;
+use filament_semantic_value::location::ExpressionOwner;
+
+#[implements("FSpec-FR-347-AC-2")]
+pub(super) fn value_clause_occurrence(
+    package: &CheckedPackage,
+    node: &filament_exact::NodeKey,
+) -> Option<OccurrenceKey> {
+    let graph = package.checker_record();
+    let body = graph.semantic_graph().node(node.clone())?.function_body()?;
+    graph
+        .occurrences()
+        .filter(|(key, origin, _)| {
+            *key == body && matches!(origin.role().as_str(), "claim" | "declaration")
+        })
+        .map(|(key, origin, _)| OccurrenceKey::new(key, origin))
+        .filter(|claim| {
+            clause_owner(package, claim).is_none_or(|owner| {
+                graph
+                    .checked()
+                    .functions()
+                    .callable(owner)
+                    .is_some_and(|function| function.identity() == node)
+            })
+        })
+        .find(|clause| crate::claim_family::boolean_expression(graph, clause))
+}
+
+/// Equal predicate bodies may share a structural node. The source occurrence
+/// still belongs to the function that declared it, including a non-property
+/// sibling that happens to have the same expression.
+#[implements("FSpec-FR-347-AC-2")]
+pub(crate) fn clause_owner<'a>(
+    package: &'a CheckedPackage,
+    claim: &OccurrenceKey,
+) -> Option<&'a str> {
+    let graph = package.checker_record();
+    if graph.inductions().is_empty()
+        || !matches!(claim.origin().role().as_str(), "claim" | "declaration")
+    {
+        return None;
+    }
+    let location = graph
+        .checked()
+        .occurrences()
+        .resolve(claim.node(), claim.origin())?;
+    match &location.origin {
+        ExpressionOwner::Body { function, .. } => Some(function),
+        _ => None,
+    }
+}
 
 /// Recognize the exact checked property body before adapting parameter domains.
 /// A projection failure must never route this claim to finite enumeration.
@@ -9,20 +59,14 @@ use super::*;
 pub(crate) fn applies(package: &CheckedPackage, item: &ClaimItem) -> bool {
     let graph = package.checker_record();
     item.kind == Capability::ValueValidity
-        && matches!(item.claim.origin().role().as_str(), "claim" | "declaration")
-        && graph.inductions().iter().any(|declaration| {
-            graph
-                .semantic_graph()
-                .node(declaration.property().clone())
-                .and_then(|node| node.function_body())
-                .as_ref()
-                == Some(item.claim.node())
-        })
-        && graph
-            .checked()
-            .occurrences()
-            .resolve(item.claim.node(), item.claim.origin())
-            .is_some()
+        && clause_owner(package, &item.claim)
+            .and_then(|name| graph.checked().functions().callable(name))
+            .is_some_and(|owner| {
+                graph
+                    .inductions()
+                    .iter()
+                    .any(|i| i.property() == owner.identity())
+            })
 }
 
 #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]

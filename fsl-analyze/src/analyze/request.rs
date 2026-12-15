@@ -1762,24 +1762,21 @@ fn work<'a>(
             }
         }
         None if item.kind == Capability::ValueValidity => {
-            let selection = package
-                .checker_record()
-                .semantic_graph()
-                .nodes()
-                .filter_map(|node| node.declaration())
-                .filter_map(|name| name.last())
-                .find_map(|name| {
-                    fsl_replay::value_check::ValueTarget::select(
-                        package,
-                        name.as_str(),
-                        &item.claim,
-                    )
-                    .ok()
-                })
-                .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm)
-                .map(|target| {
-                    target.with_limits(fsl_replay::AccountingLimits(limits.subject.meter))
-                });
+            let select = |name: &str| {
+                fsl_replay::value_check::ValueTarget::select(package, name, &item.claim)
+            };
+            let selection = match super::document::induction::clause_owner(package, &item.claim) {
+                Some(owner) => select(owner),
+                None => package
+                    .checker_record()
+                    .semantic_graph()
+                    .nodes()
+                    .filter_map(|node| node.declaration())
+                    .filter_map(|name| name.last())
+                    .find_map(|name| select(name.as_str()).ok())
+                    .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm),
+            }
+            .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.subject.meter)));
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines
                     .get(backend.id())
