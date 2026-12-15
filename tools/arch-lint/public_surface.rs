@@ -3615,6 +3615,7 @@ fn locally_constructed_variants(
         constructed: BTreeSet<ApiKey>,
     }
     impl Constructors<'_, '_> {
+        #[implements("FR-060-AC-11")]
         fn shadowed(&self, name: &str) -> bool {
             self.local_types.iter().rev().any(|scope| {
                 scope.contains(name)
@@ -3622,6 +3623,7 @@ fn locally_constructed_variants(
             })
         }
 
+        #[implements("FR-060-AC-11")]
         fn push_generics(&mut self, generics: &syn::Generics) {
             self.local_types.push(
                 generics
@@ -3682,6 +3684,7 @@ fn locally_constructed_variants(
         }
     }
     impl<'ast> Visit<'ast> for Constructors<'_, '_> {
+        #[implements("FR-060-AC-11")]
         fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
             let owner = self.owner.take();
             self.push_generics(&item.sig.generics);
@@ -3690,12 +3693,14 @@ fn locally_constructed_variants(
             self.owner = owner;
         }
 
+        #[implements("FR-060-AC-11")]
         fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
             self.push_generics(&item.sig.generics);
             syn::visit::visit_impl_item_fn(self, item);
             self.local_types.pop();
         }
 
+        #[implements("FR-060-AC-11")]
         fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
             let owner = self.owner.take();
             self.push_generics(&item.generics);
@@ -3704,6 +3709,7 @@ fn locally_constructed_variants(
             self.owner = owner;
         }
 
+        #[implements("FR-060-AC-11")]
         fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
             self.push_generics(&item.sig.generics);
             syn::visit::visit_trait_item_fn(self, item);
