@@ -97,7 +97,7 @@ fn imported_late_callable() -> (fsl_package_base::CheckedPackage, NodeKey) {
     let view = LibraryPackage {
         library: library.clone(),
         imports: Vec::new(),
-        exports: std::collections::BTreeMap::from([("Target".to_owned(), selected.clone())]),
+        exports: vec![("Target".to_owned(), selected.clone())],
         model_correspondence: Vec::new(),
     };
     let dependency = std::sync::Arc::new(fsl_package_base::CheckedPackage::link(graph));
@@ -148,7 +148,7 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
     with_package_callable(
         complete - 1,
         &package,
-        identity,
+        identity.clone(),
         |input, request, budget| {
             let selected = select(&input, &request).unwrap();
             fsl_package_read::internal::read::reset_wire_graph_build_count();
@@ -170,6 +170,39 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
             assert!(budget.lock().unwrap().first_unpaid().is_some());
         },
     );
+    with_package_callable(u64::MAX, &package, identity, |input, request, budget| {
+        let selected = select(&input, &request).unwrap();
+        let paid = budget.lock().unwrap().consumed();
+        fsl_package_read::internal::read::reset_wire_graph_build_count();
+        input
+            .model_test_cancel()
+            .cancel(filament_exact::CancelCause::Deadline);
+        let ModelBasedTestError::PackageValueInput { failure, .. } = input
+            .prepare_selected_model_based_target(&request, &selected)
+            .unwrap_err()
+        else {
+            panic!("the late original cancellation retains its preparation owner");
+        };
+        let super::super::super::PendingPackageForm::Preparation(original) = failure.as_ref()
+        else {
+            panic!("cancellation must not become an authorization miss");
+        };
+        assert!(matches!(original.stop(), Some(
+            fsl_package_read::input_preparation::InputPreparationStop::Native(
+                CheckedTraversalBudgetError::Cancelled { cause: filament_exact::CancelCause::Deadline, paid: original_paid, .. }
+            )) if original_paid == paid));
+        assert_eq!(
+            fsl_package_read::internal::read::wire_graph_build_count(),
+            0
+        );
+        assert!(input
+            .model_test_preparation
+            .lock()
+            .unwrap()
+            .entries
+            .is_empty());
+        assert_eq!(budget.lock().unwrap().consumed(), paid);
+    });
 }
 
 fn with_callable<T>(

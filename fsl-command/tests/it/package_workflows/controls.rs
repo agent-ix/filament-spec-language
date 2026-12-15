@@ -179,18 +179,21 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
         let excluded = run_with_negotiation(root, true, package_plan(plan_request()), &BTreeMap::new(), &count);
         assert_domain_absence(&excluded, 2, name);
         assert_eq!(count.0.get(), 0);
-        for changed in ["package", "claim"] {
+        for (suffix, replacement, pointed) in [
+            ("/domain/package", json!("absent-package"), "/domain/package"),
+            ("/claim/node/package", json!("absent-package"), "/claim/node/package"),
+            ("/claim/node/path", json!(["absent-node"]), "/claim/node"),
+            ("/claim/occurrence/role", json!("anchor"), "/claim/occurrence/role"),
+            ("/claim/occurrence/ordinal", json!(9_007_199_254_740_991_u64), "/claim/occurrence/ordinal"),
+        ] {
             let mut invalid = document.clone();
-            if changed == "package" {
-                invalid["nodes"][2]["domain"]["package"] = json!("absent-package");
-            } else {
-                invalid["nodes"][2]["claim"]["occurrence"]["ordinal"] = json!(9_007_199_254_740_991_u64);
-            }
+            *invalid.pointer_mut(&format!("/nodes/2{suffix}")).unwrap() = replacement;
             std::fs::write(root.join("plan.json"), serde_json::to_vec(&invalid).unwrap()).unwrap();
             let refused = run_with_negotiation(root, true, package_plan(plan_request()), &BTreeMap::new(), &count);
             assert_eq!(refused.0, 20);
             assert_eq!(refused.1["code"], "invalid_runtime_input");
             assert_eq!(refused.1["cause"], "invalid-value");
+            assert_eq!(refused.1["details"]["path"], format!("/request/verification_plan/document/nodes/2{pointed}"));
             assert_eq!(count.0.get(), 0);
         }
         let mut malformed_later = document;
@@ -294,7 +297,7 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         assert_eq!(source_item.options.backend_options,
             BTreeMap::from([("method".to_owned(), "digital-clocks".to_owned())]));
         assert_eq!(source_item.kind, filament_checked::model::capability::Capability::TemporalSatisfaction);
-        assert_eq!(source_item.extent, fsl_route::ExtentClassification::Bounded);
+        assert_eq!(source_item.extent, fsl_route::request::ExtentClassification::Bounded);
         let Some(fsl_analyze::analyze::ItemForm::Temporal(form)) = &source_item.form else {
             panic!("the authored model_check method retains its temporal form");
         };
