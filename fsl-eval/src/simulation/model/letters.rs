@@ -543,7 +543,9 @@ impl ClauseLetters<'_, '_> {
     }
 
     /// Take the original consuming-use refusal before the engine stop is interpreted.
-    pub fn take_use_failure(&self) -> Option<fsl_package_read::occurrence_source::UseSourceRefusal> {
+    pub fn take_use_failure(
+        &self,
+    ) -> Option<fsl_package_read::occurrence_source::UseSourceRefusal> {
         self.use_failure.borrow_mut().take()
     }
 
@@ -1327,7 +1329,9 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                     .map_err(|failure| match failure {
                         crate::automaton::KeyRefusal::Canonical(error) => AtomStop::Encoding(error),
                         other => AtomStop::Encoding(
-                            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(other.to_string()),
+                            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
+                                other.to_string(),
+                            ),
                         ),
                     })?
                 } else {
