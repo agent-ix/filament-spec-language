@@ -240,6 +240,7 @@ fn declarations_from(
 
 #[test]
 #[trace(
+    "FR-940-AC-85",
     "FR-105-AC-20",
     "FR-105-AC-21",
     "FSpec-FR-341-AC-21",
@@ -431,6 +432,7 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
             .admitted;
     assert_imported_use_oracle(&wire, &admitted)
         .expect("each imported root preserves native paths and bytes");
+    assert_imported_projection(&emission, &admitted, &document);
     let mut wrong_child = wire.clone();
     let row = wrong_child["checked_term_data"]["use_locations"]
         .as_array_mut()
@@ -749,4 +751,145 @@ fn imported_operation_clauses_preserve_string_equality_facts_and_generated_type_
             panic!("strict string equality intake, imported={imported}, named={named}: {refusal:?}")
         });
     }
+}
+
+/// TC-3310. Equal bodies with distinct roots keep both original locations.
+fn assert_imported_projection(
+    emission: &Emission,
+    admitted: &filament_contract_model::CheckedPackageV2,
+    document: &[u8],
+) {
+    use filament_contract_model::{
+        CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
+        NativeJoinLocusSource,
+    };
+    use filament_exact::{Cancel, CancelCause};
+    use filament_semantic_value::location::{ExpressionOwner, OperationClauseKind};
+    use fsl_package_read::input_preparation::{InputPreparation, InputPreparationStop};
+    use fsl_package_read::ImportedClauseFailure;
+    use fsl_semantics::model::observation::ModelSelections;
+
+    let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
+    let identities =
+        crate::emit::identity_rows::identity_rows(emission, admitted, &mut budget).unwrap();
+    let equality =
+        crate::emit::equality_reader::equality_witness(emission, admitted, &mut budget).unwrap();
+    let bare = crate::BarePackage::new(admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let world = bare.world().unwrap();
+    let selections = crate::AnalysisView::model_selections(&bare);
+    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let model = fsl_semantics::model::state::StateModel::new(
+        ModelSelections::new(&selections, &[]),
+        world.types(),
+        &packages,
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+    )
+    .unwrap();
+    let graph = admitted.resolved_graph();
+    let ids = graph
+        .nodes
+        .iter()
+        .map(|node| node.node_id.clone())
+        .collect::<Vec<_>>();
+    let keys = WireGraph::with_operand_rows(&ids, &graph.operand_rows).unwrap();
+    let read = |budget: Option<&mut NativeJoinBudget>, cancel: &Cancel| {
+        let mut preparation = InputPreparation::new(
+            budget,
+            cancel,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "imported-operation-clauses",
+            },
+        );
+        bare.imported_operation_clauses(&model, &world, &keys, &mut preparation)
+    };
+    let cancel = Cancel::new();
+    let clauses = read(Some(&mut budget), &cancel).unwrap();
+    assert_eq!(clauses.len(), 3);
+    for (kind, position, name) in [
+        (OperationClauseKind::Requires, 1, "ZBefore"),
+        (OperationClauseKind::Requires, 2, "ABefore"),
+        (OperationClauseKind::Ensures, 0, "After"),
+    ] {
+        let row = clauses
+            .iter()
+            .find(|row| row.kind == kind && row.position == position)
+            .unwrap();
+        assert_eq!(row.operation.package, fixture::PACKAGE);
+        assert_eq!(row.operation.node, fixture::id("Counter/bump"));
+        assert_eq!(
+            model
+                .declaration_key_with_work(&row.declaring, &mut |_| Ok::<_, ()>(()))
+                .unwrap()
+                .unwrap()
+                .node,
+            fixture::id("Counter")
+        );
+        let projection = row.clause.projection();
+        let location = projection.location(projection.root()).unwrap();
+        assert_eq!(
+            location.origin,
+            ExpressionOwner::ModelOperationClause {
+                operation: fixture::id("Counter/bump"),
+                kind,
+                position
+            }
+        );
+        let region = projection
+            .source_at_location(&bare, location)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            region.source().identity(),
+            fixture::id(&format!("Counter/{name}"))
+        );
+        assert_eq!(row.has_result, kind == OperationClauseKind::Ensures);
+        if row.has_result {
+            assert!(!projection.pre_read_locations().is_empty());
+            assert_eq!(
+                row.clause.parameters(),
+                &[
+                    ("self".to_owned(), 0),
+                    ("result".to_owned(), 1),
+                    ("amount".to_owned(), 2)
+                ]
+            );
+        }
+    }
+    for (work, storage, expected) in [
+        (0, u64::MAX, NativeJoinChargeKind::Work),
+        (u64::MAX, 0, NativeJoinChargeKind::Storage),
+    ] {
+        let mut limited = NativeJoinBudget::new(work, storage);
+        let Err(ImportedClauseFailure::Preparation(failure)) = read(Some(&mut limited), &cancel)
+        else {
+            panic!("unpaid preparation must stop before returning clauses")
+        };
+        let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+            denied,
+            paid,
+            ..
+        })) = failure.stop()
+        else {
+            panic!("original denial expected")
+        };
+        assert_eq!(denied.kind, expected);
+        assert_eq!(paid, limited.consumed());
+    }
+    cancel.cancel(CancelCause::Requested);
+    let Err(ImportedClauseFailure::Preparation(failure)) = read(None, &cancel) else {
+        panic!("the direct reader must observe cancellation")
+    };
+    assert_eq!(
+        failure.stop(),
+        Some(InputPreparationStop::Cancelled(CancelCause::Requested))
+    );
 }

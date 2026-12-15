@@ -87,6 +87,30 @@ impl ReaderProtocolProjection {
         root: &filament_contract_model::CheckedUseLocationRoot,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<(), crate::bare_term::BareUseProjectionRefusal> {
+        Ok(self.pair_visits(
+            package,
+            root,
+            budget,
+            Origin::Expression,
+            &mut crate::wire_id::StructuralKeys::default(),
+        )?)
+    }
+
+    #[implements(
+        "FR-531-AC-65",
+        "FR-531-AC-66",
+        "FR-531-AC-69",
+        "FR-531-AC-71",
+        "FR-940-AC-85"
+    )]
+    pub(crate) fn pair_visits<B: crate::occurrence_source::VisitFunding>(
+        &mut self,
+        package: &CheckedPackageV2,
+        root: &filament_contract_model::CheckedUseLocationRoot,
+        budget: &mut B,
+        owner: Origin,
+        keys: &mut impl crate::occurrence_source::VisitKeys<B>,
+    ) -> Result<(), B::Failure> {
         use crate::occurrence_source::{
             admitted_use_rows, source_from_use_row, OccurrenceSourceRefusal, UsePathState,
             UseSourceRefusal,
@@ -97,7 +121,7 @@ impl ReaderProtocolProjection {
             ))
         };
         let rows = admitted_use_rows(package, root, budget)?;
-        let locus = crate::native_row::start(budget, "consuming_use_projection")?;
+        let locus = budget.begin("consuming_use_projection")?;
         let mut pending = Vec::new();
         crate::native_row::items(budget, locus, self.nodes.len())?;
         pending
@@ -117,8 +141,7 @@ impl ReaderProtocolProjection {
         self.runtime_positions.resize(self.nodes.len(), None);
         let mut runtime_position = 0_usize;
         pending.push(self.root);
-        let mut keys = crate::wire_id::StructuralKeys::default();
-        let mut path = UsePathState::new(Location::root(Origin::Expression));
+        let mut path = UsePathState::new(Location::root(owner));
         let mut visit = 0_usize;
         while let Some(position) = pending.pop() {
             crate::native_row::work(budget, locus, 1)?;
@@ -147,9 +170,9 @@ impl ReaderProtocolProjection {
                     .get(visit)
                     .filter(|row| row.visit == expected_visit && row.application == *application)
                     .ok_or_else(missing)?;
-                let location = path.advance(&row.location, budget)?;
+                let location = path.advance_with(&row.location, budget)?;
                 if part == 2 && !node.captured_body {
-                    let source = source_from_use_row(package, row, &mut keys, budget)?;
+                    let source = source_from_use_row(package, row, keys, budget)?;
                     let target = &mut self.nodes[position];
                     target.location = Some(location);
                     target.occurrence = Some(source.occurrence);

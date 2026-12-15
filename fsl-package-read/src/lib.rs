@@ -157,8 +157,9 @@ pub use bare_term::BareUseProjectionRefusal;
 #[cfg(feature = "std")]
 pub use bare_term::{
     BareClauseConstraints, BareClauseFormRefusal, BareClauseRefusal, BareClauseTerm,
-    BareFairnessRefusal, BareFrameOperation, BareStateClause, BareStateClauseDeclaration,
-    ClauseBinder, DeclaredComposite, DeclaredShape,
+    BareFairnessRefusal, BareFrameOperation, BareImportedOperationClause, BareStateClause,
+    BareStateClauseDeclaration, ClauseBinder, DeclaredComposite, DeclaredShape,
+    ImportedClauseFailure,
 };
 #[cfg(feature = "std")]
 pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredicate};
