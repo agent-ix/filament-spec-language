@@ -87,6 +87,7 @@ pub fn settle_source_interface_mismatch(
     clippy::too_many_arguments,
     reason = "original checked selection, candidate and distinct native/output owners"
 )]
+#[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
 pub fn settle_package_interface_mismatch(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
@@ -117,6 +118,7 @@ enum Owner<'a> {
     Admitted(&'a filament_contract_model::CheckedPackageV2),
 }
 
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 fn seal_mismatch(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,

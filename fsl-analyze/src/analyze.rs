@@ -2645,6 +2645,7 @@ impl AnalyzeRefusal {
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-237-AC-16")]
     #[implements("FR-255-AC-68")]
+    #[implements("FR-1051-AC-43")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::InterfaceMismatchPackage { denial, .. } => {

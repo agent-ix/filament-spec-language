@@ -10,6 +10,7 @@ use filament_exact::{Identifier, NodeKey};
 use fsl_package::{AnalysisView, BarePackage, CompositionMemberValue, CompositionView};
 use fsl_package_base::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
 use fsl_semantics::check::{ClauseRef, CompositionRule};
+use ix_trace_rs::implements;
 
 use super::{
     interface_mismatch_over, InterfaceMismatch, MismatchClauseFairness, MismatchFacts,
@@ -61,6 +62,7 @@ struct Work<'a> {
 }
 
 impl Work<'_> {
+    #[implements("FR-1051-AC-43")]
     fn charge(
         &mut self,
         kind: NativeJoinChargeKind,
@@ -80,6 +82,7 @@ impl Work<'_> {
     fn visit(&mut self) -> Result<(), PackageMismatchRefusal> {
         self.charge(NativeJoinChargeKind::Work, 1)
     }
+    #[implements("FR-1051-AC-43")]
     fn room<T>(&mut self, rows: &mut Vec<T>) -> Result<(), PackageMismatchRefusal> {
         if rows.len() == rows.capacity() {
             let extra = rows.len().max(1);
@@ -91,6 +94,7 @@ impl Work<'_> {
         }
         Ok(())
     }
+    #[implements("FR-1051-AC-43")]
     fn text(&mut self, text: &str) -> Result<String, PackageMismatchRefusal> {
         self.charge(NativeJoinChargeKind::Work, 1 + text.len() as u128)?;
         if !text.is_empty() {
@@ -101,6 +105,7 @@ impl Work<'_> {
         result.push_str(text);
         Ok(result)
     }
+    #[implements("FR-1051-AC-43")]
     fn key(
         &mut self,
         owner: &filament_contract_model::CheckedPackageV2,
@@ -133,6 +138,7 @@ struct Clause<'a> {
     fairness: fsl_package::BareClauseConstraints<'a>,
 }
 
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 fn clause<'a, 'p>(
     root: &'a BarePackage<'p>,
     view: &CompositionView<'p>,
@@ -193,6 +199,7 @@ struct Supply {
 
 /// Read the original admitted declaration and call the same reason-major
 /// kernel used by source settlement. No prepared caller facts are accepted.
+#[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
 pub(super) fn check(
     root: &BarePackage<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,

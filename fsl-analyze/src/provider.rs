@@ -2460,6 +2460,7 @@ pub(crate) fn package_provider_item<'a>(
 /// The package route's `composition` item at its admitted package bytes,
 /// with the derived target and routed request. No source package is needed.
 #[implements("FR-940-AC-64")]
+#[implements("FR-1051-AC-43")]
 pub(crate) fn package_composition_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
@@ -3278,6 +3279,7 @@ fn settle_plugin_input(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-968-AC-6")]
+#[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-1044-AC-14")]
 fn finish_supported(
     verdict: ProviderVerdict,
     cancel: &Cancel,
@@ -3398,6 +3400,7 @@ fn finish_supported(
 
 /// A candidate not independently admitted keeps the provider reader's exact
 /// invalid-result pointer, including for a missing original composition scope.
+#[implements("FSpec-FR-331-AC-63")]
 fn mismatch_not_admitted() -> EngineReport {
     let mut detail = serde_json::Map::new();
     detail.insert("pointer".to_owned(), "/counterexample".into());
