@@ -49,6 +49,7 @@ impl GlobalConformanceRequest<'_, '_> {
     #[implements("FR-1051-AC-43")]
     #[implements("FR-991-AC-5")]
     fn bind(&self) -> Result<(), ReplayRefusal> {
+        native_wire::global_original_stop(self.subject.model.reference_budget.as_ref())?;
         poll_cancel(self.cancel)?;
         if self.kind != filament_checked::model::capability::Capability::GlobalConformance
             || self.item_kind != fsl_route::request::ItemKind::Formula
@@ -155,12 +156,6 @@ fn pending_check(
     request: &GlobalConformanceRequest<'_, '_>,
     owner: &mut OutputAdmission,
 ) -> Result<GlobalConformanceScan, ReplayRefusal> {
-    if let Some(source) = request.cancel.cause() {
-        return Ok(GlobalConformanceScan::Stopped {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
-        });
-    }
     request.bind()?;
     if !request.premises()?.0 {
         return Ok(GlobalConformanceScan::Absent);

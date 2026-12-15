@@ -989,6 +989,21 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
     }
 }
 
+/// Preserve a previously latched native denial before later cancellation.
+pub(super) fn global_original_stop(
+    original: Option<&ReferenceBudget>,
+) -> Result<(), ReplayRefusal> {
+    if let Some(original) = original {
+        let budget = original.0.lock().map_err(|_| {
+            ReplayRefusal::NativeProtocolKey(Box::new(NativeProtocolPrefixRefusal::Poisoned))
+        })?;
+        if let Some(original) = NativeProtocolPrefixScope::stopped(&budget) {
+            return Err(ReplayRefusal::NativeProtocolKey(Box::new(original)));
+        }
+    }
+    Ok(())
+}
+
 /// Encode a global checker's actual native state under its retained ledger.
 #[implements("FR-1051-AC-43", "FR-255-AC-57", "FR-991-AC-5")]
 pub(super) fn global_state_key<M: MemoryModel>(

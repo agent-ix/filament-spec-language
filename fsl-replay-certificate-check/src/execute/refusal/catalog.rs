@@ -65,7 +65,7 @@ fn native_protocol_key_catalog(
             | K::Origins(_)
             | K::Transition(_)
             | K::TransitionIdentity(_),
-        ) => (Code::UnknownRequiredFeature, Some("not-yet-implemented")),
+        ) => (Code::UnsupportedConstruct, Some("not-yet-implemented")),
         P::Key(K::Fault(fault)) => (
             Code::from_code(fault.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
             Some(fault.catalog_code().cause()),
@@ -293,6 +293,14 @@ impl super::ReplayAllocation for ReplayRefusal {
     #[implements("FR-255-AC-1")]
     fn native_allocation_requested(&self) -> Option<usize> {
         match self {
+            Self::NativeProtocolKey(original) => match original.as_ref() {
+                fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                    ),
+                ) => Some(*requested),
+                _ => None,
+            },
             Self::RuntimeValuePathComparison(
                 fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
                     filament_exact::ValueFundingError::Allocation { requested },

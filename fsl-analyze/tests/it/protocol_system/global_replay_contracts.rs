@@ -435,6 +435,19 @@ fn diagnostic_global_replay_uses_the_same_cumulative_native_ledger_on_both_route
                             .expect("the native ledger limit retains its fields");
                         assert_eq!(fields["bound"], "1");
                         assert_eq!(fields["setting"], "i2.work_units");
+                        assert_eq!(fields["consumed"], "1");
+                        let first = budget.lock().unwrap().first_unpaid();
+                        let first_locus = budget.lock().unwrap().first_unpaid_locus();
+                        cancel.cancel(filament_exact::CancelCause::Requested);
+                        let repeated = replay_counterexample(
+                            ConformanceReplaySelection::Protocol(&request),
+                            &evidence,
+                        )
+                        .expect_err("the original native denial precedes later cancellation");
+                        assert_eq!(repeated.catalog_code(), refusal.catalog_code());
+                        assert_eq!(repeated.catalog_fields(), refusal.catalog_fields());
+                        assert_eq!(budget.lock().unwrap().first_unpaid(), first);
+                        assert_eq!(budget.lock().unwrap().first_unpaid_locus(), first_locus);
                     } else {
                         assert!(matches!(replayed, Ok(ConformanceReplay::Reproduced)));
                         let once = budget.lock().unwrap().consumed();
