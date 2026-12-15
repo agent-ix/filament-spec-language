@@ -101,6 +101,11 @@ pub struct TransferContextInput {
     pub owner: TransferOwner,
     /// Original checked obligation.
     pub claim: OccurrenceKey,
+    /// The actual requirement kind selected by the issuing native arm.
+    pub kind: filament_checked::model::capability::Capability,
+    /// The operation-contract form and target selected before execution.
+    /// Temporal and refinement contexts carry no contract selection.
+    pub contract: Option<crate::contract_check::vocabulary::ContractClaim>,
     /// Original selected initial documents.
     pub initial: Vec<DocumentRef>,
     /// Original ordered universe snapshot selections, without deduplication.
@@ -226,6 +231,8 @@ mod tests {
                 node,
                 Origin::new(Role::new("claim"), 0),
             ),
+            kind: filament_checked::model::capability::Capability::TemporalSatisfaction,
+            contract: None,
             initial: Vec::new(),
             universe_selectors: Vec::new(),
             universes: Vec::new(),

@@ -3630,10 +3630,13 @@ pub(crate) enum EngineReport {
     ),
     /// The value-validity arm's finding.
     Value(Box<value_check::ValueReport>),
-    /// The operation-contract arm's finding.
+    /// The operation-contract arm's closed terminal, native witness and
+    /// unchanged native refusal retained by the actual issuing adapter.
     Contract(
         Box<
-            contract_check::ContractReport<fsl_replay::contract_check::ReproducedContractViolation>,
+            (TerminalRecord,
+             Option<(fsl_replay::contract_check::ContractCounterexample, crate::contract_check::ContractWire)>,
+             Option<crate::contract_check::ContractRefusal>),
         >,
     ),
     /// An external provider's verdict, its counterexample replayed.
@@ -4430,6 +4433,9 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
     /// The original typed recording admission refusal, without inferred lifecycle authority.
     pub recording_refusal: Option<Box<crate::protocol_analysis::recording::RecordingRefusal>>,
+    /// Native contract failure, moved with its issuing record rather than
+    /// reconstructed from the terminal's catalogue projection.
+    pub(crate) contract_refusal: Option<crate::contract_check::ContractRefusal>,
     /// Backend counterexample spelling prepared against the actual runtime.
     pub(crate) backend_counterexample: Option<fsl_replay::ReferenceOutput>,
     /// The original typed backend output refusal, when conversion stopped.
@@ -4598,6 +4604,7 @@ impl<Record> AnalyzeRecord<Record> {
             recording_owner,
             shared_recording_output,
             recording_refusal,
+            contract_refusal,
             accounting,
             recording_identity,
             backend_counterexample,
@@ -4652,6 +4659,7 @@ impl<Record> AnalyzeRecord<Record> {
                             recording_owner,
                             shared_recording_output,
                             recording_refusal,
+                            contract_refusal,
                             accounting,
                             recording_identity,
                             backend_counterexample,
@@ -4706,6 +4714,7 @@ impl<Record> AnalyzeRecord<Record> {
             recording_owner,
             shared_recording_output,
             recording_refusal,
+            contract_refusal,
             accounting,
             recording_identity,
             backend_counterexample,
@@ -4779,6 +4788,7 @@ impl AnalyzeRecord {
             recording_owner: None,
             recording_identity: None,
             recording_refusal: None,
+            contract_refusal: None,
             backend_counterexample: None,
             reference_output_error: None,
             hyper_check: None,
@@ -6525,8 +6535,9 @@ fn settle(
             settled
         }),
         EngineReport::Contract(report) => boxed_arm(|| {
-            let (settled_record, counterexample) = settlement::contract(*report, index, backend);
+            let (settled_record, counterexample, original_refusal) = *report;
             let mut settled = record(terminal(settled_record), None);
+            settled.contract_refusal = original_refusal;
             settled.contract_check = counterexample.map(|(found, wire)| Spelled {
                 found: Box::new(found),
                 wire,

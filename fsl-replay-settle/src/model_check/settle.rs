@@ -1100,6 +1100,8 @@ fn retain_temporal_transfer_context(
             None,
             stutter_closure,
             &record.value,
+            filament_checked::model::capability::Capability::TemporalSatisfaction,
+            None,
         ));
     }
 }

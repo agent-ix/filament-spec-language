@@ -488,6 +488,11 @@ fn admit_record(
     }
     match record.transfer_context() {
         Some(context) => {
+            if context.kind != filament_checked::model::capability::Capability::TemporalSatisfaction
+                || context.contract.is_some()
+            {
+                return Err(TransferSettlementRefusal::Binding("temporal premise kind"));
+            }
             use fsl_replay_base::proof_result::transfer_context::TransferOwner;
             let bound = match context.owner() {
                 TransferOwner::Source(graph) => {

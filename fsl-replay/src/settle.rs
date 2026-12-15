@@ -3,7 +3,7 @@
 
 pub use fsl_replay_settle::settle::{
     plugin_counterexample_record,
-    settle_contract_outcome, settle_value_outcome, ProofBasisSettlement,
+    settle_contract_report, ContractRecordRefusal, settle_value_outcome, ProofBasisSettlement,
     TerminalRecordCrossCheck, TerminalRecordSettlement,
 };
 pub use fsl_replay_settle::result::wire::replay::replay_result_function_json;

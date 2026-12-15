@@ -29,6 +29,7 @@ mod selection;
 pub mod refinement_kernel;
 mod report;
 pub use report::{check_contract_record, ContractReport};
+pub mod package_input;
 pub use derive::ContractTarget;
 pub use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
 pub use selection::{select_contract, select_package_contract};
@@ -156,6 +157,20 @@ pub fn check_contract<E>(
     ) -> Result<Option<(E, ContractWire)>, ContractRefusal>,
 ) -> Result<ContractOutcome<E>, ContractRefusal> {
     authenticate_claim(&request)?;
+    evaluate_contract(&request, cancel, None, replay_violation)
+}
+
+/// The one execution body, after either the observational adapter or the
+/// native record issuer has selected the actual checked claim.
+fn evaluate_contract<E>(
+    request: &ContractRequest<'_>,
+    cancel: &Cancel,
+    original_replay: Option<&ContractReplayRequest<'_>>,
+    replay_violation: impl FnOnce(
+        &ContractReplayRequest<'_>, &ContractCounterexample,
+        &dyn Fn(&ContractCounterexample) -> ContractWire,
+    ) -> Result<Option<(E, ContractWire)>, ContractRefusal>,
+) -> Result<ContractOutcome<E>, ContractRefusal> {
     let form = request.claim.form();
     let meter = request.subject.limits.meter;
     let max_candidates = request.subject.limits.expansion.max_candidates;
@@ -180,7 +195,14 @@ pub fn check_contract<E>(
         )));
     }
     let (concrete, abstract_system) = open(&request, package, simulation)?;
-    let replay = replay_request(&request)?;
+    let replay_storage;
+    let replay = match original_replay {
+        Some(original) => original,
+        None => {
+            replay_storage = replay_request(&request)?;
+            &replay_storage
+        }
+    };
     let target = match if let Some(simulation) = simulation {
         simulation_target(
             request.claim.clone(),

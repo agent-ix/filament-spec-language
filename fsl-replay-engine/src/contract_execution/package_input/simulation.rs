@@ -16,8 +16,8 @@ use fsl_eval::simulation::model::{PackageModelInput, StateClauseEntry};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_package::{BarePackage, ReaderProtocolProjection, RefinementView};
-use fsl_replay::contract_check::ContractOperationIdentity;
-use fsl_replay::RefinementRead;
+use fsl_replay_base::contract_check::vocabulary::ContractOperationIdentity;
+use fsl_replay_base::refinement::read::vocabulary::RefinementRead;
 use fsl_semantics::family::ClaimExtent;
 
 use fsl_semantics::model::state::StateModel;
@@ -50,7 +50,7 @@ pub(super) fn simulation_facts(
 ) -> Result<SimulationFacts, OperationContractFact> {
     let package = input.package();
     let model = input.refinement_model();
-    let lifting = crate::model_check::refinement_kernel::object_mappings(refinement)
+    let lifting = super::super::refinement_kernel::object_mappings(refinement)
         .map(|object| {
             let abstract_type = model
                 .type_identity(object.abstract_type())
@@ -246,7 +246,7 @@ fn shared_domains(
         .ok_or(OperationContractFact::RefinementDeclarationSource)?;
     let mut mapped_types = BTreeSet::new();
     let mut projection_types = BTreeSet::new();
-    for object in crate::model_check::refinement_kernel::object_mappings(refinement) {
+    for object in super::super::refinement_kernel::object_mappings(refinement) {
         let abstract_type = model
             .type_identity(object.abstract_type())
             .ok_or(OperationContractFact::SimulationAbstractObjectIdentity)?;
@@ -420,6 +420,13 @@ fn operation_type_domains(
 
 #[cfg(test)]
 mod lift_tests {
+    // Preserve the original moved fixtures' structural identity bytes.
+    fn effective_id(seed: impl AsRef<[u8]>) -> filament_exact::EffectiveId {
+        filament_exact::EffectiveId::new(
+            None,
+            filament_exact::OriginalDeclarationKey::new("fixture", format!("{:?}", seed.as_ref())),
+        )
+    }
     use std::collections::BTreeMap;
 
     use filament_exact::{CollectionKind, CollectionType, EffectiveId, MapType, ValueType};
@@ -454,10 +461,7 @@ mod lift_tests {
     }
 
     fn lifting() -> BTreeMap<EffectiveId, EffectiveId> {
-        BTreeMap::from([(
-            crate::test_ids::effective_id([1]),
-            crate::test_ids::effective_id([2]),
-        )])
+        BTreeMap::from([(effective_id([1]), effective_id([2]))])
     }
 
     struct Rng(u64);
@@ -480,8 +484,8 @@ mod lift_tests {
             rng.below(7)
         };
         match choice {
-            0 => ValueType::Reference(crate::test_ids::effective_id([1])),
-            1 => ValueType::Reference(crate::test_ids::effective_id([3])),
+            0 => ValueType::Reference(effective_id([1])),
+            1 => ValueType::Reference(effective_id([3])),
             2 => ValueType::Boolean,
             3 | 4 => ValueType::option(random(rng, depth - 1)),
             5 => ValueType::collection(CollectionType::new(
@@ -491,7 +495,7 @@ mod lift_tests {
             )),
             _ => {
                 let key = if rng.below(2) == 0 {
-                    ValueType::Reference(crate::test_ids::effective_id([1]))
+                    ValueType::Reference(effective_id([1]))
                 } else {
                     ValueType::Integer
                 };
@@ -527,8 +531,8 @@ mod lift_tests {
             .stack_size(512 * 1024)
             .spawn(|| {
                 let lifting = lifting();
-                let mut value_type = ValueType::Reference(crate::test_ids::effective_id([1]));
-                let mut expected = ValueType::Reference(crate::test_ids::effective_id([2]));
+                let mut value_type = ValueType::Reference(effective_id([1]));
+                let mut expected = ValueType::Reference(effective_id([2]));
                 for _ in 0..100_000 {
                     value_type = ValueType::option(value_type);
                     expected = ValueType::option(expected);

@@ -75,10 +75,14 @@ pub(crate) fn transfer_context(
     abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
     stutter_closure: bool,
     value: &TerminalValue,
+    kind: filament_checked::model::capability::Capability,
+    contract: Option<fsl_replay_base::contract_check::vocabulary::ContractClaim>,
 ) -> std::sync::Arc<TransferContext> {
     std::sync::Arc::new(TransferContext {
         owner,
         claim: claim.clone(),
+        kind,
+        contract,
         initial: binding.initial.clone(),
         universe_selectors: binding.universe_selectors.clone(),
         universes: binding.universes.clone(),
