@@ -514,7 +514,7 @@ fn counterexample_request(directory: &Path) -> PathBuf {
 }
 
 #[test]
-#[trace("FR-862-AC-9", "FR-862-AC-16", "FR-098-AC-2", "FR-865-AC-6")]
+#[trace("FR-862-AC-9", "FR-862-AC-16", "FR-865-AC-6")]
 fn a_reproduced_input_counterexample_is_a_successful_replay() {
     let directory = tempfile::tempdir().unwrap();
     let path = counterexample_request(directory.path());
