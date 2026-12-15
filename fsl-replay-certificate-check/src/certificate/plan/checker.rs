@@ -50,6 +50,7 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
     PlanStopCause::NativeFailure(Box::new(failure))
 }
 
+#[implements("FR-755-AC-2")]
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
         RuleStop::Fault(fault) => native_failure(PlanSearchError::Fault(fault)),
