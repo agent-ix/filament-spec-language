@@ -328,12 +328,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
         } else {
             let function_name = function_name.as_deref().ok_or_else(|| {
-                PackageRunError::Pending(PendingPackageFamily {
+                PackageRunError::Pending(Box::new(PendingPackageFamily {
                     item: Some(PendingPackageItem::new(index, name, Capability::ValueValidity)),
                     note: Some("callable-declaration-name".to_owned()),
                     family: PendingFamily::Declaration,
                     node: None,
-                })
+                }))
             })?;
             Named::Value {
                 index,

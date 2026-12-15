@@ -1083,28 +1083,32 @@ fn package_disposition(node: &VerificationPlanNode, request_index: RequestIndex,
     use crate::analyze::document::{AnalyzeDocumentError, PackageRunError};
     use fsl_eval::simulation::model::PendingPackageForm;
     let (category, result) = match failure {
-        PackageRunError::Document(AnalyzeDocumentError::Refused(refusal)) =>
+        PackageRunError::Document(original) => match *original {
+        AnalyzeDocumentError::Refused(refusal) =>
             (refusal.document_for(fsl_replay::Operation::Analyze).category(), PlanResult::AnalyzeRefused(*refusal)),
-        PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => (
+        AnalyzeDocumentError::ReferenceOutput(error) => (
             fsl_foundation::Code::from_code(error.catalog_code().code())
                 .map_or(filament_semantic_value::catalog::Category::InternalFailure, |code| code.category()),
             PlanResult::ReferenceOutput(error),
         ),
+        original => (filament_semantic_value::catalog::Category::InternalFailure,
+            PlanResult::PackageRefused { request_index, failure: Some(Box::new(PackageRunError::from(original))) }),
+        },
         failure => {
             use filament_semantic_value::catalog::Category;
             let category = match &failure {
                 PackageRunError::ModelTestPreparation(original) => fsl_foundation::Code::from_code(original.catalog_code().code())
                     .map_or(Category::InternalFailure, |code| code.category()),
                 PackageRunError::Input(PendingPackageForm::Preparation(original)) => original.catalog().0.category(),
-                PackageRunError::ClauseBuild { refusal, .. } => match refusal {
+                PackageRunError::ClauseBuild { refusal, .. } => match refusal.as_ref() {
                     fsl_semantics::check::PackageClauseRefusal::Profile(_) => Category::Unsupported,
                     fsl_semantics::check::PackageClauseRefusal::Horizon(_)
                     | fsl_semantics::check::PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(_)) => Category::Incomplete,
                     _ => Category::InternalFailure,
                 },
                 PackageRunError::Pending(_) | PackageRunError::Input(PendingPackageForm::Form { .. }) => Category::Unsupported,
-                PackageRunError::Input(PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(native)))
-                    if native.limit().is_some() => Category::Incomplete,
+                PackageRunError::Input(PendingPackageForm::World(original))
+                    if matches!(original.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(native) if native.limit().is_some()) => Category::Incomplete,
                 _ => Category::InternalFailure,
             };
             (category, PlanResult::PackageRefused { request_index, failure: Some(Box::new(failure)) })

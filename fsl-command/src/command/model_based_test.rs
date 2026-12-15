@@ -243,26 +243,28 @@ pub(super) fn model_input_error(original: fsl_eval::simulation::model::ModelBase
     match original {
         E::Fault(original) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
         E::RequestRefused(original) => model_test_error(*original),
-        E::PackageValueInput { failure, .. } if matches!(failure.as_ref(), PendingPackageForm::World(
-            fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(_)))) => {
-                let PendingPackageForm::World(fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(original))) = *failure else { unreachable!("matched original fault") };
-                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original)))
-            }
-        E::PackageValueInput { node, failure } => super::analyze::package_input_refusal(*failure, node.package()),
+        E::PackageValueInput { node, failure } => match *failure {
+            PendingPackageForm::World(original) => match *original {
+                fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(original)) =>
+                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
+                original => super::analyze::package_input_refusal(PendingPackageForm::World(Box::new(original)), node.package()),
+            },
+            original => super::analyze::package_input_refusal(original, node.package()),
+        },
         E::PackageProjection { node, failure } => match *failure {
             fsl_package::BareUseProjectionRefusal::Use(original) => reference(ReferenceOutputError::UseSource(Box::new(original))),
-            fsl_package::BareUseProjectionRefusal::Selection(original) => super::analyze::package_input_refusal(PendingPackageForm::World(original), node.package()),
+            fsl_package::BareUseProjectionRefusal::Selection(original) => super::analyze::package_input_refusal(PendingPackageForm::World(Box::new(original)), node.package()),
         },
         E::PackageClause { node, failure } => match *failure {
             PendingClauseForm::Use(original) => reference(ReferenceOutputError::UseForm(Box::new(original))),
             PendingClauseForm::BudgetUnavailable => reference(ReferenceOutputError::BudgetUnavailable),
             PendingClauseForm::Build(refusal) => super::analyze::package_run_cause(PackageRunError::ClauseBuild {
-                node: fsl_package::wire_id::structural_id(&node), refusal,
+                node: fsl_package::wire_id::structural_id(&node), refusal: Box::new(refusal),
             }, node.package()),
-            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(original)) => super::analyze::package_input_refusal(PendingPackageForm::World(original), node.package()),
-            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending { fact, node: selected }) => super::analyze::package_run_cause(PackageRunError::Pending(PendingPackageFamily {
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(original)) => super::analyze::package_input_refusal(PendingPackageForm::World(Box::new(original)), node.package()),
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending { fact, node: selected }) => super::analyze::package_run_cause(PackageRunError::Pending(Box::new(PendingPackageFamily {
                 item: None, family: PendingFamily::ClauseFact(fact), node: Some(selected), note: None,
-            }), node.package()),
+            })), node.package()),
         },
         _ => RunCause::AnalyzeFault,
     }
