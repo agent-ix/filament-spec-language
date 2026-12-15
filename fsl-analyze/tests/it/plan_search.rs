@@ -1623,7 +1623,7 @@ fn source_policy_reads_share_the_request_work_counter() {
             _ => unreachable!("the listed read modes are exhaustive"),
         };
         assert!(
-            matches!(stopped,
+            matches!(&stopped,
                 Err(RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)))
                     if original.limit_kind == LimitKind::WorkUnits && original.limit == one_read
             ),
