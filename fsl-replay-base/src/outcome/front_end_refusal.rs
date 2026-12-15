@@ -360,6 +360,7 @@ impl CompileRefusal {
     /// `request` (FR-255-AC-2), keeping the library prefix of a dependency
     /// chain. Every other refusal renders as its `Display`.
     #[implements("FR-255-AC-2", "FR-356-AC-14")]
+    #[implements("FR-255-AC-50", "FSpec-FR-461-AC-1")]
     pub fn render_for(&self, request: fsl_foundation::diagnostic::RequestKind) -> String {
         let mut rendered = String::new();
         let mut leaf = self;

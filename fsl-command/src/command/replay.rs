@@ -35,6 +35,7 @@ pub struct ReplayFailure {
 }
 
 impl ReplayFailure {
+    #[implements("FSpec-FR-461-AC-1")]
     pub(super) fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus, ReplayRefusal};
 

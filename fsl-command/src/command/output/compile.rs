@@ -24,6 +24,7 @@ fn emission_fields(
     )
 }
 
+#[implements("FR-255-AC-1", "FR-255-AC-50")]
 pub(super) fn spine_failure_details(failure: &SpineFailure) -> (types::Stage, types::Details<'_>) {
     (
         types::Stage::Spine(failure.refusal.stage()),
@@ -66,6 +67,7 @@ pub(super) fn spine_failure_details(failure: &SpineFailure) -> (types::Stage, ty
     )
 }
 
+#[implements("FR-255-AC-1", "FR-255-AC-50", "FR-267-AC-35")]
 pub(super) fn run_failure_details(
     refusal: &fsl_replay::spine::RunRefusal,
 ) -> (types::Stage, types::Details<'_>) {
