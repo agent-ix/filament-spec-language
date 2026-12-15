@@ -20,6 +20,29 @@ use crate::simulation::protocol::identity::ThreadPath;
 use crate::simulation::protocol::ProtocolRefusal;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
+#[cfg(test)]
+pub(super) mod probe;
+mod recurrence;
+
+#[derive(Default)]
+struct Frontier {
+    entries: VecDeque<Entry>,
+    expanding: Option<usize>,
+}
+
+struct Entry {
+    configuration: Configuration,
+    source: Option<usize>,
+    kind: EntryKind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum EntryKind {
+    Ordinary,
+    Probe,
+    FinalProbe,
+}
+
 /// Private allocation indices never replace native runtime ordinals.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct ThreadIndex(pub(super) usize);
@@ -279,7 +302,77 @@ fn dependency_unvisited(stop: &Stop) -> bool {
     )
 }
 
-#[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
+// Only a canonical return closes a recurrence. A local queue projection
+// merely suppresses re-expansion; the actual successor still reaches here.
+#[implements(
+    "FR-226-AC-4",
+    "FR-226-AC-12",
+    "FR-226-AC-13",
+    "FR-226-AC-14",
+    "FR-226-AC-16"
+)]
+fn resolve(
+    entry: &Entry,
+    target: Option<usize>,
+    graph: &mut recurrence::Graph,
+    visited: &mut [Visited<'_, '_>],
+    native: &super::native::Native<'_, '_, '_>,
+    warnings: &mut Vec<super::native::Warning>,
+    owner: &DiagnosticBudget,
+) -> Result<(), Stop> {
+    let cycle = match target {
+        Some(target) => graph.revisit(entry.source, target, owner)?,
+        None => false,
+    };
+    let Some(source) = entry.source else {
+        // A repeated seed has no incoming transition.
+        return Ok(());
+    };
+    let terminal = entry.kind == EntryKind::FinalProbe && graph.terminal(source, owner)?;
+    #[cfg(test)]
+    if entry.kind != EntryKind::Ordinary {
+        probe::record(probe::Event::Probe {
+            source,
+            target,
+            cycle,
+            terminal,
+        });
+    }
+    let debt = if terminal {
+        native.finish_configuration(&visited[source].configuration, warnings, owner)?;
+        visited[source].dependency.is_some().then_some(source)
+    } else if cycle {
+        // Canonical equality includes actual sharing and all alternative
+        // transfers. A join with an as-yet unseen sibling writer does not.
+        graph.finish_cycle(
+            source,
+            || native.finish_configuration(&entry.configuration, warnings, owner),
+            |id| visited[id].dependency.is_some(),
+            owner,
+        )?
+    } else {
+        return Ok(());
+    };
+    #[cfg(test)]
+    probe::record(probe::Event::Projected {
+        visit: target.unwrap_or(source),
+        debt,
+    });
+    if let Some(original) = debt.and_then(|id| visited[id].dependency.take()) {
+        return return_dependency(original, owner);
+    }
+    Ok(())
+}
+
+#[implements(
+    "FR-226-AC-4",
+    "FR-226-AC-9",
+    "FR-226-AC-11",
+    "FR-226-AC-12",
+    "FR-226-AC-13",
+    "FR-226-AC-14",
+    "FR-226-AC-16"
+)]
 pub(super) fn run_into<'program>(
     native: &super::native::Native<'_, 'program, '_>,
     initial: Vec<Configuration>,
@@ -289,39 +382,50 @@ pub(super) fn run_into<'program>(
     activation: &[super::start::Roots],
     warnings: &mut Vec<super::native::Warning>,
 ) -> Result<(), Stop> {
-    let mut frontier = VecDeque::new();
+    let mut frontier = Frontier::default();
+    let mut graph = recurrence::Graph::new(owner)?;
     let mut queue_contexts = Vec::<Vec<Queues>>::new();
     let mut visited = Vec::<Visited<'_, '_>>::new();
     for seed in initial {
         push(&mut frontier, seed, owner)?;
     }
-    while let Some(mut configuration) = frontier.pop_front() {
+    while let Some(mut entry) = frontier.entries.pop_front() {
         work(owner, 1)?;
-        super::roles::normalize_scoped(native, &mut configuration)?;
+        super::roles::normalize_scoped(native, &mut entry.configuration)?;
         let mut known = None;
         for (index, previous) in visited.iter().enumerate() {
             candidates
                 .charge()
                 .map_err(super::native::Stop::Expansion)?;
-            if super::key::equivalent(&previous.configuration, &configuration, native, producers)? {
+            if super::key::equivalent(
+                &previous.configuration,
+                &entry.configuration,
+                native,
+                producers,
+            )? {
                 known = Some(index);
                 break;
             }
         }
-        if let Some(index) = known {
-            // Closing a native recurrence cannot erase an actual owed lazy
-            // read from that same compatible context. Keep validated pairs.
-            native.finish_configuration(&configuration, warnings, owner)?;
-            if let Some(original) = visited[index].dependency.take() {
-                return return_dependency(original, owner);
-            }
-            // A closed compatible recurrence represents its stable sharing /
-            // pending transfer too; an infinite repeat need not reach finish.
+        if known.is_some() || entry.kind != EntryKind::Ordinary {
+            resolve(
+                &entry,
+                known,
+                &mut graph,
+                &mut visited,
+                native,
+                warnings,
+                owner,
+            )?;
             continue;
         }
+        let mut configuration = entry.configuration;
         let snapshot = configuration.copy(owner)?;
         super::witness::reserve_one(&mut visited, owner, 256 + 8)?;
-        let visit_index = visited.len();
+        let visit_index = graph.discover(entry.source, owner)?;
+        frontier.expanding = Some(visit_index);
+        #[cfg(test)]
+        probe::record(probe::Event::Visit { visit: visit_index });
         visited.push(Visited {
             configuration: snapshot,
             dependency: None,
@@ -360,7 +464,7 @@ pub(super) fn run_into<'program>(
                 continue;
             }
             let thread = ThreadIndex(index);
-            let before = frontier.len();
+            let before = frontier.entries.len();
             let result = (|| -> Result<bool, Stop> {
                 match configuration.threads[index].status {
                     Status::Running => {
@@ -566,7 +670,7 @@ pub(super) fn run_into<'program>(
                     // A native await timeout may already have been enqueued
                     // before its matched event's lazy read deferred. That real
                     // alternative is progress, not a fabricated producer.
-                    advanced |= frontier.len() > before;
+                    advanced |= frontier.entries.len() > before;
                     let selection = native.points.take_selection();
                     if dependency.is_none() {
                         dependency = Some((original, selection));
@@ -575,65 +679,35 @@ pub(super) fn run_into<'program>(
                 Err(original) => return Err(original),
             }
         }
-        // Queue-only transitions share this exact frame/trace context. Keep
-        // them on the same fair frontier as actual protocol extensions.
-        for change in native.queue_changes(&configuration, producers, candidates)? {
-            let mut next = configuration.copy(owner)?;
-            next.queues.apply(change, owner)?;
-            let mut known = false;
-            for previous in &queue_contexts[queue_context] {
-                candidates
-                    .charge()
-                    .map_err(super::native::Stop::Expansion)?;
-                if previous.same_delivery_projection(
-                    &next.queues,
-                    native.delivery_reads.is_none_or(|reads| !reads.is_empty()),
-                    owner,
-                )? {
-                    known = true;
-                    break;
-                }
-            }
-            if !known {
-                let saved = next.queues.copy(owner)?;
-                owner.retain(256).map_err(ProjectionStop::Owned)?;
-                queue_contexts[queue_context]
-                    .try_reserve_exact(1)
-                    .map_err(|_| allocation::<Queues>(queue_contexts[queue_context].len() + 1))?;
-                queue_contexts[queue_context].push(saved);
-                enqueue(&mut frontier, next, owner)?;
-                advanced = true;
-            }
+        #[cfg(test)]
+        if advanced {
+            probe::record(probe::Event::Ordinary { visit: visit_index });
         }
+        advanced |= queue_steps(
+            native,
+            &configuration,
+            producers,
+            candidates,
+            &mut frontier,
+            &mut queue_contexts[queue_context],
+            owner,
+        )?;
         if !advanced {
-            let mut continued = false;
-            for (thread, node) in blocked_receives {
-                if !super::closure::rejected_sender_closed(&configuration, thread, node, native)? {
-                    continue;
-                }
-                candidates
-                    .charge()
-                    .map_err(super::native::Stop::Expansion)?;
-                let mut next = configuration.copy(owner)?;
-                match next.threads[thread.0].control.next(native.program, owner)? {
-                    Action::Producer(actual) if actual == node => {}
-                    _ => {
-                        return Err(ProtocolRefusal::fault(
-                            "a-closed-receive-keeps-its-native-structural-position",
-                        )
-                        .into())
-                    }
-                }
-                next.threads[thread.0]
-                    .bindings
-                    .bind(node, Binding::Rejected, owner)?;
-                next.threads[thread.0].control.after_producer(node);
-                append_trace(&mut next.trace, Trace::Rejected { thread, node }, owner)?;
-                push(&mut frontier, next, owner)?;
-                continued = true;
-            }
-            if !continued {
+            let continued = continue_blocked(
+                native,
+                &configuration,
+                blocked_receives,
+                candidates,
+                &mut frontier,
+                owner,
+            )?;
+            if !continued && !frontier.defer_terminal(visit_index) {
                 native.finish_configuration(&configuration, warnings, owner)?;
+                #[cfg(test)]
+                probe::record(probe::Event::Projected {
+                    visit: visit_index,
+                    debt: dependency.as_ref().map(|_| visit_index),
+                });
                 if let Some(original) = dependency.take() {
                     return return_dependency(original, owner);
                 }
@@ -646,7 +720,9 @@ pub(super) fn run_into<'program>(
         native.collect(
             producers,
             frontier
+                .entries
                 .iter()
+                .map(|entry| &entry.configuration)
                 .chain(visited.iter().map(|entry| &entry.configuration)),
             &queue_contexts,
             activation,
@@ -971,8 +1047,115 @@ pub(super) fn append_trace(
     trace.push(event);
     Ok(())
 }
+#[implements("FR-226-AC-10", "FR-226-AC-13", "FR-226-AC-16")]
+fn continue_blocked(
+    native: &super::native::Native<'_, '_, '_>,
+    configuration: &Configuration,
+    blocked_receives: Vec<(ThreadIndex, ProtocolNodeId)>,
+    candidates: &mut CandidateCount,
+    frontier: &mut Frontier,
+    owner: &DiagnosticBudget,
+) -> Result<bool, Stop> {
+    let mut continued = false;
+    for (thread, node) in blocked_receives {
+        if !super::closure::rejected_sender_closed(configuration, thread, node, native)? {
+            continue;
+        }
+        candidates
+            .charge()
+            .map_err(super::native::Stop::Expansion)?;
+        let mut next = configuration.copy(owner)?;
+        match next.threads[thread.0].control.next(native.program, owner)? {
+            Action::Producer(actual) if actual == node => {}
+            _ => {
+                return Err(ProtocolRefusal::fault(
+                    "a-closed-receive-keeps-its-native-structural-position",
+                )
+                .into())
+            }
+        }
+        next.threads[thread.0]
+            .bindings
+            .bind(node, Binding::Rejected, owner)?;
+        next.threads[thread.0].control.after_producer(node);
+        append_trace(&mut next.trace, Trace::Rejected { thread, node }, owner)?;
+        push(frontier, next, owner)?;
+        #[cfg(test)]
+        probe::record(probe::Event::Blocked {
+            visit: frontier.expanding.unwrap(),
+        });
+        continued = true;
+    }
+    Ok(continued)
+}
+
+/// A saved projection is either already visited or ahead of its probe in
+/// the FIFO. Only new projections constitute ordinary queue progress.
+#[implements("FR-226-AC-11", "FR-226-AC-12", "FR-226-AC-13", "FR-226-AC-16")]
+fn queue_steps(
+    native: &super::native::Native<'_, '_, '_>,
+    configuration: &Configuration,
+    producers: &Producers<'_>,
+    candidates: &mut CandidateCount,
+    frontier: &mut Frontier,
+    context: &mut Vec<Queues>,
+    owner: &DiagnosticBudget,
+) -> Result<bool, Stop> {
+    let mut advanced = false;
+    for change in native.queue_changes(configuration, producers, candidates)? {
+        #[cfg(test)]
+        probe::record(probe::Event::Queue {
+            visit: frontier.expanding.unwrap(),
+            duplicate: matches!(&change, super::queue::Change::Duplicate { .. }),
+        });
+        let mut next = configuration.copy(owner)?;
+        next.queues.apply(change, owner)?;
+        let mut kind = EntryKind::Ordinary;
+        for previous in context.iter() {
+            candidates
+                .charge()
+                .map_err(super::native::Stop::Expansion)?;
+            if previous.same_delivery_projection(
+                &next.queues,
+                native.delivery_reads.is_none_or(|reads| !reads.is_empty()),
+                owner,
+            )? {
+                kind = EntryKind::Probe;
+                #[cfg(test)]
+                probe::record(probe::Event::Pending {
+                    source: frontier.expanding.unwrap(),
+                });
+                break;
+            }
+        }
+        if kind == EntryKind::Ordinary {
+            let saved = next.queues.copy(owner)?;
+            push_ready(context, saved, 256, owner)?;
+            advanced = true;
+        }
+        enqueue(frontier, next, kind, owner)?;
+    }
+    Ok(advanced)
+}
+
+impl Frontier {
+    /// Only called after ordinary steps and rejected-sender continuations
+    /// have been exhausted. The last probe then decides terminal fallback.
+    #[implements("FR-226-AC-12", "FR-226-AC-16")]
+    fn defer_terminal(&mut self, visit: usize) -> bool {
+        if let Some(last) = self.entries.back_mut() {
+            if last.source == Some(visit) && last.kind == EntryKind::Probe {
+                last.kind = EntryKind::FinalProbe;
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[implements("FR-226-AC-11", "FR-226-AC-13")]
 fn push(
-    frontier: &mut VecDeque<Configuration>,
+    frontier: &mut Frontier,
     mut configuration: Configuration,
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {
@@ -1001,18 +1184,30 @@ fn push(
                 .retire_parallel(ParallelIndex(index), owner)?;
         }
     }
-    enqueue(frontier, configuration, owner)
+    enqueue(frontier, configuration, EntryKind::Ordinary, owner)
 }
+#[implements("FR-226-AC-12", "FR-226-AC-13")]
 fn enqueue(
-    frontier: &mut VecDeque<Configuration>,
+    frontier: &mut Frontier,
     configuration: Configuration,
+    kind: EntryKind,
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {
-    owner.retain(256 + 8).map_err(ProjectionStop::Owned)?;
+    let entries = frontier.entries.len().checked_add(1).ok_or_else(overflow)?;
+    work(owner, 1)?;
+    // Existing configuration and reference, optional source ID and kind.
+    owner
+        .retain(256 + 8 + 1 + 8 + 1)
+        .map_err(ProjectionStop::Owned)?;
     frontier
+        .entries
         .try_reserve_exact(1)
-        .map_err(|_| allocation::<Configuration>(frontier.len() + 1))?;
-    frontier.push_back(configuration);
+        .map_err(|_| allocation::<Entry>(entries))?;
+    frontier.entries.push_back(Entry {
+        configuration,
+        source: frontier.expanding,
+        kind,
+    });
     Ok(())
 }
 pub(super) fn reserve<T>(

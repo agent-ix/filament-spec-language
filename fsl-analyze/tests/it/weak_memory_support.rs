@@ -72,7 +72,21 @@ impl Case {
     /// fixture chooses an explicit diagnostic grant separate from verdict work.
     pub(crate) fn diagnostic_terminal<'s>(
         &'s self,
+        subject: impl FnMut() -> ProtocolSubject<'s>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> (
+        fsl_replay::TerminalRecord,
+        fsl_foundation::budget::DiagnosticGrant,
+        bool,
+    ) {
+        self.diagnostic_terminal_with_limits(subject, 1_000_000_000, 268_435_456, output_owner)
+    }
+
+    pub(crate) fn diagnostic_terminal_with_limits<'s>(
+        &'s self,
         mut subject: impl FnMut() -> ProtocolSubject<'s>,
+        work_units: u64,
+        retained_bytes: u64,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> (
         fsl_replay::TerminalRecord,
@@ -99,7 +113,7 @@ impl Case {
             .any(|parallel| parallel.model == MemoryModelName::Ra);
         let cancel = Cancel::new();
         let grant = DiagnosticGrant {
-            retained_bytes: 268_435_456,
+            retained_bytes,
             scalar_limits: filament_exact::ScalarLimits {
                 integer_bits: 1_048_576,
                 decimal_digits: 1_048_576,
@@ -109,7 +123,7 @@ impl Case {
                 normalized_scalars: 16_777_216,
                 unit_edges: 1_048_576,
                 value_occurrences: 16_777_216,
-                work_units: 1_000_000_000,
+                work_units,
                 result_units: 16_777_216,
                 projection_bytes: 16_777_216,
             },

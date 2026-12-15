@@ -15,6 +15,8 @@ use super::source_factory::Production;
 use super::{LoadBufferingDiagnostics, SetupStop};
 use crate::simulation::protocol::{ProtocolSystem, Sc};
 
+mod queue_cycles;
+
 const NONEMPTY: &str = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
@@ -612,6 +614,19 @@ pub(super) fn with_boolean_order_systems(
     predicate: &str,
     run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>),
 ) {
+    let original = "as (attempted: Boolean) { true };";
+    assert!(NONEMPTY.contains(original));
+    let text = NONEMPTY.replace(
+        original,
+        &format!("as (attempted: Boolean) {{ {predicate} }};"),
+    );
+    with_finite_systems(&text, run);
+}
+
+fn with_finite_systems(
+    text: &str,
+    run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>),
+) {
     let mut data: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../../../../examples/config-version/model.semantic-ir.json"
     ))
@@ -626,13 +641,7 @@ pub(super) fn with_boolean_order_systems(
     let bytes = serde_json::to_vec(&data).expect("bounded authored model input");
     let models = fsl_model_intake::package_input([bytes.as_slice()])
         .expect("original native model intake admits the finite fixture");
-    let original = "as (attempted: Boolean) { true };";
-    assert!(NONEMPTY.contains(original));
-    let text = NONEMPTY.replace(
-        original,
-        &format!("as (attempted: Boolean) {{ {predicate} }};"),
-    );
-    super::super::over_domain_tests::fixture_source_with_models(&text, &models, run);
+    super::super::over_domain_tests::fixture_source_with_models(text, &models, run);
 }
 
 /// Traverse the ORIGINAL finite protocol transition system. The authored
