@@ -208,11 +208,9 @@ fn malformed_pre_reference(package: bool) {
             .remove("identity")
             .unwrap();
     });
-    assert_route_refusal(
-        wire,
-        package,
-        &observation_failure(InvocationIdentityCause::Invalid),
-    );
+    let expected = observation_failure(InvocationIdentityCause::Invalid);
+    assert_route_refusal(with_witness(wire.clone()), package, &expected);
+    assert_route_refusal(wire, package, &expected);
 }
 
 #[trace("FR-071-AC-33", "FSpec-FR-197-AC-27", "FSpec-FR-197-AC-29")]
@@ -225,6 +223,23 @@ fn source_replay_refuses_malformed_pre_reference_at_observation() {
 #[test]
 fn strict_replay_refuses_malformed_pre_reference_at_observation() {
     malformed_pre_reference(true);
+}
+
+#[trace("FR-071-AC-33", "FSpec-FR-197-AC-27", "FSpec-FR-197-AC-29")]
+#[test]
+fn both_routes_refuse_invalid_document_shapes_and_non_pre_snapshots() {
+    let original = fixture();
+    for (index, member, value) in [
+        (0, "pre", json!(false)),
+        (0, "unexpected", json!(true)),
+        (1, "unexpected", json!(true)),
+        (1, "observation", json!("current")),
+        (1, "observation", json!("post")),
+    ] {
+        let mut wire = original.clone();
+        edit_document(&mut wire, index, |document| document[member] = value);
+        assert_refusal(wire, observation_failure(InvocationIdentityCause::Invalid));
+    }
 }
 
 #[trace(
