@@ -111,9 +111,86 @@ fn frame_preparation_retains_genuine_site_models_and_releases_original_wire() {
 #[trace("FR-121-AC-46")]
 #[test]
 fn frame_preparation_transfer_has_the_existing_execution_signature() {
-    let state = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"state","identity":"current"}}"#.to_vec();
+    let document_ref = |identity: &str| DocumentRef {
+        authority: "state".to_owned(),
+        identity: identity.to_owned(),
+    };
+    let pre = document_ref("replay-pre");
+    let post = document_ref("replay-post");
+    let invocation = document_ref("replay-invocation");
+    let snapshot = |label: &DocumentRef, observation: &str, child_version: i64| {
+        serde_json::to_vec(&serde_json::json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {
+                "authority": label.authority,
+                "identity": label.identity,
+            },
+            "observation": observation,
+            "model": {"identity": "example/config-version"},
+            "populations": [{
+                "population": "ix://example/config-version/config_history",
+                "complete": true,
+                "objects": [
+                    {
+                        "key": "root",
+                        "type": "ix://example/config-version/ConfigVersion",
+                        "fields": {
+                            "versionNumber": {"integer": "1"},
+                            "parent": {"absent": {}},
+                        },
+                    },
+                    {
+                        "key": "child",
+                        "type": "ix://example/config-version/ConfigVersion",
+                        "fields": {
+                            "versionNumber": {"integer": child_version.to_string()},
+                            "parent": {"present": {"reference": {
+                                "population": "ix://example/config-version/config_history",
+                                "key": "root",
+                            }}},
+                        },
+                    },
+                ],
+            }],
+        }))
+        .expect("the ConfigVersion snapshot serializes")
+    };
+    let invocation_document = serde_json::to_vec(&serde_json::json!({
+        "format": "filament.state.invocation/v1",
+        "identity": {
+            "authority": invocation.authority,
+            "identity": invocation.identity,
+        },
+        "model": {"identity": "example/config-version"},
+        "context": "ix://example/config-version/ConfigVersion",
+        "operation": "attemptUpdate",
+        "self": {
+            "population": "ix://example/config-version/config_history",
+            "key": "child",
+        },
+        "pre": {"identity": {
+            "authority": pre.authority,
+            "identity": pre.identity,
+        }},
+        "post": {"identity": {
+            "authority": post.authority,
+            "identity": post.identity,
+        }},
+        "parameters": {},
+        "result": {"boolean": true},
+        "created": [],
+        "deleted": [],
+    }))
+    .expect("the ConfigVersion invocation serializes");
     let mut wire = fixture();
-    wire.documents.push(state);
+    wire.documents.extend([
+        invocation_document,
+        snapshot(&pre, "pre", 2),
+        snapshot(&post, "post", 3),
+    ]);
+    let witness = Witness::parse("<<<assertion|frame_harness|frame|>>>")
+        .expect("the frame witness fixture parses");
+    wire.source = ReplaySource::Witness(witness.clone());
     let caller = CallerLimits::default();
     let prepared = prepare_frame_replay_selection(&wire, &caller, &Cancel::new())
         .unwrap_or_else(|error| panic!("producer-shaped preparation: {error:?}"));
@@ -122,14 +199,11 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
         anchor: site.anchor.clone(),
         frame: site.frame.clone(),
         occurrence: site.frame_occurrence.clone(),
-        invocation: DocumentRef {
-            authority: "state".to_owned(),
-            identity: "invocation".to_owned(),
-        },
+        invocation,
         change: ClaimedChange::FieldWrite {
             object: fsl_semantics::model::observation::SelectedObject {
                 population: fsl_semantics::model::key::PopulationKey::decode(
-                    "config_history".to_owned(),
+                    "ix://example/config-version/config_history".to_owned(),
                 ),
                 key: "item".to_owned(),
             },
@@ -164,7 +238,7 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
             declared_domains: Some(vec![]),
             backend: Some("fixture".to_owned()),
             trace_position: Some(None),
-            source: Some(EnvelopeSource::Input(vec![])),
+            source: Some(EnvelopeSource::Witness(witness)),
             family_payload: Some(payload),
         },
         caller.replay,
@@ -172,10 +246,23 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
     .expect("the matching frame envelope reconstructs");
     let models = prepared.into_model_inputs();
     let result = replay_frame(wire, &models, &envelope, caller.replay);
-    assert!(
-        !matches!(result, Err(ReplayRefusal::Request(ReplayRequestRefusal::IdentityContentConflict))),
-        "the producer-shaped request reaches the existing replay route without repeating the identity/content refusal: {result:?}"
-    );
+    let result = result
+        .unwrap_or_else(|error| panic!("the producer-shaped frame request replays: {error:?}"));
+    let ReplayResult::Witness(arm) = result.result() else {
+        panic!(
+            "the replay settles on the witness arm: {:?}",
+            result.result()
+        );
+    };
+    assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
+    assert!(matches!(
+        arm.disagreement(),
+        Some(DisagreementCause::Verdicts { proved, replayed })
+            if *proved == ReplayResultVerdict::from_category(filament_semantic_value::catalog::Category::Violation)
+                && *replayed == ReplayResultVerdict::from_category(filament_semantic_value::catalog::Category::Success)
+    ));
+    assert!(arm.record().is_none());
+    assert!(result.found().is_none());
 }
 
 #[trace("FR-121-AC-45")]
