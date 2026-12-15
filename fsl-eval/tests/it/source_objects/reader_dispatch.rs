@@ -8,7 +8,10 @@ use fsl_semantics::library::LibraryName;
 #[test]
 #[trace("FR-940-AC-86", "FR-390-AC-11", "FR-390-AC-15", "FR-390-AC-41")]
 fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
-    let mut unit = Unit::new(Twin::Model, "");
+    let mut unit = Unit::new(
+        Twin::Model,
+        "invariant Base using P on M::Order at current { self.size() = 1 }",
+    );
     let current = unit.snapshot("current", "current", &POPULATION);
     let limits = V2ReadLimits::fixture();
     let emission = fsl_package::emit(&unit.package, &EmitRequest::new(EmitLimits::fixture()))
@@ -36,13 +39,18 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
             &mut budget,
         )
         .unwrap();
-    for (key, expected) in [("o2", true), ("o1", false)] {
-        let observations = unit.current("V5", &current, key).unwrap();
-        let (source, charges) = unit.evaluate("V5", &observations);
+    for (clause, key, expected) in [
+        ("V5", "o2", true),
+        ("V5", "o1", false),
+        ("Base", "o1", true),
+        ("Base", "o2", false),
+    ] {
+        let observations = unit.current(clause, &current, key).unwrap();
+        let (source, charges) = unit.evaluate(clause, &observations);
         let mut meter = Meter::new(UNLIMITED);
         let result = bare
             .evaluate_clause(
-                &QualifiedName::unqualified("V5").unwrap(),
+                &QualifiedName::unqualified(clause).unwrap(),
                 &observations,
                 &mut meter,
             )
@@ -54,6 +62,6 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
             .iter()
             .map(|c| format!("{c:?}"))
             .collect();
-        assert_eq!(actual, charges, "self.size() = 7 for {key}");
+        assert_eq!(actual, charges, "{clause} for {key}");
     }
 }

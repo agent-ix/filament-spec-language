@@ -171,6 +171,7 @@ fn relationship_direction_and_field_cycles_use_different_edges() {
                 "{source}
 invariant Next using v on M::Order at current {{ present(self.outgoing) }}
 invariant Previous using v on M::Order at current {{ present(self.incoming) }}
+invariant Litter using v on M::Order at current {{ size(self.litter) = 0 }}
 invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
             )
         },
@@ -228,6 +229,18 @@ invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
                 RelationshipExtents::admit(types, navigation, extents, &mut populations, 1)
                     .unwrap();
             let environment = ObjectEnvironment::new(closure).with_extents(extents);
+            for (name, unique) in [("Next", true), ("Litter", false)] {
+                let key = checked.checked().state_clause(name).unwrap().identity();
+                let clause = bare.project_state_clause(key, name).unwrap();
+                let projection = clause.projection();
+                assert!(
+                    (0..projection.nodes.len()).any(|index| matches!(
+                        projection.kind(index),
+                        Some(NodeKind::Navigate { unique: flag, .. }) if *flag == unique
+                    )),
+                    "{name} destination uniqueness"
+                );
+            }
             for (object, first) in [(&a, true), (&b, false)] {
                 for (clause, answer) in [
                     ("Next", first),

@@ -26,33 +26,45 @@ struct Candidate {
 }
 
 impl ReaderProtocolProjection {
-    /// The operation, number of distinct charged candidates, selected body
-    /// and effective precondition for this occurrence and runtime receiver.
+    /// Charge the distinct operations before resolving the runtime receiver.
+    /// The result names the member, selected body and effective precondition
+    /// for the call's own expression occurrence.
+    ///
+    /// # Errors
+    /// Returns the caller's first refused dispatch charge.
     #[implements("FR-390-AC-41")]
-    pub fn dispatch_selection(
+    pub fn dispatch_selection<E>(
         &self,
         index: usize,
         receiver: &EffectiveId,
-    ) -> Option<(&str, u64, usize, Option<usize>)> {
+        charge: impl FnOnce(u64) -> Result<(), E>,
+    ) -> Result<Option<(&str, usize, Option<usize>)>, E> {
+        let Some((member, table)) = self.dispatch_table_at(index) else {
+            return Ok(None);
+        };
+        charge(table.distinct)?;
+        Ok(table
+            .candidates
+            .iter()
+            .find(|row| row.receiver == receiver.owner_chain())
+            .map(|row| (member, row.body, row.guard)))
+    }
+
+    #[implements("FR-390-AC-41")]
+    fn dispatch_table_at(&self, index: usize) -> Option<(&str, &Table)> {
         let NodeKind::Dispatch { table, .. } = self.kind(index)? else {
             return None;
         };
         let call = self.dispatch.get(*table)?;
         let occurrence = self.occurrence(index)?.origin();
+        if occurrence.role().as_str() != CheckedOccurrenceRole::Expression.as_wire() {
+            return None;
+        }
         let table = call
             .tables
             .iter()
             .find(|row| row.ordinal == occurrence.ordinal())?;
-        let candidate = table
-            .candidates
-            .iter()
-            .find(|row| row.receiver == receiver.owner_chain())?;
-        Some((
-            &call.member,
-            table.distinct,
-            candidate.body,
-            candidate.guard,
-        ))
+        Some((&call.member, table))
     }
 }
 
@@ -150,6 +162,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         };
         let mut candidates = Vec::<Candidate>::new();
         let mut distinct = 0;
+        // Each linked operation has its own body declaration. Inheriting
+        // that operation gives additional receiver rows, not extra charges.
         for row in &table.candidates {
             let body = function(&row.operation_body)?;
             let guard = row

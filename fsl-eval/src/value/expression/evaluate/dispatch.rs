@@ -17,11 +17,11 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
         receiver: &EffectiveId,
     ) -> Result<(&'a str, usize, Option<usize>), Halt> {
         if let Some((projection, index)) = node.reader_point() {
-            let (member, count, body, guard) = projection
-                .dispatch_selection(index, receiver)
-                .ok_or_else(|| invariant("reader-dispatch-candidate-unresolved"))?;
-            charge_dispatch_select(self.meter, count)?;
-            return Ok((member, body, guard));
+            return projection
+                .dispatch_selection(index, receiver, |count| {
+                    charge_dispatch_select(self.meter, count)
+                })?
+                .ok_or_else(|| invariant("reader-dispatch-candidate-unresolved"));
         }
         let operation = self
             .world
