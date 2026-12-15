@@ -539,17 +539,8 @@ fn a_subtype_value_at_a_supertype_slot_passes_on_both_routes() {
     assert_eq!(invariant_outcomes(&package_document), program_outcomes);
 }
 
-/// FR-940-AC-66: an object type the package route cannot declare (here one
-/// with a bare `Text` field, which has no checked type) leaves the package
-/// world without its attributes. The run stops with the typed
-/// `unsupported_construct` refusal naming that declaration, never an internal
-/// fault, and no invariant item runs.
-#[trace("FR-940-AC-66")]
-#[test]
-fn an_object_type_the_package_world_cannot_declare_is_a_typed_refusal() {
-    let directory = tempfile::tempdir().unwrap();
-    write_orders(directory.path(), snapshot(-5));
-    let model_path = directory.path().join("model.semantic-ir.json");
+fn add_bare_text_note(directory: &Path) {
+    let model_path = directory.join("model.semantic-ir.json");
     let mut model: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
     tc235_k2::type_named_mut(&mut model, "Order")["fields"]
         .as_array_mut()
@@ -560,16 +551,121 @@ fn an_object_type_the_package_world_cannot_declare_is_a_typed_refusal() {
             "ix://filament/native/Text",
         ));
     std::fs::write(&model_path, model.to_string()).unwrap();
-    let none = std::collections::BTreeMap::new();
-    let refusal = run_program_items_under(directory.path(), &none)
-        .expect_err("an undeclared object type stops the request");
-    assert_eq!(refusal["code"], "unsupported_construct", "{refusal}");
-    assert_eq!(refusal["cause"], "not-yet-implemented", "{refusal}");
-    assert_eq!(refusal["details"]["path"], "/items/selections", "{refusal}");
-    let message = refusal["message"].as_str().unwrap_or_default();
-    assert!(message.contains("UnsupportedModelMember"), "{refusal}");
-    assert!(message.contains("ix://test/orders/Order"), "{refusal}");
-    assert!(refusal.get("items").is_none(), "no item ran: {refusal}");
+}
+
+/// An omitted untyped member leaves the typed sibling's invariant and its
+/// concrete object paths available through both genuine package preparations.
+#[trace("FR-056-AC-43", "FR-940-AC-65")]
+#[test]
+fn omitted_bare_text_members_keep_typed_invariant_results_on_both_routes() {
+    let directory = tempfile::tempdir().unwrap();
+    write_orders(directory.path(), snapshot(-5));
+    add_bare_text_note(directory.path());
+    let (source_exit, source_document) = run_items(directory.path(), false);
+    let source_outcomes = invariant_outcomes(&source_document);
+    compile(directory.path());
+    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+    let (package_exit, package_document) = run_items(directory.path(), true);
+    for (exit, document) in [
+        (source_exit, &source_document),
+        (package_exit, &package_document),
+    ] {
+        assert_eq!(exit, 10, "{document}");
+        assert_eq!(document["category"], "violation", "{document}");
+        let outcomes = invariant_outcomes(document);
+        assert_eq!(outcomes.len(), 2, "both typed siblings run: {document}");
+        for (outcome, (object, category)) in outcomes
+            .iter()
+            .zip([("o1", "violation"), ("o2", "success")])
+        {
+            assert_eq!(
+                outcome["invariant"],
+                json!({"package": PACKAGE, "node": id("Money/NonNegative")})
+            );
+            assert_eq!(outcome["disposition"]["category"], category, "{outcome}");
+            assert_eq!(outcome["path"]["kind"], "runtime_value", "{outcome}");
+            assert_eq!(
+                outcome["path"]["root"]["observation"],
+                json!({"authority": "agent-ix", "identity": "ix://test/fr-702/current"})
+            );
+            assert_eq!(
+                outcome["path"]["root"]["subject"]["tag"], "object",
+                "{outcome}"
+            );
+            assert_eq!(
+                outcome["path"]["root"]["subject"]["object_identity"], object,
+                "{outcome}"
+            );
+            assert_eq!(
+                outcome["path"]["steps"],
+                json!([{"tag": "member", "name": "total"}]),
+                "{outcome}"
+            );
+        }
+    }
+    assert_eq!(invariant_outcomes(&package_document), source_outcomes);
+}
+
+/// Supplying an untyped member refuses before its payload is decoded, with
+/// the actual model owner and snapshot field pointer, on both routes.
+#[trace("FR-056-AC-43")]
+#[test]
+fn supplied_bare_text_members_refuse_unread_on_both_routes() {
+    for note in [
+        json!({"kind": "text", "text": "a"}),
+        json!({"kind": "text", "text": 7, "extra": true}),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        write_orders(directory.path(), snapshot(-5));
+        add_bare_text_note(directory.path());
+        let snapshot_path = directory.path().join("snapshot.json");
+        let mut state: Value =
+            serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+        state["populations"][0]["objects"][0]["fields"]["note"] = note;
+        std::fs::write(&snapshot_path, state.to_string()).unwrap();
+        let (source_exit, source_document) = run_items(directory.path(), false);
+        compile(directory.path());
+        std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+        let (package_exit, package_document) = run_items(directory.path(), true);
+        for (exit, document) in [
+            (source_exit, &source_document),
+            (package_exit, &package_document),
+        ] {
+            assert_eq!(exit, 20, "{document}");
+            let [item] = document["items"].as_array().unwrap().as_slice() else {
+                panic!("one unadmitted item: {document}")
+            };
+            assert!(
+                item.get("invariant").is_none() && item.get("path").is_none(),
+                "no evaluated row: {item}"
+            );
+            let result = &item["result"];
+            assert_eq!(result["disposition"]["category"], "refusal", "{result}");
+            assert_eq!(result["disposition"]["stage"], "admit", "{result}");
+            assert_eq!(result["basis"], "unavailable", "{result}");
+            assert_eq!(result["axes"]["truth"], Value::Null, "{result}");
+            assert_eq!(result["usage"]["evaluation_admissions"], 0, "{result}");
+            assert_eq!(
+                result["usage"]["evaluation_consumed"],
+                json!([]),
+                "{result}"
+            );
+            assert_eq!(
+                result["disposition"]["refusal"],
+                json!({
+                    "code": "ill_typed", "cause": "operator-ineligible", "fields": {
+                        "type": "Order", "member": "note", "field": "note", "locus": "Field.typeRef",
+                        "object": "o1", "population": id("orders"), "path": "/populations/0/objects/0/fields/note"
+                    }
+                }),
+                "{result}"
+            );
+        }
+        assert_eq!(
+            package_document["items"][0]["result"]["disposition"],
+            source_document["items"][0]["result"]["disposition"]
+        );
+    }
 }
 
 /// Run the program route's `value_invariants` item with the request-level

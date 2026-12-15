@@ -375,17 +375,48 @@ fn a_subtype_value_at_a_supertype_slot_walks_as_the_source_walk_does() {
     });
 }
 
+fn with_bare_text_note(document: &mut Value) {
+    type_named_mut(document, "Order")["fields"]
+        .as_array_mut()
+        .expect("Order fields")
+        .push(field("Order", "note", "ix://filament/native/Text"));
+}
+
+fn assert_typed_order_attributes(input: &PackageModelInput<'_>) {
+    let order = input
+        .refinement_model()
+        .type_identity(&key("Order"))
+        .expect("Order identity");
+    let attributes = input
+        .refinement_world()
+        .types()
+        .attributes(order)
+        .expect("restored Order attributes");
+    let names: Vec<_> = attributes
+        .iter()
+        .map(|attribute| attribute.field().name())
+        .collect();
+    assert!(
+        names.contains(&"order_id") && names.contains(&"total"),
+        "typed siblings survive: {names:?}"
+    );
+    assert!(
+        !names.contains(&"note"),
+        "the untyped member gains no invented type"
+    );
+}
+
 /// FR-940-AC-67: the state-machine and process object types the package model
 /// declares are paid from the model's original normalization allowance and
 /// stop on the request's Cancel; no allowance is granted afresh. The exact
 /// allowance builds the input; one unit short refuses typed at the first
 /// unpaid charge; a tripped Cancel stops the declaration.
-#[trace("FR-940-AC-67")]
+#[trace("FR-056-AC-43", "FR-940-AC-67")]
 #[test]
 fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_semantics::model::observation::AdmissionFailure;
-    let documents = with_snapshot(&package_fixture(|_| {}), &[]);
+    let documents = with_snapshot(&package_fixture(with_bare_text_note), &[]);
     with_bare(&documents, |bare| {
         let build = |work: u64, cancel: &Cancel| {
             PackageModelInput::of_cancellable(
@@ -395,7 +426,7 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
                 cancel,
                 None,
             )
-            .map(|_| ())
+            .map(|input| assert_typed_order_attributes(&input))
         };
         let live = Cancel::new();
         let ceiling = 1_u64 << 40;
@@ -409,6 +440,10 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
                 low = middle;
             }
         }
+        assert!(
+            build(high, &live).is_ok(),
+            "the exact original allowance admits"
+        );
         match build(high - 1, &live) {
             // The retained owner's own counter denies the declaration charge.
             Err(PendingPackageForm::Model(
@@ -417,9 +452,21 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
             // Or the work the owner has left bounds the type admission, which
             // names its setting, bound and the first unpaid amount.
             Err(PendingPackageForm::Operations(refusal)) => {
-                let text = format!("{refusal:?}");
-                assert!(text.contains("TypeLimit"), "{text}");
-                assert!(text.contains("EnvironmentWorkUnits"), "{text}");
+                let [error] = refusal.errors() else {
+                    panic!("one first denial: {refusal:?}")
+                };
+                let fsl_semantics::check::AssemblyCause::TypeLimit(limit) = &error.cause else {
+                    panic!("remaining owner work bounds admission: {refusal:?}")
+                };
+                assert_eq!(
+                    limit.setting(),
+                    fsl_foundation::Setting::EnvironmentWorkUnits
+                );
+                assert!(
+                    limit.configured_bound() < high,
+                    "only the owner's remaining work is granted"
+                );
+                assert_eq!(limit.actual(), u128::from(limit.configured_bound()) + 1);
             }
             other => panic!("one unit short is a typed refusal: {other:?}"),
         }
@@ -433,6 +480,7 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
             ),
             "a tripped Cancel stops the declaration"
         );
+        assert_eq!(tripped.tripped(), Some(CancelCause::Requested));
     });
 }
 
@@ -441,22 +489,30 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
 /// exact native allowance builds the input; one unit short refuses as the
 /// world's native-join denial, whose first unpaid charge is the state-object
 /// type environment.
-#[trace("FR-940-AC-67")]
+#[trace("FR-056-AC-43", "FR-940-AC-67", "FR-1044-AC-16")]
 #[test]
 fn the_state_object_types_pay_the_invocations_native_ledger() {
     use fsl_eval::simulation::model::PendingPackageForm;
-    let documents = with_snapshot(&package_fixture(|_| {}), &[]);
+    let documents = with_snapshot(&package_fixture(with_bare_text_note), &[]);
     with_bare(&documents, |bare| {
         let build = |work: u64| {
             let mut ledger = NativeJoinBudget::new(work, u64::MAX);
-            PackageModelInput::of_cancellable(
+            let result = PackageModelInput::of_cancellable(
                 bare,
                 &documents.packages,
                 ModelNormalizationLimits::default(),
                 &Cancel::new(),
                 Some(&mut ledger),
-            )
-            .map(|_| ())
+            );
+            if let Err(PendingPackageForm::World(failure)) = &result {
+                if let fsl_package::BareSelectionFailure::NativeJoin(failure) = failure.as_ref() {
+                    if let fsl_package::NativeJoinFailure::Rows(error) = failure.native() {
+                        assert_eq!(error.denied(), ledger.first_unpaid());
+                        assert_eq!(error.configured_bound(), Some(work));
+                    }
+                }
+            }
+            result.map(|input| assert_typed_order_attributes(&input))
         };
         let ceiling = 1_u64 << 40;
         assert!(build(ceiling).is_ok());
@@ -469,13 +525,20 @@ fn the_state_object_types_pay_the_invocations_native_ledger() {
                 low = middle;
             }
         }
+        assert!(build(high).is_ok(), "the exact native allowance admits");
         match build(high - 1) {
             Err(PendingPackageForm::World(failure)) => {
                 let fsl_package::BareSelectionFailure::NativeJoin(failure) = *failure else {
                     panic!("one unit short is the native-join denial: {failure:?}")
                 };
-                let text = format!("{failure:?}");
-                assert!(text.contains("state-object-type-environment"), "{text}");
+                let fsl_package::NativeJoinFailure::Rows(error) = failure.native() else {
+                    panic!("the state-object row charge owns the denial: {failure:?}")
+                };
+                assert_eq!(error.locus().unwrap().form, "state-object-type-environment");
+                assert_eq!(error.configured_bound(), Some(high - 1));
+                let limit = failure.limit().expect("original native limit");
+                assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
+                assert!(limit.actual() >= u128::from(high));
             }
             other => panic!("one unit short is the native-join denial: {other:?}"),
         }

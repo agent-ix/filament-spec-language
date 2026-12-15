@@ -4279,9 +4279,6 @@ pub(crate) fn dense_model_data_environment(
             },
         })
     };
-    if let Some(member) = declared.untyped_members.first() {
-        return Err(unread(member.locus.clone()));
-    }
     let mut composites: BTreeMap<_, _> = existing
         .composites()
         .map(|declaration| (declaration.key(), declaration.clone()))
@@ -4342,9 +4339,10 @@ pub(crate) fn dense_model_data_environment(
 ///
 /// # Errors
 ///
-/// [`AssemblyRefusal`] naming the member when assembly cannot type a field of
-/// a selected object, or the extended declarations are not an
-/// admitted environment.
+/// [`AssemblyRefusal`] when selected declarations disagree with the held
+/// environment or the extended declarations are not an admitted environment.
+/// Members with no checked type remain in the retained model view and are
+/// refused only where a clause or input supplies them.
 #[implements("FR-940-AC-66", "FR-940-AC-77")]
 pub(crate) fn state_object_environment(
     view: &crate::model::normalize::EffectiveView,
@@ -4381,13 +4379,6 @@ pub(crate) fn state_object_environment(
             },
         })
     };
-    if let Some(member) = declared
-        .untyped_members
-        .iter()
-        .find(|member| selected_objects.contains(&member.owner))
-    {
-        return Err(unread(member.locus.clone()));
-    }
     let mut objects: BTreeMap<_, _> = existing
         .object_types()
         .map(|declaration| (declaration.key(), declaration.clone()))
