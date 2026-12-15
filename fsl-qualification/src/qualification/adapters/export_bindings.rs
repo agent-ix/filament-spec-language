@@ -8,6 +8,7 @@ use fsl_foundation::unique_json::{self, Deep};
 use fsl_package::{BoundItem, ExportRefusal};
 use fsl_replay::{spine, CallerLimits, Cancel};
 use fsl_semantics::check::{AbstractionKey, CheckedBinding, RustReceiver};
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use super::{Execution, Failure, InputKind, Inputs, Partition};
@@ -88,6 +89,7 @@ struct FrameNodes {
     anchor: String,
 }
 
+#[implements("FR-350-AC-81")]
 pub(super) fn execute(inputs: &Inputs<'_>, limits: &CallerLimits) -> Result<Execution, Failure> {
     let mut paths = BTreeSet::new();
     for (file, _) in &inputs.files {
@@ -180,6 +182,7 @@ pub(super) fn execute(inputs: &Inputs<'_>, limits: &CallerLimits) -> Result<Exec
     })
 }
 
+#[implements("FR-350-AC-81")]
 fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure> {
     match result {
         Ok(bound) => Ok(Row::Bound {
@@ -214,6 +217,7 @@ fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure
     }
 }
 
+#[implements("FR-350-AC-81")]
 fn declaration(key: &filament_checked::key::DeclarationKey) -> Declaration<'_> {
     Declaration {
         package: &key.package,
@@ -221,6 +225,7 @@ fn declaration(key: &filament_checked::key::DeclarationKey) -> Declaration<'_> {
     }
 }
 
+#[implements("FR-350-AC-81")]
 fn key(key: &AbstractionKey) -> Key<'_> {
     match key {
         AbstractionKey::Object(key) => Key::Object {
@@ -236,6 +241,7 @@ fn key(key: &AbstractionKey) -> Key<'_> {
     }
 }
 
+#[implements("FR-350-AC-81")]
 fn binding((key, binding): &(AbstractionKey, CheckedBinding)) -> Result<Binding<'_>, Failure> {
     match (key, binding) {
         (AbstractionKey::Object(key), CheckedBinding::Object(binding)) => Ok(Binding::Object {
@@ -284,11 +290,13 @@ fn binding((key, binding): &(AbstractionKey, CheckedBinding)) -> Result<Binding<
     }
 }
 
+#[implements("FR-350-AC-81")]
 fn node_text(node: &filament_exact::NodeKey) -> Result<String, Failure> {
     fsl_foundation::identity_text::node_text(node)
         .ok_or_else(|| fault("frame node could not be encoded"))
 }
 
+#[implements("FR-350-AC-81")]
 fn fault(message: impl Into<String>) -> Failure {
     Failure {
         code: "qualification_fault",
