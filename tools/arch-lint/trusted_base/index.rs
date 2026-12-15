@@ -12,7 +12,6 @@ use std::{
     ops::ControlFlow,
     path::{Path, PathBuf},
     rc::Rc,
-    rc::Rc,
 };
 
 use arch_lint::walk::{walk_modules, Entry, ModuleVisitor};
