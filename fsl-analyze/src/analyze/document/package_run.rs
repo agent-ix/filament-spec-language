@@ -284,12 +284,12 @@ pub enum PackageRunError {
     },
     /// The run was refused or faulted as the source route's is.
     #[error(transparent)]
-    Document(Box<AnalyzeDocumentError>),
+    Document(AnalyzeDocumentError),
 }
 
 impl From<AnalyzeDocumentError> for PackageRunError {
     fn from(original: AnalyzeDocumentError) -> Self {
-        Self::Document(Box::new(original))
+        Self::Document(original)
     }
 }
 
@@ -604,7 +604,7 @@ impl<'v> AdmittedProtocolMonitor<'v> {
     pub fn settle(self, recording: Vec<u8>) -> Result<SettledRun, PackageRunError> {
         self.recording
             .set(recording)
-            .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?;
+            .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
         self.admitted.execute().map(|(_, settled)| settled)
     }
 }
@@ -861,9 +861,7 @@ fn with_package_settlement<R>(
             .dependency_views()
             .iter()
             .find(|view| view.package().name() == artifact.identity)
-            .ok_or(PackageRunError::Document(Box::new(
-                AnalyzeDocumentError::Fault,
-            )))?;
+            .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
         component_packages.push(ComponentPackage {
             artifact,
             admitted_before,
@@ -874,7 +872,7 @@ fn with_package_settlement<R>(
     for component in &component_packages {
         let mut budget = reference_budget
             .lock()
-            .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?;
+            .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let input = PackageModelInput::of_item_inputs_cancellable(
             component.package,
             None,
@@ -1056,9 +1054,9 @@ fn with_package_settlement<R>(
             Named::Composition {
                 index, selection, ..
             } => {
-                let facts = facts.get(&index).ok_or(PackageRunError::Document(Box::new(
-                    AnalyzeDocumentError::Fault,
-                )))?;
+                let facts = facts
+                    .get(&index)
+                    .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
                 let selected =
                     super::composition_item::select(&compositions, facts, index, selection);
                 if let ResolvedItem::Composition(claim) = &selected.item {
@@ -2344,7 +2342,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         occurrence: OccurrenceKey,
         selection: &ItemSelection,
     ) -> Result<Resolution<PackageOperationContractInput<'r>>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         if self.package.node_key(declaration).as_ref() != Some(occurrence.node())
             || !matches!(
                 self.package.package().term(declaration),
@@ -2474,7 +2472,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use filament_semantic_value::bound::DomainKey;
         use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let pending = |fact| pending_refinement(index, selection, declaration, fact);
         let input = self.input.ok_or_else(fault)?;
         let package = input.package();
@@ -2631,9 +2629,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         claim: &OccurrenceKey,
         selection: &ItemSelection,
     ) -> Result<Resolution<ClauseRoute<'r>>, PackageRunError> {
-        let input = self.input.ok_or(PackageRunError::Document(Box::new(
-            AnalyzeDocumentError::Fault,
-        )))?;
+        let input = self
+            .input
+            .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let own_subject = self.own_subject(index, selection)?;
         let temporal = selection.temporal.clone().unwrap_or_default();
         let protocol = match protocol_binding(&own_subject, input) {
@@ -2674,13 +2672,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Use(refusal) => {
-                PackageRunError::Document(Box::new(AnalyzeDocumentError::ReferenceOutput(
-                    Box::new(fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal))),
+                PackageRunError::from(AnalyzeDocumentError::ReferenceOutput(Box::new(
+                    fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal)),
                 )))
             }
             ClauseItemRefusal::BudgetUnavailable => {
-                PackageRunError::Document(Box::new(AnalyzeDocumentError::ReferenceOutput(
-                    Box::new(fsl_replay::ReferenceOutputError::BudgetUnavailable),
+                PackageRunError::from(AnalyzeDocumentError::ReferenceOutput(Box::new(
+                    fsl_replay::ReferenceOutputError::BudgetUnavailable,
                 )))
             }
             ClauseItemRefusal::Build(refusal) => PackageRunError::ClauseBuild {
@@ -2696,7 +2694,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 }))
             }
             ClauseItemRefusal::UnknownClause | ClauseItemRefusal::UnnamedClause => {
-                PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault))
+                PackageRunError::from(AnalyzeDocumentError::Fault)
             }
         })?;
         let kind = match selection.kind.as_deref() {
@@ -2997,7 +2995,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         name: &str,
         selection: &ItemSelection,
     ) -> Result<Resolution<()>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let kind = match selection.kind.as_deref().map(capability_from_wire) {
             Some(Ok(kind @ (Capability::FiniteReplay | Capability::GlobalConformance))) => kind,
@@ -3127,7 +3125,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         name: &str,
         selection: &ItemSelection,
     ) -> Result<Resolution<()>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let kind = match selection.kind.as_deref().map(capability_from_wire) {
             Some(Ok(Capability::LocalProjection)) => Capability::LocalProjection,
@@ -3242,9 +3240,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         protocol_name: &str,
         selection: &ItemSelection,
     ) -> Result<Resolution<(ProtocolBinding, filament_exact::NodeKey)>, PackageRunError> {
-        let input = self.input.ok_or(PackageRunError::Document(Box::new(
-            AnalyzeDocumentError::Fault,
-        )))?;
+        let input = self
+            .input
+            .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let own_subject = self.own_subject(index, selection)?;
         if selection
             .temporal
@@ -3297,13 +3295,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         else {
             return Ok(Resolution::Settled(unknown_claim(index, name)));
         };
-        let protocol_key =
-            input
-                .package()
-                .node_key(form.protocol.clause())
-                .ok_or(PackageRunError::Document(Box::new(
-                    AnalyzeDocumentError::Fault,
-                )))?;
+        let protocol_key = input
+            .package()
+            .node_key(form.protocol.clause())
+            .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let loop_kind = selection
             .temporal
             .as_ref()
@@ -3344,15 +3339,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     "temporal.max_depth",
                 )));
             }
-            let key =
-                input
-                    .package()
-                    .node_key(&repeat.node.node_id)
-                    .ok_or(PackageRunError::Document(Box::new(
-                        AnalyzeDocumentError::Fault,
-                    )))?;
+            let key = input
+                .package()
+                .node_key(&repeat.node.node_id)
+                .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
             let ordinal = u64::try_from(repeat.id.index())
-                .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?;
+                .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
             OccurrenceKey::new(
                 key,
                 filament_exact::Origin::new(filament_exact::Role::new("declaration"), ordinal),
@@ -3420,7 +3412,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ordinal: u64,
         selection: &ItemSelection,
     ) -> Result<Resolution<Box<PackageHyperSubject<'r>>>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let package = input.package();
         let key = package.node_key(declaration).ok_or_else(fault)?;
@@ -3565,7 +3557,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use filament_semantic_value::bound::DomainKey;
         use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let package = input.package();
         let key = package.node_key(declaration).ok_or_else(fault)?;
@@ -3797,7 +3789,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ordinal: u64,
         selection: &ItemSelection,
     ) -> Result<Resolution<Box<PackageStateGraphSubject<'r>>>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let key = input.package().node_key(declaration).ok_or_else(fault)?;
         let claim = OccurrenceKey::new(
@@ -4837,7 +4829,7 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
         clause: &super::composition_item::GuaranteeClause,
         identity: &str,
     ) -> Result<super::composition_item::GuaranteeResolution, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let Some((_, reads)) = self
             .components
             .iter()
@@ -5067,7 +5059,7 @@ fn append_protocol_defaults(
     }
     let Some(form) = view
         .protocol_execution_named(protocol)
-        .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?
+        .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?
     else {
         return Ok(());
     };

@@ -732,7 +732,7 @@ pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunC
             locus: pending.locus(),
             item: pending.item.map(Box::new),
         },
-        PackageRunError::Document(error) => document_cause(*error),
+        PackageRunError::Document(error) => document_cause(error),
         PackageRunError::Composition { node, refusal } => {
             package_composition_cause(&node, &refusal)
         }

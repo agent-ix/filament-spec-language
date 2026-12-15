@@ -23,7 +23,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ordinal: u64,
         selection: &ItemSelection,
     ) -> Result<Resolution<()>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(super::AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(super::AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let node = input.prepare_node_key(declaration).map_err(|failure| {
             super::input_refusal(
