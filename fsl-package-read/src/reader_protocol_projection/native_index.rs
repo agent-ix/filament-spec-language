@@ -236,6 +236,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
         self.types()
             .apply(|input| input.rational(numerator, denominator))
     }
+    #[implements("FR-752-AC-26")]
     fn text_literal(
         &self,
         value: &str,
@@ -249,6 +250,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             })
             .map(filament_exact::Outcome::completed)
     }
+    #[implements("FR-752-AC-26")]
     fn json_object_literal(
         &self,
         value: &str,

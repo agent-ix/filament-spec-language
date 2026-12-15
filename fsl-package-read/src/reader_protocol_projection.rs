@@ -8087,6 +8087,7 @@ fn literal_value(
 }
 
 #[implements("FR-226-AC-13")]
+#[implements("FR-752-AC-26")]
 fn literal_value_using(
     value: filament_contract_model::CheckedLiteralValue<'_>,
     type_id: &CheckedNodeId,

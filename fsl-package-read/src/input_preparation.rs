@@ -216,6 +216,7 @@ impl<'a> InputPreparation<'a> {
     }
 
     /// Run an Exact value owner against this same native loan and first stop.
+    #[implements("FR-752-AC-26", "FR-753-AC-11")]
     pub(crate) fn value_with_funding<T>(
         &mut self,
         run: impl FnOnce(
