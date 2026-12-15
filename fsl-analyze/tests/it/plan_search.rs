@@ -722,9 +722,12 @@ fn search_source_for_populations<R: PlanRules>(
 {
     let mut checker = CheckedPackagePlanCertificateChecker::new(
         fsl_replay::checked_subject(
-            &world.subject_populations(populations, scalar_limits).simulation,
+            &world
+                .subject_populations(populations, scalar_limits)
+                .simulation,
             Vec::new(),
-        ).expect("the checked plan subject"),
+        )
+        .expect("the checked plan subject"),
         &world.package.checker_record().syntheses()[0],
         policies,
         checker_stop_cause,
@@ -3239,9 +3242,18 @@ fn lambda_objective_world(objective: &str, types: &str) -> World {
 }
 
 fn lambda_objective_world_for_goal(objective: &str, types: &str, goal: &str) -> World {
+    lambda_objective_world_for_domain(objective, types, goal, "Int[0,3]")
+}
+
+fn lambda_objective_world_for_domain(
+    objective: &str,
+    types: &str,
+    goal: &str,
+    domain: &str,
+) -> World {
     native_plan_world(
         "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; type Amount = Int[0,3]; object Counter { number: Amount; operation inc() modifies self.number; } population counters: Counter;",
-        &format!("{types}\npost Inc using v on M::Counter::inc {{ (pre(self.number) = 0 and self.number = 1) or (pre(self.number) = 1 and self.number = 2) or (pre(self.number) = 2 and self.number = 3) }}\ntype Lengths = Int[0,3]; synthesis Reach using v grammar M::Counter domain Lengths {objective} satisfies {{ {goal} }};"),
+        &format!("{types}\npost Inc using v on M::Counter::inc {{ (pre(self.number) = 0 and self.number = 1) or (pre(self.number) = 1 and self.number = 2) or (pre(self.number) = 2 and self.number = 3) }}\ntype Lengths = {domain}; synthesis Reach using v grammar M::Counter domain Lengths {objective} satisfies {{ {goal} }};"),
         &[("c",json!({"number":{"integer":"0"}}))],
     )
 }
@@ -3253,9 +3265,11 @@ fn lambda_objective_world_for_goal(objective: &str, types: &str, goal: &str) -> 
 fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     use fsl_engine_plan::plan_search::StepTotal;
     use fsl_replay::plan_certificate::CheckedPlanReader;
-    let world = lambda_objective_world(
+    let world = lambda_objective_world_for_domain(
         "minimize Reach.steps.sum(s => convert<Cost>(0.10)) + 0.05",
         "type Cost = Decimal[0,10000;2,2;exact];",
+        "Reach.length >= 1",
+        "Int[2,2]",
     );
     let system = world_system(&world);
     let synthesis = &world.package.checker_record().syntheses()[0];
@@ -3274,6 +3288,17 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     )
     .unwrap();
     assert_eq!(result.status, PlanStatus::Optimal);
+    assert!(result.certified);
+    let certificate = result
+        .certificate
+        .as_ref()
+        .expect("an optimality certificate");
+    assert_eq!(certificate.kind, CertificateKind::Potential);
+    assert_eq!(certificate.outcome, CertificateOutcome::Accepted);
+    assert_eq!(
+        result.objective,
+        Rational::new(Integer::from(1_i64), Integer::from(4_i64))
+    );
     let plan = result.plan.unwrap();
     let first = PlanView {
         states: &plan.states[..2],
