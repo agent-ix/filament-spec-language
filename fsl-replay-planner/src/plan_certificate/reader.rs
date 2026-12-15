@@ -1080,28 +1080,14 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         Ok(())
     }
 
-    fn policy_capacity<V>(&self, values: &mut Vec<V>, extra: usize) -> Result<(), RuleStop> {
-        use filament_exact::{Charge, ChargePoint};
-        let needed = values
-            .len()
-            .checked_add(extra)
-            .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
-        if needed > values.capacity() {
-            let bytes = needed
-                .checked_mul(std::mem::size_of::<V>())
-                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
-            self.policy_charge(
-                Charge::new(ChargePoint::ModelCandidate)
-                    .work(Integer::zero())
-                    .results(u64::try_from(bytes).map_err(|_| {
-                        RuleStop::Cancelled(filament_exact::CancelCause::Requested)
-                    })?),
-            )?;
-            values
-                .try_reserve_exact(extra)
-                .map_err(|_| RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
-        }
-        Ok(())
+    fn policy_capacity<V>(&mut self, values: &mut Vec<V>, extra: usize) -> Result<(), RuleStop> {
+        let grown = {
+            let mut meter = self.system.evaluation_meter();
+            let budget: fsl_eval_kernel::policy_budget::Budget<'_, PolicyStateError> =
+                fsl_eval_kernel::policy_budget::Budget::new(&mut meter);
+            budget.growth(values, extra)
+        };
+        grown.map_err(|error| self.policy_stop(error))
     }
 
     fn compiled_policy(&mut self, index: usize) -> Result<StepPolicy, RuleStop> {
