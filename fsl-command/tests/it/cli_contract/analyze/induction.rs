@@ -33,8 +33,8 @@ enum Part {
 
 fn paths(part: Part, items: Value) -> (Case, [Value; 2]) {
     let (property, base, step, rank) = match part {
-        Part::Proof => ("true", "true", "false", "0"),
-        Part::Base => ("false", "true", "false", "0"),
+        Part::Proof => ("n = n", "true", "false", "0"),
+        Part::Base => ("n != n", "true", "false", "0"),
         Part::Step => (
             "n != 1",
             "n != 1",
