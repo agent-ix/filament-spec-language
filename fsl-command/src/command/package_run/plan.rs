@@ -33,6 +33,7 @@ pub(super) fn prepare(
         request.verification_plan.as_ref().expect("selected plan"),
         Route::Package,
     )?;
+    super::super::overrides::admit(super::super::overrides::RunRoute::VerificationPlan, overrides)?;
     let requirements = request
         .requirements
         .as_ref()
