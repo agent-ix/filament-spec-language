@@ -1025,11 +1025,11 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     // re-exported path of a used member is a second path to it, not a new
     // unused item.
     for item in items.values() {
-        let Some(target) = item
-            .alias_of
-            .as_ref()
-            .filter(|target| item.key.kind == "reexport" && target.package == item.key.package)
-        else {
+        let Some(target) = item.alias_of.as_ref().filter(|target| {
+            item.key.kind == "reexport"
+                && target.package == item.key.package
+                && item.path.last().map(String::as_str) == target.path.rsplit("::").next()
+        }) else {
             continue;
         };
         if production_uses.contains(target) {
