@@ -115,6 +115,9 @@ accesses that race, while every other claim keeps its own verdict.
   branch writing that location. Other potential locations in the same
   footprint do not exclude a possible single-location load or store.
   An access that can only be an RMW does not qualify by itself.
+- If candidate selection cannot complete within its bound, the request
+  writer SHALL refuse the request with the typed cause naming the exhausted
+  bound and produce no item list.
 - The item therefore exists even when the access is not enabled in the
   initial state or never becomes enabled. EN-1 SHALL use only enabled
   accesses at each reachable state to decide sharing and update the race
@@ -144,6 +147,7 @@ accesses that race, while every other claim keeps its own verdict.
 | FR-224-AC-6 | In the AC-1 shape under `tso`, the state after the writer's `data := 1` holds the `data` race-summary entry of FR-224-AC-5, the writer's `race-summaries` entry mapping `data` to `"write":true` in `cur` and `acq` and `"write":false` in `rel` for `flag`, and the buffered `data` element's `race` member mapping it to `"write":false`. The buffered `flag` element, and after `flush` the `race-memory` entry for `flag`, map `data` to `"write":true` with a `release` store and `"write":false` with a `relaxed` one. The `RaceFreedom` item settles `proved` with the `release` store and `acquire` load, and with the flag passed by a `send` and `receive`, and `refuted` with the `relaxed` flag (FR-224-AC-2's `tso` half). Each value equals FSpec FR-438-AC-7's. | Test (TC-669) |
 | FR-224-AC-7 | A protocol whose thread `a` loads `x` non-atomically and then stores `x := 1` with `release`, and whose thread `b` runs `fetch_add(1)` on `x` with `ordering acquire` and the precondition `x.v = 1`, so that it is enabled only when it reads `a`'s store, carries one `RaceFreedom` item even though the RMW is not enabled initially, and settles that item `proved` under `ra` and under `tso`; with the RMW `ordering relaxed` and the same precondition it carries one item and settles it `refuted`, the RMW against `a`'s load being its only race, with `Race{location: x, earlier, later}`, `earlier` `a`'s load and `later` the RMW. Each verdict equals FSpec FR-438-AC-8's. | Test (TC-669) |
 | FR-224-AC-8 | Two branches each attempt a store to the same `x` without an ordering. Both operations have true preconditions, but the second attempt has the constant constraint `false`. This is the subject's only potential conflict. On both source and admitted package routes, the request carries exactly one `RaceFreedom` item under each of `ra` and `tso`. The item settles `proved` because the conflicting store can never execute. | Test |
+| FR-224-AC-9 | For two branches that each attempt an unordered store to the same `x` under a weak memory model, a test bound too small to enumerate the candidate receivers causes both the source and admitted package routes to refuse the request with the same typed cause naming that bound. Neither route produces an item list. Under the default selection bound, both routes select exactly one `RaceFreedom` item for the same subject. | Test |
 
 ## Dependencies
 
