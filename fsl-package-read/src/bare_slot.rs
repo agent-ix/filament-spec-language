@@ -46,37 +46,108 @@ pub(crate) use preparation::{SlotAdmission, SlotFailure};
 /// the top-level population form a native value, but no form to a population
 /// nested in an option, collection, record, tuple, or union payload.
 fn contains_nested_population(value_type: &ValueType, types: &TypeEnvironment) -> bool {
-    let mut pending = vec![(value_type, false)];
-    let mut visited = BTreeSet::new();
+    contains_nested_population_using(value_type, types, None)
+        .expect("ordinary type inspection has no preparation owner")
+}
+
+pub(crate) fn contains_nested_population_using<'a>(
+    value_type: &'a ValueType,
+    types: &'a TypeEnvironment,
+    native: Option<&dyn crate::reader_protocol_projection::native_index::NativeLookup>,
+) -> Result<bool, TypeError> {
+    fn push<'a>(
+        pending: &mut Vec<(&'a ValueType, bool)>,
+        value: (&'a ValueType, bool),
+        native: Option<&dyn crate::reader_protocol_projection::native_index::NativeLookup>,
+    ) -> Result<(), TypeError> {
+        if let Some(native) = native {
+            let extra = native.growth(
+                pending.len(),
+                pending.capacity(),
+                std::mem::size_of::<(&ValueType, bool)>(),
+            )?;
+            if extra != 0 {
+                native.allocation(pending.try_reserve_exact(extra))?;
+            }
+        }
+        pending.push(value);
+        Ok(())
+    }
+    let mut pending = Vec::new();
+    push(&mut pending, (value_type, false), native)?;
+    let mut visited: Vec<&NodeKey> = Vec::new();
     while let Some((value_type, nested)) = pending.pop() {
+        if let Some(native) = native {
+            native.work(1)?;
+        }
         match value_type {
-            ValueType::Population(_) if nested => return true,
+            ValueType::Population(_) if nested => return Ok(true),
             ValueType::Population(_) => {}
-            ValueType::Option(inner) => pending.push((inner, true)),
-            ValueType::Collection(collection) => pending.push((collection.element(), true)),
-            ValueType::Composite(key) if visited.insert(key.clone()) => {
-                let Some(declaration) = types.composite(key.clone()) else {
+            ValueType::Option(inner) => push(&mut pending, (inner, true), native)?,
+            ValueType::Collection(collection) => {
+                push(&mut pending, (collection.element(), true), native)?
+            }
+            ValueType::Composite(key) => {
+                let mut seen = false;
+                for previous in &visited {
+                    let same = match native {
+                        Some(native) => native.compare_keys(previous, key)?.is_eq(),
+                        None => *previous == key,
+                    };
+                    if same {
+                        seen = true;
+                        break;
+                    }
+                }
+                if seen {
+                    continue;
+                }
+                if let Some(native) = native {
+                    let extra = native.growth(
+                        visited.len(),
+                        visited.capacity(),
+                        std::mem::size_of::<&NodeKey>(),
+                    )?;
+                    if extra != 0 {
+                        native.allocation(visited.try_reserve_exact(extra))?;
+                    }
+                }
+                visited.push(key);
+                let key = match native {
+                    Some(native) => native.copy_node(key)?,
+                    None => key.clone(),
+                };
+                let Some(declaration) = types.composite_with_work(key, &mut || match native {
+                    Some(native) => native.work(1),
+                    None => Ok(()),
+                })?
+                else {
                     continue;
                 };
                 match declaration.shape() {
                     CompositeShape::Record(fields) => {
-                        pending.extend(fields.iter().map(|field| (field.value_type(), true)))
+                        for field in fields {
+                            push(&mut pending, (field.value_type(), true), native)?;
+                        }
                     }
                     CompositeShape::Tuple(slots) => {
-                        pending.extend(slots.iter().map(|slot| (slot, true)));
+                        for slot in slots {
+                            push(&mut pending, (slot, true), native)?;
+                        }
                     }
-                    CompositeShape::Union(members) => pending.extend(
-                        members
-                            .iter()
-                            .flat_map(|member| member.positions())
-                            .map(|slot| (slot, true)),
-                    ),
+                    CompositeShape::Union(members) => {
+                        for member in members {
+                            for slot in member.positions() {
+                                push(&mut pending, (slot, true), native)?;
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
         }
     }
-    false
+    Ok(false)
 }
 
 /// Why a bare selection produced no slot.
@@ -599,17 +670,17 @@ fn expression_term<'n>(
     slot_term(node, op, descriptor, package)
 }
 
-/// A funded callable signature read preserves native stops separately from absence.
+/// A funded callable read preserves native stops separately from absence.
 #[derive(Debug, thiserror::Error)]
-pub enum CallableSignatureReadFailure {
+pub enum CallableReadFailure {
     /// The world or exact declaration occurrence belongs to another selection.
-    #[error("the callable signature does not retain the selected declaration binding")]
+    #[error("the callable does not retain the selected declaration binding")]
     InvalidBinding,
     /// The original native reader stopped.
     #[error(transparent)]
     Preparation(#[from] crate::input_preparation::InputPreparationFailure),
     /// The admitted selection or its authority is invalid.
-    #[error("the callable signature selection is not readable: {0:?}")]
+    #[error("the callable selection is not readable: {0:?}")]
     Selection(BareSelectionFailure),
 }
 
@@ -1558,15 +1629,13 @@ impl<'p> BarePackage<'p> {
     pub fn project_value_function_in_world(
         &self,
         function: &crate::ValueFunction,
+        declaration: &filament_semantic_value::provenance::OccurrenceKey,
         world: &crate::BareWorld,
-    ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
-        if !world.belongs_to(self) {
-            return Err(BareSelectionFailure::Slot(fault("value-function-world-belongs-to-selected-package")));
-        }
-        let Some(key) = self.node_key(&function.node) else { return Ok(None) };
-        self.project_selected_function_with_source_objects(
-            FunctionSelector::Node(&key), None, None, false, Some(world),
-        )
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+    ) -> Result<Option<ReaderProtocolProjection>, CallableReadFailure> {
+        self.read_callable_in_world(function, declaration, world, preparation, |walker| {
+            walker.project_callable_in_world(function, world)
+        })
     }
 
     /// Read only the exact callable's parameters under the original native reader.
@@ -1579,30 +1648,62 @@ impl<'p> BarePackage<'p> {
         declaration: &filament_semantic_value::provenance::OccurrenceKey,
         world: &crate::BareWorld,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
-    ) -> Result<Option<Vec<crate::ReaderProtocolParameter>>, CallableSignatureReadFailure> {
+    ) -> Result<Option<Vec<crate::ReaderProtocolParameter>>, CallableReadFailure> {
+        self.read_callable_in_world(function, declaration, world, preparation, |walker| {
+            walker.function_parameters(&function.node, &function.declaration)
+        })
+    }
+
+    fn read_callable_in_world<T>(
+        &self,
+        function: &crate::ValueFunction,
+        declaration: &filament_semantic_value::provenance::OccurrenceKey,
+        world: &crate::BareWorld,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+        read: impl FnOnce(&BareWalker<'_>) -> Result<T, CallableReadFailure>,
+    ) -> Result<T, CallableReadFailure> {
         use crate::input_preparation::InputPreparationFailure;
-        let invalid = || CallableSignatureReadFailure::InvalidBinding;
-        if !world.belongs_to(self) { return Err(invalid()) }
+        let invalid = || CallableReadFailure::InvalidBinding;
+        if !world.belongs_to(self) {
+            return Err(invalid());
+        }
         preparation.work(1).map_err(InputPreparationFailure::from)?;
         let graph = self.package().resolved_graph();
         let graph = crate::wire_id::WireGraph::try_with_operand_rows_native(
-            graph.nodes.iter().map(|node| &node.node_id), &graph.operand_rows, preparation)
+            graph.nodes.iter().map(|node| &node.node_id),
+            &graph.operand_rows,
+            preparation,
+        )
+        .map_err(InputPreparationFailure::from)?;
+        let key = graph
+            .try_key_native(&function.node, preparation)
             .map_err(InputPreparationFailure::from)?;
-        let key = graph.try_key_native(&function.node, preparation).map_err(InputPreparationFailure::from)?;
-        if declaration.node() != &key
+        preparation
+            .work(declaration.origin().role().as_str().len() as u128)
+            .map_err(InputPreparationFailure::from)?;
+        if !crate::wire_id::compare_node_keys_native(declaration.node(), &key, preparation)
+            .map_err(InputPreparationFailure::from)?
+            .is_eq()
             || declaration.origin().role().as_str() != function.declaration.role.as_wire()
-            || declaration.origin().ordinal() != function.declaration.ordinal {
+            || declaration.origin().ordinal() != function.declaration.ordinal
+        {
             return Err(invalid());
         }
-        let (_, identities) = self.witness().map_err(CallableSignatureReadFailure::Selection)?;
+        let (_, identities) = self.witness().map_err(CallableReadFailure::Selection)?;
         let context = std::cell::RefCell::new(preparation);
         let lookup = crate::reader_protocol_projection::LookupPreparation::new(&context);
         let walker = BareWalker::new_with_retained_graph(
-            self.package(), identities, self.equality_decisions(), self.exact_type_projections(),
-            self.dependency_views(), &graph, &lookup)?;
-        let result = walker.function_parameters(&function.node, &function.declaration);
+            self.package(),
+            identities,
+            self.equality_decisions(),
+            self.exact_type_projections(),
+            self.dependency_views(),
+            &graph,
+            &lookup,
+        )?;
+        let result = read(&walker);
         if let Some(original) = lookup.take_failure() {
-            return Err(CallableSignatureReadFailure::Preparation(original));
+            return Err(CallableReadFailure::Preparation(original));
         }
         result
     }
@@ -1709,7 +1810,8 @@ impl<'p> BarePackage<'p> {
                 return Ok(std::borrow::Cow::Borrowed(world));
             }
             if include_source_objects_in_world {
-                self.world_with_source_objects().map(std::borrow::Cow::Owned)
+                self.world_with_source_objects()
+                    .map(std::borrow::Cow::Owned)
             } else {
                 self.world().map(std::borrow::Cow::Owned)
             }

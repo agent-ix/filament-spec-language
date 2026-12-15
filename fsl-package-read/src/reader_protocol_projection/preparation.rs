@@ -13,6 +13,7 @@ pub(super) mod body;
 #[doc(hidden)]
 pub mod caller;
 pub(super) mod equality;
+pub(super) mod map_funding;
 pub(crate) mod native_type;
 pub(super) mod node_map;
 pub(super) mod protocol_rows;
@@ -39,11 +40,17 @@ use filament_exact::IntegerDecimalBudget;
 struct LocationAdmission<'a> {
     caller: Option<&'a mut dyn IntegerDecimalBudget>,
     provision: Option<&'a dyn caller::ReaderProvision>,
+    native: Option<&'a dyn super::native_index::NativeLookup>,
 }
 
 impl LocationAdmission<'_> {
     #[implements("FR-226-AC-13")]
     fn work(&mut self, units: usize) -> Result<(), WireGraphPreparationError> {
+        if let Some(native) = self.native {
+            native
+                .work(units)
+                .map_err(|_| WireGraphPreparationError::Denied)?;
+        }
         if let Some(provision) = self.provision {
             provision
                 .work(units)
@@ -58,6 +65,14 @@ impl LocationAdmission<'_> {
     }
     #[implements("FR-226-AC-13")]
     fn storage(&mut self, bytes: usize) -> Result<(), WireGraphPreparationError> {
+        if let Some(native) = self.native {
+            native
+                .storage(1, bytes)
+                .map_err(|_| WireGraphPreparationError::Denied)?;
+            native
+                .permit(bytes)
+                .map_err(|_| WireGraphPreparationError::Denied)?;
+        }
         if let Some(provision) = self.provision {
             provision
                 .storage(bytes)
@@ -74,8 +89,14 @@ impl LocationAdmission<'_> {
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), WireGraphPreparationError> {
         self.work(1)?;
         self.storage(std::mem::size_of::<T>())?;
-        if self.caller.is_some() || self.provision.is_some() {
-            values.try_reserve_exact(1)?;
+        if self.caller.is_some() || self.provision.is_some() || self.native.is_some() {
+            if let Some(native) = self.native {
+                native
+                    .allocation(values.try_reserve_exact(1))
+                    .map_err(|_| WireGraphPreparationError::Denied)?;
+            } else {
+                values.try_reserve_exact(1)?;
+            }
         }
         values.push(value);
         Ok(())
@@ -155,6 +176,7 @@ pub(super) fn locate_existing(
         &mut LocationAdmission {
             caller: None,
             provision: None,
+            native: None,
         },
     )
     .expect("the original location walk has no admission refusal");
@@ -175,6 +197,7 @@ pub(super) fn locate_with(
         &mut LocationAdmission {
             caller: Some(caller),
             provision: None,
+            native: None,
         },
     )
 }
@@ -193,6 +216,7 @@ pub(super) fn locate_with_provision(
         &mut LocationAdmission {
             caller: None,
             provision: Some(provision),
+            native: None,
         },
     )
     .map_err(|original| {

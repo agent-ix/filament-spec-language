@@ -9,6 +9,7 @@ use super::super::{
     WireIndex, ROWS_POINTER,
 };
 use super::caller::ReaderProvision;
+use super::map_funding::MapFunding;
 use super::node_map::NodeMap;
 use super::LocationAdmission;
 use filament_contract_model::{
@@ -88,7 +89,7 @@ impl Admission<'_> {
         id: &CheckedNodeId,
     ) -> Result<usize, BuildError> {
         let previous = table
-            .get(0, id, self.0)
+            .get(0, id, self.0.map(MapFunding::Diagnostic))
             .map_err(|_| BuildError::Preparation)?
             .copied()
             .unwrap_or(0);
@@ -99,7 +100,12 @@ impl Admission<'_> {
             BuildError::Preparation
         })?;
         table
-            .insert(0, self.copy_id(id)?, next, self.0)
+            .insert(
+                0,
+                self.copy_id(id)?,
+                next,
+                self.0.map(MapFunding::Diagnostic),
+            )
             .map_err(|_| BuildError::Preparation)?;
         Ok(previous)
     }
@@ -175,6 +181,7 @@ impl Admission<'_> {
             location = LocationAdmission {
                 caller: None,
                 provision: self.0,
+                native: None,
             }
             .child(&location, at)
             .map_err(|original| match self.0 {
@@ -289,22 +296,33 @@ impl<'a> OriginRows<'a> {
             };
             if !same {
                 admission.work(rows.len() - at)?;
-                admission.push(&mut rows, (name.as_ref(), NodeMap::new(caller)))?;
+                admission.push(
+                    &mut rows,
+                    (
+                        name.as_ref(),
+                        NodeMap::new(caller.map(MapFunding::Diagnostic)),
+                    ),
+                )?;
                 let last = rows.len() - 1;
                 rows[at..=last].rotate_right(1);
             }
             let applications = &mut rows[at].1;
             if applications
-                .get(0, &row.application, caller)
+                .get(0, &row.application, caller.map(MapFunding::Diagnostic))
                 .map_err(|_| BuildError::Preparation)?
                 .is_none()
             {
                 applications
-                    .insert(0, admission.copy_id(&row.application)?, Vec::new(), caller)
+                    .insert(
+                        0,
+                        admission.copy_id(&row.application)?,
+                        Vec::new(),
+                        caller.map(MapFunding::Diagnostic),
+                    )
                     .map_err(|_| BuildError::Preparation)?;
             }
             let group = applications
-                .get_mut(0, &row.application, caller)
+                .get_mut(0, &row.application, caller.map(MapFunding::Diagnostic))
                 .map_err(|_| BuildError::Preparation)?
                 .expect("the same actual application was inserted above");
             // Stable insertion by the original two scalar keys; no private
@@ -383,16 +401,16 @@ impl<'a> OriginRows<'a> {
         caller: Option<&dyn ReaderProvision>,
     ) -> Result<Option<UnsupportedView>, BuildError> {
         let admission = Admission(caller);
-        let empty = NodeMap::new(caller);
+        let empty = NodeMap::new(caller.map(MapFunding::Diagnostic));
         let applications = self.applications(origin, &admission)?.unwrap_or(&empty);
         let order = walk_using(&projection.nodes, projection.root, caller)?;
-        let mut visits = NodeMap::new(caller);
+        let mut visits = NodeMap::new(caller.map(MapFunding::Diagnostic));
         for &position in &order {
             for application in projection.nodes[position].terms() {
                 admission.increment(&mut visits, application)?;
             }
         }
-        let mut seen = NodeMap::new(caller);
+        let mut seen = NodeMap::new(caller.map(MapFunding::Diagnostic));
         let mut refusal = None;
         for position in order {
             let mut terms = Vec::new();
@@ -401,15 +419,15 @@ impl<'a> OriginRows<'a> {
             }
             for application in terms {
                 let visit = seen
-                    .get(0, &application, caller)
+                    .get(0, &application, caller.map(MapFunding::Diagnostic))
                     .map_err(|_| BuildError::Preparation)?
                     .copied()
                     .unwrap_or(0);
                 let group = applications
-                    .get(0, &application, caller)
+                    .get(0, &application, caller.map(MapFunding::Diagnostic))
                     .map_err(|_| BuildError::Preparation)?;
                 let total = visits
-                    .get(0, &application, caller)
+                    .get(0, &application, caller.map(MapFunding::Diagnostic))
                     .map_err(|_| BuildError::Preparation)?
                     .copied()
                     .unwrap_or(0);
@@ -464,7 +482,7 @@ impl<'a> OriginRows<'a> {
         for (_, application, group) in applications.iter() {
             admission.work(1)?;
             let total = visits
-                .get(0, application, caller)
+                .get(0, application, caller.map(MapFunding::Diagnostic))
                 .map_err(|_| BuildError::Preparation)?
                 .copied()
                 .unwrap_or(0);

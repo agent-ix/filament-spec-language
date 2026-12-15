@@ -2,10 +2,10 @@
 //! Prepared model-based targets retain their original invocation authority.
 
 use super::*;
-#[path = "model_based_preparation/fault_ownership.rs"]
-mod fault_ownership;
 #[path = "model_based_preparation/declaring_context.rs"]
 mod declaring_context;
+#[path = "model_based_preparation/fault_ownership.rs"]
+mod fault_ownership;
 use filament_contract_model::{
     CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
     NativeJoinLocusSource,
@@ -185,6 +185,22 @@ fn assert_binding_refusal(refusal: ModelBasedTestRefusal) {
     );
 }
 
+fn stopped_consumer(
+    input: &PackageModelInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+) -> CheckedTraversalBudgetError {
+    let admission = CountAdmission::default();
+    let error = run_model_based_test(
+        ModelBasedTestInput::Package(input),
+        request,
+        &admission,
+        &Cancel::new(),
+    )
+    .expect_err("an original stopped lookup cannot complete an authority-miss decision");
+    assert_eq!(admission.0.get(), 0, "the stopped lookup admits no root");
+    native_stop(error)
+}
+
 fn classification_limit(error: ModelBasedTestError) -> fsl_foundation::diagnostic::LimitExceeded {
     let ModelBasedTestError::PackageClause { failure, .. } = error else {
         panic!("the original package clause owns the position limit: {error:?}");
@@ -304,7 +320,7 @@ fn a_cache_hit_spends_the_original_ledger_and_retains_its_first_unpaid_charge() 
             assert_eq!(denied.kind, NativeJoinChargeKind::Work);
             assert!(u128::from(paid.work) + denied.amount > u128::from(bound));
             drop(original);
-            assert_unprepared(&input, &request);
+            assert_eq!(stopped_consumer(&input, &request), stop);
             let original = ledger.lock().unwrap();
             assert_eq!(
                 original.consumed(),
@@ -341,7 +357,13 @@ fn a_prepared_cache_hit_observes_the_original_cancellation_handle() {
         assert_eq!(paid, paid_before);
         assert_eq!(ledger.lock().unwrap().consumed(), paid_before);
         assert_eq!(locus.source, NativeJoinLocusSource::Package);
-        assert_unprepared(&input, &request);
+        let CheckedTraversalBudgetError::Cancelled { cause, paid, .. } =
+            stopped_consumer(&input, &request)
+        else {
+            panic!("the retained cancellation remains a native stop");
+        };
+        assert_eq!(cause, CancelCause::Deadline);
+        assert_eq!(paid, paid_before);
     });
 }
 

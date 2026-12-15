@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Private authorization inspection after real package preparation has stopped.
+
+use super::*;
+use filament_contract_model::{CheckedTraversalBudgetError, NativeJoinBudget};
+use filament_exact::Cancel;
+use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use ix_trace_rs::trace;
+
+fn with_callable<T>(
+    work: u64,
+    run: impl FnOnce(
+        super::super::super::PackageModelInput<'_>,
+        ModelBasedTestRequest<'_>,
+        std::sync::Arc<std::sync::Mutex<NativeJoinBudget>>,
+    ) -> T,
+) -> T {
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(), fsl_foundation::SourceIdentity::new("test", "prepared-authority"),
+        "prepared.native", b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n",
+        fsl_cst::SyntaxLimits::default(),
+    ).unwrap();
+    let declarations = fsl_semantics::check::PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        fsl_forms::build_unit(&parsed).unwrap(),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let package = fsl_package_base::CheckedPackage::link(
+        declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &crate::value::S6aRewardEvaluator,
+            )
+            .unwrap(),
+    );
+    let emit = fsl_package_base::EmitLimits::fixture();
+    let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::original(emit)).unwrap();
+    let domains = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let read = fsl_package::read_evaluation_emission(
+        &package,
+        &emission,
+        fsl_semantics::library::LibraryName::new("fixture").unwrap(),
+        &domains,
+        fsl_package::V2ReadLimits::fixture(),
+        emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .unwrap();
+    let mut budget = NativeJoinBudget::new(work, u64::MAX).with_read_storage_limit(u64::MAX);
+    let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
+    let bare = supply.bare(&read, &mut budget).unwrap();
+    let cancel = Cancel::new();
+    let input = super::super::super::PackageModelInput::of_item_inputs_cancellable(
+        &bare,
+        None,
+        &[],
+        &domains,
+        Default::default(),
+        &cancel,
+        &mut budget,
+    )
+    .unwrap();
+    let budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
+    let input =
+        input.with_reference_budget(std::sync::Arc::clone(&budget), IdentityLimits::default());
+    let request = ModelBasedTestRequest {
+        clause: Some(
+            package
+                .checker_record()
+                .function_identity("Target")
+                .unwrap(),
+        ),
+        profile: filament_semantic_value::selection::DefinitionRef::new(
+            "agent-ix",
+            "filament.simulation.sampler/v1",
+        )
+        .unwrap(),
+        seed: 7,
+        max_cases: 1,
+        max_trace_length: None,
+        max_steps: u64::MAX,
+        max_value_bits: None,
+        subject: None,
+        expansion: super::super::super::ExpansionLimits {
+            max_candidates: 100,
+        },
+        accounting: filament_exact::ScalarLimits::default(),
+        normalization: Default::default(),
+        observation: Default::default(),
+        emit,
+        exploration: Default::default(),
+        position_limit: 100,
+    };
+    run(input, request, budget)
+}
+
+fn native_denial(error: ModelBasedTestError) {
+    let ModelBasedTestError::PackageValueInput { failure, .. } = error else {
+        panic!("a stopped preparation is not a completed authority miss: {error:?}");
+    };
+    let super::super::super::PendingPackageForm::Preparation(failure) = *failure else {
+        panic!("the actual native preparation owner survives: {failure:?}");
+    };
+    assert!(matches!(
+        failure.stop(),
+        Some(
+            fsl_package_read::input_preparation::InputPreparationStop::Native(
+                CheckedTraversalBudgetError::Exhausted { .. }
+            )
+        )
+    ));
+}
+
+#[trace("FR-752-AC-25", "FR-752-AC-26")]
+#[test]
+fn stopped_preparation_and_consuming_lookup_leave_no_private_authorization() {
+    let complete = with_callable(u64::MAX, |input, request, budget| {
+        input.prepare_model_based_target(&request).unwrap();
+        assert_eq!(
+            input.model_test_preparation.lock().unwrap().entries.len(),
+            1
+        );
+        let paid = budget.lock().unwrap().consumed().work;
+        paid
+    });
+    with_callable(complete - 1, |input, request, _| {
+        native_denial(input.prepare_model_based_target(&request).unwrap_err());
+        assert!(
+            input
+                .model_test_preparation
+                .lock()
+                .unwrap()
+                .entries
+                .is_empty(),
+            "a failed cold preparation publishes no tuple"
+        );
+    });
+    for consume in [false, true] {
+        with_callable(complete, |input, request, budget| {
+            input.prepare_model_based_target(&request).unwrap();
+            assert_eq!(budget.lock().unwrap().consumed().work, complete);
+            let selected = select(&input, &request).unwrap();
+            let error = if consume {
+                input
+                    .prepared_model_based_target(&request, &selected)
+                    .err()
+                    .unwrap()
+            } else {
+                input.prepare_model_based_target(&request).unwrap_err()
+            };
+            native_denial(error);
+            assert!(
+                input
+                    .model_test_preparation
+                    .lock()
+                    .unwrap()
+                    .entries
+                    .is_empty(),
+                "a stopped lookup cannot leave an older successful tuple authorized"
+            );
+        });
+    }
+}

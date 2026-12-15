@@ -100,42 +100,123 @@ impl<'a> ValueTarget<'a> {
                     failure: Box::new(failure),
                 }
             })?;
-            let projection = bare
-                .project_value_function_in_world(&function, &world)
-                .map_err(|failure| ModelBasedTestError::PackageValueInput {
+            let projection = {
+                let (original, _) = input
+                    .model_test_reference_budget()
+                    .ok_or_else(|| super::request_error(super::refuse_binding("package")))?;
+                let mut budget = original.lock().map_err(|original| {
+                    ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
+                        "reference-budget",
+                        original,
+                    ))
+                })?;
+                let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+                    Some(&mut budget),
+                    input.model_test_cancel(),
+                    filament_contract_model::NativeJoinLocus {
+                        source: filament_contract_model::NativeJoinLocusSource::Package,
+                        form: "model-test-value-body",
+                    },
+                );
+                let projection = bare
+                    .project_value_function_in_world(
+                        &function,
+                        &declaration,
+                        &world,
+                        &mut preparation,
+                    )
+                    .map_err(|failure| ModelBasedTestError::PackageValueInput {
+                        node: identity.clone(),
+                        failure: Box::new(match failure {
+                            fsl_package_read::CallableReadFailure::InvalidBinding => {
+                                super::super::PendingPackageForm::InvalidBinding
+                            }
+                            fsl_package_read::CallableReadFailure::Preparation(original) => {
+                                super::super::PendingPackageForm::Preparation(original)
+                            }
+                            fsl_package_read::CallableReadFailure::Selection(original) => {
+                                super::super::PendingPackageForm::World(original)
+                            }
+                        }),
+                    })?
+                    .ok_or(ModelBasedTestError::Unspelled)?;
+                projection
+                    .selected_function()
+                    .ok_or(ModelBasedTestError::Unspelled)?;
+                let bytes = std::mem::size_of::<ReaderProtocolProjection>()
+                    + 2 * std::mem::size_of::<usize>();
+                let retain =
+                    preparation.storage(1, bytes as u128).and_then(|()| {
+                        filament_contract_model::CheckedTraversalBudget::charge(&mut preparation,
+                        filament_contract_model::CheckedTraversalCharge::AllocationReservation {
+                            bytes,
+                            locus: filament_contract_model::NativeJoinLocus {
+                                source: filament_contract_model::NativeJoinLocusSource::Package,
+                                form: "model-test-value-body",
+                            },
+                        })
+                    });
+                retain.map_err(|failure| ModelBasedTestError::PackageValueInput {
                     node: identity.clone(),
-                    failure: Box::new(super::super::PendingPackageForm::World(failure)),
-                })?
-                .ok_or(ModelBasedTestError::Unspelled)?;
-            let selected = projection
-                .selected_function()
-                .ok_or(ModelBasedTestError::Unspelled)?;
+                    failure: Box::new(super::super::PendingPackageForm::Preparation(
+                        failure.into(),
+                    )),
+                })?;
+                std::sync::Arc::new(projection)
+            };
             return Ok(Some(Self {
-                name: selected.name.to_owned(),
-                parameters: selected
-                    .parameters
-                    .iter()
-                    .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-                    .collect(),
-                parameter_nodes: selected
-                    .parameters
-                    .iter()
-                    .map(|parameter| parameter.node.clone())
-                    .collect(),
-                owner: Owner::Package {
-                    world,
-                    projection: std::sync::Arc::new(projection),
-                },
+                name: String::new(),
+                parameters: Vec::new(),
+                parameter_nodes: Vec::new(),
+                owner: Owner::Package { world, projection },
             }));
         }
         Ok(None)
     }
 
     pub(super) fn name(&self) -> &str {
-        &self.name
+        match &self.owner {
+            Owner::Source(_) => &self.name,
+            Owner::Package { projection, .. } => {
+                projection
+                    .selected_function()
+                    .expect("the complete private target retains its selected function")
+                    .name
+            }
+        }
     }
-    pub(super) fn parameters(&self) -> &[(String, ValueType)] {
-        &self.parameters
+    fn package_function(
+        &self,
+    ) -> Option<fsl_package_read::reader_protocol_projection::ReaderProtocolFunction<'_>> {
+        match &self.owner {
+            Owner::Source(_) => None,
+            Owner::Package { projection, .. } => projection.selected_function(),
+        }
+    }
+    pub(super) fn parameters(&self) -> impl Iterator<Item = (&String, &ValueType)> {
+        self.parameters
+            .iter()
+            .map(|(name, value_type)| (name, value_type))
+            .chain(
+                self.package_function()
+                    .into_iter()
+                    .flat_map(|function| function.parameters)
+                    .map(|parameter| (&parameter.name, &parameter.value_type)),
+            )
+    }
+    pub(super) fn parameter_count(&self) -> usize {
+        self.parameters.len()
+            + self
+                .package_function()
+                .map_or(0, |function| function.parameters.len())
+    }
+    fn parameter_nodes(&self) -> impl Iterator<Item = &NodeKey> {
+        self.parameter_nodes.iter().chain(
+            self.package_function()
+                .into_iter()
+                .flat_map(|function| function.parameters)
+                .map(|parameter| &parameter.node),
+        )
     }
     pub(super) fn types(&self) -> &TypeEnvironment {
         match &self.owner {
@@ -188,11 +269,10 @@ impl<'a> ValueTarget<'a> {
         &self,
         values: &[Value],
     ) -> Result<Vec<ModelBasedAssignedValue>, ModelBasedTestError> {
-        if self.parameter_nodes.len() != values.len() {
+        if self.parameter_count() != values.len() {
             return Err(ModelBasedTestError::Unspelled);
         }
-        self.parameter_nodes
-            .iter()
+        self.parameter_nodes()
             .zip(values)
             .map(|(parameter, value)| {
                 Ok(ModelBasedAssignedValue {

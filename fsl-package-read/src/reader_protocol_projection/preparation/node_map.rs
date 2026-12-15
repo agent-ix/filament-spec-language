@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use filament_contract_model::CheckedNodeId;
 
-use super::caller::{AdmissionStopped, ReaderProvision};
+use super::caller::AdmissionStopped;
+use super::map_funding::MapFunding;
 
 /// Ordinary readers keep their original BTree contract. The caller-funded
 /// route uses the same native ordering through the SDK's charged comparator;
@@ -20,7 +21,7 @@ pub(in crate::reader_protocol_projection) enum NodeMap<V> {
 
 impl<V> NodeMap<V> {
     #[implements("FR-226-AC-13")]
-    pub(in crate::reader_protocol_projection) fn new(caller: Option<&dyn ReaderProvision>) -> Self {
+    pub(in crate::reader_protocol_projection) fn new(caller: Option<MapFunding<'_>>) -> Self {
         if caller.is_some() {
             Self::Caller(Vec::new())
         } else {
@@ -33,16 +34,18 @@ impl<V> NodeMap<V> {
         entries: &[((usize, CheckedNodeId), V)],
         owner: usize,
         id: &CheckedNodeId,
-        caller: &dyn ReaderProvision,
+        caller: MapFunding<'_>,
     ) -> Result<Result<usize, usize>, AdmissionStopped> {
         let mut low = 0;
         let mut high = entries.len();
         while low < high {
-            caller.work(1)?;
+            caller.work(1).map_err(|_| AdmissionStopped)?;
             let middle = low + (high - low) / 2;
             let ((found_owner, found_id), _) = &entries[middle];
             let order = match found_owner.cmp(&owner) {
-                std::cmp::Ordering::Equal => caller.compare_ids(found_id, id)?,
+                std::cmp::Ordering::Equal => {
+                    caller.compare(found_id, id).map_err(|_| AdmissionStopped)?
+                }
                 other => other,
             };
             match order {
@@ -59,7 +62,7 @@ impl<V> NodeMap<V> {
         &self,
         owner: usize,
         id: &CheckedNodeId,
-        caller: Option<&dyn ReaderProvision>,
+        caller: Option<MapFunding<'_>>,
     ) -> Result<Option<&V>, AdmissionStopped> {
         match self {
             Self::Ordinary(entries) => Ok(entries.get(&(owner, id.clone()))),
@@ -78,7 +81,7 @@ impl<V> NodeMap<V> {
         &mut self,
         owner: usize,
         id: &CheckedNodeId,
-        caller: Option<&dyn ReaderProvision>,
+        caller: Option<MapFunding<'_>>,
     ) -> Result<Option<&mut V>, AdmissionStopped> {
         match self {
             Self::Ordinary(entries) => Ok(entries.get_mut(&(owner, id.clone()))),
@@ -132,7 +135,7 @@ impl<V> NodeMap<V> {
         owner: usize,
         id: CheckedNodeId,
         value: V,
-        caller: Option<&dyn ReaderProvision>,
+        caller: Option<MapFunding<'_>>,
     ) -> Result<(), AdmissionStopped> {
         match self {
             Self::Ordinary(entries) => {
@@ -143,9 +146,10 @@ impl<V> NodeMap<V> {
                 match Self::position(entries, owner, &id, caller)? {
                     Ok(position) => entries[position].1 = value,
                     Err(position) => {
-                        caller.work(entries.len() - position)?;
-                        caller.storage(256)?;
-                        caller.allocation(entries.try_reserve_exact(1))?;
+                        caller
+                            .work(entries.len() - position)
+                            .map_err(|_| AdmissionStopped)?;
+                        caller.table_room(entries).map_err(|_| AdmissionStopped)?;
                         entries.insert(position, ((owner, id), value));
                     }
                 }
@@ -159,7 +163,7 @@ impl NodeMap<usize> {
     #[implements("FR-226-AC-13")]
     pub(in crate::reader_protocol_projection) fn max_slot(
         &self,
-        caller: Option<&dyn ReaderProvision>,
+        caller: Option<MapFunding<'_>>,
     ) -> Result<Option<usize>, AdmissionStopped> {
         let mut maximum = None;
         match self {
@@ -171,7 +175,7 @@ impl NodeMap<usize> {
             Self::Caller(entries) => {
                 let caller = caller.expect("the paid ID table borrows its original caller");
                 for (_, value) in entries {
-                    caller.work(1)?;
+                    caller.work(1).map_err(|_| AdmissionStopped)?;
                     maximum = Some(maximum.map_or(*value, |old: usize| old.max(*value)));
                 }
             }
@@ -182,7 +186,7 @@ impl NodeMap<usize> {
     #[implements("FR-226-AC-13")]
     pub(in crate::reader_protocol_projection) fn copy(
         &self,
-        caller: Option<&dyn ReaderProvision>,
+        caller: Option<MapFunding<'_>>,
     ) -> Result<Self, AdmissionStopped> {
         match self {
             Self::Ordinary(entries) => Ok(Self::Ordinary(entries.clone())),
@@ -190,10 +194,11 @@ impl NodeMap<usize> {
                 let caller = caller.expect("the paid ID table borrows its original caller");
                 let mut copied = Vec::new();
                 for ((owner, id), value) in entries {
-                    caller.work(1)?;
-                    let id = caller.copy_id(id)?;
-                    caller.storage(256)?;
-                    caller.allocation(copied.try_reserve_exact(1))?;
+                    caller.work(1).map_err(|_| AdmissionStopped)?;
+                    let id = caller.copy_id(id).map_err(|_| AdmissionStopped)?;
+                    caller
+                        .table_room(&mut copied)
+                        .map_err(|_| AdmissionStopped)?;
                     copied.push(((*owner, id), *value));
                 }
                 Ok(Self::Caller(copied))

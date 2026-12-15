@@ -4,6 +4,8 @@
 use super::*;
 #[path = "declaring_context/parameter_read.rs"]
 mod parameter_read;
+#[path = "declaring_context/body_read.rs"]
+mod body_read;
 use filament_contract_model::{NativeJoinCharge, NativeJoinDeniedCharge};
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -80,7 +82,7 @@ fn the_signature_reader_refuses_another_admitted_world_before_any_charge() {
                     &foreign,
                     &mut preparation,
                 ),
-                Err(fsl_package_read::bare_slot::CallableSignatureReadFailure::InvalidBinding)
+                Err(fsl_package_read::bare_slot::CallableReadFailure::InvalidBinding)
             ));
             drop(preparation);
             drop(budget);

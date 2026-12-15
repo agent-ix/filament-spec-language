@@ -5,6 +5,10 @@ use super::*;
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 
+#[cfg(test)]
+#[path = "preparation_tests.rs"]
+mod tests;
+
 #[derive(Clone)]
 pub(super) enum PreparedTarget {
     Value(std::sync::Arc<ValueTarget<'static>>),
@@ -16,6 +20,41 @@ struct Entry {
     claim: OccurrenceKey,
     positions: u64,
     target: PreparedTarget,
+}
+
+fn find_prepared(
+    cache: &PreparationCache,
+    node: &NodeKey,
+    origin: Option<&filament_exact::Origin>,
+    positions: u64,
+    preparation: &mut InputPreparation<'_>,
+) -> Result<Option<usize>, InputPreparationFailure> {
+    preparation.work(1)?;
+    for (index, entry) in cache.entries.iter().enumerate() {
+        preparation.work(1)?;
+        if entry.positions != positions {
+            continue;
+        }
+        if let Some(origin) = origin {
+            preparation.work(
+                1 + origin.role().as_str().len() as u128
+                    + entry.claim.origin().role().as_str().len() as u128,
+            )?;
+            if entry.claim.origin() != origin {
+                continue;
+            }
+        }
+        if fsl_package_base::wire_id::compare_node_keys_native(
+            entry.claim.node(),
+            node,
+            preparation,
+        )?
+        .is_eq()
+        {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Default)]
@@ -179,6 +218,34 @@ pub(super) fn select(
 }
 
 impl super::super::PackageModelInput<'_> {
+    fn fund_cache_access<T>(
+        &self,
+        node: &NodeKey,
+        form: &'static str,
+        run: impl FnOnce(&mut InputPreparation<'_>) -> Result<T, InputPreparationFailure>,
+    ) -> Result<T, ModelBasedTestError> {
+        let (original, _) = self
+            .model_test_reference_budget()
+            .ok_or_else(|| request_error(refuse_binding("package")))?;
+        let mut budget = original.lock().map_err(|original| {
+            ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
+                "reference-budget",
+                original,
+            ))
+        })?;
+        let mut preparation = InputPreparation::new(
+            Some(&mut budget),
+            self.model_test_cancel(),
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form,
+            },
+        );
+        run(&mut preparation).map_err(|failure| ModelBasedTestError::PackageValueInput {
+            node: node.clone(),
+            failure: Box::new(super::super::PendingPackageForm::Preparation(failure)),
+        })
+    }
     /// Prepare only this request's selected native target under the original
     /// invocation. The sole tester consumes these facts without another evaluator.
     ///
@@ -189,7 +256,6 @@ impl super::super::PackageModelInput<'_> {
         request: &ModelBasedTestRequest<'_>,
     ) -> Result<(), ModelBasedTestError> {
         let selected = select(self, request)?;
-        let input = self.input();
         if !self.original_binding_valid() {
             return Err(request_error(refuse_binding("package")));
         }
@@ -199,61 +265,67 @@ impl super::super::PackageModelInput<'_> {
                 original,
             ))
         })?;
-        let key = selected.claim().clone();
-        let previous = cache
-            .entries
-            .iter()
-            .position(|entry| entry.claim == key && entry.positions == request.position_limit)
-            .map(|at| cache.entries.remove(at));
+        let key = selected.claim();
         let native_failure = |failure| ModelBasedTestError::PackageValueInput {
             node: key.node().clone(),
             failure: Box::new(super::super::PendingPackageForm::Preparation(failure)),
         };
-        {
-            let (original, _) = input
-                .reference_budget()
-                .expect("validated original cache binding");
-            let mut budget = original.lock().map_err(|original| {
-                ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
-                    "reference-budget",
-                    original,
-                ))
-            })?;
-            let mut preparation = InputPreparation::new(
-                Some(&mut budget),
-                self.model_test_cancel(),
-                filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "model-based-target",
-                },
-            );
-            preparation
-                .work(1)
-                .map_err(InputPreparationFailure::from)
-                .map_err(native_failure)?;
-            if previous.is_none() {
-                preparation
-                    .storage(1, std::mem::size_of::<Entry>() as u128)
-                    .map_err(InputPreparationFailure::from)
-                    .map_err(native_failure)?;
+        let found = self.fund_cache_access(key.node(), "model-based-target", |preparation| {
+            let found = find_prepared(
+                &cache,
+                key.node(),
+                Some(key.origin()),
+                request.position_limit,
+                preparation,
+            )?;
+            if let Some(index) = found {
+                preparation.work((cache.entries.len() - index) as u128)?;
             }
-        }
+            preparation.storage(
+                1,
+                (std::mem::size_of::<Entry>() + key.origin().role().as_str().len()) as u128,
+            )?;
+            Ok(found)
+        });
+        let found = match found {
+            Ok(found) => found,
+            Err(original) => {
+                cache.entries.clear();
+                return Err(original);
+            }
+        };
+        let previous = found.map(|index| cache.entries.remove(index));
         let target = match previous {
             Some(entry) => {
                 if let PreparedTarget::Value(target) = &entry.target {
                     validate_value_bound(
-                        target.parameters().iter().map(|(_, ty)| ty),
+                        target.parameters().map(|(_, ty)| ty),
                         request.max_value_bits,
                     )
                     .map_err(entry_error)?;
                 }
                 entry.target
             }
-            None => match selected {
-                Selection::Value { .. } => PreparedTarget::Value(std::sync::Arc::new(
-                    ValueTarget::prepare_package(self, key.node(), request.max_value_bits)?
-                        .ok_or(ModelBasedTestError::Unspelled)?,
-                )),
+            None => match &selected {
+                Selection::Value { .. } => {
+                    let target =
+                        ValueTarget::prepare_package(self, key.node(), request.max_value_bits)?
+                            .ok_or(ModelBasedTestError::Unspelled)?;
+                    self.fund_cache_access(key.node(), "model-based-target", |preparation| {
+                        let bytes = std::mem::size_of::<ValueTarget<'_>>()
+                            + 2 * std::mem::size_of::<usize>();
+                        preparation.storage(1, bytes as u128)?;
+                        filament_contract_model::CheckedTraversalBudget::charge(preparation,
+                            filament_contract_model::CheckedTraversalCharge::AllocationReservation {
+                                bytes,
+                                locus: filament_contract_model::NativeJoinLocus {
+                                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                                    form: "model-based-target",
+                                },
+                            }).map_err(Into::into)
+                    })?;
+                    PreparedTarget::Value(std::sync::Arc::new(target))
+                }
                 Selection::Temporal { .. } => PreparedTarget::Temporal(
                     TemporalTarget::prepare_package(self, key.node(), request.position_limit)?
                         .ok_or(ModelBasedTestError::Unspelled)?,
@@ -261,6 +333,30 @@ impl super::super::PackageModelInput<'_> {
                 Selection::State { .. } => PreparedTarget::State,
             },
         };
+        self.fund_cache_access(key.node(), "model-based-target", |preparation| {
+            if cache.entries.len() < cache.entries.capacity() {
+                return Ok(());
+            }
+            let requested = cache
+                .entries
+                .len()
+                .checked_add(1)
+                .and_then(|length| length.checked_mul(std::mem::size_of::<Entry>()))
+                .ok_or(InputPreparationFailure::Codec(
+                    fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow,
+                ))?;
+            filament_contract_model::CheckedTraversalBudget::charge(
+                preparation,
+                filament_contract_model::CheckedTraversalCharge::AllocationReservation {
+                    bytes: requested,
+                    locus: filament_contract_model::NativeJoinLocus {
+                        source: filament_contract_model::NativeJoinLocusSource::Package,
+                        form: "model-based-target",
+                    },
+                },
+            )?;
+            Ok(())
+        })?;
         cache.entries.try_reserve(1).map_err(|failure| {
             native_failure(InputPreparationFailure::Graph(
                 fsl_package_base::wire_id::NativeWireGraphError::Allocation(failure),
@@ -282,20 +378,37 @@ impl super::super::PackageModelInput<'_> {
         if !self.original_binding_valid() {
             return Err(request_error(refuse_binding("package")));
         }
-        let cache = self.model_test_preparation.lock().map_err(|original| {
+        let mut cache = self.model_test_preparation.lock().map_err(|original| {
             ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
                 "model-based-targets",
                 original,
             ))
         })?;
-        cache
-            .entries
-            .iter()
-            .find(|entry| {
-                entry.claim == *selected.claim() && entry.positions == request.position_limit
-            })
-            .map(|entry| entry.target.clone())
-            .ok_or_else(|| request_error(refuse_binding("package")))
+        let key = selected.claim();
+        let result = self.fund_cache_access(key.node(), "prepared-model-target", |preparation| {
+            let found = find_prepared(
+                &cache,
+                key.node(),
+                Some(key.origin()),
+                request.position_limit,
+                preparation,
+            )?;
+            if let Some(index) = found {
+                preparation.work(1)?;
+                preparation.storage(1, std::mem::size_of::<PreparedTarget>() as u128)?;
+                Ok(Some(cache.entries[index].target.clone()))
+            } else {
+                Ok(None)
+            }
+        });
+        match result {
+            Ok(Some(target)) => Ok(target),
+            Ok(None) => Err(request_error(refuse_binding("package"))),
+            Err(original) => {
+                cache.entries.clear();
+                Err(original)
+            }
+        }
     }
 
     pub(super) fn prepared_temporal_target(
@@ -306,19 +419,28 @@ impl super::super::PackageModelInput<'_> {
         if !self.original_binding_valid() {
             return Err(request_error(refuse_binding("package")));
         }
-        let cache = self.model_test_preparation.lock().map_err(|original| {
+        let mut cache = self.model_test_preparation.lock().map_err(|original| {
             ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
                 "model-based-targets",
                 original,
             ))
         })?;
-        Ok(cache.entries.iter().find_map(|entry| match &entry.target {
-            PreparedTarget::Temporal(target)
-                if entry.claim.node() == identity && entry.positions == positions =>
-            {
-                Some(target.clone())
+        let result = self.fund_cache_access(identity, "prepared-temporal-target", |preparation| {
+            let Some(index) = find_prepared(&cache, identity, None, positions, preparation)? else {
+                return Ok(None);
+            };
+            match &cache.entries[index].target {
+                PreparedTarget::Temporal(target) => {
+                    preparation.work(1)?;
+                    preparation.storage(3, std::mem::size_of::<TemporalTarget<'_>>() as u128)?;
+                    Ok(Some(target.clone()))
+                }
+                _ => Ok(None),
             }
-            _ => None,
-        }))
+        });
+        if result.is_err() {
+            cache.entries.clear();
+        }
+        result
     }
 }

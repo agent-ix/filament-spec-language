@@ -2001,7 +2001,7 @@ fn run_model_based_value_function_entry(
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     validate_case_limit(max_cases)?;
     let name = function.name().to_owned();
-    validate_value_bound(function.parameters().iter().map(|(_, ty)| ty), max_value_bits)?;
+    validate_value_bound(function.parameters().map(|(_, ty)| ty), max_value_bits)?;
     let limits = ModelBasedRunLimits {
         accounting,
         expansion,
@@ -2015,7 +2015,7 @@ fn run_model_based_value_function_entry(
     })?;
     let mut meter = Meter::new(accounting);
     if let Err(stop) = prepare_text_roots(
-        function.parameters().iter().map(|(_, ty)| ty.clone()),
+        function.parameters().map(|(_, ty)| ty.clone()),
         &mut meter,
     ) {
         return Ok(limit_record(
@@ -2095,12 +2095,12 @@ fn run_model_based_value_function(
             clause: name.clone(),
         }
     })?;
-    let mut domains = Vec::with_capacity(function.parameters().len());
+    let mut domains = Vec::with_capacity(function.parameter_count());
     let mut text_cache = super::domain::TextCache::default();
     let types = function.types();
     let orders = BTreeMap::new();
     let mut partitions = Vec::new();
-    for (index, (parameter, value_type)) in function.parameters().iter().enumerate() {
+    for (index, (parameter, value_type)) in function.parameters().enumerate() {
         let bits = max_value_bits.and_then(|bits| u8::try_from(bits).ok());
         // A Clock reference is a place of an admitted object: a bare function
         // parameter has no population or declaration table to range it over,
@@ -2376,7 +2376,7 @@ fn run_model_based_value_function(
     while case_index < max_cases && counterexample.is_none() {
         let mut assignment = Vec::with_capacity(domains.len());
         for (parameter_index, ((parameter, _), domain)) in
-            function.parameters().iter().zip(&domains).enumerate()
+            function.parameters().zip(&domains).enumerate()
         {
             let count = domain
                 .exact_len_with_cache(&mut text_cache)
