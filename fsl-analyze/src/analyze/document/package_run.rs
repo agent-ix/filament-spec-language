@@ -2856,37 +2856,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
             ClauseTarget::Unread(refusal) => return Err(shape_refusal(format!("{refusal:?}"))),
         };
-        // Induction negotiates over the full declared type, even when it cannot be enumerated.
-        if target.induction().is_none()
-            && target.parameters().iter().any(|parameter| {
-                matches!(
-                    parameter.domain(),
-                    fsl_replay::value_check::ParameterDomain::Unsupported(_)
-                )
-            })
-        {
-            let shape = target
-                .parameters()
-                .iter()
-                .find_map(|parameter| match parameter.domain() {
-                    fsl_replay::value_check::ParameterDomain::Unsupported(_) => {
-                        let nodes = &self.package.package().resolved_graph().nodes;
-                        nodes
-                            .iter()
-                            .find(|node| {
-                                self.package.node_key(&node.node_id).as_ref()
-                                    == Some(&parameter.node())
-                            })
-                            .and_then(|node| {
-                                nodes.iter().find(|ty| ty.node_id == node.semantic_type)
-                            })
-                            .map(|ty| ty.semantic_form.to_string())
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| "unavailable-type".to_owned());
-            return Err(shape_refusal(shape));
-        }
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
         if capability_applies_to_declaration(kind, DeclarationFamily::Value) {
