@@ -52,9 +52,9 @@ pub struct ProbabilityPolicyRefusal {
     node: CheckedNodeId,
 }
 
-#[cfg(feature = "test-support")]
 impl ProbabilityPolicyRefusal {
     /// The exact construct, diagnostic fact and package-held node for assertions.
+    #[cfg(feature = "test-support")]
     pub fn test_parts(&self) -> (TimedConstruct, &'static str, &CheckedNodeId) {
         (self.construct, self.fact, &self.node)
     }
