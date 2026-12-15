@@ -583,8 +583,6 @@ fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
 fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let handoff = handoff_package(&world.package, world.packages());
-    let reader_bound = u64::try_from(handoff.bytes.len() / 2).expect("fixture bytes fit u64");
-    assert!(reader_bound > 0);
     let bare = handoff.bare();
     let cancel = Cancel::new();
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -636,6 +634,7 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
             "genuine",
             "competing-observation",
             "original-observation-denial",
+            "zero-reader-denial",
             "envelope-byte-denial",
             "package-reader-denial",
         ] {
@@ -659,6 +658,32 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
                     &mut owner,
                 )
                 .unwrap();
+            let package_bytes = if packaged {
+                handoff.bytes.len()
+            } else {
+                let fsl_replay::TraceReplayRoute::Source {
+                    emission_selections: Ok(selections),
+                    ..
+                } = &original.route
+                else {
+                    panic!("the genuine source route retains its emission selection");
+                };
+                let provision = fsl_package::provide_package(
+                    &world.package,
+                    selections,
+                    selected.limits.emit,
+                    &cancel,
+                )
+                .expect("the original source selection emits its native package");
+                let fsl_package_base::AnalysisEmission::Complete(emission) = &provision.emission
+                else {
+                    panic!("the genuine source route has a complete native package");
+                };
+                emission.package().bytes().len()
+            };
+            let package_bytes = u64::try_from(package_bytes).expect("fixture bytes fit u64");
+            let reader_bound = package_bytes / 2;
+            assert!(reader_bound > 0);
             let mut data = fsl_replay::GraphReplayData {
                 envelope: original.envelope,
                 route: if packaged {
@@ -681,7 +706,8 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
                 );
             }
             match case {
-                "envelope-byte-denial" => data.limits.input_bytes = 0,
+                "zero-reader-denial" => data.limits.input_bytes = 0,
+                "envelope-byte-denial" => data.limits.input_bytes = package_bytes,
                 "package-reader-denial" => data.limits.input_bytes = reader_bound,
                 _ => {}
             }
@@ -697,20 +723,21 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
             match case {
                 "genuine" => assert!(matches!(result.unwrap_or_else(|error| panic!("package={packaged}: {error:?}")).settlement, GraphReplaySettlement::Reproduced), "package={packaged}"),
                 "competing-observation" => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::AdmissionMismatch))), "package={packaged}: {result:?}"),
-                "package-reader-denial" => {
+                "package-reader-denial" | "zero-reader-denial" => {
                     let error = result.expect_err("the original graph replay reader ceiling stops retention");
                     assert_eq!(error.code(), fsl_foundation::Code::StageLimitExceeded);
                     assert_eq!(error.cause(), Some("input-bytes-exceeded"));
                     assert!(matches!(error, fsl_replay::ReplayRefusal::PackageWireRead(
                         filament_canonical::ReadError::Limit(native)
                     ) if native.kind == filament_canonical::LimitKind::InputBytes
-                        && native.bound == reader_bound && native.required > reader_bound), "package={packaged}");
+                        && native.bound == if case == "zero-reader-denial" { 0 } else { reader_bound }
+                        && native.required == package_bytes), "package={packaged}");
                 }
                 "envelope-byte-denial" => {
-                    let error = result.expect_err("the envelope first refusal precedes package reading");
+                    let error = result.expect_err("the complete package fits before the larger request envelope refuses");
                     assert!(matches!(error, fsl_replay::ReplayRefusal::Request(
                         fsl_replay::ReplayRequestRefusal::BoundExceeded(native)
-                    ) if native.bound == 0 && native.actual > 0), "package={packaged}: {error:?}");
+                    ) if native.bound == package_bytes && native.actual > u128::from(package_bytes)), "package={packaged}: {error:?}");
                 }
                 _ => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Admission(_))), "the original observation denial precedes witness comparison, package={packaged}: {result:?}"),
             }
@@ -2096,10 +2123,11 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
 
 /// Assert `record` settles `refuted` on `basis`, category violation.
 fn assert_refuted(record: &StateGraphRecord, basis: SettlementBasis) {
-    assert!(matches!(
-        (record.value).native_value(),
-        TerminalValue::Refuted
-    ), "{:?}", record.value);
+    assert!(
+        matches!((record.value).native_value(), TerminalValue::Refuted),
+        "{:?}",
+        record.value
+    );
     assert_eq!(
         (record.label, record.basis, record.execution, record.truth),
         (
@@ -2518,7 +2546,8 @@ fn a_candidate_with_the_wrong_witness_target_never_settles_decisively() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let reaches_zero = "possible ReachesZero using v over (c: Config::ConfigVersion) { c.versionNumber = 0 }\n";
+    let reaches_zero =
+        "possible ReachesZero using v over (c: Config::ConfigVersion) { c.versionNumber = 0 }\n";
     let world = config_world(&format!("{REACHES_TWO}{reaches_zero}"), &[(0, 0)]);
     let mut result = run(
         world.request(AB, vec![world.item("ReachesTwo")], no_samples()),
@@ -2528,10 +2557,7 @@ fn a_candidate_with_the_wrong_witness_target_never_settles_decisively() {
         world.request(AB, vec![world.item("ReachesZero")], no_samples()),
         &mut graph_output_owner,
     );
-    let StateGraphOutcome::Witnessed {
-        paths: to_zero, ..
-    } = &other.items[0][0].outcome
-    else {
+    let StateGraphOutcome::Witnessed { paths: to_zero, .. } = &other.items[0][0].outcome else {
         panic!("the native path to zero is a witness for its own claim");
     };
     let StateGraphOutcome::Witnessed { paths, .. } = &mut result.items[0][0].outcome else {
@@ -3002,7 +3028,8 @@ fn a_sampled_witness_never_hides_an_undefined_refutation() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let world = config_replayable_kernel_world("", &format!("{REACHES_TWO}{DIVIDES}"), AB, &[vec![0, 0]]);
+    let world =
+        config_replayable_kernel_world("", &format!("{REACHES_TWO}{DIVIDES}"), AB, &[vec![0, 0]]);
     let limits = ModelCheckLimits::default();
     let mut result = run(
         world.request(AB, vec![world.item("Divides")], limits),
@@ -3286,7 +3313,10 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
     };
     for (altered, other) in [(alter_a as AlterEvidence, "62"), (alter_b, "61")] {
         let (value, decided) = item((3, 3), altered);
-        assert!(matches!(value.native_value(), TerminalValue::Refuted), "{value:?}");
+        assert!(
+            matches!(value.native_value(), TerminalValue::Refuted),
+            "{value:?}"
+        );
         assert_eq!(decided, Some(other.to_owned()));
     }
     for (starts, altered) in [((3, 0), alter_a as AlterEvidence), ((0, 3), alter_b)] {
@@ -3294,7 +3324,9 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
         assert!(
             matches!(
                 value.native_value(),
-                TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
+                TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
+                    Code::StaleDependency
+                ))
             ),
             "{starts:?}: {value:?}"
         );
