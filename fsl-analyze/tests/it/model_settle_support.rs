@@ -5,6 +5,8 @@
 )]
 //! Shared model replay helpers used by integration test targets.
 
+pub(crate) mod search;
+
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use std::borrow::Borrow;

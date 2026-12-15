@@ -14,6 +14,8 @@
 //! not exercised here; and a counterexample of those hand-built letters is
 //! not replayed through an authored clause node (FR-337).
 
+mod spill_order;
+
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use std::collections::{BTreeMap, VecDeque};

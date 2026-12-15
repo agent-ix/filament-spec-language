@@ -456,49 +456,11 @@ fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
 #[test]
 fn protocol_en1_deadlock_spill_preserves_certificate_and_seeded_attempts() {
     let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
-    let run = |fingerprint, spill_memory_ceiling_bytes| {
-        check_protocol(
-            ProtocolCheckRequest {
-                fingerprint,
-                spill_memory_ceiling_bytes,
-                workers: 1,
-                temporal_clock_selections: &case.temporal_clock_selections,
-                subject: case.subject("Fill"),
-                item: ModelCheckItem::DeadlockFreedom,
-                constraint: None,
-                max_depth: None,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-                limits: ModelCheckLimits::default(),
-                ignore_memory_constraints: false,
-            },
-            &Cancel::new(),
-        )
-        .expect("deadlock freedom accepts search options")
-    };
-    let exact = run(None, None);
-    assert_protocol_holds_fields(&run(None, Some(1024)), &exact);
-    let seed = FingerprintSeed::from_hex(&"af".repeat(32)).unwrap();
-    for bits in [FingerprintBits::Bits64, FingerprintBits::Bits128] {
-        let seeded = |ceiling| {
-            let ModelCheckOutcome::FingerprintComplete {
-                fingerprint_bits,
-                fingerprint_seed,
-                fingerprint_key_inputs,
-                stats,
-            } = run(Some(FingerprintOptions { bits, seed }), ceiling)
-            else {
-                panic!("a clean seeded search retains a collision bound");
-            };
-            assert_eq!(fingerprint_bits, bits.get());
-            assert_eq!(fingerprint_seed, seed.bytes());
-            assert!(fingerprint_key_inputs > 0);
-            assert_eq!(stats, exact.stats());
-            fingerprint_key_inputs
-        };
-        assert_eq!(seeded(None), seeded(Some(1024)));
-    }
+    crate::model_settle_support::search::assert_protocol(
+        || case.subject("Fill"),
+        &case.temporal_clock_selections,
+        ModelCheckItem::DeadlockFreedom,
+    );
 }
 
 impl Case {

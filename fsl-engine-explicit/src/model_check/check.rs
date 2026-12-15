@@ -3102,6 +3102,21 @@ thread_local! {
     static WORKER_TEST_STOP_MERGE: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
+#[cfg(feature = "test-support")]
+type DiscoveryObserver = fn(&[u8], usize, Option<usize>, usize);
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static DISCOVERY: std::cell::Cell<Option<DiscoveryObserver>> = const { std::cell::Cell::new(None) };
+}
+
+/// Observe the original key, root ordinal, first parent and depth at admission
+/// on the calling test thread. No key is retained by the engine for this.
+#[cfg(feature = "test-support")]
+pub fn observe_discoveries_for_test(observer: Option<DiscoveryObserver>) {
+    DISCOVERY.with(|slot| slot.set(observer));
+}
+
 #[cfg(test)]
 fn cancel_at_test_merge(cancel: &Cancel, merged: usize) {
     WORKER_TEST_HOOK.with(|slot| {
@@ -4998,7 +5013,7 @@ where
                 permutation,
                 boundary: false,
             };
-            self.create(key, node, &before, None)?;
+            self.create(key, node, &before, None, 0)?;
         }
         Ok(())
     }
@@ -5235,7 +5250,7 @@ where
                     continue;
                 }
                 let mut reads = self.ample(at, &state, &before, &mut steps)?.into_iter();
-                for (_, key, transition, state, permutation) in steps {
+                for (order, key, transition, state, permutation) in steps {
                     if self.edges >= self.limits.limits.max_transitions {
                         return Err(Self::stopped(
                             ModelCheckLimit::MaxTransitions,
@@ -5258,7 +5273,7 @@ where
                         permutation,
                         boundary: false,
                     };
-                    self.create(key, node, &before, reads.next().flatten())?;
+                    self.create(key, node, &before, reads.next().flatten(), order.len())?;
                     if self.first_bad.is_some() && !self.has_unresolved_local_access() {
                         break;
                     }
@@ -5772,6 +5787,7 @@ where
         mut node: Node<S::State, S::TransitionId>,
         before: &[StateId],
         read: Option<Reading>,
+        transition_bytes: usize,
     ) -> Step<()> {
         let spill_exact_key = self.spill_memory_ceiling_bytes.is_some();
         node.identity = NodeIdentity::Memory(if spill_exact_key {
@@ -5937,7 +5953,21 @@ where
         if self.spill_memory_ceiling_bytes.is_some() && node.parent.is_some() {
             node.state = None;
         }
-        self.retain(self.product_identity.len(), &node, &canonical)?;
+        self.retain(
+            self.product_identity.len(),
+            &node,
+            &canonical,
+            transition_bytes,
+        )?;
+        #[cfg(feature = "test-support")]
+        if let Some(observe) = DISCOVERY.with(std::cell::Cell::get) {
+            observe(
+                &key,
+                node.initial_index,
+                node.parent.as_ref().map(|(at, _)| *at),
+                node.depth,
+            );
+        }
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.product_state();
@@ -5983,9 +6013,22 @@ where
         product_identity_len: u64,
         node: &Node<S::State, S::TransitionId>,
         canonical: &[BoundedState],
+        transition_bytes: usize,
     ) -> Step<()> {
         let sequence = |len: usize, element: usize| widen(len).saturating_mul(widen(element));
+        // A race retains its original access evidence independently of the
+        // spill index. Charge the already encoded transition as the payload
+        // proxy, with its fixed layout, only on actual retention.
+        let race_evidence = if self.spill_memory_ceiling_bytes.is_some()
+            && matches!(self.item, Item::Race)
+            && matches!(node.parent, Some((_, ParentStep::Stored(_))))
+        {
+            widen(transition_bytes).saturating_add(widen(size_of::<S::TransitionId>()))
+        } else {
+            0
+        };
         let bytes = [
+            race_evidence,
             // The node's state identity and its composite coalescing key.
             sequence(node.identity.resident_len(), 1),
             product_identity_len,
