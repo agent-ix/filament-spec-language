@@ -477,6 +477,7 @@ impl StageLimits {
     /// defaults at a few hundred kilobytes, far below 1 MiB, so raise those
     /// two by name as well. A source whose package is longer than the
     /// `emit.output_bytes` default (16 MiB) raises that limit by name too.
+    #[implements("FR-255-AC-24", "FR-255-AC-59")]
     pub fn with_named(mut self, name: &str, bound: u64) -> Result<Self, StageLimitNameRefusal> {
         match SettingName::from_name(name) {
             Some(SettingName::Stage(setting)) if is_replay_wire_stage_setting(setting) => {
