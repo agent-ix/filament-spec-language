@@ -41,6 +41,7 @@ pub(super) fn check(
     certificate: &Certificate,
     wire: &Value,
     edge: usize,
+    clock: usize,
 ) {
     let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
     let catalog = fsl_package::ReferenceCatalog::from_checked_model(
@@ -78,16 +79,54 @@ pub(super) fn check(
         &verdict_within(world, NonZeroU64::MIN, &read),
         &ZoneCertificateVerdict::Accepted,
     );
-    let path = wire["edges"][edge]["transition"]["arguments"][0]["path"]
+    assert_eq!(
+        read.edges[edge].transition.as_ref().unwrap().arguments(),
+        certificate.edges[edge]
+            .transition
+            .as_ref()
+            .unwrap()
+            .arguments()
+    );
+    let path = wire["edges"][edge]["transition"]["arguments"][clock]["path"]
         .as_array()
         .unwrap();
     if path.len() == 1 {
-        return;
+        let mut grouped = wire.clone();
+        let args = grouped["edges"][edge]["transition"]["arguments"]
+            .as_array_mut()
+            .unwrap();
+        args[clock..].rotate_left(1);
+        let result = Certificate::from_wire_with_references(
+            &grouped,
+            certificate.obligation.clone(),
+            Some(timed),
+            &mut scope,
+        );
+        assert!(
+            matches!(&result,
+                Err(ZoneCertificateReferenceError::Wire(ZoneCertificateWireError::Shape(error)))
+                    if error.reason == TaskProductShapeReason::NotCanonical
+                        && error.pointer == format!("/edges/{edge}/transition/arguments/{clock}")),
+            "{result:?}"
+        );
+    } else {
+        stop_at_path(&codec, timed, certificate, wire, edge, path);
     }
+}
+
+fn stop_at_path(
+    codec: &fsl_replay::ReferenceCodec<'_, '_, '_>,
+    timed: &TimedSystem<'_, '_>,
+    certificate: &Certificate,
+    wire: &Value,
+    edge: usize,
+    path: &[Value],
+) {
+    let limits = filament_canonical::Limits::new(1 << 20);
     for interrupt in [false, true] {
         let cancel = Cancel::new();
         let mut budget = Budget {
-            path_bytes: Some(std::mem::size_of_val(path.as_slice())),
+            path_bytes: Some(std::mem::size_of_val(path)),
             cancel: interrupt.then(|| cancel.clone()),
             ..Budget::default()
         };

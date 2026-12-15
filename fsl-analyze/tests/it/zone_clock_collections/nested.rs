@@ -356,7 +356,6 @@ fn check_resource_stops(
 }
 
 #[trace("FR-230-AC-78", "FR-244-AC-9", "FR-245-AC-20", "FSpec-FR-418-AC-23")]
-#[trace("FR-244-AC-9", "FR-245-AC-20")]
 #[test]
 fn nested_zone_clock_argument_names_the_later_occupant() {
     use crate::zone_certificate::{claim_within, verdict_within};
