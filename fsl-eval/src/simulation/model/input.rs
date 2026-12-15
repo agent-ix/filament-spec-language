@@ -2125,11 +2125,35 @@ impl<'p> PackageModelInput<'p> {
         ),
         PendingClauseForm,
     > {
+        let mut form = self.selected_hyper_form(claim)?;
+        fsl_semantics::source::PackageHyperForm::bind_populations(&mut form, &self.model);
+        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
+            .map_err(PendingClauseForm::Build)
+    }
+
+    /// Inspect the admitted form and its raw copy group before S3 classification.
+    #[cfg(feature = "test-support")]
+    pub fn hyper_clause_form(
+        &self,
+        claim: &OccurrenceKey,
+    ) -> Result<fsl_semantics::source::PackageHyperForm, PendingClauseForm> {
+        self.selected_hyper_form(claim)
+    }
+
+    #[implements("FR-940-AC-82")]
+    fn selected_hyper_form(
+        &self,
+        claim: &OccurrenceKey,
+    ) -> Result<fsl_semantics::source::PackageHyperForm, PendingClauseForm> {
         // Strict admission checks visibility, which includes inherited names.
         // The fairness key must name the declaring owner itself.
-        let mut form = fsl_package_read::BarePackage::hyper_clause_form_with_owner_check(
+        fsl_package_read::BarePackage::hyper_clause_form_with_model(
             self.package,
             claim,
+            &self.model,
+            self.world.types(),
+            &self.operations,
+            || PendingClauseForm::Build(fsl_semantics::source::PackageClauseRefusal::Shape),
             |owner, name, charge| -> Result<(), PendingClauseForm> {
                 charge(1, 0)?;
                 let mut matches = 0_usize;
@@ -2146,10 +2170,7 @@ impl<'p> PackageModelInput<'p> {
                 }
                 Ok(())
             },
-        )?;
-        form.bind_populations(&self.model);
-        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
-            .map_err(PendingClauseForm::Build)
+        )
     }
 
     /// FR-940 "Package form of a state-graph claim": the state-graph claim

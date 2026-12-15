@@ -31,6 +31,22 @@ impl BareHyperTerm {
 }
 
 impl BarePackage<'_> {
+    /// Run the same selection, slot validation and normal-form walk as
+    /// admission. A projection consumes graph nodes and ordered keys only.
+    fn projection_inputs(
+        &self,
+        claim: &OccurrenceKey,
+    ) -> Result<super::ProjectionInputs, BareClauseRefusal> {
+        match self.read_hyper(
+            claim,
+            super::Mode::<BareClauseRefusal>::Projection,
+            |_, _, _| Ok(()),
+        )? {
+            super::View::Projection(selection) => Ok(selection),
+            super::View::Form(_) => Err(malformed(claim)),
+        }
+    }
+
     /// Project the `match` conjunct whose condition node is `condition`
     /// over its ordered step-label slots, with no source expression and no
     /// re-lowering. Charges no evaluation work.
@@ -46,7 +62,7 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         condition: &filament_exact::NodeKey,
     ) -> Result<ReaderProtocolProjection, BareClauseRefusal> {
-        let form = self.hyper_clause_form(claim)?;
+        let form = self.projection_inputs(claim)?;
         let conjunct = form
             .match_conjuncts
             .iter()
@@ -93,7 +109,7 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         atom: usize,
     ) -> Result<BareHyperTerm, BareClauseRefusal> {
-        let form = self.hyper_clause_form(claim)?;
+        let form = self.projection_inputs(claim)?;
         let (_, root, _) = form
             .atoms
             .iter()

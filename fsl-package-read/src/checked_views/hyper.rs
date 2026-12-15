@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940: source-independent facts of a universal hyper clause.
 
+mod arguments;
 mod normal;
 mod projection;
 
 pub use projection::BareHyperTerm;
 
-use filament_checked::model::hyper::StepRead;
+use arguments::{Mode, ProjectionConjunct, ProjectionInputs, View};
 use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -311,21 +312,22 @@ impl BarePackage<'_> {
         ))
     }
 
-    /// Read the admitted universal hyper form at its exact claim occurrence.
-    /// No source body is retained or reconstructed. Other hyper forms remain
-    /// explicit pending facts until their package evaluators are available.
+    /// Structural tests without a model can inspect forms with no argument
+    /// slots. Production admission uses `hyper_clause_form_with_model`.
     /// Every `holds` span is the selected claim row's declaration region;
     /// expression source-map regions never contribute to the form.
     ///
     /// # Errors
     /// A missing occurrence or inconsistent slot is `MalformedNode`; a
     /// source-checked feature this form does not read is `Pending`.
+    #[cfg(feature = "test-support")]
     #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
     pub fn hyper_clause_form(
         &self,
         claim: &OccurrenceKey,
     ) -> Result<PackageHyperForm, BareClauseRefusal> {
-        self.hyper_clause_form_with_owner_check(claim, |_, _, _| Ok(()))
+        self.read_hyper(claim, Mode::<BareClauseRefusal>::Bare, |_, _, _| Ok(()))?
+            .form(claim)
     }
 
     /// Read the same package facts, lending the form's work and storage
@@ -333,17 +335,66 @@ impl BarePackage<'_> {
     ///
     /// # Errors
     /// Propagates the form reader's refusals and the check's first refusal.
+    #[cfg(feature = "test-support")]
     #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
-    #[ix_trace_rs::string_edge]
     pub fn hyper_clause_form_with_owner_check<E: From<BareClauseRefusal>>(
         &self,
         claim: &OccurrenceKey,
-        mut check: impl FnMut(
+        check: impl FnMut(
             filament_exact::EffectiveId,
             &str,
             &mut dyn FnMut(usize, usize) -> Result<(), BareClauseRefusal>,
         ) -> Result<(), E>,
     ) -> Result<PackageHyperForm, E> {
+        self.read_hyper(claim, Mode::Bare, check)?
+            .form(claim)
+            .map_err(E::from)
+    }
+
+    /// Read the selected claim against its admitted model, including inherited
+    /// argument operations. The separate fairness check requires exact ownership.
+    ///
+    /// # Errors
+    /// Returns the reader's first refusal or `shape` on a failed typed join.
+    pub fn hyper_clause_form_with_model<E: From<BareClauseRefusal>>(
+        &self,
+        claim: &OccurrenceKey,
+        model: &fsl_semantics::model::state::StateModel,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
+        operations: &filament_checked::model::operation::OperationTable,
+        shape: fn() -> E,
+        check: impl FnMut(
+            filament_exact::EffectiveId,
+            &str,
+            &mut dyn FnMut(usize, usize) -> Result<(), BareClauseRefusal>,
+        ) -> Result<(), E>,
+    ) -> Result<PackageHyperForm, E> {
+        self.read_hyper(
+            claim,
+            Mode::Model {
+                model,
+                types,
+                operations,
+                shape,
+            },
+            check,
+        )?
+        .form(claim)
+        .map_err(E::from)
+    }
+
+    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
+    #[ix_trace_rs::string_edge]
+    fn read_hyper<E: From<BareClauseRefusal>>(
+        &self,
+        claim: &OccurrenceKey,
+        mode: Mode<'_, E>,
+        mut check: impl FnMut(
+            filament_exact::EffectiveId,
+            &str,
+            &mut dyn FnMut(usize, usize) -> Result<(), BareClauseRefusal>,
+        ) -> Result<(), E>,
+    ) -> Result<View, E> {
         let package = self.package();
         let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
         let node = self
@@ -467,17 +518,18 @@ impl BarePackage<'_> {
             subject_models,
             quantifiers,
         };
-        self.hyper_body(claim, body, &mut budget).map_err(E::from)
+        self.hyper_body(claim, body, &mut budget, mode)
     }
 
     #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
     #[ix_trace_rs::string_edge]
-    fn hyper_body(
+    fn hyper_body<E: From<BareClauseRefusal>>(
         &self,
         claim: &OccurrenceKey,
         body: HyperBody<'_>,
         budget: &mut normal::Budget<'_>,
-    ) -> Result<PackageHyperForm, BareClauseRefusal> {
+        mode: Mode<'_, E>,
+    ) -> Result<View, E> {
         let HyperBody {
             node,
             nodes,
@@ -502,7 +554,7 @@ impl BarePackage<'_> {
         for (index, entry) in uses.iter().enumerate() {
             let kind = entry.kind().ok_or_else(|| malformed(claim))?;
             if entry.interval.is_some() {
-                return Err(pending(entry.node, "hyper-interval"));
+                return Err(pending(entry.node, "hyper-interval").into());
             }
             let operand = |at| {
                 entry
@@ -545,7 +597,7 @@ impl BarePackage<'_> {
                         FormulaOperation::Eventually => UnaryTemporal::Eventually,
                         FormulaOperation::Once => UnaryTemporal::Once,
                         FormulaOperation::Historically => UnaryTemporal::Historically,
-                        _ => return Err(malformed(claim)),
+                        _ => return Err(malformed(claim).into()),
                     },
                     interval: None,
                     operand: operand(0)?,
@@ -559,13 +611,15 @@ impl BarePackage<'_> {
                         FormulaOperation::Release => BinaryTemporal::Release,
                         FormulaOperation::Since => BinaryTemporal::Since,
                         FormulaOperation::Triggered => BinaryTemporal::Triggered,
-                        _ => return Err(malformed(claim)),
+                        _ => return Err(malformed(claim).into()),
                     },
                     interval: None,
                     left: operand(0)?,
                     right: operand(1)?,
                 },
-                FormulaOperation::Aggregate => return Err(pending(entry.node, "hyper-aggregate")),
+                FormulaOperation::Aggregate => {
+                    return Err(pending(entry.node, "hyper-aggregate").into())
+                }
             });
         }
         let mut slots = BTreeMap::new();
@@ -575,7 +629,7 @@ impl BarePackage<'_> {
                 continue;
             }
             if u64::try_from(reachable.len()).map_or(true, |visits| visits > FORMULA_VISITS) {
-                return Err(pending(&node.node_id, "hyper-formula-work"));
+                return Err(pending(&node.node_id, "hyper-formula-work").into());
             }
             let found = nodes.get(id).ok_or_else(|| malformed(claim))?;
             if self.package().node_kind(&found.node_id)
@@ -604,9 +658,9 @@ impl BarePackage<'_> {
                         )
                         .is_some()
                     {
-                        return Err(malformed(claim));
+                        return Err(malformed(claim).into());
                     }
-                    slots_by_node.insert((*id).clone(), (parameter, trace));
+                    slots_by_node.insert((*id).clone(), normal::Slot::Ordinary(parameter, trace));
                     continue;
                 }
             }
@@ -634,7 +688,7 @@ impl BarePackage<'_> {
                 .map(|slot| quantifiers[slot.trace()].alias.as_str())
                 .collect();
             if used_aliases.len() > 1 {
-                return Err(malformed(claim));
+                return Err(malformed(claim).into());
             }
             // FR-940: a parameter no atom slot reads takes the first subject
             // alias whose package declares its type.
@@ -648,7 +702,7 @@ impl BarePackage<'_> {
                         | filament_contract_model::CheckedNodeOwner::Model { identity, .. },
                     ) = nodes.get(model_node).and_then(|node| node.owner.as_ref())
                     else {
-                        return Err(malformed(claim));
+                        return Err(malformed(claim).into());
                     };
                     aliases
                         .iter()
@@ -672,46 +726,93 @@ impl BarePackage<'_> {
         // reference to its condition node, and the `align skip` operations,
         // each a reference to an operation anchor.
         let mut match_conjuncts = Vec::new();
+        let mut projected = Vec::new();
         let mut conjunct_inputs = Vec::new();
         for term in group_member(&node.body, "match")
             .and_then(members)
             .ok_or_else(|| malformed(claim))?
         {
             let root = reference(term).ok_or_else(|| malformed(claim))?;
-            let (slot_nodes, reads) = self.conjunct_slots(&nodes, root, &quantifiers, claim)?;
-            let binders = slot_nodes
-                .iter()
-                .map(|id| graph.key(id).map_err(|_| malformed(claim)))
-                .collect::<Result<Vec<_>, _>>()?;
-            let slots = slot_nodes
-                .iter()
-                .zip(&reads)
-                .map(|(id, read)| {
-                    let trace = read_trace(read)
-                        .and_then(|trace| quantifiers.iter().position(|q| q.variable == trace))
-                        .ok_or_else(|| malformed(claim))?;
-                    Ok(((*id).clone(), (read_code(read), trace)))
-                })
-                .collect::<Result<BTreeMap<_, _>, BareClauseRefusal>>()?;
-            conjunct_inputs.push(normal::Conjunct {
-                root,
-                slots,
-                universal: !reads.iter().any(|read| {
-                    read_trace(read).is_some_and(|trace| {
-                        quantifiers.iter().any(|q| {
-                            q.variable == trace
-                                && q.kind == fsl_semantics::check::QuantifierKind::Exists
-                        })
-                    })
-                }),
-            });
-            match_conjuncts.push(PackageMatchConjunct {
-                condition: graph.key(root).map_err(|_| malformed(claim))?,
-                binders,
-                slots: reads,
-                normal: Vec::new(),
-            });
+            let selection = arguments::Selection {
+                package: self,
+                nodes: &nodes,
+                quantifiers: &quantifiers,
+                subjects: &subject_models,
+                claim,
+            };
+            let mut binders = Vec::new();
+            let (input, reads) = selection.conjunct(root, &mode, budget, |id| {
+                binders.push(graph.key(id).map_err(|_| malformed(claim))?);
+                Ok(())
+            })?;
+            conjunct_inputs.push(input);
+            let condition = graph.key(root).map_err(|_| malformed(claim))?;
+            if matches!(mode, Mode::Projection) {
+                projected.push(ProjectionConjunct { condition, binders });
+            } else {
+                match_conjuncts.push(PackageMatchConjunct {
+                    condition,
+                    binders,
+                    slots: reads,
+                    normal: Vec::new(),
+                });
+            }
         }
+        let align_skip = self.hyper_align_skip(node, &graph, claim)?;
+        let inputs = normal::Inputs {
+            nodes: &nodes,
+            graph: &graph,
+            kind: &|id| self.package().node_kind(id),
+        };
+        let conjunct_normals = normal::conjunct_normals(&inputs, &conjunct_inputs, claim, budget)?;
+        for (conjunct, normal) in match_conjuncts.iter_mut().zip(conjunct_normals) {
+            conjunct.normal = normal;
+        }
+        let (normal_body, copy_group) = normal::copy_group_with_budget(
+            inputs,
+            &formula,
+            &atoms,
+            &slots_by_node,
+            &quantifiers,
+            &conjunct_inputs,
+            claim,
+            budget,
+        )?;
+        if matches!(mode, Mode::Projection) {
+            return Ok(View::Projection(ProjectionInputs {
+                atoms,
+                atom_slots,
+                match_conjuncts: projected,
+            }));
+        }
+        budget.charge(1, size_of::<PackageHyperForm>())?;
+        Ok(View::Form(Box::new(PackageHyperForm {
+            name,
+            span,
+            occurrence: claim.clone(),
+            profile,
+            aliases,
+            subject_models,
+            parameters,
+            quantifiers,
+            atom_slots,
+            formula,
+            atoms,
+            copy_group,
+            normal_body,
+            match_conjuncts,
+            align_skip,
+        })))
+    }
+
+    #[implements("FR-940-AC-16")]
+    #[ix_trace_rs::string_edge]
+    fn hyper_align_skip(
+        &self,
+        node: &CheckedSemanticNodeV2,
+        graph: &crate::wire_id::WireGraph,
+        claim: &OccurrenceKey,
+    ) -> Result<Vec<PackageAlignSkip>, BareClauseRefusal> {
         let mut align_skip = Vec::new();
         for term in group_member(&node.body, "align_skip")
             .and_then(members)
@@ -733,171 +834,7 @@ impl BarePackage<'_> {
                 anchor: graph.key(anchor).map_err(|_| malformed(claim))?,
             });
         }
-        let inputs = normal::Inputs {
-            nodes: &nodes,
-            graph: &graph,
-            root: &node.node_id,
-            kind: &|id| self.package().node_kind(id),
-        };
-        let conjunct_normals = normal::conjunct_normals(&inputs, &conjunct_inputs, claim)?;
-        for (conjunct, normal) in match_conjuncts.iter_mut().zip(conjunct_normals) {
-            conjunct.normal = normal;
-        }
-        let (normal_body, copy_group) = normal::copy_group_with_budget(
-            inputs,
-            &formula,
-            &atoms,
-            &slots_by_node,
-            &quantifiers,
-            &conjunct_inputs,
-            claim,
-            budget,
-        )?;
-        Ok(PackageHyperForm {
-            name,
-            span,
-            occurrence: claim.clone(),
-            profile,
-            aliases,
-            subject_models,
-            parameters,
-            quantifiers,
-            atom_slots,
-            formula,
-            atoms,
-            copy_group,
-            normal_body,
-            match_conjuncts,
-            align_skip,
-        })
-    }
-}
-
-/// The trace variable a step read names; `stutter` names none.
-fn read_trace(read: &StepRead) -> Option<&str> {
-    match read {
-        StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => Some(trace),
-        StepRead::Argument(argument) => Some(argument.trace()),
-        StepRead::Stutter => None,
-    }
-}
-
-/// The identity of a read's form inside a conjunct's normal form: reads of
-/// one form on different traces differ only by their trace, so a swap of two
-/// traces permutes them (FR-174).
-fn read_code(read: &StepRead) -> usize {
-    match read {
-        StepRead::Operation { .. } => 0,
-        StepRead::Receiver { .. } => 1,
-        StepRead::Argument(_) | StepRead::Stutter => 2,
-    }
-}
-
-/// The kind of step-label read a conjunct slot parameter's name spells (FR-488
-/// "Slot node names"): `op_s<trace>`, `rcv_s<trace>`, or
-/// `arg_s<trace>_s<object>_s<name>_s<parameter>`.
-enum ReadName {
-    Operation(String),
-    Receiver(String),
-    Argument,
-}
-
-#[ix_trace_rs::string_edge]
-fn read_name(name: &str) -> Option<ReadName> {
-    let whole = |rest: &str| {
-        let bytes = rest.as_bytes();
-        let mut at = 0;
-        let trace = field(bytes, &mut at)?;
-        (at == bytes.len()).then_some(trace)
-    };
-    if let Some(rest) = name.strip_prefix("op_s") {
-        return whole(rest).map(ReadName::Operation);
-    }
-    if let Some(rest) = name.strip_prefix("rcv_s") {
-        return whole(rest).map(ReadName::Receiver);
-    }
-    name.strip_prefix("arg_s").map(|_| ReadName::Argument)
-}
-
-impl BarePackage<'_> {
-    /// The slot parameter nodes a `match` conjunct's condition reaches, in
-    /// level order, with the step-label read each is named for. A read of an
-    /// operation's argument names an operation the package carries no
-    /// identity for, so it is `Pending`.
-    #[implements("FR-940-AC-16")]
-    fn conjunct_slots<'n>(
-        &self,
-        nodes: &Nodes<'n>,
-        root: &'n CheckedNodeId,
-        quantifiers: &[PackageHyperQuantifier],
-        claim: &OccurrenceKey,
-    ) -> Result<(Vec<&'n CheckedNodeId>, Vec<StepRead>), BareClauseRefusal> {
-        let mut found: BTreeMap<usize, (&'n CheckedNodeId, StepRead)> = BTreeMap::new();
-        let mut seen = BTreeSet::new();
-        let mut work = vec![root];
-        while let Some(id) = work.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            if u64::try_from(seen.len()).map_or(true, |visits| visits > FORMULA_VISITS) {
-                return Err(pending(root, "hyper-formula-work"));
-            }
-            let node = nodes.get(id).ok_or_else(|| malformed(claim))?;
-            if self.package().node_kind(&node.node_id)
-                == Some(CheckedNodeKind::Value(ValueForm::Parameter))
-            {
-                let name = group_member(&node.body, "name")
-                    .and_then(text)
-                    .ok_or_else(|| malformed(claim))?;
-                let read = match read_name(name) {
-                    Some(ReadName::Operation(trace)) => Some(StepRead::Operation { trace }),
-                    Some(ReadName::Receiver(trace)) => {
-                        let value_type = self
-                            .exact_type_projections()
-                            .get(&node.node_id)
-                            .and_then(|projection| projection.as_ref().ok())
-                            .map(|projection| projection.value_type())
-                            .ok_or_else(|| malformed(claim))?;
-                        let filament_exact::ValueType::Option(payload) = value_type else {
-                            return Err(malformed(claim));
-                        };
-                        let filament_exact::ValueType::Reference(object) = payload.as_ref() else {
-                            return Err(malformed(claim));
-                        };
-                        Some(StepRead::Receiver {
-                            trace,
-                            object: object.clone(),
-                        })
-                    }
-                    Some(ReadName::Argument) => {
-                        return Err(pending(&node.node_id, "hyper-match-argument"));
-                    }
-                    None => None,
-                };
-                if let Some(read) = read {
-                    let known = read_trace(&read)
-                        .is_some_and(|trace| quantifiers.iter().any(|q| q.variable == trace));
-                    let level = group_member(&node.body, "level")
-                        .and_then(integer)
-                        .ok_or_else(|| malformed(claim))?;
-                    if !known || found.insert(level, (&node.node_id, read)).is_some() {
-                        return Err(malformed(claim));
-                    }
-                    continue;
-                }
-            }
-            work.extend(node.body.reference_targets());
-        }
-        let mut ids = Vec::with_capacity(found.len());
-        let mut reads = Vec::with_capacity(found.len());
-        for (expected, (level, (id, read))) in found.into_iter().enumerate() {
-            if expected != level {
-                return Err(malformed(claim));
-            }
-            ids.push(id);
-            reads.push(read);
-        }
-        Ok((ids, reads))
+        Ok(align_skip)
     }
 }
 

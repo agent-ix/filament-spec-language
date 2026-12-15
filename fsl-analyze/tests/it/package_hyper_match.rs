@@ -9,7 +9,9 @@ use serde_json::{json, Value};
 use crate::analyze_cli_support::{
     analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
-use crate::hyper_world::{non_interference, request_files_over_starts, Vault, STARTS};
+use crate::hyper_world::{
+    ident, non_interference, opaque, request_files_over_starts, Vault, STARTS,
+};
 
 /// Settle `claim` of `declaration` over `vault` from the source and from the
 /// admitted package alone, and assert the one document and verdict.
@@ -26,7 +28,17 @@ fn vault_parity(
     expected: &str,
     exit: i32,
 ) -> (Workspace, Vec<u8>, Value) {
-    let (unit, model, snapshots) = request_files_over_starts(vault, reset, &STARTS, declaration);
+    let files = request_files_over_starts(vault, reset, &STARTS, declaration);
+    file_parity(name, files, claim, expected, exit)
+}
+
+fn file_parity(
+    name: &str,
+    (unit, model, snapshots): (String, Vec<u8>, Vec<Vec<u8>>),
+    claim: &str,
+    expected: &str,
+    exit: i32,
+) -> (Workspace, Vec<u8>, Value) {
     let ws = Workspace::new(name);
     let source_path = request_over(
         &ws,
@@ -165,6 +177,95 @@ fn assert_reset_loop(entry: &Value, trace: &Value) {
             .any(|step| step["transition"]["operation"] == "ix://test/vault/Vault/reset"),
         "{trace}"
     );
+}
+
+#[test]
+fn package_hyper_argument_matching_replays_the_fair_leaky_vault() {
+    let (_, _, item) = vault_parity(
+        "package-argument-fair-opaque",
+        Vault::Leaky,
+        true,
+        "hyper Opaque using inf over behaviours (v: V::Vault) \
+         forall trace a of V fair weak V::Vault::reset; exists trace b of V \
+         match { a.step.Vault::step.i = b.step.Vault::step.i } \
+         { holds(v.h @ a != v.h @ b) and always holds(v.l @ a = v.l @ b) }",
+        "Opaque",
+        "refuted",
+        10,
+    );
+    let lasso = &item["counterexample"];
+    assert_eq!(lasso["kind"], "witness-exhausted");
+    assert_eq!(item["replay"]["reproduced"], true);
+    let trace = &lasso["traces"][0];
+    assert_reset_loop(&lasso["loop_entry"], trace);
+    assert!(trace["steps"].as_array().unwrap().iter().any(|step| {
+        step["transition"]["operation"] == "ix://test/vault/Vault/step"
+            && step["transition"]["arguments"].as_array().unwrap().len() == 1
+    }));
+}
+
+/// The universal guard admits reset (absent i) and step(0). If the
+/// existential match carries that guard, step(1) has no partner.
+#[test]
+fn package_hyper_argument_matching_keeps_repeated_universal_reads_in_scope() {
+    vault_parity(
+        "package-argument-mixed",
+        Vault::Secure,
+        true,
+        &opaque(
+            " and (if present(a.step.Vault::step.i) then value(a.step.Vault::step.i) else 0) = 0",
+        ),
+        "Opaque",
+        "proved",
+        0,
+    );
+}
+
+/// Both inputs have type Bit. The postcondition observes only j.
+#[test]
+fn package_hyper_argument_matching_uses_the_named_data_index() {
+    for (parameter, expected, exit) in [("j", "proved", 0), ("i", "refuted", 10)] {
+        let declaration = non_interference(&format!(
+            "match {{ a.step.Vault::step.{parameter} = b.step.Vault::step.{parameter} }}"
+        ));
+        let (unit, model, snapshots) = request_files_over_starts(
+            Vault::Custom("post Step using v on V::Vault::step { self.l = j }\n"),
+            false,
+            &STARTS,
+            &declaration,
+        );
+        let mut model: Value = serde_json::from_slice(&model).unwrap();
+        let parameters = model["types"][1]["operations"][0]["params"]
+            .as_array_mut()
+            .unwrap();
+        let mut j = parameters[0].clone();
+        let key = ident("Vault/step/j");
+        j["name"] = json!("j");
+        j["identity"] = json!(key);
+        j["origin"]["generated"]["generatorIdentity"] = json!(key);
+        j["origin"]["generated"]["inputIdentities"] = json!([key]);
+        parameters.push(j);
+        let (_, _, item) = file_parity(
+            &format!("package-argument-{parameter}"),
+            (unit, model.to_string().into_bytes(), snapshots),
+            "NonInterference",
+            expected,
+            exit,
+        );
+        if parameter == "i" {
+            let traces = item["counterexample"]["traces"].as_array().unwrap();
+            assert_eq!(traces.len(), 2);
+            let left = traces[0]["steps"].as_array().unwrap();
+            let right = traces[1]["steps"].as_array().unwrap();
+            assert_eq!(left.len(), right.len());
+            assert!(left.iter().zip(right).any(|(a, b)| {
+                let a = &a["transition"]["arguments"];
+                let b = &b["transition"]["arguments"];
+                a[0] == b[0] && a[1] != b[1]
+            }));
+            assert_eq!(item["replay"]["reproduced"], true);
+        }
+    }
 }
 
 /// Step exposes the secret independently of the argument, so matching the

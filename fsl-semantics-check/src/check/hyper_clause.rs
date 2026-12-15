@@ -69,6 +69,8 @@ use filament_checked::model::temporal::{CheckedFormula, TemporalClaim};
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
 
+mod argument;
+pub use argument::package_argument_read;
 mod draft;
 pub(crate) mod emission;
 pub(crate) mod lowering;
@@ -2902,13 +2904,12 @@ fn step_read(
                 return Err(HyperCause::BodyUnsupported { span });
             }
             Ok((
-                StepRead::Argument(Box::new(filament_checked::construct::argument_read(
+                argument::read(
                     trace.to_owned(),
                     operation_key(declarations, alias, &resolved).ok_or_else(unresolved)?,
-                    parameter.clone(),
                     index,
-                    value_type.clone(),
-                ))),
+                    declaration,
+                ),
                 Some(operation.clone()),
             ))
         }
