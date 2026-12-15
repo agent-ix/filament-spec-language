@@ -276,6 +276,20 @@ fn monitor_limited(
     cancel: &Cancel,
     caller: &command::CommandLimits,
 ) -> Stream {
+    monitor_records(
+        path,
+        std::io::Cursor::new(records.to_vec()).split(b'\n'),
+        cancel,
+        caller,
+    )
+}
+
+fn monitor_records(
+    path: &Path,
+    records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
+    cancel: &Cancel,
+    caller: &command::CommandLimits,
+) -> Stream {
     static EVENT: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
     static SUMMARY: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
     let event_schema = EVENT.get_or_init(|| schema(command::monitor::MONITOR_EVENT_SCHEMA_1));
@@ -283,7 +297,7 @@ fn monitor_limited(
     let mut events = Vec::new();
     let result = command::monitor(
         path,
-        std::io::Cursor::new(records.to_vec()).split(b'\n'),
+        records,
         &mut |event| {
             assert_valid(event_schema, event.as_value());
             events.push(event.as_value().clone());
@@ -624,19 +638,48 @@ fn missing_evidence_is_pending_while_open_and_missing_once_closed() {
         .any(|row| row["verdict"] == "violated" && row["cause"] == "missing"));
 }
 
-/// FR-644-AC-34: a cancelled handle gives the admitted prefix's summary.
+/// Cancellation during typed package admission precedes the protocol session.
+/// No record can have been read, and no stream summary exists yet.
+#[test]
+#[trace("FR-276-AC-1", "FR-285-AC-3")]
+fn a_cancel_before_protocol_admission_preserves_the_typed_stop() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    for (cause, name) in [
+        (CancelCause::Requested, "requested"),
+        (CancelCause::Deadline, "deadline"),
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        let records = std::iter::from_fn(|| panic!("read before protocol admission"));
+        let stream = monitor_records(&path, records, &cancel, &monitor_limits());
+        let (exit, document) = refusal(&stream);
+        assert_eq!(exit, 22, "{document}");
+        assert_eq!(document["operation"], "monitor");
+        assert_eq!(document["category"], "incomplete");
+        assert_eq!(document["diagnostics"][0]["code"], "cancelled");
+        assert_eq!(document["diagnostics"][0]["cause"], name);
+        assert_eq!(document["result"], Value::Null);
+    }
+}
+
+/// FR-644-AC-34: fire on the first fetch, after protocol admission and open.
 #[test]
 #[trace("FR-644-AC-34")]
 fn a_cancelled_stream_summarises_the_admitted_prefix_and_makes_up_no_row() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
     let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Requested);
-    let stream = monitor_under(&path, &lines(&complete()), &cancel);
+    let records = std::io::Cursor::new(lines(&complete()))
+        .split(b'\n')
+        .inspect(|_| cancel.cancel(CancelCause::Requested));
+    let stream = monitor_records(&path, records, &cancel, &monitor_limits());
     let (events, summary) = completed(&stream, 22);
     assert!(events.is_empty(), "{events:?}");
     assert_eq!(summary["cancelled"], "requested");
     assert_eq!(summary["records"], 0);
+    assert_eq!(summary["refused"], 0);
+    assert!(summary["protocol"].get("item").is_none(), "{summary}");
     assert!(summary["protocol"]["obligations"]
         .as_array()
         .unwrap()
