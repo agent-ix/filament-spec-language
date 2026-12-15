@@ -128,8 +128,8 @@ pub use window::{
 };
 
 use filament_checked::model::temporal::CheckedTemporalClause;
-use ix_trace_rs::implements;
 use filament_exact::Meter;
+use ix_trace_rs::implements;
 
 /// Evaluate `clause` on `trace` under the clause's profile (FR-327 for a
 /// closed trace, FR-328 for a prefix, FR-329 for a lasso).

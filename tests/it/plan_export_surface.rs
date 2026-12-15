@@ -2370,7 +2370,11 @@ fn the_canonical_exploration_pins_stopped_counts() {
 fn timed_plans_carry_exact_delays() {
     let (_, value) = fixture("timed-tick", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
-    assert_eq!(outcome["objective"]["value"], json!({"type":"integer", "value":"5"}), "no objective minimizes length: {value}");
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type":"integer", "value":"5"}),
+        "no objective minimizes length: {value}"
+    );
     assert_eq!(outcome["status"], "optimal", "{value}");
     assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
     let (_, elapsed_value) = fixture(
@@ -2378,8 +2382,14 @@ fn timed_plans_carry_exact_delays() {
         &|unit| unit.replace("satisfies", "minimize Reach.elapsed satisfies"),
         json!({}),
     );
-    names(&elapsed_value["synthesis"]["objective"]["value"], "\"unit\":\"min\"");
-    names(&elapsed_value["synthesis"]["objective"]["value"], "\"numerator\":\"30\"");
+    names(
+        &elapsed_value["synthesis"]["objective"]["value"],
+        "\"unit\":\"min\"",
+    );
+    names(
+        &elapsed_value["synthesis"]["objective"]["value"],
+        "\"numerator\":\"30\"",
+    );
     for step in outcome["plan"]["steps"].as_array().expect("steps") {
         names(&step["delay"], "\"numerator\":\"0\"");
     }

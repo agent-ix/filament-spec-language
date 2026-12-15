@@ -3716,7 +3716,10 @@ fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification
                             NativeCandidateControl::Continue
                         },
                     ).expect("the original native grammar relation is complete");
-                    assert_eq!(!has_successor, terminal, "{profile}: native plan terminality");
+                    assert_eq!(
+                        !has_successor, terminal,
+                        "{profile}: native plan terminality"
+                    );
                     let model_reading = read_clause(
                         &system,
                         node,
