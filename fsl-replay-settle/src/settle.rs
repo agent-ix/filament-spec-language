@@ -8,6 +8,7 @@ use ix_trace_rs::implements;
 
 pub mod cross_check;
 pub mod closed_form;
+pub mod hybrid;
 pub mod entry;
 pub mod plugin;
 pub mod plugin_replay;

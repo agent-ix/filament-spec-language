@@ -4,7 +4,6 @@
 //! a settlement's own record (ADR-039). They are settle, not envelopes.
 
 use fsl_package::ObligationIdentity;
-use fsl_replay_base::hybrid_replay::counterexample::HybridCounterexample;
 use fsl_replay_certificate_check::model_check::finite_hyper_replay::ReproducedFiniteHyperRefutation;
 use fsl_replay_certificate_check::probability_certificate::{
     ExactProbabilityAcceptance, ExactProbabilityCertificateCheck, ReproducedProbabilityWitness,
@@ -149,20 +148,6 @@ pub trait TerminalRecordSettlement: Sized {
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(Self, Box<HyperRecord>), HyperTerminalRetentionError>;
 
-    /// The record of a hybrid item settled by FR-250 and FR-450: `value`
-    /// produced by `backend`, a `refuted` value only with the replayed
-    /// `counterexample` it carries.
-    ///
-    /// # Errors
-    ///
-    /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
-    /// `refuted` value without a counterexample.
-    fn of_hybrid(
-        request_index: RequestIndex,
-        backend: BackendId,
-        value: TerminalValue,
-        counterexample: Option<&HybridCounterexample>,
-    ) -> Result<Self, TerminalRecordRefusal>;
 }
 
 impl ProofBasisSettlement for ProofBasis {
@@ -570,17 +555,6 @@ impl TerminalRecordSettlement for TerminalRecord {
                 })
             }
         }
-    }
-    fn of_hybrid(
-        request_index: RequestIndex,
-        backend: BackendId,
-        value: TerminalValue,
-        counterexample: Option<&HybridCounterexample>,
-    ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(value.native_value(), TerminalValue::Refuted) && counterexample.is_none() {
-            return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
-        }
-        Ok(of_value(request_index, backend, value))
     }
 }
 

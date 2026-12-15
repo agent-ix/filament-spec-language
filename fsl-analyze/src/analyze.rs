@@ -2320,6 +2320,14 @@ pub enum AnalyzeRefusal {
         /// The real cumulative request-owner denial.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
+    /// Preserve the native hybrid result when its original context cannot be retained.
+    #[error("hybrid terminal context retention refused: {failure}")]
+    HybridTerminalRetention {
+        /// The same native result and its original counterexample/certificate.
+        original: Box<fsl_replay::HybridSettlement>,
+        /// The actual request owner's typed first refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// A request owner refused state-graph settlement; the original native instance survives.
     #[error("state-graph admission refused: {refusal}")]
     StateGraphAdmission {
@@ -2663,6 +2671,7 @@ impl AnalyzeRefusal {
             | Self::ContractOutputAdmission(failure)
             | Self::ContractTerminalRetention { failure, .. }
             | Self::HybridCertificateRetention { failure, .. }
+            | Self::HybridTerminalRetention { failure, .. }
             | Self::ModelMetadataRetention { failure, .. }
             | Self::RefinementMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
@@ -6761,23 +6770,13 @@ fn settle(
         }),
         EngineReport::Hybrid(report) => boxed_arm(|| {
             let hybrid_item::HybridReport {
-                value,
+                terminal: native_terminal,
                 counterexample,
                 wire,
                 certificate,
                 disagreement,
             } = *report;
-            // A refuted value without its replayed counterexample is an
-            // engine fault, never a verdict.
-            let settlement = terminal(
-                <TerminalRecord as TerminalRecordSettlement>::of_hybrid(
-                    index,
-                    backend.clone(),
-                    value,
-                    counterexample.as_deref(),
-                )
-                .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
-            );
+            let settlement = terminal(native_terminal);
             AnalyzeRecord {
                 hybrid_counterexample: counterexample.map(|found| Spelled { found, wire }),
                 hybrid_certificate: certificate,
