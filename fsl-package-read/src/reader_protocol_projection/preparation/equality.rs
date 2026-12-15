@@ -11,7 +11,9 @@ use crate::wire_id::{
 use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm};
 use filament_exact::IntegerDecimalBudget;
 
-use super::super::{is_equality_identity, BuildError, EqualityWitnessRefusal, WireIndex};
+use super::super::{
+    operation::is_equality_identity, BuildError, EqualityWitnessRefusal, WireIndex,
+};
 
 enum Seen<'id> {
     Existing(BTreeSet<CheckedNodeId>),
@@ -375,5 +377,4 @@ mod tests {
             }
         }
     }
-
 }
