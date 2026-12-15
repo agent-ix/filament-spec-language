@@ -2100,7 +2100,7 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
         let record = settle(&limits);
         let check = record.protocol_check.as_ref().expect("a protocol record");
         assert_eq!(
-            check.instance_bound,
+            check.instance_bound(),
             Some(StatedInstanceBound {
                 bound: InstanceBound { value: bound },
                 reached: true,
