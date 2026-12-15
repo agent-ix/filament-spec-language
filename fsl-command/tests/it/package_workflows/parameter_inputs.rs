@@ -125,6 +125,7 @@ verify Release using v {
  check ready_step claim Good method model_based_test domain M::Node bound 4;
  check unsupported_step claim Connected method model_based_test domain M::Node bound 20;
  check blocked_step claim Good method model_based_test domain M::Node depends [unsupported_step] bound 1;
+ check sibling_step claim Good method model_based_test domain M::Node bound 4;
 }
 "#;
     let directory = fixture_with_model_and_program(model, program);
@@ -152,6 +153,7 @@ verify Release using v {
     let dispositions = &plan.1["verification_plan"]["dispositions"];
     assert_eq!(dispositions["ready_step"]["status"], "tested");
     assert_eq!(dispositions["unsupported_step"]["status"], "unsupported");
+    assert_eq!(dispositions["sibling_step"]["status"], "tested");
     assert_eq!(
         dispositions["unsupported_step"]["result"]["code"],
         direct.1["code"]

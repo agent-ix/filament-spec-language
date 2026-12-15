@@ -166,7 +166,7 @@ fn an_actual_clause_construction_horizon_stop_is_incomplete_on_both_routes() {
         .next()
         .unwrap()
         .replace("always[0,5]", "always[0,18446744073709551614] always[0,1]");
-    let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first_step claim Ready method model_based_test domain M::Counter bound 1;\ncheck second claim Safe method model_based_test domain M::Counter bound 1;\ncheck blocked claim Ready method model_based_test domain M::Counter depends [second] bound 1;\n}}\n"));
+    let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first_step claim Ready method model_based_test domain M::Counter bound 1;\ncheck second claim Safe method model_based_test domain M::Counter bound 1;\ncheck blocked claim Ready method model_based_test domain M::Counter depends [second] bound 1;\ncheck sibling_step claim Ready method model_based_test domain M::Counter bound 1;\n}}\n"));
     let root = directory.path();
     emitted_plan(root);
     overflow_emitted_horizon(&root.join("handoff"));
@@ -193,6 +193,7 @@ fn an_actual_clause_construction_horizon_stop_is_incomplete_on_both_routes() {
         1
     );
     assert_eq!(dispositions["blocked"]["blocked_by"], "second");
+    assert_eq!(dispositions["sibling_step"]["status"], "tested");
 }
 
 fn overflow_emitted_horizon(path: &Path) {
