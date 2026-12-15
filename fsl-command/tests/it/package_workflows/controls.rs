@@ -278,8 +278,10 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{ {steps}\ncheck blocked claim Safe method model_check domain M::Counter depends [safe] bound 6; }}\n"));
         let root = directory.path();
         emitted_plan(root);
+        let mut requested = plan_request();
+        requested["requirements"]["options"] = json!({"method":"digital-clocks"});
         let source_calls = Recording::default();
-        let expected = run_with_negotiation(root, false, plan_request(), &BTreeMap::new(), &source_calls);
+        let expected = run_with_negotiation(root, false, requested.clone(), &BTreeMap::new(), &source_calls);
         assert_eq!(expected.0, 22, "{expected:?}");
         assert_eq!(expected.1["verification_plan"]["dispositions"]["blocked"]["blocked_by"], "safe");
         let source_calls = source_calls.0.into_inner();
@@ -288,9 +290,19 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         assert_eq!(source_item.request_index.get(), usize::from(tester_first));
         assert_eq!(source_item.backend.as_ref().unwrap().as_str(), fsl_route::tie::EN1);
         assert!(source_item.options.required);
+        assert_eq!(source_item.options.max_cases.unwrap().get(), 6);
+        assert_eq!(source_item.options.backend_options,
+            BTreeMap::from([("method".to_owned(), "digital-clocks".to_owned())]));
+        assert_eq!(source_item.kind, filament_checked::model::capability::Capability::TemporalSatisfaction);
+        assert_eq!(source_item.extent, fsl_route::ExtentClassification::Bounded);
+        let Some(fsl_analyze::analyze::ItemForm::Temporal(form)) = &source_item.form else {
+            panic!("the authored model_check method retains its temporal form");
+        };
+        assert_eq!(form.max_depth, Some(6));
+        assert!(form.proof_bounds.is_empty());
         std::fs::remove_file(root.join("program.native")).unwrap();
         let package_calls = Recording::default();
-        let actual = run_with_negotiation(root, true, package_plan(plan_request()), &BTreeMap::new(), &package_calls);
+        let actual = run_with_negotiation(root, true, package_plan(requested), &BTreeMap::new(), &package_calls);
         assert_run_equal(&actual, &expected);
         let package_calls = package_calls.0.into_inner();
         assert_eq!(package_calls.len(), 1);
@@ -300,6 +312,11 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         assert_eq!(package_item.backend, source_item.backend);
         assert_eq!(package_item.kind, source_item.kind);
         assert_eq!(package_item.extent, source_item.extent);
+        let Some(fsl_analyze::analyze::ItemForm::Temporal(form)) = &package_item.form else {
+            panic!("package dispatch retains the authored temporal form");
+        };
+        assert_eq!(form.max_depth, Some(6));
+        assert!(form.proof_bounds.is_empty());
         assert_eq!((package_item.options.required, package_item.options.max_cases, &package_item.options.backend_options),
             (source_item.options.required, source_item.options.max_cases, &source_item.options.backend_options));
     }

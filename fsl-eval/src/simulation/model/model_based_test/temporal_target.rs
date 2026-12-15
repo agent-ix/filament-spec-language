@@ -3,7 +3,6 @@
 
 use super::*;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNode, FormulaNodeId};
-use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::ClauseBinder;
 use ix_trace_rs::implements;
 

@@ -68,7 +68,7 @@ pub(super) enum Selection {
     Value {
         claim: OccurrenceKey,
         owner: usize,
-        function: fsl_package_read::ValueFunction,
+        function: fsl_package_read::analysis_view::ValueFunction,
     },
     Temporal {
         claim: OccurrenceKey,

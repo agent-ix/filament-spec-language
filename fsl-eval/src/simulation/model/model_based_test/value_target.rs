@@ -3,7 +3,6 @@
 
 use super::*;
 use filament_semantic_value::declaration::TypeEnvironment;
-use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
 use ix_trace_rs::implements;
 
@@ -51,7 +50,7 @@ impl<'a> ValueTarget<'a> {
     pub(super) fn prepare_package(
         input: &super::super::PackageModelInput<'_>,
         bare: &fsl_package_read::BarePackage<'_>,
-        function: &fsl_package_read::ValueFunction,
+        function: &fsl_package_read::analysis_view::ValueFunction,
         declaration: &OccurrenceKey,
         max_value_bits: Option<u64>,
     ) -> Result<Self, ModelBasedTestError> {
