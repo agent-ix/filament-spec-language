@@ -16,12 +16,31 @@ use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
 const FROZEN_ORIGIN: &str = include_str!("public-surface.origin");
+const SNAPSHOT_HEADER: &str = "# Initial public items with no caller outside their crate.\n# format: section<TAB>package<TAB>kind<TAB>item-path\n# wire row: section<TAB>package<TAB>wire<TAB>enum-path::variant\n# replacement: baseline<TAB>package<TAB>kind<TAB>item-path<TAB>replaces<TAB>origin-package<TAB>origin-kind<TAB>origin-item-path\n";
+const CORRECTED_INVENTORY: &str =
+    "# QSL-4755: corrected scanner inventory; baseline and origin generated together.\n";
+const HISTORICAL_PROVENANCE: &str =
+    "# Preserved historical coordinator provenance; these comments add no exemption.\n";
+const TEST_ONLY_REASON: &str = "used only by tests; gate it behind test-support";
+const NO_FOREIGN_REASON: &str = "no reference from another crate";
+const CORRECTED_UNUSED_LIMIT: usize = 13_480;
 
 /// Generated baseline contents.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BaselineSnapshot {
     /// The initial frozen inventory and its shrink-only active section.
     pub contents: String,
+}
+
+/// Counts from the single corrected inventory used for both metadata files.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RefreezeSummary {
+    /// Canonical unused rows before metadata-dependent replacement filtering.
+    pub unused: usize,
+    /// Rows whose only recognized foreign references are test references.
+    pub test_only: usize,
+    /// Rows without a recognized foreign reference.
+    pub no_foreign: usize,
 }
 
 /// Check the FSL workspace against its checked-in public-surface baseline.
@@ -583,17 +602,94 @@ pub fn baseline_snapshot(workspace_root: &Path) -> Result<BaselineSnapshot, Stri
 
 fn baseline_snapshot_indexed(workspace_root: &Path) -> Result<BaselineSnapshot, String> {
     let observed = scan_public_surface(workspace_root)?.unused;
-    let mut contents = String::from(
-        "# Initial public items with no caller outside their crate.\n\
-         # format: section<TAB>package<TAB>kind<TAB>item-path\n\
-         # wire row: section<TAB>package<TAB>wire<TAB>enum-path::variant\n\
-         # replacement: baseline<TAB>package<TAB>kind<TAB>item-path<TAB>replaces<TAB>origin-package<TAB>origin-kind<TAB>origin-item-path\n",
-    );
+    let mut contents = String::from(SNAPSHOT_HEADER);
     for key in observed.keys() {
         writeln!(contents, "baseline\t{key}")
             .expect("writing baseline row into String is infallible");
     }
     Ok(BaselineSnapshot { contents })
+}
+
+/// Regenerate baseline and origin under the bounded corrected-scanner exception.
+///
+/// Both files derive from one scan. Growth beyond the authorized old unused
+/// total fails before either file is written. Existing coordinator comments
+/// remain as historical provenance, rather than new usage allowances.
+#[implements("FR-060-AC-11")]
+pub fn refreeze(workspace_root: &Path) -> Result<RefreezeSummary, String> {
+    with_source_index(workspace_root, || {
+        let observed = scan_public_surface(workspace_root)?.unused;
+        write_refrozen_inventory(workspace_root, &observed)
+    })
+}
+
+#[implements("FR-060-AC-11")]
+fn write_refrozen_inventory(
+    workspace_root: &Path,
+    observed: &Unused,
+) -> Result<RefreezeSummary, String> {
+    if observed.len() > CORRECTED_UNUSED_LIMIT {
+        return Err(format!("public-surface: corrected unused total {} exceeds authorized limit {CORRECTED_UNUSED_LIMIT}; metadata was not written", observed.len()));
+    }
+    let test_only = observed
+        .values()
+        .filter(|reason| **reason == TEST_ONLY_REASON)
+        .count();
+    let no_foreign = observed
+        .values()
+        .filter(|reason| **reason == NO_FOREIGN_REASON)
+        .count();
+    if test_only + no_foreign != observed.len() {
+        return Err("public-surface: corrected inventory contains an unknown unused category; metadata was not written".into());
+    }
+    let baseline_path = workspace_root.join("tools/arch-lint/public-surface.baseline");
+    let origin_path = workspace_root.join("tools/arch-lint/public-surface.origin");
+    let previous_baseline = fs::read_to_string(&baseline_path)
+        .map_err(|error| format!("io: {error} ({})", baseline_path.display()))?;
+    let previous_origin = fs::read_to_string(&origin_path)
+        .map_err(|error| format!("io: {error} ({})", origin_path.display()))?;
+    let mut baseline = String::from(SNAPSHOT_HEADER);
+    baseline.push_str(CORRECTED_INVENTORY);
+    baseline.push_str(HISTORICAL_PROVENANCE);
+    for comment in previous_baseline
+        .lines()
+        .filter(|line| line.starts_with('#'))
+    {
+        if !SNAPSHOT_HEADER.lines().any(|header| header == comment)
+            && comment != CORRECTED_INVENTORY.trim_end()
+            && comment != HISTORICAL_PROVENANCE.trim_end()
+            && !comment.starts_with("# category: ")
+        {
+            baseline.push_str(comment);
+            baseline.push('\n');
+        }
+    }
+    for (category, count) in [
+        (TEST_ONLY_REASON, test_only),
+        (NO_FOREIGN_REASON, no_foreign),
+    ] {
+        writeln!(baseline, "# category: {category} ({count} items)")
+            .expect("writing to String is infallible");
+        for (key, _) in observed.iter().filter(|(_, reason)| **reason == category) {
+            writeln!(baseline, "baseline\t{key}").expect("writing to String is infallible");
+        }
+    }
+    let mut origin = String::new();
+    for key in observed.keys() {
+        writeln!(origin, "origin\t{key}").expect("writing to String is infallible");
+    }
+    if let Err(error) =
+        fs::write(&baseline_path, &baseline).and_then(|_| fs::write(&origin_path, &origin))
+    {
+        let restore_baseline = fs::write(&baseline_path, previous_baseline);
+        let restore_origin = fs::write(&origin_path, previous_origin);
+        return Err(format!("public-surface: could not write corrected metadata: {error}; baseline rollback={restore_baseline:?}; origin rollback={restore_origin:?}"));
+    }
+    Ok(RefreezeSummary {
+        unused: observed.len(),
+        test_only,
+        no_foreign,
+    })
 }
 
 fn with_source_index<T>(
@@ -1048,9 +1144,9 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             continue;
         }
         let reason = if test_uses.contains(&item.key) {
-            "used only by tests; gate it behind test-support"
+            TEST_ONLY_REASON
         } else {
-            "no reference from another crate"
+            NO_FOREIGN_REASON
         };
         unused.insert(item.key.clone(), reason);
     }
@@ -6376,6 +6472,97 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::io::Write;
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn corrected_refreeze_uses_one_inventory_and_preserves_provenance_idempotently() {
+        let root = workspace_use_fixture(
+            "fn call() { provider::live(); }",
+            "fn exercise(_: provider::TestOnly) {}",
+        );
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "pub struct TestOnly; pub struct Absent; pub fn live() {}",
+        )
+        .expect("provider");
+        let metadata = root.path().join("tools/arch-lint");
+        fs::create_dir_all(&metadata).expect("metadata directory");
+        fs::write(metadata.join("public-surface.baseline"), "# coordinator: actual downstream provenance\nbaseline\tprovider\tstruct\told::Gone\treplaces\tprovider\tstruct\tolder::Gone\n").expect("old baseline");
+        fs::write(
+            metadata.join("public-surface.origin"),
+            "origin\tprovider\tstruct\tolder::Gone\n",
+        )
+        .expect("old origin");
+        let summary = super::refreeze(root.path()).expect("bounded corrected inventory");
+        let baseline = fs::read_to_string(metadata.join("public-surface.baseline")).unwrap();
+        let origin = fs::read_to_string(metadata.join("public-surface.origin")).unwrap();
+        assert!(baseline.contains("# coordinator: actual downstream provenance\n"));
+        assert!(baseline.contains("# category: used only by tests; gate it behind test-support"));
+        assert!(baseline.contains("baseline\tprovider\tstruct\tTestOnly\n"));
+        assert!(baseline.contains("baseline\tprovider\tstruct\tAbsent\n"));
+        assert!(!baseline.contains("old::Gone"));
+        assert!(!baseline.contains("\treplaces\t"));
+        let parsed = super::parse_baseline(&format!("{origin}{baseline}"))
+            .expect("generated metadata parses");
+        assert_eq!(
+            parsed.active, parsed.origin,
+            "both files use the same canonical row keys"
+        );
+        assert_eq!(summary.unused, parsed.active.len());
+        assert_eq!(summary.unused, summary.test_only + summary.no_foreign);
+        let (report, passed) = check_with_origin_and_baseline(root.path(), &origin, &baseline)
+            .expect("corrected guard");
+        assert!(
+            passed,
+            "generated metadata must satisfy the guard: {report}"
+        );
+        assert_eq!(super::refreeze(root.path()).unwrap(), summary);
+        assert_eq!(
+            fs::read_to_string(metadata.join("public-surface.baseline")).unwrap(),
+            baseline
+        );
+        assert_eq!(
+            fs::read_to_string(metadata.join("public-surface.origin")).unwrap(),
+            origin
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn corrected_refreeze_refuses_growth_before_touching_either_file() {
+        let root = tempfile::tempdir().expect("root");
+        let metadata = root.path().join("tools/arch-lint");
+        fs::create_dir_all(&metadata).unwrap();
+        fs::write(
+            metadata.join("public-surface.baseline"),
+            "baseline unchanged",
+        )
+        .unwrap();
+        fs::write(metadata.join("public-surface.origin"), "origin unchanged").unwrap();
+        let observed = (0..=super::CORRECTED_UNUSED_LIMIT)
+            .map(|index| {
+                (
+                    ApiKey {
+                        package: "provider".into(),
+                        kind: "struct".into(),
+                        path: format!("Item{index}"),
+                    },
+                    super::NO_FOREIGN_REASON,
+                )
+            })
+            .collect();
+        let error =
+            super::write_refrozen_inventory(root.path(), &observed).expect_err("growth is refused");
+        assert!(error.contains("exceeds authorized limit"), "{error}");
+        assert_eq!(
+            fs::read_to_string(metadata.join("public-surface.baseline")).unwrap(),
+            "baseline unchanged"
+        );
+        assert_eq!(
+            fs::read_to_string(metadata.join("public-surface.origin")).unwrap(),
+            "origin unchanged"
+        );
+    }
 
     #[test]
     #[trace("FR-060-AC-11", "FR-356-AC-10")]

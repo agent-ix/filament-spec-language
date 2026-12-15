@@ -62,7 +62,7 @@ fn usage() -> Error {
          arch-lint test-binary-size --fsl <path> [--list | --files]\n\
          arch-lint panic-ratchet --fsl <path> [--snapshot]\n\
          arch-lint duplicate-limits --fsl <path>\n\
-         arch-lint public-surface --fsl <path> [--snapshot]\n\
+         arch-lint public-surface --fsl <path> [--snapshot | --refreeze]\n\
          arch-lint discarded-error-ratchet --fsl <path>\n\
          arch-lint trace-ids --fsl <path>\n\
          arch-lint route-lint --fsl <path>\n\
@@ -265,7 +265,9 @@ fn run_api_surface(mut args: Vec<String>) -> Result<(String, bool)> {
     // *caller* of one of FSL's own constructors, so it is evaluated
     // separately rather than as one more `Rule` entry.
     let fsl_replay_src = fsl.join("fsl-replay/src");
-    if fsl_replay_src.join("spine.rs").is_file() || fsl.join("fsl-replay-spine/src/spine.rs").is_file() {
+    if fsl_replay_src.join("spine.rs").is_file()
+        || fsl.join("fsl-replay-spine/src/spine.rs").is_file()
+    {
         let findings = api_surface::spine_surface_fsl_eval_findings(&fsl_replay_src)?;
         if findings.is_empty() {
             summary.push_str("  FR-100-AC-8 [fsl_replay::spine names no fsl_eval path]: PASS\n");
@@ -654,8 +656,14 @@ fn run_root_size_ratchet(mut args: Vec<String>) -> Result<(String, bool)> {
 fn run_public_surface(mut args: Vec<String>) -> Result<(String, bool)> {
     let root = require(&mut args, "--fsl")?;
     let snapshot = take_bool(&mut args, "--snapshot");
-    if !args.is_empty() {
+    let refreeze = take_bool(&mut args, "--refreeze");
+    if !args.is_empty() || (snapshot && refreeze) {
         return Err(usage());
+    }
+    if refreeze {
+        let summary = arch_lint::public_surface::refreeze(&root)
+            .map_err(|message| Error::new(Code::InvalidMetadata, message))?;
+        return Ok((format!("public-surface: regenerated baseline and origin from {} canonical unused items ({} test-only, {} no foreign reference)\n", summary.unused, summary.test_only, summary.no_foreign), true));
     }
     if snapshot {
         let snapshot = arch_lint::public_surface::baseline_snapshot(&root)
@@ -924,6 +932,24 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
     use std::{fs, path::Path};
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn public_surface_refreeze_and_snapshot_are_mutually_exclusive() {
+        let root = tempfile::tempdir().expect("root");
+        let error = run_public_surface(vec![
+            "--fsl".into(),
+            root.path().to_string_lossy().into_owned(),
+            "--snapshot".into(),
+            "--refreeze".into(),
+        ])
+        .expect_err("conflicting output modes");
+        assert_eq!(error.code, Code::Usage);
+        assert!(
+            !root.path().join("tools").exists(),
+            "invalid modes cannot write metadata"
+        );
+    }
 
     fn write(root: &Path, relative: &str, contents: &str) {
         let path = root.join(relative);
