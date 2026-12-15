@@ -3917,6 +3917,7 @@ post SettleNext using v on M::Counter::settle { self.number = 4 }
 /// funded exact period; other native operations retain zero elapsed.
 #[test]
 #[trace("FR-1011-AC-2", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
+#[trace("FR-400-AC-74")]
 fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellation() {
     use filament_exact::LimitKind;
     use fsl_eval::simulation::model::{
@@ -3940,6 +3941,26 @@ fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellatio
             .expect("native initial state")
             .remove(0);
         let synthesis = &world.package.checker_record().syntheses()[0];
+        let time: &filament_checked::model::timed::CheckedTimeSourceRef = synthesis
+            .plan_facts()
+            .expect("the original plan metadata")
+            .time_source()
+            .expect("the original native time source");
+        let native = world
+            .package
+            .checked()
+            .time_sources()
+            .iter()
+            .find(|native| native.model_node() == time.model_node())
+            .expect("the owning package's exact native time-source join");
+        assert_eq!(time.model(), native.model());
+        assert_eq!(time.model_node(), native.model_node());
+        assert_eq!(time.source(), native.source());
+        assert_eq!(time.unit(), native.unit());
+        assert_eq!(time.unit_node(), native.unit_node());
+        assert_eq!(time.time_dimension(), native.time_dimension());
+        assert_eq!(time.tick_operation_key(), native.tick_operation_key());
+        assert_eq!(time.tick_operation_anchor(), native.tick_operation_anchor());
         let selector =
             CheckedPlanReader::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
         let operations = selector
