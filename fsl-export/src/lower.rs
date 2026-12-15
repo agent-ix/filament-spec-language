@@ -1864,7 +1864,22 @@ impl Lit {
 /// The objects of the snapshot's population of `object`, sorted by key
 /// scalars, with each field's value.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-812-AC-7")]
 fn snapshot_rows(object: &Object, snapshot: &Value) -> Lower<Vec<(String, Vec<Lit>)>> {
+    let object_keys: BTreeSet<&str> = if object
+        .fields
+        .iter()
+        .any(|field| matches!(field.kind, Kind::ObjectRef { .. }))
+    {
+        items(snapshot, "populations")
+            .iter()
+            .filter(|population| str_of(population, "population") == Some(&object.population))
+            .flat_map(|population| items(population, "objects"))
+            .filter_map(|row| str_of(row, "key"))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let mut rows = Vec::new();
     for population in items(snapshot, "populations") {
         if str_of(population, "population") != Some(object.population.as_str()) {
@@ -1882,18 +1897,28 @@ fn snapshot_rows(object: &Object, snapshot: &Value) -> Lower<Vec<(String, Vec<Li
                         .as_str()
                         .filter(|_| value["type"] == "float64")
                         .map(|bits| Lit::Float64Bits(bits.to_owned())),
-                    Kind::Enum { name, .. } => {
-                        value["variant"]["case"].as_str().map(|case| Lit::Enum {
+                    Kind::Enum { id, name, cases } => value["variant"]["case"]
+                        .as_str()
+                        .filter(|case| {
+                            value["variant"]["type"].as_str() == Some(id.as_str())
+                                && cases.iter().any(|item| item.as_str() == *case)
+                        })
+                        .map(|case| Lit::Enum {
                             owner: name.clone(),
                             case: case.to_owned(),
-                        })
-                    }
+                        }),
                     Kind::ObjectRef { optional, .. } => {
                         if value.get("absent").is_some() && *optional {
                             Some(Lit::ObjectRef(None))
                         } else {
-                            value["present"]["reference"]["key"]
+                            let reference = &value["present"]["reference"];
+                            reference["key"]
                                 .as_str()
+                                .filter(|reference_key| {
+                                    reference["population"].as_str()
+                                        == Some(object.population.as_str())
+                                        && object_keys.contains(*reference_key)
+                                })
                                 .map(|key| Lit::ObjectRef(Some(key.to_owned())))
                         }
                     }
@@ -3085,6 +3110,81 @@ mod float64_nan_tests {
                 !float64_nan_bits_are_canonical(rejected),
                 "must reject {rejected}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod snapshot_rows_tests {
+    use super::{snapshot_rows, Field, Kind, Object};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn object(field: Field, population: &str) -> Object {
+        Object {
+            id: "ix://example/model/Thing".to_owned(),
+            name: "Thing".to_owned(),
+            population: population.to_owned(),
+            fields: vec![field],
+            clocks: Vec::new(),
+            operations: Vec::new(),
+            node: 0,
+        }
+    }
+
+    fn refusal_detail(object: &Object, snapshot: &serde_json::Value) -> String {
+        match snapshot_rows(object, snapshot) {
+            Err(refusal) => refusal.detail,
+            Ok(_) => panic!("invalid snapshot value is refused"),
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-812-AC-7")]
+    fn snapshot_enum_refusals_name_the_object_key_and_field() {
+        let field = Field {
+            id: "tier".to_owned(),
+            name: "tier".to_owned(),
+            kind: Kind::Enum {
+                id: "ix://example/model/Tier".to_owned(),
+                name: "ix://example/model/Tier".to_owned(),
+                cases: vec!["Gold".to_owned()],
+            },
+        };
+        let object = object(field, "ix://example/model/things");
+        for variant in [
+            json!({"type":"ix://foreign/Tier", "case":"Gold"}),
+            json!({"type":"ix://example/model/Tier", "case":"Platinum"}),
+        ] {
+            let snapshot = json!({"populations":[{"population":"ix://example/model/things","objects":[{"key":"thing-7","fields":{"tier":{"variant":variant}}}]}]});
+            let detail = refusal_detail(&object, &snapshot);
+            assert!(detail.contains("thing-7"), "{detail}");
+            assert!(detail.contains("tier"), "{detail}");
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-812-AC-7")]
+    fn snapshot_reference_refusals_name_the_object_key_and_field() {
+        let field = Field {
+            id: "parent".to_owned(),
+            name: "parent".to_owned(),
+            kind: Kind::ObjectRef {
+                id: "ix://example/model/Thing".to_owned(),
+                optional: false,
+            },
+        };
+        let population = "ix://example/model/things";
+        let object = object(field, population);
+        for reference in [
+            json!({"population":"ix://foreign/things", "key":"thing-1"}),
+            json!({"population":population, "key":"missing"}),
+            json!({"key":"thing-1"}),
+        ] {
+            let snapshot = json!({"populations":[{"population":population,"objects":[{"key":"thing-7","fields":{"parent":{"present":{"reference":reference}}}}]}]});
+            let detail = refusal_detail(&object, &snapshot);
+            assert!(detail.contains("thing-7"), "{detail}");
+            assert!(detail.contains("parent"), "{detail}");
         }
     }
 }
