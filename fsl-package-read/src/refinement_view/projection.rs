@@ -293,7 +293,7 @@ pub(crate) fn push<T>(
     rows: &mut Vec<T>,
     value: T,
 ) -> Result<(), RefinementRowRefusal> {
-    let mut reserve = || -> Result<(), crate::reader_protocol_projection::AdmissionStopped> {
+    let reserve = || -> Result<(), crate::reader_protocol_projection::AdmissionStopped> {
         let width = std::mem::size_of::<T>();
         caller.work(1)?;
         if rows.len() == rows.capacity() {
