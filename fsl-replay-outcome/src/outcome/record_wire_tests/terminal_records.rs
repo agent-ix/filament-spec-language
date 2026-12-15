@@ -189,10 +189,13 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
             .unwrap(),
         original_pointer,
     ));
-    let outer = terminal.map_value(|value| match value {
+    let index = terminal.request_index();
+    let backend = terminal.backend().cloned();
+    let value = match terminal.into_value() {
         TerminalValue::Incomplete(cause) => TerminalValue::IncompleteShared(Arc::new(cause)),
         _ => unreachable!(),
-    });
+    };
+    let outer = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(index, backend, value);
     assert_eq!(lifetime.strong_count(), 1);
     assert_eq!(
         wire,

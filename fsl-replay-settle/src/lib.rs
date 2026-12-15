@@ -21,6 +21,19 @@ pub mod settle;
 mod settling;
 pub use settling::hybrid_plugin_proof_record;
 /// A terminal record whose privileged writes belong to settlement.
+///
+/// Callback-based relabeling cannot change a native record's standing,
+/// including when test support is enabled.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn relabel(record: TerminalRecord) {
+///     let _ = record.map_value(|_| TerminalValue::Refuted);
+/// }
+/// ```
 pub type TerminalRecord<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> = fsl_replay_base::proof_result::TerminalStorage<settling::Authority, D>;
 /// Non-value fields preserving the settlement authority.
 pub type TerminalRecordParts<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> = fsl_replay_base::proof_result::TerminalStorageParts<settling::Authority, D>;

@@ -3304,19 +3304,6 @@ impl<A> TerminalStorage<A> {
         self.value
     }
 
-    test_support_public!(pub(crate),
-    /// Move the terminal value through an in-crate settlement while retaining
-    /// every other record field, including original replay and diagnostic owners.
-    /// The caller applies its existing settlement and witness-admission rules.
-    #[implements("FR-226-AC-16")]
-    #[must_use]
-    fn map_value(self, map: impl FnOnce(TerminalValue) -> TerminalValue) -> Self {
-        Self {
-            value: map(self.value),
-            ..self
-        }
-    }
-    );
 
     /// The non-semantic FR-331 warnings, including an absent cross-check.
     #[implements("FR-226-AC-6")]
