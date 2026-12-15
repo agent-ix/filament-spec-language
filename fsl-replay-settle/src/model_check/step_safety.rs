@@ -230,6 +230,7 @@ impl StepCertification<'_, '_> {
     /// The certification of `check`, the result of checking a refinement's
     /// certificate against `rows` step rows; `None` when no certificate came.
     #[implements("FR-146-AC-7", "FR-146-AC-8")]
+    #[implements("FR-289-AC-3")]
     fn of_check(
         check: Option<Result<SmtProofCheck, CertificateRejection>>,
         rows: usize,

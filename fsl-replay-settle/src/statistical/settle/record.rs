@@ -71,6 +71,7 @@ pub struct StatisticalRecord {
 
 impl StatisticalRecord {
     /// The unchanged native value, without a verdict setter.
+    #[implements("FR-289-AC-3")]
     pub fn value(&self) -> &TerminalValue {
         &self.value
     }
@@ -111,6 +112,7 @@ impl StatisticalRecord {
     /// # Errors
     /// Returns the untouched record and original typed owner refusal.
     #[cfg(any(test, feature = "test-support"))]
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn try_split_for_retention(
         mut self,
         owner: &mut OutputAdmission,

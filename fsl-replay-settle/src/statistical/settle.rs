@@ -43,6 +43,7 @@ pub use record::StatisticalRecord;
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 const NOT_YET: CatalogCode = CatalogCode::new("unsupported_construct", "not-yet-implemented");
 
+#[implements("FR-289-AC-3")]
 fn statistical_record_of(value: TerminalValue) -> StatisticalRecord {
     StatisticalRecord {
         value,
@@ -50,6 +51,7 @@ fn statistical_record_of(value: TerminalValue) -> StatisticalRecord {
     }
 }
 
+#[implements("FR-289-AC-3")]
 fn statistical_record_failed(diagnostic: CatalogCode) -> StatisticalRecord {
     StatisticalRecord {
         value: TerminalValue::Failed,
@@ -59,6 +61,7 @@ fn statistical_record_failed(diagnostic: CatalogCode) -> StatisticalRecord {
 
 /// `record` as the FR-331 terminal record of the item at `request_index`,
 /// produced by `backend`, with its diagnostic.
+#[implements("FR-289-AC-3")]
 pub fn statistical_terminal_record(
     record: StatisticalRecord,
     request_index: RequestIndex,
