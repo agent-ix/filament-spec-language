@@ -67,9 +67,6 @@ use fsl_foundation::source::SourceCoordinates;
 use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 
-mod neutral;
-pub use neutral::parse_neutral_document;
-
 /// The declared-unit name an `ix://filament/unit/<name>` reference names, `None`
 /// for a reference of any other form.
 #[ix_trace_rs::string_edge]
@@ -210,7 +207,7 @@ mod numbers;
 mod options;
 mod package;
 mod unit;
-pub use numbers::number_lexeme_inexactness;
+pub use numbers::{number_lexeme_inexactness, parse_neutral_document};
 pub(crate) use numbers::{first_inexact_number, out_of_range_number};
 pub use package::{DuplicatePackageIdentity, ModelPackageInput};
 pub use unit::SelectedModelsParts;

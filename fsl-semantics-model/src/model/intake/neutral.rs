@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Neutral byte admission before canonical tree conversion.
 
-use super::{number_lexeme_inexactness, ModelPackageDocument};
+use super::super::ModelPackageDocument;
+use super::number_lexeme_inexactness;
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use crate::model::refusal::{Inexact, IntakeLimit};
 use filament_canonical::{Node, ReadError};
