@@ -118,6 +118,8 @@ struct Output<'a> {
 
 impl filament_canonical::Sink for Output<'_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
+        #[cfg(feature = "test-support")]
+        retention::observe(bytes.len());
         self.caller
             .storage(bytes.len())
             .and_then(|()| {
@@ -129,6 +131,49 @@ impl filament_canonical::Sink for Output<'_> {
             })?;
         self.bytes.extend_from_slice(bytes);
         Ok(())
+    }
+}
+
+#[cfg(feature = "test-support")]
+mod retention {
+    use super::ReaderProtocolProjection;
+    use fsl_foundation::budget::DiagnosticBudget;
+    use std::cell::RefCell;
+
+    struct Probe {
+        owner: DiagnosticBudget,
+        first: Option<(u64, usize)>,
+    }
+
+    thread_local! {
+        static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn observe(bytes: usize) {
+        PROBE.with_borrow_mut(|slot| {
+            if let Some(probe) = slot.as_mut() {
+                probe
+                    .first
+                    .get_or_insert((probe.owner.usage().retained_bytes, bytes));
+            }
+        });
+    }
+
+    impl ReaderProtocolProjection {
+        /// Observe the first original key retention charge without changing
+        /// the diagnostic owner, its requests or their admission order.
+        #[doc(hidden)]
+        pub fn dispatch_retention(owner: &DiagnosticBudget, run: impl FnOnce()) -> (u64, usize) {
+            PROBE.set(Some(Probe {
+                owner: owner.clone(),
+                first: None,
+            }));
+            run();
+            PROBE
+                .take()
+                .and_then(|probe| probe.first)
+                .expect("dispatch key retained")
+        }
     }
 }
 

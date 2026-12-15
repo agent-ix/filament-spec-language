@@ -21,6 +21,8 @@ pub use application_observation::{
 };
 use application_observation::{ApplicationObserver, OperationCapture};
 mod bare;
+#[cfg(feature = "test-support")]
+pub use bare::funded_state::evaluate_funded_state_clause;
 pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
 pub(crate) use bare::evaluate_join_predicate as evaluate_bare_join_predicate;
 pub(crate) use bare::evaluate_prepared_package_join_with_points_diagnostic;

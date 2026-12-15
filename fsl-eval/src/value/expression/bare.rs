@@ -9,6 +9,8 @@
 //! `CheckedBody`, a source graph) reaches any step.
 
 mod join;
+#[cfg(feature = "test-support")]
+pub(super) mod funded_state;
 mod population;
 use population::projected_refusal;
 pub(crate) use join::{
@@ -1960,8 +1962,20 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
     limits: Option<super::ConsequentObservationLimits>,
     allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    use filament_checked::model::observation::Observation;
     let clause = state_clause(package, name, observations, types)?;
+    run_state_clause(package, &clause, observations, types, meter, limits, allocation)
+}
+
+fn run_state_clause(
+    package: &BarePackage<'_>,
+    clause: &fsl_package_read::BareStateClause,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+    limits: Option<super::ConsequentObservationLimits>,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<ClauseEvaluation, CallFailure> {
+    use filament_checked::model::observation::Observation;
     let world = package
         .world()
         .map_err(|failure| refusal(package, failure))?;

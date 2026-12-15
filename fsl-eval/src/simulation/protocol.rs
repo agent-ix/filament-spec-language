@@ -31,6 +31,8 @@ mod cycle;
 mod fairness;
 mod footprint;
 mod history;
+#[cfg(feature = "test-support")]
+pub(crate) use history::funded_clause;
 
 pub use history::{LoadBufferingDiagnostics, OwnedDiagnosticStream};
 mod identity;
