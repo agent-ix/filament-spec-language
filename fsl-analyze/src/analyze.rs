@@ -2144,6 +2144,18 @@ pub enum AnalyzeRefusal {
         /// The original invocation's first unpaid output charge.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
+    /// The package declaration checker keeps its original owner error and
+    /// snapshots the same cumulative ledger's first denial before releasing it.
+    #[error("package mismatch refused: {original}; original ledger: {denial:?}")]
+    InterfaceMismatchPackage {
+        /// Original typed native selection/read/identity/allocation refusal.
+        original: fsl_replay_settle::settle::mismatch::PackageMismatchRefusal,
+        /// Original first-unpaid counters, ceiling and locus, without resetting it.
+        denial: Option<fsl_package_base::native_row::NativeRowError>,
+    },
+    /// The existing shared invocation ledger cannot be borrowed after poisoning.
+    #[error("the original composition native ledger is poisoned")]
+    InterfaceMismatchLedger,
     /// The original invocation refused preparing a new native contract input.
     #[error("native contract output admission refused: {0}")]
     ContractOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
@@ -2635,6 +2647,24 @@ impl AnalyzeRefusal {
     #[implements("FR-255-AC-68")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
+            Self::InterfaceMismatchPackage { denial, .. } => {
+                let code = if denial.is_some() {
+                    fsl_foundation::Code::StageLimitExceeded
+                } else {
+                    fsl_foundation::Code::RuntimeInvariant
+                };
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        None, code.as_str(), None, self.to_string(),
+                    )])
+            }
+            Self::InterfaceMismatchLedger => {
+                let code = fsl_foundation::Code::RuntimeInvariant;
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some("established-invariant-broken"), code.as_str(), None, self.to_string(),
+                    )])
+            }
             Self::TaskReplay(error) => {
                 let code = fsl_replay::outcome::TaskProductTraceReplayRefusal::code(error);
                 let mut detail = serde_json::Map::new();

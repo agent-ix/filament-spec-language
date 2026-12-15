@@ -835,6 +835,7 @@ pub(crate) const FSL: Policy = Policy {
         "fsl_replay_settle::settle::plugin::plugin_counterexample_record",
         "fsl_replay_settle::settle::hybrid::settle_hybrid_answer",
         "fsl_replay_settle::settle::mismatch::settle_source_interface_mismatch",
+        "fsl_replay_settle::settle::mismatch::settle_package_interface_mismatch",
         "fsl_replay_settle::settle::zone_check::settle_timed_refinement",
         "fsl_replay_settle::model_check::step_safety::settle_step_records",
         "fsl_replay_settle::model_check::settle::settle_smt_proof",

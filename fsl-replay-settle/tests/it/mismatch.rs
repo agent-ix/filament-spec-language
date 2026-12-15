@@ -180,3 +180,240 @@ fn source_mismatch_terminal_retains_its_actual_selection_and_first_denial() {
         );
     }
 }
+
+#[test]
+#[trace("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
+fn package_mismatch_terminal_preserves_source_parity_and_cumulative_native_owner() {
+    use filament_contract_model::NativeJoinBudget;
+    use filament_exact::{Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::proof_result::transfer_context::TransferOwner;
+    use fsl_replay_settle::settle::mismatch::{
+        settle_package_interface_mismatch, settle_source_interface_mismatch, MismatchRefusal,
+        MismatchSettlementRefusal, PackageMismatchRefusal,
+    };
+
+    for case in [
+        CompositionCase::MissingInterface,
+        CompositionCase::MissingSupply,
+    ] {
+        let fixture = AdmittedCompositionFixture::new(case);
+        let [composition] = fixture.source.checker_record().compositions() else {
+            panic!("one genuine declaration");
+        };
+        let candidate = interface_mismatch(composition).expect("genuine declared mismatch");
+        let claim = OccurrenceKey::new(
+            composition.node().clone(),
+            Origin::new(Role::new("claim"), 0),
+        );
+        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+        let bare = fixture
+            .bare(&mut budget)
+            .expect("original strict byte handoff");
+        let admitted = budget.consumed();
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 32,
+            output_bytes: 1_000_000,
+        });
+        output.admit_work(7).unwrap();
+        let terminal = settle_package_interface_mismatch(
+            RequestIndex::new(4),
+            BackendId::new("package-mismatch"),
+            &bare,
+            &claim,
+            &candidate,
+            &mut budget,
+            &mut output,
+        )
+        .expect("native package owner independently derives the same mismatch");
+        let checked = budget.consumed();
+        assert!(checked.work > admitted.work);
+        assert!(checked.storage > admitted.storage);
+        assert_eq!(output.work_units(), 8);
+        let context = terminal
+            .transfer_context()
+            .expect("original admitted claim custody");
+        assert_eq!(context.claim(), &claim);
+        let TransferOwner::Admitted { binding, package } = context.owner() else {
+            panic!("retain the actual byte admission, without source fallback");
+        };
+        assert_eq!(binding, fixture.admitted.admission_binding());
+        assert_eq!(package, fixture.admitted.name());
+        let mut source_output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 32,
+            output_bytes: 1_000_000,
+        });
+        let source = settle_source_interface_mismatch(
+            RequestIndex::new(4),
+            BackendId::new("source-mismatch"),
+            &fixture.source,
+            &claim,
+            &candidate,
+            &mut source_output,
+        )
+        .expect("genuine native source route");
+        assert!(matches!(
+            source.value(),
+            fsl_replay_base::proof_result::TerminalValue::Refuted
+        ));
+        assert!(matches!(
+            terminal.value(),
+            fsl_replay_base::proof_result::TerminalValue::Refuted
+        ));
+        assert_eq!(source.transfer_context().unwrap().kind, context.kind);
+
+        let mut wrong = candidate.clone();
+        wrong.premise += 1;
+        let before_output = (output.work_units(), output.output_bytes());
+        assert!(matches!(
+            settle_package_interface_mismatch(
+                RequestIndex::new(4),
+                BackendId::new("package-mismatch"),
+                &bare,
+                &claim,
+                &wrong,
+                &mut budget,
+                &mut output,
+            ),
+            Err(MismatchSettlementRefusal::Witness)
+        ));
+        assert_eq!((output.work_units(), output.output_bytes()), before_output);
+        let foreign = OccurrenceKey::new(
+            composition
+                .clauses()
+                .first()
+                .unwrap()
+                .reference
+                .node
+                .clone(),
+            Origin::new(Role::new("claim"), 0),
+        );
+        assert!(matches!(
+            settle_package_interface_mismatch(
+                RequestIndex::new(4),
+                BackendId::new("package-mismatch"),
+                &bare,
+                &foreign,
+                &candidate,
+                &mut budget,
+                &mut output,
+            ),
+            Err(MismatchSettlementRefusal::Package(
+                PackageMismatchRefusal::Selection
+            ))
+        ));
+
+        let mut stopped_output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 7,
+            output_bytes: 1_000_000,
+        });
+        stopped_output.admit_work(7).unwrap();
+        let refusal = settle_package_interface_mismatch(
+            RequestIndex::new(4),
+            BackendId::new("package-mismatch"),
+            &bare,
+            &claim,
+            &candidate,
+            &mut budget,
+            &mut stopped_output,
+        )
+        .unwrap_err();
+        let MismatchSettlementRefusal::Retention { original, failure } = refusal else {
+            panic!("first output denial returns the independently computed fact");
+        };
+        assert_eq!(original, candidate);
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::Work {
+                limit: 7,
+                consumed: 7,
+                requested: 1
+            }
+        );
+        assert_eq!(
+            (stopped_output.work_units(), stopped_output.output_bytes()),
+            (7, 0)
+        );
+
+        // A separate invocation admits its own real byte handoff and first
+        // native item. Its second item uses that SAME original cumulative
+        // ledger, one unit below the measured two-item work requirement.
+        let call_work = checked.work - admitted.work;
+        let bound = admitted.work + 2 * call_work - 1;
+        let mut bounded = NativeJoinBudget::new(bound, 10_000_000);
+        let bounded_bare = fixture
+            .bare(&mut bounded)
+            .expect("same original byte admission");
+        assert_eq!(bounded.consumed(), admitted);
+        let mut bounded_output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 32,
+            output_bytes: 1_000_000,
+        });
+        settle_package_interface_mismatch(
+            RequestIndex::new(4),
+            BackendId::new("package-mismatch"),
+            &bounded_bare,
+            &claim,
+            &candidate,
+            &mut bounded,
+            &mut bounded_output,
+        )
+        .expect("first native item is genuinely funded");
+        let failure = settle_package_interface_mismatch(
+            RequestIndex::new(5),
+            BackendId::new("package-mismatch"),
+            &bounded_bare,
+            &claim,
+            &candidate,
+            &mut bounded,
+            &mut bounded_output,
+        )
+        .unwrap_err();
+        let MismatchSettlementRefusal::Package(PackageMismatchRefusal::Mismatch(
+            MismatchRefusal::Native {
+                denied,
+                locus,
+                configured_bound,
+            },
+        )) = failure
+        else {
+            panic!("second item reaches the existing native kernel before its original work denial: {failure:?}");
+        };
+        assert_eq!(configured_bound, bound);
+        assert_eq!(denied.amount, candidate.component.len() as u128);
+        assert_eq!(Some(denied), bounded.first_unpaid());
+        assert_eq!(locus, bounded.first_unpaid_locus());
+        assert_eq!(locus.unwrap().form, "composition_interface_mismatch");
+        let stopped = bounded.consumed();
+        let failure = settle_package_interface_mismatch(
+            RequestIndex::new(6),
+            BackendId::new("package-mismatch"),
+            &bounded_bare,
+            &claim,
+            &candidate,
+            &mut bounded,
+            &mut bounded_output,
+        )
+        .unwrap_err();
+        let MismatchSettlementRefusal::Package(PackageMismatchRefusal::Native {
+            denied: original,
+            locus: original_locus,
+            configured_bound: original_bound,
+        }) = failure
+        else {
+            panic!("preserve the already latched native denial");
+        };
+        assert_eq!(
+            (original, original_locus, original_bound),
+            (denied, locus, bound)
+        );
+        assert_eq!(bounded.consumed(), stopped);
+        assert_eq!(
+            bounded_output.work_units(),
+            1,
+            "neither refused item reaches new output retention"
+        );
+    }
+}

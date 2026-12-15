@@ -919,7 +919,6 @@ fn with_package_settlement<R>(
     };
     let mut groups = Vec::new();
     let mut composition_claims: Vec<OccurrenceKey> = Vec::new();
-    let mut declared_mismatches = BTreeMap::new();
     let reads = ClaimReads {
         package,
         input: input.as_ref(),
@@ -1051,7 +1050,6 @@ fn with_package_settlement<R>(
                     super::composition_item::select(&compositions, facts, index, selection);
                 if let ResolvedItem::Composition(claim) = &selected.item {
                     composition_claims.push(claim.claim.item.claim.clone());
-                    declared_mismatches.insert(index, facts.declared_mismatch.clone());
                 }
                 resolved.push(selected.item);
                 groups.push((index, selected.premises));
@@ -1468,7 +1466,7 @@ fn with_package_settlement<R>(
                 limits,
                 family: &family,
                 inputs: &premise_inputs,
-                declared_mismatches: &declared_mismatches,
+                composition_budget: &reference_budget,
                 invocation: invocation.as_ref(),
                 source_observation: source_observation.as_ref(),
                 streamed,
@@ -4383,6 +4381,7 @@ fn tie(
 /// What every package-route analysis item reads.
 struct WorkInputs<'w, 'a> {
     engines: &'w Engines,
+    composition_budget: &'w std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     /// The admitted bytes a provider's request carries, held when a provider
     /// decides an item.
     admitted: Option<std::sync::Arc<crate::provider::AdmittedProviderPackage>>,
@@ -4395,9 +4394,6 @@ struct WorkInputs<'w, 'a> {
     /// The model-check input of each premise item, which runs over its
     /// component package rather than the request's (FR-1044).
     inputs: &'w BTreeMap<RequestIndex, &'a PackageModelInput<'a>>,
-    /// Interface mismatches recomputed from each selected admitted package
-    /// composition for external-provider verdict admission.
-    declared_mismatches: &'w BTreeMap<RequestIndex, Option<fsl_replay::planner::InterfaceMismatch>>,
     invocation: Option<&'w filament_semantic_value::value_path::InvocationDocumentRef>,
     source_observation: Option<&'w fsl_semantics::model::observation::DocumentRef>,
     /// The recording a protocol monitor stream settles its one recording item
@@ -4517,6 +4513,8 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             backend.id(),
                             std::sync::Arc::clone(admitted),
                             crate::provider::PackageCompositionProviderInput {
+                                package: self.input.package(),
+                                budget: std::sync::Arc::clone(self.composition_budget),
                                 family,
                                 packages: self.binding.packages,
                                 routed,
@@ -4527,12 +4525,6 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                     form.premises.clone(),
                                     form.assumptions.clone(),
                                     form.components.clone(),
-                                )
-                                .with_declared_mismatch(
-                                    self.declared_mismatches
-                                        .get(&item.request_index)
-                                        .cloned()
-                                        .flatten(),
                                 ),
                             },
                         )

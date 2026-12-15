@@ -1428,7 +1428,6 @@ pub struct CompositionTarget {
     premises: Vec<serde_json::Value>,
     assumptions: Vec<Vec<usize>>,
     components: fsl_semantics::check::ComponentPackages,
-    declared_mismatch: Option<InterfaceMismatch>,
 }
 
 impl CompositionTarget {
@@ -1446,18 +1445,7 @@ impl CompositionTarget {
             premises,
             assumptions,
             components,
-            declared_mismatch: None,
         }
-    }
-
-    /// Carries the mismatch independently derived from the admitted package
-    /// declaration to verdict settlement.
-    pub(crate) fn with_declared_mismatch(
-        mut self,
-        declared_mismatch: Option<InterfaceMismatch>,
-    ) -> Self {
-        self.declared_mismatch = declared_mismatch;
-        self
     }
 
     /// The derived `assumptions`: one array per `component-guarantee` entry
@@ -2077,8 +2065,6 @@ pub(crate) enum ProviderReport {
             Option<crate::contract_check::ContractRefusal>,
         )>,
     ),
-    /// A composition's interface mismatch the checked declaration gives.
-    Mismatch(InterfaceMismatch),
     /// A source mismatch already issued under its actual checked declaration.
     SettledMismatch(TerminalRecord, InterfaceMismatch),
 }
@@ -2363,7 +2349,7 @@ pub(crate) struct ProviderWork<'a> {
 
 /// The selected target retained until an external provider's verdict settles.
 enum ProviderSelection<'a> {
-    Composition(CompositionTarget),
+    Composition(CompositionTarget, Option<PackageCompositionScope<'a>>),
     Value(Result<Box<ValueTarget<'a>>, ValueCheckSelection>),
     Contract(
         Result<
@@ -2374,10 +2360,20 @@ enum ProviderSelection<'a> {
     ),
 }
 
+struct PackageCompositionScope<'a> {
+    package: &'a fsl_package::BarePackage<'a>,
+    budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+}
+
+enum CompositionScope<'a> {
+    Source(&'a CheckedPackage, OccurrenceKey),
+    Admitted(PackageCompositionScope<'a>, OccurrenceKey),
+}
+
 impl ProviderSelection<'_> {
     fn is_err(&self) -> bool {
         match self {
-            Self::Composition(_) => false,
+            Self::Composition(_, _) => false,
             Self::Value(selection) => selection.is_err(),
             Self::Contract(selection, _) => selection.is_err(),
         }
@@ -2385,7 +2381,7 @@ impl ProviderSelection<'_> {
 
     fn target(&self) -> Option<ProviderTarget<'_>> {
         match self {
-            Self::Composition(target) => Some(ProviderTarget::Composition(target)),
+            Self::Composition(target, _) => Some(ProviderTarget::Composition(target)),
             Self::Value(Ok(target)) => Some(ProviderTarget::Value(target)),
             Self::Contract(Ok(request), _) => Some(ProviderTarget::Contract(&request.claim)),
             Self::Value(Err(_)) | Self::Contract(Err(_), _) => None,
@@ -2482,13 +2478,18 @@ pub(crate) fn package_composition_provider_item<'a>(
             routed: input.routed,
             emit: input.emit,
             read: input.read,
-            selection: ProviderSelection::Composition(input.target),
+            selection: ProviderSelection::Composition(input.target, Some(PackageCompositionScope {
+                package: input.package,
+                budget: input.budget,
+            })),
         },
     )
 }
 
 /// What [`package_composition_provider_item`] builds an item from.
 pub(crate) struct PackageCompositionProviderInput<'a> {
+    pub(crate) package: &'a fsl_package::BarePackage<'a>,
+    pub(crate) budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     pub(crate) family: Option<filament_checked::model::capability::DeclarationFamily>,
     pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
@@ -2575,7 +2576,7 @@ pub(crate) fn composition_provider_item_over<'a>(
             routed,
             emit,
             read,
-            selection: ProviderSelection::Composition(target),
+            selection: ProviderSelection::Composition(target, None),
         },
     )
 }
@@ -2972,16 +2973,9 @@ pub(crate) fn finish(
     engine: &Engine,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
-    let composition = matches!(work.selection, ProviderSelection::Composition(_));
-    let declared = match &work.selection {
-        ProviderSelection::Composition(target) => match &work.package {
-            WorkPackage::Checked(_) => None,
-            WorkPackage::Admitted(_) => target.declared_mismatch.clone(),
-        },
-        _ => None,
-    };
+    let composition = matches!(work.selection, ProviderSelection::Composition(_, _));
     let mut contract = None;
-    let mut source_composition = None;
+    let mut composition_scope = None;
     let mut universe_selectors = &[][..];
     let target = match work.selection {
         ProviderSelection::Value(Ok(target)) => Some(*target),
@@ -3012,10 +3006,16 @@ pub(crate) fn finish(
             universe_selectors = selectors;
             None
         }
-        ProviderSelection::Composition(target) => {
-            if let WorkPackage::Checked(package) = &work.package {
-                source_composition = Some((*package, target.claim));
-            }
+        ProviderSelection::Composition(target, scope) => {
+            composition_scope = match (&work.package, scope) {
+                (WorkPackage::Checked(package), None) => Some(CompositionScope::Source(*package, target.claim)),
+                (WorkPackage::Admitted(_), Some(scope)) => Some(CompositionScope::Admitted(scope, target.claim)),
+                (WorkPackage::Checked(_), Some(_)) | (WorkPackage::Admitted(_), None) => {
+                    return Ok(EngineReport::Refused(Refusal::Failed(
+                        InternalFault::new("composition-provider", "original-scope-not-retained").catalog_code(),
+                    )));
+                }
+            };
             None
         }
     };
@@ -3060,8 +3060,7 @@ pub(crate) fn finish(
                     engine,
                     target,
                     contract,
-                    declared,
-                    source_composition,
+                    composition_scope,
                     composition,
                     index,
                     universe_selectors,
@@ -3101,8 +3100,7 @@ pub(crate) fn finish(
         engine,
         target,
         contract,
-        declared,
-        source_composition,
+        composition_scope,
         composition,
         index,
         universe_selectors,
@@ -3286,8 +3284,7 @@ fn finish_supported(
     engine: &Engine,
     target: Option<ValueTarget>,
     contract: Option<crate::contract_check::ContractRequest<'_>>,
-    declared: Option<InterfaceMismatch>,
-    source_composition: Option<(&CheckedPackage, OccurrenceKey)>,
+    composition_scope: Option<CompositionScope<'_>>,
     composition: bool,
     index: RequestIndex,
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
@@ -3317,14 +3314,31 @@ fn finish_supported(
             // admitted only when it equals the first mismatch the declaration
             // gives; any other is the reader's `invalid_result`.
             ProviderVerdict::Mismatch(claimed)
-                if source_composition.is_some() || declared.as_ref() == Some(&claimed) => {
-                if let Some((package, claim)) = source_composition {
+                if composition_scope.is_some() => {
+                if let Some(scope) = composition_scope {
                     use fsl_replay_settle::settle::mismatch::{
-                        settle_source_interface_mismatch, MismatchSettlementRefusal,
+                        settle_source_interface_mismatch, settle_package_interface_mismatch, MismatchSettlementRefusal,
                     };
-                    match settle_source_interface_mismatch(
-                        index, engine.id().clone(), package, &claim, &claimed, output,
-                    ) {
+                    let mut native_denial = None;
+                    let issued = match scope {
+                        CompositionScope::Source(package, claim) => settle_source_interface_mismatch(
+                            index, engine.id().clone(), package, &claim, &claimed, output,
+                        ),
+                        CompositionScope::Admitted(scope, claim) => {
+                            let mut ledger = scope.budget.lock().map_err(|_| {
+                                crate::analyze::AnalyzeRefusal::InterfaceMismatchLedger
+                            })?;
+                            let result = settle_package_interface_mismatch(
+                                index, engine.id().clone(), scope.package, &claim, &claimed,
+                                &mut ledger, output,
+                            );
+                            if result.is_err() {
+                                native_denial = fsl_package_base::native_row::NativeRowError::from_budget(&ledger);
+                            }
+                            result
+                        }
+                    };
+                    match issued {
                         Ok(record) => EngineReport::Provider(Box::new(
                             ProviderReport::SettledMismatch(record, claimed),
                         )),
@@ -3335,23 +3349,19 @@ fn finish_supported(
                             });
                         }
                         Err(MismatchSettlementRefusal::Selection | MismatchSettlementRefusal::Witness) => {
-                            EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-                                "invalid_result", "invalid-value",
-                            )))
+                            mismatch_not_admitted()
+                        }
+                        Err(MismatchSettlementRefusal::Package(original)) => {
+                            return Err(crate::analyze::AnalyzeRefusal::InterfaceMismatchPackage {
+                                original, denial: native_denial,
+                            });
                         }
                     }
                 } else {
-                    EngineReport::Provider(Box::new(ProviderReport::Mismatch(claimed)))
+                    mismatch_not_admitted()
                 }
             }
-            ProviderVerdict::Mismatch(_) => {
-                let mut detail = serde_json::Map::new();
-                detail.insert("pointer".to_owned(), "/counterexample".into());
-                EngineReport::Refused(Refusal::failed_with_detail(
-                    CatalogCode::new("invalid_result", "invalid-value"),
-                    detail,
-                ))
-            }
+            ProviderVerdict::Mismatch(_) => mismatch_not_admitted(),
             // A composition has no replay: its counterexample is not
             // replayable (FSpec FR-290 "Replay context").
             ProviderVerdict::Refuted { .. } if composition => EngineReport::Provider(Box::new(
@@ -3384,6 +3394,17 @@ fn finish_supported(
             }
         },
     })
+}
+
+/// A candidate not independently admitted keeps the provider reader's exact
+/// invalid-result pointer, including for a missing original composition scope.
+fn mismatch_not_admitted() -> EngineReport {
+    let mut detail = serde_json::Map::new();
+    detail.insert("pointer".to_owned(), "/counterexample".into());
+    EngineReport::Refused(Refusal::failed_with_detail(
+        CatalogCode::new("invalid_result", "invalid-value"),
+        detail,
+    ))
 }
 
 /// The provider's verdict as the arm's report: a counterexample is replayed
@@ -3554,10 +3575,6 @@ pub(crate) fn settle_record(
                 }),
             )
         }
-        ProviderReport::Mismatch(found) => (
-            TerminalRecord::refuted_by_interface_mismatch(index, backend),
-            Some(ProviderCounterexample::Mismatch(Box::new(found))),
-        ),
         ProviderReport::SettledMismatch(record, found) => (
             record,
             Some(ProviderCounterexample::Mismatch(Box::new(found))),
