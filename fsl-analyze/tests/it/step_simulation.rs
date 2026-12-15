@@ -13,7 +13,9 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{CertificateCheckLimits, Certification, ItemLabel, ProofBasis, TerminalValue};
 use ix_trace_rs::trace;
 
-const CAS_INV: &str = "invariant CasInv using inf on Impl::Counter at current { self.busyA or self.tmpA <= self.value }\n";
+// This concrete invariant is itself preserved by every native operation;
+// the weaker busyA disjunction does not establish the retryA preservation case.
+const CAS_INV: &str = "invariant CasInv using inf on Impl::Counter at current { self.tmpA <= self.value }\n";
 // The SMT-only fixture never authored a clause for the empty-frame `peek`.
 // Native contract execution needs that operation's actual admitted anchor.
 const PEEK: &str = "pre PeekReady using v on Impl::Counter::peek { true }\n";
@@ -152,9 +154,10 @@ fn genuine_native_rows_and_invariant_keep_their_own_certificate_standing() {
         let mut output = owner();
         let (records, _) = rows(request, &mut output);
         let hypotheses = hypotheses(request, &mut output);
-        assert!(hypotheses
-            .iter()
-            .all(|record| record.value().certification() == Some(Certification::Uncertified)));
+        for hypothesis in &hypotheses {
+            assert_eq!(hypothesis.value().certification(), Some(Certification::Uncertified),
+                "the actual invariant issuer retains its native standing: {:?}", hypothesis.value());
+        }
         let settled = settle(
             request,
             records,
