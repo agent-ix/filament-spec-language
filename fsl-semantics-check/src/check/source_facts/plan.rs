@@ -11,6 +11,7 @@
 
 use filament_checked::model::timed::CheckedTimeSourceRef;
 use filament_exact::NodeKey;
+use ix_trace_rs::implements;
 
 use crate::check::check::EnumBinding;
 use crate::check::Scope;
@@ -44,6 +45,7 @@ impl PlanFacts {
     }
 
     /// The source-free time source of the plan's grammar, without source spans.
+    #[implements("FR-400-AC-74")]
     pub fn time_source(&self) -> Option<&CheckedTimeSourceRef> {
         self.time_source.as_ref()
     }

@@ -153,6 +153,7 @@ fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
     "FSpec-FR-809-AC-1",
     "FSpec-FR-809-AC-2"
 )]
+#[implements("FR-400-AC-74")]
 pub(crate) fn declare(
     scope: &Scope,
     context: PlanValueContext<'_>,
