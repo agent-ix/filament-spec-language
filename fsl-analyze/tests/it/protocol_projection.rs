@@ -1779,7 +1779,7 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
     use fsl_analyze::analyze::{
         analyze_document, analyze_items, split_records, Counterexample, Engines,
     };
-    use fsl_analyze::protocol_analysis::{projection_item, ProtocolAnalysisArtifact};
+    use fsl_analyze::protocol_analysis::projection_item;
     use fsl_foundation::RequestIndex;
     use fsl_replay::protocol_analysis::ProtocolAnalysisCounterexample;
     use serde_json::json;
@@ -1824,11 +1824,9 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
         )
         .expect("the explicit analysis request admits its output");
         let artifact = records[0].protocol_analysis.as_ref().unwrap();
-        let ProtocolAnalysisArtifact::Projection(result) = artifact.as_ref() else {
-            panic!("a projection result");
-        };
-        let AnalysisOutcome::Refuted(native) = &result.outcome else {
-            panic!("a real projection refutation: {:?}", result.outcome);
+        let outcome = artifact.projection_outcome().expect("a projection result");
+        let AnalysisOutcome::Refuted(native) = outcome else {
+            panic!("a real projection refutation: {outcome:?}");
         };
         let native_key = native.key.clone();
         let native_role = native.role.clone();

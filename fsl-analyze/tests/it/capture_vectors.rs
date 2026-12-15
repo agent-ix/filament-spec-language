@@ -160,9 +160,8 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
             output_bytes: 16_777_216,
         },
     );
-    let value = case
-        .record("Charge", &letters, outcome, &mut output_owner)
-        .value;
+    let record = case.record("Charge", &letters, outcome, &mut output_owner);
+    let value = record.value();
     assert!(
         matches!(
             &value,

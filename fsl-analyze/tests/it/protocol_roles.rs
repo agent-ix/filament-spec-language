@@ -1345,20 +1345,20 @@ fn the_instance_bound_settles_v6_naming_max_live_instances_and_defaults_to_three
         let used = *used;
         let states = *states;
         let record = world.settle(item, outcome, requested, &mut output_owner);
-        assert!(matches!(record.value.native_value(),
+        assert!(matches!(record.value().native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached {
                 bound: actual_bound, states: actual_states,
             }) if *actual_bound == used && *actual_states == states
         ));
-        assert_eq!(record.label, ResultLabel::Inconclusive);
+        assert_eq!(record.label(), ResultLabel::Inconclusive);
         assert_eq!(
-            record.instance_bound,
+            record.instance_bound(),
             Some(StatedInstanceBound {
                 bound: used,
                 reached: true,
             })
         );
-        assert_eq!(record.memory_bound, None);
+        assert_eq!(record.memory_bound(), None);
     }
 
     let subject = world.subject();
@@ -1416,9 +1416,9 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
         "{outcome:?}"
     );
     let record = never.settle(item, outcome, None, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
     assert_eq!(
-        record.instance_bound,
+        record.instance_bound(),
         Some(StatedInstanceBound {
             bound: InstanceBound { value: 3 },
             reached: false,
@@ -1445,9 +1445,9 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
         .collect();
     assert_eq!(kinds, [StepKind::Activate, StepKind::Attempt]);
     let record = always.settle(item, outcome, Some(1), &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted);
+    assert_eq!(record.label(), ResultLabel::Refuted);
     assert_eq!(
-        record.instance_bound,
+        record.instance_bound(),
         Some(StatedInstanceBound {
             bound: InstanceBound { value: 1 },
             reached: true,
@@ -1487,7 +1487,7 @@ fn the_instance_bound_settles_before_the_horizon() {
     );
     let record = world.settle(item, horizon, Some(1), &mut output_owner);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
     ));
     let shallow = world.check(item, Some(1), None);
@@ -1561,13 +1561,13 @@ fn liveness_over_on_each_settles_instance_bound_after_no_fair_lasso() {
         let used = *used;
         let states = *states;
         let record = world.settle(item, outcome, Some(bound), &mut output_owner);
-        assert!(matches!(record.value.native_value(),
+        assert!(matches!(record.value().native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached {
                 bound: actual_bound, states: actual_states,
             }) if *actual_bound == used && *actual_states == states
         ));
         assert_eq!(
-            record.instance_bound,
+            record.instance_bound(),
             Some(StatedInstanceBound {
                 bound: used,
                 reached: true,
@@ -1615,9 +1615,9 @@ fn a_fair_liveness_lasso_may_pass_through_an_instance_limited_state() {
     assert!(loop_kinds.contains(&StepKind::Finish), "{loop_kinds:?}");
     assert!(stats.instance_limited > 0);
     let record = world.settle(item, outcome, Some(1), &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted);
+    assert_eq!(record.label(), ResultLabel::Refuted);
     assert_eq!(
-        record.instance_bound,
+        record.instance_bound(),
         Some(StatedInstanceBound {
             bound: InstanceBound { value: 1 },
             reached: true,
@@ -1721,7 +1721,7 @@ fn an_on_each_repeat_self_loop_is_fair_at_the_instance_bound() {
     );
     assert!(stats.instance_limited > 0);
     let record = world.settle(item, outcome, Some(1), &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted);
+    assert_eq!(record.label(), ResultLabel::Refuted);
 }
 
 /// FR-212 (TC-657): an authored `each` fairness member over a node a
@@ -2487,15 +2487,15 @@ fn an_undecided_protocol_capture_is_a_finding_on_each() {
 
     let outcome = each.deadlock();
     let record = each.settle_deadlock(outcome, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted);
+    assert_eq!(record.label(), ResultLabel::Refuted);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(record.execution, Execution::Completed);
-    assert_eq!(record.truth, Truth::Violated);
-    assert_ne!(record.label, ResultLabel::Unsupported);
-    let counterexample = record.counterexample.expect("a replayed counterexample");
+    assert_eq!(record.execution(), Execution::Completed);
+    assert_eq!(record.truth(), Truth::Violated);
+    assert_ne!(record.label(), ResultLabel::Unsupported);
+    let counterexample = record.into_counterexample().expect("a replayed counterexample");
     assert_eq!(
         counterexample
             .prefix
@@ -2555,15 +2555,15 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
     );
     let outcome = origin.deadlock();
     let record = origin.settle_deadlock(outcome, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted);
+    assert_eq!(record.label(), ResultLabel::Refuted);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(record.execution, Execution::Completed);
-    assert_eq!(record.truth, Truth::Violated);
-    assert_ne!(record.label, ResultLabel::Unsupported);
-    let counterexample = record.counterexample.expect("a replayed counterexample");
+    assert_eq!(record.execution(), Execution::Completed);
+    assert_eq!(record.truth(), Truth::Violated);
+    assert_ne!(record.label(), ResultLabel::Unsupported);
+    let counterexample = record.into_counterexample().expect("a replayed counterexample");
     assert!(counterexample.prefix.is_empty(), "{counterexample:?}");
     let CounterexampleKind::UndefinedEvaluation(undefined) = counterexample.kind else {
         panic!("{counterexample:?}");
@@ -2590,15 +2590,15 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
     );
     let outcome = each.deadlock();
     let record = each.settle_deadlock(outcome, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted);
+    assert_eq!(record.label(), ResultLabel::Refuted);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(record.execution, Execution::Completed);
-    assert_eq!(record.truth, Truth::Violated);
-    assert_ne!(record.label, ResultLabel::Unsupported);
-    let counterexample = record.counterexample.expect("a replayed counterexample");
+    assert_eq!(record.execution(), Execution::Completed);
+    assert_eq!(record.truth(), Truth::Violated);
+    assert_ne!(record.label(), ResultLabel::Unsupported);
+    let counterexample = record.into_counterexample().expect("a replayed counterexample");
     assert_eq!(
         counterexample
             .prefix

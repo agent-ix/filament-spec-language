@@ -13,7 +13,7 @@ use filament_exact::Cancel;
 use fsl_analyze::analyze::{analyze_items, AnalyzeLimits, AnalyzeRecord, DeadlineSupply, Engines};
 use fsl_analyze::protocol_analysis::{
     self, projection_item, realizability_item, realize, realize_tampered, replay_counterexample,
-    replay_strategy, ProjectionRequest, ProtocolAnalysisArtifact, RealizabilityOutcome,
+    replay_strategy, ProjectionRequest, RealizabilityOutcome,
     RealizabilityRefusal, RealizabilityRequest,
 };
 use fsl_eval::model_subject::{ProtocolSubject, RoleBinding};
@@ -1816,22 +1816,11 @@ fn written_records_read_back(
             ),
             "item {at}"
         );
-        let (kind, witness) = match &**artifact {
-            ProtocolAnalysisArtifact::Projection(result) => (
-                ProtocolAnalysisKind::LocalProjection,
-                match &result.outcome {
-                    AnalysisOutcome::Refuted(found) => Some(&found.separating_witness),
-                    _ => None,
-                },
-            ),
-            ProtocolAnalysisArtifact::Realizability(result) => (
-                ProtocolAnalysisKind::Realizability,
-                match &result.outcome {
-                    AnalysisOutcome::Refuted(found) => Some(found.separating_witness()),
-                    _ => None,
-                },
-            ),
+        let kind = match artifact.key() {
+            fsl_replay::protocol_analysis::ProtocolAnalysisKey::Projection(_) => ProtocolAnalysisKind::LocalProjection,
+            fsl_replay::protocol_analysis::ProtocolAnalysisKey::Realizability(_) => ProtocolAnalysisKind::Realizability,
         };
+        let witness = artifact.separating_witness();
         assert_eq!(read.kind(), kind, "item {at}");
         match witness {
             Some(witness) => {

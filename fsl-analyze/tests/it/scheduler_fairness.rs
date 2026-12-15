@@ -456,7 +456,7 @@ fn chatter_carries_three_scheduler_constraints_and_no_fair_counterexample() {
     };
     assert!(stats.product_states > 0, "{stats:?}");
     let record = chatter.settle(outcome);
-    assert_eq!(record.record().label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.record().label(), ResultLabel::Proved, "{record:?}");
 }
 
 /// Part of FR-212-AC-2 (TC-657), and FR-217-AC-4 (TC-662): with `scheduling
@@ -569,7 +569,7 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
         .all(|step| step.transition.node() != Some("Both/s/Sender/Done")));
 
     let record = adversarial.settle(outcome);
-    assert_eq!(record.record().label, ResultLabel::Refuted, "{record:?}");
+    assert_eq!(record.record().label(), ResultLabel::Refuted, "{record:?}");
     let outcome = record
         .into_source()
         .expect("restore the same original violated outcome");
@@ -654,7 +654,7 @@ fn a_safety_verdict_is_the_same_with_and_without_the_scheduler() {
         );
         let record = chatter.settle(outcome);
         assert_eq!(
-            record.record().label,
+            record.record().label(),
             ResultLabel::Proved,
             "{members}: {record:?}"
         );

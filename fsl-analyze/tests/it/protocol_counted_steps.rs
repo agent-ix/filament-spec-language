@@ -205,7 +205,7 @@ impl Case {
         outcome: ModelCheckOutcome<ProtocolTransition>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ResultLabel {
-        self.record(protocol, letters, outcome, output_owner).label
+        self.record(protocol, letters, outcome, output_owner).label()
     }
 
     /// FR-127's record of `outcome`, its counterexample replayed by FR-217.
@@ -298,12 +298,12 @@ fn protocol_en1_spill_preserves_temporal_violation_replay() {
             matches!(outcome, ModelCheckOutcome::Violated { .. }),
             "the producer returns its temporal violation"
         );
-        let mut record = case.record("Fill", &letters, outcome, &mut protocol_owner);
+        let record = case.record("Fill", &letters, outcome, &mut protocol_owner);
+        let label = record.label();
         let counterexample = record
-            .counterexample
-            .take()
+            .into_counterexample()
             .expect("settlement retains the original counterexample");
-        (counterexample, stats, record.label)
+        (counterexample, stats, label)
     };
 
     let (exact_counterexample, exact_stats, exact_label) = run(None, None);
@@ -680,7 +680,7 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
             assert!(matches!(checked, TemporalCertificateCheck::Accepted));
             assert_eq!(
                 case.record("Fill", &letters, outcome, &mut protocol_owner)
-                    .label,
+                    .label(),
                 ResultLabel::Proved
             );
         } else {
@@ -696,7 +696,7 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
             );
             assert_ne!(
                 case.record("Fill", &letters, outcome, &mut protocol_owner)
-                    .label,
+                    .label(),
                 ResultLabel::Proved
             );
         }
@@ -2179,7 +2179,7 @@ fn a_tp3_proof_over_a_protocol_subject_settles_certified() {
     ));
     match (case
         .record("Fill", &letters, outcome, &mut protocol_owner)
-        .value)
+        .value())
         .native_value()
     {
         TerminalValue::Proved {
@@ -2616,7 +2616,7 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
     );
     match (case
         .record("Fill", &letters, outcome, &mut protocol_owner)
-        .value)
+        .value())
         .native_value()
     {
         TerminalValue::Proved {
@@ -2700,7 +2700,7 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
 
     match (case
         .record("Fill", &letters, outcome, &mut protocol_owner)
-        .value)
+        .value())
         .native_value()
     {
         TerminalValue::Proved {
