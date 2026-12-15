@@ -163,6 +163,7 @@ fn timed_policy_regions_and_actual_captures_agree_between_source_and_package() {
 
 /// The alternatives require disjoint exact delays. Coverage retains both;
 /// the later operation wins the default-length tie by its smaller delay.
+#[trace("FR-1012-AC-18", "FR-1012-AC-20")]
 #[test]
 fn timed_delay_precedes_operation_order_with_disjoint_policy_alternatives() {
     let model = r#"language "ix:native" edition "1-draft";
