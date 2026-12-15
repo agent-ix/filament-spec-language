@@ -2,6 +2,7 @@
 //! Borrowed memory keys through the existing admitted canonical writer.
 
 use std::cell::RefCell;
+use ix_trace_rs::implements;
 
 use filament_canonical::{
     Error, InitializedKind, Limits, Reservation, ReservationDenied, ReservationRequest, Sink,
@@ -13,6 +14,7 @@ use super::super::ra::RaComponent;
 use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{sort_admitted, EncodeAdmission};
 
+#[implements("FR-120-AC-42")]
 pub(in super::super) fn unavailable(
     admission: &mut EncodeAdmission<'_>,
     reason: &'static str,
@@ -26,6 +28,7 @@ pub(in super::super) fn unavailable(
 }
 
 /// Native counts are decimal strings in the existing key format.
+#[implements("FR-1051-AC-43")]
 pub(in super::super) fn write_count<S: Sink + ?Sized>(
     mut value: u128,
     writer: &mut Writer<'_, S>,
@@ -47,6 +50,7 @@ pub(in super::super) fn write_count<S: Sink + ?Sized>(
 }
 
 /// The same native writer failure projection used by the Sc owner.
+#[implements("FR-120-AC-42", "FR-1051-AC-43")]
 pub(in super::super) fn finish_native(
     result: Result<(), Error>,
     unsupported: Option<&'static str>,
@@ -78,6 +82,7 @@ pub(in super::super) enum MemoryKey<'a> {
 }
 
 impl MemoryKey<'_> {
+    #[implements("FR-120-AC-42")]
     pub(in super::super) fn write<S: Sink + ?Sized>(
         self,
         writer: &mut Writer<'_, S>,
@@ -127,6 +132,7 @@ struct SortBytes<'a, 'w, 's, S: Sink + ?Sized> {
 }
 
 impl<S: Sink + ?Sized> Sink for SortBytes<'_, '_, '_, S> {
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let mut writer = self.writer.borrow_mut();
         writer.admit_work(WorkKind::DocumentVisit, bytes.len())?;
@@ -143,10 +149,12 @@ struct SortAdmission<'a, 'w, 's, S: Sink + ?Sized> {
 }
 
 impl<S: Sink + ?Sized> Reservation for SortAdmission<'_, '_, '_, S> {
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.request(ReservationRequest::Capacity { bytes })
     }
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationDenied> {
         let mut writer = self.writer.borrow_mut();
         let result = match request {
@@ -168,6 +176,7 @@ impl<S: Sink + ?Sized> Reservation for SortAdmission<'_, '_, '_, S> {
 }
 
 /// Only key-order scratch is retained, charged before its first allocation.
+#[implements("FR-120-AC-42", "FR-1051-AC-43")]
 fn key_bytes<S: Sink + ?Sized>(
     key: MemoryKey<'_>,
     limits: Limits,
@@ -196,6 +205,7 @@ fn key_bytes<S: Sink + ?Sized>(
     Ok(output.bytes)
 }
 
+#[implements("FR-120-AC-42", "FR-1051-AC-43")]
 fn ordered_rows<'a, T: Copy, S: Sink + ?Sized>(
     mut rows: impl Iterator<Item = (MemoryKey<'a>, T)>,
     limits: Limits,
@@ -226,6 +236,7 @@ fn ordered_rows<'a, T: Copy, S: Sink + ?Sized>(
 }
 
 /// Preserve the existing stable RFC8785 key ordering without an Enc tree.
+#[implements("FR-120-AC-42", "FR-1051-AC-43")]
 pub(in super::super) fn write_map<'a, T: Copy, S: Sink + ?Sized>(
     rows: impl Iterator<Item = (MemoryKey<'a>, T)>,
     limits: Limits,
@@ -252,6 +263,7 @@ pub(in super::super) fn write_map<'a, T: Copy, S: Sink + ?Sized>(
 }
 
 /// The existing event/edge set order uses the same admitted key comparator.
+#[implements("FR-120-AC-42", "FR-1051-AC-43")]
 pub(in super::super) fn write_sorted<'a, S: Sink + ?Sized>(
     values: impl Iterator<Item = MemoryKey<'a>>,
     limits: Limits,

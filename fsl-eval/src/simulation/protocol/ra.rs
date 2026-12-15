@@ -259,6 +259,7 @@ impl Eq for RaComponent {}
 /// FSpec FR-438 adds each `{"type":"race-summary","location":<location>}`
 /// to the location's race summary, and a `race` member to every view.
 impl Encode for RaComponent {
+    #[implements("FR-120-AC-42")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.write_borrowed(Limits::new(u64::MAX), writer, &mut EncodeAdmission::Legacy)
     }
@@ -390,6 +391,7 @@ impl Views {
 }
 
 impl RaComponent {
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_borrowed<S: Sink + ?Sized>(
         &self,
         limits: Limits,
@@ -493,6 +495,7 @@ impl RaComponent {
         )
     }
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_borrowed_view<S: Sink + ?Sized>(
         &self,
         view: &View,
@@ -579,6 +582,7 @@ impl RaComponent {
         writer.end_object()
     }
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_borrowed_graph<S: Sink + ?Sized>(
         &self,
         limits: Limits,
@@ -639,6 +643,7 @@ impl RaComponent {
         writer.end_object()
     }
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     pub(super) fn write_borrowed_location<S: Sink + ?Sized>(
         &self,
         location: &Location,
@@ -696,6 +701,7 @@ impl RaComponent {
         writer.end_object()
     }
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     pub(super) fn write_borrowed_event<S: Sink + ?Sized>(
         &self,
         id: Id,
@@ -742,6 +748,7 @@ impl RaComponent {
         writer.end_object()
     }
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_borrowed_summary<S: Sink + ?Sized>(
         &self,
         summary: &RaceSummary,
@@ -775,6 +782,7 @@ impl RaComponent {
         writer.end_object()
     }
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_borrowed_race<S: Sink + ?Sized>(
         &self,
         race: &RaceMap,
@@ -2116,6 +2124,7 @@ fn retained_view_bytes(view: &View) -> usize {
 impl MemoryModel for Ra {
     type Component = RaComponent;
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_component_into<S: Sink + ?Sized>(
         &self,
         component: &Self::Component,

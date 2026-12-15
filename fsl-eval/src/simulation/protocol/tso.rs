@@ -233,6 +233,7 @@ pub struct TsoComponent {
 }
 
 impl TsoComponent {
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_borrowed<S: Sink + ?Sized>(
         &self,
         limits: Limits,
@@ -557,12 +558,14 @@ struct TsoRace {
 }
 
 impl TsoRace {
+    #[implements("FR-120-AC-42")]
     fn borrowed_location<'a>(&'a self, location: &Location) -> IdentityValue<'a> {
         self.locations
             .get(location)
             .map_or(IdentityValue::Null, IdentityValue::Tree)
     }
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_borrowed_summary<S: Sink + ?Sized>(
         &self,
         summary: &RaceSummary,
@@ -596,6 +599,7 @@ impl TsoRace {
         writer.end_object()
     }
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_borrowed_map<S: Sink + ?Sized>(
         &self,
         race: &RaceMap,
@@ -786,6 +790,7 @@ impl TsoRace {
 /// FSpec FR-436: the state key's `memory` member maps each
 /// `{"type":"store-buffer","thread":<path>}` to its sequence.
 impl Encode for TsoComponent {
+    #[implements("FR-120-AC-42")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         // Legacy Enc map ordering used this same temporary-key ceiling. The
         // native owner passes its original identity ceiling to this kernel.
@@ -822,6 +827,7 @@ fn unbuffered(pre: &ModelSimState, mut post: ModelSimState, buffer: &[Buffered])
 impl MemoryModel for Tso {
     type Component = TsoComponent;
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_component_into<S: Sink + ?Sized>(
         &self,
         component: &Self::Component,
