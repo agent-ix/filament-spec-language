@@ -18,16 +18,14 @@ pub(super) fn timed_keys(
             form: "timed-model-input",
         },
     );
-    let graph = package.package().resolved_graph();
-    fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-        graph.nodes.iter().map(|node| &node.node_id),
-        &graph.operand_rows,
+    fsl_package_base::wire_id::WireGraph::try_of_admitted_package_native(
+        package.package(),
         &mut preparation,
     )
     .map_err(|original| PendingPackageForm::Preparation(Box::new(original.into())))
 }
 
-#[implements("FR-940-AC-67", "FR-940-AC-39", "FR-940-AC-76")]
+#[implements("FR-940-AC-67", "FR-940-AC-39", "FR-940-AC-76", "FR-254-AC-16")]
 pub(super) fn probability_claim_forms(
     package: &BarePackage<'_>,
     timed_nodes: &[fsl_package_read::TimedModelNodes],
@@ -78,7 +76,8 @@ pub(super) fn probability_claim_forms(
             Ok(form) => claim_forms.push(form),
             Err(fsl_package_read::ProbabilityReadFailure::Form(
                 fsl_package_read::BareClauseRefusal::Pending { .. },
-            )) => {}
+            ))
+            | Err(fsl_package_read::ProbabilityReadFailure::Policy(_)) => {}
             Err(fsl_package_read::ProbabilityReadFailure::Form(
                 fsl_package_read::BareClauseRefusal::Selection(failure),
             )) => {
