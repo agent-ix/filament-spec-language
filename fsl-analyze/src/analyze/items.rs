@@ -838,10 +838,26 @@ where
     )?;
 
     let settled = &mut record.0;
-    if finalizer.accounting_handed_off {
-        *settled.accounting = accounting;
-    }
+    restore_native_protocol_accounting(
+        settled,
+        accounting,
+        finalizer.accounting_handed_off,
+    );
     Ok(record)
+}
+
+#[implements("FR-621-AC-37")]
+fn restore_native_protocol_accounting<Record>(
+    record: &mut super::AnalyzeRecord<Record>,
+    accounting: Result<
+        fsl_replay::outcome::accounting::ItemAccounting,
+        fsl_replay::outcome::accounting::AccountingError,
+    >,
+    handed_off: bool,
+) {
+    if handed_off {
+        *record.accounting = accounting;
+    }
 }
 
 struct NativeProtocolSettlement<'run, 'owner, 'output, F, T> {

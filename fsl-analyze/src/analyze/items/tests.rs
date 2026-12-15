@@ -19,10 +19,11 @@ fn assert_handed_off_accounting<Record>(
     index: RequestIndex,
     entry: &str,
     result_record: bool,
+    handed_off: bool,
 ) {
     use fsl_replay::outcome::accounting::AccountingSettlement;
 
-    *record.accounting = accounting;
+    restore_native_protocol_accounting(&mut record, accounting, handed_off);
     let retained = record
         .accounting
         .as_ref()
@@ -69,10 +70,135 @@ fn native_main_record_returns_seeded_accounting_for_each_early_entry() {
         output_bytes: 1_000_000,
     });
 
-    // Each early callback funnels through `main_record`: the no-construction
-    // result and refusal, then the model-only and recovered-construction
-    // exits. Drive both result and refusal settlements through that common
-    // accounting handoff boundary.
+    use fsl_eval::model_subject::{ModelInstance, RoleBinding};
+    use fsl_eval::simulation::model::{
+        ExpansionLimits, ModelCheckInput, ModelSystem, PopulationUniverse,
+    };
+    use fsl_eval::simulation::protocol::{
+        ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolSystem, Sc,
+    };
+    use fsl_foundation::SourceIdentity;
+    use fsl_replay::spine::{
+        check, parse, select, DependencyInput, ParseRequest, SpineLimits, UnitCheckOptions,
+    };
+    use fsl_semantics::model::observation::DocumentRef;
+    use std::collections::BTreeMap;
+
+    let model_bytes = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../examples/config-version/model.semantic-ir.json"
+    ));
+    let model_inputs = fsl_model_intake::package_input([model_bytes.as_slice()])
+        .expect("the original configuration model is admitted");
+    let source_text = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "example/config-version";
+protocol Flow using p over (input: Boolean) on origin {
+  role Observer on M::ConfigVersion;
+  run sequence Main { check Ready using v { true }; }
+  finish End as (finished: Boolean) { true };
+}
+"#;
+    let source = SourceIdentity::new("test", "native-accounting-handoff");
+    let spine = SpineLimits::default();
+    let parsed = parse(
+        &ParseRequest {
+            source: &source,
+            path: "native-accounting-handoff.native",
+            bytes: source_text.as_bytes(),
+        },
+        spine.source,
+        &cancel,
+    )
+    .expect("the protocol source parses")
+    .into_value();
+    let selected = select(&parsed, &model_inputs, spine.model, &cancel)
+        .expect("the protocol model is selected")
+        .into_value();
+    let dependencies = DependencyInput::default();
+    let checked = check(
+        &parsed,
+        UnitCheckOptions::new(
+            "native-accounting-handoff".to_owned(),
+            &selected,
+            &dependencies,
+            spine,
+            &cancel,
+        ),
+    )
+    .expect("the source protocol checks")
+    .into_value();
+    let package = checked.package();
+    let initial = DocumentRef {
+        authority: "test".to_owned(),
+        identity: "native-accounting-handoff".to_owned(),
+    };
+    let snapshots = BTreeMap::from([(
+        initial.clone(),
+        serde_json::json!({
+            "format":"filament.state.snapshot/v1",
+            "identity":{"authority":"test","identity":"native-accounting-handoff"},
+            "observation":"current",
+            "model":{"identity":"example/config-version"},
+            "anchor":{"kind":"initialization","name":"start"},
+            "populations":[{"population":"ix://example/config-version/config_history",
+                "complete":true,"objects":[{"key":"c1",
+                    "type":"ix://example/config-version/ConfigVersion",
+                    "fields":{"versionNumber":{"integer":"1"},"parent":{"absent":{}}}}]}]
+        })
+        .to_string()
+        .into_bytes(),
+    )]);
+    let population = filament_checked::key::DeclarationKey {
+        package: "example/config-version".to_owned(),
+        node: "ix://example/config-version/config_history".to_owned(),
+    };
+    let subject_limits = fsl_eval::simulation::model::SubjectRunLimits {
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        observation: fsl_semantics::model::observation::ObservationLimits::default(),
+        expansion: ExpansionLimits {
+            max_candidates: 100,
+        },
+        meter: fsl_replay::spine::default_accounting(1_000_000),
+        emit: fsl_package::EmitLimits::new(1_000_000),
+    };
+    let subject = crate::protocol_analysis::protocol_subject(
+        crate::protocol_analysis::SubjectPackage {
+            input: ModelCheckInput::source(package),
+            packages: &model_inputs,
+            snapshots: &snapshots,
+        },
+        crate::protocol_analysis::SubjectBindings {
+            protocol: "Flow".to_owned(),
+            over: ModelInstance {
+                population: population.clone(),
+                key: "c1".to_owned(),
+            },
+            roles: vec![RoleBinding {
+                role: "Observer".to_owned(),
+                model: "example/config-version".to_owned(),
+            }],
+            capacities: Vec::new(),
+            memory: Vec::new(),
+            initial: vec![initial],
+            universes: vec![PopulationUniverse {
+                population,
+                keys: vec!["c1".to_owned()],
+            }],
+            normalization: subject_limits.normalization,
+            observation: subject_limits.observation,
+            expansion: subject_limits.expansion,
+            meter: subject_limits.meter,
+            emit: subject_limits.emit,
+        },
+    )
+    .expect("the original protocol subject resolves");
+
+    // Exercise the actual no-construction, model-prepared and recovered
+    // construction callbacks. The latter two own the original model products
+    // and run the production native diagnostic consumer before restoring the
+    // same accounting borrow.
     let cases = [
         (
             "unprepared Ok",
@@ -164,16 +290,69 @@ fn native_main_record_returns_seeded_accounting_for_each_early_entry() {
                 finalizer.accounting_handed_off,
                 "{entry} reports the borrow"
             );
-            assert_handed_off_accounting(record, accounting, index, entry, result_record);
-        } else {
-            let record = finalizer
-                .main_record(result, None, Some(&mut accounting))
+            assert_handed_off_accounting(
+                record,
+                accounting,
+                index,
+                entry,
+                result_record,
+                finalizer.accounting_handed_off,
+            );
+        } else if entry == "model-prepared" {
+            let model = ModelSystem::new(subject.model.simulation.clone())
+                .expect("the original model system prepares");
+            let (record, _, _, _) = finalizer
+                .model_prepared(result, model, Some(&mut accounting))
                 .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"));
             assert!(
                 finalizer.accounting_handed_off,
                 "{entry} reports the borrow"
             );
-            assert_handed_off_accounting(record, accounting, index, entry, result_record);
+            assert_handed_off_accounting(
+                record,
+                accounting,
+                index,
+                entry,
+                result_record,
+                finalizer.accounting_handed_off,
+            );
+        } else {
+            let model = ModelSystem::new(subject.model.simulation.clone())
+                .expect("the original model system prepares");
+            let result_for_callback = result;
+            let (record, _, _, _) = ProtocolSystem::new_with_preparation_recovery(
+                model,
+                &subject,
+                Sc,
+                Some(ProtocolLoopProofTarget {
+                    repeat: filament_checked::model::protocol::ProtocolNodeId::new(usize::MAX),
+                    kind: ProtocolLoopProofKind::Invariant,
+                }),
+                |construction, recovered| {
+                    assert!(construction.is_err(), "invalid target exercises recovery");
+                    let preparation = recovered.expect("the actual prepared owner is recovered");
+                    finalizer
+                        .construction_prepared(
+                            result_for_callback,
+                            preparation,
+                            3,
+                            Some(&mut accounting),
+                        )
+                        .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"))
+                },
+            );
+            assert!(
+                finalizer.accounting_handed_off,
+                "{entry} reports the borrow"
+            );
+            assert_handed_off_accounting(
+                record,
+                accounting,
+                index,
+                entry,
+                result_record,
+                finalizer.accounting_handed_off,
+            );
         }
     }
 }
