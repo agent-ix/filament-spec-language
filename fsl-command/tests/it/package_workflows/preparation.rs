@@ -72,3 +72,35 @@ fn direct_package_library_calls_require_the_exact_complete_preparation() {
         assert_eq!((mismatched.member, mismatched.code, mismatched.cause), ("package", "invalid_model_binding", "malformed-declaration"));
     });
 }
+
+#[trace("FR-753-AC-8", "FR-752-AC-26")]
+#[test]
+fn imported_callable_facts_keep_the_declaring_document_and_exact_occurrence() {
+    use fsl_package::AnalysisView;
+    let directory = super::controls::library_fixture();
+    with_input(directory.path(), |owner, _| {
+        let app = owner.package();
+        let library = app.dependency_views().iter().find(|view| view.package().name() == "lib").unwrap();
+        let function = library.value_function("Nonneg").unwrap();
+        let expected = library.node_key(&function.node).unwrap();
+        assert_eq!(owner.prepare_node_key(library, &function.node).unwrap(), expected);
+        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(expected,
+            filament_exact::Origin::new(filament_exact::Role::new(function.declaration.role.as_wire()), function.declaration.ordinal));
+        let parameters = owner.value_parameters_for(library, &function, &occurrence).unwrap().unwrap();
+        assert_eq!(parameters.len(), 1);
+        assert_eq!(parameters[0].name, "q");
+        let other = library.value_function("Other").unwrap();
+        let other_occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+            owner.prepare_node_key(library, &other.node).unwrap(),
+            filament_exact::Origin::new(filament_exact::Role::new(other.declaration.role.as_wire()), other.declaration.ordinal));
+        assert!(matches!(owner.value_parameters_for(library, &function, &other_occurrence),
+            Err(fsl_eval::simulation::model::PendingPackageForm::InvalidBinding)));
+        let foreign = owner.value_world_for(app).unwrap();
+        let mut budget = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let cancel = filament_exact::Cancel::new();
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(Some(&mut budget), &cancel,
+            filament_contract_model::NativeJoinLocus { source: filament_contract_model::NativeJoinLocusSource::Package, form: "foreign-signature-control" });
+        assert!(matches!(library.value_function_parameters_in_world(&function, &occurrence, &foreign, &mut preparation),
+            Err(fsl_package::CallableSignatureReadFailure::Selection(_))));
+    });
+}

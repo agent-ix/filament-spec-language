@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 mod controls;
 mod preparation;
+mod native_budget;
 
 fn assert_json_equal(actual: &Value, expected: &Value) {
     fn mismatch(actual: &Value, expected: &Value, path: &str) -> Option<String> {

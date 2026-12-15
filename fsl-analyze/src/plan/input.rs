@@ -29,6 +29,8 @@ struct ResolvedNode {
     claim: OccurrenceKey,
     clause: filament_exact::NodeKey,
     state_subject: bool,
+    value_bits: bool,
+    package_selection: Option<(usize, usize)>,
 }
 
 /// A plan whose complete reference graph was admitted before any dispatch.
@@ -85,7 +87,7 @@ impl<'a> ResolvedPlan<'a> {
         }.with_reference_budget(budget.0.clone(), budget.1);
         let mut nodes = Vec::with_capacity(document.nodes.len());
         for (index, node) in document.nodes.iter().enumerate() {
-            if cancel.cause().is_some() {
+            if cancel.cause().is_some() && matches!(&owner, PlanPackage::Source(_)) {
                 return Err(plan_fault("plan-admission-cancelled"));
             }
             let pointer = format!("/nodes/{index}");
@@ -150,38 +152,12 @@ impl<'a> ResolvedPlan<'a> {
                         claim: occurrence,
                         clause,
                         state_subject: super::consumes_initial(package, node),
+                        value_bits: false,
+                        package_selection: None,
                     }
                 }
                 PlanPackage::Package(package) => {
-                    let bare = package.model.package();
-                    let (declaring, candidate, found) = std::iter::once(bare).chain(bare.dependency_views())
-                        .find_map(|declaring| declaring.package().resolved_graph().nodes.iter().find_map(|candidate| {
-                            let key = declaring.node_key(&candidate.node_id)?;
-                            if !node
-                                .claim
-                                .node
-                                .matches_structural(&fsl_package_base::wire_id::structural_id(&key))
-                            {
-                                return None;
-                            }
-                            candidate
-                                .occurrences
-                                .iter()
-                                .find(|occurrence| **occurrence == node.claim.occurrence)?;
-                            Some((declaring, candidate, OccurrenceKey::new(
-                                key,
-                                filament_exact::Origin::new(
-                                    filament_exact::Role::new(node.claim.occurrence.role.as_wire()),
-                                    node.claim.occurrence.ordinal,
-                                ),
-                            )))
-                        }))
-                        .ok_or_else(|| {
-                            malformed(
-                                &format!("{pointer}/claim/occurrence/ordinal"),
-                                "the exact selected claim occurrence is absent",
-                            )
-                        })?;
+                    let (declaring, candidate, found, location) = package_claim(package, node, &pointer)?;
                     let state_subject = package.model.state_clause_at(found.node()).is_some()
                         || declaring
                             .package()
@@ -189,15 +165,10 @@ impl<'a> ResolvedPlan<'a> {
                             .unwrap_or_default()
                             .iter()
                             .any(|row| {
-                                declaring.node_key(&row.declaration).as_ref() == Some(found.node())
+                                row.declaration == candidate.node_id
                             }) || (node.method.name == "model_based_test" && declaring.package().node_kind(&candidate.node_id) == Some(
                                 filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame)));
-                    let clause = declaring.declared_names().into_iter().find_map(|(name, _)| {
-                        let function = declaring.value_function(&name)?;
-                        let body = declaring.value_function_clause(&function)?;
-                        (body.node == *found.node() && body.occurrences.contains(&found))
-                            .then(|| declaring.node_key(&function.node)).flatten()
-                    }).unwrap_or_else(|| found.node().clone());
+                    let (clause, value_bits) = package_callable(package, declaring, &found, node)?;
                     let eligible = state_subject || clause != *found.node()
                         || declaring.package().requirement_items().iter().any(|item| item.claim == candidate.node_id && item.occurrence == node.claim.occurrence);
                     if !eligible {
@@ -207,6 +178,8 @@ impl<'a> ResolvedPlan<'a> {
                         clause,
                         claim: found,
                         state_subject: state_subject && matches!(node.method.name.as_str(), "model_check" | "model_based_test" | "simulate" | "contract_check"),
+                        value_bits,
+                        package_selection: Some(location),
                     }
                 }
             };
@@ -270,6 +243,94 @@ impl<'a> ResolvedPlan<'a> {
         let selected = &self.nodes[index];
         (&selected.claim, &selected.clause, selected.state_subject)
     }
+
+    pub(super) fn consumes_bits(&self, node: &VerificationPlanNode) -> bool {
+        let index = self.document.nodes.iter().position(|candidate| std::ptr::eq(candidate, node))
+            .expect("a consumer belongs to its admitted plan");
+        self.nodes[index].value_bits
+    }
+
+    pub(super) fn package_selection(&self, node: &VerificationPlanNode)
+        -> Option<(&fsl_package::BarePackage<'_>, &filament_contract_model::CheckedNodeId)> {
+        let PlanPackage::Package(package) = &self.owner else { return None };
+        let index = self.document.nodes.iter().position(|candidate| std::ptr::eq(candidate, node))?;
+        let (owner, declaration) = self.nodes[index].package_selection?;
+        let declaring = std::iter::once(package.model.package()).chain(package.model.package().dependency_views()).nth(owner)?;
+        Some((declaring, &declaring.package().resolved_graph().nodes.get(declaration)?.node_id))
+    }
+}
+
+fn package_preflight_failure(package: &str, failure: fsl_eval::simulation::model::PendingPackageForm)
+    -> StageFailure<PlanRefusal> {
+    StageFailure::Refused(PlanRefusal::PackageInput {
+        package: package.to_owned(), failure: Box::new(failure),
+    })
+}
+
+fn package_claim<'p>(
+    package: &PackagePlanInput<'p>, node: &VerificationPlanNode, pointer: &str,
+) -> Result<(&'p fsl_package::BarePackage<'p>, &'p filament_contract_model::CheckedSemanticNodeV2, OccurrenceKey, (usize, usize)), StageFailure<PlanRefusal>> {
+    let root = package.model.package();
+    for (owner, declaring) in std::iter::once(root).chain(root.dependency_views()).enumerate() {
+        for (index, candidate) in declaring.package().resolved_graph().nodes.iter().enumerate() {
+            let key = package.model.prepare_node_key(declaring, &candidate.node_id)
+                .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
+            if node.claim.node.matches_structural(&fsl_package_base::wire_id::structural_id(&key))
+                && candidate.occurrences.contains(&node.claim.occurrence) {
+                return Ok((declaring, candidate, OccurrenceKey::new(key, filament_exact::Origin::new(
+                    filament_exact::Role::new(node.claim.occurrence.role.as_wire()), node.claim.occurrence.ordinal)), (owner, index)));
+            }
+        }
+    }
+    Err(malformed(&format!("{pointer}/claim/occurrence/ordinal"), "the exact selected claim occurrence is absent"))
+}
+
+fn package_callable(
+    package: &PackagePlanInput<'_>, declaring: &fsl_package::BarePackage<'_>,
+    selected: &OccurrenceKey, node: &VerificationPlanNode,
+) -> Result<(filament_exact::NodeKey, bool), StageFailure<PlanRefusal>> {
+    use filament_contract_model::{CheckedNodeKind, CheckedTerm, FunctionForm};
+    for candidate in &declaring.package().resolved_graph().nodes {
+        let key = package.model.prepare_node_key(declaring, &candidate.node_id)
+            .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
+        if !matches!(declaring.package().node_kind(&candidate.node_id),
+            Some(CheckedNodeKind::Function(FunctionForm::PureFunction | FunctionForm::Predicate))) { continue }
+        let CheckedTerm::Aggregate { members, .. } = &candidate.body else { continue };
+        let mut body = None;
+        for member in members {
+            // Every original binding inspection borrows the same funded key owner.
+            package.model.prepare_node_key(declaring, &candidate.node_id)
+                .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
+            if let CheckedTerm::Binding { name, value, .. } = member {
+                if name.kind() == filament_contract_model::CheckedBindingNameKind::Body {
+                    body = Some(value.as_ref());
+                    break;
+                }
+            }
+        }
+        let Some(CheckedTerm::Reference { target }) = body else { continue };
+        let body = package.model.prepare_node_key(declaring, target)
+            .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
+        if key != *selected.node() && body != *selected.node() { continue }
+        let Some(occurrence) = candidate.occurrences.iter().find(|occurrence|
+            occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration) else { continue };
+        let declaration = OccurrenceKey::new(key.clone(), filament_exact::Origin::new(
+            filament_exact::Role::new(occurrence.role.as_wire()), occurrence.ordinal));
+        if node.method.name != "model_based_test" || node.bound.is_none() { return Ok((key, false)) }
+        let function = fsl_package::analysis_view::ValueFunction {
+            node: candidate.node_id.clone(), name: String::new(), declaration: occurrence.clone(),
+        };
+        let parameters = package.model.value_parameters_for(declaring, &function, &declaration)
+            .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
+        let world = package.model.value_world_for(declaring)
+            .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
+        let bits = match parameters {
+            Some(parameters) => super::types_consume_value_bits(parameters.iter().map(|parameter| parameter.value_type.clone()).collect(), world.types())?,
+            None => false,
+        };
+        return Ok((key, bits));
+    }
+    Ok((selected.node().clone(), false))
 }
 
 fn malformed(pointer: &str, reason: &str) -> StageFailure<PlanRefusal> {

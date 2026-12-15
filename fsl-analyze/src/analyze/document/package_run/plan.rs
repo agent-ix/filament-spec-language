@@ -10,6 +10,8 @@ pub(crate) struct PlanStep<'a> {
     pub binding: &'a SubjectBinding<'a>,
     pub node: &'a fsl_package::VerificationPlanNode,
     pub claim: &'a OccurrenceKey,
+    pub declaring: &'a BarePackage<'a>,
+    pub declaration: &'a CheckedNodeId,
     pub index: RequestIndex,
     pub backend: Option<BackendId>,
     pub backend_options: BTreeMap<String, String>,
@@ -32,6 +34,8 @@ pub(crate) fn settle_plan_step(
         binding,
         node,
         claim,
+        declaring,
+        declaration,
         index,
         backend,
         backend_options,
@@ -67,7 +71,7 @@ pub(crate) fn settle_plan_step(
         });
     }
     let reads = ClaimReads {
-        package: input.package(),
+        package: declaring,
         input: Some(input),
         package_bytes: bytes,
         supply,
@@ -80,7 +84,7 @@ pub(crate) fn settle_plan_step(
         source_observation: None,
     };
     let (mut resolved, route, family) =
-        match reads.selected_claim(index, &node.name, claim, &selection)? {
+        match reads.selected_claim(index, &node.name, declaration, claim, &selection, cancel)? {
             Resolution::Claim(claim, route) => {
                 let family = route
                     .as_ref()
@@ -172,8 +176,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         &self,
         index: RequestIndex,
         name: &str,
+        declaration: &CheckedNodeId,
         claim: &OccurrenceKey,
         selection: &ItemSelection,
+        cancel: &Cancel,
     ) -> Result<Resolution<Option<Route<'r>>>, PackageRunError> {
         let declaration = self
             .package
@@ -181,46 +187,49 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             .resolved_graph()
             .nodes
             .iter()
-            .find(|node| self.package.node_key(&node.node_id).as_ref() == Some(claim.node()))
+            .find(|node| node.node_id == *declaration)
             .ok_or(AnalyzeDocumentError::Fault)?;
-        if self
+        let ordinal = claim.origin().ordinal();
+        let selected = if self
             .input
             .is_some_and(|input| input.state_clause(claim.node(), claim.origin()).is_some())
         {
-            return self
-                .state_clause(
-                    index,
-                    name,
-                    &declaration.node_id,
-                    claim.origin().ordinal(),
-                    selection,
-                )
-                .map(|resolved| resolved.map(|()| Some(Route::StateClause)));
-        }
-        if self
+            Named::StateClause { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
+        } else if self
             .package
             .clause_names()
             .iter()
-            .any(|row| self.package.node_key(&row.declaration).as_ref() == Some(claim.node()))
+            .any(|row| row.declaration == declaration.node_id)
         {
-            return self.clause(index, name, claim, selection).map(|resolved| {
-                resolved.map(|route| {
-                    Some(Route::Clause {
-                        subject: route.subject,
-                        protocol: route.protocol,
-                    })
-                })
-            });
-        }
-        self.value(index, name, selection, Some(claim))
-            .map(|resolved| {
-                resolved.map(|target| target.map(|target| Route::Value(Box::new(target))))
-            })
+            Named::Clause { index, name, claim: claim.clone(), selection }
+        } else if declaration.semantic_form.as_ref() == filament_contract_model::ClaimForm::ProbabilisticClaim.as_wire() {
+            Named::Probability { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
+        } else if declaration.semantic_form.as_ref() == filament_contract_model::ClaimForm::Hyperproperty.as_wire() {
+            Named::Hyper { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
+        } else if declaration.step_relation_body().is_some() {
+            Named::Relation { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
+        } else if matches!(self.package.package().term(&declaration.node_id), Some(filament_contract_model::CheckedTerm::Refinement { .. })) {
+            Named::Refinement { index, name, declaration: declaration.node_id.clone(), selection }
+        } else if is_schedulability(self.package, &declaration.node_id) {
+            Named::Schedule { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
+        } else if is_state_graph(self.package, &declaration.node_id) {
+            Named::StateGraph { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
+        } else {
+            Named::Value { index, name, claim: Some(claim.clone()), selection }
+        };
+        self.resolve_named(selected, cancel)
     }
 }
 
 impl<R> Resolution<R> {
-    fn map<T>(self, map: impl FnOnce(R) -> T) -> Resolution<T> {
+    pub(super) fn map_settled(self, map: impl FnOnce(ResolvedItem) -> ResolvedItem) -> Self {
+        match self {
+            Self::Claim(claim, route) => Self::Claim(claim, route),
+            Self::Settled(record) => Self::Settled(map(record)),
+        }
+    }
+
+    pub(super) fn map<T>(self, map: impl FnOnce(R) -> T) -> Resolution<T> {
         match self {
             Self::Claim(claim, route) => Resolution::Claim(claim, map(route)),
             Self::Settled(record) => Resolution::Settled(record),

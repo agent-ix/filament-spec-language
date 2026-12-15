@@ -431,8 +431,9 @@ pub fn plan_consumers(
             consumers.max_trace_length.push(node.name.clone());
         }
         let value_bits = match &plan.owner {
-            PlanPackage::Source(package) => tester && !state_subject && value_clause_consumes_bits(package, node)?,
-            PlanPackage::Package(_) => false,
+            PlanPackage::Source(package) => tester && node.bound.is_some() && !state_subject
+                && value_clause_consumes_bits(package, plan.selected(node).1)?,
+            PlanPackage::Package(_) => tester && !state_subject && plan.consumes_bits(node),
         };
         if value_bits {
             consumers.max_value_bits.push(node.name.clone());
@@ -784,10 +785,13 @@ impl Execution<'_> {
             );
         }
         if let PlanPackage::Package(package) = &self.plan.owner {
+            let (declaring, declaration) = self.plan.package_selection(node)
+                .ok_or_else(|| plan_fault("package-plan-selection"))?;
             let record = crate::analyze::document::settle_plan_step(
                 crate::analyze::document::PlanStep {
                     input: package.model, bytes: package.bytes, supply: package.supply,
                     binding, node, claim: self.plan.selected(node).0,
+                    declaring, declaration,
                     index: RequestIndex::new(index), backend: inputs.backend.clone(),
                     backend_options: inputs.backend_options.clone(), certification: inputs.certification,
                 }, engines, registry, negotiate, *limits, cancel, output_owner,
@@ -1266,20 +1270,18 @@ fn consumes_value_bits(
 
 fn value_clause_consumes_bits(
     package: &CheckedPackage,
-    node: &VerificationPlanNode,
+    clause: &filament_exact::NodeKey,
 ) -> Result<bool, StageFailure<PlanRefusal>> {
-    let Some(claim) = claim(package, node) else {
-        return Err(plan_fault("unknown-plan-claim"));
-    };
-    let graph = package.checker_record();
-    for declared in graph
+    for declaring in std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref)) {
+      let graph = declaring.checker_record();
+      for declared in graph
         .semantic_graph()
         .nodes()
         .filter_map(|node| node.declaration())
         .filter_map(|name| name.last())
     {
         let name = declared.as_str();
-        if fsl_replay::value_check::ValueTarget::select(package, name, &claim).is_ok() {
+        if graph.function_identity(name).as_ref() == Some(clause) {
             let callable = graph
                 .checked()
                 .functions()
@@ -1294,6 +1296,7 @@ fn value_clause_consumes_bits(
                 graph.scope().types(),
             );
         }
+      }
     }
     Ok(false)
 }
