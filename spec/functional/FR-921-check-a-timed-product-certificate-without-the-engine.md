@@ -348,13 +348,16 @@ finite lower document alone SHALL NOT establish `AcceptedInfinite` or an
 exact supremum.
 
 Under a workload the checker SHALL certify only an infinite expected time. It
-computes the set first over the every-scheduler product: the workload is one
-of those schedulers, so an initial state outside the set proves the infinity,
-and the document's `targets` SHALL be among that product's targets. Otherwise,
-on the digital route, it builds its own workload product of the unbounded
-`until` (FR-204's race and weight rules), whose `targets` the document's SHALL
-equal, and computes the set over that product; an initial state in the set
-rejects the document `Malformed`. It refuses as unsupported a claim with a
+SHALL check an admitted digital workload with only Given delays directly on its
+own workload product of the unbounded `until` (FR-204's race and weight rules).
+For other admitted workloads it MAY first compute the set on the
+every-scheduler product. An initial state outside that set proves infinity
+because the workload is one of those schedulers. In that case the document's
+`targets` SHALL be among that product's targets. Otherwise, on the digital
+route the checker SHALL use the workload product. Whenever it uses the
+workload product, the document's `targets` SHALL equal that product's targets
+and the checker SHALL reject the document as `Malformed` if the initial state
+is in the set computed on that product. It refuses as unsupported a claim with a
 fairness set, a region-route workload product, and a predicate that holds at a
 position inside a step but not at its end.
 
@@ -410,7 +413,7 @@ An omitted constant cannot justify a coarser claimed scale.
 | FR-921-AC-4 | `fsl-probability-check`, a separate process with no `fsl-analyze` linkage, accepts the documents of FR-922-AC-1, FR-923-AC-1, FR-924-AC-1 and FR-877-AC-1 from their bytes and the byte provision, and rejects each with one value altered. | Test (TC-2495) |
 | FR-921-AC-5 | For each row of the route admission table and each entry of the locked-run value mapping, EN-5 and the checker each give the route or value the test states by hand, none derived from the shared declaration. | Test (TC-2490) |
 | FR-921-AC-6 | FR-920-AC-5's document with one value row added, or with one ranking row added, is rejected `Malformed`; the document of the proved claim `expected elapsed until holds(c.late) >= 1 ms`, whose least expected time is `10/9 ms`, with its `values` and `ranking` emptied is rejected `Malformed`. | Test (TC-2490) |
-| FR-921-AC-7 | Under a workload, FR-204-AC-24's delay-independent infinite expected-time documents are accepted `AcceptedInfinite` only when the checker independently rebuilds the workload product and proves the target unreachable for every scheduler-chosen free delay, including `ClosesBeforeFiring` and `ManyFreeEnabled`; a false-infinity document for a workload that can reach the target is rejected `Malformed`, and a value row added to a value-free infinity document is rejected. | Test (TC-2490) |
+| FR-921-AC-7 | The checker accepts FR-204-AC-24's delay-independent workload documents as `AcceptedInfinite` only if its independently rebuilt product proves that no policy for the remaining scheduler choices, including free delays, can reach the target almost surely from the initial state. This includes `ClosesBeforeFiring` and `ManyFreeEnabled`. In TC-2490's equal-weight tie at 1 ms, the rebuilt workload product gives `send` probability 1/2 of reaching the target and `toggle` probability 1/2 of preventing it forever, so the checker accepts the infinite expected time. If any such policy can reach the target almost surely, the checker rejects a correctly bound false-infinity document as `Malformed`. It also rejects a value row added to a value-free infinity document. | Test (TC-2490) |
 | FR-921-AC-8 | FR-204-AC-27's document for `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost) <= 0.25` with its initial value set to `1/2` is rejected `InequalityFails`; with one key's window clock `w` raised by 1, and the document of AC-27's `steps ... within 12 ms <= 2` with one key's phase `complete` replaced by `censored`, each is rejected `Malformed` at `values`, naming a state the checker did not rebuild; with `form` set to `deadline` or `elapsed-quantile` it is refused `ObjectiveMismatch`, and with `optimization` set to `minimum` it is refused `OptimizationMismatch`, before any value is read. | Test (TC-2490) |
 | FR-921-AC-9 | The every-scheduler document of TC-709's `Send` for `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]` with `optimization` `workload`, and FR-204-AC-30's (`r = 1`) `>= 0.7` document, whose `optimization` is `minimum`, stating `maximum`, are each refused `OptimizationMismatch` before any value is read. | Test (TC-2490) |
 | FR-921-AC-10 | FR-204-AC-33's `>= 2` document (with `retry`) with one member of the `retry` self-loop valued 0, where the member's best exit gives 1, is rejected `InequalityFails` at that member. | Test (TC-2490) |
