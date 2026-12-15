@@ -103,7 +103,7 @@ pub(super) struct Interned {
 /// owners. Keep the allocator error until projecting the engine refusal.
 #[derive(Debug, thiserror::Error)]
 enum LaneAdmission {
-    #[error("lane storage reached {0:?} at {1}")]
+    #[error("lane storage reached {} at {}", .0.as_str(), .1)]
     Limit(ModelCheckLimit, u64),
     #[error("could not reserve {requested} bytes for lane sets: {source}")]
     Allocation {
@@ -766,6 +766,54 @@ mod tests {
             instance,
             removed: true,
         })
+    }
+
+    #[trace("FR-255-AC-12")]
+    #[test]
+    fn lane_limit_errors_keep_the_stable_name_and_original_bound() {
+        let mut store = LaneStore::default();
+        store
+            .bounded(vec![lane(0, b"", b"", None)], 1, u64::MAX)
+            .expect("first set fits");
+        let retained = store.bytes();
+        for (limit, ceiling, kind, name, setting, bound) in [
+            (
+                1,
+                u64::MAX,
+                ModelCheckLimit::MaxAutomatonStates,
+                "max_automaton_states",
+                "model_check.max_automaton_states",
+                1,
+            ),
+            (
+                2,
+                37,
+                ModelCheckLimit::SpillMemoryBytes,
+                "spill_memory_bytes",
+                "model_check.spill_memory_ceiling_bytes",
+                37,
+            ),
+        ] {
+            let Err(error) = store.bounded(vec![lane(1, b"", b"", None)], limit, ceiling) else {
+                panic!("expected denial of the second set");
+            };
+            assert_eq!(store.bytes(), retained);
+            assert_eq!(
+                error.to_string(),
+                format!("lane storage reached {name} at {bound}")
+            );
+            assert!(std::error::Error::source(&error).is_none());
+            let LaneAdmission::Limit(actual, value) = error else {
+                panic!("expected a typed lane limit");
+            };
+            assert_eq!((actual, value), (kind, bound));
+            assert_eq!((actual.as_str(), actual.setting()), (name, setting));
+        }
+        let full = LaneAdmission::Limit(ModelCheckLimit::SpillMemoryBytes, u64::MAX);
+        assert_eq!(
+            full.to_string(),
+            "lane storage reached spill_memory_bytes at 18446744073709551615"
+        );
     }
 
     /// FR-338 "Capture vectors and bound instances": two lane sets that
