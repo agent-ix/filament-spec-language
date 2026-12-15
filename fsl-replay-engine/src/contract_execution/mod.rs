@@ -27,6 +27,8 @@
 mod derive;
 mod selection;
 pub mod refinement_kernel;
+mod report;
+pub use report::{check_contract_record, ContractReport};
 pub use derive::ContractTarget;
 pub use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
 pub use selection::{select_contract, select_package_contract};
@@ -523,18 +525,6 @@ fn open<'a>(
     ModelSystem::new(request.subject.clone())
         .map(|system| (system, None))
         .map_err(|_| ContractRefusal::Admission)
-}
-
-/// What the arm reports for one item.
-#[doc(hidden)]
-pub enum ContractReport<E> {
-    /// The arm's finding.
-    Found(ContractOutcome<E>),
-    /// An arm `unsupported` outcome.
-    Unsupported(ContractForm, ContractCheckUnsupported),
-    /// An arm `unsupported` outcome: the item reads other models; the
-    /// context model's name, then each other model's.
-    CrossModelState(ContractForm, Vec<String>),
 }
 
 /// The target of an executable refinement simulation over its route-owned
