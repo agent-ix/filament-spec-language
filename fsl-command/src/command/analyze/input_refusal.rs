@@ -5,16 +5,16 @@ use super::*;
 use ix_trace_rs::implements;
 
 /// Missing package forms can still use source settlement. An imported use
-/// refusal or an original preparation stop is final for this request.
+/// refusal or a preparation failure is final, including codec errors that
+/// have no native stop.
 #[implements("FR-531-AC-69", "FR-940-AC-67")]
 pub(super) fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
     use fsl_eval::simulation::model::PendingPackageForm;
     match failure {
         PackageRunError::Pending(_) => true,
-        PackageRunError::Input(PendingPackageForm::ImportedUse(_)) => false,
-        PackageRunError::Input(PendingPackageForm::Preparation(failure)) => {
-            failure.stop().is_none()
-        }
+        PackageRunError::Input(
+            PendingPackageForm::ImportedUse(_) | PendingPackageForm::Preparation(_),
+        ) => false,
         PackageRunError::Input(PendingPackageForm::World(failure)) => {
             !matches!(failure.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(_))
         }
@@ -168,6 +168,44 @@ mod tests {
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_package::input_preparation::InputPreparation;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-940-AC-67", "FR-940-AC-76")]
+    fn codec_resource_failures_are_terminal_but_missing_forms_allow_source() {
+        use fsl_package::input_preparation::InputPreparationFailure;
+        use fsl_package_base::wire_id::WireGraphPreparationError as Codec;
+
+        let allocation = Vec::<u8>::new().try_reserve(usize::MAX).unwrap_err();
+        for codec in [Codec::Allocation(allocation), Codec::SizeOverflow] {
+            let failure = InputPreparationFailure::Codec(codec);
+            assert!(failure.stop().is_none());
+            let original = failure.to_string();
+            let error = PackageRunError::Input(PendingPackageForm::Preparation(Box::new(failure)));
+            assert!(!admitted_forms_do_not_cover(&error));
+            let RunCause::AnalyzePackage {
+                code,
+                cause,
+                message,
+                ..
+            } = package_run_cause(error, "test")
+            else {
+                panic!("codec failures must retain their package cause");
+            };
+            assert_eq!(code, fsl_foundation::Code::ResourceExhausted);
+            assert_eq!(cause, None);
+            assert_eq!(message, original);
+        }
+
+        let missing = PackageRunError::Input(PendingPackageForm::Form {
+            form: fsl_package::UnreadModelForm::TimedGuardFamilies,
+            node: fsl_package::CheckedNodeId {
+                package: "test".into(),
+                path: Vec::new(),
+                ordinal: 1,
+            },
+        });
+        assert!(admitted_forms_do_not_cover(&missing));
+    }
 
     #[test]
     #[trace("FR-531-AC-69", "FR-940-AC-67")]
