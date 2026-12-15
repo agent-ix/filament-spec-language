@@ -6316,6 +6316,143 @@ mod tests {
         }
     }
 
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_cause1_cfg_test_file_is_not_production_use() {
+        let root = workspace_use_fixture("#[cfg(test)] mod checks;", "");
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "pub struct Report { pub value: usize } pub fn parse() {}",
+        )
+        .expect("provider");
+        fs::write(
+            root.path().join("consumer/src/checks.rs"),
+            "fn check() { let _ = provider::Report { value: 1 }; provider::parse(); }",
+        )
+        .expect("test module");
+        let scan = scan_public_surface(root.path()).expect("test-only scan");
+        for (kind, path) in [("field", "Report::value"), ("function", "parse")] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: path.into(),
+            };
+            assert!(
+                scan.unused.contains_key(&key),
+                "test-only file must not credit production use of {path}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_cause2_inferred_iterator_receiver_preserves_field_use() {
+        let root = workspace_use_fixture("fn inspect(part: &provider::Part) { for family in part.families.iter().rev() { let _ = family.domain; } }", "");
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "pub struct Family { pub domain: usize } pub struct Part { pub families: Vec<Family> }",
+        )
+        .expect("provider");
+        let scan = scan_public_surface(root.path()).expect("receiver scan");
+        let key = ApiKey {
+            package: "provider".into(),
+            kind: "field".into(),
+            path: "Family::domain".into(),
+        };
+        assert!(
+            !scan.unused.contains_key(&key),
+            "declared Vec element through iter/rev must retain its exact field owner"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_cause3_gated_module_keeps_foreign_support_consumers() {
+        let root = workspace_use_fixture(
+            "",
+            "fn test_helper() { let _ = provider::support::fixture(); }",
+        );
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "#[cfg(any(feature = \"test-support\", test))] pub mod support;",
+        )
+        .expect("provider");
+        fs::write(root.path().join("provider/src/support.rs"), "pub enum Cause { Built } pub fn fixture() -> Cause { Cause::Built } pub fn unused() {}").expect("support module");
+        let scan = scan_public_surface(root.path()).expect("gated scan");
+        let unused = ApiKey {
+            package: "provider".into(),
+            kind: "function".into(),
+            path: "support::unused".into(),
+        };
+        assert!(
+            scan.unused.contains_key(&unused),
+            "genuinely unused gated item remains reported"
+        );
+        for (kind, path) in [
+            ("enum", "support::Cause"),
+            ("variant", "support::Cause::Built"),
+            ("function", "support::fixture"),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: path.into(),
+            };
+            assert!(
+                !scan.unused.contains_key(&key),
+                "foreign test consumer of gated API must retain {path}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_cause3_excluded_fuzz_support_boundary_requires_disposition() {
+        let root = workspace_use_fixture("", "");
+        fs::write(root.path().join("Cargo.toml"), "[workspace]\nmembers = [\"provider\", \"consumer\"]\nexclude = [\"fuzz\"]\nresolver = \"2\"\n").expect("workspace");
+        fs::write(root.path().join("provider/src/lib.rs"), "#[cfg(any(feature = \"test-support\", test))] pub mod support { pub fn fuzzed() {} pub fn unused() {} }").expect("provider");
+        fs::create_dir_all(root.path().join("fuzz/src")).expect("fuzz directory");
+        fs::write(root.path().join("fuzz/Cargo.toml"), "[package]\nname = \"fuzz\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").expect("fuzz manifest");
+        fs::write(
+            root.path().join("fuzz/src/lib.rs"),
+            "pub fn fuzz() { provider::support::fuzzed(); }",
+        )
+        .expect("fuzz consumer");
+        let scan = scan_public_surface(root.path()).expect("excluded fuzz scan");
+        for path in ["support::fuzzed", "support::unused"] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "function".into(),
+                path: path.into(),
+            };
+            assert!(
+                scan.unused.contains_key(&key),
+                "current product-workspace boundary excludes fuzz support use of {path}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_cause4_locally_constructed_foreign_consumed_enum_variant_is_used() {
+        let root = workspace_use_fixture("fn inspect(_: &provider::Cause) {}", "");
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "pub enum Cause { Built, Dormant } pub fn make() -> Cause { Cause::Built }",
+        )
+        .expect("provider");
+        let scan = scan_public_surface(root.path()).expect("enum scan");
+        let key = ApiKey {
+            package: "provider".into(),
+            kind: "variant".into(),
+            path: "Cause::Built".into(),
+        };
+        assert!(
+            !scan.unused.contains_key(&key),
+            "locally constructed variant of a foreign-consumed enum is used"
+        );
+    }
+
     fn workspace_use_fixture(source: &str, integration: &str) -> tempfile::TempDir {
         let root = tempfile::tempdir().expect("fixture root");
         let write = |relative: &str, contents: &str| {
