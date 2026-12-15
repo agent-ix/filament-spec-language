@@ -101,6 +101,8 @@ pub(crate) struct CandidateCount {
     used: u64,
     max: Option<u64>,
     cancel: Option<filament_exact::Cancel>,
+    /// Original cancellation before lowering a candidate stop to a meter limit.
+    pub(crate) cancelled: Option<filament_exact::CancelCause>,
     request_meter: Option<std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>>,
     work_meter: Option<filament_exact::Meter>,
     diagnostic_stop: Option<super::DiagnosticStopSlot>,
@@ -113,6 +115,7 @@ impl CandidateCount {
             used: 0,
             max: Some(max),
             cancel: None,
+            cancelled: None,
             request_meter: None,
             work_meter: None,
             diagnostic_stop: None,
@@ -134,6 +137,7 @@ impl CandidateCount {
                 .as_ref()
                 .map(|_| system.limits.max_candidates),
             cancel: system.evaluation_cancel(cancel),
+            cancelled: None,
             request_meter: Some(system.shared_meter.clone()),
             work_meter: None,
             diagnostic_stop: system
@@ -172,16 +176,14 @@ impl CandidateCount {
         }
     }
 
-    #[implements("FR-226-AC-13")]
-    fn accounting_stop(&self, incomplete: filament_exact::Incomplete) -> ExpansionStop {
+    #[implements("FR-226-AC-13", "FR-941-AC-16")]
+    fn accounting_stop(&mut self, incomplete: filament_exact::Incomplete) -> ExpansionStop {
+        use filament_exact::Cancel;
         use fsl_foundation::budget::BudgetStop;
 
         let limit = ExpansionLimit::EvaluationMeter(incomplete.limit_kind);
-        let cause = match self
-            .cancel
-            .as_ref()
-            .and_then(filament_exact::Cancel::tripped)
-        {
+        self.cancelled = self.cancel.as_ref().and_then(Cancel::tripped);
+        let cause = match self.cancelled {
             Some(source) => BudgetStop::Cancelled(source),
             None => BudgetStop::Accounting(incomplete),
         };
@@ -249,24 +251,20 @@ impl CandidateCount {
         budget
     }
 
-    #[implements("FR-226-AC-13")]
-    fn poll_cancel(&self) -> Result<(), ExpansionStop> {
-        if self
-            .cancel
-            .as_ref()
-            .is_some_and(filament_exact::Cancel::poll)
-        {
-            if let Some(source) = self.cancel.as_ref().and_then(filament_exact::Cancel::cause) {
-                self.remember_diagnostic_stop(fsl_foundation::budget::BudgetStop::Cancelled(
-                    source,
-                ));
-            }
-            Err(exhausted(ExpansionLimit::EvaluationMeter(
-                filament_exact::LimitKind::WorkUnits,
-            )))
-        } else {
-            Ok(())
+    #[implements("FR-226-AC-13", "FR-941-AC-16")]
+    fn poll_cancel(&mut self) -> Result<(), ExpansionStop> {
+        use filament_exact::{Cancel, LimitKind};
+        use fsl_foundation::budget::BudgetStop;
+        if !self.cancel.as_ref().is_some_and(Cancel::poll) {
+            return Ok(());
         }
+        self.cancelled = self.cancel.as_ref().and_then(Cancel::cause);
+        if let Some(source) = self.cancelled {
+            self.remember_diagnostic_stop(BudgetStop::Cancelled(source));
+        }
+        Err(exhausted(ExpansionLimit::EvaluationMeter(
+            LimitKind::WorkUnits,
+        )))
     }
 }
 

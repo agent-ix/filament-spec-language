@@ -417,6 +417,29 @@ impl<'a> AbstractProtocolSystem<'a> {
         }
     }
 
+    /// Cycle key for the channel-only observer. Systems opened here have
+    /// no message, delivery or effect identity reads.
+    #[implements("FR-578-AC-8", "FR-578-AC-9", "FR-578-AC-10")]
+    pub(super) fn loop_state_key(
+        &self,
+        state: &ProtocolCandidate,
+    ) -> Result<fsl_eval::simulation::StateKey, EncodingRefusal> {
+        match (&self.0.inner, state) {
+            (ProtocolSystemKind::Sc(system), ProtocolCandidate::Sc(state)) => {
+                system.loop_state_key(state)
+            }
+            (ProtocolSystemKind::Tso(system), ProtocolCandidate::Tso(state)) => {
+                system.loop_state_key(state)
+            }
+            (ProtocolSystemKind::Ra(system), ProtocolCandidate::Ra(state)) => {
+                system.loop_state_key(state)
+            }
+            _ => Err(EncodingRefusal::NoEncoding(
+                "protocol candidate belongs to its admitted system".to_owned(),
+            )),
+        }
+    }
+
     /// Canonical identity bytes of one abstract protocol transition.
     pub fn transition_key(
         &self,

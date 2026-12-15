@@ -132,15 +132,16 @@ pub struct QualifyInputs<'a> {
     /// line offers none.
     #[cfg(feature = "test-support")]
     pub parity_count: Option<u64>,
-    /// Keep the test-support lifetime well-formed in normal builds.
-    #[cfg(not(feature = "test-support"))]
-    pub _marker: std::marker::PhantomData<&'a ()>,
+    /// Optional cancellation handle shared by all selected vector operations.
+    /// Without one, qualification creates a fresh handle for this invocation.
+    pub cancel: Option<&'a fsl_replay::Cancel>,
 }
 
 impl QualifyInputs<'_> {
     /// Inputs for `fspec` and `operands`, with no test-only replacement. A
     /// consumer outside this crate cannot tell which fields feature
     /// unification compiled in, so it builds the inputs here.
+    #[implements("FR-350-AC-85", "FR-350-AC-86")]
     pub fn new(fspec: PathBuf, operands: Vec<OsString>) -> Self {
         Self {
             fspec,
@@ -151,8 +152,7 @@ impl QualifyInputs<'_> {
             parity: None,
             #[cfg(feature = "test-support")]
             parity_count: None,
-            #[cfg(not(feature = "test-support"))]
-            _marker: std::marker::PhantomData,
+            cancel: None,
         }
     }
 }
@@ -224,6 +224,7 @@ pub trait NativeAnalysis {
 
     /// Execute one staged specialized request through Driver's provider-aware
     /// public run operation, retaining the original result, sources and error.
+    /// Pass the supplied handle to both cancellation fields of the run request.
     ///
     /// # Errors
     /// The operation's original typed error with its admitted sources.
@@ -387,7 +388,9 @@ pub(crate) fn lifecycle_part(replacement: Option<&[MatrixCell]>) -> PartReport {
 ///
 /// [`crate::error::Error::QualificationRefusal`] for other preflight refusals
 /// and [`crate::error::Error::QualificationScopeRefusal`] for an empty resolved
-/// scope, with its typed cause and locus.
+/// scope, with its typed cause and locus. Cancellation at a selected vector
+/// boundary or during its execution returns [`crate::error::Error::Cancelled`]
+/// with the caller's cause and no verdict or partial results.
 pub fn run(inputs: &QualifyInputs<'_>) -> Result<Outcome> {
     execute(inputs).map(|execution| execution.outcome)
 }
@@ -430,13 +433,21 @@ pub fn execute_with_backends(
 
 /// Run qualification with caller-supplied backend descriptors and analysis host.
 #[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11", "FR-1061-AC-6")]
+#[implements("FR-350-AC-85", "FR-350-AC-86")]
 pub fn execute_with_backends_and_analysis(
     inputs: &QualifyInputs<'_>,
     backends: &[BackendEntry<'_>],
     analysis: Option<&dyn NativeAnalysis>,
 ) -> Result<qualification::Execution> {
-    execute_configured(inputs, backends, |matrix, parity| {
-        qualification::execute_with_host(&inputs.fspec, &inputs.operands, matrix, parity, analysis)
+    execute_configured(inputs, backends, |matrix, parity, cancel| {
+        qualification::execute_with_host(
+            &inputs.fspec,
+            &inputs.operands,
+            matrix,
+            parity,
+            analysis,
+            cancel,
+        )
     })
 }
 
@@ -448,12 +459,13 @@ pub fn execute_with_backends_and_analysis(
 /// As [`execute_with_analysis`]. Native operational faults, intake, projection,
 /// serialization and panic failures are vector tool failures, never policy refusals.
 #[implements("FR-1061-AC-5", "FR-1061-AC-6")]
+#[implements("FR-350-AC-85", "FR-350-AC-86")]
 pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     inputs: &QualifyInputs<'_>,
     analysis: Option<&dyn NativeAnalysis>,
     caller: &C,
 ) -> Result<qualification::Execution> {
-    execute_configured(inputs, &[], |matrix, parity| {
+    execute_configured(inputs, &[], |matrix, parity, cancel| {
         qualification::execute_with_i11_host(
             &inputs.fspec,
             &inputs.operands,
@@ -461,6 +473,7 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
             parity,
             analysis,
             caller,
+            cancel,
         )
     })
 }
@@ -473,16 +486,24 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     "FR-1061-AC-5"
 )]
 #[implements("FR-563-AC-21")]
+#[implements("FR-350-AC-85", "FR-350-AC-86")]
 fn execute_configured(
     inputs: &QualifyInputs<'_>,
     backends: &[BackendEntry<'_>],
     run: impl FnOnce(
         Option<&[MatrixCell]>,
         Option<qualification::ParityRunner<'_>>,
+        &fsl_replay::Cancel,
     ) -> Result<qualification::Execution>,
 ) -> Result<qualification::Execution> {
-    #[cfg(not(feature = "test-support"))]
-    let _ = inputs;
+    let fallback;
+    let cancel = match inputs.cancel {
+        Some(handle) => handle,
+        None => {
+            fallback = fsl_replay::Cancel::new();
+            &fallback
+        }
+    };
     #[cfg(feature = "test-support")]
     let replacement = inputs.matrix.as_deref();
     #[cfg(not(feature = "test-support"))]
@@ -506,5 +527,5 @@ fn execute_configured(
         }
         parity_part_with_backends(backends, &parity_inputs, selection)
     };
-    run(replacement, Some(&run_parity))
+    run(replacement, Some(&run_parity), cancel)
 }

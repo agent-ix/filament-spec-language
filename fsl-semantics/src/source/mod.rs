@@ -34,11 +34,9 @@ pub use fsl_semantics_check::source::{
 };
 pub use fsl_semantics_check::source::{
     package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
-    package_task_sets, PackageTaskRefusal,
+    package_task_sets, PackageTask, PackageTaskRefusal,
 };
 
 pub use fsl_semantics_check::source::{
-    package_declared_task_operation, package_of_source_rows_with_funding,
-    package_schedule_claim_with, package_task_set_with, package_task_time_type_with,
-    PackageTaskFunding, SourceRowFunding,
+    package_declared_task_operation, package_of_source_rows_with_funding, SourceRowFunding,
 };
