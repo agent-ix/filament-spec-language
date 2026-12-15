@@ -174,13 +174,11 @@ use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
 use super::fingerprint::{fingerprint, FingerprintOptions};
-use super::graph::{
-    admit_candidate_from_lookup, drive_fifo, CandidateAdmission, RetainedTransitionSystem,
-};
+use super::graph::{drive_fifo, CandidateAdmission, RetainedTransitionSystem};
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
-use super::spill::{Frontier, Resident, Scratch, SeenSet, StateKeyStore};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
+use fsl_engine_kernel::model_check::spill::{Frontier, Resident, Scratch, SeenSet, StateKeyStore};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
@@ -4065,9 +4063,7 @@ where
     #[cfg(test)]
     fn snapshot_worker_frontier(&mut self, active: usize) {
         let pending = (0..).map_while(|ordinal| {
-            self.queue
-                .peek_at(ordinal)
-                .expect("test frontier reads successfully")
+            Frontier::peek_at(&self.queue, ordinal).expect("test frontier reads successfully")
         });
         let frontier = std::iter::once(active)
             .chain(pending)
@@ -4747,7 +4743,7 @@ where
             .and(self.known.close())
             .and(self.product_identity.close());
         if let Some(keys) = &self.state_keys {
-            first = first.and(keys.close());
+            first = first.and(StateKeyStore::close(keys));
         }
         if let Some(scratch) = &mut self.scratch {
             first = first.and(scratch.remove());
@@ -4965,7 +4961,10 @@ where
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
     fn seed_frontier(&mut self) -> Step<()> {
         if let Some(ceiling) = self.spill_memory_ceiling_bytes {
-            if !Resident::new(Some(ceiling)).fits(product::WORKSPACE) {
+            if Resident::minimum()
+                .checked_add(product::WORKSPACE)
+                .is_none_or(|needed| needed > ceiling)
+            {
                 return Err(Self::stopped(ModelCheckLimit::SpillMemoryBytes, ceiling).into());
             }
         }
@@ -5056,9 +5055,7 @@ where
             }
             let (one, many);
             let batch_positions: &[usize] = if self.spill_memory_ceiling_bytes.is_some() {
-                one = [self
-                    .queue
-                    .peek_at(0)
+                one = [Frontier::peek_at(&self.queue, 0)
                     .map_err(ModelCheckRefusal::SpillStorage)?
                     .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?];
                 &one
@@ -5686,12 +5683,14 @@ where
                 || key == bytes.as_slice(),
                 |fp| fingerprint(fp, key).as_slice() == bytes.as_slice(),
             )),
-            NodeIdentity::Spilled { offset, len } => self
-                .state_keys
-                .as_ref()
-                .ok_or_else(|| fault("a-spilled-node-has-a-key-store"))?
-                .matches(*offset, *len, key)
-                .map_err(ModelCheckRefusal::SpillStorage),
+            NodeIdentity::Spilled { offset, len } => {
+                let keys = self
+                    .state_keys
+                    .as_ref()
+                    .ok_or_else(|| fault("a-spilled-node-has-a-key-store"))?;
+                StateKeyStore::matches(keys, *offset, *len, key)
+                    .map_err(ModelCheckRefusal::SpillStorage)
+            }
         }
     }
 
@@ -5852,7 +5851,7 @@ where
             }
         }
         let uncounted_edge = self.uncounted_edge(&node);
-        let admission = admit_candidate_from_lookup(
+        let admission = fsl_engine_kernel::model_check::graph::admit_candidate_from_lookup(
             existing,
             self.nodes.len(),
             self.limits.limits.max_states,

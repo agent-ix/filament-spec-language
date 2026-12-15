@@ -53,7 +53,7 @@ impl Identity {
     #[implements("FR-126-AC-34")]
     fn append(&mut self, bytes: &[u8]) -> Result<(), SpillStorageError> {
         match &mut self.disk {
-            Some(journal) => journal.append(bytes),
+            Some(journal) => Journal::append(journal, bytes),
             None => {
                 self.memory.extend_from_slice(bytes);
                 Ok(())
@@ -75,7 +75,9 @@ impl Identity {
         seen: &mut SeenSet,
     ) -> Result<Option<usize>, SpillStorageError> {
         if let Some(journal) = &mut self.disk {
-            journal.truncate(0)?;
+            if !Journal::is_empty(journal) {
+                Journal::truncate(journal, 0)?;
+            }
         } else if ceiling.is_some() {
             self.disk = Some(Journal::new(scratch)?);
         } else {

@@ -6,7 +6,7 @@
 mod bounded;
 
 use filament_exact::Cancel;
-use fsl_engine_kernel::model_check::spill::{Frontier, SeenSet, SpillStorageError};
+use fsl_engine_kernel::model_check::spill::{Frontier, Resident, SeenSet, SpillStorageError};
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
@@ -253,8 +253,8 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
             &mut Store::Memory(PendingSearch::new()),
         );
     };
-    let resident = fsl_engine_kernel::model_check::spill::Resident::new(Some(ceiling));
-    let Some(_reservation) = resident.try_reserve(bounded::WORKSPACE) else {
+    let resident = Resident::new(Some(ceiling));
+    let Some(_reservation) = Resident::try_reserve(&resident, bounded::WORKSPACE) else {
         return Ok(PendingFinish::Cut {
             cause: fsl_replay::IncompleteCause::ResourceExhausted,
             limit: Some(fsl_replay::ReachedLimit {
@@ -613,7 +613,6 @@ mod tests {
     #[test]
     fn pending_delivery_minimum_and_recovery_count_only_original_attempts() {
         use crate::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
-        use fsl_engine_kernel::model_check::spill::Resident;
         let minimum = Resident::minimum() + bounded::WORKSPACE;
         assert!(minimum <= 1024);
         with_flow(|subject| {

@@ -46,9 +46,10 @@
 //! closes it; an idle tail ends in the terminal stutter.
 
 use super::fingerprint::{fingerprint, FingerprintOptions};
-use super::spill::{Resident, Scratch, SeenSet, SpillStorageError};
+use super::spill::{Scratch, SeenSet, SpillStorageError};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
+use fsl_engine_kernel::model_check::spill::Resident;
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -906,7 +907,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                             .try_reserve(Resident::nested_index_bytes())
                             .ok_or_else(|| self.limit(ModelCheckLimit::SpillMemoryBytes, bytes))?,
                     )
-                } else if owner.fits(0) {
+                } else if Resident::fits(owner, 0) {
                     None
                 } else {
                     return Err(self.limit(ModelCheckLimit::SpillMemoryBytes, bytes));

@@ -13,7 +13,6 @@ use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_replay::ModelStep;
 use ix_trace_rs::implements;
 
-const ROOT: u64 = u64::MAX;
 const HEADER: u64 = 6 * 8;
 
 // Two checked headers can coexist when verifying a parent, plus the
@@ -56,8 +55,10 @@ impl Record {
             transition: word(journal, at + 32)?,
             key: word(journal, at + 40)?,
         };
+        // Depth zero identifies a root. Its link is its own offset, whereas
+        // every non-root link must name a strictly earlier record.
         let valid_parent = if record.depth == 0 {
-            record.parent == ROOT && record.transition == 0 && record.ordinal == 0
+            record.parent == at && record.transition == 0 && record.ordinal == 0
         } else {
             record.parent < at && record.transition > 0
         };
@@ -123,7 +124,7 @@ impl Bounded {
         let at = journal.len();
         let handle = index(at)?;
         let (parent, depth, ordinal, transition) = match incoming {
-            None => (ROOT, 0, 0, &[][..]),
+            None => (at, 0, 0, &[][..]),
             Some((parent, ordinal, transition)) => {
                 let previous = Record::read(journal, parent as u64, at)?;
                 if previous.root != root as u64 {
@@ -141,10 +142,10 @@ impl Bounded {
             transition.len() as u64,
             key.len() as u64,
         ] {
-            journal.append(&field.to_le_bytes())?;
+            Journal::append(journal, &field.to_le_bytes())?;
         }
-        journal.append(transition)?;
-        journal.append(key)?;
+        Journal::append(journal, transition)?;
+        Journal::append(journal, key)?;
         self.seen
             .insert(identity, handle, Some(self.ceiling), &mut self.scratch)?;
         self.frontier.push_back(handle, &mut self.scratch)
@@ -168,7 +169,7 @@ impl Bounded {
             if cancel.poll() && cancel.cause().is_some() {
                 return Ok(None);
             }
-            journal.append(&at.to_le_bytes())?;
+            Journal::append(journal, &at.to_le_bytes())?;
             let parent = Record::read(journal, record.parent, at)?;
             if parent.root != record.root || parent.depth != record.depth - 1 {
                 return Err(Journal::invalid().into());
@@ -242,7 +243,7 @@ impl Bounded {
             return Err(Journal::invalid().into());
         }
         if journal.len() != end {
-            journal.truncate(end)?;
+            Journal::truncate(journal, end)?;
         }
         Ok(Some((root, state)))
     }

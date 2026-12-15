@@ -10,7 +10,7 @@ use fsl_engine_kernel::model_check::{
     spill::{Scratch, SeenSet, SpillStorageError},
 };
 use fsl_eval::simulation::model::TimedSystem;
-use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay::outcome::accounting::{AccountingError, FingerprintAccounting, ItemAccounting};
 use fsl_replay::{
     DigitalGraphLimit, DigitalStateGraph, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     TerminalValue,
@@ -38,6 +38,10 @@ pub(super) fn explore(
 ) -> Result<DigitalStateGraph, Box<EngineReport>> {
     let search = read.limits.effective_model_check_search();
     let ceiling = search.spill_memory_ceiling_bytes;
+    if ceiling.is_none() && search.fingerprint.is_none() {
+        return fsl_replay::explore_digital_state_graph(timed, max_states, max_transitions, cancel)
+            .map_err(|limit| Box::new(graph_limit_refusal(limit, cancel)));
+    }
     if let Err(value) = admit_spill(ceiling, search.fingerprint, Some(accounting)) {
         return Err(Box::new(EngineReport::Refused(Refusal::Incomplete(
             IncompleteCause::LimitReached {
@@ -114,7 +118,7 @@ pub(super) fn settle_clean(
             TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound {
                 fingerprint_bits: options.bits.get(),
                 fingerprint_seed: options.seed.bytes(),
-                fingerprint_key_inputs: counts.key_inputs(),
+                fingerprint_key_inputs: FingerprintAccounting::key_inputs(counts),
             });
         graph.record.label = fsl_replay::ResultLabel::Inconclusive;
         graph.record.basis = fsl_replay::SettlementBasis::Unsettled;

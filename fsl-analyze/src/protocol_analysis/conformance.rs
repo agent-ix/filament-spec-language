@@ -19,7 +19,9 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
-use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
+use fsl_replay::outcome::accounting::{
+    AccountingError, AccountingSettlement, FingerprintAccounting, ItemAccounting,
+};
 use fsl_replay::outcome::recording_accounting::RecordingAccountingStorage;
 use fsl_replay::outcome::{ProtocolConformanceOutput, RecordingConformanceOutput};
 use fsl_replay::{CounterexampleKind, FamilyPayload, ReplayLimits, TerminalRecord};
@@ -2656,7 +2658,7 @@ fn select_global_report(
     if let Some(fingerprint) = accounting.as_ref().ok().and_then(|item| item.fingerprint()) {
         report
             .terminal
-            .set_fingerprint_collision_inputs(fingerprint.key_inputs());
+            .set_fingerprint_collision_inputs(FingerprintAccounting::key_inputs(fingerprint));
     }
     crate::analyze::EngineReport::GlobalConformance(Box::new(report))
 }
