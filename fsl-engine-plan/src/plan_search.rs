@@ -303,6 +303,9 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
     /// The original canonical encoder stopped under this operation's allowance.
     #[error(transparent)]
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
+    /// The support key's requested capacity is not representable.
+    #[error("plan support key storage stopped: {0:?}")]
+    NativeKeyStorage(filament_exact::IdentityCopyError<std::convert::Infallible>),
     /// A transition key could not be encoded.
     #[error("a transition key could not be encoded")]
     TransitionKey,
@@ -667,7 +670,11 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             distribution::DistributionKeyError::Encoding(original) => {
                 Stop::Error(PlanSearchError::Encoding(original))
             }
-            distribution::DistributionKeyError::State => Stop::Error(PlanSearchError::StateKey),
+            distribution::DistributionKeyError::Capacity { requested } => {
+                Stop::Error(PlanSearchError::NativeKeyStorage(
+                    filament_exact::IdentityCopyError::Capacity { requested },
+                ))
+            }
             distribution::DistributionKeyError::Limit => {
                 Stop::Cause(limit_reached(PlanLimit::MaxStateKeyBytes, bound))
             }

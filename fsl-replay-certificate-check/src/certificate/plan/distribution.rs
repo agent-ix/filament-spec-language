@@ -15,8 +15,23 @@ use super::types::{PlanOutcome, PlanScenario, RetainedPlanSemanticIncomplete};
 #[derive(Debug)]
 pub(crate) enum DistributionKeyError {
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
-    State,
+    Capacity { requested: usize },
     Limit,
+}
+
+impl From<filament_exact::IdentityCopyError<std::convert::Infallible>> for DistributionKeyError {
+    fn from(original: filament_exact::IdentityCopyError<std::convert::Infallible>) -> Self {
+        use filament_exact::IdentityCopyError;
+        match original {
+            IdentityCopyError::Capacity { requested } => Self::Capacity { requested },
+            IdentityCopyError::Allocation { requested } => {
+                Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested,
+                })
+            }
+            IdentityCopyError::Policy(never) => match never {},
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -425,8 +440,12 @@ pub(crate) fn key(
     scenarios: &[PlanScenario],
     bound: u64,
 ) -> Result<Vec<u8>, DistributionKeyError> {
+    use fsl_foundation::native_allocation::try_grow_vec;
+
     fn append(output: &mut Vec<u8>, bytes: &[u8], bound: u64) -> Result<(), DistributionKeyError> {
-        let length = u64::try_from(bytes.len()).map_err(|_| DistributionKeyError::State)?;
+        let length = u64::try_from(bytes.len()).map_err(|_| DistributionKeyError::Capacity {
+            requested: bytes.len(),
+        })?;
         let needed = u64::try_from(output.len())
             .ok()
             .and_then(|used| used.checked_add(8))
@@ -435,17 +454,23 @@ pub(crate) fn key(
         if needed > bound {
             return Err(DistributionKeyError::Limit);
         }
-        output
-            .try_reserve(8_usize.saturating_add(bytes.len()))
-            .map_err(|_| DistributionKeyError::State)?;
+        let additional = bytes
+            .len()
+            .checked_add(8)
+            .ok_or(DistributionKeyError::Capacity {
+                requested: usize::MAX,
+            })?;
+        try_grow_vec(output, additional)?;
         output.extend_from_slice(&length.to_be_bytes());
         output.extend_from_slice(bytes);
         Ok(())
     }
 
-    let mut encoded_scenarios = Vec::with_capacity(scenarios.len());
+    let mut encoded_scenarios = Vec::new();
+    try_grow_vec(&mut encoded_scenarios, scenarios.len())?;
     for scenario in scenarios {
-        let mut encoded_outcomes = Vec::with_capacity(scenario.outcomes.len());
+        let mut encoded_outcomes = Vec::new();
+        try_grow_vec(&mut encoded_outcomes, scenario.outcomes.len())?;
         for outcome in &scenario.outcomes {
             let (state, _) = system
                 .state_key(&outcome.state, system.identity_limits())
@@ -459,14 +484,14 @@ pub(crate) fn key(
             }
             encoded_outcomes.push(encoded);
         }
-        encoded_outcomes.sort();
+        encoded_outcomes.sort_unstable();
         let mut encoded = Vec::new();
         for outcome in encoded_outcomes {
             append(&mut encoded, &outcome, bound)?;
         }
         encoded_scenarios.push(encoded);
     }
-    encoded_scenarios.sort();
+    encoded_scenarios.sort_unstable();
     let mut encoded = Vec::new();
     for scenario in encoded_scenarios {
         append(&mut encoded, &scenario, bound)?;

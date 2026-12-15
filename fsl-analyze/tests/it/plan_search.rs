@@ -973,6 +973,7 @@ fn search_and_replay_keep_the_original_identity_byte_allowance() {
     use fsl_foundation::diagnostic::EncodingRefusal;
     let world = counter_world();
     let wide = world_system(&world);
+    assert_eq!(wide.identity_limits(), IdentityLimits::default());
     let initial = wide.try_initial().unwrap().remove(0);
     let exact = u64::try_from(
         wide.state_key(
@@ -992,8 +993,18 @@ fn search_and_replay_keep_the_original_identity_byte_allowance() {
         .plan
         .expect("the initial state already reaches the goal");
     for bound in [0, exact - 1, exact, u64::MAX] {
-        let system =
-            world_system(&world).with_identity_limits(IdentityLimits { input_bytes: bound });
+        let identity = IdentityLimits { input_bytes: bound };
+        let mut request = world.subject(&["c"], UNLIMITED).simulation;
+        let native_joins = std::sync::Arc::new(std::sync::Mutex::new(
+            fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX),
+        ));
+        request.input = request
+            .input
+            .with_reference_budget(std::sync::Arc::clone(&native_joins), identity);
+        let system = ModelSystem::new(request).expect("the native model admits");
+        assert_eq!(system.identity_limits(), identity);
+        let (original_owner, _) = system.input().reference_budget().unwrap();
+        assert!(std::sync::Arc::ptr_eq(original_owner, &native_joins));
         let mut rules = Counter::new(&world, &system, 1);
         let searched = run(
             &mut rules,

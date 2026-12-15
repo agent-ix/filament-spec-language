@@ -39,17 +39,21 @@ fn distribution_key(
     system: &ModelSystem<'_>,
     scenarios: &[PlanScenario],
     limits: PlanSearchLimits,
-) -> Result<Option<Vec<u8>>, PlanStopCause> {
+) -> Result<Vec<u8>, PlanStopCause> {
     let bound = limits.get(PlanLimit::MaxStateKeyBytes);
     match super::distribution::key(system, scenarios, bound) {
-        Ok(key) => Ok(Some(key)),
+        Ok(key) => Ok(key),
         Err(super::distribution::DistributionKeyError::Encoding(original)) => Err(native_failure(
             PlanSearchError::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original)),
         )),
         Err(super::distribution::DistributionKeyError::Limit) => {
             Err(limit_reached(PlanLimit::MaxStateKeyBytes, bound))
         }
-        Err(super::distribution::DistributionKeyError::State) => Ok(None),
+        Err(super::distribution::DistributionKeyError::Capacity { requested }) => {
+            Err(native_failure(PlanSearchError::NativeCopy(
+                filament_exact::IdentityCopyError::Capacity { requested },
+            )))
+        }
     }
 }
 
@@ -170,9 +174,9 @@ pub(crate) fn check<R: PlanRules>(
         let scenario = super::distribution::initial(start.clone(), monitors.clone());
         distribution_key(system, std::slice::from_ref(&scenario), limits)?
     } else {
-        Some(state_key(system, &start)?)
+        state_key(system, &start)?
     };
-    let start_key_matches = start_key.as_ref() == Some(&first.key.state);
+    let start_key_matches = start_key == first.key.state;
     if !start_key_matches
         || rules
             .compare_policy_states(&monitors, &first.monitors)
@@ -189,8 +193,8 @@ pub(crate) fn check<R: PlanRules>(
         // entry 0) its parent record names an earlier entry that records
         // the step into it.
         if rules.probabilistic() {
-            let key_matches = distribution_key(system, &entry.scenarios, limits)?
-                .is_some_and(|key| key == entry.key.state);
+            let key_matches =
+                distribution_key(system, &entry.scenarios, limits)? == entry.key.state;
             if !key_matches {
                 return reject(CertificateRule::Closure, index);
             }
@@ -816,9 +820,7 @@ fn check_probabilistic_successors<R: PlanRules>(
         let Some(successor) = entries.get(*target) else {
             return Ok(false);
         };
-        let Some(state_key) = distribution_key(system, &scenarios, limits)? else {
-            return Ok(false);
-        };
+        let state_key = distribution_key(system, &scenarios, limits)?;
         let next_monitors = scenarios
             .first()
             .and_then(|scenario| scenario.outcomes.first())

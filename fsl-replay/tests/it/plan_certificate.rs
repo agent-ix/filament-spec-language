@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
@@ -16,8 +17,8 @@ use fsl_replay::plan_certificate_transport::{
     PlanCertificateEntry, PlanCertificateTransport,
 };
 use fsl_replay::{
-    check_plan_certificate, PlanCertificateCheckRequest, PlanCertificateOutcome,
-    PlanCertificateRule,
+    check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
+    PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -30,22 +31,28 @@ const COUNTER_PACKAGE: &str = "example/plan-counter";
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r64_the_plan_checker_rejects_a_false_infeasibility_certificate() {
-    check_initial_only("false", 0, 1);
+    check_initial_only("false", 0, 1, None);
 }
 
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r64_rejects_a_truncated_closure_at_the_initial_state() {
-    check_initial_only("false", 0, 0);
+    check_initial_only("false", 0, 0, None);
 }
 
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r64_cannot_hide_a_goal_reachable_after_one_step() {
-    check_initial_only("Reach.final.value = 2", 0, 0);
+    check_initial_only("Reach.final.value = 2", 0, 0, None);
 }
 
-fn check_initial_only(goal: &str, min_length: u64, max_length: u64) {
+#[trace("FR-259-AC-7", "FR-755-AC-2")]
+#[test]
+fn r64_inherits_the_checked_subjects_original_identity_bound() {
+    check_initial_only("false", 0, 1, Some(0));
+}
+
+fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bound: Option<u64>) {
     let document = filament_specification::published_file(
         "proposals/planning-v1/fixtures/counter/model.semantic-ir.json",
     )
@@ -151,7 +158,7 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64) {
         result_units: 1 << 30,
         projection_bytes: 1 << 30,
     };
-    let model = ModelSimulationRequest {
+    let mut model = ModelSimulationRequest {
         input: ModelCheckInput::source(&package),
         packages: &packages,
         snapshots: &snapshots,
@@ -170,6 +177,15 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64) {
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
+    if let Some(input_bytes) = identity_bound {
+        model.input = model.input.with_reference_budget(
+            std::sync::Arc::new(std::sync::Mutex::new(fsl_package::NativeJoinBudget::new(
+                u64::MAX,
+                u64::MAX,
+            ))),
+            IdentityLimits { input_bytes },
+        );
+    }
     let subject = fsl_replay::checked_subject(&model, Vec::new()).expect("checked subject");
     let system = ModelSystem::new(model).expect("the checked counter subject admits");
     let initial = system
@@ -222,8 +238,25 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64) {
         budget,
         cancel: &cancel,
         plan_value: None,
-    })
-    .expect("a false claim is a checker verdict");
+    });
+    if let Some(bound) = identity_bound {
+        use fsl_eval::temporal::TemporalRefusal;
+        use fsl_foundation::diagnostic::EncodingRefusal;
+        let Err(PlanCertificateCheckStop::NativeFailure(original)) = result else {
+            panic!("the checker must stop before deciding closure: {result:?}");
+        };
+        let PlanCertificateCheckFailure::Temporal(TemporalRefusal::Encoding(
+            EncodingRefusal::Limit(limit),
+        )) = *original
+        else {
+            panic!("the original identity limit is required: {original:?}");
+        };
+        assert_eq!(limit.setting().name(), "identity.input_bytes");
+        assert_eq!(limit.configured_bound(), bound);
+        assert!(limit.actual() > u128::from(bound));
+        return;
+    }
+    let result = result.expect("a false claim is a checker verdict");
 
     assert_eq!(
         result,

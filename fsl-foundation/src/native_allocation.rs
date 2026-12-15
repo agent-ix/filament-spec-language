@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The ordinary operation's no-quota native allocation policy.
 
-use filament_exact::{Reservation, ReservationDenied};
+use filament_exact::{IdentityCopyError, Reservation, ReservationDenied};
 use ix_trace_rs::implements;
+use std::alloc::Layout;
+use std::convert::Infallible;
 
 /// Permit the original native constructor's allocation without a byte quota.
 ///
@@ -18,4 +20,41 @@ impl Reservation for NoQuotaReservation {
     fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
         Ok(())
     }
+}
+
+/// Ensure room for more entries in an ordinary native buffer.
+///
+/// Establish the requested layout before attempting the actual allocation.
+/// A valid larger layout may be used for amortized growth.
+///
+/// # Errors
+/// Returns the unrepresentable capacity or the original physical request.
+pub fn try_grow_vec<T>(
+    output: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), IdentityCopyError<Infallible>> {
+    let needed = output
+        .len()
+        .checked_add(additional)
+        .ok_or(IdentityCopyError::Capacity {
+            requested: usize::MAX,
+        })?;
+    if needed <= output.capacity() {
+        return Ok(());
+    }
+    let entry_bytes = std::mem::size_of::<T>();
+    Layout::array::<T>(needed).map_err(|_| IdentityCopyError::Capacity {
+        requested: needed.saturating_mul(entry_bytes),
+    })?;
+    let doubled = output.capacity().saturating_mul(2);
+    let target = if doubled > needed && Layout::array::<T>(doubled).is_ok() {
+        doubled
+    } else {
+        needed
+    };
+    output
+        .try_reserve_exact(target - output.len())
+        .map_err(|_| IdentityCopyError::Allocation {
+            requested: target * entry_bytes,
+        })
 }

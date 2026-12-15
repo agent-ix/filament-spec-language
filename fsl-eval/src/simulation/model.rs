@@ -3607,7 +3607,9 @@ impl<'a> ModelSystem<'a> {
             input.read_rewards,
         )?;
         let system = Self {
-            identity: identity_limits(),
+            identity: input
+                .reference_budget()
+                .map_or_else(identity_limits, |(_, identity)| identity),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
                 work_units: worker_request.limits.meter.work_units,
                 output_bytes: emit_limit_values(&worker_request.limits.emit).0,

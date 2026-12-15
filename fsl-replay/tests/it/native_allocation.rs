@@ -19,6 +19,39 @@ mod ring_queue;
 static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
     fsv_failing_allocator::FailingAllocator;
 
+#[trace("FR-286-AC-43")]
+#[test]
+fn key_buffer_growth_retains_the_native_request_and_distinguishes_capacity() {
+    use filament_exact::IdentityCopyError;
+    use fsl_foundation::native_allocation::try_grow_vec;
+
+    let mut buffer = vec![7_u8];
+    let too_large = try_grow_vec(&mut buffer, usize::MAX);
+    assert_eq!(
+        too_large,
+        Err(IdentityCopyError::Capacity {
+            requested: usize::MAX
+        }),
+    );
+    fsv_failing_allocator::arm(0);
+    let refused = try_grow_vec(&mut buffer, 16);
+    let requested = fsv_failing_allocator::disarm().expect("the allocator refused a valid layout");
+    assert_eq!(requested, 17);
+    assert_eq!(refused, Err(IdentityCopyError::Allocation { requested }));
+    assert_eq!(buffer, [7]);
+    let document = OutcomeDocument::native_allocation(Operation::Replay, requested, None);
+    let diagnostic = serde_json::to_value(&document.diagnostics()[0]).unwrap();
+    assert_eq!(diagnostic["code"], "resource_exhausted");
+    assert_eq!(diagnostic["cause"], "allocation-failed");
+    assert_eq!(
+        diagnostic["details"],
+        serde_json::json!({"requested": "17"})
+    );
+    try_grow_vec(&mut buffer, 16).expect("the same layout is admitted on retry");
+    assert!(buffer.capacity() >= 17);
+    assert_eq!(buffer, [7]);
+}
+
 /// The ordinary policy permits the request; the original native allocator
 /// actually refuses it, and the writer retains those physical bytes.
 #[trace("FR-286-AC-43")]
