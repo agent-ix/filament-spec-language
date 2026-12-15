@@ -136,6 +136,12 @@ impl PolicyStateError {
             Self::Invalid => PolicyStateCode::Invalid,
             Self::Instances(_) => PolicyStateCode::Instances,
             Self::IdentityLimit { .. } => PolicyStateCode::IdentityLimit,
+            Self::NativeKey(crate::simulation::model::ModelKeyError::Cancelled(_)) => {
+                PolicyStateCode::Cancelled
+            }
+            Self::NativeKey(crate::simulation::model::ModelKeyError::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(_),
+            )) => PolicyStateCode::IdentityLimit,
             Self::Encoding(_) | Self::NativeKey(_) => PolicyStateCode::Encoding,
         }
     }

@@ -1025,6 +1025,11 @@ impl<'a> CheckedPlanReader<'a> {
             PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Encoding(
                 fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
             ))
+            | PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Origins(
+                fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Allocation {
+                    requested,
+                },
+            ))
             | PolicyStateError::Encoding(filament_canonical::Error::Allocation { requested }) => {
                 let stop = fsl_eval::simulation::ExpansionStop::allocation(requested);
                 RuleStop::NativeConstruction(stop)
