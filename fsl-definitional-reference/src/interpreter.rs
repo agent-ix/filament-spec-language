@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1051's checked-expression interpreter for finite untimed state clauses.
 
+#[cfg(any(test, feature = "test-support"))]
+use filament_checked::model::timed::CheckedTimedModel;
 use std::collections::BTreeMap;
 
 use filament_checked::node::{Arithmetic, Connective, NodeKind, OrderedKind};
