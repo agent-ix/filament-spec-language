@@ -308,6 +308,7 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
             panic!("the authored model_check method retains its temporal form");
         };
         assert_eq!(form.max_depth, Some(6));
+        assert_eq!(form.item_kind, fsl_route::request::ItemKind::Formula);
         assert!(form.proof_bounds.is_empty());
         std::fs::remove_file(root.join("program.native")).unwrap();
         let package_calls = Recording::default();
@@ -325,6 +326,7 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
             panic!("package dispatch retains the authored temporal form");
         };
         assert_eq!(form.max_depth, Some(6));
+        assert_eq!(form.item_kind, fsl_route::request::ItemKind::Formula);
         assert!(form.proof_bounds.is_empty());
         assert_eq!((package_item.options.required, package_item.options.max_cases, &package_item.options.backend_options),
             (source_item.options.required, source_item.options.max_cases, &source_item.options.backend_options));
