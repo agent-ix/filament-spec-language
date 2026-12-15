@@ -2110,6 +2110,7 @@ dependencies = [
  "fsl-model-intake",
  "fsl-package-base",
  "fsl-package-read",
+ "fsl-package-write",
  "fsl-replay-base",
  "fsl-replay-spine",
  "fsl-route",

@@ -295,10 +295,10 @@ mod tests {
     fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind() {
         let world = World::new(
             "profile boundary = \"filament.temporal.event-position.false-extension/v1\";\n\
-             temporal ClockA using boundary over (c: Impl::Counter) clock \"events\" on origin {\n\
+             temporal ClockA using boundary over (c: Impl::Counter) clock \"model-steps\" on origin {\n\
                always[0, 1] holds(c.value >= 0)\n\
              }\n\
-             temporal ClockB using boundary over (c: Impl::Counter) clock \"events\" on origin {\n\
+             temporal ClockB using boundary over (c: Impl::Counter) clock \"model-steps\" on origin {\n\
                always[0, 1] holds(c.value >= -1)\n\
              }",
         );
