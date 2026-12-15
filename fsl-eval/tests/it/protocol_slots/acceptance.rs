@@ -447,7 +447,7 @@ fn ep_snapshot(
         "identity":{"authority":selected.authority, "identity":selected.identity},
         "observation":"current", "model":{"identity":model::PACKAGE},
         "populations":populations,
-        "relationships":[{"relationship":model::id("relationship/otherLinks"),"complete":true,"instances":relationship_target.map(|(population,key)| vec![serde_json::json!({"source":{"population":model::id("otherSpare"),"key":"ghost"},"target":{"population":model::id(population),"key":key}})]).unwrap_or_default()}]
+        "relationships":[{"relationship":model::id("relationship/Other-otherLinks-Other"),"complete":true,"instances":relationship_target.map(|(population,key)| vec![serde_json::json!({"source":{"population":model::id("otherSpare"),"key":"ghost"},"target":{"population":model::id(population),"key":key}})]).unwrap_or_default()}]
     });
     let snapshots = [(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]
         .into_iter()
@@ -887,7 +887,7 @@ fn nested_population_closure_uses_object_fields_then_relationship_ends() {
     assert_eq!(record.record.catalog.code(), "dangling_reference");
     assert_eq!(
         record.record.fields.get("relationship").map(String::as_str),
-        Some(model::id("relationship/otherLinks").as_str())
+        Some(model::id("relationship/Other-otherLinks-Other").as_str())
     );
     assert_eq!(
         record.record.fields.get("object").map(String::as_str),
@@ -4603,7 +4603,7 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
                 }]},
                 {"population": model::id("elsewhereNodes"), "complete": false, "objects": []}
             ],
-            "relationships": [{"relationship": model::id("relationship/otherLinks"), "complete": true, "instances": []}]
+            "relationships": [{"relationship": model::id("relationship/Other-otherLinks-Other"), "complete": true, "instances": []}]
         });
         let package_input = fsl_model_intake::package_input([domain_bytes.as_slice()])
             .expect("domain package input");

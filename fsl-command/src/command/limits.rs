@@ -370,9 +370,15 @@ impl CommandLimits {
     #[must_use]
     #[implements("FR-255-AC-24")]
     #[implements("FR-255-AC-62")]
+    #[implements("FR-255-AC-59")]
     pub fn exposes(&self, setting: Setting) -> bool {
+        Self::operation_exposes(self.operation, setting)
+    }
+
+    #[implements("FR-255-AC-24", "FR-255-AC-59", "FR-255-AC-62")]
+    pub(super) fn operation_exposes(operation: LimitedOperation, setting: Setting) -> bool {
         COMMON.contains(&setting)
-            || match self.operation {
+            || match operation {
                 LimitedOperation::Analyze => {
                     ANALYZE_ONLY.contains(&setting) || ENGINE_SETTINGS.contains(&setting)
                 }
