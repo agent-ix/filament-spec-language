@@ -26,7 +26,7 @@ pub fn grant() -> DiagnosticGrant {
     }
 }
 
-pub fn with_stop<A>(stop: DiagnosticStop) -> TerminalStorage<A> {
+pub fn with_stop(stop: DiagnosticStop) -> TerminalRecord {
     let grant = grant();
     let owner = grant.budget(&filament_exact::Cancel::new());
     let reservation = crate::DiagnosticStreamReservation::new(&owner).unwrap();
@@ -36,7 +36,7 @@ pub fn with_stop<A>(stop: DiagnosticStop) -> TerminalStorage<A> {
         cause,
         usage: owner.usage(),
     });
-    TerminalStorage::<A>::from_value(
+    TerminalRecord::from_value(
         RequestIndex::new(0),
         TerminalValue::Proved {
             basis: ProofBasis::BoundedComplete { depth: 1 },
@@ -233,7 +233,7 @@ fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
         let fields = fields.unwrap();
         let mut expected = json!({"kind":kind,"setting":setting,"bound":"5","actual":"6"});
         assert_eq!(serde_json::to_value(&fields).unwrap(), expected);
-        let record = with_stop::<std::convert::Infallible>(DiagnosticStop::AdmissionIncomplete(
+        let record = with_stop(DiagnosticStop::AdmissionIncomplete(
             Box::new(AdmissionRecord {
                 catalog: pair,
                 fields,
@@ -259,7 +259,7 @@ fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
         let error = serde_json::from_value::<crate::RecordedDiagnosticStream>(wire).unwrap_err();
         assert!(error.to_string().contains("is not registered"), "{error}");
     }
-    let unknown = with_stop::<std::convert::Infallible>(DiagnosticStop::Stopped(
+    let unknown = with_stop(DiagnosticStop::Stopped(
         fsl_foundation::diagnostic::CatalogCode::new(
             "stage_limit_exceeded",
             "unknown-bytes-exceeded",
@@ -273,7 +273,7 @@ fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
 #[test]
 fn empty_incomplete_original_cause_payload_cannot_bypass_input_bound() {
     let make = |value: String| {
-        source(with_stop::<std::convert::Infallible>(DiagnosticStop::Refused(Box::new(
+        source(with_stop(DiagnosticStop::Refused(Box::new(
             fsl_foundation::diagnostic::RefusalRecord::new(
                 CatalogCode::new("invalid_runtime_input", "invalid-value"),
                 std::collections::BTreeMap::from([("path", value)]),
@@ -312,7 +312,7 @@ fn deep_original_kernel_keys_use_admitted_borrowed_measurement_at_exact_input_bo
     for _ in 0..512 {
         key = NodeKey::new("model", vec![filament_exact::PathSegment::Node(key)], 0).unwrap();
     }
-    let input = source(with_stop::<std::convert::Infallible>(DiagnosticStop::KernelRefused(
+    let input = source(with_stop(DiagnosticStop::KernelRefused(
         filament_exact::Refusal::ForeignReference {
             required: filament_exact::UniverseId::new(key.clone()),
             supplied: filament_exact::UniverseId::new(key),

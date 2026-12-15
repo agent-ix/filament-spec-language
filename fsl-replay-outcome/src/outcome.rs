@@ -3895,7 +3895,7 @@ impl OutcomeItem {
     #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    pub fn from_terminal(record: &mut TerminalRecord) -> Self {
+    pub fn from_terminal<A>(record: &mut fsl_replay_base::proof_result::TerminalStorage<A>) -> Self {
         let mut item = Self::terminal_item(record);
         item.load_buffering_diagnostics = take_load_buffering_diagnostics(record);
         item

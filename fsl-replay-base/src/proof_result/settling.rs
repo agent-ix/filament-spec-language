@@ -72,7 +72,7 @@ impl<A> TerminalStorage<A> {
             }
             SettlementWrite::Disagreement(cause) => {
                 let mut disagreement =
-                    Self::from_value(self.request_index, TerminalValue::Inconclusive(cause));
+                    Self::without_backend(self.request_index, TerminalValue::Inconclusive(cause));
                 disagreement.backend = self.backend.take();
                 disagreement.warnings = std::mem::replace(&mut self.warnings, Vec::new().into());
                 disagreement.load_buffering_diagnostics = self.load_buffering_diagnostics.take();
