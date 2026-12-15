@@ -61,6 +61,7 @@ fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> 
 }
 
 #[implements("FR-1039-AC-16", "FR-1039-AC-21", "FR-100-AC-27", "FR-296-AC-5")]
+#[implements("FR-651-AC-4")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run_bytes(
     directory: &Path,
@@ -551,7 +552,15 @@ pub(super) fn run_bytes(
                 Err(cause) => return Err(cause),
             }
         };
+        // Package selections execute here. Stop before admitting another
+        // selection, then settle the prepared prefix in its original order
+        // so a prior internal failure still wins.
+        let stopped = matches!(&execution, ItemExecution::ValueInvariants(Err(cause))
+            if whole_request_failure(cause));
         prepared.push((index, object, execution));
+        if stopped {
+            break;
+        }
     }
 
     let mut batch_slots = Vec::new();
@@ -704,14 +713,31 @@ pub(super) fn run_bytes(
                     fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result),
                     None,
                     None,
-                ) => ItemExecution::ValueInvariants(Ok(value_invariant_items(
-                    result.map_err(|failure| *failure),
-                    batch.package_id.as_ref(),
-                    Some(value_invariant_output_owner(
-                        accounting.as_ref(),
-                        overrides,
-                    )?),
-                )?)),
+                ) => {
+                    use filament_contract_model::CheckedTraversalBudgetError as Budget;
+                    use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
+                    let result = result.map_err(|failure| *failure);
+                    // The table read is item work. A refusal of the program's
+                    // strict read-back still stops the request before execution.
+                    let item_limit = matches!(
+                        &result,
+                        Err(Funding(fsl_package::BareFundingFailure::Budget(
+                            Budget::Exhausted { .. } | Budget::ReadStorageExhausted { .. }
+                        )))
+                    );
+                    let item = value_invariant_items(
+                        result,
+                        batch.package_id.as_ref(),
+                        Some(value_invariant_output_owner(
+                            accounting.as_ref(),
+                            overrides,
+                        )?),
+                    );
+                    match item {
+                        Err(cause) if !item_limit => return Err(cause),
+                        item => ItemExecution::ValueInvariants(item),
+                    }
+                }
                 _ => return Err(RunCause::ItemsFault),
             };
             prepared[slot].2 = execution;
@@ -764,46 +790,14 @@ pub(super) fn run_bytes(
                     }
                     continue;
                 }
-                Err(cause) => {
-                    if whole_request_failure(&cause)
-                        || matches!(
-                            cause,
-                            RunCause::Spine(_) | RunCause::Source(_) | RunCause::Native(_)
-                        )
-                    {
-                        return Err(cause);
-                    }
-                    let error = RunError::new(
-                        fsl_replay::Operation::Execute,
-                        cause,
-                        crate::Sources::default(),
-                    );
-                    let value = error.value().map_err(RunCause::Output)?;
-                    (value, error.category().exit_code())
-                }
+                Err(cause) => item_refusal(cause)?,
             },
             ItemExecution::Run(result) => match *result {
                 Ok(result) if is_internal_item_failure(&result) => {
                     return Err(RunCause::ItemsFault);
                 }
                 Ok(result) => (result.value.as_value().clone(), result.exit_code),
-                Err(cause) => {
-                    if whole_request_failure(&cause)
-                        || matches!(
-                            cause,
-                            RunCause::Spine(_) | RunCause::Source(_) | RunCause::Native(_)
-                        )
-                    {
-                        return Err(cause);
-                    }
-                    let error = RunError::new(
-                        fsl_replay::Operation::Execute,
-                        cause,
-                        crate::Sources::default(),
-                    );
-                    let value = error.value().map_err(RunCause::Output)?;
-                    (value, error.category().exit_code())
-                }
+                Err(cause) => item_refusal(cause)?,
             },
             ItemExecution::Batch { .. } => return Err(RunCause::ItemsFault),
         };
@@ -1094,7 +1088,16 @@ fn value_invariant_items(
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Join(refusal)) => {
             Err(super::analyze::dependency_join_cause(refusal))
         }
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => Err(super::analyze::preparation_cause(original)),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => {
+            use filament_contract_model::CheckedTraversalBudgetError;
+            use fsl_package::input_preparation::InputPreparationStop;
+            match original.stop() {
+                Some(InputPreparationStop::Cancelled(cause)
+                    | InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled { cause, .. })) =>
+                    Err(cancelled_cause(cause)),
+                _ => Err(super::analyze::preparation_cause(original)),
+            }
+        }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(super::analyze::package_input_refusal(fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original), package_id.map(|package| package.name.as_ref()).unwrap_or_default())),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
             super::settle::pending_form_cause(&refusal, "/items/selections"),
@@ -1494,6 +1497,25 @@ fn more_severe(left: u8, right: u8) -> u8 {
     }
 }
 
+#[implements("FR-651-AC-3", "FR-651-AC-4")]
+fn item_refusal(cause: RunCause) -> Result<(Value, u8)> {
+    if whole_request_failure(&cause)
+        || matches!(
+            cause,
+            RunCause::Spine(_) | RunCause::Source(_) | RunCause::Native(_)
+        )
+    {
+        return Err(cause);
+    }
+    let error = RunError::new(
+        fsl_replay::Operation::Execute,
+        cause,
+        crate::Sources::default(),
+    );
+    let value = error.value().map_err(RunCause::Output)?;
+    Ok((value, error.category().exit_code()))
+}
+
 fn whole_request_failure(cause: &RunCause) -> bool {
     match cause {
         RunCause::SpineRun(refusal) => matches!(
@@ -1770,26 +1792,102 @@ mod tests {
         );
     }
     #[test]
+    #[trace("FR-255-AC-66")]
+    fn invariant_table_funding_retains_the_native_first_unpaid_charge() {
+        use filament_contract_model::{
+            CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
+            NativeJoinLocusSource,
+        };
+        use fsl_foundation::Setting;
+        use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
+        for (kind, setting) in [
+            (NativeJoinChargeKind::Work, Setting::I2WorkUnits),
+            (NativeJoinChargeKind::Storage, Setting::I2NativeJoinStorage),
+        ] {
+            let cancel = filament_exact::Cancel::new();
+            let mut budget = NativeJoinBudget::new(7, 7);
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "type-invariant",
+            };
+            let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
+            input.work(3).unwrap();
+            input.storage(3, 3).unwrap();
+            let charge = match kind {
+                NativeJoinChargeKind::Work => input.work(5),
+                NativeJoinChargeKind::Storage => input.storage(5, 5),
+            };
+            let InputPreparationStop::Native(stop) = charge.unwrap_err() else {
+                panic!("expected a native denial");
+            };
+            let CheckedTraversalBudgetError::Exhausted {
+                denied,
+                bound,
+                paid,
+                locus: at,
+            } = stop
+            else {
+                panic!("expected a first unpaid charge");
+            };
+            assert_eq!(at, locus);
+            assert_eq!((denied.kind, denied.amount, bound), (kind, 5, 7));
+            assert_eq!((paid.work, paid.storage), (3, 3));
+            let failure = fsl_package::BareFundingFailure::Budget(stop);
+            let error = value_invariant_items(
+                Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(
+                    failure,
+                )),
+                None,
+                None,
+            )
+            .unwrap_err();
+            assert!(!whole_request_failure(&error));
+            let RunCause::AnalyzePackage {
+                code,
+                cause,
+                message,
+                ..
+            } = error
+            else {
+                panic!("expected the table-read stage limit");
+            };
+            assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
+            assert!(cause.is_none());
+            assert!(message.contains(&format!("{setting}: type invariant table read")));
+            assert_eq!(budget.first_unpaid(), Some(denied));
+            assert_eq!(budget.consumed(), paid);
+        }
+    }
+
+    #[test]
     #[trace("FR-940-AC-67")]
     fn value_invariant_items_preserve_the_original_input_preparation_catalog() {
-        use fsl_package::input_preparation::{InputPreparation, InputPreparationFailure};
+        use fsl_package::input_preparation::{
+            InputPreparation, InputPreparationFailure, InputPreparationStop,
+        };
         for cancelled in [false, true] {
             let mut original = filament_contract_model::NativeJoinBudget::new(3, 100);
             let cancel = filament_exact::Cancel::new();
-            if cancelled {
-                cancel.cancel(filament_exact::CancelCause::Deadline);
-            }
-            let stop = InputPreparation::new(
+            let mut input = InputPreparation::new(
                 Some(&mut original),
                 &cancel,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "value-invariant-input",
                 },
-            )
-            .work(4)
-            .unwrap_err();
-            let failure = InputPreparationFailure::Stop(stop);
+            );
+            input.work(1).unwrap();
+            input.storage(2, 2).unwrap();
+            if cancelled {
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+            }
+            let stop = input.work(4).unwrap_err();
+            let paid = original.consumed();
+            assert_eq!((paid.work, paid.storage), (1, 2));
+            assert_eq!(original.first_unpaid().is_none(), cancelled);
+            let failure = InputPreparationFailure::Graph(
+                fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
+            );
             let (expected_code, expected_cause) = failure.catalog();
             let error = value_invariant_items(
                 Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(
@@ -1799,6 +1897,20 @@ mod tests {
                 None,
             )
             .unwrap_err();
+            assert_eq!(original.consumed(), paid);
+            assert_eq!(whole_request_failure(&error), cancelled);
+            assert_eq!(error.code(), expected_code);
+            if cancelled {
+                let RunCause::SpineRun(refusal) = error else {
+                    panic!("a cancelled graph read stops the request");
+                };
+                assert_eq!(refusal.execution_cause(), expected_cause);
+                assert!(matches!(
+                    *refusal,
+                    fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Deadline)
+                ));
+                continue;
+            }
             let RunCause::AnalyzePackage {
                 code,
                 cause,
@@ -1810,18 +1922,22 @@ mod tests {
             };
             assert_eq!(code, expected_code);
             assert_eq!(cause.as_deref(), expected_cause);
-            assert_eq!(
-                code,
-                if cancelled {
-                    fsl_foundation::Code::Cancelled
-                } else {
-                    fsl_foundation::Code::StageLimitExceeded
-                }
-            );
-            if !cancelled {
-                assert!(message.contains("bound: 3"), "{message}");
-            }
+            assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
+            assert!(message.contains("bound: 3"), "{message}");
         }
+        let direct = InputPreparationFailure::Stop(InputPreparationStop::Cancelled(
+            filament_exact::CancelCause::Requested,
+        ));
+        let error = value_invariant_items(
+            Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(
+                direct,
+            )),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(error, RunCause::SpineRun(stop)
+            if matches!(*stop, fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Requested))));
     }
     #[test]
     #[trace("FR-940-AC-67")]
