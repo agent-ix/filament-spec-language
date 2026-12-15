@@ -1166,11 +1166,11 @@ fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
             let (setting, attempted_total) = match denied.kind {
                 NativeJoinChargeKind::Work => (
                     fsl_foundation::Setting::I2WorkUnits,
-                    u128::from(paid.work) + denied.amount,
+                    u128::from(paid.work).saturating_add(denied.amount),
                 ),
                 NativeJoinChargeKind::Storage => (
                     fsl_foundation::Setting::I2NativeJoinStorage,
-                    u128::from(paid.storage) + denied.amount,
+                    u128::from(paid.storage).saturating_add(denied.amount),
                 ),
             };
             native_join_limit(setting, *bound, attempted_total)
@@ -1863,17 +1863,87 @@ mod tests {
             )
             .unwrap_err();
             assert!(!whole_request_failure(&error));
-            let RunCause::AnalyzePackage {
-                code,
-                cause,
-                message,
-                ..
-            } = error
-            else {
-                panic!("expected the table-read stage limit");
+            let RunCause::NativeJoinLimit { limit, message } = error else {
+                panic!("expected the typed native table-read limit: {error:?}");
             };
-            assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
-            assert!(cause.is_none());
+            assert_eq!(limit.setting(), setting);
+            assert_eq!(limit.kind(), setting.kind());
+            assert_eq!(limit.configured_bound(), 7);
+            assert_eq!(limit.actual(), 8);
+            assert!(message.contains(&format!("{setting}: type invariant table read")));
+            assert_eq!(budget.first_unpaid(), Some(denied));
+            assert_eq!(budget.consumed(), paid);
+        }
+    }
+
+    #[test]
+    #[trace("FR-255-AC-66")]
+    fn invariant_table_funding_saturates_the_native_attempted_total() {
+        use filament_contract_model::{
+            CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
+            NativeJoinLocusSource,
+        };
+        use fsl_foundation::{diagnostic::LimitKind, Setting};
+        use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
+        for (kind, setting, expected_kind) in [
+            (
+                NativeJoinChargeKind::Work,
+                Setting::I2WorkUnits,
+                LimitKind::WorkBudget,
+            ),
+            (
+                NativeJoinChargeKind::Storage,
+                Setting::I2NativeJoinStorage,
+                LimitKind::LogicalStorage,
+            ),
+        ] {
+            let cancel = filament_exact::Cancel::new();
+            let mut budget = NativeJoinBudget::new(1, 1);
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "type-invariant",
+            };
+            let stop = {
+                let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
+                let charge = match kind {
+                    NativeJoinChargeKind::Work => {
+                        input.work(1).unwrap();
+                        input.work(u128::MAX)
+                    }
+                    NativeJoinChargeKind::Storage => {
+                        input.storage(1, 1).unwrap();
+                        input.storage(u128::MAX, 0)
+                    }
+                };
+                let InputPreparationStop::Native(stop) = charge.unwrap_err() else {
+                    panic!("expected a native denial");
+                };
+                stop
+            };
+            let CheckedTraversalBudgetError::Exhausted {
+                denied,
+                bound,
+                paid,
+                locus: at,
+            } = stop
+            else {
+                panic!("expected a first unpaid charge");
+            };
+            assert_eq!(at, locus);
+            assert_eq!((denied.kind, denied.amount, bound), (kind, u128::MAX, 1));
+            match kind {
+                NativeJoinChargeKind::Work => assert_eq!((paid.work, paid.storage), (1, 0)),
+                NativeJoinChargeKind::Storage => assert_eq!((paid.work, paid.storage), (0, 1)),
+            }
+            let failure = fsl_package::BareFundingFailure::Budget(stop);
+            let error = funding_cause(&failure);
+            let RunCause::NativeJoinLimit { limit, message } = error else {
+                panic!("expected the typed native table-read limit: {error:?}");
+            };
+            assert_eq!(limit.setting(), setting);
+            assert_eq!(limit.kind(), expected_kind);
+            assert_eq!(limit.configured_bound(), 1);
+            assert_eq!(limit.actual(), u128::MAX);
             assert!(message.contains(&format!("{setting}: type invariant table read")));
             assert_eq!(budget.first_unpaid(), Some(denied));
             assert_eq!(budget.consumed(), paid);
