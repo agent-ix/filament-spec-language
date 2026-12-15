@@ -8912,6 +8912,7 @@ fn digital_workload_choices(
             edges_per_function.saturating_add(u64::try_from(widest).unwrap_or(u64::MAX));
     }
     let edges = functions.saturating_mul(edges_per_function.max(1));
+    let edge_limit = u64::try_from(run.limits.edges).unwrap_or(u64::MAX);
     if functions > 1 && edges > edge_limit {
         return Err(ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::Edges,
