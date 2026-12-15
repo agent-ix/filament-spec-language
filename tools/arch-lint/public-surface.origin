@@ -8114,6 +8114,7 @@ origin	fsl-qualification	field	qualification::VectorApplicability::consumer_type
 origin	fsl-qualification	field	qualify::PartReport::failures
 origin	fsl-qualification	field	qualify::PartReport::part
 origin	fsl-qualification	field	qualify::PartReport::result
+# QSL-4331 cec14c6c and edf1363f. Driver src/qualification.rs and tests/common/native_qualification.rs must adopt the handle and cancellation error at pin intake.
 origin	fsl-qualification	field	qualify::QualifyInputs::_marker
 origin	fsl-qualification	field	qualify::QualifyInputs::fspec
 origin	fsl-qualification	field	qualify::QualifyInputs::operands
@@ -8363,6 +8364,7 @@ origin	fsl-qualification	reexport	EngineItem::Schedulability
 origin	fsl-qualification	reexport	EngineItem::Statistical
 origin	fsl-qualification	reexport	EngineItem::UnsupportedClause
 origin	fsl-qualification	reexport	Error
+origin	fsl-qualification	reexport	Error::Cancelled
 origin	fsl-qualification	reexport	Error::Io
 origin	fsl-qualification	reexport	Error::QualificationHostRefusal
 origin	fsl-qualification	reexport	Error::QualificationRefusal
@@ -8679,6 +8681,7 @@ origin	fsl-qualification	variant	differential::RouteComparison::NotComparable
 origin	fsl-qualification	variant	error::Code::Io
 origin	fsl-qualification	variant	error::Code::Qualification
 origin	fsl-qualification	variant	error::Code::Usage
+origin	fsl-qualification	variant	error::Error::Cancelled
 origin	fsl-qualification	variant	error::Error::Io
 origin	fsl-qualification	variant	error::Error::QualificationHostRefusal
 origin	fsl-qualification	variant	error::Error::QualificationRefusal
