@@ -113,7 +113,7 @@ fn assert_pending(failure: ProbabilityReadFailure, expected: &str) {
     assert_eq!(fact, expected);
 }
 
-#[trace("FR-940-AC-6", "FR-940-AC-39", "FR-230-AC-38")]
+#[trace("FR-940-AC-39", "FR-230-AC-38")]
 #[test]
 fn timed_probability_horizons_do_not_borrow_a_foreign_or_ambiguous_time_source() {
     let (admitted, emission, documents) = two_models();
