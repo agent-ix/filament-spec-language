@@ -119,7 +119,7 @@ pub use consequent::{
     ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
 };
 pub(crate) use evaluate::native_protocol_session_policy;
-pub use evaluate::{convert_text_value, refusal_record};
+pub use evaluate::{convert_text_value, refusal_record, plan_is_step_sum, plan_reads_field, plan_step_sum_node};
 pub(crate) use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath};
 pub use protocol_slot::{
     BinderCharges, ChargeAmounts, ProtocolReferenceOccurrence, ProtocolSlot,
