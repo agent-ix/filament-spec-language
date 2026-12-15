@@ -472,16 +472,27 @@ impl EnvelopeSource {
 
 #[implements("FR-070-AC-11")]
 pub(crate) fn measured_assignments(assignments: &[CanonicalAssignment]) -> usize {
+    measured_assignments_with(assignments, &mut || Ok(())).expect("infallible measurement poll")
+}
+
+pub(crate) fn measured_assignments_with(
+    assignments: &[CanonicalAssignment],
+    poll: &mut dyn FnMut() -> Result<(), filament_exact::CancelCause>,
+) -> Result<usize, filament_exact::CancelCause> {
     assignments
         .iter()
         .map(|assignment| {
-            32_usize.saturating_add(match &assignment.value {
+            poll()?;
+            Ok(32_usize.saturating_add(match &assignment.value {
                 WitnessValue::Boolean(_) => 8,
                 WitnessValue::Integer(_) => 16,
                 other => other.value_text_len(),
-            })
+            }))
         })
-        .fold(0, usize::saturating_add)
+        .try_fold(
+            0usize,
+            |sum, next: Result<usize, filament_exact::CancelCause>| Ok(sum.saturating_add(next?)),
+        )
 }
 
 #[implements("FR-073-AC-3")]

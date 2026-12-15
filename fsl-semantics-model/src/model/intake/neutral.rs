@@ -67,11 +67,37 @@ pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, Mode
         },
         other => malformed(format!("package document could not be read: {other}")),
     })?;
-    let mut pending = vec![(JsonPointer::root(), document.root())];
-    while let Some((pointer, node)) = pending.pop() {
+    enum Step<'a> {
+        Member(&'a str),
+        Element(usize),
+    }
+    enum Task<'a> {
+        Read(filament_canonical::NodeRef<'a>, Option<Step<'a>>),
+        Leave,
+    }
+    let mut path = Vec::new();
+    let mut pending = vec![Task::Read(document.root(), None)];
+    while let Some(task) = pending.pop() {
+        let (node, step) = match task {
+            Task::Leave => {
+                path.pop();
+                continue;
+            }
+            Task::Read(node, step) => (node, step),
+        };
+        if let Some(step) = step {
+            path.push(step);
+            pending.push(Task::Leave);
+        }
         match node.node() {
             Node::Number(number) => {
                 if let Some(kind) = number_lexeme_inexactness(number.text()) {
+                    let pointer =
+                        path.iter()
+                            .fold(JsonPointer::root(), |pointer, step| match step {
+                                Step::Member(name) => pointer.key(name),
+                                Step::Element(index) => pointer.key(&index.to_string()),
+                            });
                     return Err(inexact(pointer, kind, number.text()));
                 }
             }
@@ -81,7 +107,7 @@ pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, Mode
                     children
                         .into_iter()
                         .rev()
-                        .map(|(index, child)| (pointer.clone().key(&index.to_string()), child)),
+                        .map(|(index, child)| Task::Read(child, Some(Step::Element(index)))),
                 );
             }
             Node::Object(members) => {
@@ -90,7 +116,7 @@ pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, Mode
                     children
                         .into_iter()
                         .rev()
-                        .map(|(name, child)| (pointer.clone().key(name), child)),
+                        .map(|(name, child)| Task::Read(child, Some(Step::Member(name)))),
                 );
             }
             Node::Null | Node::Bool(_) | Node::String(_) => {}

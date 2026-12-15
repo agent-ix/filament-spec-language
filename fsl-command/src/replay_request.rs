@@ -36,18 +36,27 @@ pub enum ReplayLeafReadError {
     /// The original mapping or duplicate-free reader defect.
     #[error("{defect}")]
     Request {
+        /// The exact caller-supplied outer pointer.
         pointer: String,
+        /// The original defect, retaining its nested pointer.
         defect: RequestDefect,
     },
     /// The original replay encoded-byte bound.
     #[error("{bound} at {pointer}")]
     Bound {
+        /// The exact caller-supplied outer pointer.
         pointer: String,
+        /// The original replay byte-bound payload.
         bound: BoundExceeded,
     },
     /// The supplied operation token was cancelled.
     #[error("cancelled at {pointer}: {cause:?}")]
-    Cancelled { pointer: String, cause: CancelCause },
+    Cancelled {
+        /// The exact caller-supplied outer pointer.
+        pointer: String,
+        /// The supplied token's original cause.
+        cause: CancelCause,
+    },
 }
 
 impl ReplayLeafReadError {
@@ -943,16 +952,22 @@ fn witness(
     pointer: &str,
     graph: &fsl_replay::WireGraph,
 ) -> Result<WitnessValue, RequestDefect> {
-    witness_with(
-        value,
+    let raw =
+        Deep::text_of(value).map_err(|error| RequestDefect::new(pointer, error.to_string()))?;
+    read_corpus_witness_value(
+        &raw,
         pointer,
         graph,
-        &LeafRead {
-            limits: ReplayLimits::default(),
-            cancel: &Cancel::new(),
-        },
+        ReplayLimits::default(),
+        &Cancel::new(),
     )
-    .map_err(|error| error.request(pointer))
+    .map_err(|error| match error {
+        ReplayLeafReadError::Request { defect, .. } => defect,
+        ReplayLeafReadError::Bound { bound, .. } => RequestDefect::new(pointer, bound.to_string()),
+        ReplayLeafReadError::Cancelled { cause, .. } => {
+            RequestDefect::new(pointer, format!("cancelled: {cause:?}"))
+        }
+    })
 }
 
 fn witness_with(

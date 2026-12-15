@@ -298,13 +298,12 @@ pub(crate) fn measured_encoded_bytes_with(
         add(observation.authority.len())?;
         add(observation.identity.len())?;
     }
-    add(wire.source.measured_bytes())?;
     if let Some(environment) = &wire.object_environment {
         let labels = environment.identity();
         add(labels.authority.len())?;
         add(labels.identity.len())?;
     }
-    Ok(bytes)
+    Ok(bytes.saturating_add(wire.source.measured_bytes_with(&mut poll)?))
 }
 /// FR-071/ADR-013 O-26: the admitted replay request. Every
 /// recompilation input is reachable only through [`ByteProvision::get`].

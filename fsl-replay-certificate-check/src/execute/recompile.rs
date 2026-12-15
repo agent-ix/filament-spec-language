@@ -1005,6 +1005,9 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
     #[cfg(any(test, feature = "test-support"))]
     SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
     let refusal = |failure: spine::FrontEndFailure| match failure {
+        fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
+            ReplayRefusal::Cancelled(cause)
+        }
         fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(refusal, protocol_results)
             if !protocol_results.protocol_results.is_empty() =>
         {
