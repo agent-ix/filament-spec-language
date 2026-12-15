@@ -7446,7 +7446,8 @@ mod tests {
     #[trace("FR-060-AC-11")]
     fn workspace_inferred_receivers_follow_declared_shapes_per_fixture() {
         // (name, provider, consumer, [(method, unused)])
-        let rows: [(&str, &str, &str, &[(&str, bool)]); 11] = [
+        type ReceiverFixture<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, bool)]);
+        let rows: [ReceiverFixture<'_>; 11] = [
             (
                 "direct provider method named unwrap",
                 "pub struct Wrapper; pub struct Actual;\nimpl Wrapper { pub fn unwrap(&self) -> Actual { Actual } pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
@@ -9268,7 +9269,8 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
         assert!(scan.items.contains(&mixed_support));
         assert!(scan.unused.contains_key(&mixed_support));
         assert!(paths.contains("ordinary_feature"));
-        for excluded in ["PureTestOnly"] {
+        {
+            let excluded = "PureTestOnly";
             assert!(!scan.items.iter().any(|key| key.path == excluded));
         }
         for retained in [

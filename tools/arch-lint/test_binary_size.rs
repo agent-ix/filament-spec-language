@@ -509,7 +509,10 @@ mod tests {
         "// filler\n".repeat(count)
     }
 
-    fn workspace(members: &[(&str, &[(&str, String)], &str)]) -> tempfile::TempDir {
+    type WorkspaceMember<'name, 'files, 'path, 'manifest> =
+        (&'name str, &'files [(&'path str, String)], &'manifest str);
+
+    fn workspace(members: &[WorkspaceMember<'_, '_, '_, '_>]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("workspace");
         let names: Vec<String> = members
             .iter()
@@ -542,7 +545,7 @@ mod tests {
     #[test]
     #[trace("NFR-145-AC-1")]
     fn a_binary_over_the_limit_fails_with_its_name_and_size() {
-        let big = format!("mod a;\nmod b;\n");
+        let big = "mod a;\nmod b;\n".to_string();
         let dir = workspace(&[(
             "sample",
             &[

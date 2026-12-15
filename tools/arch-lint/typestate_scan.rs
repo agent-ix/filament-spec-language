@@ -1386,12 +1386,14 @@ mod tests {
             .enums
             .iter()
             .flat_map(|item| {
-                item.variants.iter().filter_map(|(variant, fields)| {
-                    (!task_set_label(item, variant)
-                        && fields.len() == 1
-                        && fields[0].type_names.contains("QualifiedName"))
-                    .then(|| (item.name.clone(), variant.clone()))
-                })
+                item.variants
+                    .iter()
+                    .filter(|(variant, fields)| {
+                        !task_set_label(item, variant)
+                            && fields.len() == 1
+                            && fields[0].type_names.contains("QualifiedName")
+                    })
+                    .map(|(variant, _)| (item.name.clone(), variant.clone()))
             })
             .collect();
         assert_eq!(
