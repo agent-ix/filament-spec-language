@@ -3724,10 +3724,11 @@ fn locally_constructed_variants(
                 .collect();
             let mut candidates = Vec::new();
             if segments.first().is_some_and(|first| {
-                self.local_types
-                    .iter()
-                    .rev()
-                    .any(|scope| scope.contains(first))
+                self.local_types.iter().rev().any(|scope| {
+                    scope.contains(first)
+                        || (scope.contains("*")
+                            && !matches!(first.as_str(), "crate" | "self" | "super" | "Self"))
+                })
             }) {
                 return;
             }
@@ -3792,7 +3793,10 @@ fn locally_constructed_variants(
                         Item::Use(item) => {
                             let mut leaves = Vec::new();
                             flatten_use(&item.tree, Vec::new(), &mut leaves);
-                            for (path, rename, _) in leaves {
+                            for (path, rename, glob) in leaves {
+                                if glob {
+                                    names.insert("*".into());
+                                }
                                 if let Some(name) = rename.or_else(|| path.last().cloned()) {
                                     names.insert(name);
                                 }
@@ -3838,17 +3842,23 @@ fn locally_constructed_variants(
         #[implements("FR-060-AC-11")]
         fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
             let owner = self.owner.take();
-            self.owner = type_path(&item.self_ty).map(|path| {
-                let mut candidate = self.module.clone();
-                candidate.extend(path.iter().cloned());
-                self.resolver
-                    .resolve(self.package, &candidate, UseNamespace::Type)
-                    .targets
-                    .into_iter()
-                    .next()
-                    .map(|target| target.path.split("::").map(str::to_owned).collect())
-                    .unwrap_or_else(|| normalize_use_path(&self.module, &path))
-            });
+            self.owner = type_path(&item.self_ty)
+                .filter(|path| {
+                    !path.first().is_some_and(|first| {
+                        self.local_types.iter().any(|scope| scope.contains(first))
+                    })
+                })
+                .map(|path| {
+                    let mut candidate = self.module.clone();
+                    candidate.extend(path.iter().cloned());
+                    self.resolver
+                        .resolve(self.package, &candidate, UseNamespace::Type)
+                        .targets
+                        .into_iter()
+                        .next()
+                        .map(|target| target.path.split("::").map(str::to_owned).collect())
+                        .unwrap_or_else(|| normalize_use_path(&self.module, &path))
+                });
             syn::visit::visit_item_impl(self, item);
             self.owner = owner;
         }
@@ -6540,7 +6550,7 @@ mod tests {
     #[test]
     #[trace("FR-060-AC-10", "FR-060-AC-11")]
     fn qsl4755_review_fnd001_support_and_arm_syntax_is_test_only() {
-        let root = workspace_use_fixture("#[cfg(feature = \"test-support\")] fn support() { provider::inline_only(); } #[cfg(feature = \"test-support\")] mod support_file; fn run(n: usize) { match n { #[cfg(test)] 0 => provider::arm_only(), _ => provider::shipped() } } fn inspect(_: provider::Cause) {}", "");
+        let root = workspace_use_fixture("#[cfg(feature = \"test-support\")] mod support_inline { fn call() { provider::inline_only(); } } #[cfg(feature = \"test-support\")] mod support_file; fn run(n: usize) { match n { #[cfg(test)] 0 => provider::arm_only(), _ => provider::shipped() } } fn inspect(_: provider::Cause) {}", "");
         fs::write(
             root.path().join("consumer/src/support_file.rs"),
             "fn call() { provider::file_only(); }",
@@ -6620,9 +6630,14 @@ mod tests {
     #[test]
     #[trace("FR-060-AC-11")]
     fn qsl4755_review_fnd003_block_local_enum_cannot_credit_public_variant() {
-        for (construction, used) in [("Cause::Dormant", false), ("crate::Cause::Dormant", true)] {
+        for (binding, construction, used) in [
+            ("enum Cause { Dormant }", "Cause::Dormant", false),
+            ("enum Cause { Dormant }", "crate::Cause::Dormant", true),
+            ("use crate::hidden::Cause;", "Cause::Dormant", false),
+            ("use crate::hidden::*;", "Cause::Dormant", false),
+        ] {
             let root = workspace_use_fixture("fn inspect(_: provider::Cause) {}", "");
-            fs::write(root.path().join("provider/src/lib.rs"), format!("pub enum Cause {{ Dormant }} fn unrelated() {{ enum Cause {{ Dormant }} let _ = {construction}; }}")).unwrap();
+            fs::write(root.path().join("provider/src/lib.rs"), format!("pub enum Cause {{ Dormant }} mod hidden {{ pub enum Cause {{ Dormant }} }} fn unrelated() {{ {binding} let _ = {construction}; }}")).unwrap();
             let scan = scan_public_surface(root.path()).unwrap();
             assert_eq!(
                 scan.unused.contains_key(&ApiKey {
@@ -6676,7 +6691,7 @@ mod tests {
             let root = workspace_use_fixture("", "");
             fs::write(root.path().join("Cargo.toml"), if included { "[workspace]\nmembers=[\"provider\",\"consumer\",\"tools/decoy\"]\nresolver=\"2\"\n" } else { "[workspace]\nmembers=[\"provider\",\"consumer\"]\nexclude=[\"tools/decoy\"]\nresolver=\"2\"\n" }).unwrap();
             fs::create_dir_all(root.path().join("tools/decoy/tests")).unwrap();
-            fs::write(root.path().join("tools/decoy/Cargo.toml"), "[package]\nname=\"decoy\"\nversion=\"0.1.0\"\n[dev-dependencies]\nprovider={path=\"../../provider\",features=[\"test-support\"]}\n").unwrap();
+            fs::write(root.path().join("tools/decoy/Cargo.toml"), format!("[package]\nname=\"decoy\"\nversion=\"0.1.0\"\n[dev-dependencies]\nprovider={{path=\"../../provider\",features=[\"test-support\"]}}\n{}", if included { "" } else { "[workspace]\n" })).unwrap();
             fs::write(
                 root.path().join("tools/decoy/tests/probe.rs"),
                 "fn call() { provider::support(); }",
