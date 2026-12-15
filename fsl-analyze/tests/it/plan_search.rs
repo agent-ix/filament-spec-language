@@ -6058,6 +6058,66 @@ fn native_policy_histories_keep_the_original_identity_byte_allowance() {
         }
     }
 }
+/// Prepared native letters keep their subject's exact identity allowance on
+/// both cold observations and cached repeat reads.
+#[test]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-1012-AC-19")]
+fn prepared_policy_readers_keep_the_original_identity_allowance() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::automaton::StepPolicy;
+    use fsl_eval::model_subject::{AtomStop, ModelLetters};
+    use fsl_eval::temporal::AtomReading;
+    use fsl_foundation::diagnostic::EncodingRefusal;
+
+    let world = positive_policy_world("always holds(c.number != 4)");
+    let wide = world_system(&world);
+    let initial = wide.try_initial().unwrap().remove(0);
+    let bytes = wide
+        .state_key(
+            &initial,
+            IdentityLimits {
+                input_bytes: u64::MAX,
+            },
+        )
+        .unwrap()
+        .0;
+    let exact = u64::try_from(bytes.len()).unwrap();
+    assert!(exact > 0);
+    let node = &world.package.checked().temporal_clauses()[0];
+    let policy = StepPolicy::new(node.clause()).unwrap();
+    for bound in [0, exact - 1, exact, u64::MAX] {
+        let system =
+            world_system(&world).with_identity_limits(IdentityLimits { input_bytes: bound });
+        system.share_evaluation_meter(UNLIMITED);
+        let initial = system.try_initial().unwrap().remove(0);
+        let instance = system.instances(&node.clause().over().1).unwrap().remove(0);
+        let prepared = system
+            .prepare_clause_letters_with_meter(node, &mut system.evaluation_meter())
+            .unwrap();
+        let letters = prepared.reader();
+        for _ in 0..2 {
+            let actual = letters.atom(
+                policy.atom(),
+                &instance,
+                &initial,
+                &mut system.evaluation_meter(),
+            );
+            if bound >= exact {
+                assert_eq!(actual.unwrap(), AtomReading::True);
+                assert_eq!(letters.observations(), 1);
+            } else {
+                let Err(AtomStop::Encoding(EncodingRefusal::Limit(limit))) = actual else {
+                    panic!("prepared letters must keep the original identity refusal: {actual:?}");
+                };
+                assert_eq!(limit.configured_bound(), bound);
+                assert!(limit.actual() > u128::from(bound));
+                assert_eq!(limit.setting().name(), "identity.input_bytes");
+                assert_eq!(letters.observations(), 0);
+            }
+        }
+    }
+}
+
 /// A native live-clock limit is a stop, never a Boolean tail proof.
 #[test]
 #[trace("FR-1012-AC-19")]
