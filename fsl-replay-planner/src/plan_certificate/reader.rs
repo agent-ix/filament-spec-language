@@ -111,7 +111,7 @@ pub struct CheckedPlanReader<'a, T: PlanTerms<'a> = CheckedSynthesis> {
     merges: bool,
     goal_reads_final_attributes: bool,
     objective_reads_final_attributes: bool,
-    objective_reads_elapsed: bool,
+    objective_is_elapsed: bool,
     objective_reads_probability: bool,
     /// The temporal clauses the plan must satisfy, in the request's order
     /// (FSpec FR-803).
@@ -278,10 +278,10 @@ impl<'a> CheckedPlanReader<'a> {
             _ => Direction::Minimize,
         };
         let plan_key = shape.plan().clone();
-        let objective_reads_elapsed = facts.time_source().is_some()
+        let objective_is_elapsed = facts.time_source().is_some()
             && synthesis
                 .objective()
-                .is_some_and(|body| reads_field(body, &plan_key, "elapsed"));
+                .is_some_and(|body| plan_nodes::is_field(body.root(), &plan_key, "elapsed"));
         let kind = match synthesis.objective() {
             None => ObjectiveKind::StepSum,
             Some(body) if is_step_sum(body, &plan_key) => ObjectiveKind::StepSum,
@@ -427,6 +427,28 @@ impl<'a> CheckedPlanReader<'a> {
             ),
             None => None,
         };
+        if native_time_source.is_some_and(|source| {
+            matches!(
+                source.source(),
+                filament_checked::model::temporal::TimeSourceKind::Dense
+            )
+        }) {
+            if let Some(body) = synthesis.objective() {
+                let root = body.root();
+                let reads_continuous_time = plan_nodes::reads_field(root, shape.plan(), "elapsed")
+                    || plan_nodes::reads_field(root, shape.step(), "delay");
+                if reads_continuous_time
+                    && !(direction == Direction::Minimize
+                        && plan_nodes::is_field(root, shape.plan(), "elapsed"))
+                {
+                    return Err(PlanReaderError::UnsupportedForm {
+                        form: "continuous-delay objective without an independent extremum proof"
+                            .to_owned(),
+                        location: root.location().clone(),
+                    });
+                }
+            }
+        }
         Ok(Self {
             context: (package, facts.scope().scope_view()),
             types,
@@ -446,7 +468,7 @@ impl<'a> CheckedPlanReader<'a> {
             merges,
             goal_reads_final_attributes,
             objective_reads_final_attributes,
-            objective_reads_elapsed,
+            objective_is_elapsed,
             objective_reads_probability,
             policies,
             traces: Vec::new(),
@@ -1794,7 +1816,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn objective_bound(&self, plan: &PlanView<'_>) -> Option<(Rational, bool)> {
-        if !self.objective_reads_elapsed {
+        if !self.objective_is_elapsed {
             return None;
         }
         let mut sum = Rational::from_integer(Integer::zero());

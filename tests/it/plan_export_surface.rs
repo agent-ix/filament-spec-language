@@ -2413,6 +2413,37 @@ fn timed_plans_carry_exact_delays() {
     assert_eq!(first.1.to_string(), second.1.to_string());
 }
 
+/// Continuous objectives need their own extremum proof; a tick objective
+/// still evaluates its original expression instead of borrowing elapsed's bound.
+#[test]
+#[trace("FR-1012-AC-19", "FSpec-FR-802-AC-5", "FSpec-FR-808-AC-3")]
+fn timed_objectives_admit_only_supported_continuous_extrema() {
+    for objective in ["minimize Reach.elapsed * 2", "maximize Reach.elapsed"] {
+        let (exit, value) = fixture(
+            "timed-go",
+            &|unit| unit.replace("minimize Reach.elapsed", objective),
+            json!({"limits":{"max_work":1}}),
+        );
+        assert_eq!(exit, 21, "{value}");
+        assert_eq!(value["code"], "unsupported_construct", "{value}");
+        names(
+            &value,
+            "continuous-delay objective without an independent extremum proof",
+        );
+        assert!(value.get("synthesis").is_none(), "{value}");
+    }
+    let (_, value) = fixture(
+        "timed-tick",
+        &|unit| unit.replace("satisfies", "minimize Reach.elapsed * 2 satisfies"),
+        json!({}),
+    );
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+    names(&outcome["objective"]["value"], "\"numerator\":\"60\"");
+    names(&outcome["objective"]["value"], "\"unit\":\"min\"");
+}
+
 /// FR-1012-AC-5, FSpec FR-809-AC-1/2: probabilistic plans compute exact
 /// probabilities.
 #[test]
