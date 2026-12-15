@@ -11,6 +11,7 @@ use super::{
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_contract_model::CheckedNodeId;
 use fsl_package::AnalysisView;
+use ix_trace_rs::implements;
 
 type ReplayResult = (Result<Option<ReproducedViolation>, BudgetStop>, u64, bool);
 
@@ -104,6 +105,7 @@ impl InductionObligation {
     }
 }
 
+#[implements("FSpec-FR-347-AC-1", "FSpec-FR-347-AC-2")]
 pub(super) fn source(
     package: &CheckedPackage,
     form: ClaimForm,
@@ -163,6 +165,7 @@ fn missing() -> PackageSelection {
     PackageSelection::Selection(ValueCheckSelection::MissingNode)
 }
 
+#[implements("FSpec-FR-347-AC-1", "FSpec-FR-347-AC-2")]
 pub(super) fn admitted(
     view: &BarePackage<'_>,
     form: ClaimForm,
@@ -244,11 +247,13 @@ pub(super) fn admitted(
 
 impl ValueTarget<'_> {
     /// The authored induction of this exact clause, if any.
+    #[implements("FSpec-FR-347-AC-2")]
     pub fn induction(&self) -> Option<&InductionObligation> {
         self.induction.as_deref()
     }
 
     /// Reconstruct from the admitted graph independently of a provider's selection.
+    #[implements("FSpec-FR-347-AC-2")]
     pub fn matches_admitted_induction(&self, view: &BarePackage<'_>) -> bool {
         let Some(expected) = self.induction() else {
             return false;
@@ -261,6 +266,7 @@ impl ValueTarget<'_> {
     }
 
     /// Recheck the original package when the selected target owns its read.
+    #[implements("FSpec-FR-347-AC-2")]
     pub fn matches_package_induction(&self) -> bool {
         matches!(self.evaluator, Evaluator::Package(view) if self.matches_admitted_induction(view))
     }
@@ -268,6 +274,7 @@ impl ValueTarget<'_> {
     /// A structural proof closed without sampling. The base covers the
     /// entire domain, the property holds everywhere, and the empty step
     /// relation decreases vacuously with the constant rank as lower bound.
+    #[implements("FSpec-FR-347-AC-2")]
     pub fn check_induction_proof(&self) -> bool {
         self.induction().is_some_and(|i| {
             i.property.literal == Literal::Boolean(true)
@@ -283,6 +290,7 @@ impl ValueTarget<'_> {
     ///
     /// # Errors
     /// Returns an internal fault if the evaluator violates its checked invariants.
+    #[implements("FSpec-FR-347-AC-3")]
     pub fn replay_induction(
         &self,
         bindings: &[(NodeKey, Value)],
@@ -325,6 +333,7 @@ impl ValueTarget<'_> {
 }
 
 impl InductionObligation {
+    #[implements("FSpec-FR-347-AC-3")]
     fn assignment(
         &self,
         bindings: &[(NodeKey, Value)],
@@ -363,6 +372,7 @@ struct Replay<'p, 'c> {
 }
 
 impl Replay<'_, '_> {
+    #[implements("FSpec-FR-347-AC-3")]
     fn reproduce(&mut self, i: &InductionObligation, args: &[Value]) -> Result<bool, Halt> {
         let predicate =
             |value: Value, expected| matches!(value, Value::Boolean(b) if b == expected);

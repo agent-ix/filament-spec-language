@@ -236,7 +236,7 @@ impl<'p> ValueTarget<'p> {
     /// # Errors
     ///
     /// [`ValueCheckSelection`] names why the claim selects no evaluable target.
-    #[implements("FR-1065-AC-6")]
+    #[implements("FR-1065-AC-6", "FSpec-FR-347-AC-1")]
     pub fn select(
         package: &'p CheckedPackage,
         function: &str,
@@ -343,7 +343,7 @@ impl<'p> ValueTarget<'p> {
     /// [`PackageSelection::Selection`] as [`Self::select`];
     /// [`PackageSelection::Unread`] when the package's function does not
     /// project (its types or body have no evaluator form).
-    #[implements("FR-940-AC-71")]
+    #[implements("FR-940-AC-71", "FSpec-FR-347-AC-1")]
     pub fn select_package(
         package: &'p BarePackage<'p>,
         function: &fsl_package::ValueFunction,
@@ -550,6 +550,7 @@ impl<'p> ValueTarget<'p> {
         self.assignment_wire(&self.parameters, assignment)
     }
 
+    #[implements("FSpec-FR-347-AC-3")]
     fn assignment_wire(
         &self,
         parameters: &[TargetParameter],

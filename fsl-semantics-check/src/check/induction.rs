@@ -216,6 +216,7 @@ fn is_integer_type(result: &ValueType) -> bool {
 
 impl SourceCheckedGraph {
     /// The V2 declaration key used by both emission and induction selection.
+    #[implements("FR-1064-AC-10", "FSpec-FR-347-AC-2")]
     pub fn induction_identity(
         &self,
         declaration: &CheckedInduction,
