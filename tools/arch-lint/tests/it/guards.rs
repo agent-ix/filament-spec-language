@@ -60,6 +60,18 @@ fn output_text(output: &std::process::Output) -> String {
 
 #[trace("FR-064-AC-16")]
 #[test]
+fn package_default_run_names_the_architecture_cli() {
+    let manifest_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let manifest = std::fs::read_to_string(&manifest_path).expect("read arch-lint manifest");
+    let manifest: toml::Value = toml::from_str(&manifest).expect("parse arch-lint manifest");
+    assert_eq!(
+        manifest["package"]["default-run"].as_str(),
+        Some("arch-lint")
+    );
+}
+
+#[trace("FR-064-AC-16")]
+#[test]
 #[cfg(unix)]
 fn fast_static_selection_runs_without_path_or_cargo_invocations() {
     let (path_sentinel, path_log) = path_sentinel();
