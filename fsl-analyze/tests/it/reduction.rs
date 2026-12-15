@@ -1327,7 +1327,7 @@ fn a_constraint_preserves_full_model_obligation_identity() {
 /// Partial TC-581 coverage: repeating the AC-1 run produces equal outcomes,
 /// paths and product-state counts. This engine API does not expose the
 /// number of boundary states for a violated outcome.
-#[trace("TC-581")]
+#[trace("TC-581", "FR-158-AC-1", "FR-158-AC-4")]
 #[test]
 fn two_ac1_runs_have_equal_outcomes_and_counterexample_paths() {
     let world = count(&[infinite("always holds(x.v <= 1)")]);

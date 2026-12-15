@@ -343,7 +343,7 @@ fn assert_closed_undefined_refuted(
 /// Universal, infinite: the body is decided true at position 0 on every
 /// start, yet `(0, 1)` is a component state at position 1. Canonical order
 /// tries `a` on `step(0)` first, so the first tuple to reach it has `b` on `step(1)`.
-#[trace("TC-602", "FR-176-AC-5")]
+#[trace("TC-602", "FR-176-AC-5", "FR-182-AC-1")]
 #[test]
 fn a_universal_infinite_body_decided_at_position_zero_is_refuted_at_the_guard() {
     assert_refuted(
@@ -394,7 +394,7 @@ fn a_state_no_matched_partner_reaches_is_outside_the_clause() {
 /// `a` stays on `step(0)` but the existential member `b` may take `step(1)`
 /// into `(0, 1)`: the member's guard has no value there, which refutes at
 /// position 1 and names `b` alone.
-#[trace("TC-602", "FR-177-AC-7")]
+#[trace("TC-602", "FR-177-AC-7", "FR-182-AC-1")]
 #[test]
 fn an_existential_member_at_the_guard_refutes_the_universal_side() {
     assert_refuted(
@@ -411,7 +411,7 @@ fn an_existential_member_at_the_guard_refutes_the_universal_side() {
 /// `(0, 0)` and start there from `(0, 1)`: the state's guard has no value, so
 /// both closed forms refute there with the contract clause as the locus
 /// (ADR-023 HV-8), never proving the clause.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
 fn closed_universal_and_forall_exists_refute_at_the_guard() {
     for (start, position) in [((0, 0), 1), ((0, 1), 0)] {
@@ -480,7 +480,7 @@ fn an_undefined_match_refutes_the_infinite_universal_and_forall_exists() {
 /// An undefined `match` on a joint step of the closed forms refutes the
 /// clause with a `match` locus (ADR-023 HV-8), settled `Refuted`; a `match`
 /// the evaluator refuses stays `MatchUndetermined`.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
 fn an_undefined_match_refutes_the_closed_forms() {
     for quantifier in ["forall", "exists"] {
@@ -522,7 +522,7 @@ fn refuted_undefined(
 /// An atom of the body with no value at a position the executions reach
 /// refutes with the atom as the locus, not the guard (ADR-023 HV-8): from
 /// `(0, 0)` the body reads `quotient(v.l @ a)` at `l = 0`.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
 fn a_closed_body_atom_with_no_value_refutes_at_the_atom() {
     let undefined = refuted_undefined(
@@ -540,7 +540,7 @@ fn a_closed_body_atom_with_no_value_refutes_at_the_atom() {
 /// A two-subject clause reaches the guard on one component and every other
 /// component holds the prefix of its own: both traces are named, replayed
 /// and settled.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
 fn a_closed_two_subject_clause_refutes_with_every_component_traced() {
     let undefined = refuted_undefined(
@@ -553,7 +553,7 @@ fn a_closed_two_subject_clause_refutes_with_every_component_traced() {
 
 /// Tuples whose executions end at different lengths: the guard of `(0, 0)`
 /// fails at `(0, 1)` after `step(1)`, the other component being terminal.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
 fn a_closed_tuple_with_a_terminal_component_replays() {
     const TERMINAL: Vault = Vault::Custom(
@@ -571,7 +571,7 @@ fn a_closed_tuple_with_a_terminal_component_replays() {
 /// The body atom is read on the prefix before the contract is claimed
 /// (ADR-018 UE-4): from `(0, 0)` the atom has no value at position 0, though
 /// the guard has none at position 1.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
 fn a_closed_body_atom_is_read_before_the_contract() {
     let undefined = refuted_undefined(
@@ -625,7 +625,7 @@ fn assert_n_guard_refutes(quantifiers: &str, lengths: [usize; 2]) {
 /// `N` has no value at the state `b` reaches after one step. The tuple is the
 /// joint prefix that reaches the state, one step of each component, so both
 /// traces take one step.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
 fn a_closed_two_subject_universal_clause_refutes_at_the_joint_prefix() {
     assert_n_guard_refutes("forall trace a of V forall trace b of N", [1, 1]);
@@ -636,7 +636,7 @@ fn a_closed_two_subject_universal_clause_refutes_at_the_joint_prefix() {
 /// `N`, the existential component's subject, has the guard with no value:
 /// `forall` `exists` refutes with `NGuard` as the locus, naming `b` alone;
 /// `a` is at its initial state, `b` took one step.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
 fn an_existential_members_undefined_guard_refutes_naming_the_member() {
     assert_n_guard_refutes("forall trace a of V exists trace b of N", [0, 1]);
@@ -648,7 +648,7 @@ fn an_existential_members_undefined_guard_refutes_naming_the_member() {
 /// has no value at position 1 on every tuple that reaches `l = 1`, the state
 /// whose guard has no value too: the atom is the locus, at position 1,
 /// whichever component took the step.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
 fn a_closed_atom_at_a_position_is_read_before_that_positions_contract() {
     let undefined = refuted_undefined(

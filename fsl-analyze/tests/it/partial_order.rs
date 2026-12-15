@@ -1364,7 +1364,7 @@ fn a_partial_order_run_a_limit_stops_settles_as_incomplete() {
 /// meets a location the state constraint reads, whatever the atoms read. §7.3's
 /// `Low` reads `v` of every counter, so every bump is visible under it and
 /// none is without it.
-#[trace("TC-576")]
+#[trace("TC-576", "FR-158-AC-2")]
 #[test]
 fn a_state_constraint_makes_the_transitions_it_reads_visible() {
     let shape = Shape {

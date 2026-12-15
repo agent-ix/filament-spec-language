@@ -1771,6 +1771,7 @@ fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
 }
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
+#[trace("FR-630-AC-14")]
 #[test]
 fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
