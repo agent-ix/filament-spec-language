@@ -301,6 +301,10 @@ fn document_ref(label: &str) -> DocumentRef {
 impl Unit {
     /// The twin over `extra` declarations after the shared clauses.
     fn new(twin: Twin, extra: &str) -> Self {
+        Self::in_package(twin, extra, crate::TEST_PACKAGE_NAME)
+    }
+
+    fn in_package(twin: Twin, extra: &str, package: &str) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let (packages, selection, objects, ty) = match twin {
             Twin::Source => (ModelPackageInput::new(), "", OBJECTS, ""),
@@ -341,7 +345,7 @@ impl Unit {
         .expect("the model selection admits");
         let mut declarations = PackageDeclarations::assemble(
             parsed.source().reference().clone(),
-            crate::TEST_PACKAGE_NAME.to_owned(),
+            package.to_owned(),
             built,
             models,
             Vec::new(),

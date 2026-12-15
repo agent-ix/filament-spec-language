@@ -8,9 +8,11 @@ use fsl_semantics::library::LibraryName;
 #[test]
 #[trace("FR-940-AC-86", "FR-390-AC-11", "FR-390-AC-15", "FR-390-AC-41")]
 fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
-    let mut unit = Unit::new(
+    // FR-531-AC-39's local model function captures the guard's body rows.
+    let mut unit = Unit::in_package(
         Twin::Model,
         "invariant Base using P on M::Order at current { self.size() = 1 }",
+        MODEL,
     );
     let current = unit.snapshot("current", "current", &POPULATION);
     let limits = V2ReadLimits::fixture();
@@ -19,7 +21,7 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
     let read = fsl_package::read_evaluation_emission(
         &unit.package,
         &emission,
-        LibraryName::new(crate::TEST_PACKAGE_NAME).unwrap(),
+        LibraryName::new(unit.package.checked().package_name()).unwrap(),
         &unit.packages,
         limits,
         EmitLimits::fixture(),
@@ -39,6 +41,29 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
             &mut budget,
         )
         .unwrap();
+    let key = unit
+        .package
+        .checked()
+        .state_clause("V5")
+        .unwrap()
+        .identity();
+    let clause = bare.project_state_clause(key, "V5").unwrap();
+    let projection = clause.projection();
+    let attribute = (0..projection.nodes.len())
+        .find(|&i| {
+            matches!(
+                projection.kind(i),
+                Some(filament_checked::NodeKind::Attribute { .. })
+            )
+        })
+        .expect("the effective precondition reads self.total");
+    let location = projection
+        .location(attribute)
+        .expect("attribute keeps its body location");
+    assert!(projection
+        .located_applications()
+        .any(|(at, occurrence)| at == location
+            && Some(occurrence) == projection.occurrence(attribute)));
     for (clause, key, expected) in [
         ("V5", "o2", true),
         ("V5", "o1", false),
