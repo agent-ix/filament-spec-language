@@ -583,7 +583,14 @@ fn run_digital(
         Ok(wire) => wire,
         Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
     };
-    let Ok(instance) = item_instance(&record, read.claim, over.as_ref()) else {
+    let selected_instance = if held {
+        // A clean search has no deciding instance, including an inexact
+        // holding completion that settles with a collision bound.
+        Ok(None)
+    } else {
+        item_instance(&record, read.claim, over.as_ref())
+    };
+    let Ok(instance) = selected_instance else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
     let report = GraphReport {

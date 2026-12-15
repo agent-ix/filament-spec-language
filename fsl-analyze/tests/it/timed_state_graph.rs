@@ -44,6 +44,7 @@ fn run(name: &str, reset: bool, items: Value) -> Run {
 }
 
 #[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-34", "FR-621-AC-37")]
+#[trace("FR-621-AC-24")]
 #[test]
 fn digital_graph_search_preserves_traps_and_counts_all_discoveries() {
     use crate::analyze_cli_support::native_with_search_controls;
@@ -85,6 +86,11 @@ fn digital_graph_search_preserves_traps_and_counts_all_discoveries() {
         if fp.is_some() {
             let cause = &disk[0]["record"]["cause"];
             assert_eq!(label(&disk[0]), "inconclusive");
+            assert!(
+                disk[0]["instance"].is_null(),
+                "a clean search has no deciding instance: {}",
+                disk[0]
+            );
             assert_eq!(cause["kind"], "fingerprint-collision-bound");
             let attempts = cause["fingerprint_key_inputs"].as_u64().unwrap();
             // This subject has one initial state. Every edge presents a
