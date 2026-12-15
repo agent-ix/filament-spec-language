@@ -38,7 +38,9 @@ ADR-018 SM-7, PC-1).
 
 ## Inputs
 
-A projection or realizability result, or a stop, from FR-570 or FR-571.
+The original checked projection or realizability request and its original
+resource owners. The native entry executes FR-570 or FR-571 itself; generic
+producer outcomes and wire readback are observations, not issuance inputs.
 
 ## Outputs
 
@@ -46,6 +48,24 @@ One settlement per item: the label, the certification of a `proved`, the
 basis, and for a `refuted` the replay result of its counterexample.
 
 ## Behavior
+
+Each public native request-to-terminal operation keeps the same output owner
+through execution and issuance. It has no completion-taking publication
+overload. Success consumes native completion and returns the terminal and
+read-only observations; publication denial retains the computed observations
+and exact refusal without a capability to publish them on another owner.
+The artifact's construction and mutation are closed, and its settlement
+readback comes from the actual issued terminal rather than caller data.
+
+After native completion, the operation captures the original verdict-phase
+cancellation decision before publication charges. A captured trip produces
+one cancelled terminal and no artifact or discarded publication charge.
+Earlier propagated native errors keep their original precedence. Accounting
+retains the captured configured state and transition limits and the actual
+completed outcome's reached limit/value, in that order, even when cancellation
+removes its artifact. Evaluation-meter accounting remains on its native path;
+the first accounting error is retained. Later folding respects this captured
+decision and finishes accounting once.
 
 The settlement map is:
 
