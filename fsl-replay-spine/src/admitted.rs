@@ -168,7 +168,7 @@ impl AdmittedUnionMember {
 pub struct AdmittedComposite {
     node: NodeKey,
     key: NodeKey,
-    qualified_name: Vec<Identifier>,
+    qualified_name: Vec<String>,
     shape: AdmittedShape,
 }
 
@@ -200,8 +200,9 @@ impl AdmittedComposite {
         &self.key
     }
 
-    /// The declaration's qualified name.
-    pub fn qualified_name(&self) -> &[Identifier] {
+    /// The checked display segments. A model artifact can contain a hyphen
+    /// even though a source identifier cannot. Use [`Self::node`] for lookup.
+    pub fn qualified_name(&self) -> &[String] {
         &self.qualified_name
     }
 
@@ -933,12 +934,14 @@ fn composite_name(
     graph: &SourceCheckedGraph,
     node: &NodeKey,
     key: &NodeKey,
-) -> Result<Vec<Identifier>, FaultEnvelope> {
+) -> Result<Vec<String>, FaultEnvelope> {
     let missing = || InternalFault::new("replay", "every-admitted-composite-has-a-declared-node");
     let semantic = graph.semantic_graph();
     let declared = semantic.node(node.clone()).ok_or_else(missing)?;
     match (declared.owner(), declared.declaration()) {
-        (Some(Owner::Source(_)), Some(name)) => Ok(name.to_vec()),
+        (Some(Owner::Source(_)), Some(name)) => {
+            Ok(name.iter().map(|part| part.as_str().to_owned()).collect())
+        }
         (Some(Owner::Model(owner)), None)
             if node == key && semantic.composite_node(key) == Some(node) =>
         {
@@ -960,18 +963,7 @@ fn composite_name(
             {
                 return Err(missing().into());
             }
-            [alias, artifact]
-                .into_iter()
-                .map(|name| {
-                    Identifier::new(name).map_err(|error| {
-                        crate::fault::with_source(
-                            "replay",
-                            "admitted-model-names-are-identifiers",
-                            error,
-                        )
-                    })
-                })
-                .collect()
+            Ok(vec![alias.to_owned(), artifact.to_owned()])
         }
         _ => Err(missing().into()),
     }

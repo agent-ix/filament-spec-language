@@ -45,7 +45,11 @@ refuses as typed. Scope: FR-396-AC-1 to FR-396-AC-11.
    through model intake. Compile a unit selecting that model as `M` with
    only an integer identity function through both `compile_package` and
    `compile_admitted`. Look up the emitted node owned by the selected
-   package at `ix://test/original-encoding/Money`.
+   package at `ix://test/original-encoding/Money`. Supply a second domain
+   `test/other-encoding` with the same record. Select only the first as
+   `N`, then only the second as `M`. Look up the second record's emitted
+   key in the first context. Repeat the two compilation routes with domain
+   package input naming the record `ix://test/original-encoding/Money-Net`.
 
 ## Expected Results
 
@@ -68,3 +72,7 @@ refuses as typed. Scope: FR-396-AC-1 to FR-396-AC-11.
    refuses.
 9. Both emissions and the retained bytes are byte-identical. The lookup
    returns record `M::Money`, with both keys equal to the emitted model node.
+   Changing the alias gives `N::Money` and leaves both keys unchanged. The
+   second model has a different key and the first context refuses that key
+   as `Unknown` with no case. The hyphenated record displays as
+   `M::Money-Net` and retains its emitted model node and package bytes.

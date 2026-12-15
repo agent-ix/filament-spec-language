@@ -167,15 +167,18 @@ fn spine_composites(graph: &SourceCheckedGraph) -> Vec<Expected> {
     composites
 }
 
-#[trace("TC-1090", "FR-396-AC-11")]
-#[test]
-fn selected_record_retains_the_original_model_node_and_package_bytes() {
-    let model = r#"language "ix:native" edition "1-draft";
+const MONEY_MODEL: &str = r#"language "ix:native" edition "1-draft";
 domain "test/original-encoding";
 record Money { amount: Integer; }"#;
-    let packages = fsl_model_intake::package_input([model.as_bytes()]).expect("model input");
+
+fn selected_record(
+    packages: &fsl_model_intake::ModelPackageInput,
+    identity: &str,
+    alias: &str,
+    artifact: &str,
+) -> (EmittedUnit<AdmittedContext>, NodeKey) {
     let text = format!(
-        "{HEADER}model M = \"test/original-encoding\";\n\
+        "{HEADER}model {alias} = \"{identity}\";\n\
          function keep using v(x: Integer): Integer pure {{ x }}"
     );
     let dependencies = DependencyInput::default();
@@ -187,7 +190,7 @@ record Money { amount: Integer; }"#;
                 path: "unit.native",
                 bytes: text.as_bytes(),
             },
-            &packages,
+            packages,
             &dependencies,
             StageLimits::default(),
             ReplayLimits::default(),
@@ -201,8 +204,8 @@ record Money { amount: Integer; }"#;
     let wire: serde_json::Value = serde_json::from_slice(context.package_bytes()).unwrap();
     let owner = serde_json::json!({
         "kind": "model",
-        "identity": "test/original-encoding",
-        "node": "ix://test/original-encoding/Money"
+        "identity": identity,
+        "node": format!("ix://{identity}/{artifact}")
     });
     let record = wire["semantic_graph"]["nodes"]
         .as_array()
@@ -215,14 +218,47 @@ record Money { amount: Integer; }"#;
     assert_eq!(money.form(), AdmittedCompositeForm::Record);
     assert_eq!(money.node(), &key);
     assert_eq!(money.key(), &key);
+    assert_eq!(money.qualified_name(), [alias, artifact]);
+    (admitted, key)
+}
+
+#[trace("TC-1090", "FR-396-AC-11")]
+#[test]
+fn selected_record_retains_the_original_model_node_and_package_bytes() {
+    let original = "test/original-encoding";
+    let other = "test/other-encoding";
+    let second = MONEY_MODEL.replace(original, other);
+    let packages =
+        fsl_model_intake::package_input([MONEY_MODEL.as_bytes(), second.as_bytes()]).unwrap();
+    let (first, key) = selected_record(&packages, original, "M", "Money");
+    let (_, renamed) = selected_record(&packages, original, "N", "Money");
+    assert_eq!(key, renamed);
+    let (_, foreign) = selected_record(&packages, other, "M", "Money");
+    assert_ne!(key, foreign);
     assert_eq!(
-        money
-            .qualified_name()
-            .iter()
-            .map(|id| id.as_str())
-            .collect::<Vec<_>>(),
-        ["M", "Money"]
+        first.context().composite_declaration(&foreign),
+        Err(AdmittedLookupRefusal::Unknown {
+            declaration: foreign,
+            case: None
+        })
     );
+}
+
+#[trace("TC-1090", "FR-396-AC-11")]
+#[test]
+fn selected_record_preserves_domain_artifact_spelling() {
+    let original = "test/original-encoding";
+    let input = fsl_model_intake::package_input([MONEY_MODEL.as_bytes()]).unwrap();
+    // Domain artifact ids have a wider alphabet than native identifiers.
+    let document = input.get(original).unwrap().to_json_bytes();
+    let mut domain: serde_json::Value = serde_json::from_slice(&document).unwrap();
+    let record = &mut domain["types"][0];
+    let uri = "ix://test/original-encoding/Money-Net";
+    record["identity"] = uri.into();
+    record["fields"][0]["identity"] = format!("{uri}/amount").into();
+    let bytes = serde_json::to_vec(&domain).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    selected_record(&packages, original, "M", "Money-Net");
 }
 
 /// The context holds exactly the spine's record and tuple keys; same-shaped
