@@ -5,7 +5,9 @@
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject};
-use fsl_package_base::{PackageProvision, TemporalClockSelection};
+#[cfg(any(test, feature = "test-support"))]
+use fsl_package_base::PackageProvision;
+use fsl_package_base::TemporalClockSelection;
 use fsl_replay_base::model_check::item::ModelCheckItem;
 use ix_trace_rs::implements;
 
@@ -55,6 +57,7 @@ pub fn protocol_certificate_request<'a>(
 /// Build the source-route package bytes and dependency closure for a checker
 /// request. Package-route subjects need no producer emission.
 #[implements("FR-1051-AC-4")]
+#[cfg(any(test, feature = "test-support"))]
 pub fn package_provision_for_subject(
     subject: &ModelSubject<'_>,
     temporal_clock_selections: &[TemporalClockSelection],

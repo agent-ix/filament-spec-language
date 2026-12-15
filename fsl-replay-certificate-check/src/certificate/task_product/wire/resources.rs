@@ -14,7 +14,7 @@ use fsl_eval::simulation::StateKey;
 
 pub(crate) struct WireResources<'a, 's, 'c, 'm, 'r, E> {
     pub(crate) references: Option<&'a mut crate::ReferenceScope<'s, 'c, 'm, 'r>>,
-    stop: fn(crate::ReferenceCodecError) -> E,
+    pub(crate) stop: fn(crate::ReferenceCodecError) -> E,
     shape: fn(TaskProductShapeRefusal) -> E,
 }
 

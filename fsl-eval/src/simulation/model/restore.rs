@@ -257,6 +257,96 @@ struct Restore<'s, 'm, 'b> {
     value_nodes: usize,
 }
 impl Restore<'_, '_, '_> {
+    #[implements("FR-230-AC-78")]
+    fn state_field(
+        &mut self,
+        owner: &DeclarationKey,
+        field: &super::StateField,
+        raw: NodeRef<'_>,
+    ) -> Result<Value, ModelRestoreError> {
+        let system = self.system;
+        for (ty, count, min, max) in &system.clock_counts {
+            self.tick(1)?;
+            if ty != owner || field.key != count.key {
+                continue;
+            }
+            tagged(raw, "sequence")?;
+            let elements = self.array(member(raw, "elements")?)?;
+            let n = u64::try_from(elements.len()).map_err(|_| ModelKeyError::SizeOverflow)?;
+            if n < *min || max.is_some_and(|max| n > max) {
+                return Err(bad());
+            }
+            let ValueType::Collection(sequence) = &field.value_type else {
+                return self.clock_length(&elements);
+            };
+            let mut inner = None;
+            for rows in &system.nested_counts {
+                self.tick(1)?;
+                if &rows.owner == owner && rows.field == field.key {
+                    inner = Some(rows.inner);
+                    break;
+                }
+            }
+            let mut values = Vec::new();
+            for element in elements {
+                let value = if let Some(shape) = inner {
+                    tagged(element, "sequence")?;
+                    let clocks = self.array(member(element, "elements")?)?;
+                    let len =
+                        u64::try_from(clocks.len()).map_err(|_| ModelKeyError::SizeOverflow)?;
+                    if len < shape.min() || shape.max().is_some_and(|max| len > max) {
+                        return Err(bad());
+                    }
+                    self.clock_length(&clocks)?
+                } else {
+                    self.clock_bit(element)?
+                };
+                self.push(&mut values, value)?;
+            }
+            return completed(filament_exact::form(sequence, values, self.budget.meter()));
+        }
+        for (ty, bit) in &system.clock_bits {
+            self.tick(1)?;
+            if ty == owner && bit.key == field.key {
+                return self.clock_bit(raw);
+            }
+        }
+        self.value(raw, &field.value_type)
+    }
+
+    #[implements("FR-230-AC-78")]
+    fn clock_bit(&mut self, raw: NodeRef<'_>) -> Result<Value, ModelRestoreError> {
+        tagged(raw, "option")?;
+        let element = member(raw, "value")?;
+        let present = !matches!(element.node(), Node::Null);
+        if present {
+            self.clock_length(&[element])?;
+        }
+        Ok(Value::Boolean(present))
+    }
+
+    /// The canonical state-key wire spells each clock as the empty tuple
+    /// named "Clock". Validate that spelling before restoring a count.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-230-AC-78")]
+    fn clock_length(&mut self, clocks: &[NodeRef<'_>]) -> Result<Value, ModelRestoreError> {
+        for clock in clocks {
+            self.tick(1)?;
+            tagged(*clock, "tuple")?;
+            if text(member(*clock, "name")?)? != "Clock"
+                || !self.array(member(*clock, "components")?)?.is_empty()
+            {
+                return Err(bad());
+            }
+        }
+        let length =
+            Integer::from(u64::try_from(clocks.len()).map_err(|_| ModelKeyError::SizeOverflow)?);
+        self.budget
+            .integer(&length)
+            .map_err(|_| ModelKeyError::Denied)?;
+        Ok(Value::Integer(length))
+    }
+
     fn tick(&mut self, units: usize) -> Result<(), ModelRestoreError> {
         self.cancel.poll();
         if let Some(cause) = self.cancel.tripped() {
@@ -814,6 +904,7 @@ impl Restore<'_, '_, '_> {
         }
     }
     #[ix_trace_rs::string_edge]
+    #[implements("FR-230-AC-78")]
     fn state(&mut self, root: NodeRef<'_>) -> Result<ModelState, ModelRestoreError> {
         let system = self.system;
         let mut field_index = BTreeMap::new();
@@ -1021,7 +1112,8 @@ impl Restore<'_, '_, '_> {
                                     .saturating_mul(2),
                             ),
                     )?;
-                    values.insert(declared.key.clone(), self.value(raw, &declared.value_type)?);
+                    let value = self.state_field(&object_type, declared, raw)?;
+                    values.insert(declared.key.clone(), value);
                 }
                 self.retain(
                     size_of::<StateObject>().saturating_add(reference.object().as_str().len()),

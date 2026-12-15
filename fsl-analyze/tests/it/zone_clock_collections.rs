@@ -15,6 +15,8 @@ use crate::timed_world::{
 };
 use crate::zone_search::{claim, deadlock, deadlock_result, operations, violated, INFINITE};
 
+mod nested;
+
 /// `ts: Sequence<Timer>[0, max]` (`Timer { x: Clock; n: Phase }`) granted by
 /// `grow`, with the precondition `guard` and the further text `claim`.
 fn timers(max: u64, guard: &str, claim: &str) -> World {

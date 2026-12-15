@@ -585,6 +585,7 @@ impl Run<'_, '_, '_> {
     /// undefined reading: its prefix up to that position, which the rest of
     /// the lasso shows is admitted.
     #[implements("FSpec-FR-161-AC-16")]
+    #[implements("FR-230-AC-78")]
     fn undefined_prefix(
         &mut self,
         live: &Live<'_>,
@@ -616,12 +617,10 @@ impl Run<'_, '_, '_> {
             .cloned()
             .ok_or(ZoneCheckRefusal::Fault("undefined-entry"))?;
         let mut clocks = self
-            .timed
-            .initial()?
-            .get(lasso.initial_state)
-            .ok_or(ZoneCheckRefusal::Fault("initial-state"))?
-            .clocks()
-            .clone();
+            .visit_starts(|_, index, state| {
+                Ok((index == lasso.initial_state).then(|| state.clocks().clone()))
+            })?
+            .ok_or(ZoneCheckRefusal::Fault("initial-state"))?;
         let mut stamp = Rational::from_integer(Integer::zero());
         let mut prefix = Vec::new();
         for &edge in &path[..reaching] {
@@ -923,18 +922,29 @@ impl Run<'_, '_, '_> {
     /// Explore one instance's product breadth first: with no fairness, the
     /// counterexample of the first undefined position with a time-divergent
     /// continuation.
+    #[implements("FR-230-AC-78")]
     fn build(&mut self, live: &mut Live<'_>) -> Result<Option<TemporalCounterexample>, Halt> {
         let mut queue = VecDeque::new();
-        for (index, initial) in self.timed.initial()?.iter().enumerate() {
+        let mut deferred = None;
+        let found = self.visit_starts(|run, index, initial| {
+            // Keep the first witness, but finish nested initial admission
+            // before returning it. No more product vertices are needed.
+            if deferred.is_some() {
+                return Ok(None);
+            }
             let state = initial.discrete().clone();
             let zero = Dbm::zero(live.dim);
-            let taken = match self.take(live, live.start, &None, &state, true)? {
+            let taken = match run.take(live, live.start, &None, &state, true)? {
                 Ok(taken) => taken,
                 Err((locus, cause)) => {
                     let at = Origin::Initial(index);
                     if let Some(found) =
-                        self.undefined(live, at, &state, &zero, locus.clone(), cause.clone())?
+                        run.undefined(live, at, &state, &zero, locus.clone(), cause.clone())?
                     {
+                        if run.timed.has_nested_banks() {
+                            deferred = Some(found);
+                            return Ok(None);
+                        }
                         return Ok(Some(found));
                     }
                     past(live.start, locus, cause)
@@ -942,14 +952,14 @@ impl Run<'_, '_, '_> {
             };
             for (read, q, undefined) in taken {
                 let read_zone = match &read {
-                    Some(read) => self.read_at(&zero, read)?,
+                    Some(read) => run.read_at(&zero, read)?,
                     None => Some(zero.clone()),
                 };
                 let Some(read_zone) = read_zone else {
                     continue;
                 };
-                for (cell, piece) in self.split(&mut live.cells, &state, &[], &read_zone)? {
-                    let Some(zone) = self.close(&mut live.cells, &state, &[], piece, &cell)? else {
+                for (cell, piece) in run.split(&mut live.cells, &state, &[], &read_zone)? {
+                    let Some(zone) = run.close(&mut live.cells, &state, &[], piece, &cell)? else {
                         continue;
                     };
                     let vertex = LiveVertex {
@@ -963,11 +973,15 @@ impl Run<'_, '_, '_> {
                         initial: Some(index),
                         undefined: undefined.clone(),
                     };
-                    if let Some(new) = self.add_vertex(live, vertex, None, None)? {
+                    if let Some(new) = run.add_vertex(live, vertex, None, None)? {
                         queue.push_back(new);
                     }
                 }
             }
+            Ok(None)
+        })?;
+        if let Some(found) = found.or(deferred) {
+            return Ok(Some(found));
         }
         while let Some(at) = queue.pop_front() {
             self.poll()?;
@@ -1318,6 +1332,7 @@ impl Run<'_, '_, '_> {
 
     /// `piece` held to `state`'s invariants and to `cell`, and let time
     /// elapse within them; `None` when empty.
+    #[implements("FR-230-AC-78")]
     pub(super) fn close(
         &mut self,
         cells: &mut Cells,
@@ -1341,6 +1356,7 @@ impl Run<'_, '_, '_> {
             piece.up();
             hold(&mut piece)?;
         }
+        self.free_inactive_banks(state, &mut piece)?;
         Ok((!piece.is_empty()).then_some(piece))
     }
 
