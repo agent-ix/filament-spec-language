@@ -68,7 +68,16 @@ fn assert_corpus_refusal(fixture: &Fixture, message: &str) {
                 backends: vec![(ExecutionBackendChoice::Jit, &Interpreter, None)],
             });
         }
-        let execution = qualify::execute_with_i11(&inputs, Some(&host), &caller).unwrap();
+        let execution = if reference {
+            qualify::execute_with_i11(&inputs, Some(&host), &caller)
+        } else {
+            qualify::execute_with_backends_and_analysis(
+                &inputs,
+                &[(ExecutionBackendChoice::Jit, &Interpreter, None)],
+                Some(&host),
+            )
+        }
+        .unwrap();
         let report: Value = serde_json::from_str(&execution.outcome.stdout).unwrap();
         assert_eq!(execution.outcome.code, 1, "{report}");
         assert_eq!(part(&report, "corpus")["result"], "failed", "{report}");
