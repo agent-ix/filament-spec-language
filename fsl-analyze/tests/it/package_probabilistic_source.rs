@@ -158,20 +158,19 @@ fn a_probabilistic_claim_over_a_source_object_package_settles_as_derived() {
     assert_hand_derived_settlement(&source, &package);
 }
 
-/// An unread source operation retains its original cause on the consuming
-/// source clause, while the unrelated imported-model probability item runs.
-#[trace("TC-3012", "FR-740-AC-6")]
-#[trace("FR-940-AC-77")]
+/// The source-declared rational parameter retains its exact type on the
+/// package route, preserving the source contract and unrelated probability item.
+#[trace("FR-940-AC-28", "FSpec-FR-610-AC-5")]
 #[test]
-fn a_probabilistic_claim_whose_model_does_not_rebuild_is_refused_at_the_claim() {
-    let unread = "object O { n: Integer; operation odd(r: Rational[0, 4; 1, 4]) modifies self.n; \
+fn a_source_operation_with_a_rational_parameter_preserves_the_contract_item() {
+    let declarations = "object O { n: Integer; operation odd(r: Rational[0, 4; 1, 4]) modifies self.n; \
                   operation plain(k: Int[1, 3]) modifies self.n; }\n\
                   random O::plain(k) ~ { 1: 1, 3: 3 };\n\
                   workload W on O { weight O::odd = 1; weight O::plain = 1; }\n\
                   post SourcePlain using v on O::plain { true }\n";
     let (source, package) = routes(
-        "prob-source-unresolved",
-        &format!("{unread}{CLAIM}"),
+        "prob-source-rational-parameter",
+        &format!("{declarations}{CLAIM}"),
         json!([{"claim": "Z"}, {"claim":"SourcePlain", "kind":"operation-contract", "required":false}]),
     );
     assert_eq!(
@@ -193,25 +192,11 @@ fn a_probabilistic_claim_whose_model_does_not_rebuild_is_refused_at_the_claim() 
         package.item(0)["record"]["diagnostic"]["cause"],
         "unbounded-extent"
     );
-    let item = package.item(1);
-    let diagnostic = &item["record"]["diagnostic"];
-    assert_eq!(diagnostic["code"], "unsupported_construct", "{item}");
-    assert_eq!(diagnostic["cause"], "not-yet-implemented", "{item}");
-    assert_eq!(
-        diagnostic["detail"]["model"], "source/analyze-unit",
-        "{item}"
-    );
-    let message = diagnostic["detail"]["message"]
-        .as_str()
-        .expect("original source refusal message");
-    assert!(message.contains("O::odd"), "{message}");
-    assert!(message.contains("parameter `r`"), "{message}");
+    let item = source.item(1);
+    assert_eq!(crate::analyze_cli_support::label(&item), "inconclusive", "{item}");
     assert!(!item["request"]["claim"].is_null(), "{item}");
-    assert_eq!(
-        item["request"]["claim"],
-        source.item(1)["request"]["claim"],
-        "the consuming occurrence is retained"
-    );
+    assert_eq!(package.item(1), item, "the whole operation contract item");
+    assert_eq!(package.exit, source.exit);
 }
 
 /// FR-940-AC-6: an item that names no probabilistic claim of a source-object

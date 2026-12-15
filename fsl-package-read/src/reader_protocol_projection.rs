@@ -7207,6 +7207,9 @@ pub(crate) fn declared_value_type(
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange)) => {
             integer_range_type_with_reader(index, leaf)?
         }
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange)) => {
+            rational_range_type_with_reader(index, leaf)?
+        }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::TextBounds)) => {
             text_bounds_type(index, leaf)?
         }
