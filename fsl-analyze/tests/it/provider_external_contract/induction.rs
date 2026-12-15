@@ -41,8 +41,8 @@ impl ExternalProvider for InductionProvider {
     fn settle(
         &self,
         request: &ProviderRequest<'_>,
-        _: &Cancel,
-        _: &mut fsl_foundation::budget::OutputAdmission,
+        cancel: &Cancel,
+        output: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
         let mut previous = self.previous.lock().unwrap();
         let mut answers = Vec::new();
@@ -98,6 +98,32 @@ impl ExternalProvider for InductionProvider {
                     previous.push(selection.proof_answer().unwrap());
                     previous.remove(0)
                 }
+                5..=8 => {
+                    use fsl_replay::SolverStatus;
+                    let status = match index.get() {
+                        5 => SolverStatus::Unknown,
+                        6 => SolverStatus::MissingTool,
+                        7 => SolverStatus::StoppedAtOutputLimit,
+                        _ => SolverStatus::Cancelled,
+                    };
+                    ProviderAnswer::new(index, item.kind(), ProviderVerdict::Unknown)
+                        .unwrap()
+                        .with_plugin_input(ProviderPluginInput::ScalarSmtInconclusive(
+                            provider::ScalarQueryInconclusiveCause::Solver(status),
+                        ))
+                }
+                9 => {
+                    let scalar = request.scalar_query_selection(index).unwrap();
+                    let Err(refusal) = provider::encode_scalar_smt_query(
+                        &scalar,
+                        &fsl_replay::SmtEncodingLimits::default(),
+                        output,
+                        cancel,
+                    ) else {
+                        panic!("an induction cannot be encoded as a division query")
+                    };
+                    provider::scalar_smt_encoding_refusal_answer(&scalar, refusal, output)?
+                }
                 _ => unreachable!(),
             });
         }
@@ -139,7 +165,7 @@ fn induction_engines() -> Engines {
 }
 
 #[test]
-#[trace("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-3")]
+#[trace("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-3", "FR-968-AC-6")]
 fn induction_evidence_cannot_move_between_repeated_items_or_invocations() {
     let engines = induction_engines();
     let fixture = induction_fixture(true, true);
@@ -149,7 +175,7 @@ fn induction_evidence_cannot_move_between_repeated_items_or_invocations() {
             &engines,
             EXTENT,
             false,
-            (7..12)
+            (7..17)
                 .map(|index| fixture.item_at(&engines, EXTENT, RequestIndex::new(index)))
                 .collect(),
         )
@@ -158,7 +184,10 @@ fn induction_evidence_cannot_move_between_repeated_items_or_invocations() {
     let result = run();
     assert!(matches!(
         result.records[0].value(),
-        TerminalValue::Proved { .. }
+        TerminalValue::Proved {
+            certification: Certification::Trusted,
+            ..
+        }
     ));
     assert!(matches!(result.records[1].value(), TerminalValue::Failed));
     assert!(matches!(
@@ -172,6 +201,28 @@ fn induction_evidence_cannot_move_between_repeated_items_or_invocations() {
     assert!(matches!(
         result.records[4].value(),
         TerminalValue::Proved { .. }
+    ));
+    assert!(matches!(
+        result.records[5].value(),
+        TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
+    ));
+    assert!(matches!(
+        result.records[6].value(),
+        TerminalValue::Unsupported(fsl_replay::UnavailabilityCause::SolverAbsent)
+    ));
+    assert!(matches!(
+        result.records[7].value(),
+        TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
+    ));
+    assert!(matches!(
+        result.records[8].value(),
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested
+        })
+    ));
+    assert!(matches!(
+        result.records[9].value(),
+        TerminalValue::Unsupported(fsl_replay::UnavailabilityCause::ValueCheck { .. })
     ));
     assert!(matches!(run().records[4].value(), TerminalValue::Failed));
 }
