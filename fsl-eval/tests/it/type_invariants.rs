@@ -1709,7 +1709,7 @@ fn pair_of_references(peer: &str) -> Value {
         let mut buddy = field("Pair", "buddy", &id("Order"));
         buddy["presence"] = json!("optional");
         let chain = json!({
-            "identity": id("relationship/Order-chain"),
+            "identity": id("relationship/Order-chain-Order"),
             "sourceEnd": {"type": id("Order"), "role": "prior",
                 "multiplicity": {"lower": 0, "upper": 1, "ordered": false, "unique": true}},
             "targetEnd": {"type": id("Order"), "role": "later",

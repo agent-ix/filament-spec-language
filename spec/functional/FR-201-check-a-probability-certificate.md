@@ -1281,6 +1281,9 @@ they are never encoded as rational values.
   and the trap's marker records the independently checked infinite value.
   Incoming fabricated or misplaced markers remain subject to independent
   coverage, objective and properness checks.
+  The checker SHALL reject a mismatch between a named row's finite or
+  positive-infinite value kind and the independently derived value kind as
+  `InequalityFails` at that full key before checking finite properness.
 - Independently evaluate B on the stopped traversal. A reached B has
   value and rank zero and is not expanded for the query. Targets SHALL
   be exactly the stopped B keys; after-B-only states have no rows or

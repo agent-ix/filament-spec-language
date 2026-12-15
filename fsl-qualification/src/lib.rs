@@ -13,6 +13,7 @@ mod deep_json;
 #[cfg(any(test, feature = "test-support"))]
 mod differential;
 mod fault_backend;
+mod lowering_run_input;
 mod matrix;
 mod parity;
 mod run;

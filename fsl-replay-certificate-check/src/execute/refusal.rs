@@ -18,13 +18,13 @@ use ix_trace_rs::implements;
 use crate::hybrid_replay::TraceRefusal;
 use crate::identity::ProfileSelection;
 use crate::limits::spine_limits::LimitAboveReader;
-use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 use crate::request::ReplayRequestRefusal;
 use crate::shared_wire::LocatedReason;
 use crate::spine::{self, CompileRefusal, DependencyInputRefusal};
 use crate::target::{ReplayEntry, ReplayTarget, TargetMember};
 use crate::witness::{DecodeRefusal, FrameOperation};
 use fsl_foundation::QualifiedName;
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 
 /// Internal operations on [`ReplayTarget`] used by higher replay layers.
 trait ReplayTargetExt: Sized {
@@ -67,6 +67,24 @@ pub(crate) use causes::{
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// Original native protocol key admission, including the cumulative ledger.
+    #[error("native protocol key refused: {0}")]
+    NativeProtocolKey(
+        Box<fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>,
+    ),
+    /// Original checked-package clause admission refusal and native ledger denial.
+    #[error("native checked clause refused: {0}")]
+    NativeClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
+    /// Original native mapping failure of an Initial query, including its
+    /// row, object and evaluation allocation location.
+    #[error("native Initial mapping stopped: {0:?}")]
+    InitialMapping(Box<fsl_replay_base::proof_result::refinement_values::MappingUndetermined>),
+    /// Original native expansion refusal, before any replay observation exists.
+    #[error("native replay expansion stopped: {0:?}")]
+    NativeExpansion(fsl_eval::simulation::ExpansionStop),
+    /// The original source-package provision failure, before replay admission.
+    #[error("source replay provision refused: {0}")]
+    Provision(Box<fsl_package_read::ImportViewRefusal>),
     /// The request's output owner refused exact typed path comparison.
     #[error("runtime value path comparison refused: {0:?}")]
     RuntimeValuePathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
@@ -103,14 +121,11 @@ pub enum ReplayRefusal {
     /// A replayed state constraint produced a semantic family incomplete cause.
     #[error("semantic family evaluation incomplete: {0:?}")]
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
-    /// Exact consuming-use projection failed; preserve the native replay result
-    /// or original refusal without publishing it as a completed verdict.
+    /// Exact consuming-use projection failed before publishing a completed verdict.
     #[error("consuming-use source projection refused: {failure}")]
     ConsumingUse {
         /// The original typed projection failure.
         failure: Box<fsl_package_read::occurrence_source::UseSourceRefusal>,
-        /// Replay's original result, retained for diagnosis.
-        original: Result<Box<crate::ModelTraceReplayResult>, Box<ReplayRefusal>>,
     },
     /// FR-071: the request did not decode -- an unknown version, an input
     /// absent from the byte provision, or an encoding above the reader
@@ -158,6 +173,9 @@ pub enum ReplayRefusal {
     /// not allocate (`resource_exhausted`).
     #[error("the package bytes cannot be read: {0}")]
     PackageRead(PackageReadRefusal),
+    /// The original canonical reader failure while retaining package transport.
+    #[error("the package transport cannot be read: {0}")]
+    PackageWireRead(#[source] filament_canonical::ReadError),
     /// The catalog-bound package reader refused the package, a lock
     /// selection or a dependency cycle among them, and its typed cause and
     /// pointer must survive replay's package route.
@@ -669,10 +687,24 @@ pub enum ReplayRefusal {
 /// naming the cause and the setting when the run's `replay.input_bytes` bound
 /// refused it (FR-940-AC-22).
 impl From<&ReplayRefusal> for InconclusiveCause {
+    #[implements("FR-1051-AC-43")]
     #[implements("FR-940-AC-22")]
     #[implements("FR-255-AC-1")]
     fn from(refusal: &ReplayRefusal) -> Self {
         match refusal {
+            ReplayRefusal::PackageWireRead(filament_canonical::ReadError::Limit(native))
+                if native.kind == filament_canonical::LimitKind::InputBytes =>
+            {
+                Self::ReplayRefusedAtBound {
+                    code: refusal.code(),
+                    cause: "input-bytes-exceeded",
+                    setting: "replay.input_bytes",
+                    exceeded: fsl_replay_base::bounds::BoundExceeded {
+                        bound: native.bound,
+                        actual: u128::from(native.required),
+                    },
+                }
+            }
             ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(exceeded)) => {
                 Self::ReplayRefusedAtBound {
                     code: refusal.code(),
@@ -702,6 +734,9 @@ impl From<&ReplayRefusal> for InconclusiveCause {
             },
             ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
                 crate::trace_refusal::ModelTraceRefusal::Identity(
+                    fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+                )
+                | crate::trace_refusal::ModelTraceRefusal::Encoding(
                     fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
                 ) => Self::ReplayRefusedAtLimit {
                     code: refusal.code(),

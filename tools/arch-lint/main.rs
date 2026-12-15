@@ -4,8 +4,9 @@
 //!
 //! Each subcommand reads its rule data from `spec/architecture/` or from files
 //! beside its source; run `arch-lint` with no arguments for the full list.
-//! `arch-lint guards` and `arch-lint guards-slow` split the required checks
-//! into a fast set and a slow set; each runs its set in one process.
+//! `arch-lint guards` and `arch-lint guards-slow` split selected checks into
+//! fast and slow sets and emit each result as it completes. The `static`
+//! selection excludes every rule that starts Cargo.
 //!
 //! `arch-lint direction` is FR-059 (backend direction, FB-05/FB-11).
 //! `arch-lint api-surface` is FR-060 (the reusable API-surface check).
@@ -75,8 +76,9 @@ fn usage() -> Error {
          arch-lint checker-wire-imports --fsl <path>\n\
          arch-lint checked-input --fsl <path>\n\
          arch-lint canonical-types --fsl <path>\n\
-         arch-lint guards --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
-         arch-lint guards-slow --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
+         arch-lint guards --fsl <path> [--rules all|static|<name>[,<name>...]] [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
+         arch-lint guards-slow --fsl <path> [--rules all|static|<name>[,<name>...]] [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
+         arch-lint default-feature-lib --fsl <path> [-j <jobs>]\n\
          arch-lint package-wire-rules --fsl <path>",
     )
 }
@@ -100,6 +102,28 @@ fn take_bool(args: &mut Vec<String>, name: &str) -> bool {
         }
         None => false,
     }
+}
+
+#[implements("FR-059-AC-22")]
+fn take_jobs(args: &mut Vec<String>) -> Result<Option<usize>> {
+    let short = args.iter().position(|arg| arg == "-j");
+    let long = args.iter().position(|arg| arg == "--jobs");
+    if short.is_some() && long.is_some() {
+        return Err(usage());
+    }
+    let Some(index) = short.or(long) else {
+        return Ok(None);
+    };
+    if index + 1 >= args.len() {
+        return Err(usage());
+    }
+    let value = args.remove(index + 1);
+    let flag = args.remove(index);
+    let jobs = value.parse::<usize>().map_err(|_| usage())?;
+    if jobs == 0 || !matches!(flag.as_str(), "-j" | "--jobs") {
+        return Err(usage());
+    }
+    Ok(Some(jobs))
 }
 
 fn require(args: &mut Vec<String>, name: &str) -> Result<PathBuf> {
@@ -265,7 +289,9 @@ fn run_api_surface(mut args: Vec<String>) -> Result<(String, bool)> {
     // *caller* of one of FSL's own constructors, so it is evaluated
     // separately rather than as one more `Rule` entry.
     let fsl_replay_src = fsl.join("fsl-replay/src");
-    if fsl_replay_src.join("spine.rs").is_file() || fsl.join("fsl-replay-spine/src/spine.rs").is_file() {
+    if fsl_replay_src.join("spine.rs").is_file()
+        || fsl.join("fsl-replay-spine/src/spine.rs").is_file()
+    {
         let findings = api_surface::spine_surface_fsl_eval_findings(&fsl_replay_src)?;
         if findings.is_empty() {
             summary.push_str("  FR-100-AC-8 [fsl_replay::spine names no fsl_eval path]: PASS\n");
@@ -487,10 +513,11 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
         "default-feature-lib" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
+            let jobs = take_jobs(&mut args)?.unwrap_or(1);
             if !args.is_empty() {
                 return Err(usage());
             }
-            arch_lint::default_feature_lib::run(&root)
+            arch_lint::default_feature_lib::run(&root, jobs)
         }
         "layering" => {
             let mut args = args;
@@ -697,13 +724,280 @@ fn run_layering(root: &Path) -> Result<(String, bool)> {
     Ok((report, passed))
 }
 
-#[implements("FR-064-AC-6")]
-fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GuardExecution {
+    NoCargo,
+    CargoMetadata,
+}
+
+#[derive(Clone, Debug)]
+struct GuardCommand {
+    name: String,
+    args: Vec<String>,
+    execution: GuardExecution,
+    slow: bool,
+}
+
+fn guard_command(
+    name: &str,
+    args: Vec<String>,
+    execution: GuardExecution,
+    slow: bool,
+) -> GuardCommand {
+    GuardCommand {
+        name: name.to_owned(),
+        args,
+        execution,
+        slow,
+    }
+}
+
+#[implements("FR-064-AC-16")]
+fn select_guard_commands(
+    commands: Vec<GuardCommand>,
+    selection: Option<&str>,
+    slow: bool,
+) -> Result<Vec<GuardCommand>> {
+    let selection = selection.unwrap_or("all");
+    if selection == "all" {
+        return Ok(commands
+            .into_iter()
+            .filter(|rule| rule.slow == slow)
+            .collect());
+    }
+    if selection == "static" {
+        return Ok(commands
+            .into_iter()
+            .filter(|rule| rule.slow == slow && rule.execution == GuardExecution::NoCargo)
+            .collect());
+    }
+    if selection == "default-feature-lib" {
+        return Err(Error::new(
+            Code::Usage,
+            "default-feature-lib is a separate compile command; invoke `arch-lint default-feature-lib --fsl <path> -j <jobs>`",
+        ));
+    }
+
+    let requested = selection
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect::<std::collections::BTreeSet<_>>();
+    if requested.is_empty() {
+        return Err(usage());
+    }
+    let available = commands
+        .iter()
+        .filter(|rule| rule.slow == slow)
+        .map(|rule| rule.name.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    if requested.iter().any(|name| !available.contains(name)) {
+        return Err(Error::new(
+            Code::Usage,
+            format!(
+                "unknown {} guard in `--rules {selection}`; use `static`, `all`, or a comma-separated list of rule names",
+                if slow { "slow" } else { "fast" }
+            ),
+        ));
+    }
+    Ok(commands
+        .into_iter()
+        .filter(|rule| rule.slow == slow && requested.contains(rule.name.as_str()))
+        .collect())
+}
+
+#[implements("FR-064-AC-16")]
+fn execute_guard_commands<W, F>(
+    commands: &[GuardCommand],
+    output: &mut W,
+    mut execute: F,
+) -> Result<(bool, Option<Code>)>
+where
+    W: Write,
+    F: FnMut(&GuardCommand) -> Result<(String, bool)>,
+{
+    let mut passed = true;
+    let mut failure_code: Option<(Code, u8)> = None;
+    for command in commands {
+        let started = std::time::Instant::now();
+        let outcome = execute(command);
+        let elapsed = started.elapsed();
+        writeln!(
+            output,
+            "GUARD-TIME {} {:.3}s",
+            command.name,
+            elapsed.as_secs_f64()
+        )
+        .and_then(|()| match outcome {
+            Ok((summary, check_passed)) => {
+                passed &= check_passed;
+                write!(output, "{summary}")?;
+                if !summary.ends_with('\n') {
+                    writeln!(output)?;
+                }
+                Ok(())
+            }
+            Err(error) => {
+                passed = false;
+                writeln!(output, "{error}")?;
+                let exit_code = error.exit_code();
+                if failure_code.is_none_or(|(_, current)| exit_code > current) {
+                    failure_code = Some((error.code, exit_code));
+                }
+                Ok(())
+            }
+        })
+        .map_err(|error| Error::new(Code::Io, error.to_string()))?;
+        output
+            .flush()
+            .map_err(|error| Error::new(Code::Io, error.to_string()))?;
+    }
+    Ok((passed, failure_code.map(|(code, _)| code)))
+}
+
+#[implements("FR-064-AC-16")]
+fn build_guard_commands(
+    fsl: &str,
+    backend_roots: Option<(&str, &str, &str)>,
+    base: Option<&str>,
+) -> Vec<GuardCommand> {
+    let mut commands: Vec<GuardCommand> = Vec::new();
+    if let Some((ir, rt, cg)) = backend_roots {
+        commands.push(guard_command(
+            "direction",
+            vec![
+                "direction".to_owned(),
+                "--fsl".to_owned(),
+                fsl.to_owned(),
+                "--ir".to_owned(),
+                ir.to_owned(),
+                "--rt".to_owned(),
+                rt.to_owned(),
+                "--cg".to_owned(),
+                cg.to_owned(),
+            ],
+            GuardExecution::CargoMetadata,
+            false,
+        ));
+    }
+    let fsl_args = || vec!["--fsl".to_owned(), fsl.to_owned()];
+    let mut push = |name: &str, execution: GuardExecution, slow: bool, mut args: Vec<String>| {
+        args.insert(0, name.to_owned());
+        commands.push(guard_command(name, args, execution, slow));
+    };
+    push(
+        "api-surface",
+        GuardExecution::NoCargo,
+        true,
+        vec!["--fsl".to_owned(), fsl.to_owned(), "--fsl-only".to_owned()],
+    );
+    push("layering", GuardExecution::CargoMetadata, false, fsl_args());
+    push(
+        "qualified-core",
+        GuardExecution::CargoMetadata,
+        false,
+        fsl_args(),
+    );
+    push(
+        "trusted-base",
+        GuardExecution::CargoMetadata,
+        true,
+        fsl_args(),
+    );
+    push(
+        "crate-split",
+        GuardExecution::NoCargo,
+        false,
+        vec![
+            "spec/architecture/replay-split.toml".to_owned(),
+            "--fsl".to_owned(),
+            fsl.to_owned(),
+        ],
+    );
+    push(
+        "package-wire-rules",
+        GuardExecution::NoCargo,
+        false,
+        fsl_args(),
+    );
+    push("size-ratchet", GuardExecution::NoCargo, true, fsl_args());
+    push(
+        "test-binary-size",
+        GuardExecution::CargoMetadata,
+        true,
+        fsl_args(),
+    );
+    push("panic-ratchet", GuardExecution::NoCargo, false, fsl_args());
+    push(
+        "duplicate-limits",
+        GuardExecution::NoCargo,
+        false,
+        fsl_args(),
+    );
+    push("public-surface", GuardExecution::NoCargo, true, fsl_args());
+    push(
+        "discarded-error-ratchet",
+        GuardExecution::CargoMetadata,
+        true,
+        fsl_args(),
+    );
+    push("trace-ids", GuardExecution::NoCargo, false, fsl_args());
+    push("route-lint", GuardExecution::NoCargo, false, fsl_args());
+    push("limit-literals", GuardExecution::NoCargo, false, fsl_args());
+    push("string-edge", GuardExecution::NoCargo, false, fsl_args());
+    push(
+        "string-errors",
+        GuardExecution::CargoMetadata,
+        false,
+        fsl_args(),
+    );
+    push(
+        "read-errors",
+        GuardExecution::CargoMetadata,
+        false,
+        fsl_args(),
+    );
+    push("import-graph", GuardExecution::NoCargo, false, fsl_args());
+    push(
+        "evaluator-imports",
+        GuardExecution::NoCargo,
+        false,
+        fsl_args(),
+    );
+    push(
+        "checker-wire-imports",
+        GuardExecution::NoCargo,
+        false,
+        fsl_args(),
+    );
+    if let Some(base) = base {
+        push(
+            "fault-helpers",
+            GuardExecution::NoCargo,
+            false,
+            vec![
+                "--fsl".to_owned(),
+                fsl.to_owned(),
+                "--base".to_owned(),
+                base.to_owned(),
+            ],
+        );
+    }
+    commands
+}
+
+#[implements("FR-064-AC-16")]
+fn run_guards_to<W: Write>(
+    mut args: Vec<String>,
+    slow: bool,
+    output: &mut W,
+) -> Result<(bool, Option<Code>)> {
     let fsl = require(&mut args, "--fsl")?;
     let ir = take_flag(&mut args, "--ir")?;
     let rt = take_flag(&mut args, "--rt")?;
     let cg = take_flag(&mut args, "--cg")?;
     let base = take_flag(&mut args, "--base")?;
+    let selection = take_flag(&mut args, "--rules")?;
     if ir.is_some() != rt.is_some() || ir.is_some() != cg.is_some() {
         return Err(usage());
     }
@@ -711,195 +1005,74 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
         return Err(usage());
     }
     let fsl = fsl.display().to_string();
+    let backend_roots = match (ir, rt, cg) {
+        (Some(ir), Some(rt), Some(cg)) => Some((ir, rt, cg)),
+        _ => None,
+    };
+    let commands = build_guard_commands(
+        &fsl,
+        backend_roots
+            .as_ref()
+            .map(|(ir, rt, cg)| (ir.as_str(), rt.as_str(), cg.as_str())),
+        base.as_deref(),
+    );
+    let commands = select_guard_commands(commands, selection.as_deref(), slow)?;
     let shared_index = arch_lint::workspace::build_index(PathBuf::from(&fsl).as_path())?;
-    let mut commands: Vec<Vec<String>> = Vec::new();
-    if let (Some(ir), Some(rt), Some(cg)) = (ir, rt, cg) {
-        let ir = PathBuf::from(ir).display().to_string();
-        let rt = PathBuf::from(rt).display().to_string();
-        let cg = PathBuf::from(cg).display().to_string();
-        commands.push(
-            vec![
-                "direction",
-                "--fsl",
-                &fsl,
-                "--ir",
-                &ir,
-                "--rt",
-                &rt,
-                "--cg",
-                &cg,
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        );
-    }
-    commands.extend([
-        vec!["api-surface", "--fsl", &fsl, "--fsl-only"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["layering", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["default-feature-lib", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["qualified-core", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["trusted-base", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec![
-            "crate-split",
-            "spec/architecture/replay-split.toml",
-            "--fsl",
-            &fsl,
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect(),
-        vec!["package-wire-rules", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["size-ratchet", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["test-binary-size", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["panic-ratchet", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["duplicate-limits", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["public-surface", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["discarded-error-ratchet", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["trace-ids", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["route-lint", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["limit-literals", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["string-edge", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["string-errors", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["read-errors", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["import-graph", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["evaluator-imports", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        vec!["checker-wire-imports", "--fsl", &fsl]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-    ]);
-    if let Some(base) = base {
-        commands.push(
-            vec!["fault-helpers", "--fsl", &fsl, "--base", &base]
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-        );
-    }
+    execute_guard_commands(&commands, output, |command| {
+        let arguments = command.args.iter().map(OsString::from).collect::<Vec<_>>();
+        arch_lint::workspace::with_index(Arc::clone(&shared_index), || run(&arguments))
+    })
+}
 
-    const SLOW_GUARDS: [&str; 6] = [
-        "api-surface",
-        "trusted-base",
-        "size-ratchet",
-        "test-binary-size",
-        "public-surface",
-        "discarded-error-ratchet",
-    ];
-    commands.retain(|command| {
-        let is_slow = command
-            .first()
-            .is_some_and(|name| SLOW_GUARDS.contains(&name.as_str()));
-        is_slow == slow
-    });
-
-    let outcomes = commands
-        .into_iter()
-        .map(|command| {
-            let name = command.first().cloned().unwrap_or_default();
-            let started = std::time::Instant::now();
-            let arguments = command.into_iter().map(OsString::from).collect::<Vec<_>>();
-            let result =
-                arch_lint::workspace::with_index(Arc::clone(&shared_index), || run(&arguments));
-            (name, started.elapsed(), result)
-        })
-        .collect::<Vec<_>>();
-    let mut report = String::new();
-    let mut passed = true;
-    let mut failure_code: Option<(Code, u8)> = None;
-    for (name, elapsed, outcome) in outcomes {
-        report.push_str(&format!(
-            "GUARD-TIME {name} {:.3}s\n",
-            elapsed.as_secs_f64()
-        ));
-        match outcome {
-            Ok((summary, check_passed)) => {
-                report.push_str(&summary);
-                if !summary.ends_with('\n') {
-                    report.push('\n');
-                }
-                passed &= check_passed;
-            }
-            Err(error) => {
-                report.push_str(&error.to_string());
-                report.push('\n');
-                passed = false;
-                let exit_code = error.exit_code();
-                if failure_code.is_none_or(|(_, current)| exit_code > current) {
-                    failure_code = Some((error.code, exit_code));
-                }
-            }
-        }
-    }
-    if let Some((code, _)) = failure_code {
+#[implements("FR-064-AC-16")]
+fn run_guards(args: Vec<String>, slow: bool) -> Result<(String, bool)> {
+    let mut report = Vec::new();
+    let (passed, failure_code) = run_guards_to(args, slow, &mut report)?;
+    let report = String::from_utf8_lossy(&report).into_owned();
+    if let Some(code) = failure_code {
         Err(Error::new(code, report))
     } else {
         Ok((report, passed))
     }
 }
 
+#[implements("FR-064-AC-16")]
+fn run_guard_cli(arguments: &[OsString]) -> Option<ExitCode> {
+    let mode = arguments.first()?.to_str()?;
+    let slow = match mode {
+        "guards" => false,
+        "guards-slow" => true,
+        _ => return None,
+    };
+    let args = arguments
+        .iter()
+        .skip(1)
+        .map(|arg| arg.to_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>();
+    let mut output = io::stdout().lock();
+    let result = args.map_or_else(
+        || Err(usage()),
+        |args| run_guards_to(args, slow, &mut output),
+    );
+    match result {
+        Ok((_, Some(code))) => Some(ExitCode::from(Error::new(code, "").exit_code())),
+        Ok((passed, None)) => Some(if passed {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        }),
+        Err(error) => {
+            let _ = writeln!(io::stderr().lock(), "{error}");
+            Some(ExitCode::from(error.exit_code()))
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(exit) = run_guard_cli(&arguments) {
+        return exit;
+    }
     match run(&arguments) {
         Ok((summary, passed)) => {
             if let Err(error) = writeln!(io::stdout().lock(), "{summary}") {
@@ -923,7 +1096,176 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
-    use std::{fs, path::Path};
+    use std::{cell::RefCell, fs, io, path::Path, rc::Rc};
+
+    struct FlushRecordingWriter {
+        events: Rc<RefCell<Vec<String>>>,
+        bytes: Vec<u8>,
+    }
+
+    impl Write for FlushRecordingWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.bytes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.events.borrow_mut().push("flush".to_owned());
+            Ok(())
+        }
+    }
+
+    #[trace("FR-064-AC-16")]
+    #[test]
+    fn static_selection_dispatches_no_cargo_class_rules() {
+        for slow in [false, true] {
+            let commands = build_guard_commands("/workspace", None, None);
+            let selected = select_guard_commands(commands, Some("static"), slow)
+                .expect("the static preset is valid");
+            assert!(!selected.is_empty());
+            assert!(selected
+                .iter()
+                .all(|command| command.execution == GuardExecution::NoCargo));
+            if slow {
+                for excluded in [
+                    "test-binary-size",
+                    "trusted-base",
+                    "discarded-error-ratchet",
+                ] {
+                    assert!(!selected.iter().any(|command| command.name == excluded));
+                }
+                assert!(selected.iter().any(|command| command.name == "api-surface"));
+            } else {
+                assert!(selected.iter().any(|command| command.name == "string-edge"));
+            }
+
+            let mut cargo_started = false;
+            let mut output = Vec::new();
+            let (passed, failure) = execute_guard_commands(&selected, &mut output, |command| {
+                cargo_started |= command.execution == GuardExecution::CargoMetadata;
+                Ok(("PASS\n".to_owned(), true))
+            })
+            .expect("the injected guard dispatcher completes");
+            assert!(passed);
+            assert_eq!(failure, None);
+            assert!(!cargo_started, "static selection dispatched Cargo metadata");
+        }
+    }
+
+    #[trace("FR-064-AC-16")]
+    #[test]
+    fn slow_metadata_rules_remain_available_to_all_and_named_selections() {
+        let all = select_guard_commands(
+            build_guard_commands("/workspace", None, None),
+            Some("all"),
+            true,
+        )
+        .expect("the slow all preset is valid");
+        for name in ["trusted-base", "discarded-error-ratchet"] {
+            assert!(all.iter().any(|command| command.name == name
+                && command.execution == GuardExecution::CargoMetadata));
+        }
+
+        let named = select_guard_commands(
+            build_guard_commands("/workspace", None, None),
+            Some("trusted-base,discarded-error-ratchet"),
+            true,
+        )
+        .expect("the two slow named rules are valid");
+        assert_eq!(
+            named
+                .iter()
+                .map(|command| command.name.as_str())
+                .collect::<Vec<_>>(),
+            ["trusted-base", "discarded-error-ratchet"]
+        );
+        assert!(named
+            .iter()
+            .all(|command| command.execution == GuardExecution::CargoMetadata));
+    }
+
+    #[trace("FR-064-AC-16")]
+    #[test]
+    fn each_guard_result_is_flushed_before_the_next_rule_starts() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let commands = ["first", "second"].map(|name| GuardCommand {
+            name: name.to_owned(),
+            args: vec![name.to_owned()],
+            execution: GuardExecution::NoCargo,
+            slow: false,
+        });
+        let mut writer = FlushRecordingWriter {
+            events: Rc::clone(&events),
+            bytes: Vec::new(),
+        };
+        let (passed, failure) = execute_guard_commands(&commands, &mut writer, |command| {
+            events.borrow_mut().push(format!("start:{}", command.name));
+            Ok(("PASS\n".to_owned(), true))
+        })
+        .expect("the two guards complete");
+        assert!(passed);
+        assert_eq!(failure, None);
+        assert_eq!(
+            *events.borrow(),
+            ["start:first", "flush", "start:second", "flush"]
+        );
+        assert!(String::from_utf8(writer.bytes)
+            .expect("guard output is UTF-8")
+            .contains("GUARD-TIME second"));
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn public_surface_retired_refreeze_refuses_growth_and_substitution() {
+        for source in [
+            "pub struct Original; pub struct Fresh;",
+            "pub struct Replacement;",
+        ] {
+            let root = tempfile::tempdir().expect("root");
+            write(
+                root.path(),
+                "Cargo.toml",
+                "[workspace]\nmembers=[\"provider\"]\nresolver=\"2\"\n",
+            );
+            write(
+                root.path(),
+                "provider/Cargo.toml",
+                "[package]\nname=\"provider\"\nversion=\"0.1.0\"\nedition=\"2021\"\n",
+            );
+            write(root.path(), "provider/src/lib.rs", source);
+            let baseline = "baseline\tprovider\tstruct\tOriginal\n";
+            let origin = "origin\tprovider\tstruct\tOriginal\n";
+            write(
+                root.path(),
+                "tools/arch-lint/public-surface.baseline",
+                baseline,
+            );
+            write(root.path(), "tools/arch-lint/public-surface.origin", origin);
+            for snapshot in [false, true] {
+                let mut args = vec![
+                    "--fsl".into(),
+                    root.path().to_string_lossy().into_owned(),
+                    "--refreeze".into(),
+                ];
+                if snapshot {
+                    args.push("--snapshot".into());
+                }
+                let error = run_public_surface(args)
+                    .expect_err("retired writer cannot reset any inventory");
+                assert_eq!(error.code, Code::Usage);
+                assert_eq!(
+                    fs::read_to_string(root.path().join("tools/arch-lint/public-surface.baseline"))
+                        .unwrap(),
+                    baseline
+                );
+                assert_eq!(
+                    fs::read_to_string(root.path().join("tools/arch-lint/public-surface.origin"))
+                        .unwrap(),
+                    origin
+                );
+            }
+        }
+    }
 
     fn write(root: &Path, relative: &str, contents: &str) {
         let path = root.join(relative);

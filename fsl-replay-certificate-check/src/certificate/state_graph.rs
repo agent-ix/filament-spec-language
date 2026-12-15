@@ -62,8 +62,8 @@ use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
 use crate::state_key::is_model_state_key;
 pub(crate) use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// What [`check_state_graph`] checks: the model subject, re-admitted by the
 /// checker from its own model input (FR-1051 "No producer objects"), the
@@ -96,9 +96,51 @@ pub fn check_state_graph(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    let shape = validate_certificate_shape(certificate, Carried::of(request.claim.form()), cancel);
+    let requested_carried = Carried::of(request.claim.form());
+    let shape = validate_certificate_shape(certificate, requested_carried, cancel);
     if shape.is_err() {
         return finish(shape);
+    }
+    let owned;
+    let claim = match request.subject.package {
+        super::subject::SubjectPackage::Source { package, .. } => package
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .find(|claim| std::ptr::eq(*claim, request.claim))
+            .ok_or_else(|| {
+                ClosureRefusal::Item(fsl_replay_base::model_check::item::ItemRefusal::ClauseRoot(
+                    fsl_replay_base::model_check::identity::ClauseRootRefusal::Undeclared {
+                        name: request.claim.name().to_owned(),
+                    },
+                ))
+            })?,
+        super::subject::SubjectPackage::Package(owner) => {
+            let occurrence = request
+                .claim
+                .occurrence()
+                .ok_or(ClosureRefusal::NoInstance)?;
+            owned = owner
+                .state_graph_claim(
+                    occurrence,
+                    filament_semantic_value::checking::CheckingLimits::default().nodes(),
+                )
+                .map_err(|error| ClosureRefusal::NativeClause(Box::new(error)))?;
+            &owned
+        }
+    };
+    let original = StateGraphCertificateRequest {
+        subject: request.subject.clone(),
+        claim,
+        over: request.over.clone(),
+    };
+    let request = &original;
+    let carried = Carried::of(request.claim.form());
+    if carried != requested_carried {
+        let shape = validate_certificate_shape(certificate, carried, cancel);
+        if shape.is_err() {
+            return finish(shape);
+        }
     }
     let simulation = crate::certificate::subject::subject_simulation(&request.subject);
     let budgets = Budgets::of(&simulation);

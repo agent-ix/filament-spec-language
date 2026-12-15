@@ -30,7 +30,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         reason = "Lend original owner products without allocating a new execution carrier"
     )]
     #[implements("FR-226-AC-13")]
-    pub(super) fn run_package_inputs_using<Where, Output>(
+    pub(super) fn run_package_inputs_using<Where>(
         &self,
         system: FactoryInputs<'_, '_>,
         field_products: &PreparedFieldProducts<'_>,
@@ -42,10 +42,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             &Origin,
             &DiagnosticBudget,
         ) -> Result<Where, DiagnosticProjectionError>,
-        output: (
-            &mut impl FnMut(&DiagnosticBudget) -> Result<Output, fsl_foundation::budget::BudgetStop>,
-            &mut Option<Output>,
-        ),
         prepare_universe_roots: impl for<'data> FnOnce(
             &mut PreparedDataRoots<'data, 'owner>,
             &'data [Vec<filament_exact::ObjectReference>],
@@ -256,9 +252,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                 identity,
                 baseline: &baseline,
             };
-            *output.1 = Some((output.0)(self.owner).map_err(|original| {
-                before(native::Stop::Projection(ProjectionStop::Owned(original)))
-            })?);
             run_stored_over(&native, system.over_values, population, producers)
         };
         self.finish_native_production(completion, &mut wire, output_slot)

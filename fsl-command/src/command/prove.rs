@@ -5,13 +5,13 @@
 use std::path::Path;
 
 use filament_exact::Cancel;
-use fsl_analyze::analyze::document::Negotiate;
+use fsl_analyze::analyze::document::{Negotiate, SettledRun};
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_replay::OutcomeDocumentRead;
 use ix_trace_rs::implements;
 
-use super::{CommandLimits, RunLimits, RunError};
+use super::{CommandLimits, RunError, RunLimits};
 
 /// A settled `prove` request with its schema-validated FR-286 document.
 #[derive(Debug)]
@@ -118,6 +118,7 @@ pub fn prove_with_providers_and_limits(
 /// request's explicit member.
 #[implements("FSpec-FR-833-AC-14")]
 #[implements("FSpec-FR-331-AC-81", "FSpec-FR-833-AC-20")]
+#[implements("FR-287-AC-15")]
 pub fn prove_with_providers_and_limits_and_certification(
     path: &Path,
     limits: RunLimits,
@@ -147,21 +148,39 @@ pub fn prove_with_providers_and_limits_and_certification(
     .map_err(prove_request_refusal)?;
     let bytes = crate::outcome_format::settled_run_bytes(&run).map_err(|_| {
         Box::new(RunError {
+            operation: fsl_replay::Operation::Prove,
             recording_retained: None,
             cause: super::RunCause::AnalyzeFault,
             sources: sources.clone(),
         })
     })?;
-    let outcome = run.read_outcome(&bytes).map_err(|_| {
-        Box::new(RunError {
-            recording_retained: None,
-            cause: super::RunCause::AnalyzeFault,
-            sources: sources.clone(),
-        })
-    })?;
+    let outcome = read_prove_outcome(&run, &bytes, sources.clone())?;
     Ok(ProveResult {
         exit_code: run.exit_code,
         outcome,
+        sources,
+    })
+}
+
+#[implements("FSpec-FR-833-AC-20")]
+fn read_prove_outcome(
+    run: &SettledRun,
+    bytes: &[u8],
+    sources: crate::Sources,
+) -> Result<OutcomeDocumentRead, Box<RunError>> {
+    run.read_outcome(bytes)
+        .map_err(|error| prove_outcome_read_error(error, sources))
+}
+
+#[implements("FSpec-FR-833-AC-20")]
+fn prove_outcome_read_error(
+    error: fsl_replay::OutcomeReadError,
+    sources: crate::Sources,
+) -> Box<RunError> {
+    Box::new(RunError {
+        operation: fsl_replay::Operation::Prove,
+        recording_retained: None,
+        cause: super::RunCause::AnalyzeOutcomeRead(super::AnalyzeReadError::Outcome(error)),
         sources,
     })
 }
@@ -188,12 +207,13 @@ mod tests {
     #[trace("FSpec-FR-833-AC-20")]
     fn a_typed_shared_analyze_refusal_keeps_the_prove_operation_and_root_members() {
         let error = RunError::new(
+            fsl_replay::Operation::Prove,
             super::super::RunCause::AnalyzeRefused(Box::new(
                 fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired,
             )),
             crate::Sources::default(),
         );
-        let document = error.outcome_document(fsl_replay::Operation::Prove);
+        let document = error.outcome_document();
         let bytes = crate::outcome_format::outcome_document_bytes(&document).unwrap();
         let read = read_outcome_document(&bytes).expect("the prove refusal matches the schema");
         assert_eq!(read.operation(), fsl_replay::Operation::Prove);
@@ -284,6 +304,41 @@ mod tests {
             .expect("a result-settled prove item retains its FR-331 record");
         assert_eq!(read.items()[0]["result"], "proved");
         assert_eq!(read.items()[0]["record"]["settled_by"], "result");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-20")]
+    fn a_prove_reread_keeps_missing_stream_index_and_writes_a_canonical_refusal() {
+        let mut run = super::super::analyze::actual_missing_stream_prove_run();
+        assert_eq!(run.document["items"][0]["result"], "proved");
+        assert!(run.document["items"][0]
+            .get("load_buffering_diagnostics")
+            .is_some());
+        run.document["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("load_buffering_diagnostics");
+        let bytes = crate::outcome_format::settled_run_bytes(&run)
+            .expect("the mutated actual Prove run encodes canonically");
+        let error = read_prove_outcome(&run, &bytes, crate::Sources::default())
+            .expect_err("the final Prove reader rejects the missing native stream");
+        assert!(matches!(
+            error.cause,
+            super::super::RunCause::AnalyzeOutcomeRead(
+                super::super::AnalyzeReadError::Outcome(
+                    fsl_replay::OutcomeReadError::Diagnostics(
+                        fsl_replay::DiagnosticReadError::MissingStream(index)
+                    )
+                )
+            ) if index == fsl_foundation::RequestIndex::new(0)
+        ));
+        assert_eq!(error.cause.code(), fsl_foundation::Code::InvalidResult);
+        let document = error.outcome_document();
+        let bytes = crate::outcome_format::outcome_document_bytes(&document).unwrap();
+        let read = read_outcome_document(&bytes)
+            .expect("the refused Prove document round-trips through the canonical reader");
+        assert_eq!(read.operation(), fsl_replay::Operation::Prove);
+        assert_eq!(read.category(), "refusal");
     }
 
     #[test]

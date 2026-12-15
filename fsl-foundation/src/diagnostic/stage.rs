@@ -16,8 +16,68 @@ use ix_trace_rs::implements;
 use filament_exact::CancelCause;
 
 use super::{Code, Locus};
+use crate::budget::OutputAdmissionFailure;
 use crate::setting::Setting;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category, InternalFault};
+
+impl OutputAdmissionFailure {
+    /// The request gives this owner its own cumulative counter. The refused
+    /// total can exceed u64 even though each admitted charge fits.
+    #[implements("FR-255-AC-68")]
+    fn reached(&self) -> (&'static str, u64, u128) {
+        let (setting, limit, consumed, requested) = match *self {
+            Self::Work {
+                limit,
+                consumed,
+                requested,
+            } => (
+                crate::AccountingSetting::WorkUnits.name(),
+                limit,
+                consumed,
+                requested,
+            ),
+            Self::OutputBytes {
+                limit,
+                consumed,
+                requested,
+            } => (Setting::EmitOutputBytes.name(), limit, consumed, requested),
+        };
+        (setting, limit, u128::from(consumed) + u128::from(requested))
+    }
+}
+
+impl CatalogCoded for OutputAdmissionFailure {
+    #[implements("FR-255-AC-68")]
+    fn catalog_code(&self) -> CatalogCode {
+        let cause = match self {
+            Self::Work { .. } => LimitKind::WorkBudget.catalog_cause(),
+            Self::OutputBytes { .. } => "output-bytes-exceeded",
+        };
+        CatalogCode::new(Code::StageLimitExceeded.as_str(), cause)
+    }
+
+    #[implements("FR-255-AC-68")]
+    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
+        let (setting, bound, actual) = self.reached();
+        Some(BTreeMap::from([
+            ("kind", self.catalog_code().cause().to_owned()),
+            ("setting", setting.to_owned()),
+            ("bound", bound.to_string()),
+            ("actual", actual.to_string()),
+        ]))
+    }
+}
+
+impl core::fmt::Display for OutputAdmissionFailure {
+    #[implements("FR-255-AC-1")]
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let (setting, bound, actual) = self.reached();
+        write!(
+            formatter,
+            "{setting} limit {bound} reached ({actual}). Raise it with --limit {setting}=<n>."
+        )
+    }
+}
 
 /// ADR-013 T-4's closed limit kind: one variant per
 /// `stage_limit_exceeded` cause of `filament.native.diagnostics/v1`, plus the

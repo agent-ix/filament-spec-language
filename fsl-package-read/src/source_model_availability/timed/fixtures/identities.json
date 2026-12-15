@@ -1,0 +1,95 @@
+{
+  "format": "filament.checked-handoff.identities/7",
+  "declarations": [
+    {
+      "structural_node": {
+        "package": "example/config-version",
+        "path": [
+          "model",
+          "object_type",
+          "ix://example/config-version/ConfigVersion"
+        ],
+        "ordinal": 0
+      },
+      "selected_document": "example/config-version",
+      "form": "object_type",
+      "original_identity": "ix://example/config-version/ConfigVersion",
+      "exact_identity": {
+        "kind": "object",
+        "value": {
+          "chain": [
+            {
+              "node": "ix://example/config-version/ConfigVersion",
+              "package": "example/config-version"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "fields": [],
+  "source_records": [],
+  "source_tuples": [],
+  "source_unions": [],
+  "source_enums": [],
+  "source_objects": [
+    {
+      "structural_node": {
+        "package": "owner-retention",
+        "path": [
+          "O"
+        ],
+        "ordinal": 0
+      },
+      "source_authority": "test",
+      "source_identity": "O",
+      "abstract": false,
+      "supertypes": [],
+      "identity_fields": [],
+      "members": [
+        {
+          "original_member_identity": "ix://source/owner-retention/O/n",
+          "admitted_name": "n",
+          "presence": "required",
+          "type_node": {
+            "package": "owner-retention",
+            "path": [
+              "bounded_domain",
+              "integer_range",
+              "min",
+              {
+                "node": 7
+              },
+              "0",
+              "max",
+              "9"
+            ],
+            "ordinal": 0
+          },
+          "value_type": {
+            "kind": "int",
+            "lower": "0",
+            "upper": "9"
+          },
+          "member_type": null,
+          "collections": []
+        }
+      ],
+      "populations": [],
+      "operations": [
+        {
+          "identity": "O::step",
+          "query": false,
+          "clock_parameters": [],
+          "parameters": []
+        }
+      ]
+    }
+  ],
+  "source_operations": [],
+  "model_enum_declarations": [],
+  "model_enum_members": [],
+  "model_enum_shapes": [],
+  "model_tuples": [],
+  "model_unions": []
+}

@@ -282,7 +282,13 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
             definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         },
         &subject,
+        None,
+        None,
+        filament_semantic_value::identity_limits::IdentityLimits {
+            input_bytes: 1 << 20,
+        },
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect_err("the claim names no claim of the package")
 }

@@ -38,8 +38,8 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{
     IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember, MemoryCause,
-    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal,
-    ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReductionCause, ReplayLimits,
+    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
+    ModelTraceRefusal, ModelTraceReplayResult, ReachedLimit, ReductionCause, ReplayLimits,
     ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity, TemporalCounterexample,
     TerminalValue, UndecidedCause,
 };
@@ -1998,7 +1998,10 @@ fn a_tso_counterexample_replays_only_under_tso() {
         .replay(&tso, counterexample.as_ref().clone())
         .expect("replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
     let Err(ReplayRefusal::ModelTrace(refusal)) = case.replay(&[], counterexample.as_ref().clone())

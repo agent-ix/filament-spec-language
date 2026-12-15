@@ -2,13 +2,16 @@
 //! FR-940's package normal form, without source expressions or recursive walks.
 
 use super::{malformed, pending, Nodes, FORMULA_VISITS};
+use crate::bare_term::FairnessWork;
 use crate::BareClauseRefusal;
 use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
 use filament_contract_model::{CheckedNodeId, CheckedNodeKind, CheckedTerm, ValueForm};
+use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{PackageFormulaNode, PackageHyperQuantifier};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::mem::{size_of, size_of_val};
 
 pub(super) struct Inputs<'a, 'p> {
     pub(super) nodes: &'a Nodes<'p>,
@@ -20,7 +23,7 @@ pub(super) struct Inputs<'a, 'p> {
 
 /// Cumulative admission: bytes are never refunded, so repeated encodings and
 /// growing unary suffixes consume the same finite allowance as expression work.
-struct Budget<'a> {
+pub(super) struct Budget<'a> {
     node: &'a CheckedNodeId,
     work: u64,
     storage: u64,
@@ -72,7 +75,7 @@ impl Budget<'_> {
             .flat_map(|operand| operand.to_be_bytes())
             .collect())
     }
-    fn charge(&mut self, work: usize, storage: usize) -> Result<(), BareClauseRefusal> {
+    pub(super) fn charge(&mut self, work: usize, storage: usize) -> Result<(), BareClauseRefusal> {
         let work = u64::try_from(work).ok();
         let storage = u64::try_from(storage).ok();
         let admitted = work
@@ -85,6 +88,143 @@ impl Budget<'_> {
         self.storage = storage;
         Ok(())
     }
+}
+
+/// The canonical size bounds a structural comparison without cloning an
+/// effective owner or recursively walking a package path.
+#[implements("FR-940-AC-82")]
+fn comparison_size(
+    value: &impl filament_canonical::Encode,
+    budget: &mut Budget<'_>,
+) -> Result<usize, BareClauseRefusal> {
+    struct Discard;
+    impl filament_canonical::Sink for Discard {
+        fn write_bytes(&mut self, _: &[u8]) -> Result<(), filament_canonical::Error> {
+            Ok(())
+        }
+    }
+    let size = filament_canonical::encode_with_reservation(
+        &mut Discard,
+        value,
+        filament_canonical::Limits::new(budget.work),
+        budget,
+    )
+    .map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
+    let size = usize::try_from(size).map_err(|_| pending(budget.node, "hyper-normal-form-work"))?;
+    budget.charge(size, 0)?;
+    Ok(size)
+}
+
+impl filament_canonical::Reservation for Budget<'_> {
+    #[implements("FR-940-AC-82")]
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        self.charge(0, bytes)
+            .map_err(|_| filament_canonical::ReservationDenied)
+    }
+
+    #[implements("FR-940-AC-82")]
+    fn request(
+        &mut self,
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        use filament_canonical::ReservationRequest;
+        match request {
+            ReservationRequest::Work { units, .. } => self.charge(units, 0),
+            ReservationRequest::Initialized { bytes, .. }
+            | ReservationRequest::Capacity { bytes } => self.charge(0, bytes),
+            _ => Ok(()),
+        }
+        .map_err(|_| filament_canonical::ReservationDenied)
+    }
+}
+
+impl FairnessWork for Budget<'_> {
+    type Error = BareClauseRefusal;
+
+    #[implements("FR-940-AC-82")]
+    fn visit(&mut self) -> Result<(), Self::Error> {
+        self.charge(1, 0)
+    }
+
+    #[implements("FR-940-AC-82")]
+    fn items(&mut self, count: usize) -> Result<(), Self::Error> {
+        self.charge(count, count.saturating_mul(size_of::<FairnessConstraint>()))
+    }
+
+    #[implements("FR-940-AC-82")]
+    fn text(&mut self, text: &str) -> Result<(), Self::Error> {
+        self.charge(text.len(), text.len())
+    }
+
+    #[implements("FR-940-AC-82")]
+    fn inspect(&mut self, node: &CheckedNodeId) -> Result<(), Self::Error> {
+        let size = comparison_size(node, self)?;
+        self.charge(size, 0)
+    }
+
+    #[implements("FR-940-AC-82")]
+    fn node(&mut self, node: &CheckedNodeId) -> Result<(), Self::Error> {
+        self.inspect(node)?;
+        self.charge(1, size_of_val(node.path.as_slice()))
+    }
+
+    #[implements("FR-940-AC-82")]
+    fn effective(&mut self, owner: &filament_exact::EffectiveId) -> Result<(), Self::Error> {
+        let chain = owner.owner_chain();
+        self.charge(chain.len(), size_of_val(chain))?;
+        for original in chain {
+            self.text(original.package())?;
+            self.text(original.node())?;
+        }
+        Ok(())
+    }
+}
+
+/// Compact in place in written order. Admit the separate identity copy,
+/// its sort and its supplied-class comparison before rebuilding the clause.
+#[implements("FR-940-AC-82")]
+pub(super) fn fairness_set(
+    mut constraints: Vec<FairnessConstraint>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<FairnessConstraint>, BareClauseRefusal> {
+    let mut kept = 0usize;
+    let mut bytes = 0usize;
+    for index in 0..constraints.len() {
+        let size = comparison_size(&constraints[index], budget)?;
+        budget.charge(kept.saturating_mul(size), 0)?;
+        if !constraints[..kept].contains(&constraints[index]) {
+            bytes = bytes.saturating_add(size);
+            constraints.swap(index, kept);
+            kept += 1;
+        }
+    }
+    constraints.truncate(kept);
+    budget.charge(
+        bytes.saturating_mul(kept.saturating_add(2)),
+        bytes.saturating_add(size_of_val(constraints.as_slice())),
+    )?;
+    Ok(constraints)
+}
+
+/// Both inputs retain distinct first occurrences. Equal length and inclusion
+/// therefore compare the full sets, independent of their written order.
+#[implements("FR-940-AC-82")]
+fn same_fairness(
+    left: &[FairnessConstraint],
+    right: &[FairnessConstraint],
+    budget: &mut Budget<'_>,
+) -> Result<bool, BareClauseRefusal> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for constraint in left {
+        let size = comparison_size(constraint, budget)?;
+        budget.charge(size.saturating_mul(right.len()), 0)?;
+        if !right.contains(constraint) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 struct NodeBytes<'a>(&'a filament_exact::NodeKey);
@@ -742,9 +882,9 @@ pub(super) struct Conjunct<'p> {
     pub(super) universal: bool,
 }
 
-fn new_budget<'a>(inputs: &Inputs<'a, '_>) -> Budget<'a> {
+pub(super) fn new_budget(node: &CheckedNodeId) -> Budget<'_> {
     Budget {
-        node: inputs.root,
+        node,
         work: FORMULA_VISITS,
         storage: filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
     }
@@ -757,7 +897,7 @@ pub(super) fn conjunct_normals(
     conjuncts: &[Conjunct<'_>],
     claim: &OccurrenceKey,
 ) -> Result<Vec<Vec<u8>>, BareClauseRefusal> {
-    let mut budget = new_budget(inputs);
+    let mut budget = new_budget(inputs.root);
     conjuncts
         .iter()
         .map(|conjunct| {
@@ -794,31 +934,9 @@ fn mu_universal(
     Ok((encode(b"conjunction", &operands, budget)?, opaque))
 }
 
-#[implements("FR-174-AC-5")]
-pub(super) fn copy_group(
-    inputs: Inputs<'_, '_>,
-    formula: &[PackageFormulaNode],
-    atoms: &[(usize, filament_exact::NodeKey, usize)],
-    slots: &BTreeMap<CheckedNodeId, (usize, usize)>,
-    quantifiers: &[PackageHyperQuantifier],
-    conjuncts: &[Conjunct<'_>],
-    claim: &OccurrenceKey,
-) -> Result<(Vec<u8>, CopyGroup), BareClauseRefusal> {
-    let mut budget = new_budget(&inputs);
-    copy_group_with_budget(
-        inputs,
-        formula,
-        atoms,
-        slots,
-        quantifiers,
-        conjuncts,
-        claim,
-        &mut budget,
-    )
-}
-
+#[implements("FR-174-AC-5", "FR-940-AC-82")]
 #[allow(clippy::too_many_arguments)]
-fn copy_group_with_budget(
+pub(super) fn copy_group_with_budget(
     inputs: Inputs<'_, '_>,
     formula: &[PackageFormulaNode],
     atoms: &[(usize, filament_exact::NodeKey, usize)],
@@ -861,7 +979,12 @@ fn copy_group_with_budget(
             let Some(&earlier) = class.last() else {
                 return Err(malformed(claim));
             };
-            if quantifiers[earlier].alias != quantifiers[later].alias {
+            let first = &quantifiers[earlier];
+            let second = &quantifiers[later];
+            budget.charge(first.alias.len().min(second.alias.len()), 0)?;
+            if first.alias != second.alias
+                || !same_fairness(&first.fairness, &second.fairness, budget)?
+            {
                 continue;
             }
             let EncodedBody {
@@ -922,6 +1045,57 @@ fn copy_group_with_budget(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-940-AC-82")]
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "synthetic admitted operation identity"
+    )]
+    fn fairness_deduplication_and_swaps_use_the_form_allowance() {
+        use filament_semantic_value::fairness::{
+            FairnessGranularity, FairnessKind, FairnessOperation,
+        };
+        let root: CheckedNodeId = serde_json::from_value(serde_json::json!({
+            "package": "test", "path": ["claim"], "ordinal": 0
+        }))
+        .expect("node id");
+        let owner = filament_exact::EffectiveId::new(
+            None,
+            filament_exact::OriginalDeclarationKey::new("test", "ConfigVersion"),
+        );
+        let x = FairnessConstraint::new(
+            FairnessKind::Weak,
+            FairnessOperation::new(owner.clone(), "step".into()),
+            FairnessGranularity::Whole,
+        );
+        let y = FairnessConstraint::new(
+            FairnessKind::Strong,
+            FairnessOperation::new(owner, "attemptUpdate".into()),
+            FairnessGranularity::Each,
+        );
+        let mut budget = new_budget(&root);
+        let xy = fairness_set(vec![x.clone(), y.clone(), x.clone()], &mut budget)
+            .expect("first occurrences");
+        let yx = vec![y, x];
+        assert_eq!(
+            xy.iter().rev().collect::<Vec<_>>(),
+            yx.iter().collect::<Vec<_>>()
+        );
+        assert!(same_fairness(&xy, &yx, &mut budget).expect("permutation"));
+        assert!(!same_fairness(&xy, &yx[..1], &mut budget).expect("unequal sets"));
+        budget.work = 0;
+        assert!(matches!(
+            same_fairness(&xy, &yx, &mut budget),
+            Err(BareClauseRefusal::Pending { fact: "hyper-normal-form-work", node }) if node == root
+        ));
+        let mut budget = new_budget(&root);
+        budget.storage = 0;
+        assert!(matches!(
+            fairness_set(xy, &mut budget),
+            Err(BareClauseRefusal::Pending { fact: "hyper-normal-form-work", node }) if node == root
+        ));
+    }
 
     /// Atom-free formulas still pay for every repeated encoding and swap.
     #[trace("FR-940-AC-16")]

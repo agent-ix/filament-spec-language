@@ -289,13 +289,14 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     let concrete = world.concrete_request(UNLIMITED);
     let outcome = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: subject(world),
             abstract_package: world.package(),
             abstract_initial: vec![initial.clone()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -313,12 +314,13 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     let replay_request = fsl_replay::RefinementReplayRequest {
         cancel: &filament_exact::Cancel::new(),
         subject: SimulationCertificateRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                 .expect("the native concrete subject"),
             refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
             abstract_initial: vec![initial.clone()].into(),
         },
-        abstract_protocol_binding: None,
         limits: ModelCheckLimits::default(),
         retained: None,
     };
@@ -327,21 +329,9 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
-    settle_refinement_safety(
-        outcome.safety,
-        &ModelCheckLimits::default(),
-        &SimulationCertificateRequest {
-            concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
-                .expect("the concrete input names its package"),
-            refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
-            abstract_initial: vec![initial.clone()].into(),
-        },
-        &mut output_admission,
-        &Cancel::new(),
-        |payload| replay_refinement_trace(&replay_request, payload),
-    )
-    .expect("the fixture native construction succeeds")
-    .value
+    settle_refinement_safety(outcome.safety, &replay_request, &mut output_admission)
+        .expect("the fixture native construction succeeds")
+        .value
 }
 
 /// A stand-in for CG's SMT backend (ADR-018 EN-2, EN-3), registered from a

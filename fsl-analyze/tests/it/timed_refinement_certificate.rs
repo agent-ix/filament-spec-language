@@ -30,8 +30,9 @@ use crate::timed_refinement::{
 };
 use crate::timed_world::{document, refining, refining_from, renamed_package, Refining, DENSE};
 
-type Certificate = fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>;
-type Checked = Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>>;
+type Certificate = fsl_replay::StoredZoneCertificate<ItemObligation<serde_json::Value>>;
+type Checked =
+    Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<serde_json::Value>>>;
 
 /// The certificate of `world`'s holding safety half.
 fn certified(world: &Refining) -> Certificate {

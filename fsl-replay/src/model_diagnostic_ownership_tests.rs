@@ -77,11 +77,20 @@ fn settled() -> ModelCheckRecord {
             depth: 0,
             stats: RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &certificate,
+        fsl_replay_settle::model_check::settle::ModelSettlementRequest {
+            certificate: &certificate,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay_certificate_check::execute::refusal::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut owner,
-        &Cancel::new(),
-        |_, _| panic!("a bound-reached record replays no counterexample"),
     )
     .expect("a bound-reached record settles")
 }

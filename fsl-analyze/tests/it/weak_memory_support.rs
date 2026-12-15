@@ -215,6 +215,9 @@ impl Case {
         let engine = fsl_analyze::analyze::Engine::model_check().expect("actual EN-1 registry");
         fsl_analyze::analyze::settle_protocol_item_retaining_native(
             fsl_analyze::analyze::ProtocolItem {
+                clocks: fsl_replay::SettlementClockSelection::Configured(
+                    self.temporal_clock_selections.clone(),
+                ),
                 request: ProtocolCheckRequest {
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
@@ -231,9 +234,12 @@ impl Case {
                     ignore_memory_constraints: false,
                 },
                 certificate,
-                replay: Box::new(|_, _owner| {
-                    panic!("depth-zero fixture has no counterexample replay")
-                }),
+                replay: Err(ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "depth-zero-replay-not-demanded",
+                    ),
+                )),
                 engines: fsl_analyze::analyze::EngineBounds::default(),
             },
             None,
@@ -365,6 +371,26 @@ impl Case {
         &self.temporal_clock_selections
     }
 
+    /// The original fixture transport for an authored claim or derived race item.
+    pub(crate) fn replay_data(&self, race: bool) -> fsl_replay::TraceReplayData<'static> {
+        let (node, occurrence) = if race {
+            crate::model_settle_support::protocol_anchor(&self.checked, "SB")
+        } else {
+            let node = &self.checked.checked().temporal_clauses()[0];
+            (
+                node.identity().clone(),
+                OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
+            )
+        };
+        crate::model_settle_support::source_trace_data(
+            &self.checked,
+            unit_text_with(self.profiles, &self.body).as_bytes(),
+            node,
+            occurrence,
+            &[],
+        )
+    }
+
     pub(crate) fn subject(&self, selection: &[MemorySelection]) -> ProtocolSubject<'_> {
         let mut subject = self.documents.subject(&self.checked, "SB", selection);
         if let Some(over) = &self.over {
@@ -493,20 +519,25 @@ impl Case {
         observe(&outcome);
         let record = settle_protocol_check(
             outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::protocol_certificate_request(
-                self.subject_within(selection, max_candidates, absent),
-                &self.temporal_clock_selections,
-                ModelCheckItem::DeadlockFreedom,
-                None,
-                None,
-                None,
-                None,
-            )
-            .expect("the protocol item names its package"),
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &fsl_analyze::model_check::protocol_certificate_request(
+                    self.subject_within(selection, max_candidates, absent),
+                    &self.temporal_clock_selections,
+                    ModelCheckItem::DeadlockFreedom,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the protocol item names its package"),
+                clocks: fsl_replay::SettlementClockSelection::Configured(
+                    self.temporal_clock_selections.clone(),
+                ),
+                replay: Ok(self.replay_data(false)),
+                cancel: &Cancel::new(),
+            },
             output_owner,
-            &Cancel::new(),
-            |payload, _owner| self.replay(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds");
         record
@@ -616,20 +647,25 @@ impl Case {
     ) -> fsl_replay::SettledModelCheck<ProtocolTransition> {
         fsl_replay::settle_protocol_check_with_source(
             outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::protocol_certificate_request(
-                self.subject(selection),
-                &self.temporal_clock_selections,
-                ModelCheckItem::DeadlockFreedom,
-                max_store_buffer,
-                None,
-                None,
-                None,
-            )
-            .expect("the protocol item names its package"),
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &fsl_analyze::model_check::protocol_certificate_request(
+                    self.subject(selection),
+                    &self.temporal_clock_selections,
+                    ModelCheckItem::DeadlockFreedom,
+                    max_store_buffer,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the protocol item names its package"),
+                clocks: fsl_replay::SettlementClockSelection::Configured(
+                    self.temporal_clock_selections.clone(),
+                ),
+                replay: Ok(self.replay_data(false)),
+                cancel,
+            },
             output_owner,
-            cancel,
-            |payload, _owner| self.replay(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -647,20 +683,25 @@ impl Case {
         protocol.clone_into(&mut subject.protocol);
         settle_protocol_check(
             outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::protocol_certificate_request(
-                subject,
-                &self.temporal_clock_selections,
-                ModelCheckItem::DeadlockFreedom,
-                max_store_buffer,
-                None,
-                None,
-                None,
-            )
-            .expect("the protocol item names its package"),
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &fsl_analyze::model_check::protocol_certificate_request(
+                    subject,
+                    &self.temporal_clock_selections,
+                    ModelCheckItem::DeadlockFreedom,
+                    max_store_buffer,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the protocol item names its package"),
+                clocks: fsl_replay::SettlementClockSelection::Configured(
+                    self.temporal_clock_selections.clone(),
+                ),
+                replay: Ok(self.replay_data(false)),
+                cancel: &Cancel::new(),
+            },
             output_owner,
-            &Cancel::new(),
-            |payload, _owner| self.replay(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -684,20 +725,25 @@ impl Case {
         };
         settle_protocol_check(
             outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::protocol_certificate_request(
-                self.subject(selection),
-                &self.temporal_clock_selections,
-                item,
-                max_store_buffer,
-                max_messages,
-                None,
-                None,
-            )
-            .expect("the protocol item names its package"),
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &fsl_analyze::model_check::protocol_certificate_request(
+                    self.subject(selection),
+                    &self.temporal_clock_selections,
+                    item,
+                    max_store_buffer,
+                    max_messages,
+                    None,
+                    None,
+                )
+                .expect("the protocol item names its package"),
+                clocks: fsl_replay::SettlementClockSelection::Configured(
+                    self.temporal_clock_selections.clone(),
+                ),
+                replay: Ok(self.replay_data(false)),
+                cancel: &Cancel::new(),
+            },
             output_owner,
-            &Cancel::new(),
-            |payload, _owner| self.replay(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -712,20 +758,25 @@ impl Case {
     ) -> ModelCheckRecord<ProtocolTransition> {
         settle_protocol_check(
             outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::protocol_certificate_request(
-                self.subject(selection),
-                &self.temporal_clock_selections,
-                ModelCheckItem::RaceFreedom,
-                None,
-                None,
-                None,
-                None,
-            )
-            .expect("the protocol item names its package"),
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &fsl_analyze::model_check::protocol_certificate_request(
+                    self.subject(selection),
+                    &self.temporal_clock_selections,
+                    ModelCheckItem::RaceFreedom,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the protocol item names its package"),
+                clocks: fsl_replay::SettlementClockSelection::Configured(
+                    self.temporal_clock_selections.clone(),
+                ),
+                replay: Ok(self.replay_data(true)),
+                cancel: &Cancel::new(),
+            },
             output_owner,
-            &Cancel::new(),
-            |payload, _owner| self.replay_race(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -977,6 +1028,12 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
             ModelCheckOutcome<ProtocolTransition>,
             fsl_analyze::model_check::ModelCheckRefusal,
         >,
+        _accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
         match result {
             Err(original) => Err(DiagnosticFinalizerError::Check(original)),
@@ -991,8 +1048,14 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
             fsl_analyze::model_check::ModelCheckRefusal,
         >,
         model: ModelSystem<'_>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
-        let output = self.unprepared(result);
+        let output = self.unprepared(result, accounting);
         drop(model);
         output
     }
@@ -1009,11 +1072,21 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
         let outcome = result.map_err(DiagnosticFinalizerError::Check)?;
         let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
             outcome,
-            &ModelCheckLimits::default(),
-            self.certificate,
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: self.certificate,
+                clocks: fsl_replay::SettlementClockSelection::Configured(
+                    self.certificate.temporal_clock_selections.to_vec(),
+                ),
+                replay: Err(ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "depth-zero-replay-not-demanded",
+                    ),
+                )),
+                cancel: self.cancel,
+            },
             self.output_owner,
-            self.cancel,
-            |_, _owner| panic!("this depth-zero fixture does not replay a counterexample"),
         )
         .map_err(DiagnosticFinalizerError::Settlement)?;
         let terminal = fsl_replay::model_terminal(

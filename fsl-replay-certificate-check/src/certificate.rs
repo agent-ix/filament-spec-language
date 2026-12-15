@@ -14,15 +14,16 @@
 //! implementation.
 
 pub use filament_contract_model::CertificateMember;
-pub(crate) mod timed_explore;
+pub mod candidate_liveness;
+pub mod clock_selection;
 pub(crate) mod fairness;
+pub(crate) mod package_binding;
 pub mod plan;
 pub(crate) mod protocol_fairness;
-pub mod resources;
-pub(crate) mod package_binding;
-pub mod candidate_liveness;
 pub mod refinement_fairness;
+pub mod resources;
 pub mod settlement;
+pub(crate) mod timed_explore;
 pub(crate) use fsl_replay_base::proof_result::certificate_locus::{CertificateLocus, QueryPart};
 pub use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 

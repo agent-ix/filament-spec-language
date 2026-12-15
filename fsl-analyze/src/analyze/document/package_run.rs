@@ -699,6 +699,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-620-AC-22")]
 #[implements("FR-621-AC-42")]
 #[implements("FR-940-AC-28")]
+#[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -965,7 +966,8 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => match reads.hyper(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, subject) => {
                     hyper_claims.push(claim.item.claim.clone());
                     if claim.item.kind == Capability::TemporalSatisfaction {
@@ -984,7 +986,9 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => match reads.probability(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved.push(
+                    selection.settlement(settled, Some(Capability::ProbabilisticSatisfaction)),
+                ),
                 Resolution::Claim(claim, ()) => {
                     probability_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::Probability);
@@ -997,7 +1001,8 @@ fn with_package_settlement<R>(
                 declaration,
                 selection,
             } => match reads.refinement(index, name, &declaration, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, subject) => {
                     relation_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::Refinement(subject));
@@ -1031,7 +1036,8 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => match reads.model_relation(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, RelationRoute::Temporal(subject)) => {
                     relation_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::Relation(subject));
@@ -1065,7 +1071,8 @@ fn with_package_settlement<R>(
                 claim,
                 selection,
             } => match reads.clause(index, name, &claim, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, ClauseRoute { subject, protocol }) => {
                     let occurrence = subject.occurrence().clone();
                     owners.insert(
@@ -1083,7 +1090,8 @@ fn with_package_settlement<R>(
                 kind,
                 selection,
             } => match reads.deadlock(index, name, kind, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, ()) => {
                     routes.insert(index, Route::Deadlock);
                     resolved.push(ResolvedItem::Claim(claim));
@@ -1095,7 +1103,8 @@ fn with_package_settlement<R>(
                 protocol,
                 selection,
             } => match reads.protocol_freedom(index, name, &protocol, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, (protocol, protocol_key)) => {
                     routes.insert(
                         index,
@@ -1112,7 +1121,7 @@ fn with_package_settlement<R>(
                 name,
                 selection,
             } => match reads.protocol_analysis(index, name, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved.push(selection.early_settlement(settled)),
                 Resolution::Claim(claim, ()) => {
                     protocol_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::ProtocolAnalysis);
@@ -1124,7 +1133,7 @@ fn with_package_settlement<R>(
                 name,
                 selection,
             } => match reads.supplied_protocol(index, name, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved.push(selection.early_settlement(settled)),
                 Resolution::Claim(claim, ()) => {
                     protocol_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::SuppliedProtocol(name.to_owned()));
@@ -1138,7 +1147,8 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => match reads.state_clause(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::OperationContract))),
                 Resolution::Claim(claim, ()) => {
                     invariant_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::StateClause);
@@ -1194,7 +1204,8 @@ fn with_package_settlement<R>(
                     selection,
                     prepared_task,
                 )? {
-                    Resolution::Settled(settled) => resolved.push(settled),
+                    Resolution::Settled(settled) => resolved
+                        .push(selection.settlement(settled, Some(Capability::Schedulability))),
                     Resolution::Claim(claim, route) => {
                         schedule_claims.push(claim.item.claim.clone());
                         routes.insert(index, Route::Schedule(Box::new(route)));
@@ -1209,7 +1220,8 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => match reads.state_graph(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, subject) => {
                     let occurrence = claim.item.claim.clone();
                     owners.insert(occurrence.clone(), owner_of_graph(package, subject.claim()));
@@ -1220,25 +1232,8 @@ fn with_package_settlement<R>(
             },
         }
     }
-    // A default derived item is named by no claim (FR-620), as the source
-    // route writes it; an authored one is named by its model's identity.
     if defaults.is_some() {
-        for (selection, item) in items.iter().zip(resolved.iter_mut()) {
-            let derived = selection
-                .temporal
-                .as_ref()
-                .is_some_and(|temporal| temporal.item_kind.is_some());
-            if let (true, ResolvedItem::Claim(claim)) = (derived, item) {
-                if let Some(protocol) = subject.protocol.as_ref() {
-                    claim.claim_name.clone_from(&protocol.protocol);
-                    claim.item.extent = ExtentClassification::Unbounded {
-                        finite_bound_available: false,
-                    };
-                } else {
-                    claim.claim_name.clear();
-                }
-            }
-        }
+        resolution_helpers::default_derived_items(items, &mut resolved, &subject);
     }
     // FR-1044: the premise items follow every other item, each resolved
     // over its component package and run on its own route.
@@ -1253,7 +1248,9 @@ fn with_package_settlement<R>(
         let index = RequestIndex::new(resolved.len());
         match reads.hyper_subject_deadlock(index, identity, &resolved)? {
             None => {}
-            Some(Resolution::Settled(settled)) => resolved.push(settled),
+            Some(Resolution::Settled(settled)) => {
+                resolved.push(settled.with_settlement_kind(Capability::TemporalSatisfaction))
+            }
             Some(Resolution::Claim(claim, ())) => {
                 routes.insert(index, Route::Deadlock);
                 resolved.push(ResolvedItem::Claim(claim));
@@ -1551,8 +1548,8 @@ fn with_package_settlement<R>(
         } else {
             Vec::new()
         };
-        let (mut records, counterexamples, recording_settlements) =
-            super::super::split_records_over_retaining(records, None);
+        let (mut records, counterexamples, recording_settlements, precomputed_outcomes) =
+            super::super::split_records_over_retaining_with_precomputed(records, None);
         super::gate_compositions(&mut records, &gates);
         let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
         let mut simulated = Vec::new();
@@ -1615,6 +1612,8 @@ fn with_package_settlement<R>(
                 diagnostics,
                 item_diagnostics,
                 protocol_conformance,
+                precomputed_outcomes,
+                diagnostic_item_level: false,
                 graphs: super::super::DocumentGraphs {
                     own: super::super::DocumentGraphs::of_bytes(package_bytes),
                     unavailable_nodes: BTreeMap::new(),
@@ -1742,6 +1741,7 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 #[implements("FR-1048-AC-4")]
 #[implements("FR-940-AC-64")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
@@ -1764,19 +1764,17 @@ fn resolve_names<'s>(
         .collect();
     let mut named = Vec::with_capacity(selections.len());
     for selection in selections {
-        let position = named.len();
+        let index = RequestIndex::new(named.len());
+        if let Some(item) =
+            selection.recording_refusal(index, selection_on_each(view, selection)?, |name| {
+                resolution_helpers::temporal_declaration(view, name)
+            })
+        {
+            named.push(Named::Settled(item));
+            continue;
+        }
         let resolved = (|| {
-            let index = RequestIndex::new(position);
             let pending = |family| pending(Some(index), family);
-            let on_each = selection_on_each(view, selection)?;
-            if let Some((member, cause)) = selection.recording_selection_member(on_each) {
-                return Ok(Named::Settled(super::invalid_member_cause(
-                    index,
-                    selection.claim.as_deref().unwrap_or_default(),
-                    member,
-                    cause,
-                )));
-            }
             let item_kind = selection
                 .temporal
                 .as_ref()
@@ -2128,6 +2126,9 @@ fn resolve_names<'s>(
             Ok(Named::Settled(unknown_claim(index, name)))
         })()?;
         match resolved {
+            Named::Settled(settled) => {
+                named.push(Named::Settled(selection.early_settlement(settled)))
+            }
             Named::Refinement {
                 name,
                 declaration,
@@ -2470,6 +2471,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         Ok(Resolution::Claim(Box::new(resolved), input))
     }
 
+    #[implements("FR-940-AC-81")]
     fn refinement(
         &self,
         index: RequestIndex,
@@ -2584,6 +2586,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         }
         form.pending_reductions.clone_from(&selection.reductions);
         let own_subject = self.own_subject(index, selection)?;
+        form.protocol = match protocol_binding(&own_subject, input) {
+            Ok(binding) => binding,
+            Err(refusal) => return Ok(Resolution::Settled(refusal.settled(index, name))),
+        };
         let item = ClaimItem {
             request_index: index,
             claim,
@@ -4508,6 +4514,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     #[implements("FSpec-FR-520-AC-11")]
     #[implements("FR-940-AC-6", "FR-632-AC-1")]
     #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+    #[implements("FR-1051-AC-43")]
     fn item(&self, route: Option<Route<'a>>, negotiated: &'w NegotiatedItem) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
@@ -4669,6 +4676,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     }
                     None => crate::protocol_analysis::conformance::package_global_behavior_item(
                         item.request_index,
+                        item.kind,
                         self.input.input().clone(),
                         self.binding.clone(),
                         self.limits,

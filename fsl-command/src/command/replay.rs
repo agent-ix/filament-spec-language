@@ -34,6 +34,42 @@ pub struct ReplayFailure {
     pub outcome: fsl_replay::OutcomeDocument,
 }
 
+impl ReplayFailure {
+    #[implements("FSpec-FR-461-AC-1")]
+    pub(super) fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
+        use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus, ReplayRefusal};
+
+        // Only the original command document knows which request the wire
+        // pointer belongs to. Keep its path when replaying the E4 projection.
+        let path = match &self.refusal {
+            ReplayRefusal::Recompile {
+                refusal,
+                pointer: Some(_),
+            }
+            | ReplayRefusal::RecompileWithProtocolResults {
+                refusal,
+                pointer: Some(_),
+                ..
+            } if refusal
+                .limit()
+                .is_some_and(|limit| limit.setting().is_emission_limit()) =>
+            {
+                match self
+                    .outcome
+                    .diagnostics()
+                    .first()
+                    .and_then(OutcomeDiagnostic::locus)
+                {
+                    Some(OutcomeLocus::Document { path, .. }) => path.as_deref(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        OutcomeDocument::from_replay_refusal_at(&self.refusal, path)
+    }
+}
+
 /// Whether `bytes` is an envelope of the `native-replay/1` format.
 pub(super) fn is_replay_request(bytes: &[u8]) -> bool {
     #[derive(serde::Deserialize)]
@@ -55,6 +91,7 @@ pub(super) fn is_replay_request(bytes: &[u8]) -> bool {
 /// `invalid-request` naming `limits` when `caller` was built for another
 /// operation, before any work; the request file's read refusals, `invalid-request` naming `/format` for a request of another
 /// format, and the replay request reader's and replay's own refusals.
+#[implements("FR-287-AC-15")]
 pub fn replay_with_limits(
     path: &Path,
     limits: RunLimits,
@@ -64,6 +101,7 @@ pub fn replay_with_limits(
         .require(super::limits::LimitedOperation::Replay)
         .map_err(|mismatch| {
             Box::new(RunError::new(
+                fsl_replay::Operation::Replay,
                 RunCause::ClauseRequest {
                     member: "limits".to_owned(),
                     reason: mismatch.to_string(),
@@ -71,7 +109,8 @@ pub fn replay_with_limits(
                 crate::Sources::default(),
             ))
         })?;
-    super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
+    let operation = fsl_replay::Operation::Replay;
+    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
         if let Some(format) = request_format(bytes) {
             if format != fsl_foundation::wire_format::WireFormat::ReplayRequest.as_str() {
                 return Err(RunCause::FormatNotRead {

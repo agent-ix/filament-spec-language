@@ -47,7 +47,9 @@ fn without_ensure(refinement: &str) -> String {
 }
 
 /// The operations of `counterexample`'s prefix, by name.
-fn operations(counterexample: &TemporalCounterexample) -> Vec<&'static str> {
+fn operations(
+    counterexample: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
+) -> Vec<&'static str> {
     let names = [
         "beginA", "beginB", "commitA", "commitB", "retryA", "retryB", "peek",
     ];
@@ -58,8 +60,15 @@ fn operations(counterexample: &TemporalCounterexample) -> Vec<&'static str> {
             *names
                 .iter()
                 .find(|name| {
-                    operation_identity_text(&key(CAS, &format!("Counter/{name}")))
-                        .is_ok_and(|text| text == step.transition.operation())
+                    operation_identity_text(&key(CAS, &format!("Counter/{name}"))).is_ok_and(
+                        |text| {
+                            text == step
+                                .transition
+                                .application()
+                                .expect("model step")
+                                .operation()
+                        },
+                    )
                 })
                 .expect("a step of the concrete model")
         })
@@ -200,7 +209,12 @@ fn a_concrete_halt_is_a_divergence_whatever_the_terminal_declarations() {
         let stem: Vec<&str> = counterexample
             .prefix
             .iter()
-            .map(|step| step.transition.operation())
+            .map(|step| {
+                step.transition
+                    .application()
+                    .expect("model step")
+                    .operation()
+            })
             .collect();
         assert_eq!(stem, [inc.as_str()], "{terminals}");
         assert_eq!(
@@ -252,7 +266,12 @@ fn a_loop_that_takes_abstract_steps_but_never_flip_b_is_abstract_unfair() {
     let flipped: Vec<&str> = counterexample
         .prefix
         .iter()
-        .map(|step| step.transition.operation())
+        .map(|step| {
+            step.transition
+                .application()
+                .expect("model step")
+                .operation()
+        })
         .collect();
     let flip_a = operation_identity_text(&unit.concrete_key("Pair/flipA")).expect("a text");
     assert_eq!(flipped, [flip_a.as_str(), flip_a.as_str()]);
@@ -591,6 +610,8 @@ fn the_lasso_names_the_initial_state_it_starts_from() {
     ]));
     let outcome = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -600,7 +621,6 @@ fn the_lasso_names_the_initial_state_it_starts_from() {
             },
             abstract_package: world.package(),
             abstract_initial: world.abstract_initials().into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -621,6 +641,8 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
     ]));
     check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -630,7 +652,6 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits,
             retained: None,
@@ -788,6 +809,8 @@ fn charges_of(refinement: &str) -> u32 {
 fn run_cancel(world: &AuxWorld<'_>, cancel: &Cancel) -> RefinementOutcome {
     check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -797,7 +820,6 @@ fn run_cancel(world: &AuxWorld<'_>, cancel: &Cancel) -> RefinementOutcome {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,

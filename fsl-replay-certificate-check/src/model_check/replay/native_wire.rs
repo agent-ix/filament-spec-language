@@ -58,7 +58,7 @@ impl<'a> CheckedItemSource<'a> {
         }
     }
 
-    fn result(&self, settlement: ModelTraceSettlement) -> ModelTraceReplayResult {
+    fn result(&self, settlement: ModelTraceObservation) -> ModelTraceReplayResult {
         ModelTraceReplayResult {
             settlement,
             hints: Vec::new(),
@@ -987,6 +987,53 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
     pub fn transition(&self, index: usize) -> Option<&'p ProtocolTransition> {
         self.transitions.get(index)
     }
+}
+
+/// Preserve a previously latched native denial before later cancellation.
+#[implements("FR-1051-AC-43", "FR-991-AC-5")]
+pub(super) fn global_original_stop(
+    original: Option<&ReferenceBudget>,
+) -> Result<(), ReplayRefusal> {
+    if let Some(original) = original {
+        let budget = original.0.lock().map_err(|_| {
+            ReplayRefusal::NativeProtocolKey(Box::new(NativeProtocolPrefixRefusal::Poisoned))
+        })?;
+        if let Some(original) = NativeProtocolPrefixScope::stopped(&budget) {
+            return Err(ReplayRefusal::NativeProtocolKey(Box::new(original)));
+        }
+    }
+    Ok(())
+}
+
+/// Encode a global checker's actual native state under its retained ledger.
+#[implements("FR-1051-AC-43", "FR-991-AC-5")]
+pub(super) fn global_state_key<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    state: &ProtocolState<M>,
+    cancel: &Cancel,
+) -> Result<StateKey, ReplayRefusal> {
+    let Some(original) = system.model().input().reference_budget() else {
+        return state_key_of(system, state);
+    };
+    let original = (std::sync::Arc::clone(original.0), original.1);
+    let result = (|| {
+        let actual_cancel = verify_native_protocol_owner(system, &original, cancel)?;
+        let scope = NativeProtocolPrefixScope {
+            original: &original,
+            cancel: &actual_cancel,
+            position: std::cell::Cell::new(0),
+            form: std::cell::Cell::new("global-protocol-state-key"),
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            refused: std::cell::RefCell::new(None),
+        };
+        scope.key(system.concrete_key_with_budget(
+            state,
+            original.1,
+            &mut NativeProtocolPrefixModelBudget(&scope),
+            &actual_cancel,
+        ))
+    })();
+    result.map_err(|original| ReplayRefusal::NativeProtocolKey(Box::new(original)))
 }
 
 struct NativeProtocolPrefixScope<'a> {

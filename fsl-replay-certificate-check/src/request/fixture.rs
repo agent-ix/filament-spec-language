@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 /// production eligibility predicate.
 #[cfg(test)]
 pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
+    "extraction.source_bytes",
+    "extraction.lines",
     "replay.input_bytes",
     "format.output_bytes",
     "render.output_bytes",

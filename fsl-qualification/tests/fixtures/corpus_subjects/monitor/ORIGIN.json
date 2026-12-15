@@ -1,0 +1,12 @@
+{
+  "source_repository": "agent-ix/filament-specification",
+  "source_revision": "c794efe2c25b3f11c77918bcc9f3c87283624e3f",
+  "source_directory": "proposals/conformance-corpus-v1/fixtures/inputs",
+  "producer_driver": "db39f7350c18235e1af3e77fb8079d8dd3883cb1",
+  "producer_fsl": "3cdcd38167ab7e449686ffa68057616968d740ee",
+  "producer_codegen": "84e515efdbcb542181e5397120e7d1e570532638",
+  "cohort": "D",
+  "capture_install": "r1320",
+  "expected_member": "refusal",
+  "operation": "fsl run run-011-refusal-monitor.json --format json"
+}

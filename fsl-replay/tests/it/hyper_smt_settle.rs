@@ -20,6 +20,116 @@ fn instance(key: &str) -> Vec<(String, String)> {
     vec![("v".to_owned(), key.to_owned())]
 }
 
+fn settlement_request<'a, 'r>(
+    world: &'a World,
+    key: &str,
+    requested: &'r [ModelCheckLimit],
+    cancel: &'r filament_exact::Cancel,
+) -> fsl_replay::HyperSettlementRequest<'a, 'r> {
+    let limits = ModelCheckLimits::default();
+    fsl_replay::HyperSettlementRequest {
+        replay: fsl_replay::HyperReplayRequest {
+            subject: fsl_replay::CheckedProductSubject {
+                subjects: vec![world.checked_subject()],
+                claim: world
+                    .clause()
+                    .occurrence()
+                    .expect("the original hyper claim")
+                    .clone(),
+                position_limit: 0,
+            },
+            instance: instance(key),
+            meter: UNLIMITED,
+            identity: limits.identity,
+            max_states: u64::try_from(limits.limits.max_states).unwrap(),
+            max_witness_set: limits.max_witness_set,
+            cancel,
+        },
+        limits,
+        requested,
+    }
+}
+
+#[test]
+#[trace("FR-1051-AC-43")]
+fn hyper_settlement_refuses_conflicting_caps_before_identity_or_metadata() {
+    let world = World::new(&["v"], false, &non_interference("", ""));
+    let cancel = filament_exact::Cancel::new();
+    for member in ["states", "witnesses", "identity"] {
+        let mut request = settlement_request(&world, "v", &[], &cancel);
+        match member {
+            "states" => request.limits.limits.max_states += 1,
+            "witnesses" => request.limits.max_witness_set += 1,
+            "identity" => request.limits.identity.input_bytes += 1,
+            _ => unreachable!(),
+        }
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            },
+        );
+        let outcome = HyperSmtOutcome {
+            product: Err(InternalFault::new("test", "identity-must-not-be-read")),
+            result: HyperSmtResult::BackendFault {
+                method: SmtMethod::KInduction,
+            },
+        };
+        assert!(
+            matches!(
+                settle_hyper_smt(&request, &outcome, None, Default::default(), &mut owner),
+                Err(HyperSettleRefusal::RequestBinding(
+                    fsl_replay::ReplayRequestRefusal::AdmissionMismatch
+                ))
+            ),
+            "{member}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
+fn hyper_smt_binding_keeps_the_outer_owners_prior_work_denial() {
+    let world = World::new(&["v"], false, &non_interference("", ""));
+    let subjects = [world.subject()];
+    let key = instance("v");
+    let mut meter = Meter::new(UNLIMITED);
+    let product = HyperProductIdentity::of(&HyperQueryRequest {
+        clause: world.clause(),
+        subjects: &subjects,
+        instance: &key,
+        meter: &mut meter,
+        encoding: SmtEncodingLimits::default(),
+    })
+    .expect("the original native product");
+    let cancel = filament_exact::Cancel::new();
+    let request = settlement_request(&world, "v", &[], &cancel);
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 3,
+            output_bytes: 4096,
+        },
+    );
+    owner.admit_work(3).unwrap();
+    let outcome = HyperSmtOutcome {
+        product: Ok(product),
+        result: HyperSmtResult::Inductive { depth: 1 },
+    };
+    let Err(HyperSettleRefusal::Settlement(error)) =
+        settle_hyper_smt(&request, &outcome, None, Default::default(), &mut owner)
+    else {
+        panic!("the original output owner must refuse before a terminal record");
+    };
+    assert!(matches!(
+        error.admission_failure(),
+        Some(fsl_foundation::budget::OutputAdmissionFailure::Work {
+            limit: 3,
+            consumed: 3,
+            requested: 1,
+        })
+    ));
+}
+
 fn reset_loop(world: &World, variable: &str, initial: usize) -> fsl_replay::HyperTrace {
     let subject = world.subject();
     let system = ModelSystem::new(subject.simulation.clone()).expect("the model admits");
@@ -104,22 +214,15 @@ fn settle_with(
         }
         None => Err(InternalFault::new("smt-encoding", "the identity faulted")),
     };
-    let key = instance(item_key);
-    let item = HyperQueryRequest {
-        clause: world.clause(),
-        subjects: &subjects,
-        instance: &key,
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    };
+    let cancel = filament_exact::Cancel::new();
+    let request = settlement_request(world, item_key, &requested, &cancel);
+    let mut owner = crate::vault_world::settlement_output_owner();
     settle_hyper_smt(
-        &item,
+        &request,
         &HyperSmtOutcome { result, product },
         None,
         fsl_replay::ReplayLimits::default(),
-        &ModelCheckLimits::default(),
-        &requested,
-        &filament_exact::Cancel::new(),
+        &mut owner,
     )
 }
 
@@ -587,17 +690,18 @@ fn settle_with_witness_limits(
         encoding: SmtEncodingLimits::default(),
     };
     let product = HyperProductIdentity::of(&item).expect("the outcome identity");
+    let cancel = filament_exact::Cancel::new();
+    let request = settlement_request(world, "v", &[], &cancel);
+    let mut owner = crate::vault_world::settlement_output_owner();
     settle_hyper_smt(
-        &item,
+        &request,
         &HyperSmtOutcome {
             result: HyperSmtResult::Inductive { depth: 1 },
             product: Ok(product),
         },
         Some(witness),
         replay_limits,
-        &ModelCheckLimits::default(),
-        &[],
-        &filament_exact::Cancel::new(),
+        &mut owner,
     )
     .expect("the outcome answers the item")
 }

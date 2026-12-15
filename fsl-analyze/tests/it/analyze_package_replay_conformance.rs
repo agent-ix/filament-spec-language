@@ -388,11 +388,13 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
             &mut budget,
         )
         .expect("the actual producer supply joins");
+    let cancel = filament_exact::Cancel::new();
     let owner = PackageModelInput::of_with_native_budget(
         &bare,
         compiled.packages(),
         ModelNormalizationLimits::default(),
-        &mut budget,
+        &cancel,
+        Some(&mut budget),
     )
     .expect("native package input admits");
     let input = owner.input().with_reference_budget(
@@ -679,6 +681,78 @@ fn a_required_formula_finite_replay_settles_as_the_source_route() {
         assert_eq!(item["disposition"]["temporal"]["kind"], temporal, "{item}");
         if result == "refuted" {
             assert_eq!(item["replay"]["reproduced"], true, "{item}");
+        }
+    }
+}
+
+#[trace("FR-1051-AC-43", "FR-850-AC-2", "FR-941-AC-4")]
+#[test]
+fn finite_replay_keeps_the_selected_identity_and_its_native_denial_on_both_routes() {
+    use crate::analyze_cli_support::analyze_under;
+    use fsl_foundation::Setting;
+
+    let ws = Workspace::new("finite-replay-owned-identity");
+    let protocol = crate::protocol_composition::order_requiring(&[
+        ("R", "always holds(k.r1 != k.r1)"),
+    ]);
+    let path = litmus_request(
+        &ws,
+        &protocol,
+        json!({"items": [{"claim": "Flow", "kind": "finite-replay",
+            "trace": {"authority": "test", "identity": "owned-identity"}}]}),
+    );
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    let mut trace = trace_document("owned-identity", &steps);
+    trace["initial_state"] = json!(0);
+    ws.write("trace.json", trace.to_string().as_bytes());
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["documents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"file": "trace.json"}));
+    ws.write("analyze.json", request.to_string().as_bytes());
+    let (members, _) = package_selection(&ws, &request["request"]);
+    let bounds = [1_000_003, 0];
+    let source: Vec<_> = bounds
+        .iter()
+        .map(|bound| analyze_under(&path, &[(Setting::IdentityInputBytes, *bound)]))
+        .collect();
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let package_path = ws.write(
+        "analyze-package.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    for (bound, source) in bounds.into_iter().zip(source) {
+        let package = analyze_under(&package_path, &[(Setting::IdentityInputBytes, bound)]);
+        assert_equal(&source, &package);
+        for run in [&source, &package] {
+            let item = run.item(0);
+            if bound != 0 {
+                assert_eq!(label(&item), "refuted", "{item}");
+                assert_eq!(item["replay"]["reproduced"], true, "{item}");
+            } else {
+                assert_eq!(label(&item), "incomplete", "{item}");
+                assert_eq!(
+                    item["record"]["diagnostic"]["code"],
+                    "stage_limit_exceeded",
+                    "{item}"
+                );
+                assert_eq!(
+                    item["record"]["cause"]["kind"],
+                    "limit-reached",
+                    "{item}"
+                );
+                assert_eq!(item["record"]["cause"]["limit"], "input_bytes", "{item}");
+                assert_eq!(item["record"]["cause"]["value"], 0, "{item}");
+                assert!(
+                    item.get("replay").is_none_or(Value::is_null),
+                    "native denial precedes settlement replay: {item}"
+                );
+                assert_eq!(run.exit, 22, "{item}");
+            }
         }
     }
 }

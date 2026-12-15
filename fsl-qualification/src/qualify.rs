@@ -8,9 +8,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::path::PathBuf;
 
-use crate::run_parity;
-#[cfg(feature = "test-support")]
-use crate::run_parity_with_reference;
+use crate::qualification::ResolvedSelection;
 use crate::{
     lifecycle_matrix, run_case, BackendEntry, MatrixCell, ParityInputs, ParityLimits, ParityReport,
 };
@@ -189,6 +187,7 @@ pub trait NativeAnalysis {
     /// # Errors
     /// The default has no admitted authority and refuses. A supporting host
     /// forwards original command and planner refusals without replacing owners.
+    #[implements("FR-287-AC-15")]
     fn settle_composition(
         &self,
         _path: &Path,
@@ -202,6 +201,7 @@ pub trait NativeAnalysis {
     ) -> std::result::Result<fsl_replay::planner::PlannerResult, Box<fsl_command::command::RunError>>
     {
         Err(Box::new(fsl_command::command::RunError::new(
+            fsl_replay::Operation::Analyze,
             fsl_command::command::RunCause::AnalyzeComposition(Box::new(
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::BudgetUnavailable,
             )),
@@ -262,14 +262,16 @@ fn lifecycle_matrix_part(cells: &[MatrixCell]) -> PartReport {
 
 /// The `parity` part (FR-563, FR-567) over the corpus already preflighted by
 /// this qualification run.
-pub(crate) fn parity_part(corpus: &Path) -> Result<PartReport> {
-    parity_part_with_backends(&[], &ParityInputs::new(corpus))
+pub(crate) fn parity_part(corpus: &Path, selection: &ResolvedSelection) -> Result<PartReport> {
+    parity_part_with_backends(&[], &ParityInputs::new(corpus), selection)
 }
 
 /// Run the parity part with exactly the backends supplied by the host.
+#[implements("FR-563-AC-21")]
 pub(crate) fn parity_part_with_backends(
     backends: &[BackendEntry<'_>],
     inputs: &ParityInputs,
+    selection: &ResolvedSelection,
 ) -> Result<PartReport> {
     if backends.is_empty() {
         return Ok(PartReport {
@@ -278,21 +280,24 @@ pub(crate) fn parity_part_with_backends(
             failures: Vec::new(),
         });
     }
-    let report = run_parity(
+    let report = crate::parity::run_selected(
         backends,
         inputs,
         &ParityLimits::default(),
         &filament_exact::Cancel::new(),
+        selection,
     )
     .map_err(|refusal| Error::QualificationRefusal(refusal.to_string()))?;
     Ok(parity_report_part(report))
 }
 
 #[cfg(feature = "test-support")]
+#[implements("FR-563-AC-21")]
 pub(crate) fn parity_part_with_reference(
     reference: &dyn fsl_eval::execution::SuppliedBackend,
     backends: &[BackendEntry<'_>],
     inputs: &ParityInputs,
+    selection: &ResolvedSelection,
 ) -> Result<PartReport> {
     if backends.is_empty() {
         return Ok(PartReport {
@@ -301,12 +306,13 @@ pub(crate) fn parity_part_with_reference(
             failures: Vec::new(),
         });
     }
-    let report = run_parity_with_reference(
+    let report = crate::parity::run_selected_with_reference(
         reference,
         backends,
         inputs,
         &ParityLimits::default(),
         &filament_exact::Cancel::new(),
+        selection,
     )
     .map_err(|refusal| crate::error::Error::QualificationRefusal(refusal.to_string()))?;
     Ok(parity_report_part(report))
@@ -453,6 +459,7 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     "FR-567-AC-11",
     "FR-1061-AC-5"
 )]
+#[implements("FR-563-AC-21")]
 fn execute_configured(
     inputs: &QualifyInputs<'_>,
     backends: &[BackendEntry<'_>],
@@ -467,7 +474,7 @@ fn execute_configured(
     let replacement = inputs.matrix.as_deref();
     #[cfg(not(feature = "test-support"))]
     let replacement = None;
-    let run_parity = |corpus: &Path| {
+    let run_parity = |corpus: &Path, selection: &ResolvedSelection| {
         #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
         let mut parity_inputs = ParityInputs::new(corpus);
         #[cfg(feature = "test-support")]
@@ -480,10 +487,11 @@ fn execute_configured(
                     parity.reference,
                     &parity.backends,
                     &parity_inputs,
+                    selection,
                 );
             }
         }
-        parity_part_with_backends(backends, &parity_inputs)
+        parity_part_with_backends(backends, &parity_inputs, selection)
     };
     run(replacement, Some(&run_parity))
 }

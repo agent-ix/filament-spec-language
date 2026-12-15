@@ -80,7 +80,7 @@ impl SourceProvision {
         })
     }
 
-    pub(super) fn wire_entries(&self) -> Vec<(String, String, Vec<u8>)> {
+    pub(crate) fn wire_entries(&self) -> Vec<(String, String, Vec<u8>)> {
         self.entries
             .iter()
             .map(|((authority, identity), bytes)| {
@@ -362,7 +362,7 @@ pub struct TemporalItem {
     /// The original admitted native selection of the abstract protocol.
     pub abstract_protocol_selection: Option<super::document::ProtocolSelection>,
     /// The same declaration-owned binding used by checking and replay.
-    pub abstract_protocol_binding: Option<fsl_replay::AbstractProtocolBinding>,
+    pub abstract_protocol_binding: Option<fsl_replay::ProtocolBindingData>,
     /// A refinement item's abstract initial snapshots (FR-630); the
     /// concrete subject's when absent.
     pub abstract_initial: Option<Vec<fsl_semantics::model::observation::DocumentRef>>,
@@ -935,12 +935,13 @@ pub(crate) fn with_analyze_bound<'a, R>(
         } else {
             Vec::new()
         };
-        let (records, counterexamples, recording_settlements) =
-            super::split_records_retaining(settled, package);
+        let (records, counterexamples, recording_settlements, precomputed_outcomes) =
+            super::split_records_over_retaining_with_precomputed(settled, Some(package));
         Ok(Staged::new(super::AnalyzeOutcome {
             recording_settlements,
             shared_recording_outputs,
             records,
+            precomputed_outcomes,
             diagnostic_items,
             counterexamples,
             diagnostics,
@@ -1087,7 +1088,7 @@ fn add_dependencies(
     Some(())
 }
 
-pub(super) fn dependency_wires(
+pub(crate) fn dependency_wires(
     package: &fsl_package::CheckedPackage,
 ) -> Vec<fsl_replay::DependencyEntryWire> {
     let mut pending = package.dependencies().iter().collect::<Vec<_>>();
@@ -1394,6 +1395,7 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-940-AC-67")]
+#[implements("FR-1051-AC-43")]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -1524,6 +1526,7 @@ fn work<'a>(
                             } else {
                                 crate::protocol_analysis::conformance::global_behavior_item(
                                     item.request_index,
+                                    item.kind,
                                     analysis,
                                     binding.clone(),
                                     *limits,

@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed task-availability lookup retains the original native first stop.
 
-use super::*;
-use filament_contract_model::CheckedTraversalBudgetError;
-use filament_exact::CancelCause;
+use super::{PendingPackageForm, UnavailableSourceModels};
+use filament_contract_model::{
+    CheckedNodeId, CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind,
+    NativeJoinLocus, NativeJoinLocusSource,
+};
+use filament_exact::{Cancel, CancelCause};
 use fsl_package_read::input_preparation::InputPreparationStop;
+use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
+use fsl_package_read::source_model_read::SourceModelFault;
+use fsl_package_read::BarePackage;
 use ix_trace_rs::trace;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -71,13 +77,45 @@ fn fixture(
     let (_, unavailable) =
         UnavailableSourceModels::read(&bare, true, true, Some(&mut original), &Cancel::new(), None)
             .unwrap();
-    assert_eq!(unavailable.models.len(), 1);
+    let mut found = Vec::new();
+    for claim in bare.package().schedulability_claims() {
+        if let Some(fault) = unavailable
+            .task_refusal(
+                claim.declaration(),
+                claim.occurrence().ordinal,
+                &mut InputPreparation::new(Some(&mut original), &Cancel::new(), locus(0)),
+            )
+            .unwrap()
+        {
+            found.push(fault);
+        }
+    }
+    assert_eq!(found.len(), 3);
     assert!(matches!(
-        unavailable.models[0].fault,
+        found[0].1,
         SourceModelFault::MissingOperationEffect { .. }
     ));
-    assert_eq!(unavailable.task_dependents.len(), 3);
+    assert!(found
+        .iter()
+        .all(|(_, fault)| std::ptr::eq(*fault, found[0].1)));
     check(&bare, &packages, &unavailable);
+}
+
+fn locus(row: usize) -> NativeJoinLocus {
+    NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(row),
+        form: "source-model-dependencies",
+    }
+}
+
+fn selected_claim<'a>(bare: &'a BarePackage<'a>) -> (&'a CheckedNodeId, u64) {
+    let claim = bare
+        .package()
+        .schedulability_claims()
+        .filter(|row| row.release_bindings().next().is_some())
+        .last()
+        .unwrap();
+    (claim.declaration(), claim.occurrence().ordinal)
 }
 
 fn prior(original: &mut NativeJoinBudget) {
@@ -93,11 +131,13 @@ fn lookup<'a>(
     original: &mut NativeJoinBudget,
     cancel: &Cancel,
 ) -> Result<Option<(&'a str, &'a SourceModelFault)>, PendingPackageForm> {
-    unavailable.task_refusal(
-        key,
-        ordinal,
-        &mut InputPreparation::new(Some(original), cancel, locus(0)),
-    )
+    unavailable
+        .task_refusal(
+            key,
+            ordinal,
+            &mut InputPreparation::new(Some(original), cancel, locus(0)),
+        )
+        .map_err(PendingPackageForm::from)
 }
 
 fn stop(error: PendingPackageForm) -> CheckedTraversalBudgetError {
@@ -118,8 +158,21 @@ fn stop(error: PendingPackageForm) -> CheckedTraversalBudgetError {
 #[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
 fn task_availability_borrows_long_prefix_hits_and_late_misses_at_original_boundaries() {
     fixture(|bare, _, unavailable| {
-        let ((hit, ordinal), index) = unavailable.task_dependents.last_key_value().unwrap();
-        let fallback = unavailable.dependents.last_key_value().unwrap().0;
+        let (hit, ordinal) = selected_claim(bare);
+        // The release's authenticated source owner exercises declaration-only
+        // fallback; the hit and independent miss retain their long-prefix keys.
+        let claim = bare
+            .package()
+            .schedulability_claims()
+            .find(|claim| claim.declaration() == hit)
+            .unwrap();
+        let binding = claim.release_bindings().next().unwrap();
+        let fallback = binding.operation_declaring_identity();
+        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let (expected_identity, expected_fault) =
+            lookup(unavailable, hit, ordinal, &mut original, &Cancel::new())
+                .unwrap()
+                .unwrap();
         let missing_name = format!("{}Z", "TaskAvailabilityLongSharedPrefix".repeat(8));
         let names = bare.package().claim_names().unwrap();
         let missing = &names
@@ -127,26 +180,23 @@ fn task_availability_borrows_long_prefix_hits_and_late_misses_at_original_bounda
             .find(|row| row.name.as_ref() == missing_name)
             .unwrap()
             .declaration;
-        assert!(!unavailable.dependents.contains_key(missing));
-        assert!(!unavailable
-            .task_dependents
-            .keys()
-            .any(|(key, _)| key == missing));
+        assert!(
+            lookup(unavailable, missing, ordinal, &mut original, &Cancel::new())
+                .unwrap()
+                .is_none()
+        );
         for (key, ordinal, expected) in [
-            (hit, *ordinal, true),
+            (hit, ordinal, true),
             (fallback, u64::MAX, true),
-            (missing, *ordinal, false),
+            (missing, ordinal, false),
         ] {
             let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
             prior(&mut original);
             let found = lookup(unavailable, key, ordinal, &mut original, &Cancel::new()).unwrap();
             assert_eq!(found.is_some(), expected);
             if let Some((identity, fault)) = found {
-                assert!(std::ptr::eq(
-                    identity.as_ptr(),
-                    unavailable.models[*index].identity.as_ptr()
-                ));
-                assert!(std::ptr::eq(fault, &unavailable.models[*index].fault));
+                assert!(std::ptr::eq(identity.as_ptr(), expected_identity.as_ptr()));
+                assert!(std::ptr::eq(fault, expected_fault));
             }
             let paid = original.consumed();
             assert!(paid.work > 7);
@@ -192,11 +242,10 @@ fn task_availability_borrows_long_prefix_hits_and_late_misses_at_original_bounda
 }
 
 #[test]
-#[ignore = "QSL-4708 PR2: input preparation projects an unavailable source object's timed root before the unavailable-task filter"]
 #[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
 fn task_availability_observes_cancellation_inside_long_prefix_comparisons() {
-    fixture(|bare, packages, unavailable| {
-        let ((key, ordinal), _) = unavailable.task_dependents.last_key_value().unwrap();
+    fixture(|bare, packages, _unavailable| {
+        let (key, ordinal) = selected_claim(bare);
         let live = Cancel::new();
         // This direct constructor reaches the selected_tasks=None availability
         // filter; the getter is the same caller used by the package frontend.
@@ -219,7 +268,7 @@ fn task_availability_observes_cancellation_inside_long_prefix_comparisons() {
         let call = |budget: &mut NativeJoinBudget, cancel: &Cancel| {
             owner.task_source_unavailable(
                 key,
-                *ordinal,
+                ordinal,
                 &mut InputPreparation::new(Some(budget), cancel, locus(0)),
             )
         };

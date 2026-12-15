@@ -63,7 +63,7 @@ impl Run {
             Err(error) => Self {
                 exit: i32::from(error.category().exit_code()),
                 stdout: fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(fsl_replay::Operation::Analyze),
+                    &error.outcome_document(),
                 )
                 .expect("the edge writer serializes the outcome document"),
             },
@@ -636,10 +636,8 @@ pub(crate) fn analyze_under(request: &Path, settings: &[(fsl_foundation::Setting
         },
         Err(error) => Run {
             exit: i32::from(error.category().exit_code()),
-            stdout: fsl_command::outcome_format::outcome_document_bytes(
-                &error.outcome_document(fsl_replay::Operation::Analyze),
-            )
-            .expect("the edge writer serializes the outcome document"),
+            stdout: fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .expect("the edge writer serializes the outcome document"),
         },
     }
 }
@@ -711,6 +709,18 @@ pub(crate) fn native_with_search_controls(
     fingerprint: Option<fsl_analyze::model_check::FingerprintOptions>,
     spill: Option<u64>,
 ) -> Value {
+    let cancel = filament_exact::Cancel::new();
+    native_with_search_controls_cancel(ws, path, fingerprint, spill, &cancel)
+}
+
+/// Run actual native intake with the supplied verdict cancellation token.
+pub(crate) fn native_with_search_controls_cancel(
+    ws: &Workspace,
+    path: &Path,
+    fingerprint: Option<fsl_analyze::model_check::FingerprintOptions>,
+    spill: Option<u64>,
+    cancel: &filament_exact::Cancel,
+) -> Value {
     use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun};
     use fsl_analyze::analyze::Engines;
     let input = fsl_command::command::prepare_analyze(path, Default::default())
@@ -757,7 +767,7 @@ pub(crate) fn native_with_search_controls(
             selections: &selections,
         },
         &Fr290,
-        &filament_exact::Cancel::new(),
+        cancel,
     )
     .expect("native results")
     .document

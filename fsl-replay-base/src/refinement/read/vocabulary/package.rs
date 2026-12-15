@@ -55,8 +55,8 @@ impl StepMapping for RefinementPackageStep<'_> {
     fn member_view(&self) -> StepMappingView<'_> {
         StepMappingView::Package(self)
     }
-    fn class(&self) -> &CheckedStepClass {
-        &self.class
+    fn class(&self) -> Option<&CheckedStepClass> {
+        self.class.as_ref()
     }
     #[implements("FR-940-AC-54")]
     fn target(&self) -> MappingTarget<'_> {
@@ -118,7 +118,7 @@ impl RefinementRead for PackageRefinement<'_> {
         &self.abstract_side
     }
     fn concrete_protocol(&self) -> Option<&NodeKey> {
-        None
+        self.concrete_protocol.as_ref()
     }
     fn populations(&self) -> Box<dyn Iterator<Item = &dyn PopulationMapping> + '_> {
         Box::new(
@@ -150,9 +150,9 @@ impl RefinementRead for PackageRefinement<'_> {
         Box::new(self.internal_classes.iter().map(AsRef::as_ref))
     }
     fn concrete_operation_fairness(&self) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
-        Box::new(std::iter::empty())
+        Box::new(self.concrete_fairness.iter())
     }
     fn abstract_operation_fairness(&self) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
-        Box::new(std::iter::empty())
+        Box::new(self.abstract_fairness.iter())
     }
 }

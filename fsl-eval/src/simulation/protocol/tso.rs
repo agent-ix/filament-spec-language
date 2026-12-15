@@ -36,7 +36,8 @@ use ix_trace_rs::implements;
 use super::access::location_enc;
 use super::fairness::ProtocolFairness;
 use super::footprint::ProtocolLocation;
-use super::identity::ThreadPath;
+use super::identity::{IdentityValue, ThreadPath};
+use super::memory::borrowed::{self, MemoryKey};
 use super::memory::{
     buffer_location, Access, CarriedKey, Chosen, FootprintStep, GatedStep, MemoryBranch,
     MemoryModel, MemoryStep, MemoryStepId, ReadChoice, SharedCell, Written,
@@ -47,7 +48,9 @@ use super::race::{
     DataRace, RaceMap, RaceSummary,
 };
 use crate::simulation::footprint::{Footprint, Location};
-use crate::simulation::model::encode::{map_enc, untyped_value_enc, Canonicalizer, Enc};
+use crate::simulation::model::encode::{
+    map_enc, untyped_value_enc, Canonicalizer, Enc, EncodeAdmission,
+};
 use crate::simulation::model::{Cell, ModelSimState};
 
 /// The published default of a memory bound (ADR-025 MB-2).
@@ -230,6 +233,112 @@ pub struct TsoComponent {
 }
 
 impl TsoComponent {
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
+    fn write_borrowed<S: Sink + ?Sized>(
+        &self,
+        limits: Limits,
+        writer: &mut Writer<'_, S>,
+        admission: &mut EncodeAdmission<'_>,
+    ) -> Result<(), Error> {
+        writer.admit_work(filament_canonical::WorkKind::DocumentVisit, 1)?;
+        #[derive(Clone, Copy)]
+        enum Row<'a> {
+            Buffer(&'a [Buffered]),
+            Summary(&'a RaceSummary),
+            Carrier(&'a Carriers),
+            Memory(&'a RaceMap),
+        }
+        let buffers = self.buffers.iter().map(|(thread, buffer)| {
+            (
+                MemoryKey::Tagged("store-buffer", "thread", IdentityValue::Thread(thread)),
+                Row::Buffer(buffer.as_slice()),
+            )
+        });
+        let summaries = self.race.summaries.iter().map(|(location, summary)| {
+            (
+                MemoryKey::Tagged(
+                    "race-summary",
+                    "location",
+                    self.race.borrowed_location(location),
+                ),
+                Row::Summary(summary),
+            )
+        });
+        let carriers = self.race.threads.iter().map(|(thread, carrier)| {
+            (
+                MemoryKey::Tagged("race-summaries", "thread", IdentityValue::Thread(thread)),
+                Row::Carrier(carrier),
+            )
+        });
+        let memory = self.race.memory.iter().map(|(location, map)| {
+            (
+                MemoryKey::Tagged(
+                    "race-memory",
+                    "location",
+                    self.race.borrowed_location(location),
+                ),
+                Row::Memory(map),
+            )
+        });
+        borrowed::write_map(
+            buffers.chain(summaries).chain(carriers).chain(memory),
+            limits,
+            writer,
+            admission,
+            |row, writer, admission| match row {
+                Row::Buffer(buffer) => {
+                    writer.begin_object()?;
+                    writer.name("type")?;
+                    writer.string("sequence")?;
+                    writer.name("elements")?;
+                    writer.begin_array()?;
+                    for entry in buffer {
+                        writer.admit_work(filament_canonical::WorkKind::DocumentVisit, 1)?;
+                        writer.begin_object()?;
+                        writer.name("location")?;
+                        entry.location_enc.encode_admitted(writer, admission)?;
+                        writer.name("value")?;
+                        entry.enc.encode_admitted(writer, admission)?;
+                        if !self.race.summaries.is_empty() {
+                            writer.name("race")?;
+                            self.race
+                                .write_borrowed_map(&entry.race, limits, writer, admission)?;
+                        }
+                        writer.end_object()?;
+                    }
+                    writer.end_array()?;
+                    writer.end_object()
+                }
+                Row::Summary(summary) => self
+                    .race
+                    .write_borrowed_summary(summary, limits, writer, admission),
+                Row::Carrier(carrier) => {
+                    writer.begin_object()?;
+                    writer.name("cur")?;
+                    self.race
+                        .write_borrowed_map(&carrier.cur, limits, writer, admission)?;
+                    writer.name("acq")?;
+                    self.race
+                        .write_borrowed_map(&carrier.acq, limits, writer, admission)?;
+                    writer.name("rel")?;
+                    borrowed::write_map(
+                        carrier.rel.iter().map(|(location, map)| {
+                            (MemoryKey::Value(self.race.borrowed_location(location)), map)
+                        }),
+                        limits,
+                        writer,
+                        admission,
+                        |map, writer, admission| {
+                            self.race.write_borrowed_map(map, limits, writer, admission)
+                        },
+                    )?;
+                    writer.end_object()
+                }
+                Row::Memory(map) => self.race.write_borrowed_map(map, limits, writer, admission),
+            },
+        )
+    }
+
     /// The buffer of `thread`; `None` for a thread outside every `tso`
     /// `parallel`.
     pub fn buffer(&self, thread: &ThreadPath) -> Option<&[Buffered]> {
@@ -449,6 +558,97 @@ struct TsoRace {
 }
 
 impl TsoRace {
+    #[implements("FR-120-AC-42")]
+    fn borrowed_location<'a>(&'a self, location: &Location) -> IdentityValue<'a> {
+        self.locations
+            .get(location)
+            .map_or(IdentityValue::Null, IdentityValue::Tree)
+    }
+
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
+    fn write_borrowed_summary<S: Sink + ?Sized>(
+        &self,
+        summary: &RaceSummary,
+        limits: Limits,
+        writer: &mut Writer<'_, S>,
+        admission: &mut EncodeAdmission<'_>,
+    ) -> Result<(), Error> {
+        writer.begin_object()?;
+        writer.name("last_write")?;
+        if let Some((thread, atomic)) = summary.last_write() {
+            writer.begin_object()?;
+            writer.name("thread")?;
+            IdentityValue::Thread(thread).write_admitted(writer, admission)?;
+            writer.name("atomic")?;
+            writer.bool(*atomic)?;
+            writer.end_object()?;
+        } else {
+            writer.null()?;
+        }
+        writer.name("last_reads")?;
+        borrowed::write_map(
+            summary
+                .last_reads()
+                .iter()
+                .map(|(thread, atomic)| (MemoryKey::Value(IdentityValue::Thread(thread)), *atomic)),
+            limits,
+            writer,
+            admission,
+            |atomic, writer, _| writer.bool(atomic),
+        )?;
+        writer.end_object()
+    }
+
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
+    fn write_borrowed_map<S: Sink + ?Sized>(
+        &self,
+        race: &RaceMap,
+        limits: Limits,
+        writer: &mut Writer<'_, S>,
+        admission: &mut EncodeAdmission<'_>,
+    ) -> Result<(), Error> {
+        borrowed::write_map(
+            self.summaries.iter().map(|(location, summary)| {
+                (
+                    MemoryKey::Value(self.borrowed_location(location)),
+                    (location, summary),
+                )
+            }),
+            limits,
+            writer,
+            admission,
+            |(location, summary), writer, admission| {
+                writer.admit_work(
+                    filament_canonical::WorkKind::DocumentVisit,
+                    race.len().saturating_add(1),
+                )?;
+                let bools = race.get(location);
+                writer.begin_object()?;
+                writer.name("write")?;
+                writer.bool(bools.is_some_and(|bools| bools.write()))?;
+                writer.name("reads")?;
+                borrowed::write_map(
+                    summary
+                        .last_reads()
+                        .keys()
+                        .map(|thread| (MemoryKey::Value(IdentityValue::Thread(thread)), thread)),
+                    limits,
+                    writer,
+                    admission,
+                    |thread, writer, _| {
+                        let reads = bools.map(|bools| bools.reads());
+                        writer.admit_work(
+                            filament_canonical::WorkKind::DocumentVisit,
+                            reads.map_or(1, |reads| reads.len().saturating_add(1)),
+                        )?;
+                        writer.bool(reads.is_some_and(|reads| reads.contains(thread)))
+                    },
+                )?;
+                writer.end_object()
+            },
+        )
+    }
+
     /// Entering an outermost `tso` `parallel` with a non-atomic access,
     /// nothing is written: every carrier holds the write Boolean of each
     /// location true (FSpec FR-438).
@@ -590,8 +790,11 @@ impl TsoRace {
 /// FSpec FR-436: the state key's `memory` member maps each
 /// `{"type":"store-buffer","thread":<path>}` to its sequence.
 impl Encode for TsoComponent {
+    #[implements("FR-120-AC-42")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
-        self.enc().encode_into(writer)
+        // Legacy Enc map ordering used this same temporary-key ceiling. The
+        // native owner passes its original identity ceiling to this kernel.
+        self.write_borrowed(Limits::new(u64::MAX), writer, &mut EncodeAdmission::Legacy)
     }
 }
 
@@ -623,6 +826,30 @@ fn unbuffered(pre: &ModelSimState, mut post: ModelSimState, buffer: &[Buffered])
 
 impl MemoryModel for Tso {
     type Component = TsoComponent;
+
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
+    fn write_component_into<S: Sink + ?Sized>(
+        &self,
+        component: &Self::Component,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        let mut unsupported = None;
+        let result = {
+            let mut reject = |reason| {
+                if unsupported.is_none() {
+                    unsupported = Some(reason);
+                }
+                Error::ReservationDenied { requested: 0 }
+            };
+            component.write_borrowed(
+                Limits::new(identity.input_bytes),
+                writer,
+                &mut EncodeAdmission::Funded(&mut reject),
+            )
+        };
+        borrowed::finish_native(result, unsupported, identity)
+    }
 
     #[implements("FR-255-AC-42")]
     fn retained_component_bytes(&self, component: &TsoComponent) -> usize {
@@ -1048,6 +1275,155 @@ mod retained_component_tests {
     use super::{MemoryModel, ThreadPath, Tso, TsoComponent};
     use filament_canonical::Limits;
     use ix_trace_rs::trace;
+
+    fn complete_component() -> TsoComponent {
+        use super::*;
+        use filament_checked::key::DeclarationKey;
+        let location = Location::AnyField {
+            field: DeclarationKey::fixture("Cell/v"),
+        };
+        let cell = Cell {
+            population: DeclarationKey::fixture("Cell"),
+            key: "x".to_owned(),
+            field: DeclarationKey::fixture("Cell/v"),
+            name: "v".to_owned(),
+        };
+        let left = ThreadPath::root(2);
+        let right = ThreadPath::root(10);
+        let mut race = RaceMap::new();
+        set_write(&mut race, &location);
+        set_read(&mut race, &location, &left);
+        let mut summary = RaceSummary::default();
+        summary.record(&AccessRecord {
+            thread: left.clone(),
+            location: location.clone(),
+            reads: true,
+            writes: true,
+            ordering: None,
+        });
+        let value = Value::Integer(filament_exact::Integer::from(5_i64));
+        let entry = Buffered {
+            location: location.clone(),
+            cell: cell.clone(),
+            enc: untyped_value_enc(&value),
+            value: Some(value),
+            location_enc: location_enc(&location, Some(&cell)),
+            race: race.clone(),
+        };
+        let mut component = TsoComponent::default();
+        component
+            .buffers
+            .insert(left.clone(), vec![entry.clone(), entry]);
+        component.buffers.insert(right.clone(), Vec::new());
+        component
+            .race
+            .locations
+            .insert(location.clone(), location_enc(&location, Some(&cell)));
+        component.race.summaries.insert(location.clone(), summary);
+        component.race.memory.insert(location.clone(), race.clone());
+        component.race.threads.insert(
+            right,
+            Carriers {
+                cur: race.clone(),
+                acq: race.clone(),
+                rel: BTreeMap::from([(location, race)]),
+            },
+        );
+        component
+    }
+
+    #[test]
+    #[trace("FR-120-AC-42", "FR-1051-AC-43")]
+    fn borrowed_tso_projection_matches_the_original_nonempty_key_and_admission() {
+        use super::super::memory::borrowed::tests::Owner;
+        use super::*;
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        let component = complete_component();
+        // The original owner tree is independent of the new shared writer.
+        let expected = Canonicalizer::default()
+            .to_vec(&component.enc(), Limits::new(1_000_000))
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&expected).unwrap();
+        let threads: Vec<_> = json["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["key"]["type"] == "store-buffer")
+            .map(|entry| entry["key"]["thread"]["instance"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            threads,
+            ["10", "2"],
+            "canonical order differs from numeric thread order"
+        );
+        assert!(json["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["key"]["type"] == "race-summary"));
+        assert_eq!(
+            filament_canonical::to_vec(&component, Limits::new(1_000_000)).unwrap(),
+            expected
+        );
+        let identity = IdentityLimits {
+            input_bytes: 1_000_000,
+        };
+        let model = Tso::new(4);
+        let mut owner = Owner::new(10_000_000, 10_000_000);
+        owner
+            .0
+            .accounted_charge(
+                filament_contract_model::NativeJoinChargeKind::Work,
+                7,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "prior-tso-work",
+                },
+            )
+            .unwrap();
+        let mut actual = Vec::new();
+        {
+            let mut writer = filament_canonical::Writer::with_reservation(
+                &mut actual,
+                Limits::new(identity.input_bytes),
+                &mut owner,
+            );
+            model
+                .write_component_into(&component, identity, &mut writer)
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        assert_eq!(actual, expected);
+        assert!(owner.0.consumed().work > 7 && owner.0.consumed().storage > 0);
+        let mut denied = Owner::new(0, 10_000_000);
+        let mut output = Vec::new();
+        {
+            let mut writer = filament_canonical::Writer::with_reservation(
+                &mut output,
+                Limits::new(identity.input_bytes),
+                &mut denied,
+            );
+            assert!(matches!(
+                model.write_component_into(&component, identity, &mut writer),
+                Err(crate::simulation::model::ModelKeyError::Denied)
+            ));
+        }
+        assert_eq!(denied.0.consumed().work, 0);
+        assert_eq!(denied.0.consumed().storage, 0);
+        assert_eq!(output.capacity(), 0);
+        let mut owner = Owner::new(10_000_000, 10_000_000);
+        let mut output = Vec::new();
+        let mut writer =
+            filament_canonical::Writer::with_reservation(&mut output, Limits::new(0), &mut owner);
+        let error = model
+            .write_component_into(&component, IdentityLimits { input_bytes: 0 }, &mut writer)
+            .unwrap_err();
+        assert!(
+            matches!(error, crate::simulation::model::ModelKeyError::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)
+        ) if limit.setting() == fsl_foundation::Setting::IdentityInputBytes && limit.configured_bound() == 0 && limit.actual() > 0)
+        );
+    }
 
     #[test]
     #[trace("FR-255-AC-42")]

@@ -274,7 +274,7 @@ fn intake_failures_have_their_original_codes_and_no_invented_stage() {
     ))
     .err()
     .expect("a missing request refuses");
-    let missing = document(&missing.outcome_document(Operation::Package));
+    let missing = document(&missing.outcome_document());
     assert_eq!(missing["last_stage"], Value::Null);
     assert_eq!(missing["diagnostics"][0]["code"], "io-error");
     assert_eq!(missing["category"], "refusal");
@@ -287,7 +287,7 @@ fn intake_failures_have_their_original_codes_and_no_invented_stage() {
     })
     .err()
     .expect("malformed JSON refuses");
-    let malformed = document(&malformed.outcome_document(Operation::Execute));
+    let malformed = document(&malformed.outcome_document());
     assert_eq!(malformed["last_stage"], Value::Null);
     assert_eq!(malformed["diagnostics"][0]["code"], "invalid-request");
     assert_eq!(malformed["category"], "refusal");
@@ -322,7 +322,7 @@ fn stage_refusals_preserve_the_reached_stage_and_available_location() {
             .err()
             .expect("the stage refuses");
         let native = error.artifact_value().unwrap();
-        let outcome = document(&error.outcome_document(Operation::Package));
+        let outcome = document(&error.outcome_document());
         assert_eq!(outcome["last_stage"], stage, "{outcome}");
         assert_eq!(outcome["diagnostics"][0]["code"], code, "{outcome}");
         assert_eq!(
@@ -401,7 +401,7 @@ fn source_intake_retains_both_native_and_canonical_projections_of_one_failure() 
         let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
             .err()
             .expect("source intake refuses");
-        let outcome = document(&error.outcome_document(Operation::Package));
+        let outcome = document(&error.outcome_document());
         assert_eq!(outcome["last_stage"], Value::Null);
         assert_eq!(outcome["diagnostics"][0]["code"], code);
         assert_eq!(outcome["diagnostics"][0]["cause"], cause);
@@ -496,15 +496,16 @@ fn borrowed_run_failure_projection_preserves_cancellation_and_fault_categories()
         (filament_exact::CancelCause::Requested, "requested"),
         (filament_exact::CancelCause::Deadline, "deadline"),
     ] {
-        let error = command::RunError::new(
-            command::RunCause::SpineRun(Box::new(spine::RunRefusal::Cancelled(cause))),
-            fsl_command::Sources::default(),
-        );
         for (operation, spelling_operation) in [
             (Operation::Execute, "execute"),
             (Operation::Package, "package"),
         ] {
-            let outcome = document(&error.outcome_document(operation));
+            let error = command::RunError::new(
+                operation,
+                command::RunCause::SpineRun(Box::new(spine::RunRefusal::Cancelled(cause))),
+                fsl_command::Sources::default(),
+            );
+            let outcome = document(&error.outcome_document());
             assert_eq!(outcome["operation"], spelling_operation);
             assert_eq!(outcome["last_stage"], Value::Null);
             assert_eq!(outcome["category"], "incomplete");
@@ -513,12 +514,13 @@ fn borrowed_run_failure_projection_preserves_cancellation_and_fault_categories()
         }
     }
     let error = command::RunError::new(
+        Operation::Execute,
         command::RunCause::SpineRun(Box::new(spine::RunRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new("S6a", "test-invariant"),
         ))),
         fsl_command::Sources::default(),
     );
-    let outcome = document(&error.outcome_document(Operation::Execute));
+    let outcome = document(&error.outcome_document());
     assert_eq!(outcome["last_stage"], Value::Null);
     assert_eq!(outcome["category"], "internal-failure");
     assert_eq!(outcome["diagnostics"][0]["code"], "runtime_invariant");
@@ -775,6 +777,7 @@ fn run_error_exposes_admitted_sources_for_text_rendering() {
     )
     .unwrap_or_else(|_| panic!("fixture source is admitted"));
     let error = command::RunError::new(
+        Operation::Execute,
         command::RunCause::SpineRun(Box::new(spine::RunRefusal::Cancelled(
             filament_exact::CancelCause::Requested,
         ))),
@@ -891,11 +894,7 @@ fn command_outcome_documents_include_category_and_last_stage() {
     let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
         .err()
         .expect("the stage refuses");
-    assert_members(
-        &document(&error.outcome_document(Operation::Package)),
-        "refusal",
-        json!("S3"),
-    );
+    assert_members(&document(&error.outcome_document()), "refusal", json!("S3"));
 
     // A driver-owned unsupported result: an engine the build does not supply.
     let unsupported = OutcomeDocument::new(

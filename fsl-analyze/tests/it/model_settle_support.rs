@@ -17,7 +17,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::simulation::model::ExpansionLimits;
-use fsl_package::CheckedPackage;
+use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_replay::{
     CertificateRequest, EnvelopeSource, FamilyPayload, ModelCheckItem, ModelCheckLimits,
     ModelCheckOutcome, ModelTraceReplayResult, ModelTraceSubject, QualifiedName, ReplayLimits,
@@ -84,6 +84,88 @@ fn envelope_witness_source() -> EnvelopeSource {
 /// none.
 pub(crate) const NO_ATOMS: Letters = Letters { atom: |_| None };
 
+/// Execute one fixture item's current data request with its original controls.
+pub(crate) fn replay_model_item(
+    item: fsl_analyze::analyze::ModelItem<'_>,
+    payload: &TemporalCounterexample,
+    cancel: &Cancel,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    item.replay?.model(
+        &item.certificate,
+        &item.request.limits,
+        &item.clocks,
+        None,
+        payload,
+        item.stutter_closure,
+        owner,
+        cancel,
+    )
+}
+
+/// One real emitted artifact and the authenticated rows of its handoff.
+pub(crate) struct Handoff {
+    pub(crate) bytes: Vec<u8>,
+    admitted: fsl_package::CheckedPackageV2,
+    identities: fsl_package::ReadIdentityRows,
+    equality: fsl_package::ReadEqualityRows,
+    identity_bytes: Vec<u8>,
+    equality_bytes: Vec<u8>,
+    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+}
+
+pub(crate) fn handoff_package(
+    package: &CheckedPackage,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+) -> Handoff {
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emits");
+    let bytes = emission.package().bytes().to_vec();
+    let admitted = fsl_package::admit_checked_package(&bytes, packages, V2ReadLimits::fixture())
+        .expect("the strict reader admits the bytes");
+    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+        .expect("the equality rows");
+    Handoff {
+        identity_bytes: identities.to_bytes(&admitted).expect("identities.json"),
+        equality_bytes: equality.to_bytes(&admitted).expect("equality.json"),
+        bytes,
+        admitted,
+        identities,
+        equality,
+        definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog::default(),
+    }
+}
+
+impl Handoff {
+    pub(crate) fn bare(&self) -> BarePackage<'_> {
+        BarePackage::new(&self.admitted)
+            .with_canonical_bytes(&self.bytes)
+            .with_supply(
+                BareSupply {
+                    identities: &self.identities,
+                    equality: Some(&self.equality),
+                },
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("the supply joins")
+    }
+
+    pub(crate) fn supply(&self) -> fsl_replay::HandoffSupply<'_> {
+        fsl_replay::HandoffSupply {
+            dependencies: &[],
+            identities: &self.identity_bytes,
+            equality: Some(&self.equality_bytes),
+            definition_catalog: &self.definition_catalog,
+        }
+    }
+}
+
 /// A compiled Counter unit with its documents, initial snapshots and the
 /// engine's deadlock-freedom outcome over universe `{c}`.
 pub(crate) struct Case {
@@ -100,6 +182,7 @@ impl Case {
     /// counterexample replay of [`replay`] over this case's source.
     pub(crate) fn model_item(&self) -> fsl_analyze::analyze::ModelItem<'_> {
         fsl_analyze::analyze::ModelItem {
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request: ModelCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
@@ -122,7 +205,48 @@ impl Case {
             stutter_closure: false,
             certificate: self.request(),
             engines: Default::default(),
-            replay: Box::new(|payload, cancel, _output_owner| replay(self, payload, cancel)),
+            replay: Ok(self.replay_data()),
+        }
+    }
+
+    /// Original source transport; settlement supplies the actual native payload.
+    pub(crate) fn replay_data(&self) -> fsl_replay::TraceReplayData<'static> {
+        let (node, occurrence) = deadlock_freedom_clause();
+        let source = self.checked.checker_record().source();
+        fsl_replay::TraceReplayData {
+            route: fsl_replay::TraceReplayRoute::Source {
+                bytes: vec![(
+                    source.authority().to_owned(),
+                    source.identity().to_owned(),
+                    self.unit.clone(),
+                )],
+                dependencies: Vec::new(),
+                emission_selections: fsl_replay::spine::request_model_selections(&self.checked),
+            },
+            packet: WitnessPacket {
+                obligation_identity: Some(fsl_package::ObligationIdentity::new(
+                    node.clone(),
+                    Some(fsl_package::ModelIdentity::new(node.package().to_owned())),
+                    u32::try_from(occurrence.origin().ordinal()).expect("fixture ordinal"),
+                )),
+                occurrence_key: Some(occurrence),
+                clause_node: Some(node),
+                replay_target: Default::default(),
+                profile_selections: Some(Vec::new()),
+                run_limits: Some(UNLIMITED),
+                declared_domains: Some(Vec::new()),
+                backend: Some("fsl-en-1".to_owned()),
+                trace_position: Some(None),
+                source: Some(EnvelopeSource::ModelTrace),
+                family_payload: Some(fsl_replay::NoPayload),
+            },
+            target: fsl_replay::RequestTargetWire::default(),
+            limits: ReplayLimits::default(),
+            stage_limits: std::collections::BTreeMap::new(),
+            invocation: None,
+            observation: None,
+            excluded_documents: Vec::new(),
+            terminals: None,
         }
     }
 
@@ -257,6 +381,52 @@ pub(crate) fn counterexample(case: &Case) -> TemporalCounterexample {
 
 fn selected() -> QualifiedName {
     QualifiedName::new(vec![Identifier::new("Noop").expect("an identifier")]).expect("a name")
+}
+
+/// The fixture's existing external Noop transport, without executing replay.
+pub(crate) fn source_trace_data(
+    checked: &CheckedPackage,
+    unit: &[u8],
+    node: NodeKey,
+    occurrence: OccurrenceKey,
+    selections: &[fsl_package::TemporalClockSelection],
+) -> fsl_replay::TraceReplayData<'static> {
+    let source = checked.checker_record().source();
+    fsl_replay::TraceReplayData {
+        route: fsl_replay::TraceReplayRoute::Source {
+            bytes: vec![(
+                source.authority().to_owned(),
+                source.identity().to_owned(),
+                unit.to_vec(),
+            )],
+            dependencies: Vec::new(),
+            emission_selections: Ok(selections.to_vec()),
+        },
+        packet: envelope_at(fsl_replay::NoPayload, node, occurrence)
+            .to_packet()
+            .expect("the existing fixture target is external"),
+        target: fsl_replay::RequestTargetWire::function(
+            selected(),
+            OccurrenceKey::new(
+                crate::fixture_ids::node_key([7]),
+                Origin::new(Role::new("declaration"), 0),
+            ),
+        ),
+        limits: ReplayLimits::default(),
+        stage_limits: Default::default(),
+        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observation/model-settle-support".to_owned(),
+        }),
+        excluded_documents: Vec::new(),
+        terminals: None,
+    }
 }
 
 /// [`request`] for a model-graph source, which has no function target: it

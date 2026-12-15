@@ -30,10 +30,10 @@ use fsl_foundation::Setting;
 use fsl_replay::{
     replay_model_trace, settle_model_check, CounterexampleKind, DisagreementCause, Execution,
     IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
-    ModelTraceValue, ReachedLimit, ReplayLimits, ReplayRefusal, ResultLabel, RunStats,
-    SettlementBasis, TemporalCounterexample, TerminalValue, Truth, UndecidedCause, UndefinedLocus,
-    EXPLICIT_STATE,
+    ModelCheckOutcome, ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult,
+    ModelTraceSettlement, ModelTraceValue, ReachedLimit, ReplayLimits, ReplayRefusal, ResultLabel,
+    RunStats, SettlementBasis, TemporalCounterexample, TerminalValue, Truth, UndecidedCause,
+    UndefinedLocus, EXPLICIT_STATE,
 };
 use ix_trace_rs::trace;
 
@@ -42,18 +42,138 @@ use crate::counter::{subject, CONTRACT, UNLIMITED};
 #[path = "model_settle/replay_contracts.rs"]
 mod replay_contracts;
 
+#[trace("FR-1051-AC-42", "FR-1051-AC-43", "FR-128-AC-1")]
+#[test]
+fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_routes() {
+    let case = case(CONTRACT, &[0]);
+    let payload = counterexample(&case);
+    let handoff =
+        crate::model_settle_support::handoff_package(case.checked(), &case.documents.packages);
+    let reader_bound = u64::try_from(handoff.bytes.len() / 2).expect("fixture bytes fit u64");
+    assert!(reader_bound > 0);
+    let bare = handoff.bare();
+    let cancel = Cancel::new();
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    let mut original = case.request();
+    original.subject.limits.normalization.work_units = 1_000_000_007;
+    original.subject.limits.observation.document_bytes = 8_000_011;
+    let input = fsl_eval::simulation::model::PackageModelInput::of_with_native_budget(
+        &bare,
+        &case.documents.packages,
+        original.subject.limits.normalization,
+        &cancel,
+        None,
+    )
+    .unwrap();
+    for packaged in [false, true] {
+        for variant in [
+            "genuine",
+            "identity-conflict",
+            "normalization-conflict",
+            "observation-conflict",
+            "identity-denial",
+            "observation-denial",
+            "envelope-byte-denial",
+            "package-reader-denial",
+        ] {
+            let mut request = case.request();
+            request.subject.limits = original.subject.limits;
+            if packaged {
+                request.subject.package = fsl_replay::SubjectPackage::Package(&input);
+            }
+            if variant == "observation-denial" {
+                request.subject.limits.observation.document_bytes = 0;
+            }
+            let mut method = ModelCheckLimits::default();
+            method.identity.input_bytes = if variant == "identity-denial" {
+                0
+            } else {
+                1_000_003
+            };
+            let source = case.replay_data();
+            let mut data = fsl_replay::TraceReplayData {
+                route: if packaged {
+                    fsl_replay::TraceReplayRoute::Package {
+                        bytes: &handoff.bytes,
+                        supply: handoff.supply(),
+                    }
+                } else {
+                    source.route
+                },
+                ..source
+            };
+            match variant {
+                "envelope-byte-denial" => data.limits.input_bytes = 0,
+                "package-reader-denial" => data.limits.input_bytes = reader_bound,
+                "identity-conflict" => {
+                    data.stage_limits
+                        .insert(Setting::IdentityInputBytes.name().to_owned(), 1_000_019);
+                }
+                "normalization-conflict" => {
+                    data.stage_limits
+                        .insert(Setting::ModelWorkUnits.name().to_owned(), 1_000_000_009);
+                }
+                "observation-conflict" => {
+                    data.stage_limits
+                        .insert(Setting::ObservationInputBytes.name().to_owned(), 8_000_013);
+                }
+                _ => {}
+            }
+            let result = data.model(
+                &request,
+                &method,
+                &fsl_replay::SettlementClockSelection::RetainedNative,
+                None,
+                &payload,
+                false,
+                &mut owner,
+                &cancel,
+            );
+            match variant {
+                "genuine" => assert!(matches!(result.unwrap().settlement(), ModelTraceObservation::Reproduced { value: ModelTraceValue::Truth(false), .. }), "package={packaged}"),
+                "identity-conflict" | "normalization-conflict" | "observation-conflict" => assert!(matches!(result, Err(ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::AdmissionMismatch))), "{variant}, package={packaged}: {result:?}"),
+                "identity-denial" => {
+                    let error = result.expect_err("the original identity bound stops the independent replay");
+                    assert_eq!(error.code(), Code::StageLimitExceeded, "package={packaged}: {error:?}");
+                    let InconclusiveCause::ReplayRefusedAtLimit { limit, .. } = InconclusiveCause::from(&error) else { panic!("the native identity bound remains typed: {error:?}"); };
+                    assert_eq!(limit.setting(), Setting::IdentityInputBytes);
+                    assert_eq!(limit.configured_bound(), 0);
+                    if packaged {
+                        assert!(matches!(error, ReplayRefusal::ModelTrace(ref native) if matches!(native.as_ref(), ModelTraceRefusal::Encoding(_))), "byte-only replay reaches its native state-key bound, not a source compiler: {error:?}");
+                    }
+                }
+                "package-reader-denial" => {
+                    let error = result.expect_err("the original replay reader ceiling stops retention");
+                    assert_eq!(error.code(), Code::StageLimitExceeded);
+                    assert_eq!(error.cause(), Some("input-bytes-exceeded"), "package={packaged}: {error:?}");
+                    assert!(matches!(error, ReplayRefusal::PackageWireRead(
+                        filament_canonical::ReadError::Limit(native)
+                    ) if native.kind == filament_canonical::LimitKind::InputBytes
+                        && native.bound == reader_bound && native.required > reader_bound), "package={packaged}: {error:?}");
+                }
+                "envelope-byte-denial" => {
+                    let error = result.expect_err("the earlier envelope limit wins before package reading");
+                    assert!(matches!(error, ReplayRefusal::Request(
+                        fsl_replay::ReplayRequestRefusal::BoundExceeded(native)
+                    ) if native.bound == 0 && native.actual > 0), "package={packaged}: {error:?}");
+                }
+                _ => assert!(matches!(result, Err(ReplayRefusal::Admission(_))), "the original observation denial remains native, package={packaged}: {result:?}"),
+            }
+        }
+    }
+}
+
 #[test]
 #[trace("FR-1046-AC-7")]
-fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
+fn a_model_replay_acquisition_allocation_keeps_the_actual_item_resource_evidence() {
     use fsl_analyze::analyze::{analyze_items, split_records, Engines};
     let case = case(&crate::derived_request_support::counter_body(""), &[0]);
     let mut item = case.model_item();
-    let calls = std::cell::Cell::new(0);
-    item.replay = Box::new(|payload, _cancel, _output_owner| {
-        assert!(!payload.prefix.is_empty(), "actual native counterexample");
-        calls.set(calls.get() + 1);
-        Err(allocation_refusal(7331))
-    });
+    assert!(
+        matches!(&case.outcome, ModelCheckOutcome::Violated { counterexample, .. } if !counterexample.prefix.is_empty())
+    );
+    item.replay = Err(allocation_refusal(7331));
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -71,7 +191,6 @@ fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
     };
     let (mut records, found) = split_records(records, case.checked());
     assert!(found.is_empty());
-    assert_eq!(calls.get(), 1);
     assert_allocation_outcome(&mut records, 7331, &mut output_admission);
 }
 
@@ -87,29 +206,30 @@ fn a_deadlock_counterexample_reproduces_and_a_truncated_one_disagrees() {
     let payload = counterexample(&case);
     let replayed = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
     assert!(matches!(
-        &replayed.settlement,
-        ModelTraceSettlement::Reproduced {
+        replayed.settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None
         }
     ));
     let repeated = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
     assert!(matches!(
-        &repeated.settlement,
-        ModelTraceSettlement::Reproduced {
+        repeated.settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None
         }
     ));
-    assert_eq!(repeated.hints, replayed.hints);
-    assert_eq!(repeated.terminals, replayed.terminals);
+    assert_eq!(repeated.hints(), replayed.hints());
+    assert_eq!(repeated.terminals(), replayed.terminals());
 
     let mut truncated = payload;
     truncated.prefix.pop();
-    let ModelTraceSettlement::Inconclusive(cause) =
+    let ModelTraceObservation::Inconclusive(cause) =
         replay(&case, truncated, &filament_exact::Cancel::new())
             .expect("replays")
-            .settlement
+            .into_observations()
+            .0
     else {
         panic!("a truncated deadlock disagrees");
     };
@@ -232,8 +352,9 @@ fn a_counterexample_resolves_its_item_by_clause_node_and_occurrence_key() {
     assert!(matches!(
         replay_at(payload.clone(), node.clone(), occurrence.clone())
             .expect("replays")
-            .settlement,
-        ModelTraceSettlement::Reproduced { .. }
+            .into_observations()
+            .0,
+        ModelTraceObservation::Reproduced { .. }
     ));
 
     let authored = crate::fixture_ids::node_key([7]);
@@ -303,10 +424,10 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
     let replayed = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
-    let ModelTraceSettlement::Reproduced {
+    let ModelTraceObservation::Reproduced {
         value,
         trace_position,
-    } = &replayed.settlement
+    } = replayed.settlement()
     else {
         panic!("the original undefined guard reproduces");
     };
@@ -316,8 +437,8 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
         matches!(
             replay(&case, payload, &filament_exact::Cancel::new())
                 .expect("replays")
-                .settlement,
-            ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+                .settlement(),
+            ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
         )
     };
     let mut moved = payload.clone();
@@ -335,52 +456,6 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
     assert!(disagrees(truncated), "truncated to value 1");
 }
 
-/// A replay that a limit stopped settles `failed`, execution
-/// `resource-incomplete`, `Incomplete(LimitReached{limit, value})` naming the
-/// limit it reached, and carries no counterexample (FR-127). No liveness replay
-/// stops on a limit today; the map reads the stop of one that will, so the
-/// result is injected.
-#[trace("TC-522", "FR-127-AC-1")]
-#[test]
-fn a_replay_a_limit_stopped_settles_incomplete_naming_the_limit() {
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let case = case(CONTRACT, &[0]);
-    let record = settle_model_check(
-        ModelCheckOutcome::Violated {
-            counterexample: Box::new(counterexample(&case)),
-            stats: RunStats::default(),
-        },
-        &ModelCheckLimits::default(),
-        &case.request(),
-        &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| {
-            let mut result = replay(&case, payload.clone(), &filament_exact::Cancel::new())?;
-            result.settlement = ModelTraceSettlement::Stopped {
-                reached: ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates,
-                    value: 2,
-                },
-                count: None,
-            };
-            Ok(result)
-        },
-    )
-    .expect("the fixture native construction succeeds");
-    assert!(matches!(
-        record.value.incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-            required: None
-        })
-    ));
-    assert_eq!(record.execution, Execution::ResourceIncomplete);
-    assert_eq!(record.counterexample, None);
-}
-
 fn settle(
     case: &Case,
     outcome: ModelCheckOutcome,
@@ -388,11 +463,15 @@ fn settle(
 ) -> fsl_replay::ModelCheckRecord {
     settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &case.request(),
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+        },
         output_admission,
-        &Cancel::new(),
-        |_, _output_owner| panic!("only a violation is replayed"),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -627,28 +706,32 @@ fn a_meter_or_candidate_stop_settles_naming_its_setting() {
 /// settles `refuted`, `decisive-counterexample`, `Refuted`, violation, only
 /// through its replay, and the record carries the counterexample with `kind:
 /// Deadlock`.
-#[trace("TC-522", "FR-127-AC-1")]
+#[trace("TC-522", "FR-127-AC-1", "FR-1051-AC-42")]
 #[test]
 fn a_deadlock_violation_settles_refuted_through_its_replay() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = case(CONTRACT, &[0]);
-    let mut replayed = false;
     let record = settle_model_check(
         check_model(case.model_item().request, &Cancel::new())
             .expect("the original case request runs"),
-        &ModelCheckLimits::default(),
-        &case.request(),
-        &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| {
-            replayed = true;
-            replay(&case, payload.clone(), &filament_exact::Cancel::new())
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
         },
+        &mut output_admission,
     )
     .expect("the fixture native construction succeeds");
-    assert!(replayed, "the map replays the counterexample");
+    assert_eq!(
+        record.counterexample.as_deref(),
+        Some(&counterexample(&case)),
+        "the independently reproduced native evidence is retained"
+    );
     assert!(matches!(
         record.value.native_value(),
         TerminalValue::Refuted
@@ -692,11 +775,15 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     truncated.prefix.pop();
     let parity = settle_model_check(
         violated(truncated),
-        &ModelCheckLimits::default(),
-        &case.request(),
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| replay(&case, payload.clone(), &filament_exact::Cancel::new()),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(cause) = parity.value.native_value() else {
@@ -726,11 +813,15 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     altered.prefix[0].post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
     let refused = settle_model_check(
         violated(altered),
-        &ModelCheckLimits::default(),
-        &case.request(),
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| replay(&case, payload.clone(), &filament_exact::Cancel::new()),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -740,16 +831,18 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
 
     let failed = settle_model_check(
         violated(counterexample(&case)),
-        &ModelCheckLimits::default(),
-        &case.request(),
-        &mut output_admission,
-        &Cancel::new(),
-        |_, _output_owner| {
-            Err(ReplayRefusal::Fault(InternalFault::new(
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(ReplayRefusal::Fault(InternalFault::new(
                 "test",
                 "replay-faults",
-            )))
+            ))),
         },
+        &mut output_admission,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(failed.value.native_value(), TerminalValue::Failed));
@@ -789,10 +882,10 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
     );
     let witness = ModelTraceValue::Undefined(evaluation.clone());
     let replayed = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
-    let ModelTraceSettlement::Reproduced {
+    let ModelTraceObservation::Reproduced {
         value,
         trace_position,
-    } = &replayed.settlement
+    } = replayed.settlement()
     else {
         panic!("the original undefined terminal reproduces");
     };
@@ -801,10 +894,11 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
 
     let mut deadlock = payload;
     deadlock.kind = CounterexampleKind::Deadlock;
-    let ModelTraceSettlement::Reproduced { value, .. } =
+    let ModelTraceObservation::Reproduced { value, .. } =
         replay(&case, deadlock.clone(), &filament_exact::Cancel::new())
             .expect("replays")
-            .settlement
+            .into_observations()
+            .0
     else {
         panic!("the deadlock kind reproduces");
     };
@@ -814,11 +908,15 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
             counterexample: Box::new(deadlock),
             stats: RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &case.request(),
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| replay(&case, payload.clone(), &filament_exact::Cancel::new()),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -935,8 +1033,8 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
     };
     let reproduced = run(payload.clone()).expect("the counterexample replays");
     assert!(matches!(
-        &reproduced.settlement,
-        ModelTraceSettlement::Reproduced {
+        reproduced.settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: Some(3)
         }
@@ -944,11 +1042,11 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
 
     let mut truncated = payload.clone();
     truncated.prefix.pop();
-    let settlement = run(truncated).expect("replays").settlement;
+    let settlement = run(truncated).expect("replays").into_observations().0;
     assert!(
         matches!(
             settlement,
-            ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+            ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
         ),
         "{settlement:?}"
     );
@@ -1115,44 +1213,40 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
 #[trace("FR-128-AC-20")]
 #[test]
 fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
-    use fsl_analyze::analyze::{analyze_items, Engines};
-    use std::cell::Cell;
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let case = case(&crate::derived_request_support::counter_body(""), &[0]);
         let cancel = Cancel::new();
-        let called = Cell::new(false);
-        let observed = &called;
-        let mut item = case.model_item();
-        let native_replay = item.replay;
-        item.replay = Box::new(move |payload, supplied, output_owner| {
-            observed.set(true);
-            supplied.cancel(cause);
-            native_replay(payload, supplied, output_owner)
-        });
-        let records = {
+        let original = counterexample(&case);
+        cancel.cancel(cause);
+        let record = {
             let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
                 fsl_analyze::analyze::DeadlineSupply::Unbounded,
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &Engines::fsl().expect("the actual source engines register"),
-                vec![crate::derived_request_support::derived_deadlock(item)],
-                &cancel,
-                fsl_replay::CertificationPolicy::AdmitAny,
+            settle_model_check(
+                ModelCheckOutcome::Violated {
+                    counterexample: Box::new(original),
+                    stats: case.outcome.stats(),
+                },
+                fsl_replay::ModelSettlementRequest {
+                    certificate: &case.request(),
+                    limits: &ModelCheckLimits::default(),
+                    clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                    reading: None,
+                    replay: Ok(case.replay_data()),
+                    cancel: &cancel,
+                },
                 &mut output_admission,
             )
             .expect("the declared analysis output allowance admits this request")
         };
-        assert!(
-            called.get(),
-            "the real engine reached automatic readmission"
-        );
         assert_eq!(cancel.tripped(), Some(cause));
-        assert_eq!(records.len(), 1);
         assert!(
-            matches!(records[0].terminal().expect("a typed terminal record").value().incomplete_cause(), Some(IncompleteCause::Cancelled { source }) if *source == cause)
+            matches!(record.value.incomplete_cause(), Some(IncompleteCause::Cancelled { source }) if *source == cause),
+            "{cause:?}: {record:?}"
         );
+        assert!(record.counterexample.is_none());
     }
 }
 
@@ -1188,15 +1282,15 @@ fn an_undefined_guard_wire_replays_over_the_native_subject() {
             .expect("the native subject replays the wire");
     let replayed = replay(&case, payload, &Cancel::new()).expect("replays");
     let (
-        ModelTraceSettlement::Reproduced {
+        ModelTraceObservation::Reproduced {
             value: native_value,
             trace_position: native_position,
         },
-        ModelTraceSettlement::Reproduced {
+        ModelTraceObservation::Reproduced {
             value: replayed_value,
             trace_position: replayed_position,
         },
-    ) = (&native.settlement, &replayed.settlement)
+    ) = (native.settlement(), replayed.settlement())
     else {
         panic!("both authentic undefined-guard replay routes must reproduce");
     };
@@ -1221,4 +1315,41 @@ fn an_undefined_guard_wire_replays_over_the_native_subject() {
         ReplayRefusal::ModelTrace(refusal)
             if matches!(&*refusal, ModelTraceRefusal::NativeWire { pointer } if pointer == "/prefix/1/post_state")
     ));
+}
+
+#[test]
+#[trace("FR-255-AC-1", "FR-1051-AC-43")]
+fn source_model_replay_retains_the_original_emission_output_denial() {
+    let case = case(CONTRACT, &[0]);
+    let payload = counterexample(&case);
+    let mut certificate = case.request();
+    certificate.subject.limits.emit = certificate.subject.limits.emit.with_output_bytes(10);
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    let error = settle_model_check(
+        ModelCheckOutcome::Violated {
+            counterexample: Box::new(payload),
+            stats: RunStats::default(),
+        },
+        fsl_replay::ModelSettlementRequest {
+            certificate: &certificate,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+        },
+        &mut output,
+    )
+    .expect_err("the original source emission denial stays typed");
+    let Some(ReplayRefusal::Provision(original)) = error.replay_refusal() else {
+        panic!("the native provision failure is preserved: {error:?}");
+    };
+    let fsl_package::ImportViewRefusal::RootEmission { refusal } = original.as_ref() else {
+        panic!("the original root emission refused");
+    };
+    let limit = refusal.limit().expect("the emitter's actual output limit");
+    assert_eq!(limit.setting(), Setting::EmitOutputBytes);
+    assert_eq!(limit.configured_bound(), 10);
+    assert_eq!(limit.actual(), 11);
 }

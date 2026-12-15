@@ -710,8 +710,10 @@ impl<'a> ModelCheckInput<'a> {
 /// Retain the original timed construct and guard at the model-input boundary.
 #[implements("FR-940-AC-80")]
 #[implements("FR-940-AC-67")]
+#[implements("FR-940-AC-77")]
 fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> PendingPackageForm {
     match failure {
+        fsl_package_read::BareTimedModelFailure::SourceInput(original) => (*original).into(),
         fsl_package_read::BareTimedModelFailure::Stopped(original) => {
             PendingPackageForm::Preparation(original.into())
         }
@@ -825,6 +827,13 @@ pub enum PendingClauseForm {
     Build(fsl_semantics::source::PackageClauseRefusal),
 }
 
+impl From<fsl_package_read::BareClauseRefusal> for PendingClauseForm {
+    #[implements("FR-940-AC-82")]
+    fn from(error: fsl_package_read::BareClauseRefusal) -> Self {
+        Self::Read(error)
+    }
+}
+
 impl PendingClauseForm {
     /// The fact the clause carries that its package form does not read yet,
     /// with the node that carries it, when that is why no form was built
@@ -847,26 +856,32 @@ impl PendingClauseForm {
 /// What the package route reads to rebuild a package's probabilistic model: the
 /// declarations, the selected domain packages' model and operations, and the
 /// model itself.
-struct ProbabilisticParts {
+struct ProbabilisticParts<'p> {
     world: fsl_package_read::BareWorld,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
     probabilistic: SourceProbabilisticModel,
     nodes: fsl_semantics::source::PackageProbabilistic,
-    unavailable_sources: UnavailableSourceModels,
+    unavailable_sources: UnavailableSourceModels<'p>,
     unit_names: std::collections::BTreeMap<String, filament_exact::UnitId>,
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
 }
 
-impl ProbabilisticParts {
+impl<'p> ProbabilisticParts<'p> {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
-    #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72", "FR-940-AC-67")]
+    #[implements(
+        "FR-940-AC-61",
+        "FR-1044-AC-16",
+        "FR-106-AC-72",
+        "FR-940-AC-67",
+        "FR-940-AC-77"
+    )]
     fn read(
-        package: &BarePackage<'_>,
+        package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
@@ -1153,14 +1168,13 @@ pub struct PackageModelInput<'p> {
     terminals: Vec<fsl_package_read::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
-    timed_nodes: Vec<fsl_package_read::TimedModelNodes>,
     timed_keys: fsl_package_base::wire_id::WireGraph,
     preparation_cancel: filament_exact::Cancel,
     native_preparation_required: bool,
     task_sets: Vec<filament_checked::model::task::CheckedTaskSets>,
     task_input_identities: Vec<(&'p CheckedNodeId, u64)>,
     task_input_refusals: Vec<((&'p CheckedNodeId, u64), fsl_package_read::TaskInputRefusal)>,
-    unavailable_sources: UnavailableSourceModels,
+    unavailable_sources: UnavailableSourceModels<'p>,
     time_sources: Vec<CheckedTimeSourceRef>,
     /// The package's original clock declaration table, when it reads one.
     clock_declarations:
@@ -1171,8 +1185,9 @@ pub struct PackageModelInput<'p> {
 impl<'p> PackageModelInput<'p> {
     /// The one admitted timed projection retained by the original input owner.
     #[cfg(feature = "test-support")]
+    #[implements("FR-940-AC-77")]
     pub fn timed_model_nodes(&self) -> &[fsl_package_read::TimedModelNodes] {
-        &self.timed_nodes
+        self.unavailable_sources.timed_model_nodes()
     }
 
     /// The original canonical key owner shared by repeated timed reads.
@@ -1257,7 +1272,7 @@ impl<'p> PackageModelInput<'p> {
             );
             self.package.probability_claim_form(
                 claim,
-                &self.timed_nodes,
+                self.unavailable_sources.timed_model_nodes(),
                 &self.timed_keys,
                 &mut preparation,
             )
@@ -1298,6 +1313,7 @@ impl<'p> PackageModelInput<'p> {
         self.unavailable_sources
             .task_refusal(declaration, ordinal, preparation)
             .map(|fault| fault.is_some())
+            .map_err(PendingPackageForm::from)
     }
 
     /// Carry the already consumed invocation ledger into package runtimes.
@@ -1425,22 +1441,25 @@ impl<'p> PackageModelInput<'p> {
     }
 
     /// [`Self::of`] using the invocation's cumulative native ledger for the
-    /// package world's actual type-environment work.
+    /// package world's actual type-environment work, when retained, and its
+    /// original cancellation token. This keeps the ordinary reconstruction mode.
     #[implements("FR-1044-AC-16")]
+    #[implements("FR-1051-AC-43")]
     pub fn of_with_native_budget(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        cancel: &filament_exact::Cancel,
+        budget: Option<&mut filament_contract_model::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
             packages,
             normalization,
-            &filament_exact::Cancel::new(),
+            cancel,
             false,
             false,
-            Some(budget),
+            budget,
         )
     }
 
@@ -1594,6 +1613,7 @@ impl<'p> PackageModelInput<'p> {
     }
 
     #[implements("FR-630-AC-13", "FR-940-AC-39", "FR-940-AC-76", "FR-940-AC-67")]
+    #[implements("FR-940-AC-77")]
     #[implements("FR-940-AC-80")]
     fn of_trace_input_for_refinements(
         request: TraceInputRequest<'p, '_>,
@@ -1648,7 +1668,7 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic: _,
             nodes: probabilistic_nodes,
-            unavailable_sources,
+            mut unavailable_sources,
             unit_names,
             clock_declarations,
         } = ProbabilisticParts::read(
@@ -1680,7 +1700,7 @@ impl<'p> PackageModelInput<'p> {
                 });
             }
         }
-        let (timed_nodes, preparation_cancel) = {
+        let preparation_cancel = {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
                 native_budget.as_deref_mut(),
                 cancel,
@@ -1689,29 +1709,27 @@ impl<'p> PackageModelInput<'p> {
                     form: "timed-model-input",
                 },
             );
-            let nodes = fsl_package_read::TimedModelNodes::from_admitted_funded(
-                package.package(),
-                &mut preparation,
-            )
-            .map_err(|error| match error {
-                fsl_package_read::TimedModelReadFailure::Shape(original) => {
-                    PendingPackageForm::TimedProjection(original)
-                }
-                fsl_package_read::TimedModelReadFailure::Stopped(original) => {
-                    PendingPackageForm::Preparation(original.into())
-                }
-                fsl_package_read::TimedModelReadFailure::Preparation(original) => {
-                    PendingPackageForm::Preparation(original)
-                }
-            })?;
+            unavailable_sources
+                .prepare_timed_models(&mut preparation)
+                .map_err(|error| match error {
+                    fsl_package_read::TimedModelReadFailure::Shape(original) => {
+                        PendingPackageForm::TimedProjection(original)
+                    }
+                    fsl_package_read::TimedModelReadFailure::Stopped(original) => {
+                        PendingPackageForm::Preparation(original.into())
+                    }
+                    fsl_package_read::TimedModelReadFailure::Preparation(original) => {
+                        PendingPackageForm::Preparation(original)
+                    }
+                })?;
             preparation
                 .storage(1, 0)
                 .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
-            (nodes, cancel.clone())
+            cancel.clone()
         };
         let claim_forms = package_preparation::probability_claim_forms(
             package,
-            &timed_nodes,
+            unavailable_sources.timed_model_nodes(),
             &timed_keys,
             native_budget.as_deref_mut(),
             cancel,
@@ -1730,14 +1748,8 @@ impl<'p> PackageModelInput<'p> {
                     form: "timed-model-input",
                 },
             );
-            package
-                .direct_dense_tables(
-                    &model,
-                    &operations,
-                    &timed_nodes,
-                    &timed_keys,
-                    &mut preparation,
-                )
+            unavailable_sources
+                .direct_dense_tables(&model, &operations, &timed_keys, &mut preparation)
                 .map_err(pending_timed_model)
                 .map(|(tables, sources)| {
                     (
@@ -1854,7 +1866,6 @@ impl<'p> PackageModelInput<'p> {
             state_clauses,
             terminals,
             timed_models,
-            timed_nodes,
             timed_keys,
             preparation_cancel,
             native_preparation_required,
@@ -2076,24 +2087,19 @@ impl<'p> PackageModelInput<'p> {
     ///
     /// [`PendingClauseForm`] for a clause the package does not select or
     /// whose facts do not rebuild it.
-    #[implements("FR-172-AC-10")]
+    #[implements("FR-172-AC-10", "FR-940-AC-82")]
     pub fn hyper_clause(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
     ) -> Result<filament_checked::model::hyper::CheckedHyperClause, PendingClauseForm> {
-        let mut form = self
-            .package
-            .hyper_clause_form(claim)
-            .map_err(PendingClauseForm::Read)?;
-        form.bind_populations(&self.model);
-        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
+        self.rebuild_hyper_clause(claim, position_limit)
             .map(|(clause, _facts)| clause)
-            .map_err(PendingClauseForm::Build)
     }
 
     /// Rebuild a package hyper clause as a paired provider evaluator value
     /// and FSL-owned source metadata record.
+    #[implements("FR-940-AC-82")]
     pub fn hyper_clause_with_source(
         &self,
         claim: &OccurrenceKey,
@@ -2105,16 +2111,48 @@ impl<'p> PackageModelInput<'p> {
         ),
         PendingClauseForm,
     > {
-        let mut form = self
-            .package
-            .hyper_clause_form(claim)
-            .map_err(PendingClauseForm::Read)?;
-        form.bind_populations(&self.model);
-        let (clause, facts) =
-            fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
-                .map_err(PendingClauseForm::Build)?;
+        let (clause, facts) = self.rebuild_hyper_clause(claim, position_limit)?;
         let source = fsl_semantics::source::hyper_clause_metadata(&clause, &facts, claim.node());
         Ok((clause, source))
+    }
+
+    #[implements("FR-940-AC-82")]
+    fn rebuild_hyper_clause(
+        &self,
+        claim: &OccurrenceKey,
+        position_limit: u64,
+    ) -> Result<
+        (
+            filament_checked::model::hyper::CheckedHyperClause,
+            fsl_semantics::source::HyperClauseFacts,
+        ),
+        PendingClauseForm,
+    > {
+        // Strict admission checks visibility, which includes inherited names.
+        // The fairness key must name the declaring owner itself.
+        let mut form = fsl_package_read::BarePackage::hyper_clause_form_with_owner_check(
+            self.package,
+            claim,
+            |owner, name, charge| -> Result<(), PendingClauseForm> {
+                charge(1, 0)?;
+                let mut matches = 0_usize;
+                for row in self.operations.declared_by(owner) {
+                    charge(1 + row.name().len().min(name.len()), 0)?;
+                    if row.name() == name {
+                        matches += 1;
+                    }
+                }
+                if matches != 1 {
+                    return Err(PendingClauseForm::Build(
+                        fsl_semantics::source::PackageClauseRefusal::Shape,
+                    ));
+                }
+                Ok(())
+            },
+        )?;
+        form.bind_populations(&self.model);
+        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
+            .map_err(PendingClauseForm::Build)
     }
 
     /// FR-940 "Package form of a state-graph claim": the state-graph claim

@@ -65,7 +65,7 @@ fn navigation_document() -> Vec<u8> {
         object_type(
             "Fulfilment",
             vec![relationship(
-                "Fulfilment-order",
+                "Fulfilment-order-Order",
                 "source-to-target",
                 (
                     "Fulfilment",
@@ -78,7 +78,7 @@ fn navigation_document() -> Vec<u8> {
         object_type(
             "Order",
             vec![relationship(
-                "Order-lines",
+                "Order-lines-Line",
                 "bidirectional",
                 ("Order", "lines", multiplicity(1, 1)),
                 ("Line", Some("owner"), multiplicity(0, 3)),
@@ -165,9 +165,9 @@ fn a_navigation_lowers_to_one_navigate_application_over_the_reference() {
             .expect("the result type is a node of the package")
     };
     let expected = [
-        ("order", "Fulfilment-order", "option"),
-        ("lines", "Order-lines", "collection_bounds"),
-        ("owner", "Order-lines", "reference"),
+        ("order", "Fulfilment-order-Order", "option"),
+        ("lines", "Order-lines-Line", "collection_bounds"),
+        ("owner", "Order-lines-Line", "reference"),
     ];
     for (role, owner, form) in expected {
         let found: Vec<&&Value> = navigations

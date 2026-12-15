@@ -106,6 +106,30 @@ without claiming a certificate route:
 | Entry | Contract |
 |---|---|
 | `fsl_replay_planner::planner::transfer::settle_transfer` | FR-1030 checked declarations and original terminal-record custody. |
+| `fsl_replay_settle::model_check::settle::settle_model_check` | Model request data and independent native replay. |
+| `fsl_replay_settle::model_check::settle::settle_model_check_with_source` | The same boundary with retained native source. |
+| `fsl_replay_settle::model_check::settle::settle_model_check_over_stutter_closure` | Original untimed liveness selection and independent stutter replay. |
+| `fsl_replay_settle::model_check::settle::settle_protocol_check` | Original protocol request and independent replay. |
+| `fsl_replay_settle::model_check::settle::settle_protocol_check_with_source` | The same protocol boundary with source custody. |
+| `fsl_replay_settle::model_check::settle::settle_protocol_verdict_before_diagnostics` | Original protocol request before native diagnostics. |
+| `fsl_replay_settle::model_check::settle::settle_global_conformance` | Global claim binding, pending delivery and independent replay. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_hyper_check` | One original hyper request for certificate and replay. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with_source` | The same hyper boundary with source custody. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_model_relation_check` | Original relation request and independent replay. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_package_hyper_check` | Original admitted package scope and independent replay. |
+| `fsl_replay_settle::model_check::graph_settle::settle_state_graph` | Original graph owner, instance and evidence request. |
+| `fsl_replay_settle::model_check::refinement_settle::settle_refinement` | Original refinement replay request and native certificate. |
+| `fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety` | Original refinement request for its safety half. |
+| `fsl_replay_settle::model_check::refinement_settle::settle_refinement_with_assumption_replay` | One original request for refinement and assumption evidence. |
+| `fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety_with_assumption_replay` | The same safety boundary with assumption evidence. |
+| `fsl_replay_settle::settle::zone_check::settle_zone_check` | Concrete scope metadata, original timed selection and independent replay. |
+| `fsl_replay_settle::settle::zone_check::settle_timed_refinement` | Concrete scope metadata and one native refinement request. |
+| `fsl_replay_settle::model_check::step_safety::settle_step_records` | Initial evidence bound to the original SMT Base query. |
+| `fsl_replay_settle::model_check::settle::settle_smt_proof` | Original SMT request and independently checked certificate. |
+| `fsl_replay_settle::model_check::settle::settle_smt_proof_with_evidence` | The same SMT boundary with checker evidence. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_hyper_smt` | Original checked hyper settlement request, exact resource overlaps and independently checked witness/product binding. |
+| `fsl_replay_settle::model_check::existential_settle::settle_existential` | Original existential product request and native certificate. |
+| `fsl_replay_settle::model_check::existential_settle::settle_package_existential` | Original admitted existential package request. |
 
 ### Native settlement decisions
 
@@ -126,11 +150,11 @@ relative to the defining replay root (`fsl-replay/src`, `fsl-replay-base/src`, `
 
 | Class | Members |
 | --- | --- |
-| Checker code | `probability_certificate.rs`, `probability_certificate/**`, `probability_certificate_wire.rs`; `certificate.rs`, `certificate/**`; `smt/independent_query/**`; `hybrid_replay.rs`, `hybrid_replay/**`; `model_check/replay.rs`, `model_check/replay/**`, `model_check/race_replay.rs`, `certificate/timed_explore.rs`; `model_check/graph_replay.rs`, `model_check/graph_evidence_read.rs`, `model_check/graph_hyper.rs`; `model_check/hyper_replay.rs`, `model_check/hyper_replay/**`, `model_check/finite_hyper_replay.rs`, `model_check/finite_hyper_replay/**`; `refinement.rs`, `refinement/**`, `model_check/refinement_replay.rs`, `model_check/refinement_replay/subject.rs`, `product_action/key_scope.rs`, `state_key.rs`, `trace_refusal.rs`; `contract_check.rs`, `contract_check/**`; the method `RefinementQueryRequest::check_smt_proof` in `refinement_query.rs`; the method `HybridPlanAnswer::check_exact_certificate` and functions `check_exact_hybrid_plan_certificate`, `exact_hybrid_plan_initial_state`, `certificate_refusal`, `point`, `mode_at_boundary`, `contains_unsupported_boundary_logic` and `comparison_at_boundary` in `hybrid/provider.rs`; the functions `clock_constraints`, `clock_constraints_with_budget`, `follow_carries`, `follow_carries_with_budget` and `model_constants` in `timed.rs`; the crate `tools/fsl-probability-check` except the binary launcher below |
+| Checker code | `probability_certificate.rs`, `probability_certificate/**`, `probability_certificate_wire.rs`; `certificate.rs`, `certificate/**`; `smt/independent_query/**`; `hybrid_replay.rs`, `hybrid_replay/**`; `model_check/replay.rs`, `model_check/replay/**`, `model_check/race_replay.rs`, `certificate/timed_explore.rs`; `model_check/graph_replay.rs`, `model_check/graph_evidence_read.rs`, `model_check/graph_hyper.rs`; `model_check/hyper_replay.rs`, `model_check/hyper_replay/**`, `model_check/finite_hyper_replay.rs`, `model_check/finite_hyper_replay/**`; `refinement.rs`, `refinement/**`, `model_check/refinement_replay.rs`, `model_check/refinement_replay/subject.rs`, `model_check/refinement_replay/initial_hypotheses.rs`, `model_check/refinement_replay/initial_verdict_tests.rs`, `product_action/key_scope.rs`, `state_key.rs`, `trace_refusal.rs`; `contract_check.rs`, `contract_check/**`; the method `RefinementQueryRequest::check_smt_proof` in `refinement_query.rs`; the method `HybridPlanAnswer::check_exact_certificate` and functions `check_exact_hybrid_plan_certificate`, `exact_hybrid_plan_initial_state`, `certificate_refusal`, `point`, `mode_at_boundary`, `contains_unsupported_boundary_logic` and `comparison_at_boundary` in `hybrid/provider.rs`; the functions `clock_constraints`, `clock_constraints_with_budget`, `follow_carries`, `follow_carries_with_budget` and `model_constants` in `timed.rs`; the crate `tools/fsl-probability-check` except the binary launcher below |
 | Settling code | `settle.rs`, `settling.rs`, `settle/**`; `outcome/engine.rs`, `outcome/engine/**`; `model_check/settle.rs`, `model_check/settle/record.rs`, `model_check/settle/vocabulary.rs`, `model_check/graph_settle.rs`, `model_check/graph_settle/vocabulary.rs`, `model_check/hyper_settle.rs`, `model_check/existential_settle.rs`, `model_check/refinement_settle.rs`, `model_check/step_settle.rs`, `model_check/step_safety.rs`, `hybrid.rs`, `settlement_diagnostics.rs`, `proof_result.rs`, `proof_result/**`, `result/replay_values.rs`, `result/terminal_data.rs`, `model_check/state_graph_certificate.rs`, `planner/transfer.rs`, `planner/transfer/**` |
 | Trusted-base crates | the workspace crates `fsl-foundation`, `fsl-cst`, `fsl-source`, `fsl-forms`, `fsl-semantics`, `fsl-semantics-value`, `fsl-semantics-model`, `fsl-semantics-library`, `fsl-semantics-check`, `fsl-package-base`, `fsl-package-read`, `fsl-route` and `fsl-eval` (what checker code may name of `fsl-eval` is set by the Trusted base table) |
 | Out of scope | `statistical/claim.rs`, `statistical/verdict.rs`, `statistical/vocabulary.rs`, `statistical/settle/vocabulary.rs`, `statistical/witness/vocabulary.rs`, `statistical/wire/tests.rs`, `statistical/witness.rs`, `statistical/settle.rs`, `statistical/result_reader.rs`, `protocol_analysis/**`, `plan_certificate_transport.rs` |
-| Producer code | the binary root `tools/fsl-probability-check/src/launcher.rs` only, which binds source compilation for the checker library, and the crates `fsl-package`, `fsl-package-write`, `fsl-analyze`, `fsl-export`, `fsl-qualification`, `fsl-hybrid-reference`, `fsl-command`, `fsl-inspect`, `fsl-conformance`, `fsl-jit`, `fsl-eval-kernel`, `fsl-engine-kernel`, `fsl-engine-protocol`, `fsl-engine-arms`, `fsl-engine-explicit`, `fsl-engine-plan`, `fsl-engine-probabilistic`, `fsl-engine-statistical`, `fsl-engine-zone`, `fsl-monitor`, `tools/fsl-hybrid-test-provider`, the root crate `filament-spec-language`, and `fsl-model-intake`; and, in the nine replay roots, the files `admitted.rs`, `application.rs`, `backends.rs`, `bounds.rs`, `heavy_test.rs`, `reference_codec/resource_tests.rs`, `build_inventory.rs`, `call_replay_context.rs`, `canonical_atom.rs`, `clause_evaluation.rs`, `source_replay.rs`, `composite.rs`, `composite/parity.rs`, `exact_probabilistic.rs`, `probability_certificate_data.rs`, `execute/argument.rs`, `execute/composite_domain.rs`, `execute/composite_site.rs`, `execute/object_environment.rs`, `execute/operator_parity.rs`, `execute/parity_identity.rs`, `execute/compilation.rs`, `execute/refusal/admission.rs`, `execute/recompile.rs`, `execute/refusal.rs`, `execute/refusal/catalog.rs`, `execute/refusal/causes.rs`, `execute/refusal/causes/vocabulary.rs`, `execute.rs`, `execute/scalar_site/walk.rs`, `execute/scalar_site.rs`, `execute/state_clause.rs`, `execute/value_parity.rs`, `fault.rs`, `hybrid/locus.rs`, `hybrid/process_request.rs`, `hybrid/provider.rs`, `identity.rs`, `id_text.rs`, `instance_records.rs`, `instance_records/vocabulary.rs`, `lib.rs`, `limits.rs`, `limits/model_check_limits.rs`, `limits/plan_search.rs`, `limits/statistical_limits.rs`, `model_check/counterexample.rs`, `model_check/derivation.rs`, `model_check/digital_state_graph.rs`, `model_check/existential_outcome.rs`, `model_check/hyper_counterexample.rs`, `model_check/hyper_outcome.rs`, `model_check/hyper_smt_outcome.rs`, `model_check/hyper_smt_query.rs`, `model_check/identity.rs`, `model_check/item.rs`, `model_check/limits.rs`, `model_check/bound.rs`, `model_check/bound/verdict.rs`, `model_check/graph_evidence.rs`, `model_check/counterexample/refinement.rs`, `model_check/outcome.rs`, `model_check.rs`, `model_check/smt_query.rs`, `model_check/state_graph.rs`, `model_check/subject_identity.rs`, `model_check/trace_engine/**`, `monitor_plan.rs`, `not_digitisable.rs`, `not_digitisable/vocabulary.rs`, `object_environment.rs`, `object_reference_witness.rs`, `outcome/accounting.rs`, `recording_accounting.rs`, `outcome/recording_vocabulary.rs`, `outcome/attempt_outcome.rs`, `outcome/call_site_refusal.rs`, `outcome/diagnostic.rs`, `outcome/front_end_refusal.rs`, `outcome/front_end_refusal/causes.rs`, `outcome/front_end_refusal/messages.rs`, `outcome/front_end_refusal/owned.rs`, `outcome/front_end_refusal/types.rs`, `outcome/label.rs`, `outcome/locus.rs`, `outcome/wire_values.rs`, `outcome/recording.rs`, `outcome/recording_header.rs`, `outcome/proof_basis_funding.rs`, `outcome/refinement_replay.rs`, `outcome/counterexample.rs`, `outcome/hint.rs`, `outcome.rs`, `outcome/schema.rs`, `outcome/unspelled.rs`, `plan_certificate.rs`, `plan_certificate/**`, `planner/accounting.rs`, `planner/admitted_declaration.rs`, `planner/compose.rs`, `planner/composition_graph.rs`, `planner/declaration.rs`, `planner/entry.rs`, `planner/from_admitted.rs`, `planner/from_package.rs`, `planner/item.rs`, `planner/json.rs`, `planner/key_build.rs`, `planner/key.rs`, `planner/mismatch.rs`, `planner/request.rs`, `planner/result_pair.rs`, `planner.rs`, `planner/settle.rs`, `planner/step_for_step.rs`, `product_action.rs`, `protocol_analysis.rs`, `reference_budget.rs`, `reference_codec/json.rs`, `reference_codec/output.rs`, `reference_codec/refusal.rs`, `reference_codec.rs`, `reference_codec/wire_ext.rs`, `reference_codec/values.rs`, `protocol_witness.rs`, `refinement_query/handoff.rs`, `refinement_query.rs`, `replay_model_input.rs`, `request/decoder.rs`, `request/package.rs`, `request.rs`, `result.rs`, `result/cause_codec.rs`, `result/cause_codec/diagnostic.rs`, `result/wire/replay/arms.rs`, `result/wire/replay.rs`, `result/wire.rs`, `result/wire/fairness.rs`, `result/wire/temporal.rs`, `result/wire/witness_record.rs`, `result/wire/value.rs`, `scalar.rs`, `scalar/composite.rs`, `scalar_smt.rs`, `scalar_smt/script.rs`, `scalar/operator.rs`, `shared_wire.rs`, `shared_wire/dbm.rs`, `shared_wire/diagnostic.rs`, `shared_wire/diagnostic_measure.rs`, `shared_wire/rational.rs`, `shared_wire/request_clocks.rs`, `shared_wire/locus.rs`, `shared_wire/wire_values.rs`, `witness_payload.rs`, `shared_wire/state.rs`, `shared_wire/transition.rs`, `solver_status.rs`, `source_inventory.rs`, `statistical.rs`, `statistical/wire.rs`, `spine/bind.rs`, `spine/call.rs`, `spine/call_requirements.rs`, `spine/call_site.rs`, `spine/call_site/value_identity.rs`, `spine/clause/clause_state/progress.rs`, `spine/clause/clause_state/refusal.rs`, `spine/clause/clause_state.rs`, `spine/clause/clause_state/snapshot.rs`, `spine/clause/correction.rs`, `spine/clause/checked_admission.rs`, `spine/clause/late_data.rs`, `spine/clause/disposition_walk.rs`, `spine/clause/frame_replay.rs`, `spine/clause/state_clause_derivation.rs`, `spine/clause/state_clause_replay.rs`, `spine/clause/model_trace.rs`, `spine/clause/package_state.rs`, `spine/clause/package_authentication.rs`, `spine/clause.rs`, `compile_entry.rs`, `limits/spine_limits.rs`, `outcome/call_record.rs`, `outcome/front_end_values.rs`, `outcome/spine_stage.rs`, `result/identity_admission.rs`, `shared_wire/located_reason.rs`, `shared_wire/model_step.rs`, `shared_wire/node_id_text.rs`, `spine/clause_request.rs`, `spine/compile.rs`, `spine/evidence_ledger.rs`, `spine/ledger_wire.rs`, `spine/native_failure.rs`, `spine/progress.rs`, `spine/run_vocabulary.rs`, `spine/temporal_verdict.rs`, `spine/trace_input.rs`, `spine/native_result/clause_report.rs`, `spine/native_result/protocol_entry.rs`, `spine/protocol_structure/vocabulary.rs`, `spine/writer.rs`, `spine/refinement/clause_report.rs`, `test_support.rs`, `spine/clause_type_spelling.rs`, `spine/clause/temporal/package_selection.rs`, `spine/clause/temporal/package_window.rs`, `spine/clause/temporal.rs`, `spine/clause/temporal/source_render.rs`, `spine/clause/trace_refusal.rs`, `spine/clause/trace_subject.rs`, `spine/clocks.rs`, `spine_eval_api.rs`, `spine/identity_form.rs`, `spine/lifecycle.rs`, `spine/protocol_replay.rs`, `spine/native_fences.rs`, `spine/native_result/protocol.rs`, `spine/native_result.rs`, `spine/native_result/label.rs`, `spine/native_result/wire.rs`, `spine/native_result/wire/extraction.rs`, `spine/native_result/wire/locus.rs`, `spine/native_result/temporal/model_read.rs`, `spine/native_result/temporal/native_owned.rs`, `spine/native_result/temporal.rs`, `spine/package_call.rs`, `spine/protocol_premises.rs`, `spine/protocol_proof.rs`, `spine/protocol_structure.rs`, `spine/query_proof.rs`, `spine/filament_fences.rs`, `spine/front_end_report.rs`, `spine/refinement.rs`, `spine/relationships.rs`, `spine/request.rs`, `spine.rs`, `spine/mod.rs`, `spine/timed_fixture.rs`, `spine/run_value/canonical.rs`, `spine/run_value/references.rs`, `spine/run_value.rs`, `spine/subject.rs`, `spine/source_fixture.rs`, `supplied_limits.rs`, `target.rs`, `task_transition.rs`, `timed.rs`, `value_check.rs`, `value_check/vocabulary.rs`, `value_check/domain_walk.rs`, `witness_entry_name.rs`, `witness/frame.rs`, `witness.rs`, `result/state_clause.rs`, `witness/value.rs`, `witness/value_text.rs`, `wire_replay.rs`, `temporal_fixture.rs`, `written_operation.rs` |
+| Producer code | the binary root `tools/fsl-probability-check/src/launcher.rs` only, which binds source compilation for the checker library, and the crates `fsl-package`, `fsl-package-write`, `fsl-analyze`, `fsl-export`, `fsl-qualification`, `fsl-hybrid-reference`, `fsl-command`, `fsl-inspect`, `fsl-conformance`, `fsl-jit`, `fsl-eval-kernel`, `fsl-engine-kernel`, `fsl-engine-protocol`, `fsl-engine-arms`, `fsl-engine-explicit`, `fsl-engine-plan`, `fsl-engine-probabilistic`, `fsl-engine-statistical`, `fsl-engine-zone`, `fsl-monitor`, `tools/fsl-hybrid-test-provider`, the root crate `filament-spec-language`, and `fsl-model-intake`; and, in the nine replay roots, the files `admitted.rs`, `application.rs`, `backends.rs`, `bounds.rs`, `heavy_test.rs`, `reference_codec/resource_tests.rs`, `build_inventory.rs`, `call_replay_context.rs`, `canonical_atom.rs`, `clause_evaluation.rs`, `source_replay.rs`, `settlement_replay.rs`, `graph_settlement_replay.rs`, `composite.rs`, `composite/parity.rs`, `exact_probabilistic.rs`, `probability_certificate_data.rs`, `execute/argument.rs`, `execute/composite_domain.rs`, `execute/composite_site.rs`, `execute/object_environment.rs`, `execute/operator_parity.rs`, `execute/parity_identity.rs`, `execute/compilation.rs`, `execute/refusal/admission.rs`, `execute/recompile.rs`, `execute/refusal.rs`, `execute/refusal/catalog.rs`, `execute/refusal/causes.rs`, `execute/refusal/causes/vocabulary.rs`, `execute.rs`, `execute/scalar_site/walk.rs`, `execute/scalar_site.rs`, `execute/state_clause.rs`, `execute/value_parity.rs`, `fault.rs`, `hybrid/locus.rs`, `hybrid/process_request.rs`, `hybrid/provider.rs`, `identity.rs`, `id_text.rs`, `instance_records.rs`, `instance_records/vocabulary.rs`, `lib.rs`, `limits.rs`, `limits/model_check_limits.rs`, `limits/plan_search.rs`, `limits/statistical_limits.rs`, `model_check/counterexample.rs`, `model_check/derivation.rs`, `model_check/digital_state_graph.rs`, `model_check/existential_outcome.rs`, `model_check/hyper_counterexample.rs`, `model_check/hyper_outcome.rs`, `model_check/hyper_smt_outcome.rs`, `model_check/hyper_smt_query.rs`, `model_check/identity.rs`, `model_check/item.rs`, `model_check/limits.rs`, `model_check/bound.rs`, `model_check/bound/verdict.rs`, `model_check/graph_evidence.rs`, `model_check/counterexample/refinement.rs`, `model_check/outcome.rs`, `model_check.rs`, `model_check/smt_query.rs`, `model_check/state_graph.rs`, `model_check/subject_identity.rs`, `model_check/subject_identity/settlement_scope.rs`, `model_check/trace_engine/**`, `monitor_plan.rs`, `not_digitisable.rs`, `not_digitisable/vocabulary.rs`, `object_environment.rs`, `object_reference_witness.rs`, `outcome/accounting.rs`, `recording_accounting.rs`, `outcome/recording_vocabulary.rs`, `outcome/attempt_outcome.rs`, `outcome/call_site_refusal.rs`, `outcome/diagnostic.rs`, `outcome/front_end_refusal.rs`, `outcome/front_end_refusal/causes.rs`, `outcome/front_end_refusal/messages.rs`, `outcome/front_end_refusal/messages/detail.rs`, `outcome/front_end_refusal/owned.rs`, `outcome/front_end_refusal/types.rs`, `outcome/label.rs`, `outcome/locus.rs`, `outcome/wire_values.rs`, `outcome/recording.rs`, `outcome/recording_header.rs`, `outcome/proof_basis_funding.rs`, `outcome/refinement_replay.rs`, `outcome/counterexample.rs`, `outcome/hint.rs`, `outcome.rs`, `outcome/schema.rs`, `outcome/unspelled.rs`, `plan_certificate.rs`, `plan_certificate/**`, `planner/accounting.rs`, `planner/admitted_declaration.rs`, `planner/compose.rs`, `planner/composition_graph.rs`, `planner/declaration.rs`, `planner/entry.rs`, `planner/from_admitted.rs`, `planner/from_package.rs`, `planner/item.rs`, `planner/json.rs`, `planner/key_build.rs`, `planner/key.rs`, `planner/mismatch.rs`, `planner/request.rs`, `planner/result_pair.rs`, `planner.rs`, `planner/settle.rs`, `planner/step_for_step.rs`, `product_action.rs`, `protocol_analysis.rs`, `reference_budget.rs`, `reference_codec/json.rs`, `reference_codec/output.rs`, `reference_codec/refusal.rs`, `reference_codec.rs`, `reference_codec/wire_ext.rs`, `reference_codec/values.rs`, `protocol_witness.rs`, `refinement_query/handoff.rs`, `refinement_query.rs`, `replay_model_input.rs`, `request/decoder.rs`, `request/package.rs`, `request.rs`, `result.rs`, `result/cause_codec.rs`, `result/cause_codec/diagnostic.rs`, `result/wire/replay/arms.rs`, `result/wire/replay.rs`, `result/wire.rs`, `result/wire/fairness.rs`, `result/wire/temporal.rs`, `result/wire/witness_record.rs`, `result/wire/value.rs`, `scalar.rs`, `scalar/composite.rs`, `scalar_smt.rs`, `scalar_smt/script.rs`, `scalar/operator.rs`, `shared_wire.rs`, `shared_wire/dbm.rs`, `shared_wire/diagnostic.rs`, `shared_wire/diagnostic_measure.rs`, `shared_wire/rational.rs`, `shared_wire/request_clocks.rs`, `shared_wire/locus.rs`, `shared_wire/wire_values.rs`, `witness_payload.rs`, `shared_wire/state.rs`, `shared_wire/transition.rs`, `solver_status.rs`, `source_inventory.rs`, `statistical.rs`, `statistical/wire.rs`, `spine/bind.rs`, `spine/call.rs`, `spine/call_requirements.rs`, `spine/call_site.rs`, `spine/call_site/value_identity.rs`, `spine/clause/clause_state/progress.rs`, `spine/clause/clause_state/refusal.rs`, `spine/clause/clause_state.rs`, `spine/clause/clause_state/snapshot.rs`, `spine/clause/correction.rs`, `spine/clause/checked_admission.rs`, `spine/clause/late_data.rs`, `spine/clause/disposition_walk.rs`, `spine/clause/frame_replay.rs`, `spine/clause/state_clause_derivation.rs`, `spine/clause/state_clause_replay.rs`, `spine/clause/model_trace.rs`, `spine/clause/package_state.rs`, `spine/clause/package_authentication.rs`, `spine/clause.rs`, `compile_entry.rs`, `limits/spine_limits.rs`, `outcome/call_record.rs`, `outcome/front_end_values.rs`, `outcome/spine_stage.rs`, `result/identity_admission.rs`, `shared_wire/located_reason.rs`, `shared_wire/model_step.rs`, `shared_wire/node_id_text.rs`, `spine/clause_request.rs`, `spine/compile.rs`, `spine/evidence_ledger.rs`, `spine/ledger_wire.rs`, `spine/native_failure.rs`, `spine/progress.rs`, `spine/run_vocabulary.rs`, `spine/temporal_verdict.rs`, `spine/trace_input.rs`, `spine/native_result/clause_report.rs`, `spine/native_result/protocol_entry.rs`, `spine/protocol_structure/vocabulary.rs`, `spine/writer.rs`, `spine/refinement/clause_report.rs`, `test_support.rs`, `spine/clause_type_spelling.rs`, `spine/clause/temporal/package_selection.rs`, `spine/clause/temporal/package_window.rs`, `spine/clause/temporal.rs`, `spine/clause/temporal/source_render.rs`, `spine/clause/trace_refusal.rs`, `spine/clause/trace_subject.rs`, `spine/clocks.rs`, `spine_eval_api.rs`, `spine/identity_form.rs`, `spine/lifecycle.rs`, `spine/protocol_replay.rs`, `spine/native_fences.rs`, `spine/native_result/protocol.rs`, `spine/native_result.rs`, `spine/native_result/label.rs`, `spine/native_result/wire.rs`, `spine/native_result/wire/extraction.rs`, `spine/native_result/wire/locus.rs`, `spine/native_result/temporal/model_read.rs`, `spine/native_result/temporal/native_owned.rs`, `spine/native_result/temporal.rs`, `spine/package_call.rs`, `spine/protocol_premises.rs`, `spine/protocol_proof.rs`, `spine/protocol_structure.rs`, `spine/query_proof.rs`, `spine/filament_fences.rs`, `spine/front_end_report.rs`, `spine/refinement.rs`, `spine/relationships.rs`, `spine/request.rs`, `spine.rs`, `spine/mod.rs`, `spine/timed_fixture.rs`, `spine/run_value/canonical.rs`, `spine/run_value/references.rs`, `spine/run_value.rs`, `spine/subject.rs`, `spine/source_fixture.rs`, `supplied_limits.rs`, `target.rs`, `task_transition.rs`, `timed.rs`, `value_check.rs`, `value_check/vocabulary.rs`, `value_check/domain_walk.rs`, `witness_entry_name.rs`, `witness/frame.rs`, `witness.rs`, `result/state_clause.rs`, `witness/value.rs`, `witness/value_text.rs`, `wire_replay.rs`, `temporal_fixture.rs`, `written_operation.rs` |
 | Tools | `xtask`, `tools/arch-lint`, `fsl-string-edge`, `fsl-proptest-policy`, `fsl-bench`, `tests/fixtures/**`, `fuzz`, the mutation harness crate `fsl-certificate-mutation`, the definitional reference crate `fsl-definitional-reference` and the allocation-profile test crate `tools/qsl3300-drop-profile` |
 
 Classes are by file, except the items of checker code listed under Checker code inside the producer files `refinement_query.rs`, `hybrid/provider.rs` and `timed.rs`. The Trusted base table says what checker code may name; it does not class files, so a file of `fsl-replay` whose type items are trusted base (rows B-11, B-12) is still producer or out-of-scope code for its functions.
@@ -220,6 +244,8 @@ conversion of `?`, formatting traits, calls through trait objects and
 generic bounds, macro bodies and expansions, and code a build script
 generates. Sharing that happens only through such calls is covered by the
 mutation harness, the false-claim corpus and review, not by the check. The
+resolved path forms above exclude receiver-syntax method calls, so a clean
+guard result is not evidence of method independence. The
 same misreading written twice in separate code (design mechanism B) is
 caught only by the false-claim corpus.
 
@@ -240,8 +266,9 @@ function that derives no member value. Text in parentheses describes a row
 and does not narrow it. Where a type-items row or module row is nested under a broader row, the
 most specific row governs its items. B-15 narrows B-1's whole-crate extent
 for `fsl_foundation::task_transition` to its three listed types; all other
-Foundation items retain B-1 coverage. B-5 similarly does not admit what S-8
-or S-9 names in `fsl_eval::simulation::model` or `::protocol`. That a function recorded under B-9, B-11 or B-12
+Foundation items retain B-1 coverage. B-5 similarly does not admit the
+native task producer files explicitly excluded by B-6, or what S-9 names
+in `fsl_eval::simulation::protocol`. That a function recorded under B-9, B-11 or B-12
 derives no member value is checked by the review of the change that records
 it, not by the arch-lint check; B-10 admits data items only, which the check
 tests (AC-8).
@@ -252,8 +279,8 @@ tests (AC-8).
 | B-2 | Data and support crates | `filament_eval`, `filament_walk`, `filament_observation`, `fsl_route`, `thiserror`, `ix_trace_rs`, `std` | whole crate |
 | B-3 | Canonical codec | `filament_canonical`, `serde`, `serde_json`, `serde_path_to_error`, `base64`, `sha2` | whole crate |
 | B-4 | Exact arithmetic | `filament_exact`, `num_bigint`, `num_integer`, `num_traits` | whole crate |
-| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, expansion and limits; the re-exported kernel `StateKey` is listed exactly under B-14) | module, except S-5 |
-| B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |
+| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, expansion and limits; the re-exported kernel `StateKey` is listed exactly under B-14) | module, except S-5 and the producer files `fsl-eval/src/simulation/model/task_automaton.rs`, `fsl-eval/src/simulation/model/task_key.rs`, `fsl-eval/src/simulation/model/task_product.rs` |
+| B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and the producer files `fsl-eval/src/simulation/model/task_automaton.rs`, `fsl-eval/src/simulation/model/task_key.rs`, `fsl-eval/src/simulation/model/task_product.rs` |
 | B-7 | Protocol stepping | `fsl_eval::simulation::protocol` (protocol stepping, memory models, capacities and bounds) | module, except S-9 |
 | B-8 | Predicate reading | `fsl_eval::model_subject` | module |
 | B-9 | Position automaton and monitor key data | the position automaton of `fsl_eval_kernel::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors); shared monitor key and context data types, with only byte-buffer wrapping, reading and canonical encoding of already supplied context fields | the items the check's data records under B-9; no monitor, formula translation, context derivation or state-key derivation function |
@@ -334,8 +361,8 @@ implementations.
 - `fsl_foundation::task_transition::TaskTransitionIdentity`
 
 The checker guard tests that these types are accepted while a method on one
-of them is still rejected. B-12 now holds 138 type items; B-15 holds 3; the
-combined count is 141.
+of them is still rejected. B-12 now holds 141 type items; B-15 holds 3; the
+combined count is 144.
 
 #### Native interface data (B-12)
 
@@ -348,6 +375,9 @@ interface data definition:
 - `fsl_eval_kernel::automaton::capture_vector::CapturedLane`
 - `fsl_replay_certificate_check::certificate::zone_certificate::AbstractModelJoinSupply`
 - `fsl_replay_base::target::ModelSubjectTarget`
+- `fsl_replay_base::model_check::subject_identity::SubjectIdentity`
+- `fsl_replay_base::model_check::hyper_smt_outcome::ProductMember`
+- `fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity`
 - `fsl_replay_base::target::ReplayTarget`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::HybridCertificate`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::Body`
@@ -585,9 +615,30 @@ validation. Finite false tuples retain only supplied trace identities and positi
 they admit no quantification or replay operation.
 The exact C-4 function `fsl_replay_base::fault::contract` only builds a stable fault identity from the invariant name the caller supplies; it decides no acceptance and derives no member. The C-4 functions `fsl_replay_base::fault::identity` and `fsl_replay_certificate_check::refinement::step::refinement_step` build a stable fault identity or a refinement-step fault from the stage and invariant name the caller supplies and decide nothing. The C-1 functions `fsl_replay_base::outcome::counterexample::temporal_wire`, `protocol_temporal_wire` and `binding_wire` and `fsl_replay_base::shared_wire::transition::protocol_transition_wire` and `protocol_send_record_wire` only place members in canonical wire form: each is copied from the counterexample, transition, send record or reference passed in, and the members a document derives (`trace_position`, the written position of an undefined evaluation, the state a terminal stutter repeats) are supplied by the caller. The checker derives them itself from the payload it holds in `model_check::replay::native_wire`, and compares the document it writes with the supplied one; the writers derive nothing and decide no judgement. The C-1 function `fsl_replay_base::hybrid_replay::counterexample::HybridCounterexample::from_wire` reads a formula-kind hybrid counterexample wire value to its typed members, applying the FR-193 `admit` well-formedness refusals (inverted intervals, a loop before the last position, the initial mode); it resolves no locus and decides no judgement. The C-4 function `fsl_replay_base::outcome::accounting::AccountingCount::new` only admits a counter at or below the RFC 8785 exact-integer bound, its C-3 `get` returns the stored count and its C-1 `deserialize` reads a canonical integer through `new`. The C-2 function `fsl_replay_base::shared_wire::transition::TransitionIdentity::borrowed` wraps a supplied transition for writing and its C-3 `into_model` returns the held transition. The C-1 function `fsl_replay_base::result::wire::fairness::fairness_wire` writes a supplied fairness constraint to its canonical member bytes. None derives a fairness constraint, a transition identity or a judgement.
 The exact C-4 function
+`fsl_replay_certificate_check::model_check::replay::poll_cancel`
+(origin QSL-4555) reads only the invocation's cancellation handle and returns
+its typed cancellation refusal, or the existing fault if the observed poll
+has no cause. Its unit success carries no subject or claim fact. Callers
+only propagate the refusal; it is not a check entry and has no route role.
+This entry does not admit `probability_certificate::poll_cancel`.
+The exact C-4 function
 `fsl_replay_certificate_check::certificate::task_product::replay::TaskProductTraceReplayRefusal::code`
 maps an existing native refusal to its catalog code. It derives no certificate
 member or verdict.
+The exact C-1 functions
+`fsl_replay_base::model_check::subject_identity::SubjectIdentity::to_settlement_scope`
+and `fsl_replay_base::model_check::subject_identity::project_settlement_scope`
+write supplied identity components through one private canonical metadata
+encoder, funded by the invocation's borrowed output owner. These functions
+are added by QSL-4555. They derive no member: sorting, deduplication and
+universe concatenation, including funding of those inputs, belong to the
+checker before it invokes the component writer. Identity constructors,
+`SubjectIdentity::of`, `bound_key` and `universe` are not admitted by these
+entries. `ProductMember` is B-12 data only.
+`HyperProductIdentity` is also B-12 data only (origin QSL-4555); its exact
+C-3 getters `clause`, `subjects` and `instance` return only the held member
+references. Its constructors, `of`, `check_subjects`, `check_instance` and
+encoding operations remain outside this admission.
 The exact C-1 functions
 `fsl_replay_base::shared_wire::transition::protocol_transition_wire_with_budget`,
 `fsl_replay_base::shared_wire::transition::protocol_send_record_wire_with_budget`
@@ -666,6 +717,16 @@ the shared storage does not grant a caller's readers or systems authority.
   derives a member value is in no codec class. A codec function may be
   named by both checker code and producer code: the one-type rule keeps it
   shared, and neither rule above counts it. That a codec function derives no member value is checked by the review of the change that records it.
+  The exact C-3 task accessors `TaskLocation::source`, `source_key` and
+  `control`, and `Guard::alternatives` in
+  `fsl_eval::simulation::model::task_automaton`, return only their held
+  members or references; no other task guard method is admitted.
+  The exact C-3 accessors on
+  `model_check::replay::observations::ModelTraceSettlement` are
+  `observation` and `into_observation`; those on `ModelTraceReplayResult`
+  are `settlement`, `hints`, `terminals` and `into_observations` (all in
+  `fsl_replay_certificate_check`). They only borrow or move held members;
+  none constructs a checker result or promotes an observation.
   The exact C-1 functions `product_action::Schedule::read_canonical`,
   `product_action::Schedule::read_canonical_with_budget`, and
   `product_action::Schedule::read_transition` read a supplied schedule triple
@@ -731,6 +792,25 @@ the shared storage does not grant a caller's readers or systems authority.
 
 The exact-plan certificate entry independently validates the original native schedule and certificate; its initial-point derivation is private checker code. The schedule writer and producer derivation remain producer code. A cancellation SHALL NOT be reported as a malformed-certificate refusal.
 
+### Replay decisions excluded from settlement inputs
+
+A listed checked settlement entry SHALL NOT accept any of these replay
+decision types, directly or transitively through a field, receiver, alias,
+trait or associated type. This input rule does not restrict reading the
+observations returned by an independent checker.
+
+| Replay decision type |
+| --- |
+| `ModelTraceReplayResult` |
+| `ModelTraceSettlement` |
+| `ModelTraceObservation` |
+| `GraphReplayResult` |
+| `GraphReplaySettlement` |
+| `ProtocolReplayResult` |
+| `ProtocolReplaySettlement` |
+| `RefinementTraceSettlement` |
+| `RetainedRefinementTraceSettlement` |
+
 ### Route parity and admission
 
 - The check records a semantic rule's canonical checker function and the
@@ -773,6 +853,34 @@ The exact-plan certificate entry independently validates the original native sch
   | `model_check::replay::check_model_trace` | `preflight_model_trace` | R-49, R-50 |
   | `model_check::replay::check_protocol_trace` | `preflight_protocol_trace` | R-51 |
   | `model_check::graph_replay::check_graph` | `preflight_graph` | R-54 |
+
+  These exact checker-owned request admissions and replay entries in
+  `fsl_replay_certificate_check` serve the existing routes:
+
+  | Entry | Routes |
+  | --- | --- |
+  | `certificate::clock_selection::requires_checked_source_replay` | R-49, R-50 |
+  | `certificate::clock_selection::validate_retained_declaration` | R-49, R-50 |
+  | `certificate::clock_selection::validate_settlement_clocks` | R-49, R-50, R-51, R-52 |
+  | `certificate::clock_selection::validate_stutter_reading` | R-49, R-50 |
+  | `model_check::refinement_replay::replay_initial_refinement_query` | R-58 |
+  | `model_check::hyper_replay::check_smt_product_binding` | R-41, R-55 |
+  | `model_check::replay::global_conformance::check_global_conformance_pending` | R-51 |
+  | `model_check::replay::global_conformance::global_conformance_has_unchecked_premises` | R-51 |
+  | `model_check::replay::global_conformance::replay_global_conformance` | R-51 |
+
+  A producer uses their returned values only to refuse, skip work or pass
+  the value to independent settlement; it does not select a proved or
+  refuted terminal value from a checker return.
+
+  `check_smt_product_binding` (origin QSL-4555) opens the existing private
+  hyper preflight and compares the supplied product's clause, ordered subjects
+  and exact instance with checker-owned components. Its only caller is
+  `settle_hyper_smt`; a returned mismatch refuses `ProductMismatch` naming its
+  member and never selects a verdict. The settlement uses one
+  `HyperSettlementRequest`, validating every overlapping replay/model limit
+  before use or publication of used-limit metadata. Replay byte limits remain
+  a distinct reader domain. No production route or output owner is created.
 
 - The registered rule sets and admissions are:
 
@@ -835,7 +943,7 @@ The exact-plan certificate entry independently validates the original native sch
 - Each exception row group (S, P and O) SHALL have its own removal ticket and
   a named owner; a row group with no owned ticket is a defect of this
   requirement. The exception table below lists exactly the rows that remain:
-  S-1, S-5, S-6, S-8, S-9, S-12 and P-11. A row that is not in the table is
+  S-1, S-5, S-6, S-9, S-12, P-11 and O-10. A row that is not in the table is
   removed and SHALL NOT be named by checker code outside the trusted base.
 - The must-fix commits of QSL-3499 (QSL-3503, QSL-3506, QSL-3550, QSL-3551)
   remove no row through QSL-3501. QSL-3551 and QSL-3625 take the `dyn RefinementRead`
@@ -883,6 +991,11 @@ The exact-plan certificate entry independently validates the original native sch
   from the code the entry concerns (checker code for shared semantics,
   producer and settling code for a producer call, the check entry's
   parameters for a producer object).
+  An O-10 entry records the producer-built type followed by `through` and
+  its exact parameter/field path as well as the exact settlement entry.
+  Each path is matched separately: another path through that entry, or the
+  same path through another entry, remains a finding. Callback, trait and
+  associated-type traversal is unchanged.
 
 ### Recorded exceptions
 
@@ -900,10 +1013,22 @@ sites (AC-23).
 | S-1 | Shared semantics | `fsl_eval_kernel::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety and bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure and hyper-replay checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. EN-5 uses its own monitor and key derivation. AC-15 keeps CE-7 from permitting the shared translations again | QSL-4067 (2026-12-02) |
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-4067 (2026-12-02) |
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-4067 (2026-12-02) |
-| S-8 | Shared semantics | `fsl_eval::simulation::model`'s task lowering and task product (`task_automaton.rs`, `task_key.rs`, `task_product.rs`) | Task lowering and the task product, built by the same code for `fsl-analyze` task search and the task-product checker and replay | QSL-4067 (2026-12-02) |
 | S-9 | Shared semantics | `fsl_eval::simulation::protocol`'s fairness and loop proof (`fairness.rs`, the loop-proof types of `protocol.rs`, `activates_on_each`) | The protocol loop proof, used by counterexample replay and `fsl-analyze`. Fairness class and constraint derivation and the fairness set are checker code, not shared. The memory members of the set are the records the B-7 memory model supplies through `MemoryModel::fairness`; the model builds them with the `fairness.rs` constructors `ProtocolFairness::memory_step` and `ProtocolFairness::visibility`; the checker takes the set's memory members from that B-7 trait method and names neither constructor, so the row records no `fairness.rs` function | QSL-4067 (2026-12-02) |
 | S-12 | Shared semantics | `product_action.rs` | The canonical schedule and free-delay action keys, derived by the same functions for `fsl-analyze` exact analysis and the EN-5 checker | QSL-4067 (2026-12-02) |
 | P-11 | Producer call into checker | `hybrid_replay/**` | Residual native trace admission used by the replay arm (`execute.rs`), result wire code (`result/wire.rs`) and plugin-result reader (settling code); and the existing root `polynomial_class_gap` alias retained for the original external checker-class oracles. Producer model reading, class derivation, box arithmetic and flowpipe probing use the registered producer kernel. The exact-plan proof entry and its private derivation are checker code | QSL-4068 (2026-12-02) |
+| O-10 | Producer object | `step_safety.rs`, `planner/transfer.rs` | Only the five exact retained earlier-settlement premise paths below; these do not supply replay for the claim currently settled. Their record-construction authority remains a known finding. No type-wide exemption is granted | QSL-4519 (2026-12-14) |
+
+#### Retained earlier-settlement premise findings (O-10)
+
+The known findings are exactly:
+
+| Settlement entry | Retained type | Exact path |
+| --- | --- | --- |
+| `fsl_replay_planner::planner::transfer::settle_transfer` | `GraphReplayResult` | `premises.0.Native.1.replay.ModelGraph.0` |
+| `fsl_replay_planner::planner::transfer::settle_transfer` | `ProtocolReplayResult` | `premises.0.Native.1.replay.ProtocolAnalysis.0` |
+| `fsl_replay_planner::planner::transfer::settle_transfer` | `RefinementTraceSettlement` | `premises.0.Native.1.value.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
+| `fsl_replay_settle::model_check::step_safety::settle_step_records` | `RefinementTraceSettlement` | `hypotheses.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
+| `fsl_replay_settle::model_check::step_safety::settle_step_records` | `RefinementTraceSettlement` | `verdicts.Other.0.Shared.0.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
 
 ### Routes
 
@@ -1180,7 +1305,7 @@ answer, so that an empty or mislabelled export cannot agree by accident.
 | FR-1051-AC-6 | Over fixture crates, the check fails, naming the crate or file, when a workspace member crate or a non-test file of `fsl-replay`, `fsl-replay-base`, `fsl-replay-spine` or `fsl-replay-certificate-check` is in no class of "Classes of code" or in two. | Test |
 | FR-1051-AC-7 | On the repository, every finding of the check matches an entry of the check's data that names an exception row and the rule it breaks; a finding that matches no entry fails, naming the item and site. An exception entry that matches no finding fails as stale, naming the entry and its row. | Test |
 | FR-1051-AC-8 | The check fails, naming the entry, when an entry of its data names an item that does not exist (an entry recorded as planned, such as B-10 before QSL-3494, is exempt until its item exists), names a row, route or codec class that is not in this requirement's tables, names an item defined outside the modules its row concerns (for an O row, a check entry defined outside them), or breaks a rule other than its row's; naming the row, when an exception row of this requirement has no entry and is not recorded as planned; and, naming the item, when an item recorded under B-10 is a function or method. | Test |
-| FR-1051-AC-9 | A spec-consistency test reads this requirement's "Classes of code", Trusted base, exception, Routes, "Checked settlement entries" and "No producer objects" text and fails, naming the difference, when the check's class paths, base rows with their extents, exception row IDs with their modules and rules, route IDs, checked settlement entry list or producer-built type list differ from them. | Test |
+| FR-1051-AC-9 | A spec-consistency test reads this requirement's "Classes of code", Trusted base, exception, Routes, "Checked settlement entries", "Replay decisions excluded from settlement inputs" and "No producer objects" text and fails, naming the difference, when the check's class paths, base rows with their extents, exception row IDs with their modules and rules, route IDs, checked settlement entry list, excluded replay-decision type list or producer-built type list differ from them. | Test |
 | FR-1051-AC-10 | The check fails, naming the entry, when a check entry of its data names no route, or a route of the Routes table has no check entry; and, naming the function, when producer code or settling code names a public checker-code function that is in none of its check-entry, subject-constructor or codec data. A producer-call exception entry for the function covers its producer and settling callers. | Test |
 | FR-1051-AC-11 | For every registered fixture of every route, every single mutation that is not on the route's allowed-to-survive list is refused or rejected by the route's check entry (or not reproduced by a replay route); a mutation the entry accepts fails the harness, naming the route, the fixture, the member path and the mutation. Verified by the harness's own tests, including one where a deliberately weakened check closure accepts a changed value, run once over a canonical document and once through a typed adapter. | Test |
 | FR-1051-AC-12 | An allowed-to-survive entry without a reason, or one whose mutation the harness no longer makes or the check entry now rejects, fails the harness as stale, naming the entry. | Test |
@@ -1212,6 +1337,49 @@ answer, so that an empty or mislabelled export cannot agree by accident.
 | FR-1051-AC-38 | Closed existential witness settlement checks that there is an initial state, the path count and that each path's initial index equals its position before judging paths. No initial states, or missing, duplicate, out-of-order or out-of-range initial indices, never settle `Proved`; complete true witnesses still settle `Proved` after recomputation. | Test |
 | FR-1051-AC-39 | `arch-lint trusted-base` inventories the closed hyper, operation-contract and closed existential settlement entries, reports their paths and rejects a missing entry or one outside the settling class. | Test |
 | FR-1051-AC-40 | For the true event-position existential claim with body `true`, a forged `Trapped` outcome whose initial index is outside the admitted initial list is refused, including index zero when that list is empty; it never settles `Refuted`. A genuine trap for an admitted initial state still settles refuted after the closed execution judgement finds no witness there. | Test |
+| FR-1051-AC-41 | External code cannot construct or mutate ModelTraceReplayResult or ModelTraceSettlement, including with test-support enabled; their observations, hints and terminal keys remain readable. No public observation-to-authority conversion exists. | Test |
+| FR-1051-AC-42 | Each listed settlement family accepts replay request data and executes its independent checker, not a replay result or callback. External callback substitution fails at the intended parameter; a genuine counterexample still reproduces. arch-lint inventories each entry and checks nested fields, receivers, aliases, traits and associated types with the existing four checker-subject guards. | Test |
+| FR-1051-AC-43 | Proof, replay and retained context use one selected owner, occurrence, item kind, binding, ordered initial scope, clocks and original resource handles. Foreign repeated transport members are refused before evidence publication; genuine inputs retain the existing result and typed resource/cancellation refusal. Proof provision remains lazy after stored-shape validation. | Test |
+| FR-1051-AC-44 | Per-step Initial settlement is bound to its original SMT request and Base query. Only initial-only evidence of InitialNotAbstract at its matching original index refutes. Later failure, lasso, wrong index or binding, or absent evidence never refutes Initial; interruption retains its native cause, and a Step counterexample remains InductionNotClosed. | Test |
+
+### Settlement replay authority
+
+A settlement that admits refuting evidence SHALL execute the independent
+checker over request data. It SHALL NOT accept a caller-produced replay
+result or a replay callback, directly or through a field, receiver or trait.
+Proof checking, replay and retained transfer context SHALL use one selected
+checked owner, claim occurrence and item kind, subject bindings, ordered
+initial scope, clocks and original effective resource handles. Repeated
+transport members SHALL agree before evidence is published. Proof-only
+provision remains deferred until the stored proof shape is checked.
+
+`ModelTraceReplayResult` and `ModelTraceSettlement` SHALL have checker-only
+construction. Public observations SHALL remain readable but SHALL provide
+no conversion into replay authority. These rules include test-support APIs,
+model and stutter, protocol, hyper and relation, package, graph, refinement
+and assumption, zone, timed refinement and per-step Initial settlement.
+An Initial record SHALL refute only when its own SMT query's selected
+initial state independently fails abstraction as `InitialNotAbstract` at
+that same index; another failure, later step or lasso does not establish it.
+Public zone and timed-refinement settlement use concrete serde_json::Value
+scope metadata, rather than caller-defined Clone or Eq behavior. The existing
+sealed zone-obligation reader and stored-certificate reader admit only the
+inventoried closed data types; no generic subject type can add behavior to
+these boundaries. Unit metadata remains JSON null and name metadata remains
+the same JSON string.
+
+SubjectIdentity's settlement metadata is a new concrete data encoding, not
+a new semantic identity. It retains initial authority/identity pairs, universe
+declaration keys with their ordered member keys, package identities and every
+proof bound. Sets and map rows use their native canonical order; universe
+member and variant-list order remain significant. Every domain and finite
+bound carries its variant tag, exact integer magnitudes use decimal strings,
+and absent versus present domain kinds remain distinct. Projection is funded
+by the original output owner and retains its native denial. No public native
+identity decoder is required by this projection.
+
+Export trace settlement SHALL execute its own native replay; a helper that
+accepts a replay observation is private to that implementation.
 
 ## Status
 
@@ -1234,7 +1402,12 @@ The first QSL-3501 group is built: P-1, P-2's untimed key builders, P-3, P-4,
 P-5, O-1 and O-7 (66 entries) are removed, and the rows P-1, P-3, P-4, P-5,
 O-1 and O-7 with them; EN-5 is checked through `ProbabilityCheckSubject`.
 S-5's post-spec growth (five entries) is removed (QSL-3659), and so is P-6's
-and P-12's (five entries, QSL-3751). QSL-3656 removes P-2's remaining timed
+and P-12's (five entries, QSL-3751).
+S-8 is retired by QSL-4555 within QSL-4067's removal scope: task checking
+and replay derive their own task behavior, including diagonal operation
+selection; only the exact recorded C-3 field accessors remain shared. The
+three native task producer files remain explicitly outside B-5 and B-6.
+QSL-3656 removes P-2's remaining timed
 key encoding and decoding entries and S-15's entries. EN-5's S-1
 monitor group is removed (QSL-3896). The rows that remain are the rows of the exception table; S-2 is removed: the timed-product checker reads nested windows with its own
 FR-196 window monitor (QSL-3324); the

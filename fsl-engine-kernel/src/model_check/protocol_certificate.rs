@@ -32,8 +32,6 @@ pub fn protocol_certificate_request<'a>(
         _ => None,
     };
     let item = check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
-    let package_provision =
-        package_provision_for_subject(&subject.model, temporal_clock_selections);
     Some(
         fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest {
             subject: fsl_replay_base::certificate::subject::vocabulary::ProtocolCheckSubject {
@@ -45,7 +43,7 @@ pub fn protocol_certificate_request<'a>(
                 memory: subject.memory,
             },
             temporal_clock_selections,
-            package_provision,
+            package_provision: Ok(None),
             item,
             max_store_buffer,
             max_messages,

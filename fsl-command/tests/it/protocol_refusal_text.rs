@@ -7,7 +7,7 @@ use std::path::Path;
 use filament_exact::Cancel;
 use fsl_command::command;
 use fsl_inspect::{render_outcome, RenderForm, RenderSources};
-use fsl_replay::{spine::CompileRefusal, Operation, RenderLimits};
+use fsl_replay::{spine::CompileRefusal, RenderLimits};
 use fsl_semantics::check::{CheckCause, ProtocolAnchorCause};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -72,7 +72,7 @@ fn a_protocol_slot_refusal_renders_its_declared_subject_and_location() {
     let region = region.as_ref().expect("the refusal has a subject region");
     assert_eq!((region.start(), region.end()), (start, end));
 
-    let document = error.outcome_document(Operation::Package);
+    let document = error.outcome_document();
     let rendered = render_outcome(
         &document,
         RenderForm::Text,
@@ -190,7 +190,7 @@ fn an_undeclared_owner_refusal_renders_its_name_and_location() {
 }
 
 fn render_refusal(error: &command::RunError) -> String {
-    let document = error.outcome_document(Operation::Package);
+    let document = error.outcome_document();
     render_outcome(
         &document,
         RenderForm::Text,

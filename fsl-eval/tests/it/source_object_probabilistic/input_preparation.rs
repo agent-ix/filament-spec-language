@@ -50,7 +50,7 @@ fn assert_constructed(inputs: &[SourceModelInput]) {
         panic!("one original source unit");
     };
     assert_eq!(unit.declarations.len(), 1);
-    let model = unit
+    let model: &fsl_package::SourceModel = unit
         .input
         .as_ref()
         .expect("the complete source model is available");

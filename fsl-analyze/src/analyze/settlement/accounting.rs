@@ -40,6 +40,9 @@ fn capture(
     if let Some(model) = record.model_check.as_deref() {
         model_parameters(&mut accounting, model, output_owner)?;
     }
+    if let Some(refinement) = record.refinement_check.as_deref() {
+        model_parameters(&mut accounting, refinement, output_owner)?;
+    }
     if let Some(protocol) = record.protocol_check.as_deref() {
         model_parameters(&mut accounting, protocol, output_owner)?;
     }

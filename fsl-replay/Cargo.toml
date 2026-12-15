@@ -91,6 +91,7 @@ fsl-replay-certificate-check = { workspace = true, features = ["test-support"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-replay-clause = { workspace = true, features = ["test-support"] }
+fsl-replay-settle = { workspace = true, features = ["test-support"] }
 # Expose this crate's shared fixture builder to integration-test targets.
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }

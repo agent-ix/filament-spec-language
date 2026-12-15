@@ -171,6 +171,104 @@ pub fn source<A>(record: TerminalStorage<A>) -> BackendProviderSource<A> {
     }
 }
 
+/// Use the native owners' catalog pairs and fields at both stream boundaries.
+/// Equal counts on all three denials must not determine the cause.
+#[trace("FSpec-FR-272-AC-10", "FSpec-FR-331-AC-80", "FR-255-AC-68")]
+#[test]
+fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
+    use filament_semantic_value::admission::AdmissionRecord;
+    use filament_semantic_value::catalog::CatalogCoded;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::Setting;
+    use serde_json::json;
+
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 10,
+        output_bytes: 5,
+    });
+    owner.admit_output_bytes(4).unwrap();
+    let output = owner.admit_output_bytes(2).unwrap_err();
+    assert!(matches!(
+        output,
+        OutputAdmissionFailure::OutputBytes {
+            limit: 5,
+            consumed: 4,
+            requested: 2
+        }
+    ));
+    assert_eq!(owner.output_bytes(), 4);
+    let (code, cause) = crate::shared_wire::diagnostic::output_admission_catalog(&output);
+    assert_eq!(code.as_str(), "stage_limit_exceeded");
+    assert_eq!(cause, "output-bytes-exceeded");
+    assert_eq!(code.category().exit_code(), 22);
+    assert_eq!(
+        output.to_string(),
+        "emit.output_bytes limit 5 reached (6). Raise it with --limit emit.output_bytes=<n>."
+    );
+    let input = LimitExceeded::new(Setting::IdentityInputBytes, 5, 6);
+    let storage = LimitExceeded::new(Setting::I2NativeJoinStorage, 5, 6);
+    for (pair, fields, kind, setting) in [
+        (
+            output.catalog_code(),
+            output.catalog_fields(),
+            "output-bytes-exceeded",
+            "emit.output_bytes",
+        ),
+        (
+            input.catalog_code(),
+            input.catalog_fields(),
+            "input-bytes-exceeded",
+            "identity.input_bytes",
+        ),
+        (
+            storage.catalog_code(),
+            storage.catalog_fields(),
+            "logical-storage-exceeded",
+            "i2.native_join_storage",
+        ),
+    ] {
+        assert_eq!(pair.code(), "stage_limit_exceeded");
+        assert_eq!(pair.cause(), kind);
+        let fields = fields.unwrap();
+        let mut expected = json!({"kind":kind,"setting":setting,"bound":"5","actual":"6"});
+        assert_eq!(serde_json::to_value(&fields).unwrap(), expected);
+        let record = with_stop::<std::convert::Infallible>(DiagnosticStop::AdmissionIncomplete(
+            Box::new(AdmissionRecord {
+                catalog: pair,
+                fields,
+                path: vec![],
+                kernel: None,
+            }),
+        ));
+        let stream = record.load_buffering_diagnostics().unwrap();
+        let mut wire = serde_json::to_value(stream).expect("the native writer accepts the pair");
+        // The stream records the admission path alongside the four native fields.
+        expected["path"] = json!([]);
+        assert_eq!(
+            wire["cause"]["diagnostic"],
+            json!({
+                "code":"stage_limit_exceeded", "cause":kind, "detail": expected,
+            })
+        );
+        let read: crate::RecordedDiagnosticStream =
+            serde_json::from_value(wire.clone()).expect("the native reader accepts the pair");
+        assert_eq!(serde_json::to_value(read).unwrap(), wire);
+        // Keep valid cause spelling so rejection depends on the catalog.
+        wire["cause"]["diagnostic"]["cause"] = json!("unknown-bytes-exceeded");
+        let error = serde_json::from_value::<crate::RecordedDiagnosticStream>(wire).unwrap_err();
+        assert!(error.to_string().contains("is not registered"), "{error}");
+    }
+    let unknown = with_stop::<std::convert::Infallible>(DiagnosticStop::Stopped(
+        fsl_foundation::diagnostic::CatalogCode::new(
+            "stage_limit_exceeded",
+            "unknown-bytes-exceeded",
+        ),
+    ));
+    let error = serde_json::to_value(unknown.load_buffering_diagnostics().unwrap()).unwrap_err();
+    assert!(error.to_string().contains("is not registered"), "{error}");
+}
+
 #[trace("FR-069-AC-4", "FSpec-FR-331-AC-80")]
 #[test]
 fn empty_incomplete_original_cause_payload_cannot_bypass_input_bound() {

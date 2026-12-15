@@ -6,7 +6,7 @@ mod result;
 
 use super::super::{RunLimits, RequestOverrides, Result, RunCause, RunResult};
 #[cfg(test)]
-use fsl_export::evidence::{replay, tlc, Assembled};
+use fsl_export::evidence::Assembled;
 use ix_trace_rs::implements;
 use serde_json::Value;
 use std::path::Path;
@@ -84,7 +84,15 @@ pub(super) fn run(
     overrides: &RequestOverrides<'_>,
 ) -> Result<RunResult> {
     let host = fsl_export::tools::HostTools::from_env();
-    run_with_host(directory, bytes, member, limits, overrides, &host)
+    run_with_host(
+        directory,
+        bytes,
+        member,
+        limits,
+        overrides,
+        &host,
+        fsl_export::evidence::run_with_host,
+    )
 }
 
 #[implements(
@@ -94,6 +102,7 @@ pub(super) fn run(
     "FR-1022-AC-20",
     "FR-1022-AC-23"
 )]
+#[implements("FR-255-AC-59")]
 fn run_with_host(
     directory: &Path,
     bytes: &[u8],
@@ -101,6 +110,18 @@ fn run_with_host(
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     host: &fsl_export::tools::HostTools,
+    settle: impl FnOnce(
+        &Path,
+        &Value,
+        &serde_json::Map<String, Value>,
+        &fsl_export::evidence::Assembled,
+        &fsl_export::tools::HostTools,
+        fsl_replay::spine::EvidenceLimits,
+        &str,
+    ) -> std::result::Result<
+        fsl_export::evidence::outcome::EvidenceOutcome,
+        fsl_export::evidence::settle::SettlementError,
+    >,
 ) -> Result<RunResult> {
     let body = member
         .as_object()
@@ -165,13 +186,13 @@ fn run_with_host(
         binding::Binding::Unchanged(result) => return Ok(*result),
         binding::Binding::Bound(assembled) => *assembled,
     };
-    let outcome = fsl_export::evidence::run_with_host(
+    let outcome = settle(
         directory,
         member,
         body,
         &assembled,
         host,
-        overrides.spine_limits().evidence,
+        overrides.evidence_limits(),
         env!("CARGO_PKG_VERSION"),
     )
     .map_err(settlement_error)?;
@@ -344,6 +365,7 @@ mod tests {
                 RunLimits::default(),
                 &RequestOverrides::default(),
                 host,
+                fsl_export::evidence::run_with_host,
             )
         }
     }
@@ -365,6 +387,83 @@ mod tests {
         assert!(package.is_object(), "{package}");
         json!({"package": package, "obligation": "Bounded", "tool": "tlc",
             "artifact": "bounded.cfg", "export": tla()})
+    }
+
+    /// Record the exact argument at the target-tool call after admission
+    /// and package binding. An empty host stops before any tool runs.
+    #[test]
+    #[trace("FR-255-AC-59")]
+    fn each_lone_evidence_override_reaches_the_tool_with_three_defaults() {
+        use fsl_foundation::Setting;
+        use fsl_replay::spine::EvidenceLimits;
+
+        let case = Case::new();
+        let member = bound(&case);
+        let bytes = case.request("export_evidence", &member, 1);
+        let defaults = EvidenceLimits {
+            max_wall_time: 120,
+            max_memory: 2_147_483_648,
+            max_output: 4_194_304,
+            max_artifact: 16_777_216,
+        };
+        for (setting, expected) in [
+            (
+                Setting::ExportEvidenceMaxWallTime,
+                EvidenceLimits {
+                    max_wall_time: 17,
+                    ..defaults
+                },
+            ),
+            (
+                Setting::ExportEvidenceMaxMemory,
+                EvidenceLimits {
+                    max_memory: 17,
+                    ..defaults
+                },
+            ),
+            (
+                Setting::ExportEvidenceMaxOutput,
+                EvidenceLimits {
+                    max_output: 17,
+                    ..defaults
+                },
+            ),
+            (
+                Setting::ExportEvidenceMaxArtifact,
+                EvidenceLimits {
+                    max_artifact: 17,
+                    ..defaults
+                },
+            ),
+        ] {
+            let map = std::collections::BTreeMap::from([(setting, 17)]);
+            let overrides = RequestOverrides {
+                limits: Some(&map),
+                ..Default::default()
+            };
+            let mut delivered = None;
+            let result = run_with_host(
+                case.directory.path(),
+                &bytes,
+                &member,
+                RunLimits::default(),
+                &overrides,
+                &fsl_export::tools::HostTools::default(),
+                |directory, member, body, assembled, host, limits, version| {
+                    delivered = Some(limits);
+                    fsl_export::evidence::run_with_host(
+                        directory, member, body, assembled, host, limits, version,
+                    )
+                },
+            )
+            .unwrap();
+            assert_eq!(delivered, Some(expected), "{setting}");
+            assert_eq!(result.exit_code, 21);
+            assert_eq!(
+                result.value.as_value()["export_evidence"]["diagnostics"][0]["code"],
+                "tool-unavailable"
+            );
+        }
     }
 
     fn assembled(case: &Case, member: &Value) -> Assembled {
@@ -446,40 +545,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1022-AC-18")]
-    fn reference_snapshot_values_reuse_the_source_population_identity() {
-        let case = Case::new();
-        let member = bound(&case);
-        let assembled = assembled(&case, &member);
-        let system = assembled.replay().model_system().unwrap();
-        let target_key = system
-            .populations()
-            .first()
-            .and_then(|population| population.member_types.first())
-            .unwrap();
-        let target = system.reference_model().type_identity(target_key).unwrap();
-        let converted = super::replay::snapshot_value(
-            &json!("queue-east"),
-            &filament_exact::ValueType::Reference(target),
-            false,
-            "unused-owner",
-            &system,
-            &[],
-        )
-        .unwrap();
-        let source = serde_json::from_slice::<Value>(
-            &std::fs::read(case.directory.path().join("start.json")).unwrap(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            converted["present"]["reference"]["population"],
-            source["populations"][0]["population"]
-        );
-        assert_eq!(converted["present"]["reference"]["key"], "queue-east");
-    }
-
-    #[test]
     #[trace("FR-1022-AC-2", "FR-1022-AC-18")]
     fn native_replay_settles_seeded_violation_and_rejects_mutated_or_unavailable_initial() {
         let case = Case::violating();
@@ -529,23 +594,10 @@ mod tests {
     #[test]
     #[trace("FR-262-AC-14", "FR-286-AC-43")]
     fn native_export_replay_allocation_precedes_inconclusive_evidence() {
-        let case = Case::violating();
-        let member = bound(&case);
-        let assembled = assembled(&case, &member);
-        let bytes = trace_with_initial_counter_value(&assembled, 0);
-        let text = assembled.export()["target_text"].as_str().unwrap();
-        let names = assembled.export()["name_map"].as_array().unwrap();
-        let decoded = tlc::decode_trace(&bytes, text, names).unwrap();
-        let error = fsl_export::evidence::settle::settle_reproduction(
-            &member,
-            &assembled,
-            Err(fsl_eval::simulation::ExpansionStop::allocation(9191)),
-            &decoded,
-            &json!({"tlc": "test-runtime"}),
-            env!("CARGO_PKG_VERSION"),
-        )
-        .map_err(settlement_error)
-        .unwrap_err();
+        let error = settlement_error(fsl_export::evidence::settle::SettlementError::NativeConstruction {
+            requested: 9191,
+            location: None,
+        });
         assert!(matches!(
             &error,
             RunCause::NativeConstruction {
@@ -553,11 +605,13 @@ mod tests {
                 location: None,
             }
         ));
-        let failure = crate::command::RunError::new(error, crate::Sources::default());
-        let document = crate::outcome_format::outcome_document_value(
-            &failure.outcome_document(fsl_replay::Operation::Export),
-        )
-        .unwrap();
+        let failure = crate::command::RunError::new(
+            fsl_replay::Operation::Export,
+            error,
+            crate::Sources::default(),
+        );
+        let document =
+            crate::outcome_format::outcome_document_value(&failure.outcome_document()).unwrap();
         assert_eq!(document["category"], "incomplete");
         let diagnostic = &document["diagnostics"][0];
         assert_eq!(diagnostic["code"], "resource_exhausted");

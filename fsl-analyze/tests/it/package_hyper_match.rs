@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-940: a universal hyper clause's `match` block and `align skip` list
+//! FR-940: hyper match, alignment and per-trace fairness
 //! settle over the admitted package with no source, to the document the
 //! source route gives.
 
@@ -14,7 +14,19 @@ use crate::hyper_world::{non_interference, request_files_over_starts, Vault, STA
 /// Settle `claim` of `declaration` over `vault` from the source and from the
 /// admitted package alone, and assert the one document and verdict.
 fn parity(name: &str, vault: Vault, declaration: &str, claim: &str, expected: &str, exit: i32) {
-    let (unit, model, snapshots) = request_files_over_starts(vault, false, &STARTS, declaration);
+    vault_parity(name, vault, false, declaration, claim, expected, exit);
+}
+
+fn vault_parity(
+    name: &str,
+    vault: Vault,
+    reset: bool,
+    declaration: &str,
+    claim: &str,
+    expected: &str,
+    exit: i32,
+) -> (Workspace, Vec<u8>, Value) {
+    let (unit, model, snapshots) = request_files_over_starts(vault, reset, &STARTS, declaration);
     let ws = Workspace::new(name);
     let source_path = request_over(
         &ws,
@@ -29,7 +41,7 @@ fn parity(name: &str, vault: Vault, declaration: &str, claim: &str, expected: &s
     let request: Value =
         serde_json::from_slice(&std::fs::read(&source_path).expect("request bytes"))
             .expect("request JSON");
-    let (members, _) = package_selection(&ws, &request["request"]);
+    let (members, bytes) = package_selection(&ws, &request["request"]);
     ws.write("program.fsl", b"not a native unit");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
         .expect("remove retained sources");
@@ -56,6 +68,7 @@ fn parity(name: &str, vault: Vault, declaration: &str, claim: &str, expected: &s
             package.document()
         );
     }
+    (ws, bytes, package.item(0))
 }
 
 /// FR-940-AC-16, AC-17: a `match` row that compares the operations of the two
@@ -106,4 +119,192 @@ fn an_align_skip_list_settles_over_the_package_as_over_the_source() {
         "refuted",
         10,
     );
+}
+
+/// Reset is continuously enabled. Fairness on b still lets a take step(1)
+/// forever. On a, it forces a return to zero.
+#[trace("FR-940-AC-82")]
+#[test]
+fn package_hyper_fairness_constrains_only_its_own_universal_trace() {
+    let reset = "fair weak V::Vault::reset;";
+    for (name, a, b, expected, exit) in [
+        ("on-a", reset, "", "proved", 0),
+        ("on-b", "", reset, "refuted", 10),
+        (
+            "whole",
+            "fair strong whole V::Vault::step;",
+            "",
+            "refuted",
+            10,
+        ),
+        ("each", "fair strong each V::Vault::step;", "", "proved", 0),
+    ] {
+        let declaration = format!(
+            "hyper Returns using inf over behaviours (v: V::Vault) \
+             forall trace a of V {a} forall trace b of V {b} \
+             {{ always eventually holds(v.l @ a = 0) }}"
+        );
+        vault_parity(
+            &format!("package-fair-{name}"),
+            Vault::Secure,
+            true,
+            &declaration,
+            "Returns",
+            expected,
+            exit,
+        );
+    }
+}
+
+fn assert_reset_loop(entry: &Value, trace: &Value) {
+    let at = entry.as_str().unwrap().parse::<usize>().unwrap();
+    let steps = trace["steps"].as_array().expect("model steps");
+    assert!(
+        steps[at..]
+            .iter()
+            .any(|step| step["transition"]["operation"] == "ix://test/vault/Vault/reset"),
+        "{trace}"
+    );
+}
+
+/// Step exposes the secret independently of the argument, so matching the
+/// operation alone forces different outputs on the two different secrets.
+/// The exhausted universal lasso must still take reset on its loop.
+#[trace("FR-940-AC-82")]
+#[test]
+fn package_hyper_fairness_preserves_the_universal_lasso_of_forall_exists() {
+    let (_, _, item) = vault_parity(
+        "package-fair-opaque",
+        Vault::Custom(
+            "post Step using v on V::Vault::step { self.l = self.h }\n\
+             post Reset using v on V::Vault::reset { self.l = 0 }\n",
+        ),
+        true,
+        "hyper Opaque using inf over behaviours (v: V::Vault) \
+         forall trace a of V fair weak V::Vault::reset; exists trace b of V \
+         match { a.step.op = b.step.op } \
+         { holds(v.h @ a != v.h @ b) and always holds(v.l @ a = v.l @ b) }",
+        "Opaque",
+        "refuted",
+        10,
+    );
+    let lasso = &item["counterexample"];
+    assert_eq!(lasso["kind"], "witness-exhausted");
+    assert_eq!(item["replay"]["reproduced"], true);
+    assert_reset_loop(&lasso["loop_entry"], &lasso["traces"][0]);
+}
+
+/// HP-5 without an object parameter admits the fair reset loop.
+#[trace("FR-940-AC-82")]
+#[test]
+fn package_hyper_fairness_preserves_an_object_free_existential_witness() {
+    let (_, _, item) = vault_parity(
+        "package-fair-witness",
+        Vault::Secure,
+        true,
+        "hyper Possible using inf over behaviours exists trace b of V \
+         fair weak V::Vault::reset; { always holds(true) }",
+        "Possible",
+        "proved",
+        0,
+    );
+    let evidence = &item["record"]["evidence"][0];
+    assert_eq!(evidence["arm"], "witness");
+    let paths = evidence["paths"]
+        .as_array()
+        .expect("witness per initial state");
+    assert_eq!(paths.len(), STARTS.len());
+    for path in paths {
+        assert_reset_loop(&path["loop_entry"], &path["path"]);
+    }
+}
+
+/// Send the actual unconstrained counterexample to replay with a strict-read
+/// checked owner. Only the claim's own fairness changes.
+#[trace("FR-940-AC-82")]
+#[test]
+fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
+    use crate::hyper_world::World;
+    use filament_exact::Cancel;
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_package::{AnalysisView, BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
+    use fsl_replay::{
+        HyperOutcome, ModelCheckLimits, ModelTraceObservation, ModelTraceRefusal, ReplayRefusal,
+    };
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    let clause = |fairness: &str| {
+        format!(
+            "hyper Returns using inf over behaviours (v: V::Vault) \
+         forall trace a of V {fairness} {{ always eventually holds(v.l @ a = 0) }}"
+        )
+    };
+    let free = World::new(Vault::Secure, true, &STARTS, &clause(""));
+    let cancel = Cancel::new();
+    let HyperOutcome::Violated { counterexample, .. } = free
+        .run(ModelCheckLimits::default(), &cancel)
+        .expect("the unconstrained run")
+    else {
+        panic!("step(1) forever violates the clause");
+    };
+    assert!(matches!(
+        free.replay(&counterexample),
+        Ok(ref settled) if matches!(settled.observation(), ModelTraceObservation::Reproduced { .. })
+    ));
+    let (ws, bytes, _) = vault_parity(
+        "package-fair-replay",
+        Vault::Secure,
+        true,
+        &clause("fair weak V::Vault::reset;"),
+        "Returns",
+        "proved",
+        0,
+    );
+    let mut simulation = free.subject().simulation;
+    let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    let admitted = fsl_package::admit_checked_package(&bytes, simulation.packages, limits)
+        .expect("package admits");
+    let mut budget = limits.native_join_limits().budget();
+    let identities = ReadIdentityRows::read(
+        &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
+        &admitted,
+        &mut budget,
+    )
+    .expect("identity join");
+    let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
+        .ok()
+        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality join"));
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: equality.as_ref(),
+            },
+            &mut budget,
+        )
+        .expect("supply joins");
+    let row = bare.claim_name("Returns").expect("named claim");
+    let mut request = free.replay_request(&cancel);
+    request.subject.claim = filament_semantic_value::provenance::OccurrenceKey::new(
+        bare.node_key(&row.declaration).expect("claim key"),
+        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+    );
+    let input = PackageModelInput::of(
+        &bare,
+        simulation.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("package model");
+    simulation.input = input.input();
+    request.subject.subjects =
+        vec![fsl_replay::checked_subject(&simulation, vec![]).expect("checked package owner")];
+    match fsl_replay::replay_hyper_trace_tuple(&request, &counterexample) {
+        Err(ReplayRefusal::ModelTrace(refusal)) => assert_eq!(
+            *refusal,
+            ModelTraceRefusal::HyperUnfair {
+                variable: "a".to_owned()
+            }
+        ),
+        other => panic!("unfair loop must refuse: {other:?}"),
+    }
 }

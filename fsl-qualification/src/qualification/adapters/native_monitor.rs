@@ -50,6 +50,7 @@ pub(super) fn requires_host(vector: &super::Vector, root: &std::path::Path) -> b
 }
 
 #[implements("FR-350-AC-34")]
+#[implements("FR-563-AC-22")]
 #[ix_trace_rs::string_edge]
 pub(super) fn request<'a>(
     inputs: &'a Inputs<'_>,
@@ -60,6 +61,10 @@ pub(super) fn request<'a>(
     let mut malformed = Vec::new();
     let mut other_native_paths = Vec::new();
     for (file, bytes) in &inputs.files {
+        if file.kind == InputKind::Bytes && crate::runtime_owner_input::selects_i11_manifest(bytes)
+        {
+            other_native_paths.push(file.path.clone());
+        }
         if file.kind != InputKind::Input {
             continue;
         }
@@ -70,6 +75,10 @@ pub(super) fn request<'a>(
                 continue;
             }
         };
+        if crate::runtime_owner_input::selects(&document) {
+            other_native_paths.push(file.path.clone());
+            continue;
+        }
         match document.get("format").and_then(Value::as_str) {
             Some(format) if format == WireFormat::MonitorRequest.as_str() => {
                 candidates.push((*file, bytes.as_slice(), document));
@@ -89,24 +98,29 @@ pub(super) fn request<'a>(
         }
     }
 
-    // A batch records file is also a listed `input`, but is JSON Lines rather
-    // than one JSON document. Exclude record and observation files named by a
-    // candidate request before treating malformed JSON as a malformed request.
-    let mut auxiliary = std::collections::BTreeSet::new();
-    for (file, _, document) in &candidates {
-        let Some(request) = document.get("request").and_then(Value::as_object) else {
-            continue;
-        };
-        let base = Path::new(&file.path).parent().unwrap_or(Path::new(""));
-        if let Some(records) = request.get("records").and_then(Value::as_str) {
-            auxiliary.insert(base.join(records).to_string_lossy().into_owned());
-        }
-        if let Some(observations) = request.get("observations").and_then(Value::as_object) {
-            for value in observations.values().filter_map(Value::as_str) {
-                auxiliary.insert(base.join(value).to_string_lossy().into_owned());
-            }
-        }
+    // Only the unique owner can name auxiliaries. A candidate cannot remove
+    // itself from ambiguity checking by naming its own path as records.
+    let owners: Vec<_> = candidates
+        .iter()
+        .filter(|(file, bytes, document)| {
+            candidates.len() == 1
+                || (fsl_command::command::monitor::validate_batch_request(bytes).is_ok()
+                    && candidates.iter().all(|(other, _, _)| {
+                        other.path == file.path
+                            || auxiliary_paths(file, document).contains(&other.path)
+                    }))
+        })
+        .collect();
+    if !candidates.is_empty() && owners.len() != 1 {
+        return Err(Failure::decode(
+            "/input/files",
+            "more than one native request",
+        ));
     }
+    let auxiliary = owners
+        .first()
+        .map(|(file, _, document)| auxiliary_paths(file, document))
+        .unwrap_or_default();
     if let Some((file, message)) = malformed
         .into_iter()
         .find(|(file, _)| !auxiliary.contains(&file.path))
@@ -143,6 +157,19 @@ pub(super) fn request<'a>(
     Ok(selected)
 }
 
+#[implements("FR-563-AC-22")]
+fn auxiliary_paths(file: &InputFile, document: &Value) -> std::collections::BTreeSet<String> {
+    let base = Path::new(&file.path).parent().unwrap_or(Path::new(""));
+    listed_references(document)
+        .into_iter()
+        .filter(|(_, pointer)| {
+            pointer == "/request/records" || pointer.starts_with("/request/observations/")
+        })
+        .map(|(path, _)| base.join(path).to_string_lossy().into_owned())
+        .collect()
+}
+
+#[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-32", "FR-350-AC-33", "FR-350-AC-35", "FR-350-AC-36")]
 #[ix_trace_rs::string_edge]
 pub(super) fn execute(
@@ -162,31 +189,7 @@ pub(super) fn execute(
             "expected native-monitor/1 request",
         ));
     }
-    let request = document.get("request").and_then(Value::as_object);
-    let mut references = Vec::new();
-    if let Some(records) = request
-        .and_then(|request| request.get("records"))
-        .and_then(Value::as_str)
-    {
-        references.push((records.to_owned(), "/request/records".to_owned()));
-    }
-    if let Some(observations) = request
-        .and_then(|request| request.get("observations"))
-        .and_then(Value::as_object)
-    {
-        for (key, value) in observations {
-            let Some(path) = value.as_str() else {
-                continue;
-            };
-            references.push((
-                path.to_owned(),
-                format!("/request/observations/{}", pointer_segment(key)),
-            ));
-        }
-    }
-    let mut file_references = Vec::new();
-    collect_file_references_with_pointers(&document, "", &mut file_references);
-    references.extend(file_references);
+    let references = listed_references(&document);
     validate_references(inputs, file, &references)?;
     let additional_references: Vec<String> =
         references.iter().map(|(path, _)| path.clone()).collect();
@@ -235,7 +238,7 @@ pub(super) fn execute(
             (bytes, category, true)
         }
         Err(error) => {
-            let outcome = error.outcome_document(fsl_replay::Operation::Monitor);
+            let outcome = error.outcome_document();
             let category = outcome.category();
             let bytes = fsl_command::outcome_format::outcome_document_bytes(&outcome)
                 .map_err(|error| Failure::decode("", error.to_string()))?;
@@ -260,7 +263,55 @@ pub(super) fn execute(
     })
 }
 
+#[implements("FR-563-AC-22")]
+pub(super) fn is_valid_batch(inputs: &Inputs<'_>) -> bool {
+    let Ok(Some((file, bytes))) = request(inputs) else {
+        return false;
+    };
+    if fsl_command::command::monitor::validate_batch_request(bytes).is_err() {
+        return false;
+    }
+    let Ok(document) = fsl_foundation::unique_json::read(bytes) else {
+        return false;
+    };
+    validate_references(inputs, file, &listed_references(&document)).is_ok()
+}
+
+#[implements("FR-350-AC-34", "FR-563-AC-22")]
+#[ix_trace_rs::string_edge]
+fn listed_references(document: &Value) -> Vec<(String, String)> {
+    let request = document.get("request").and_then(Value::as_object);
+    let mut references = Vec::new();
+    for member in ["records", "ledger", "state"] {
+        if let Some(path) = request
+            .and_then(|request| request.get(member))
+            .and_then(Value::as_str)
+        {
+            references.push((path.to_owned(), format!("/request/{member}")));
+        }
+    }
+    if let Some(observations) = request
+        .and_then(|request| request.get("observations"))
+        .and_then(Value::as_object)
+    {
+        for (key, value) in observations {
+            let Some(path) = value.as_str() else {
+                continue;
+            };
+            references.push((
+                path.to_owned(),
+                format!("/request/observations/{}", pointer_segment(key)),
+            ));
+        }
+    }
+    let mut file_references = Vec::new();
+    collect_file_references_with_pointers(document, "", &mut file_references);
+    references.extend(file_references);
+    references
+}
+
 #[implements("FR-350-AC-34")]
+#[implements("FR-563-AC-22")]
 fn validate_references(
     inputs: &Inputs<'_>,
     request_file: &InputFile,

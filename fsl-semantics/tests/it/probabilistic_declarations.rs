@@ -757,7 +757,7 @@ fn a_precondition_that_reads_a_random_parameter_refuses_at_the_read() {
     ));
     // A domain-package `requires` clause that reads it refuses at its
     // position.
-    let document = service_document_with(&["self.phase = Service::Phase::Busy and d < 5"]);
+    let document = service_document_with(&["d < 5"]);
     let refusals = assemble_over(&document, &service(None, ""))
         .check(
             CheckMode::Linked,

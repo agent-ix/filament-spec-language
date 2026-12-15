@@ -546,6 +546,38 @@ parity backend support or report member. Existing selected function cases
 keep FR-563's build, refusal and `unbuildable-case` rules. A successful corpus
 comparison never substitutes for a parity comparison that did not run.
 
+### Additional lowering and plan-family modes
+
+A `runtime`/`run` vector MAY select one source-backed `native-run/1`
+`tl_lowering` request as a distinct mode, through the existing selected
+Driver host. This does not widen the function/clause intake or FR-563 parity.
+The public reader owns lowering admission and correspondence support. The
+consumer SHALL preserve the complete `native-tl-lowering-result/1` value,
+including supported and unsupported records, or the original public Execute
+refusal. It SHALL retain original identities, effective limits and cancellation.
+Listed input staging and path confinement apply to every selected provision.
+The shared lowering selection SHALL be used by execution, host preflight and
+parity. After ambiguity and malformed-input checks, a valid exclusive lowering
+request is not selected for function parity; mixed selections remain unbuildable.
+A readable listed lowering envelope still requires its host when another listed
+dependency is unreadable, before any qualification part executes.
+
+The synthesis adapter additionally admits the shared `filament.plan-outcome/v1`
+result family under its original `synthesis` wrapper. The product's checked
+declaration determines its producer; today both state-model and hybrid plan
+synthesis produce this family. Every producer of that format is admitted by
+the same rule. A future producer needs its own complete-value control when its
+vector is listed. Qualification SHALL discriminate value synthesis and plan
+results by typed format, never by field resemblance, source spelling or a new
+product interface. Unknown, missing or mistyped formats fail closed. The
+existing value-synthesis mode retains its own result contract. No plan result
+is converted into value synthesis, a scalar candidate or an analysis item.
+
+Both additive modes compare the entire independently expected typed JSON value
+and retain the original canonical operation bytes. A changed material expected
+byte fails comparison; this adds no oracle whitespace or JSONL framing rule.
+The existing batch monitor mode and AC-32 through AC-36 are unchanged.
+
 ### Settlement
 
 If executing a vector panics, returns an internal fault, or cannot read a
@@ -783,6 +815,10 @@ retain the per-vector oracle settlements defined above.
 | FR-350-AC-74 | A tool/recording-analysis vector invokes the original injected native analysis host with its listed source or genuine checked-package handoff, original request paths, selected recording identity, effective limits and cancellation. A missing host refuses before input I/O; duplicate requests, duplicate listed paths, unlisted dependencies and absolute or parent-traversing source/package references prevent host execution. Package vectors never compile a source sibling; ordinary tool/analyze keeps its complete outcome envelope. | Test |
 | FR-350-AC-75 | After shared strict outcome reading and the host's original-context recording validation, recording-analysis compares native recording items in request order with actual request_index, claim_name, recording identity and instance_recovery. Its obligation subsequence retains each complete channel-premise/window/compensation row in publication order, including equal-looking rows, witnesses, attempt outcomes and actual optional-member presence. Independent pending/violated rows never infer global success; changing any expected selected identity, verdict, order or summary fails vector and capability comparison. | Test |
 | FR-350-AC-76 | Only explicit incomplete-input and precisely typed lifecycle-evidence-refusal recording dispositions admitted by the shared strict reader replace instance_recovery with the actual native record, retaining actual raw obligation rows. Missing required witness, attempt outcomes or summary on ordinary completed output refuses before comparison; no null/empty/default summary is inserted. Native failures without an admitted recording payload retain their complete original catalog-coded envelope and typed member locus/limit. | Test |
+| FR-350-AC-77 | A listed source-backed lowering request executes through the selected host with original identities, limits and cancellation, retaining its complete native-tl-lowering-result/1. Low retains formula G[0,3] p0 and its atom; requesting origin-complete-history retains the real unsupported direction classification and no formula. Genuine request failure retains its complete public Execute outcome. | Test |
+| FR-350-AC-78 | Execution, preflight and parity share distinct lowering intake. After ambiguity, malformed-input and listed-file checks, valid exclusive lowering is NotSelected for parity; mixed function/lowering or malformed selections remain unbuildable. In a mixed corpus one function builds while lowering and plan are unselected with no findings or comparisons for either. A readable lowering envelope with a missing listed dependency and no host refuses before any qualification part. Missing, unsafe or unlisted references retain their ingress failures with a host. Changing an expected formula or atom byte fails vector and capability comparison. | Test |
+| FR-350-AC-79 | The source-backed state-plan policy case runs through the existing selected host and compares its complete synthesis wrapper and filament.plan-outcome/v1, retaining plan, replayed states, objective, certificate, certification, limits, counters and actual conditional/null members. The policy excluding value 4 yields the optimal certified plan through 1,2,3,6,7,8; missing policy retains the original missing_declaration/missing-name outcome at /request/synthesis/policy/0. | Test |
+| FR-350-AC-80 | The typed result format admits every producer of the shared plan family, including state-model and hybrid planning, while retaining the original value-synthesis contract. A genuine hybrid control compares its complete wrapper; changing an expected retained hybrid member fails comparison. Unknown, missing or mistyped formats fail closed. Changing a state-plan operation/state/certificate byte fails vector and capability comparison with unchanged status. Original closure, ambiguity and function-parity boundaries remain. A future producer needs its own control when its vector is listed. | Test |
 
 ## Dependencies
 

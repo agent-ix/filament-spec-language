@@ -57,10 +57,7 @@ use super::{
 use crate::analyze::settlement;
 use crate::model_check::digitisable::{digitisation_decline, DigitalItem};
 use crate::model_check::manifest as en1;
-use crate::model_check::{
-    check_and_settle_state_graph_with_accounting, StateGraphItem, StateGraphPipelineRefusal,
-    StateGraphRequest,
-};
+use crate::model_check::{StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest};
 use crate::zone_check::{
     explore_timed_state_graph, TimedStateGraphDecision, ZoneCheckLimit, ZoneCheckRefusal, ZoneStop,
     ZoneUndecided,
@@ -280,20 +277,67 @@ fn run_with_accounting(
         }
         Ok(())
     });
-    let replay = |instance: &StateGraphInstanceOutcome, output_owner: &mut OutputAdmission| {
-        #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
-        let mut evidence = evidence_of(&system, claim, instance)
-            .ok_or_else(|| ReplayRefusal::Fault(InternalFault::new("analyze", "graph-evidence")))?;
-        #[cfg(feature = "test-support")]
-        if let Some(alter) = read.alter {
-            alter(&mut evidence);
+    let settled = match (|| {
+        let max_depth = request
+            .max_depth
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| StateGraphPipelineRefusal::HorizonOutOfRange)?;
+        let subject = fsl_replay::checked_subject(
+            &request.subject.simulation,
+            request.subject.proof_bounds.clone(),
+        )
+        .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?;
+        let clocks = request.temporal_clock_selections.clone();
+        let limits = request.limits;
+        let state_constraint = request.reductions.constraint.is_some();
+        let run = crate::model_check::check_state_graph_with_accounting(
+            request,
+            owner,
+            cancel,
+            Some(accounting),
+        )
+        .map_err(StateGraphPipelineRefusal::Engine)?;
+        let mut replay = Vec::new();
+        for instances in &run.items {
+            let mut acquired = Vec::new();
+            for instance in instances {
+                let data = (|| {
+                    #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
+                    let mut evidence = evidence_of(&system, claim, instance).ok_or_else(|| {
+                        ReplayRefusal::Fault(InternalFault::new("analyze", "graph-evidence"))
+                    })?;
+                    #[cfg(feature = "test-support")]
+                    if let Some(alter) = read.alter {
+                        alter(&mut evidence);
+                    }
+                    graph_replay_data(read, evidence, None, false, cancel, owner)
+                        .map_err(|error| *error)
+                })();
+                acquired.push(data);
+            }
+            replay.push(acquired);
         }
-        replay_instance(read, evidence, None, false, cancel, output_owner)
-            .map_err(|refusal| *refusal)
-    };
-    let settled = match check_and_settle_state_graph_with_accounting(
-        request, owner, cancel, replay, accounting,
-    ) {
+        let method = fsl_replay::StateGraphMethod {
+            limits,
+            max_depth,
+            seed: run.seed,
+            state_constraint,
+        };
+        crate::model_check::settle_state_graph_run(
+            run,
+            crate::model_check::GraphRunSettlementRequest {
+                method,
+                subject,
+                claims: vec![claim],
+                clocks,
+                replay,
+            },
+            owner,
+            cancel,
+            Some(accounting),
+        )
+    })() {
         Ok(settled) => settled,
         Err(StateGraphPipelineRefusal::Engine(
             crate::model_check::refusal::ModelCheckRefusal::GraphStopRetention {
@@ -330,7 +374,10 @@ fn run_with_accounting(
                 record,
             }));
         }
-        Err(StateGraphPipelineRefusal::HorizonOutOfRange) => {
+        Err(
+            StateGraphPipelineRefusal::HorizonOutOfRange
+            | StateGraphPipelineRefusal::AcquisitionShape,
+        ) => {
             return Ok(EngineReport::Refused(Refusal::Declined(
                 fsl_replay::ProofRefusalCause::InvalidInput,
                 fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
@@ -449,6 +496,12 @@ fn run_digital(
         .form
         .max_clocks
         .unwrap_or(fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS);
+    let native_reading = fsl_replay::TimedReplay {
+        model: model.clone(),
+        exploration: fsl_eval::simulation::ExplorationLimits::default(),
+        max_clocks,
+        digital: true,
+    };
     accounting::update(accounting, |record| {
         record.set_limit(
             fsl_replay::ModelCheckLimit::MaxClocks.as_str(),
@@ -683,7 +736,14 @@ fn run_digital(
             }
         };
         if let Some(evidence) = evidence.as_ref() {
-            match replay_instance(read, evidence.clone(), None, true, cancel, output_owner) {
+            match replay_instance(
+                read,
+                evidence.clone(),
+                None,
+                &native_reading,
+                cancel,
+                output_owner,
+            ) {
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
                     if super::is_replay_materialization_failure(refusal.as_ref()) {
@@ -1435,6 +1495,12 @@ fn run_timed(
         .form
         .max_clocks
         .unwrap_or(fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS);
+    let native_reading = fsl_replay::TimedReplay {
+        model: model.clone(),
+        exploration: fsl_eval::simulation::ExplorationLimits::default(),
+        max_clocks,
+        digital: false,
+    };
     accounting::update(accounting, |record| {
         record.set_limit(
             fsl_replay::ModelCheckLimit::MaxClocks.as_str(),
@@ -1541,6 +1607,7 @@ fn run_timed(
         });
         let certificate_request = match super::items::zone_certificate_with_provision(
             ZoneCertificateRequest {
+                identity: system.identity_limits(),
                 subject,
                 package_provision: Ok(None),
                 model: &model,
@@ -1591,7 +1658,7 @@ fn run_timed(
                 read,
                 evidence.clone(),
                 Some(&stored),
-                false,
+                &native_reading,
                 cancel,
                 output_owner,
             ) {
@@ -2026,14 +2093,14 @@ fn evidence_wire(
 
 /// FR-170's replay of an instance's evidence over the same source.
 #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
-fn replay_instance(
-    read: &Run<'_, '_>,
+fn graph_replay_data<'a>(
+    read: &Run<'_, 'a>,
     evidence: GraphEvidence,
     certificate: Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
     digital: bool,
     cancel: &Cancel,
     output_owner: &mut OutputAdmission,
-) -> Result<GraphReplayResult, Box<ReplayRefusal>> {
+) -> Result<fsl_replay::GraphReplayData<'a>, Box<ReplayRefusal>> {
     let fault =
         |cause: &'static str| Box::new(ReplayRefusal::Fault(InternalFault::new("analyze", cause)));
     let occurrence = read
@@ -2042,32 +2109,6 @@ fn replay_instance(
         .cloned()
         .ok_or_else(|| fault("graph-claim-occurrence"))?;
     let node = occurrence.node().clone();
-    let (bytes, dependencies, byte_provision, package_provision) = match read.source {
-        Source::Checked { package, provision } => {
-            let package_provision = crate::provider::package_provision_for_analysis(
-                package,
-                &[],
-                cancel,
-                read.limits.subject.emit,
-            )
-            .map_err(|_| fault("package-emission"))?;
-            let fsl_package_base::AnalysisEmission::Complete(emission) =
-                &package_provision.emission
-            else {
-                return Err(fault("package-emission"));
-            };
-            (
-                emission.package().bytes().to_vec(),
-                super::request::dependency_wires(package),
-                provision.wire_entries(),
-                Some(package_provision),
-            )
-        }
-        Source::Bytes { package_bytes, .. } => {
-            (package_bytes.to_vec(), Vec::new(), Vec::new(), None)
-        }
-    };
-    let package = super::clause_item::read_package(&bytes, &read.limits).map_err(Box::new)?;
     let obligation = ObligationIdentity::new(node.clone(), None, 0);
     let subject_obligation = ItemObligation {
         subject: SubjectIdentity::of(&ModelSubject {
@@ -2077,7 +2118,10 @@ fn replay_instance(
         kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
         reductions: read.form.reductions.obligation_identity(),
     };
-    let system = ModelSystem::new(read.simulation()).map_err(|_| fault("graph-system"))?;
+    let system = ModelSystem::new_with_cancel(read.simulation(), cancel)
+        .map_err(|error| Box::new(ReplayRefusal::Admission(error)))?
+        .with_identity_limits(read.form.limits.identity);
+    system.cancel_plan_with(cancel);
     let over = match (read.claim.over(), evidence.over().first()) {
         (Some(parameter), Some(instance)) => Some(
             system
@@ -2104,78 +2148,70 @@ fn replay_instance(
     if let Some(certificate) = certificate {
         envelope = envelope.with_zone_certificate(certificate.clone());
     }
-    let wire = ReplayRequestWire {
-        certificate: None,
-        package,
-        profile_selections: Vec::new(),
-        dependencies,
-        replay_target: RequestTargetWire::default(),
-        source: ReplaySource::ModelGraph(Box::new(envelope)),
-        invocation: None,
-        observation: None,
-        source_invocation: None,
-        obligation_identity: obligation,
-        backend: en1::BACKEND_ID.to_owned(),
-        state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-        accounting_limits: read.limits.subject.meter,
+    let route = match read.source {
+        Source::Checked { package, provision } => fsl_replay::TraceReplayRoute::Source {
+            bytes: provision.wire_entries(),
+            dependencies: super::request::dependency_wires(package),
+            emission_selections: super::clause_item::acquire_clock_selections(package, provision),
+        },
+        Source::Bytes {
+            package_bytes,
+            supply,
+            ..
+        } => fsl_replay::TraceReplayRoute::Package {
+            bytes: package_bytes,
+            supply,
+        },
+    };
+    Ok(fsl_replay::GraphReplayData {
+        envelope,
+        route,
+        limits: read.limits.replay,
         stage_limits: read
             .limits
             .replay_stage_limits_with_zone_certificate(certificate.is_some()),
-        supplied_limits: None,
-        object_environment: None,
-        declared_domains: Vec::new(),
-        byte_provision,
-        documents: super::replay_documents(read.binding, output_owner)?,
-    };
-    let timed = (digital || certificate.is_some())
-        .then(|| {
-            read.input
-                .time_sources
-                .first()
-                .map(|source| source.model().to_owned())
-        })
-        .flatten()
-        .map(|model| fsl_replay::TimedReplay {
-            model,
-            exploration: fsl_eval::simulation::ExplorationLimits::default(),
-            max_clocks: read
-                .form
-                .max_clocks
-                .unwrap_or(fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS),
-            digital,
-        });
-    let subject = ModelTraceSubject {
-        timed,
-        initial: read.binding.initial.clone(),
-        universes: read.binding.universes.clone(),
-        expansion: ExpansionLimits {
-            max_candidates: read.form.max_candidates,
-        },
-        stutter_closure: false,
-    };
-    let packages = read.binding.packages;
-    let replayed = match read.source {
-        Source::Checked { .. } => fsl_replay::replay_model_graph(
-            wire,
-            packages,
-            &subject,
-            package_provision
-                .as_ref()
-                .expect("checked source builds a package provision"),
-            read.limits.replay,
-        ),
-        Source::Bytes { supply, .. } => fsl_replay::replay_model_graph_from_package(
-            wire,
-            packages,
-            supply,
-            &subject,
-            read.limits.replay,
-        ),
-    };
-    match replayed.map_err(Box::new)? {
-        ReplayResult::ModelGraph(replayed) => Ok(replayed),
-        _ => Err(fault("graph-replay-result")),
-    }
+    })
+}
+
+fn replay_instance(
+    read: &Run<'_, '_>,
+    evidence: GraphEvidence,
+    certificate: Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
+    reading: &fsl_replay::TimedReplay,
+    cancel: &Cancel,
+    output_owner: &mut OutputAdmission,
+) -> Result<GraphReplayResult, Box<ReplayRefusal>> {
+    let data = graph_replay_data(
+        read,
+        evidence,
+        certificate,
+        reading.digital,
+        cancel,
+        output_owner,
+    )?;
+    let selected = fsl_replay::checked_subject(&read.simulation(), read.form.proof_bounds.clone())
+        .ok_or_else(|| {
+            Box::new(ReplayRefusal::Fault(InternalFault::new(
+                "analyze",
+                "graph-checked-owner",
+            )))
+        })?;
+    let claim = read.claim.occurrence().ok_or_else(|| {
+        Box::new(ReplayRefusal::Fault(InternalFault::new(
+            "analyze",
+            "graph-claim-occurrence",
+        )))
+    })?;
+    data.check(
+        &selected,
+        None,
+        claim,
+        Some(reading),
+        read.form.limits,
+        cancel,
+        output_owner,
+    )
+    .map_err(Box::new)
 }
 
 /// FR-850, FR-940: the EN-1 item over a state-graph claim on the package

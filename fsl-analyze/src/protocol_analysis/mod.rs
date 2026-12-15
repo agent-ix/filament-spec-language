@@ -2,6 +2,7 @@
 //! Analyzer facade over the protocol engine plus analyzer-owned adapters.
 
 pub mod conformance;
+pub(crate) mod finite_replay;
 mod item;
 mod project;
 mod realize;
@@ -9,7 +10,7 @@ pub mod monitor_session;
 pub mod recording;
 pub mod recording_workflow_bindings;
 pub(crate) use fsl_engine_protocol::protocol_analysis::{
-    finite_replay, obligation_order, recording_input, recording_request,
+    obligation_order, recording_input, recording_request,
 };
 
 pub(crate) use item::finite_replay_item;

@@ -35,6 +35,7 @@ use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use ix_trace_rs::trace;
+use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
 
 const PACKAGE: &str = "test/tso-certificate";
@@ -422,12 +423,13 @@ fn protocol_request<'a>(
     }
 }
 
+#[implements("FR-1051-AC-43")]
 fn certificate_request<'a>(
     documents: &'a Documents,
     package: &'a CheckedPackage,
     selection: &'a [MemorySelection],
 ) -> ProtocolCertificateRequest<'a> {
-    fsl_analyze::model_check::protocol_certificate_request(
+    let mut request = fsl_analyze::model_check::protocol_certificate_request(
         documents.subject(package, selection),
         &[],
         item(package),
@@ -436,7 +438,15 @@ fn certificate_request<'a>(
         None,
         None,
     )
-    .expect("the protocol item names its package")
+    .expect("the protocol item names its package");
+    request.package_provision = fsl_package::provide_package(
+        package,
+        &[],
+        request.subject.model.limits.emit,
+        &Cancel::new(),
+    )
+    .map(Some);
+    request
 }
 
 fn flush(branch: &str) -> ProtocolFairness {
@@ -468,11 +478,17 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
     });
     let record = settle_protocol_check(
         diagnostic,
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ProtocolSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &request,
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(InternalFault::new(
+                "tso-certificate",
+                "diagnostic-lasso-must-not-demand-replay",
+            ))),
+            cancel: &Cancel::new(),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a diagnostic lasso must not enter standard replay"),
     )
     .expect("the complete TSO fixture settles");
     assert!(matches!(

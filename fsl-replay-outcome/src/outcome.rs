@@ -151,12 +151,10 @@ use fsl_replay_base::outcome::spine_stage::SpineStage;
 use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_base::proof_result::settling::{proof_source, take_load_buffering_diagnostics};
 use fsl_replay_base::proof_result::verdict_label::ResultLabel;
-use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, CrossCheck, CrossCheckVerdict, DeclineCode, InconclusiveCause, InstanceBound,
     ProofBasis, ReportedInconclusiveCause, SettlementBasis, StaleIdentity, SymmetryBrokenCause,
-    TerminalValue, UnavailabilityCause, WeakAccessFailure,
-    PROOF_NOT_CERTIFIED_KIND,
+    TerminalValue, UnavailabilityCause, WeakAccessFailure, PROOF_NOT_CERTIFIED_KIND,
 };
 use fsl_replay_base::result::wire::temporal::ReasonWire;
 use fsl_replay_base::result::{DisagreementCause, ReplayResult};
@@ -164,6 +162,7 @@ use fsl_replay_base::shared_wire::{LocatedReason, StateLocus, TransitionIdentity
 use fsl_replay_base::statistical::verdict::StatisticalVerdict;
 use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRunReport};
 use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_replay_settle::TerminalRecord;
 use fsl_replay_spine::spine::front_end_report::{
     cancelled_diagnostic, fault_diagnostic, front_end_failure_report, FrontEndReport,
 };
@@ -3787,6 +3786,47 @@ pub fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
 }
 
 impl OutcomeItem {
+    /// Withhold conformance proof labels under RequireCertified while keeping
+    /// the final item in sync with its settled terminal record.
+    #[doc(hidden)]
+    #[implements("FR-1052-AC-9")]
+    pub fn withhold_conformance_proofs(&mut self) {
+        if let Some(output) = &mut self.protocol_conformance {
+            WithholdConformanceProofs::withhold_proofs(output);
+        }
+    }
+
+    /// Refresh an already-admitted result after certification changes its
+    /// terminal settlement. The original diagnostic stream and route-owned
+    /// output move to the refreshed item; no second output admission runs.
+    #[doc(hidden)]
+    #[implements("FSpec-FR-331-AC-87", "FR-1052-AC-8")]
+    pub fn refresh_after_certification(
+        mut self,
+        terminal: TerminalRecord,
+    ) -> (Self, TerminalRecord) {
+        let mut diagnostic = self.load_buffering_diagnostics.take();
+        let mut terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
+            if original.is_some() {
+                Err((original, ()))
+            } else {
+                Ok(diagnostic.take())
+            }
+        }) {
+            Ok(terminal) => terminal,
+            Err((terminal, ())) => {
+                self.load_buffering_diagnostics = diagnostic;
+                return (self, terminal);
+            }
+        };
+        let mut refreshed = Self::from_terminal(&mut terminal);
+        refreshed.diagnostics = std::mem::replace(&mut self.diagnostics, ItemDiagnostics::empty());
+        refreshed.notes = std::mem::take(&mut self.notes);
+        refreshed.protocol_conformance = self.protocol_conformance.take();
+        refreshed.shared_recording_output = self.shared_recording_output.take();
+        (refreshed, terminal)
+    }
+
     /// Whether the item's cause is a `certificate-rejected` whose rule FSpec
     /// FR-331 does not list at its locus.
     fn has_unlisted_rejection_pair(&self) -> bool {
@@ -5797,6 +5837,7 @@ pub fn read_outcome_document_owned(
 }
 
 #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
+#[implements("FR-630-AC-15")]
 fn read_outcome_document_owned_in_context(
     wire: serde_json::Value,
     context: Option<&DiagnosticReadContext<'_>>,
@@ -5906,6 +5947,20 @@ fn read_outcome_document_owned_in_context(
                 .find(|(candidate, _, _)| *candidate == index)
                 .map(|(_, stream, legacy)| (stream.as_ref(), *legacy))
         })?;
+    }
+    if let Some(rows) = wire.pointer("/result/results").and_then(serde_json::Value::as_array) {
+        for (index, row) in rows.iter().enumerate() {
+            refinement_replay::validate_row(row).map_err(|error| {
+                let pointer = match &error {
+                    CauseCodecError::Shape(pointer) if pointer.starts_with('/') => *pointer,
+                    _ => "/disagreement",
+                };
+                OutcomeReadError::Schema(LocatedReason::new(
+                    format!("/result/results/{index}{pointer}"),
+                    error.to_string(),
+                ))
+            })?;
+        }
     }
     if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
         for (index, item) in items.iter().enumerate() {
@@ -6684,11 +6739,44 @@ impl OutcomeDocument {
     #[implements("FR-286-AC-21")]
     #[implements("FR-286-AC-43")]
     #[implements("FR-255-AC-1")]
+    #[implements("FR-255-AC-68")]
+    #[implements("FR-255-AC-50")]
+    #[implements("FSpec-FR-461-AC-1")]
     pub fn from_replay_refusal_with_context(
         refusal: &ReplayRefusal,
         request_path: Option<&str>,
         artifact_identity: Option<&fsl_foundation::source::provenance::RawSourceRef>,
     ) -> Self {
+        if let ReplayRefusal::Recompile {
+            refusal: compile,
+            pointer,
+        }
+        | ReplayRefusal::RecompileWithProtocolResults {
+            refusal: compile,
+            pointer,
+            ..
+        } = refusal
+        {
+            if compile
+                .limit()
+                .is_some_and(|limit| limit.setting().is_emission_limit())
+            {
+                // Keep the compiler's original region unless the replay request
+                // supplies an authoritative wire pointer in its place.
+                let mut diagnostic = OutcomeDiagnostic::from_compile_refusal(compile);
+                if let Some(pointer) = pointer {
+                    diagnostic =
+                        diagnostic.with_locus(Some(request_document_locus(pointer, request_path)));
+                }
+                diagnostic::set_message(&mut diagnostic, refusal.to_string());
+                return Self::new(
+                    Operation::Replay,
+                    replay_stage(refusal),
+                    refusal.code().category(),
+                )
+                .with_diagnostics(vec![diagnostic]);
+            }
+        }
         let locus = match refusal {
             ReplayRefusal::Request(ReplayRequestRefusal::PackageMember { .. })
             | ReplayRefusal::PackageSources(_)
@@ -6742,7 +6830,7 @@ impl OutcomeDocument {
                     Some(cause),
                     code.as_str(),
                     locus,
-                    refusal.to_string(),
+                    "replay output admission",
                 )
                 .with_output_admission_details(failure)]);
         }
@@ -7122,16 +7210,19 @@ fn package_artifact_pointer(pointer: &str) -> String {
 /// stage, S8 for every other refusal (the replay itself refused), and none
 /// for a fault, whose stage is untyped.
 #[implements("FR-286-AC-21")]
+#[implements("FR-255-AC-68")]
 fn replay_row_output_failure(row_position: usize, error: &CauseCodecError) -> OutcomeDocument {
     let mut diagnostic = OutcomeDiagnostic::from_cause_codec_error(error);
-    diagnostic::set_message(
-        &mut diagnostic,
-        format!("replay result row at position {row_position} did not serialize: {error}"),
+    let message = format!(
+        "replay result row at position {row_position} did not serialize: {}",
+        diagnostic.message()
     );
+    diagnostic::set_message(&mut diagnostic, message);
     OutcomeDocument::new(Operation::Replay, None, error.catalog().0.category())
         .with_diagnostics(vec![diagnostic])
 }
 
+#[implements("FR-286-AC-21")]
 fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
     match refusal {
         ReplayRefusal::WitnessCodec(error) => match error.catalog().0 {
@@ -7148,6 +7239,11 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::ObservedTemporalRefusal(fsl_eval::temporal::TemporalRefusal::Fault(_))
         | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => None,
         ReplayRefusal::ConsumingUse { .. }
+        | ReplayRefusal::NativeProtocolKey(_)
+        | ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::InitialMapping(_)
+        | ReplayRefusal::NativeExpansion(_)
+        | ReplayRefusal::Provision(_)
         | ReplayRefusal::FamilyIncomplete(_)
         | ReplayRefusal::Request(_)
         | ReplayRefusal::Package(_)
@@ -7158,6 +7254,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::SourceCount(_)
         | ReplayRefusal::PackageSources(_)
         | ReplayRefusal::PackageRead(_)
+        | ReplayRefusal::PackageWireRead(_)
         | ReplayRefusal::CatalogPackage(_)
         | ReplayRefusal::DependencySources { .. }
         | ReplayRefusal::DependencySelections(_)
@@ -8114,9 +8211,9 @@ mod tests {
         let read = <WireNode as serde::Deserialize>::deserialize(&mut deserializer).expect("reads");
         assert_eq!(read.into_key(), key);
     }
+    use fsl_package::UseEmissionBudget;
     use fsl_replay_base::proof_result::{ProofRefusalCause, UnavailabilityCause};
     use fsl_replay_base::result::terminal_data::IncompleteCause;
-    use fsl_package::UseEmissionBudget;
     use fsl_replay_base::result::{
         DisagreementCause, EvaluatedValue, InputArmResult, ReplayResultVerdict, WitnessCheck,
     };
@@ -8175,10 +8272,9 @@ mod tests {
                 &cancel,
             ),
         );
-        let emitted = checked
-            .as_ref()
-            .ok()
-            .map(|staged| package::<UseEmissionBudget>(staged.value(), PackageEmissionLimits::default(), &cancel));
+        let emitted = checked.as_ref().ok().map(|staged| {
+            package::<UseEmissionBudget>(staged.value(), PackageEmissionLimits::default(), &cancel)
+        });
         (checked, emitted)
     }
 
@@ -8312,7 +8408,8 @@ mod tests {
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )).map(|execution| execution.outcome)
+        ))
+        .map(|execution| execution.outcome)
         .expect("the bounded call returns an incomplete outcome");
         let document = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -10374,16 +10471,18 @@ mod tests {
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
             };
-            let mut outcome = run::<UseEmissionBudget>(fsl_replay_spine::spine::call::RunRequest::new(
-                fixture_unit(FIXTURE),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                SpineLimits::default(),
-                &call,
-                &ObjectEnvironment::default(),
-                &Cancel::new(),
-            )).map(|execution| execution.outcome)
-            .expect("seven runs");
+            let mut outcome =
+                run::<UseEmissionBudget>(fsl_replay_spine::spine::call::RunRequest::new(
+                    fixture_unit(FIXTURE),
+                    &fsl_semantics::model::intake::ModelPackageInput::new(),
+                    &DependencyInput::default(),
+                    SpineLimits::default(),
+                    &call,
+                    &ObjectEnvironment::default(),
+                    &Cancel::new(),
+                ))
+                .map(|execution| execution.outcome)
+                .expect("seven runs");
             result_value_of(
                 &OutcomeDocument::from_call(&mut outcome, None)
                     .expect("non-semantic call outcome serializes"),
@@ -10427,7 +10526,8 @@ mod tests {
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )).map(|execution| execution.outcome)
+        ))
+        .map(|execution| execution.outcome)
         .expect("seven runs");
         let completed = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -10452,7 +10552,8 @@ mod tests {
             &starved,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )).map(|execution| execution.outcome)
+        ))
+        .map(|execution| execution.outcome)
         .expect("seven runs");
         let incomplete = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -10715,21 +10816,23 @@ mod tests {
         assert_eq!(document.diagnostics()[0].code(), "runtime_invariant");
     }
 
-    /// FR-286-AC-21: owner-denied replay has no result row. QSL-3899 also
-    /// requires the unchanged native denial counters in its diagnostic.
-    #[trace("FR-286-AC-21", "FR-286-AC-43")]
+    /// Owner-denied replay has no result row. Native counts remain on the
+    /// original refusal and the wire carries the closed stage-limit fields.
+    #[trace("FR-286-AC-21", "FR-286-AC-43", "TC-720", "FR-255-AC-68")]
     #[test]
     fn replay_output_admission_preserves_native_denial_details() {
         use fsl_foundation::budget::OutputAdmissionFailure;
         use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure;
-        for (failure, kind) in [
+        for (failure, setting, kind, actual) in [
             (
                 OutputAdmissionFailure::Work {
                     limit: 13,
                     consumed: 11,
                     requested: 3,
                 },
-                "work",
+                "accounting.work_units",
+                "work-budget-exceeded",
+                "14",
             ),
             (
                 OutputAdmissionFailure::OutputBytes {
@@ -10737,7 +10840,9 @@ mod tests {
                     consumed: u64::MAX - 1,
                     requested: 2,
                 },
-                "output_bytes",
+                "emit.output_bytes",
+                "output-bytes-exceeded",
+                "18446744073709551616",
             ),
         ] {
             for refusal in [
@@ -10780,22 +10885,28 @@ mod tests {
                 };
                 assert_eq!(diagnostic.code(), code.as_str());
                 assert_eq!(diagnostic.cause(), Some(cause));
+                assert_eq!(diagnostic.code(), "stage_limit_exceeded");
+                assert_eq!(diagnostic.cause(), Some(kind));
                 assert_eq!(
-                    diagnostic.details(),
-                    json!({
-                        "limit_kind": kind, "limit": limit,
-                        "consumed": consumed,
-                    })
-                    .as_object()
+                    (u128::from(consumed) + u128::from(requested)).to_string(),
+                    actual
                 );
+                let details = json!({
+                    "kind": kind, "bound": limit.to_string(), "setting": setting, "actual": actual,
+                });
+                assert_eq!(diagnostic.details(), details.as_object());
+                let wire = json!({
+                    "format": "filament-outcome/1", "operation": "replay",
+                    "category": "incomplete", "last_stage": "S8",
+                    "diagnostics": outcome.diagnostics(), "items": [], "artifacts": [], "result": null,
+                });
+                let bytes = fsl_foundation::canonical_json::encode(&wire).unwrap();
+                let read = read_outcome_document(&bytes).expect("replay limit meets the schema");
+                assert_eq!(read.diagnostics()[0]["details"], details);
+                assert_eq!(read.diagnostics()[0]["cause"], kind);
                 assert_eq!(
-                    diagnostic
-                        .details()
-                        .unwrap()
-                        .keys()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
-                    ["consumed", "limit", "limit_kind"],
+                    read.diagnostics()[0]["message"],
+                    format!("replay output admission: {setting} limit {limit} reached ({actual}). Raise it with --limit {setting}=<n>.")
                 );
                 let after = refusal
                     .output_admission_failure()
@@ -10809,8 +10920,7 @@ mod tests {
                 ));
             }
         }
-        // Physical allocation remains on the positive canonical/schema/reader
-        // path; the owner-form exception never weakens the shared validator.
+        // Only physical allocation carries the allocator's requested count.
         let physical = OutcomeDocument::from_replay_refusal(&ReplayRefusal::WitnessCodec(
             fsl_replay_base::result::CauseCodecError::ProofBasisAllocation { requested: 4096 },
         ));
@@ -10997,7 +11107,8 @@ mod tests {
             },
             &ObjectEnvironment::default(),
             cancel,
-        )).map(|execution| execution.outcome)
+        ))
+        .map(|execution| execution.outcome)
     }
 
     /// FR-286-AC-6: `from_run` over each arm of `spine::run`'s result.

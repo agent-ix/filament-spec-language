@@ -140,11 +140,6 @@ impl ClockAtom {
         }
     }
 
-    /// Whether the constraint compares two clocks.
-    pub fn is_diagonal(&self) -> bool {
-        self.left != 0 && self.right != 0
-    }
-
     /// The constraint's complement, `x_right - x_left <=' -bound`.
     #[must_use]
     pub fn negated(&self) -> Self {

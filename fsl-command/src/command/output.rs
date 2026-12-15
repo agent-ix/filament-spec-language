@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-026: construct typed JSON views of native outcomes and actual provenance.
 
+mod compile;
 mod run_report;
 mod types;
 
@@ -303,7 +304,30 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 #[ix_trace_rs::string_edge]
 #[implements("FR-286-AC-21", "FR-286-AC-43", "FR-286-AC-45")]
+#[implements("FR-255-AC-68")]
+#[implements("FR-255-AC-1", "FR-255-AC-50")]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
+    // Reuse the operation owner's diagnostic for both command representations.
+    let admission = match &error.cause {
+        RunCause::PlanOutputAdmission(_)
+        | RunCause::AnalyzeAccounting(_)
+        | RunCause::AnalyzeRefused(_)
+        | RunCause::ReplayOutput { .. }
+        | RunCause::ClauseOutput(_)
+            if error.cause.code() == fsl_foundation::Code::StageLimitExceeded =>
+        {
+            Some(error.outcome_document())
+        }
+        _ => None,
+    };
+    let owner_diagnostic = match &error.cause {
+        RunCause::Replay(failure) if failure.refusal.output_admission_failure().is_some() => {
+            failure.outcome.diagnostics().first()
+        }
+        _ => admission
+            .as_ref()
+            .and_then(|document| document.diagnostics().first()),
+    };
     let (stage, details) = match &error.cause {
         RunCause::Io { path, error } => (
             types::Stage::File,
@@ -358,6 +382,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 )),
             )
         }
+        RunCause::ClauseOutput(_) if owner_diagnostic.is_some() => {
+            (types::Stage::Output, types::Details::Empty {})
+        }
         RunCause::ClauseOutput(_) if let Some(original) = error.cause.codec_failure() => {
             let diagnostic = fsl_replay::OutcomeDiagnostic::from_cause_codec_error(original);
             let mut diagnostic = serde_json::to_value(diagnostic)?;
@@ -387,6 +414,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         ),
         RunCause::Output(_) => (types::Stage::Output, types::Details::Empty {}),
         RunCause::RecordingResultRead(error) => (
+            types::Stage::Output,
+            types::Details::Object(super::recording_read_details(error)),
+        ),
+        RunCause::AnalyzeOutcomeRead(error) => (
             types::Stage::Output,
             types::Details::Object(super::recording_read_details(error)),
         ),
@@ -707,53 +738,16 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
         ),
         RunCause::TlFault(_) => (types::Stage::Output, types::Details::Empty {}),
-        RunCause::AnalyzeFault | RunCause::MonitorFault | RunCause::MonitorCancelled => {
+        RunCause::AnalyzeFault | RunCause::MonitorFault => {
             (types::Stage::Output, types::Details::Empty {})
         }
         RunCause::ReplayRequest(_) | RunCause::ReplayBytes { .. } => {
             (types::Stage::Request, types::Details::Empty {})
         }
         RunCause::ReplayOutput { .. } => (types::Stage::Output, types::Details::Empty {}),
-        RunCause::Replay(failure) => replay_failure_details(failure),
+        RunCause::Replay(failure) => compile::replay_failure_details(failure),
         RunCause::ItemsFault => (types::Stage::Output, types::Details::Empty {}),
-        RunCause::Spine(failure) => (
-            types::Stage::Spine(failure.refusal.stage()),
-            match clock_selection_refusal(&failure.refusal) {
-                Some(refusal) => {
-                    let (cause, clock) =
-                        fsl_package_base::internal::clock_selection_refusal_fields(refusal);
-                    let declaration =
-                        fsl_package_base::internal::clock_selection_refusal_declaration(refusal);
-                    let (declaration_name, profile) = declaration.map_or((None, None), |at| {
-                        let (name, profile) =
-                            fsl_package_base::internal::clock_selection_declaration_fields(at);
-                        (Some(name), Some(profile))
-                    });
-                    types::Details::ClockSelection {
-                        cause: fsl_package_base::internal::clock_selection_cause_as_str(*cause),
-                        clock,
-                        declaration: declaration_name,
-                        profile: profile.map(|profile| profile.identity()),
-                        source: &failure.source,
-                        path: &failure.path,
-                        span: failure.span,
-                    }
-                }
-                None => match failure.refusal.imported_check_origin() {
-                    Some(Some((path, source_identity, span))) => types::Details::ImportedSpine {
-                        path,
-                        span,
-                        source_identity,
-                    },
-                    Some(None) => types::Details::Empty {},
-                    None => types::Details::Spine {
-                        source: &failure.source,
-                        path: &failure.path,
-                        span: failure.span,
-                    },
-                },
-            },
-        ),
+        RunCause::Spine(failure) => compile::spine_failure_details(failure),
         RunCause::SpineInputLocus { failure, locus } => (
             types::Stage::Spine(failure.refusal.stage()),
             types::Details::SpineInputLocus {
@@ -775,40 +769,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 observation: refusal.observation.as_deref(),
             },
         ),
-        RunCause::SpineRun(refusal) => (
-            // The command envelope uses the owning request for a stageless stop.
-            refusal
-                .stage()
-                .map_or(types::Stage::Request, types::Stage::SpineRun),
-            match refusal.as_ref() {
-                // FR-049-AC-2: the object and the attribute the call's entry
-                // refused; no member of FR-286's closed `details` vocabulary.
-                fsl_replay::spine::RunRefusal::ObjectEnvironment(record)
-                    if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED =>
-                {
-                    types::Details::Object(
-                        record
-                            .fields
-                            .iter()
-                            .map(|(name, value)| {
-                                ((*name).to_owned(), serde_json::Value::String(value.clone()))
-                            })
-                            .collect(),
-                    )
-                }
-                fsl_replay::spine::RunRefusal::ObjectEnvironment(record) => {
-                    types::Details::ObjectEnvironment {
-                        object: record.fields.get("object").map(String::as_str),
-                        field: record.fields.get("field").map(String::as_str),
-                    }
-                }
-                // FR-286 "Diagnostic details": the one closed object the
-                // outcome diagnostic carries too.
-                other => other
-                    .details()
-                    .map_or(types::Details::Empty {}, types::Details::Object),
-            },
-        ),
+        RunCause::SpineRun(refusal) => compile::run_failure_details(refusal),
     };
     let details = match (&error.recording_retained, details) {
         (Some(retained), types::Details::Object(fields)) if !retained.items().is_empty() => {
@@ -824,6 +785,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         stage,
         code: error.cause.code().as_str(),
         cause: match &error.cause {
+            _ if let Some(owner) = owner_diagnostic => owner.cause(),
             // FSpec FR-500 "One edition": every route's edition refusal has
             // this one cause, whichever layer found it.
             _ if error.cause.code() == fsl_foundation::Code::UnknownEdition => {
@@ -832,6 +794,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
+            RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
                     limit,
@@ -925,8 +888,12 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
             _ => None,
         },
-        message: error.to_string(),
-        details,
+        message: owner_diagnostic
+            .map_or_else(|| error.to_string(), |owner| owner.message().to_owned()),
+        details: owner_diagnostic
+            .and_then(|owner| owner.details())
+            .cloned()
+            .map_or(details, types::Details::Object),
         basis: "unavailable",
     };
     // FR-267: the one `null` is an `unsupported_projection`/`unbounded-extent`
@@ -954,41 +921,6 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     } else {
         serde_json::to_value(failure)
     }
-}
-
-#[implements(
-    "FR-026-AC-3",
-    "FR-026-AC-4",
-    "FR-267-AC-35",
-    "FR-267-AC-36",
-    "FR-267-AC-37"
-)]
-#[ix_trace_rs::string_edge]
-fn replay_failure_details(
-    failure: &super::replay::ReplayFailure,
-) -> (types::Stage, types::Details<'_>) {
-    let stage = if replay_unknown_edition_details(&failure.refusal).is_some() {
-        types::Stage::Native(fsl_foundation::Phase::Profile)
-    } else {
-        match &failure.refusal {
-            fsl_replay::ReplayRefusal::Recompile { refusal, .. }
-            | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } => {
-                types::Stage::Spine(refusal.stage())
-            }
-            _ => types::Stage::Request,
-        }
-    };
-    let details = replay_unknown_edition_details(&failure.refusal).map_or(
-        types::Details::Empty {},
-        |(phase, code, path)| {
-            types::Details::Object(serde_json::Map::from_iter([
-                ("phase".to_owned(), Value::String(phase)),
-                ("code".to_owned(), Value::String(code)),
-                ("path".to_owned(), Value::String(path)),
-            ]))
-        },
-    );
-    (stage, details)
 }
 
 /// The FR-286 `monitor` document of clause runs, which reach S6a. A run no
@@ -1628,7 +1560,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-286-AC-21", "FR-621-AC-37")]
+    #[trace("FR-255-AC-68")]
     fn projected_item_denials_keep_the_original_codec_classification_and_counters() {
         use fsl_foundation::budget::{
             OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
@@ -1651,6 +1583,7 @@ mod tests {
                 ),
             );
             let error = RunError {
+                operation: fsl_replay::Operation::Analyze,
                 recording_retained: None,
                 cause,
                 sources: crate::Sources::default(),
@@ -1662,7 +1595,7 @@ mod tests {
                 .output_admission_failure()
                 .expect("original policy denial");
             let pointer = std::ptr::from_ref(original_failure);
-            let (code, cause, kind, limit, consumed) = if bytes {
+            let (code, cause, setting, limit, consumed) = if bytes {
                 assert!(matches!(
                     original_failure,
                     OutputAdmissionFailure::OutputBytes {
@@ -1674,7 +1607,7 @@ mod tests {
                 (
                     "stage_limit_exceeded",
                     "output-bytes-exceeded",
-                    "output_bytes",
+                    "emit.output_bytes",
                     5,
                     4,
                 )
@@ -1688,9 +1621,9 @@ mod tests {
                     }
                 ));
                 (
-                    "resource_exhausted",
-                    "insufficient-next-charge",
-                    "work",
+                    "stage_limit_exceeded",
+                    "work-budget-exceeded",
+                    "accounting.work_units",
                     3,
                     2,
                 )
@@ -1702,17 +1635,22 @@ mod tests {
             assert_eq!(rendered["cause"], cause);
             assert_eq!(
                 rendered["details"],
-                serde_json::json!({"limit_kind": kind, "limit": limit, "consumed": consumed})
+                serde_json::json!({
+                    "setting": setting,
+                    "kind": cause, "bound": limit.to_string(), "actual": (consumed + 2).to_string(),
+                })
             );
-            let document = crate::outcome_format::outcome_document_value(
-                &error.outcome_document(fsl_replay::Operation::Analyze),
-            )
-            .unwrap();
+            let document =
+                crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
             assert!(document["last_stage"].is_null());
             assert_eq!(document["category"], "incomplete");
             assert_eq!(document["diagnostics"][0]["code"], code);
             assert_eq!(document["diagnostics"][0]["cause"], cause);
             assert_eq!(document["diagnostics"][0]["details"], rendered["details"]);
+            let bytes =
+                crate::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
+            let read = fsl_replay::read_outcome_document(&bytes).expect("output owner wire");
+            assert_eq!(read.diagnostics()[0]["details"], rendered["details"]);
             let Some(original) = error.cause.codec_failure() else {
                 unreachable!()
             };
@@ -1724,9 +1662,73 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-255-AC-68")]
+    fn output_owner_limits_agree_across_command_and_outcome_documents() {
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+        use fsl_replay::Operation;
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let failure = owner.admit_work(1).unwrap_err();
+        assert!(matches!(
+            failure,
+            fsl_foundation::budget::OutputAdmissionFailure::Work {
+                limit: 0,
+                consumed: 0,
+                requested: 1
+            }
+        ));
+        for (operation, cause) in [
+            (
+                Operation::Analyze,
+                RunCause::AnalyzeRefused(Box::new(
+                    fsl_analyze::analyze::AnalyzeRefusal::ModelSettlement(
+                        fsl_replay::ModelCheckSettlementError::RunEndAdmission { failure },
+                    ),
+                )),
+            ),
+            (
+                Operation::Analyze,
+                RunCause::AnalyzeAccounting(
+                    fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure),
+                ),
+            ),
+            (
+                Operation::Replay,
+                RunCause::ReplayOutput {
+                    error: Box::pin(fsl_replay::CauseCodecError::OutputAdmission(failure)),
+                    row_position: 0,
+                },
+            ),
+        ] {
+            let error = RunError::new(operation, cause, crate::Sources::default());
+            assert_eq!(error.category().exit_code(), 22);
+            let command = error.value().unwrap();
+            assert_eq!(command["code"], "stage_limit_exceeded", "{command}");
+            assert_eq!(command["cause"], "work-budget-exceeded", "{command}");
+            assert_eq!(
+                command["details"],
+                serde_json::json!({
+                    "kind": "work-budget-exceeded", "setting": "accounting.work_units",
+                    "bound": "0", "actual": "1",
+                })
+            );
+            let bytes =
+                crate::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
+            let read = fsl_replay::read_outcome_document(&bytes).expect("closed stage-limit wire");
+            let diagnostic = &read.diagnostics()[0];
+            assert_eq!(diagnostic["details"], command["details"]);
+            assert_eq!(diagnostic["message"], command["message"]);
+            assert!(!diagnostic["message"].as_str().unwrap().contains("Work {"));
+        }
+    }
+
+    #[test]
     #[trace("FR-286-AC-21")]
     fn malformed_codec_output_stays_an_output_failure_without_a_budget_or_native_request() {
         let failure = RunError {
+            operation: fsl_replay::Operation::Analyze,
             recording_retained: None,
             cause: RunCause::clause_output(NativeRunResultError::Witness(
                 fsl_replay::CauseCodecError::Shape("record"),
@@ -1738,10 +1740,8 @@ mod tests {
         assert_eq!(rendered["code"], "output-failure");
         assert_eq!(rendered["cause"], "output-failure");
         assert_eq!(rendered["details"], serde_json::json!({}));
-        let document = crate::outcome_format::outcome_document_value(
-            &failure.outcome_document(fsl_replay::Operation::Analyze),
-        )
-        .unwrap();
+        let document =
+            crate::outcome_format::outcome_document_value(&failure.outcome_document()).unwrap();
         assert!(document["last_stage"].is_null());
         assert_eq!(document["category"], "internal-failure");
         assert_eq!(document["diagnostics"][0]["code"], "output-failure");
@@ -1801,15 +1801,17 @@ mod tests {
                 serde_json::Value::Null,
             ),
         ] {
-            let failed = RunError::new(RunCause::AnalyzeEmission(stop), crate::Sources::default());
+            let failed = RunError::new(
+                fsl_replay::Operation::Analyze,
+                RunCause::AnalyzeEmission(stop),
+                crate::Sources::default(),
+            );
             let document = error(&failed, false).expect("the failure serializes");
             assert_eq!(document["code"], code, "{document}");
             assert_eq!(document["cause"], cause, "{document}");
             // FR-286: the outcome document of the same stop names them too.
-            let outcome = crate::outcome_format::outcome_document_value(
-                &failed.outcome_document(fsl_replay::Operation::Analyze),
-            )
-            .expect("the outcome is JSON");
+            let outcome = crate::outcome_format::outcome_document_value(&failed.outcome_document())
+                .expect("the outcome is JSON");
             let diagnostic = &outcome["diagnostics"][0];
             assert_eq!(diagnostic["code"], code, "{outcome}");
             assert_eq!(diagnostic["cause"], cause, "{outcome}");
@@ -2033,6 +2035,7 @@ mod tests {
             identity: "test/orders".to_owned(),
         };
         let model = RunError::new(
+            fsl_replay::Operation::Execute,
             RunCause::SpineRun(Box::new(RunRefusal::Admission {
                 position: 2,
                 refusal: ModelRefusal {
@@ -2063,6 +2066,7 @@ mod tests {
             node: "foreign/W".to_owned(),
         };
         let type_refusal = RunError::new(
+            fsl_replay::Operation::Execute,
             RunCause::SpineRun(Box::new(RunRefusal::Admission {
                 position: 3,
                 refusal: ModelRefusal {
@@ -2338,7 +2342,6 @@ mod tests {
             (RunCause::EmptyCompileProgram, serde_json::json!({})),
             (RunCause::AnalyzeFault, serde_json::json!({})),
             (RunCause::MonitorFault, serde_json::json!({})),
-            (RunCause::MonitorCancelled, serde_json::json!({})),
             (RunCause::ItemsFault, serde_json::json!({})),
             (
                 RunCause::TlFault("broken".to_owned()),
@@ -2383,7 +2386,11 @@ mod tests {
         ];
         for (cause, details) in causes {
             let label = cause.to_string();
-            let failure = RunError::new(cause, crate::Sources::default());
+            let failure = RunError::new(
+                fsl_replay::Operation::Execute,
+                cause,
+                crate::Sources::default(),
+            );
             let document = error(&failure, false).expect("the command error writes");
             assert_eq!(document["details"], details, "{label}: {document}");
             let bytes = fsl_foundation::canonical_json::encode(&document).expect("canonical");
@@ -2516,7 +2523,11 @@ mod tests {
         ];
         let mut refused = Vec::new();
         for (label, cause) in causes {
-            let failure = crate::command::RunError::new(cause, crate::Sources::default());
+            let failure = crate::command::RunError::new(
+                fsl_replay::Operation::Execute,
+                cause,
+                crate::Sources::default(),
+            );
             let document = error(&failure, false).expect("the command error writes");
             let bytes = serde_json::to_vec(&document).expect("JSON encoding");
             if let Err(read) = fsl_replay::spine::read_native_run_result(&bytes) {
@@ -2585,7 +2596,7 @@ mod tests {
     }
     fn recording_error_views(failure: &RunError) -> (Value, Value) {
         let legacy = error(failure, false).expect("original legacy output writer");
-        let document = failure.outcome_document(fsl_replay::Operation::Analyze);
+        let document = failure.outcome_document();
         let native = crate::outcome_format::outcome_document_value(&document).expect("native JSON");
         (legacy, native)
     }
@@ -2640,6 +2651,7 @@ mod tests {
                 "the original first unpaid owner outranks later cancellation"
             );
             let failure = RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativePrefix(
                     denied,
                 )),
@@ -2710,6 +2722,7 @@ mod tests {
                 fsl_replay::NativeProtocolPrefixRefusal::Key(key)
             };
             let failure = RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativePrefix(
                     prefix,
                 )),
@@ -2754,6 +2767,7 @@ mod tests {
         assert_eq!(locus, "/items/0");
         let source = formal_source().source().clone();
         let failure = RunError::new(
+            fsl_replay::Operation::Analyze,
             RunCause::RecordingResultRead(refusal.into()),
             crate::Sources::from_sources([source.clone()]),
         );
@@ -2825,6 +2839,7 @@ mod tests {
             let row = fsl_package::NativeRowError::from_budget(&budget)
                 .expect("real first unpaid request");
             let failure = RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(crate::command::AnalyzeReadError::from(
                     fsl_package_base::NativeJoinFailure::Rows(row).with_budget(&budget),
                 )),
@@ -2869,6 +2884,7 @@ mod tests {
             let cancel = filament_exact::Cancel::new();
             cancel.cancel(cause);
             let failure = RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(crate::command::AnalyzeReadError::Cancelled(
                     cancel.cause().unwrap(),
                 )),
@@ -2904,6 +2920,7 @@ mod tests {
             ),
         ] {
             let failure = RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(error),
                 crate::Sources::default(),
             );

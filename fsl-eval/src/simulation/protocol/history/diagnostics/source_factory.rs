@@ -246,6 +246,16 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                 })),
             };
         }
+        if matches!(system.model.prepared_precheck_context(), Some(Ok(None))) {
+            return Ok((context_unavailable(), None));
+        }
+        // The original route, endpoints/OVER domain and usable context have
+        // been checked. Reserve the shared envelope before native factory
+        // setup can return a point-bearing stop; downstream factories reuse
+        // this one token for an early stop or the completed stream.
+        *output.1 = Some((output.0)(self.owner).map_err(|original| {
+            before(native::Stop::Projection(ProjectionStop::Owned(original)))
+        })?);
         let (model, field_products) = self
             .prepare_native_factory_model(system.model, &mut producers, session)
             .map_err(before)?;
@@ -258,7 +268,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                 identity,
                 session,
                 project,
-                output,
                 |data, universes, producers| data.universes(universes, producers),
             )
         } else {
@@ -269,7 +278,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                 identity,
                 session,
                 project,
-                output,
                 |data, universes, producers| data.universes(universes, producers),
             )
         }
@@ -282,7 +290,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         reason = "Lend original owner products without allocating a new execution carrier"
     )]
     #[implements("FR-226-AC-13")]
-    pub(super) fn run_source_inputs_using<Where, Output>(
+    pub(super) fn run_source_inputs_using<Where>(
         &self,
         system: FactoryInputs<'_, '_>,
         field_products: &PreparedFieldProducts<'_>,
@@ -294,10 +302,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             &Origin,
             &DiagnosticBudget,
         ) -> Result<Where, DiagnosticProjectionError>,
-        output: (
-            &mut impl FnMut(&DiagnosticBudget) -> Result<Output, fsl_foundation::budget::BudgetStop>,
-            &mut Option<Output>,
-        ),
         prepare_universe_roots: impl for<'data> FnOnce(
             &mut PreparedDataRoots<'data, 'owner>,
             &'data [Vec<filament_exact::ObjectReference>],
@@ -495,9 +499,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                 identity,
                 baseline: &baseline,
             };
-            *output.1 = Some((output.0)(self.owner).map_err(|original| {
-                before(native::Stop::Projection(ProjectionStop::Owned(original)))
-            })?);
             run_stored_over(&native, system.over_values, population, producers)
         };
         self.finish_native_production(completion, &mut wire, output_slot)

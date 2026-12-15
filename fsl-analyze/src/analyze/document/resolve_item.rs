@@ -1,6 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 
+/// Read the checked claim's kind without building candidates or admitting
+/// a subject. State graphs and hyper claims can lack requirement records.
+#[implements("FSpec-FR-521-AC-2")]
+pub(super) fn temporal_declaration(package: &CheckedPackage, name: &str) -> bool {
+    let Some(node) = declarations(package).remove(name) else {
+        return false;
+    };
+    let graph = package.checker_record();
+    let mut kinds = graph
+        .requirements()
+        .iter()
+        .filter(|(occurrence, _)| occurrence.node() == &node)
+        .map(|(_, record)| record.requirements().kind());
+    match kinds.next() {
+        Some(kind) => kind == Capability::TemporalSatisfaction && kinds.all(|other| other == kind),
+        None => {
+            named_state_graph(package, name, &node).is_some()
+                || graph
+                    .checked()
+                    .hyper_clauses()
+                    .iter()
+                    .any(|clause| clause.name() == name)
+                || graph
+                    .checked()
+                    .temporal_clauses()
+                    .iter()
+                    .any(|clause| clause.clause().name() == name)
+        }
+    }
+}
+
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-55")]
 #[implements("FR-940-AC-57")]
@@ -38,6 +69,7 @@ pub(super) fn resolve_one_at_occurrence(
 #[implements("FR-507-AC-1")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+#[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -75,7 +107,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             .map(|clause| OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()))
             .or_else(|| claim_occurrence(package, &records, &node, Some(name)))
     }) else {
-        return unknown_claim(index, name);
+        return selection.early_settlement(unknown_claim(index, name));
     };
     // A record keys the declaration, or the value clause a `Boolean`
     // function's name resolves to.
@@ -159,7 +191,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             );
             return ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
-                scoped: false,
+                scoped: has_activation_scope(kind),
                 record: Box::new(TerminalRecord::disposition_invalid_request(
                     index,
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -175,15 +207,15 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     let protocol_global_kind = kind == Capability::GlobalConformance;
     let assessed_root_draft = match recording_assessed_root(index, name, selection, kind) {
         Ok(root) => root,
-        Err(refused) => return refused,
+        Err(refused) => return refused.with_settlement_kind(kind),
     };
     let record = own.iter().find(|record| record.kind() == kind);
-    let probabilistic = match super::resolve_probabilistic_selection(
-        index, name, selection, package, &claim, kind,
-    ) {
-        Ok(item) => item,
-        Err(refused) => return refused,
-    };
+    let probabilistic =
+        match super::resolve_probabilistic_selection(index, name, selection, package, &claim, kind)
+        {
+            Ok(item) => item,
+            Err(refused) => return refused.with_settlement_kind(kind),
+        };
     // FR-967: options are checked after kind admission and the
     // inapplicable-kind rule, which `analyze` applies to an item whose kind
     // does not apply to its claim's family, and before candidates.
@@ -223,7 +255,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             named.as_ref(),
             &published_options,
         ) {
-            return refused;
+            return refused.with_settlement_kind(kind);
         }
     }
     let route = RouteState {
@@ -246,7 +278,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     };
     let (extent, candidates) = match route.select() {
         Ok(result) => result,
-        Err(refused) => return refused,
+        Err(refused) => return refused.with_settlement_kind(kind),
     };
     FinishState {
         package,
@@ -270,6 +302,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         projection_role,
     }
     .finish(extent, candidates)
+    .with_settlement_kind(kind)
 }
 
 #[implements("FR-940-AC-54")]
@@ -280,6 +313,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
 #[implements("FR-507-AC-1")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+#[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 fn resolve_named_claim_request<'selection, 'binding>(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -306,7 +340,7 @@ fn resolve_named_claim_request<'selection, 'binding>(
                 },
             )));
         }
-        return Err(ResolvedItem::Settled {
+        return Err(selection.early_settlement(ResolvedItem::Settled {
             claim_name: None,
             scoped: false,
             record: Box::new(TerminalRecord::disposition_unsupported(
@@ -314,7 +348,7 @@ fn resolve_named_claim_request<'selection, 'binding>(
                 fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 Map::new(),
             )),
-        });
+        }));
     };
     if let Some(resolved) = resolve_protocol_freedom(
         package,
@@ -325,12 +359,12 @@ fn resolve_named_claim_request<'selection, 'binding>(
         name,
         protocol_ordinals,
     ) {
-        return Err(resolved);
+        return Err(selection.settlement(resolved, Some(Capability::TemporalSatisfaction)));
     }
     if let Some(resolved) =
         resolve_schedule_claim(package, subject, index, selection, registry, name)
     {
-        return Err(resolved);
+        return Err(selection.settlement(resolved, Some(Capability::Schedulability)));
     }
     // A model-derived item names its model alias, even when a declaration
     // happens to have the requested name. Protocol deadlock items instead
@@ -347,16 +381,16 @@ fn resolve_named_claim_request<'selection, 'binding>(
         })
         && package.checked().protocol(name).is_none()
     {
-        return Err(
+        return Err(selection.early_settlement(
             resolve_derived(package, subject, index, selection, registry, binding, name)
                 .unwrap_or_else(|| unknown_claim(index, name)),
-        );
+        ));
     }
     let Some(node) = declarations(package).get(name).cloned() else {
-        return Err(
+        return Err(selection.early_settlement(
             resolve_derived(package, subject, index, selection, registry, binding, name)
                 .unwrap_or_else(|| unknown_claim(index, name)),
-        );
+        ));
     };
     Ok((name, node))
 }
@@ -566,6 +600,7 @@ impl FinishState<'_, '_> {
     #[implements("FR-507-AC-1")]
     #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+    #[implements("FR-136-AC-15")]
     fn finish(self, extent: ExtentClassification, candidates: CandidateOutcome) -> ResolvedItem {
         let Self {
             package,
@@ -697,6 +732,12 @@ impl FinishState<'_, '_> {
             form.protocol = protocol.clone();
             if let Some(refinement) = super::super::refinement_item::refinement_at(package, &claim)
             {
+                if let Some(selected) = own_subject.protocol.as_ref() {
+                    form.protocol = match selected.binding(package, &own_subject.memory) {
+                        Ok(binding) => Some(binding),
+                        Err(refusal) => return refusal.settled(index, name),
+                    };
+                }
                 match refinement.facts().abstract_side() {
                     fsl_semantics::check::AbstractSide::Model => {
                         if form.abstract_protocol_selection.is_some() {
@@ -765,11 +806,23 @@ impl FinishState<'_, '_> {
                                 "temporal.abstract_subject.protocol.over",
                             );
                         };
-                        form.abstract_protocol_binding =
-                            Some(fsl_replay::AbstractProtocolBinding {
-                                over: super::super::protocol_item::over_instance(binding, &over),
-                                capacities: selected.capacities,
-                            });
+                        let Ok(memory) = fsl_eval::simulation::protocol::ResolvedMemory::resolve(
+                            protocol,
+                            &selected.memory,
+                        ) else {
+                            return invalid_member(
+                                index,
+                                name,
+                                "temporal.abstract_subject.protocol",
+                            );
+                        };
+                        form.abstract_protocol_binding = Some(fsl_replay::ProtocolBindingData {
+                            protocol: selected.protocol,
+                            roles: selected.roles,
+                            memory,
+                            over: super::super::protocol_item::over_instance(binding, &over),
+                            capacities: selected.capacities,
+                        });
                     }
                 }
             }

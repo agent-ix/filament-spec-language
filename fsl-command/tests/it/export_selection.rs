@@ -4,7 +4,6 @@
 use std::path::Path;
 
 use fsl_command::command::{run, ExportSelection, RequestOverrides, RunLimits};
-use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -28,10 +27,8 @@ fn exported(path: &Path, selection: ExportSelection, limits: RunLimits) -> Value
         Err(error) => (
             error.category().exit_code(),
             serde_json::from_slice::<Value>(
-                &fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(Operation::Export),
-                )
-                .unwrap(),
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .unwrap(),
             )
             .unwrap(),
         ),

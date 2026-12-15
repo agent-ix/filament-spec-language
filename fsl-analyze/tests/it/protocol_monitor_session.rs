@@ -303,6 +303,57 @@ fn requirement_verdicts(
         .collect()
 }
 
+/// The source monitor rejects a timestamped clause over samples at admission.
+/// Its package counterpart returns a trace-kind mismatch in the report.
+#[test]
+#[trace("FR-645-AC-3", "FR-895-AC-73")]
+fn a_finite_recording_refuses_a_timestamped_requirement_on_both_routes() {
+    let mut case = flow_case();
+    let protocol = flow().replacen(
+        "run sequence Main {",
+        "requires temporal Seen;\nrun sequence Main {",
+        1,
+    );
+    case.checked = crate::fill::package_with(
+        &format!("{}profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n", crate::fill::PROTOCOL_PROFILE),
+        &format!(
+            "record Ack {{ ok: Boolean; }}\n\
+             dimension Time;\n\
+             unit s : Time = rational(1, 1);\n\
+             unit ms : Time = rational(1, 1000) * s;\n\
+             temporal Seen using t over (a: Ack) clock \"events\" on origin {{ eventually[0,5] holds(a.ok) }}\n{}",
+            protocol.replacen("record Ack { ok: Boolean; }\n", "", 1)
+        ),
+    );
+    let bytes = recording(complete_observations(), local_order(), "closed").to_string();
+    let source = fsl_analyze::protocol_analysis::recording::assess_recording(
+        &case.checked,
+        bytes.as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect_err("the source monitor rejects the sample profile");
+    assert_eq!(source.code().code(), "invalid_runtime_input");
+    assert_eq!(source.code().cause(), "invalid-value");
+    assert!(source.to_string().contains("Seen"), "{source}");
+    with_package_input(&case, "Flow", |input, _| {
+        let refusal = recording_assessment_package(
+            input,
+            "Flow",
+            bytes.as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &Default::default(),
+        )
+        .expect_err("the package clause requires timestamps");
+        assert_eq!(refusal.code(), source.code());
+        let detail = refusal.to_string();
+        assert!(detail.contains("Seen"), "{detail}");
+        assert!(detail.contains("timestamped"), "{detail}");
+        assert!(detail.contains("finite"), "{detail}");
+    });
+}
+
 /// Trace: FR-895-AC-67.
 #[test]
 #[trace("FR-895-AC-67")]

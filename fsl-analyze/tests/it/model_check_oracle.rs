@@ -337,8 +337,8 @@ mod catalogue_verdicts {
             invariant_occurrence,
         );
         assert!(matches!(
-            finite_replay.settlement,
-            fsl_replay::ModelTraceSettlement::Reproduced {
+            finite_replay.settlement(),
+            fsl_replay::ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
             }
@@ -374,8 +374,8 @@ mod catalogue_verdicts {
             deadlock_occurrence,
         );
         assert!(matches!(
-            deadlock_replay.settlement,
-            fsl_replay::ModelTraceSettlement::Reproduced {
+            deadlock_replay.settlement(),
+            fsl_replay::ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
             }
@@ -452,8 +452,8 @@ mod catalogue_verdicts {
             liveness_occurrence,
         );
         assert!(matches!(
-            liveness_replay.settlement,
-            fsl_replay::ModelTraceSettlement::Reproduced {
+            liveness_replay.settlement(),
+            fsl_replay::ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
             }

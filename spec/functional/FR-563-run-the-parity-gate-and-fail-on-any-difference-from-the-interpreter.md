@@ -61,6 +61,18 @@ depend on `fsl-jit`. `make parity` runs the same operation over `fsl-aot`, an FS
 non-interpreter backend the FSL workspace has and calls `run_parity` with the
 defaults.
 
+When parity runs as a qualification part, the qualifier SHALL supply the same
+resolved eligible vector selection used by its host preflight and corpus
+execution ([FR-350](FR-350-run-the-conformance-corpus-against-fsl.md),
+[FR-353](FR-353-settle-the-complete-v1-qualification-verdict.md)). The parity
+runner SHALL apply that selection before reading a vector's input files or
+constructing either a backend case or a native-outcome check. Corpus identity
+validation still examines the whole document before filtering. Parity corpus
+counts cover only eligible vectors: an outside vector contributes neither a
+unit, an unbuildable case nor a not-selected row. Standalone parity has no
+qualifier selection and retains its existing whole-corpus behavior. The
+selection changes neither generated units nor the fixed lifecycle matrix.
+
 ### Parity cases
 
 A parity case is one source unit, one entry and a list of argument tuples
@@ -91,6 +103,16 @@ libraries, extensions, clocks, package selections or per-request execution
 settings not represented by this adapter SHALL be unbuildable rather than
 compiled under substituted defaults. Parity retains its own published limits.
 Malformed or ambiguous native requests SHALL be unbuildable.
+
+A listed, well-formed executable `native-monitor/1` batch is a nonfunction
+subject. The parity runner SHALL count it as not selected before reading any
+legacy `CallInput`, using the existing monitor request owner to admit its
+request shape and listed-dependency closure. Record JSON Lines and listed
+observation snapshots are auxiliary inputs, not additional request envelopes.
+A malformed envelope, ambiguous or mixed request, or an unlisted dependency
+SHALL remain unbuildable. This classification requires no qualification host
+and applies to standalone parity too; corpus execution still compares the
+complete monitor-run result under FR-350-AC-32 through AC-36.
 
 A call that supplies fewer arguments than the function declares is a prefix
 call (FSpec FR-336): it is a parity case whose tuple holds the supplied
@@ -291,10 +313,11 @@ the unbuildable vectors, each with its id and cause, with their count; or
 | FR-563-AC-15 | A `runtime`/`run` vector that expects a value and whose call supplies one argument for a function of two parameters is not listed unbuildable: each side is called with the one-value tuple; a delegating backend returns the reference's `CallFailure::Input` arity refusal (declared 2, supplied 1), the call is counted compared and there is no finding; a backend returning a completed value for it fails with one `difference` naming `Ok` against `Err` and carrying the one-value tuple. | Test (TC-1387) |
 | FR-563-AC-16 | Over a corpus whose one vector's source does not compile, with generated-unit count 0 and a `Cancel::observing` handle that is cancelled at its first charge, which falls while that vector is built, `run_parity` returns the cancellation refusal and no report, and calls no backend's `prepare`. | Test (TC-1387) |
 | FR-563-AC-17 | A listed native-run/1 state-clause request is counted not selected before any CallInput is read. A native pure-function request with canonical Boolean/Integer named arguments is compared in declared parameter order under the existing domain checks; mutating the backend result produces a difference for that vector. A canonical argument without a parity adapter, a malformed or ambiguous request, or an unlisted dependency is unbuildable rather than unselected. Existing CallInput cases retain their selection, prefix-call and admission behavior. | Test |
-
 | FR-563-AC-18 | A native function request with an independently authored, matching complete filament-outcome/1 refusal-envelope oracle passes the corpus part and uses the existing expected-refusal exception for an excusable parity cause. Changing any meaningful oracle member still fails corpus comparison. A wrong envelope format/category, the same record-shaped value in legacy CallInput mode, or a non-excusable unlisted dependency does not gain that exception. | Test |
 | FR-563-AC-19 | For a selected native-run/1 function vector whose expected value is an `incomplete` `filament-outcome/1` document, `run_parity` calls the shared spine `run`, projects its `CallOutcome` through `OutcomeDocument::from_call`, and records the vector id, expected document, actual document and equality result in `native_outcomes`; the vector contributes one unit and is neither unbuildable nor not selected, and it is not sent to a non-interpreter backend. An exact document match adds no backend finding; any mismatch sets the report exit code to 1, preserves the expected and actual documents for diagnosis, and places the vector id and both documents in `fsl_qualification::qualify` `PartReport.failures`. | Test |
 | FR-563-AC-20 | When a selected native-run/1 vector supplies a canonical reference or population argument, the FSL parity adapter shall translate that descriptor to the shared corpus input form and resolve it through `corpus_input_value` against the admitted object environment. A reference descriptor carries its universe, object type and canonical hex-encoded object key; a population descriptor carries its name and uses existing admission and bounds. If lookup or admission does not produce an admitted reference or population binding, parity retains the existing undecodable or typed admission cause; it does not construct an object or binding from corpus text. | Test |
+| FR-563-AC-21 | Qualification over a schema-valid A/B corpus uses one resolved eligible vector selection for required-host checks, corpus execution, backend parity cases and native-outcome checks. Selecting A or duplicate A executes A once, does not read or probe B's inputs, and excludes B from parity units, unbuildable cases, not-selected rows and verdict. Selecting A+B or the default scope restores B's named unbuildable or native-outcome mismatch. An eligible nonfunction neighbor contributes one not-selected row. Missing hosts for selected monitor, analysis or I11 inputs still refuse before any part executes, including the library and legacy qualifier routes; an outside duplicate vector ID still refuses whole-document admission. Generated defaults and the lifecycle matrix remain unchanged. | Test |
+| FR-563-AC-22 | In standalone parity and qualification, a genuine function beside a valid listed native-monitor/1 batch with multiple JSON Lines records and listed observation snapshots produces the function case and exactly one not-selected monitor row, with no monitor backend call or unbuildable finding. Corpus execution still calls its selected monitor host and rejects independent event or summary oracle mutations. Malformed monitor envelopes, duplicate or mixed requests and unlisted dependencies remain named unbuildable parity cases and retain the corpus adapter's original failures. | Test |
 
 
 ## Dependencies

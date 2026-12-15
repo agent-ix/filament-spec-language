@@ -10,7 +10,7 @@ use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
-    AppliedReduction, HyperOutcome, HyperReductionCause, ModelCheckLimits, ModelTraceSettlement,
+    AppliedReduction, HyperOutcome, HyperReductionCause, ModelCheckLimits, ModelTraceObservation,
     RunStats, SymmetryBrokenCause, SymmetryRefusal,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
@@ -171,16 +171,15 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
     assert!(product_states(&reduced) < product_states(&unreduced));
     let expected_reductions = reductions.clone();
     let mut output_owner = fixture_output_admission();
-    let settled = fsl_replay::settle_hyper_check(
-        reduced,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a holding symmetry result replays nothing"),
-    )
-    .expect("FR-174's key-symmetry row needs no core certificate");
+    let cancel = Cancel::new();
+    let replay_request = secure.replay_request(&cancel);
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner)
+        .expect("FR-174's key-symmetry row needs no core certificate");
     let fsl_replay::TerminalValue::Proved {
         basis: fsl_replay::ProofBasis::Reduced { reductions },
         certification,
@@ -197,8 +196,10 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
     let counterexample = refuted(leaky.run_selecting(symmetry()).expect("not refused"));
     assert_eq!(counterexample.traces.len(), 2);
     assert!(matches!(
-        leaky.replay(&counterexample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        leaky
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
 
@@ -242,16 +243,17 @@ fn a_state_constraint_reduces_and_holds_reduced() {
         meter: crate::counter::UNLIMITED,
     };
     let mut output_owner = fixture_output_admission();
-    let settled = fsl_replay::settle_hyper_check(
-        low,
-        &ModelCheckLimits::default(),
-        &[],
-        Some(&request),
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a holding constrained result replays nothing"),
-    )
-    .expect("a constraint with no cut has a closed copy-swap certificate");
+    let cancel = Cancel::new();
+    let mut replay_request = secure.replay_request(&cancel);
+    replay_request.subject = request.subject.clone();
+    replay_request.meter = request.meter;
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner)
+        .expect("a constraint with no cut has a closed copy-swap certificate");
     assert!(matches!(
         settled.value,
         fsl_replay::TerminalValue::Proved {
@@ -402,16 +404,15 @@ fn a_finite_diagonal_stabiliser_stores_the_actual_closed_tuple_orbits() {
     assert_eq!(orbit, &["v", "w", "x"]);
     assert_eq!(stabiliser[0].keys, ["w", "x"]);
     let mut output_owner = fixture_output_admission();
-    let settled = fsl_replay::settle_hyper_check(
-        reduced,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a proof replays no counterexample"),
-    )
-    .expect("the selected key symmetry keeps its uncertified settlement");
+    let cancel = Cancel::new();
+    let replay_request = world.replay_request(&cancel);
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner)
+        .expect("the selected key symmetry keeps its uncertified settlement");
     assert!(matches!(
         settled.value,
         fsl_replay::TerminalValue::Proved {
@@ -452,16 +453,15 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
         [AppliedReduction::CopySwap { .. }]
     ));
     let mut output_owner = fixture_output_admission();
-    let settled = fsl_replay::settle_hyper_check(
-        low,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a proof replays no counterexample"),
-    )
-    .expect("finite closure settles uncertified without a checker certificate");
+    let cancel = Cancel::new();
+    let replay_request = world.replay_request(&cancel);
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner)
+        .expect("finite closure settles uncertified without a checker certificate");
     assert!(matches!(
         settled.value,
         fsl_replay::TerminalValue::Proved {
@@ -485,16 +485,15 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
         "allowed closed tuples are still read"
     );
     let mut output_owner = fixture_output_admission();
-    let settled = fsl_replay::settle_hyper_check(
-        cut,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a boundary replays no counterexample"),
-    )
-    .expect("the finite boundary retains the existing V-6 settlement");
+    let cancel = Cancel::new();
+    let replay_request = world.replay_request(&cancel);
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled = fsl_replay::settle_hyper_check(cut, &settlement_request, &mut output_owner)
+        .expect("the finite boundary retains the existing V-6 settlement");
     assert!(matches!(
         settled.value,
         fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ConstraintReached {
@@ -528,8 +527,10 @@ fn a_finite_reduced_refutation_is_deterministic_and_replays_concretely() {
     assert_eq!(first.traces[1].variable, "b");
     assert!(first.traces.iter().all(|trace| trace.steps.len() == 1));
     assert!(matches!(
-        world.replay(&first),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&first)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
 
@@ -626,8 +627,10 @@ fn a_finite_constraint_preserves_false_extension_and_terminal_replay() {
         fsl_replay::HyperCounterexampleKind::Closed
     );
     assert!(matches!(
-        world.replay(&counterexample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
 
@@ -748,8 +751,10 @@ fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
     assert_eq!(crate::hyper_support::inputs(&ample, 0), vec![0]);
     assert_eq!(crate::hyper_support::inputs(&ample, 1), vec![1]);
     assert!(matches!(
-        world.replay(&ample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&ample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
     let bounded = run(2);
     assert!(
@@ -759,8 +764,10 @@ fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
     let bounded = refuted(bounded);
     assert_eq!(bounded, ample, "the first canonical tuple is stable");
     assert!(matches!(
-        world.replay(&bounded),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&bounded)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
     let short = run(1);
     assert!(
@@ -809,8 +816,10 @@ fn a_finite_selected_closed_refutation_precedes_later_orbit_budget_work() {
     assert_eq!(crate::hyper_support::inputs(&bounded, 0), vec![0]);
     assert_eq!(crate::hyper_support::inputs(&bounded, 1), vec![1]);
     assert!(matches!(
-        world.replay(&bounded),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&bounded)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
     let short = run(1);
     assert!(
@@ -851,8 +860,10 @@ fn a_finite_stream_keeps_component_cartesian_order_across_joint_depths() {
     assert_eq!(crate::hyper_support::inputs(&counterexample, 0), vec![0, 0]);
     assert_eq!(crate::hyper_support::inputs(&counterexample, 1), vec![1, 0]);
     assert!(matches!(
-        world.replay(&counterexample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
 
@@ -1350,8 +1361,10 @@ fn a_key_symmetry_with_a_nontrivial_stabiliser_keeps_the_verdict() {
     let leaky = interference_over(Vault::Leaky, &keys);
     let counterexample = refuted(leaky.run_selecting(class_of(&keys)).expect("not refused"));
     assert!(matches!(
-        leaky.replay(&counterexample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        leaky
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
 

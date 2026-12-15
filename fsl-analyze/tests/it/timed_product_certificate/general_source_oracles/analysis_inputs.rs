@@ -15,6 +15,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let source_proof = general_proof(&world, "Lower", &expected);
     assert_general_metadata(&source_proof);
     assert_eq!(source_proof["objective"]["timed"]["scale"], "2");
+    let caller_cancel = filament_exact::Cancel::new();
     let original = world.request();
     assert_eq!(original.limits.meter, timed_world::METER);
     let emission = fsl_package::emit(
@@ -47,7 +48,8 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
         &bare,
         original.packages,
         original.limits.normalization,
-        &mut native,
+        &caller_cancel,
+        Some(&mut native),
     )
     .expect("the original package tables prepare once");
     let input = owner.input();
@@ -66,7 +68,6 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let occurrence = claim.occurrence().expect("the carried claim occurrence");
     let facts = fsl_semantics::check::package_claim(
         {
-            let caller_cancel = filament_exact::Cancel::new();
             let mut preparation = fsl_package::input_preparation::InputPreparation::new(
                 Some(&mut native),
                 &caller_cancel,

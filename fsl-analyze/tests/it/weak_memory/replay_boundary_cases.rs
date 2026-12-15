@@ -46,8 +46,8 @@ fn replay_bounded(
 fn assert_refutation(result: ModelTraceReplayResult) {
     assert!(
         matches!(
-            result.settlement,
-            ModelTraceSettlement::Reproduced {
+            result.settlement(),
+            ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
             }

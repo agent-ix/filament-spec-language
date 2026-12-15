@@ -95,8 +95,8 @@ fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
                 consumed: 8,
                 requested: 2,
             }),
-            Code::ResourceExhausted,
-            "insufficient-next-charge",
+            Code::StageLimitExceeded,
+            "work-budget-exceeded",
         ),
         (
             CompareFailure::Admission(OutputAdmissionFailure::OutputBytes {
@@ -115,8 +115,8 @@ fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
                     requested: 2,
                 },
             )),
-            Code::ResourceExhausted,
-            "insufficient-next-charge",
+            Code::StageLimitExceeded,
+            "work-budget-exceeded",
         ),
         (
             CompareFailure::ValueFunding(filament_exact::ValueFundingError::Policy(
@@ -245,8 +245,8 @@ fn witness_codec_refusal_preserves_native_admission_diagnostic() {
             requested: 2,
         },
     ));
-    assert_eq!(refusal.code(), Code::ResourceExhausted);
-    assert_eq!(refusal.cause(), Some("insufficient-next-charge"));
+    assert_eq!(refusal.code(), Code::StageLimitExceeded);
+    assert_eq!(refusal.cause(), Some("work-budget-exceeded"));
     assert!(matches!(
         refusal.output_admission_failure(),
         Some(OutputAdmissionFailure::Work {
@@ -679,7 +679,7 @@ fn hidden_recompiles_refuse_another_route_or_allowance_before_parsing() {
         reset_noop_parse_calls();
         let first = super::recompile::<fsl_package::UseEmissionBudget>(request, &packages, &caller);
         let second = recompile_with_temporal_selections_and_counter::<fsl_package::UseEmissionBudget, _>(
-            request, &packages, &caller, &[], &mut NoopParseCallCounter,
+            request, &packages, &caller, &[], &mut NoopParseCallCounter, &Cancel::new(),
         );
         for result in [first, second] {
             assert!(matches!(result, Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))));

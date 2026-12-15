@@ -5,10 +5,8 @@
 //! rejects or a limit stops never settles `proved`, whatever its evidence's
 //! replay gives.
 //!
-//! The replay of an outcome's evidence (FR-170) is supplied to the map by
-//! the caller. Unless a test says otherwise, these tests supply a reproduced
-//! result against the world's own package, so every certificate rejection
-//! below is the certificate's own.
+//! Replay receives raw evidence and the original checked request. The
+//! independent checker determines whether that evidence reproduces.
 
 use fsl_package::EmitLimits;
 use std::collections::BTreeMap;
@@ -18,9 +16,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::{
     analyze_items, AlterEvidence, AnalyzeLimits, DeadlineSupply, Engines, PackageStateGraphSubject,
 };
-use fsl_analyze::model_check::{
-    check_and_settle_state_graph, check_state_graph, StateGraphItem, StateGraphRequest,
-};
+use fsl_analyze::model_check::{check_state_graph, StateGraphItem, StateGraphRequest};
 use fsl_engine_kernel::instance_records::combine_instance_records;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSimState;
@@ -28,6 +24,7 @@ use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
+use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     settle_state_graph, AppliedReduction, CertificateLocus, CertificateRule, Certification,
     ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal, DisagreementCause, Execution,
@@ -45,13 +42,13 @@ use crate::certificate_rejection_support::state_locus;
 use crate::component_certificate::assert_written_rejection;
 use crate::counter::UNLIMITED;
 use crate::graph_world::{
-    config_kernel_world, config_kernel_world_over, config_version, config_world, config_world_over,
+    config_kernel_world, config_kernel_world_over, config_replayable_kernel_world, config_version, config_world, config_world_over,
     game_world, job_world, World, CAN_STILL_WIN, CONFIG_CONTRACT, DIVIDES, REACHES_THREE,
     REACHES_TWO,
 };
 use crate::state_graph::{no_samples, reachable, run, AB};
 use crate::state_graph_certificate::{config, ranks_of, state_where, with_ranks, GUARDED};
-use crate::terminal_two_models::handoff_package;
+use crate::model_settle_support::handoff_package;
 
 /// Transactional custody of an authored instance or its original run slot.
 /// The provider always returns the same native source before a record is read.
@@ -257,12 +254,10 @@ fn method(limits: ModelCheckLimits) -> StateGraphMethod {
     }
 }
 
-/// How a test settles: the run's method, the cancellation
-/// handle, and the replay result the caller hands the map.
+/// The run's original method and cancellation handle.
 struct Settling {
     method: StateGraphMethod,
     cancel: Cancel,
-    replay: Option<GraphReplaySettlement>,
 }
 
 impl Settling {
@@ -272,54 +267,93 @@ impl Settling {
         Self {
             method: method(limits),
             cancel: Cancel::new(),
-            replay: Some(GraphReplaySettlement::Reproduced),
         }
     }
 }
 
 /// Settle `instance` of `claim` over `world` with universe `keys` as
-/// `settling` states; `replays` counts the replays the map asked for.
+/// `settling` states, with raw evidence bound to this original instance.
 fn settle_with<I: InstanceTransaction>(
     world: &World,
     keys: &[&str],
     claim: &str,
     instance: &mut I,
     settling: &mut Settling,
-    replays: &mut u32,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> StateGraphRecord {
     let subject = world.subject(keys, UNLIMITED);
+    let checked = fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+        .expect("the original checked owner and ordered scope");
     let source = instance.take_source();
-    let replay = &mut settling.replay;
+    let over = source
+        .over
+        .as_ref()
+        .map(|reference| ModelInstance {
+            population: subject.simulation.universes[0].population.clone(),
+            key: reference.object().as_str().to_owned(),
+        })
+        .into_iter()
+        .collect::<Vec<_>>();
+    let evidence = match &source.outcome {
+        StateGraphOutcome::Witnessed { paths, .. }
+        | StateGraphOutcome::WitnessedUnchecked { paths, .. }
+        | StateGraphOutcome::HoldsReduced {
+            witnesses: Some(paths),
+            ..
+        } => Some(GraphEvidence::Witness {
+            paths: paths
+                .iter()
+                .map(|path| (WitnessPath::Path(path.path.clone()), path.source.clone()))
+                .collect(),
+            over,
+        }),
+        StateGraphOutcome::Trapped { stem } => Some(GraphEvidence::Trap {
+            stem: stem.clone(),
+            closure: fsl_replay::TrapClosure::StateGraph,
+            over,
+        }),
+        StateGraphOutcome::PathPair {
+            stem,
+            first,
+            second,
+        } => Some(GraphEvidence::PathPair {
+            stem: stem.clone(),
+            first: first.clone(),
+            second: second.clone(),
+            over,
+        }),
+        StateGraphOutcome::Undefined { stem, undefined } => Some(GraphEvidence::Undefined {
+            stem: stem.clone(),
+            undefined: undefined.clone(),
+            over,
+        }),
+        _ => None,
+    };
+    let replay = match evidence {
+        Some(evidence) => world.replay_data(
+            world.claim(claim),
+            &evidence,
+            keys,
+            fsl_replay::ReplayLimits::default(),
+            output_owner,
+        ),
+        None => Err(fsl_replay::ReplayRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new("test", "no-graph-evidence"),
+        )),
+    };
     let settled = settle_state_graph(
         source,
-        StateGraphSettlementContext::new(
-            &settling.method,
-            &subject,
-            world.claim(claim),
-            &crate::fill::tcb_01_event_position_selection(&world.package),
-        ),
-        output_owner,
-        &settling.cancel,
-        |_, _replay_owner| {
-            *replays += 1;
-            Ok(GraphReplayResult {
-                settlement: match replay
-                    .take()
-                    .expect("a native replay refusal is offered once")
-                {
-                    GraphReplaySettlement::Reproduced => {
-                        *replay = Some(GraphReplaySettlement::Reproduced);
-                        GraphReplaySettlement::Reproduced
-                    }
-                    original => original,
-                },
-                evaluated_predicates: Vec::new(),
-                closure_nodes: None,
-                first_target: None,
-                unique_path: false,
-            })
+        fsl_replay::GraphSettlementRequest {
+            context: StateGraphSettlementContext::new(
+                &settling.method,
+                &checked,
+                world.claim(claim),
+                &crate::fill::tcb_01_event_position_selection(&world.package),
+            ),
+            replay,
+            cancel: &settling.cancel,
         },
+        output_owner,
     );
     match settled {
         Ok((record, original)) => {
@@ -335,14 +369,13 @@ fn settle_with<I: InstanceTransaction>(
 
 /// Settle `instance` of `claim` over `world` with universe `keys` under
 /// `limits`, against the world's own package, replaying its evidence as
-/// reproduced; `replays` counts the replays the map asked for.
+/// reproduced by the independent checker.
 fn settle<I: InstanceTransaction>(
     world: &World,
     keys: &[&str],
     claim: &str,
     instance: &mut I,
     limits: ModelCheckLimits,
-    replays: &mut u32,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> StateGraphRecord {
     settle_with(
@@ -351,7 +384,6 @@ fn settle<I: InstanceTransaction>(
         claim,
         instance,
         &mut Settling::of(limits),
-        replays,
         output_owner,
     )
 }
@@ -436,21 +468,9 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         seed: None,
         retained: None,
     };
-    let settled = check_and_settle_state_graph(
-        request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |_, _replay_owner| {
-            Ok(GraphReplayResult {
-                settlement: GraphReplaySettlement::Reproduced,
-                evaluated_predicates: Vec::new(),
-                closure_nodes: None,
-                first_target: None,
-                unique_path: false,
-            })
-        },
-    )
-    .expect("the state-graph engine and settlement map both complete");
+    let settled = world
+        .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+        .expect("the state-graph engine and settlement map both complete");
 
     assert_eq!(settled.records.len(), 1);
     assert_eq!(settled.records[0].len(), AB.len());
@@ -464,6 +484,265 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
     assert!(settled.records[0]
         .iter()
         .all(|record| record.method == EXPLICIT_STATE));
+}
+
+#[test]
+#[trace("FR-1051-AC-42", "FR-1051-AC-43", "FR-169-AC-4")]
+fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let cancel = Cancel::new();
+    let mut limits = no_samples();
+    limits.limits.max_states = 17;
+    limits.limits.max_transitions = 29;
+    limits.max_automaton_states = 31;
+    for route in ["genuine", "foreign-row", "conflicting-limits"] {
+        let native = world.subject(AB, UNLIMITED);
+        let checked =
+            fsl_replay::checked_subject(&native.simulation, native.proof_bounds.clone()).unwrap();
+        let run = check_state_graph(
+            world.request(AB, vec![world.item("ReachesTwo")], limits),
+            &mut owner,
+            &cancel,
+        )
+        .expect("the original nondefault native run completes");
+        assert_eq!(run.items[0].len(), 2);
+        let mut data = Vec::new();
+        for instance in &run.items[0] {
+            let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
+                panic!("the ordinary native run produces genuine witnesses");
+            };
+            let evidence = GraphEvidence::Witness {
+                paths: paths
+                    .iter()
+                    .map(|path| (WitnessPath::Path(path.path.clone()), path.source.clone()))
+                    .collect(),
+                over: vec![ModelInstance {
+                    population: native.simulation.universes[0].population.clone(),
+                    key: instance.over.as_ref().unwrap().object().as_str().to_owned(),
+                }],
+            };
+            data.push(world.replay_data(
+                world.claim("ReachesTwo"),
+                &evidence,
+                AB,
+                fsl_replay::ReplayLimits::default(),
+                &mut owner,
+            ));
+        }
+        match route {
+            "foreign-row" => data.swap(0, 1),
+            "conflicting-limits" => {
+                data[0]
+                    .as_mut()
+                    .unwrap()
+                    .stage_limits
+                    .insert("model_check.max_states".into(), 19);
+            }
+            _ => {}
+        }
+        let settled = fsl_analyze::model_check::settle_state_graph_run(
+            run,
+            fsl_analyze::model_check::GraphRunSettlementRequest {
+                method: method(limits),
+                subject: checked,
+                claims: vec![world.claim("ReachesTwo")],
+                clocks: Vec::new(),
+                replay: vec![data],
+            },
+            &mut owner,
+            &cancel,
+            None,
+        )
+        .expect("native denials settle without a competing authority");
+        for (index, record) in settled.records[0].iter().enumerate() {
+            assert_eq!(record.limits, limits.used());
+            let genuine = route == "genuine" || (route == "conflicting-limits" && index == 1);
+            if genuine {
+                assert!(
+                    matches!(record.value.native_value(), TerminalValue::Proved { .. }),
+                    "{route}/{index}: {:?}",
+                    record.value
+                );
+            } else {
+                assert!(
+                    matches!(record.value.native_value(), TerminalValue::Inconclusive(_)),
+                    "{route}/{index}: {:?}",
+                    record.value
+                );
+                assert_eq!(record.basis, SettlementBasis::Unsettled);
+                assert!(record.undefined.is_none());
+            }
+        }
+    }
+}
+
+#[trace("FR-1051-AC-42", "FR-1051-AC-43", "FR-170-AC-1")]
+#[test]
+fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let handoff = handoff_package(&world.package, world.packages());
+    let bare = handoff.bare();
+    let cancel = Cancel::new();
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let mut native = world.subject(AB, UNLIMITED);
+    let n = &mut native.simulation.limits.normalization;
+    n.declaration_records = 1_000_003;
+    n.derivation_facts = 1_000_019;
+    n.effective_declarations = 1_000_033;
+    n.dispatch_candidates = 1_000_037;
+    n.work_units = 1_000_000_007;
+    n.ancestor_steps = 1_000_039;
+    n.family_steps = 1_000_081;
+    n.intake.input_bytes = 8_000_009;
+    n.intake.sequence_maximum = 100_003;
+    native.simulation.limits.observation.document_bytes = 8_000_011;
+    native.simulation.limits.observation.objects_per_document = 100_019;
+    native.simulation.limits.observation.values_per_document = 1_000_099;
+    let input = PackageModelInput::of_with_native_budget(
+        &bare,
+        world.packages(),
+        native.simulation.limits.normalization,
+        &cancel,
+        None,
+    )
+    .unwrap();
+    let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
+    request.subject = fsl_eval::model_subject::ModelSubject {
+        simulation: native.simulation.clone(),
+        proof_bounds: native.proof_bounds.clone(),
+    };
+    let run = check_state_graph(request, &mut owner, &cancel).unwrap();
+    let instance = &run.items[0][0];
+    let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
+        panic!("the original native subject yields its genuine witness");
+    };
+    let evidence = GraphEvidence::Witness {
+        paths: paths
+            .iter()
+            .map(|path| (WitnessPath::Path(path.path.clone()), path.source.clone()))
+            .collect(),
+        over: vec![ModelInstance {
+            population: native.simulation.universes[0].population.clone(),
+            key: instance.over.as_ref().unwrap().object().as_str().to_owned(),
+        }],
+    };
+    for packaged in [false, true] {
+        for case in [
+            "genuine",
+            "competing-observation",
+            "original-observation-denial",
+            "zero-reader-denial",
+            "envelope-byte-denial",
+            "package-reader-denial",
+        ] {
+            let mut subject = fsl_eval::model_subject::ModelSubject {
+                simulation: native.simulation.clone(),
+                proof_bounds: native.proof_bounds.clone(),
+            };
+            if packaged {
+                subject.simulation.input = input.input();
+            }
+            if case == "original-observation-denial" {
+                subject.simulation.limits.observation.document_bytes = 0;
+            }
+            let selected = fsl_replay::checked_subject(&subject.simulation, Vec::new()).unwrap();
+            let original = world
+                .replay_data(
+                    world.claim("ReachesTwo"),
+                    &evidence,
+                    AB,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+                .unwrap();
+            let package_bytes = if packaged {
+                handoff.bytes.len()
+            } else {
+                let fsl_replay::TraceReplayRoute::Source {
+                    emission_selections: Ok(selections),
+                    ..
+                } = &original.route
+                else {
+                    panic!("the genuine source route retains its emission selection");
+                };
+                let provision = fsl_package::provide_package(
+                    &world.package,
+                    selections,
+                    selected.limits.emit,
+                    &cancel,
+                )
+                .expect("the original source selection emits its native package");
+                let fsl_package_base::AnalysisEmission::Complete(emission) = &provision.emission
+                else {
+                    panic!("the genuine source route has a complete native package");
+                };
+                emission.package().bytes().len()
+            };
+            let package_bytes = u64::try_from(package_bytes).expect("fixture bytes fit u64");
+            let reader_bound = package_bytes / 2;
+            assert!(reader_bound > 0);
+            let mut data = fsl_replay::GraphReplayData {
+                envelope: original.envelope,
+                route: if packaged {
+                    fsl_replay::TraceReplayRoute::Package {
+                        bytes: &handoff.bytes,
+                        supply: handoff.supply(),
+                    }
+                } else {
+                    original.route
+                },
+                limits: original.limits,
+                stage_limits: original.stage_limits,
+            };
+            if case == "competing-observation" {
+                data.stage_limits.insert(
+                    fsl_foundation::Setting::ObservationInputBytes
+                        .name()
+                        .to_owned(),
+                    8_000_013,
+                );
+            }
+            match case {
+                "zero-reader-denial" => data.limits.input_bytes = 0,
+                "envelope-byte-denial" => data.limits.input_bytes = package_bytes,
+                "package-reader-denial" => data.limits.input_bytes = reader_bound,
+                _ => {}
+            }
+            let result = data.check(
+                &selected,
+                Some(instance),
+                world.claim("ReachesTwo").occurrence().unwrap(),
+                None,
+                no_samples(),
+                &cancel,
+                &mut owner,
+            );
+            match case {
+                "genuine" => assert!(matches!(result.unwrap_or_else(|error| panic!("package={packaged}: {error:?}")).settlement, GraphReplaySettlement::Reproduced), "package={packaged}"),
+                "competing-observation" => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::AdmissionMismatch))), "package={packaged}: {result:?}"),
+                "package-reader-denial" | "zero-reader-denial" => {
+                    let error = result.expect_err("the original graph replay reader ceiling stops retention");
+                    assert_eq!(error.code(), fsl_foundation::Code::StageLimitExceeded);
+                    assert_eq!(error.cause(), Some("input-bytes-exceeded"));
+                    assert!(matches!(error, fsl_replay::ReplayRefusal::PackageWireRead(
+                        filament_canonical::ReadError::Limit(native)
+                    ) if native.kind == filament_canonical::LimitKind::InputBytes
+                        && native.bound == if case == "zero-reader-denial" { 0 } else { reader_bound }
+                        && native.required == package_bytes), "package={packaged}");
+                }
+                "envelope-byte-denial" => {
+                    let error = result.expect_err("the complete package fits before the larger request envelope refuses");
+                    assert!(matches!(error, fsl_replay::ReplayRefusal::Request(
+                        fsl_replay::ReplayRequestRefusal::BoundExceeded(native)
+                    ) if native.bound == package_bytes && native.actual > u128::from(package_bytes)), "package={packaged}: {error:?}");
+                }
+                _ => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Admission(_))), "the original observation denial precedes witness comparison, package={packaged}: {result:?}"),
+            }
+        }
+    }
 }
 
 /// FR-621-AC-25(k): the request's state constraint is carried into its proof
@@ -485,28 +764,16 @@ fn the_state_graph_request_constraint_reaches_instance_record_selection() {
         if state_constraint {
             request.reductions.constraint = Some("AllStates".to_owned());
         }
-        check_and_settle_state_graph(
-            request,
-            &mut graph_output_owner,
-            &Cancel::new(),
-            |_, _replay_owner| {
-                Ok(GraphReplayResult {
-                    settlement: GraphReplaySettlement::Reproduced,
-                    evaluated_predicates: Vec::new(),
-                    closure_nodes: None,
-                    first_target: None,
-                    unique_path: false,
-                })
-            },
-        )
-        .expect("the requested state-graph run settles")
-        .records
-        .into_iter()
-        .next()
-        .expect("one clause")
-        .into_iter()
-        .next()
-        .expect("one bound record")
+        world
+            .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+            .expect("the requested state-graph run settles")
+            .records
+            .into_iter()
+            .next()
+            .expect("one clause")
+            .into_iter()
+            .next()
+            .expect("one bound record")
     };
     let p = settle(false);
     let q = settle(true);
@@ -705,34 +972,50 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
         seed: None,
         retained: None,
     };
-    let baseline = run(request(), &mut graph_output_owner);
-    assert_eq!(baseline.items[0].len(), 2, "two actual native instances");
-    let calls = std::cell::Cell::new(0);
-    let error = check_and_settle_state_graph(
-        request(),
+    let original = run(request(), &mut graph_output_owner);
+    assert_eq!(original.items[0].len(), 2, "two actual native instances");
+    let native = request();
+    let checked = fsl_replay::checked_subject(
+        &native.subject.simulation,
+        native.subject.proof_bounds.clone(),
+    )
+    .expect("the original checked source");
+    let error = fsl_analyze::model_check::settle_state_graph_run(
+        original,
+        fsl_analyze::model_check::GraphRunSettlementRequest {
+            method: method(no_samples()),
+            subject: checked,
+            claims: vec![world.claim("ReachesTwo")],
+            clocks: native.temporal_clock_selections,
+            replay: vec![vec![
+                Err(crate::model_settle_support::allocation_refusal(7333)),
+                Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "later-instance-must-not-settle",
+                    ),
+                )),
+            ]],
+        },
         &mut graph_output_owner,
         &Cancel::new(),
-        |instance, _replay_owner| {
-            assert!(instance.over.is_some(), "a real population instance");
-            calls.set(calls.get() + 1);
-            Err(crate::model_settle_support::allocation_refusal(7333))
-        },
+        None,
     )
     .unwrap_err();
-    assert_eq!(
-        calls.get(),
-        1,
-        "no settlement or replay of the second instance after allocation failure"
-    );
-    let fsl_analyze::model_check::StateGraphPipelineRefusal::Engine(
-        fsl_analyze::model_check::ModelCheckRefusal::Admission(failure),
-    ) = error
+    let fsl_analyze::model_check::StateGraphPipelineRefusal::ReplayAllocation { original, record } =
+        error
     else {
         panic!("preserved resource admission")
     };
-    let fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) = *failure else {
-        panic!("allocation incomplete")
-    };
+    assert_eq!(
+        original
+            .over
+            .as_ref()
+            .expect("first native instance")
+            .object()
+            .as_str(),
+        "a"
+    );
     assert_eq!(
         record.catalog,
         fsl_foundation::diagnostic::ALLOCATION_FAILED
@@ -1014,13 +1297,9 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
             classes: vec![vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]],
         });
 
-    let symmetric_result = check_and_settle_state_graph(
-        symmetric_request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |_, _replay_owner| panic!("a reduced symmetry proof has no evidence to replay"),
-    )
-    .expect("symmetry engine and settlement complete");
+    let symmetric_result = symmetric
+        .settle_requested_graph(symmetric_request, &mut graph_output_owner, &Cancel::new())
+        .expect("symmetry engine and settlement complete");
     let symmetric_instance = &symmetric_result.run.items[0][0];
     let StateGraphOutcome::HoldsReduced {
         reductions,
@@ -1069,13 +1348,9 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         vec![symmetric.item("AlwaysReachesTwo")],
         no_samples(),
     );
-    let exhaustive = check_and_settle_state_graph(
-        exhaustive_request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |_, _replay_owner| panic!("an exhaustive Holds proof carries no replay evidence"),
-    )
-    .expect("unreduced engine and certificate settlement complete");
+    let exhaustive = symmetric
+        .settle_requested_graph(exhaustive_request, &mut graph_output_owner, &Cancel::new())
+        .expect("unreduced engine and certificate settlement complete");
     assert!(matches!(
         exhaustive.run.items[0][0].outcome,
         StateGraphOutcome::Holds { .. }
@@ -1106,54 +1381,9 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         no_samples(),
     );
     por_request.reductions.partial_order = true;
-    let mut replayed_paths = Vec::new();
-    let por_result = check_and_settle_state_graph(
-        por_request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |instance, replay_owner| {
-            let StateGraphOutcome::HoldsReduced {
-                witnesses: Some(paths),
-                ..
-            } = &instance.outcome
-            else {
-                panic!("the engine emits a reduced POR witness")
-            };
-            for witness in paths {
-                let replay = por.replay_witness(
-                    por.claim("ReachesTwo"),
-                    Some(binding.clone()),
-                    witness.path.clone(),
-                    witness.source.clone(),
-                    &["a", "b", "c"],
-                    replay_owner,
-                );
-                assert!(matches!(
-                    &(replay.settlement),
-                    GraphReplaySettlement::Reproduced
-                ));
-                assert_eq!(
-                    replay.evaluated_predicates,
-                    [(
-                        filament_checked::model::state_graph::PredicateRole::Target,
-                        true
-                    )]
-                );
-                replayed_paths.push(witness.path.clone());
-            }
-            Ok(GraphReplayResult {
-                settlement: GraphReplaySettlement::Reproduced,
-                evaluated_predicates: vec![(
-                    filament_checked::model::state_graph::PredicateRole::Target,
-                    true,
-                )],
-                closure_nodes: None,
-                first_target: None,
-                unique_path: false,
-            })
-        },
-    )
-    .expect("POR engine, replay, and settlement complete");
+    let por_result = por
+        .settle_requested_graph(por_request, &mut graph_output_owner, &Cancel::new())
+        .expect("POR engine, replay, and settlement complete");
     let por_instance = &por_result.run.items[0][0];
     let StateGraphOutcome::HoldsReduced {
         reductions,
@@ -1163,10 +1393,27 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         panic!("the engine emits the expected POR result with witnesses")
     };
     assert_eq!(paths.len(), 1);
-    assert_eq!(
-        replayed_paths,
-        paths.iter().map(|w| w.path.clone()).collect::<Vec<_>>()
-    );
+    for witness in paths {
+        let replay = por.replay_witness(
+            por.claim("ReachesTwo"),
+            Some(binding.clone()),
+            witness.path.clone(),
+            witness.source.clone(),
+            &["a", "b", "c"],
+            &mut graph_output_owner,
+        );
+        assert!(matches!(
+            replay.settlement,
+            GraphReplaySettlement::Reproduced
+        ));
+        assert_eq!(
+            replay.evaluated_predicates,
+            [(
+                filament_checked::model::state_graph::PredicateRole::Target,
+                true,
+            )]
+        );
+    }
     assert_eq!(
         reductions,
         &[AppliedReduction::PartialOrder {
@@ -1201,13 +1448,9 @@ fn the_pipeline_settles_non_preserving_reduction_before_expansion() {
     let mut request = world.request(&["j"], vec![world.item("InOneWay")], no_samples());
     request.reductions.partial_order = true;
 
-    let settled = check_and_settle_state_graph(
-        request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |_, _replay_owner| panic!("a refusal before exploration has no evidence to replay"),
-    )
-    .expect("the request is settled");
+    let settled = world
+        .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+        .expect("the request is settled");
     assert!(settled.run.graph.nodes.is_empty());
     assert!(matches!(
         settled.records[0][0].value.native_value(),
@@ -1259,17 +1502,14 @@ fn accepted_certificates_settle_proved_certified() {
             .collect::<Vec<_>>(),
         sampled
     );
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "ReachesTwo",
         &mut instance,
         limits,
-        &mut replays,
         &mut graph_output_owner,
     );
-    assert_eq!(replays, 1, "the witness is replayed once");
     crate::state_graph::assert_terminal_fields(
         &(record.value),
         &(TerminalValue::Proved {
@@ -1323,14 +1563,12 @@ fn accepted_certificates_settle_proved_certified() {
         game.request(&["g"], vec![game.item("Guarded")], no_samples()),
         &mut graph_output_owner,
     );
-    let mut replays = 0;
     let record = settle(
         &game,
         &["g"],
         "Guarded",
         &mut OwnedInstance::in_slot(&mut result.items[0], 0),
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
@@ -1354,7 +1592,6 @@ fn accepted_certificates_settle_proved_certified() {
         "InOneWay",
         &mut OwnedInstance::in_slot(&mut result.items[0], 0),
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
@@ -1363,7 +1600,6 @@ fn accepted_certificates_settle_proved_certified() {
         &mut graph_output_owner,
     );
     assert_eq!(record.basis, SettlementBasis::ClosedScope);
-    assert_eq!(replays, 0, "a `Holds` outcome carries no evidence");
 }
 
 /// FR-169-AC-9: a reduced state-graph proof keeps its reduction provenance
@@ -1396,14 +1632,12 @@ fn a_reduced_holds_outcome_settles_uncertified_with_its_reductions() {
     };
     let mut reduced = with_outcome(&mut instance, reduced_outcome);
 
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "ReachesTwo",
         &mut reduced,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
 
@@ -1416,7 +1650,6 @@ fn a_reduced_holds_outcome_settles_uncertified_with_its_reductions() {
         &mut graph_output_owner,
     );
     assert_eq!(record.basis, SettlementBasis::ClosedScope);
-    assert_eq!(replays, 0, "a reduced proof carries no replayed witness");
 
     let (mut terminal, record) = fsl_replay::TerminalRecord::of_state_graph(
         fsl_foundation::RequestIndex::new(3),
@@ -1466,14 +1699,12 @@ fn a_non_preserving_state_graph_reduction_settles_with_its_form() {
     };
     let mut rejected = with_outcome(&mut instance, rejected_outcome);
 
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "ReachesTwo",
         &mut rejected,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
 
@@ -1485,7 +1716,6 @@ fn a_non_preserving_state_graph_reduction_settles_with_its_form() {
         })),
         &mut graph_output_owner,
     );
-    assert_eq!(replays, 0, "a refused reduction has no evidence to replay");
 }
 
 /// FR-169-AC-10 (settlement half): AC-9's `ReachesTwo` outcome with its
@@ -1515,7 +1745,6 @@ fn altered_rank_certificates_never_settle_proved() {
         panic!("witnessed: {:?}", instance.outcome);
     };
     let ranks = ranks_of(certificate);
-    let mut replays = 0;
 
     let removed = config(&world, 2, 2);
     let closure = certificate
@@ -1539,7 +1768,6 @@ fn altered_rank_certificates_never_settle_proved() {
             "ReachesTwo",
             &mut with_certificate(&mut instance, certificate),
             limits,
-            &mut replays,
             &mut graph_output_owner,
         )
     };
@@ -1593,7 +1821,6 @@ fn altered_rank_certificates_never_settle_proved() {
         (reached.limit.setting(), reached.value),
         ("model_check.max_states", 2)
     );
-    assert_eq!(replays, 0, "no witness of a rejected certificate replays");
 }
 
 /// FR-169-AC-10 (settlement half): a hand-built `Witnessed` outcome for
@@ -1640,7 +1867,6 @@ fn undefined_and_altered_count_certificates_never_settle_proved() {
         walks_stopped: 0,
         boundary_states: 0,
     });
-    let mut replays = 0;
     assert_rejected(
         &settle(
             &world,
@@ -1648,7 +1874,6 @@ fn undefined_and_altered_count_certificates_never_settle_proved() {
             "Divides",
             &mut hand_built,
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         ),
         CertificateRule::PredicateUndefined,
@@ -1696,7 +1921,6 @@ fn undefined_and_altered_count_certificates_never_settle_proved() {
             "InOneWay",
             &mut all_one,
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         ),
         CertificateRule::CountBroken,
@@ -1735,13 +1959,11 @@ fn undefined_and_altered_count_certificates_never_settle_proved() {
             "InOneWay",
             &mut with_certificate(&mut instance, reversed),
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         ),
         CertificateRule::OrderBroken,
         first_not_to,
     );
-    assert_eq!(replays, 0);
 }
 
 /// FR-169-AC-11 (settlement half): §7.1's subject with universe `{a}`,
@@ -1782,7 +2004,6 @@ fn a_bad_state_certificate_settles_certificate_rejected() {
         walks_stopped: 0,
         boundary_states: 0,
     });
-    let mut replays = 0;
     assert_rejected(
         &settle(
             &world,
@@ -1790,13 +2011,11 @@ fn a_bad_state_certificate_settles_certificate_rejected() {
             "ReachesTwo",
             &mut instance,
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         ),
         CertificateRule::BadState,
         va(2),
     );
-    assert_eq!(replays, 0);
 }
 
 /// FR-169-AC-8: FR-168-AC-8's `WitnessedUnchecked` outcome (`ReachesTwo`,
@@ -1832,17 +2051,14 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
     };
     let sources: Vec<WitnessSource> = paths.iter().map(|path| path.source.clone()).collect();
     assert!(matches!(sources[..], [WitnessSource::Sampled(_)]));
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "ReachesTwo",
         &mut instance,
         limits,
-        &mut replays,
         &mut graph_output_owner,
     );
-    assert_eq!(replays, 1);
     crate::state_graph::assert_terminal_fields(
         &(record.value),
         &(TerminalValue::Inconclusive(InconclusiveCause::WellDefinednessUnchecked { sources })),
@@ -1887,10 +2103,8 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
         "ReachesTwo",
         &mut instance,
         limits,
-        &mut replays,
         &mut graph_output_owner,
     );
-    assert_eq!(replays, 1, "`NoDecision` carries no evidence");
     crate::state_graph::assert_terminal_fields(
         &(record.value),
         &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -1912,7 +2126,7 @@ fn assert_refuted(record: &StateGraphRecord, basis: SettlementBasis) {
     assert!(matches!(
         (record.value).native_value(),
         TerminalValue::Refuted
-    ));
+    ), "{:?}", record.value);
     assert_eq!(
         (record.label, record.basis, record.execution, record.truth),
         (
@@ -1944,14 +2158,12 @@ fn an_explored_witness_proves_and_a_replayed_trap_refutes() {
         world.request(AB, vec![world.item("ReachesTwo")], no_samples()),
         &mut graph_output_owner,
     );
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "ReachesTwo",
         &mut OwnedInstance::in_slot(&mut result.items[0], 0),
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
@@ -1980,11 +2192,9 @@ fn an_explored_witness_proves_and_a_replayed_trap_refutes() {
         "ReachesThree",
         &mut trapped,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
     assert_refuted(&record, SettlementBasis::ClosedScope);
-    assert_eq!(replays, 2, "the witness and the trap each replay once");
 }
 
 /// FR-169-AC-1, AC-3: §7.2's `CanStillWin` returns `Trapped` at `Lost` and
@@ -2007,7 +2217,6 @@ fn a_replayed_trap_and_path_pair_refute() {
     );
     let mut trapped = OwnedInstance::in_slot(&mut result.items[0], 0);
     assert!(matches!(trapped.outcome, StateGraphOutcome::Trapped { .. }));
-    let mut replays = 0;
     assert_refuted(
         &settle(
             &game,
@@ -2015,7 +2224,6 @@ fn a_replayed_trap_and_path_pair_refute() {
             "CanStillWin",
             &mut trapped,
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         ),
         SettlementBasis::ClosedScope,
@@ -2035,12 +2243,10 @@ fn a_replayed_trap_and_path_pair_refute() {
             "InOneWay",
             &mut pair,
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         ),
         SettlementBasis::DecisiveCounterexample,
     );
-    assert_eq!(replays, 2);
 }
 
 /// FR-169-AC-1, AC-4: FR-168-AC-4's game under horizon 3: the trap at
@@ -2089,14 +2295,12 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
         },
         ..Settling::of(no_samples())
     };
-    let mut replays = 0;
     let trap = settle_with(
         &game,
         &["g"],
         "CanStillWin",
         &mut OwnedInstance::in_slot(&mut result.items[0], 0),
         &mut horizon,
-        &mut replays,
         &mut graph_output_owner,
     );
     assert_refuted(&trap, SettlementBasis::ClosedScope);
@@ -2106,7 +2310,6 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
         "Fifty",
         &mut OwnedInstance::in_slot(&mut result.items[1], 0),
         &mut horizon,
-        &mut replays,
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
@@ -2139,7 +2342,6 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
         "ReachesTwo",
         &mut OwnedInstance::in_slot(&mut result.items[0], 0),
         limits,
-        &mut replays,
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
@@ -2182,7 +2384,6 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
             "ReachesThree",
             &mut undecided,
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         )
         .value),
@@ -2212,14 +2413,12 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
             "ReachesTwo",
             &mut none,
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         )
         .value),
         &(TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)),
         &mut graph_output_owner,
     );
-    assert_eq!(replays, 1, "only the trap carries evidence");
 }
 
 /// FR-169-AC-19: a completed `NoDecision` with a `ConstraintBoundary` open
@@ -2240,7 +2439,6 @@ fn a_boundary_open_cause_settles_constraint_reached_after_an_undecided_one() {
         world.request(AB, vec![world.item("ReachesTwo")], no_samples()),
         &mut graph_output_owner,
     );
-    let mut replays = 0;
     for (open, expected_boundary_states) in [
         (vec![OpenCause::ConstraintBoundary], Some(2)),
         (
@@ -2265,7 +2463,6 @@ fn a_boundary_open_cause_settles_constraint_reached_after_an_undecided_one() {
             "ReachesTwo",
             &mut instance,
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         );
         match (expected_boundary_states, record.value.native_value()) {
@@ -2283,7 +2480,6 @@ fn a_boundary_open_cause_settles_constraint_reached_after_an_undecided_one() {
             (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
         );
     }
-    assert_eq!(replays, 0);
 }
 
 /// FR-255-AC-44: a one-byte retention allowance stops a state-graph run
@@ -2339,39 +2535,42 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
     );
 }
 
-/// FR-169-AC-1, AC-5: a `Witnessed` outcome whose replay settles
-/// `inconclusive` settles `inconclusive`, `ReplayParity`, never `proved`; a
-/// `Trapped` outcome whose replay a limit stops settles `incomplete`,
-/// `LimitReached`, naming the limit and its value.
-#[trace("TC-594", "FR-169-AC-1", "FR-169-AC-5")]
+/// A real path ending at zero cannot witness the claim that its endpoint is two.
+#[trace("TC-594", "FR-169-AC-1")]
 #[test]
-fn a_disagreeing_or_stopped_replay_never_settles_decisively() {
+fn a_candidate_with_the_wrong_witness_target_never_settles_decisively() {
     let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
+    let reaches_zero = "possible ReachesZero using v over (c: Config::ConfigVersion) { c.versionNumber = 0 }\n";
+    let world = config_world(&format!("{REACHES_TWO}{reaches_zero}"), &[(0, 0)]);
     let mut result = run(
         world.request(AB, vec![world.item("ReachesTwo")], no_samples()),
         &mut graph_output_owner,
     );
-    let disagrees = DisagreementCause::Verdicts {
-        proved: ReplayResultVerdict::from_category(Category::Success),
-        replayed: ReplayResultVerdict::from_category(Category::Violation),
+    let other = run(
+        world.request(AB, vec![world.item("ReachesZero")], no_samples()),
+        &mut graph_output_owner,
+    );
+    let StateGraphOutcome::Witnessed {
+        paths: to_zero, ..
+    } = &other.items[0][0].outcome
+    else {
+        panic!("the native path to zero is a witness for its own claim");
     };
-    let mut replays = 0;
-    let record = settle_with(
+    let StateGraphOutcome::Witnessed { paths, .. } = &mut result.items[0][0].outcome else {
+        panic!("the native claim has its intact certificate");
+    };
+    *paths = to_zero.clone();
+    let record = settle(
         &world,
         AB,
         "ReachesTwo",
         &mut OwnedInstance::in_slot(&mut result.items[0], 0),
-        &mut Settling {
-            replay: Some(GraphReplaySettlement::Inconclusive(disagrees)),
-            ..Settling::of(no_samples())
-        },
-        &mut replays,
+        no_samples(),
         &mut graph_output_owner,
     );
     let TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(DisagreementCause::Verdicts {
@@ -2390,45 +2589,6 @@ fn a_disagreeing_or_stopped_replay_never_settles_decisively() {
         ReplayResultVerdict::from_category(Category::Violation)
     );
     assert_eq!(record.label, ResultLabel::Inconclusive);
-
-    let reached = ReachedLimit {
-        limit: ModelCheckLimit::MaxStates,
-        value: 4,
-    };
-    let mut result = run(
-        world.request(AB, vec![world.item("ReachesThree")], no_samples()),
-        &mut graph_output_owner,
-    );
-    let record = settle_with(
-        &world,
-        AB,
-        "ReachesThree",
-        &mut OwnedInstance::in_slot(&mut result.items[0], 0),
-        &mut Settling {
-            replay: Some(GraphReplaySettlement::Stopped(reached)),
-            ..Settling::of(no_samples())
-        },
-        &mut replays,
-        &mut graph_output_owner,
-    );
-    crate::state_graph::assert_terminal_fields(
-        &(record.value),
-        &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 4,
-            required: None,
-        })),
-        &mut graph_output_owner,
-    );
-    assert_eq!(
-        (record.label, record.execution, record.limit_reached),
-        (
-            ResultLabel::Failed,
-            Execution::ResourceIncomplete,
-            Some(reached)
-        )
-    );
-    assert_eq!(replays, 2);
 }
 
 /// FR-169-AC-16 (TC-594): a claim with no FR-125 instances gets one
@@ -2462,14 +2622,12 @@ fn a_claim_with_no_instances_settles_no_instance_without_exploration() {
         &mut graph_output_owner,
     );
 
-    let mut replays = 0;
     let record = settle(
         &world,
         &[],
         "ReachesTwo",
         &mut marker,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
@@ -2486,7 +2644,6 @@ fn a_claim_with_no_instances_settles_no_instance_without_exploration() {
     assert_eq!(record.method, EXPLICIT_STATE);
     assert_eq!(record.seed, DEFAULT_WITNESS_SEED);
     assert_eq!(record.walks_stopped, 0);
-    assert_eq!(replays, 0, "NoInstance carries no evidence to replay");
 }
 
 /// FR-169-AC-14 (TC-1197): a malformed closure certificate settles
@@ -2517,17 +2674,14 @@ fn a_malformed_state_graph_certificate_settles_inconclusive() {
     let duplicate_state = certificate.closure[0].clone();
     certificate.closure[1] = duplicate_state.clone();
 
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "ReachesTwo",
         &mut malformed,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
-    assert_eq!(replays, 0);
     assert_eq!(record.label, ResultLabel::Inconclusive);
     assert_eq!(record.basis, SettlementBasis::Unsettled);
     assert!(matches!(record.value.native_value(),
@@ -2566,17 +2720,14 @@ fn a_certificate_with_the_other_forms_list_settles_inconclusive() {
     let closure_state_zero = certificate.closure[0].clone();
     certificate.counts.push((0, 1, 0));
 
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "ReachesTwo",
         &mut malformed,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
-    assert_eq!(replays, 0);
     assert_eq!(record.label, ResultLabel::Inconclusive);
     assert_eq!(record.basis, SettlementBasis::Unsettled);
     assert!(matches!(record.value.native_value(),
@@ -2641,17 +2792,14 @@ fn each_malformed_certificate_variant_settles_before_replay() {
 
     for (candidate, locus) in variants {
         let mut instance = with_certificate(&mut original, candidate);
-        let mut replays = 0;
         let record = settle(
             &world,
             AB,
             "ReachesTwo",
             &mut instance,
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         );
-        assert_eq!(replays, 0);
         let (form, written) = written_locus(&locus);
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
             record.value.native_value()
@@ -2688,17 +2836,14 @@ fn each_malformed_certificate_variant_settles_before_replay() {
     let expected_count_locus = certificate.closure[count_index].clone();
     let expected_count_wire = state_locus(&certificate.closure[count_index]);
     let mut instance = with_certificate(&mut original, bad_count);
-    let mut replays = 0;
     let record = settle(
         &sequenced,
         &["j"],
         "InOneWay",
         &mut instance,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
-    assert_eq!(replays, 0);
     assert_rejected(&record, CertificateRule::Malformed, expected_count_locus);
     assert_written_rejection(
         record.value,
@@ -2756,17 +2901,14 @@ fn wrong_form_list_variants_settle_rejected_and_empty_lists_settle_proved() {
         (out_of_range, CertificateLocus::Entry { index: 9 }),
     ] {
         let mut instance = with_certificate(&mut original, candidate);
-        let mut replays = 0;
         let record = settle(
             &world,
             AB,
             "ReachesTwo",
             &mut instance,
             no_samples(),
-            &mut replays,
             &mut graph_output_owner,
         );
-        assert_eq!(replays, 0);
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
             record.value.native_value()
         else {
@@ -2779,14 +2921,12 @@ fn wrong_form_list_variants_settle_rejected_and_empty_lists_settle_proved() {
             (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
         );
     }
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "ReachesTwo",
         &mut original,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
     assert_eq!(record.label, ResultLabel::Proved);
@@ -2811,28 +2951,23 @@ fn wrong_form_list_variants_settle_rejected_and_empty_lists_settle_proved() {
     wrong_form.ranks.push((0, 0));
     let expected_form_locus = certificate.closure[0].clone();
     let mut instance = with_certificate(&mut original, wrong_form);
-    let mut replays = 0;
     let record = settle(
         &sequenced,
         &["j"],
         "InOneWay",
         &mut instance,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
-    assert_eq!(replays, 0);
     assert_rejected(&record, CertificateRule::Malformed, expected_form_locus);
 
     drop(instance);
-    let mut replays = 0;
     let record = settle(
         &sequenced,
         &["j"],
         "InOneWay",
         &mut original,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
     assert_eq!(record.label, ResultLabel::Proved);
@@ -2858,22 +2993,19 @@ fn an_undefined_target_settles_refuted_with_its_site() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let world = config_kernel_world(DIVIDES, &[(0, 0)]);
+    let world = config_replayable_kernel_world("", DIVIDES, AB, &[vec![0, 0]]);
     let mut result = run(
         world.request(AB, vec![world.item("Divides")], no_samples()),
         &mut graph_output_owner,
     );
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "Divides",
         &mut OwnedInstance::in_slot(&mut result.items[0], 0),
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
-    assert_eq!(replays, 1);
     assert_refuted(&record, SettlementBasis::DecisiveCounterexample);
     let undefined = record.undefined.expect("the record names the site");
     assert_eq!(undefined.state_key.clone(), config(&world, 2, 0));
@@ -2897,7 +3029,7 @@ fn a_sampled_witness_never_hides_an_undefined_refutation() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let world = config_kernel_world(&format!("{REACHES_TWO}{DIVIDES}"), &[(0, 0)]);
+    let world = config_replayable_kernel_world("", &format!("{REACHES_TWO}{DIVIDES}"), AB, &[vec![0, 0]]);
     let limits = ModelCheckLimits::default();
     let mut result = run(
         world.request(AB, vec![world.item("Divides")], limits),
@@ -2905,14 +3037,12 @@ fn a_sampled_witness_never_hides_an_undefined_refutation() {
     );
     let mut undefined = OwnedInstance::in_slot(&mut result.items[0], 0);
     assert!(matches!(undefined.sampled.as_slice(), [Some(_)]));
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "Divides",
         &mut undefined,
         limits,
-        &mut replays,
         &mut graph_output_owner,
     );
     assert_refuted(&record, SettlementBasis::DecisiveCounterexample);
@@ -2928,7 +3058,6 @@ fn a_sampled_witness_never_hides_an_undefined_refutation() {
         "ReachesTwo",
         &mut OwnedInstance::in_slot(&mut result.items[0], 0),
         limits,
-        &mut replays,
         &mut graph_output_owner,
     );
     let TerminalValue::Proved {
@@ -2971,21 +3100,18 @@ fn a_witnessed_outcome_missing_a_witness_never_settles_proved() {
         certificate: certificate.clone(),
     };
     let mut empty = with_outcome(&mut instance, empty_outcome);
-    let mut replays = 0;
     let record = settle(
         &world,
         AB,
         "ReachesTwo",
         &mut empty,
         no_samples(),
-        &mut replays,
         &mut graph_output_owner,
     );
     assert!(matches!(
         (record.value).native_value(),
         TerminalValue::Failed
     ));
-    assert_eq!(replays, 0);
 }
 
 /// FR-410-AC-3 (settlement half): a request whose claim triple does not
@@ -3012,29 +3138,28 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
         &mut graph_output_owner,
     );
     let mut instance = OwnedInstance::in_slot(&mut result.items[0], 0);
-    let mut replays = 0;
     let foreign_subject = foreign.subject(AB, UNLIMITED);
+    let checked = fsl_replay::checked_subject(
+        &foreign_subject.simulation,
+        foreign_subject.proof_bounds.clone(),
+    )
+    .expect("the selected foreign owner");
     let record = transact(&mut instance, |native| {
         settle_state_graph(
             native,
-            StateGraphSettlementContext::new(
-                &method(ModelCheckLimits::default()),
-                &foreign_subject,
-                world.claim("ReachesTwo"),
-                &[],
-            ),
-            &mut graph_output_owner,
-            &Cancel::new(),
-            |_, _replay_owner| {
-                replays += 1;
-                Ok(GraphReplayResult {
-                    settlement: GraphReplaySettlement::Reproduced,
-                    evaluated_predicates: Vec::new(),
-                    closure_nodes: None,
-                    first_target: None,
-                    unique_path: false,
-                })
+            fsl_replay::GraphSettlementRequest {
+                context: StateGraphSettlementContext::new(
+                    &method(ModelCheckLimits::default()),
+                    &checked,
+                    world.claim("ReachesTwo"),
+                    &[],
+                ),
+                cancel: &Cancel::new(),
+                replay: Err(fsl_replay::ReplayRefusal::Cancelled(
+                    filament_exact::CancelCause::Requested,
+                )),
             },
+            &mut graph_output_owner,
         )
     })
     .expect("the fixture native construction succeeds");
@@ -3042,7 +3167,6 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
         (record.value).native_value(),
         TerminalValue::Failed
     ));
-    assert_eq!(replays, 0);
 }
 
 /// QSL-1108 (SR-17236 FND-002): a request whose handle is cancelled before
@@ -3068,7 +3192,6 @@ fn a_cancelled_request_settles_incomplete_before_any_replay() {
         &mut graph_output_owner,
     );
     let mut instance = OwnedInstance::in_slot(&mut result.items[0], 0);
-    let mut replays = 0;
     let mut live = Settling::of(no_samples());
     let proved = settle_with(
         &world,
@@ -3076,7 +3199,6 @@ fn a_cancelled_request_settles_incomplete_before_any_replay() {
         "ReachesTwo",
         &mut instance,
         &mut live,
-        &mut replays,
         &mut graph_output_owner,
     );
     assert!(
@@ -3084,18 +3206,15 @@ fn a_cancelled_request_settles_incomplete_before_any_replay() {
         "the same request proves when it is not cancelled: {:?}",
         proved.value
     );
-    assert_eq!(replays, 1);
 
     let mut cancelled = Settling::of(no_samples());
     cancelled.cancel.cancel(CancelCause::Requested);
-    let mut replays = 0;
     let record = settle_with(
         &world,
         AB,
         "ReachesTwo",
         &mut instance,
         &mut cancelled,
-        &mut replays,
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
@@ -3106,7 +3225,6 @@ fn a_cancelled_request_settles_incomplete_before_any_replay() {
         &mut graph_output_owner,
     );
     assert_eq!(record.execution, Execution::ResourceIncomplete);
-    assert_eq!(replays, 0);
 }
 
 /// Replace the evidence of the instance at `key` with a witness whose path
@@ -3195,7 +3313,7 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
     };
     for (altered, other) in [(alter_a as AlterEvidence, "62"), (alter_b, "61")] {
         let (value, decided) = item((3, 3), altered);
-        assert!(matches!(value.native_value(), TerminalValue::Refuted));
+        assert!(matches!(value.native_value(), TerminalValue::Refuted), "{value:?}");
         assert_eq!(decided, Some(other.to_owned()));
     }
     for (starts, altered) in [((3, 0), alter_a as AlterEvidence), ((0, 3), alter_b)] {
@@ -3203,9 +3321,7 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
         assert!(
             matches!(
                 value.native_value(),
-                TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-                    DisagreementCause::Verdicts { .. }
-                ))
+                TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
             ),
             "{starts:?}: {value:?}"
         );
@@ -3252,26 +3368,48 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
                 artifact_bytes: bound,
                 ..fsl_package::V2ReadLimits::bounded(0)
             });
+        let checked =
+            fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                .expect("the original owner with its configured reader ceiling");
         transact(&mut instance, |native| {
+            let StateGraphOutcome::Witnessed { paths, .. } = &native.outcome else {
+                panic!("the native possible claim has its genuine witness");
+            };
+            let evidence = GraphEvidence::Witness {
+                paths: paths
+                    .iter()
+                    .map(|path| (WitnessPath::Path(path.path.clone()), path.source.clone()))
+                    .collect(),
+                over: native
+                    .over
+                    .as_ref()
+                    .map(|reference| ModelInstance {
+                        population: subject.simulation.universes[0].population.clone(),
+                        key: reference.object().as_str().to_owned(),
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            let replay = world.replay_data(
+                world.claim("ReachesTwo"),
+                &evidence,
+                AB,
+                fsl_replay::ReplayLimits::default(),
+                &mut graph_output_owner,
+            );
             settle_state_graph(
                 native,
-                StateGraphSettlementContext::new(
-                    &method(no_samples()),
-                    &subject,
-                    world.claim("ReachesTwo"),
-                    &crate::fill::tcb_01_event_position_selection(&world.package),
-                ),
-                &mut graph_output_owner,
-                &Cancel::new(),
-                |_, _replay_owner| {
-                    Ok(GraphReplayResult {
-                        settlement: GraphReplaySettlement::Reproduced,
-                        evaluated_predicates: Vec::new(),
-                        closure_nodes: None,
-                        first_target: None,
-                        unique_path: false,
-                    })
+                fsl_replay::GraphSettlementRequest {
+                    context: StateGraphSettlementContext::new(
+                        &method(no_samples()),
+                        &checked,
+                        world.claim("ReachesTwo"),
+                        &crate::fill::tcb_01_event_position_selection(&world.package),
+                    ),
+                    replay,
+                    cancel: &Cancel::new(),
                 },
+                &mut graph_output_owner,
             )
         })
         .expect("the fixture native construction succeeds")

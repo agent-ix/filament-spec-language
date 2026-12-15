@@ -2,7 +2,6 @@
 //! Public native-run admission of systems model interface bindings.
 
 use fsl_command::command;
-use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -57,10 +56,8 @@ fn systems_interface_public_native_run() {
             ),
             Err(error) => {
                 let document: serde_json::Value = serde_json::from_slice(
-                    &fsl_command::outcome_format::outcome_document_bytes(
-                        &error.outcome_document(Operation::Execute),
-                    )
-                    .expect("typed refusal outcome writes"),
+                    &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                        .expect("typed refusal outcome writes"),
                 )
                 .expect("typed refusal outcome");
                 (error.category().exit_code(), document)

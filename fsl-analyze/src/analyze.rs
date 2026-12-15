@@ -82,7 +82,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ExpansionLimits, SubjectRunLimits};
 use fsl_eval::simulation::protocol::ProtocolTransition;
-use fsl_foundation::budget::{Budget, DiagnosticBudget, DiagnosticGrant};
+use fsl_foundation::budget::{Budget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
@@ -111,8 +111,8 @@ use crate::engine_kernel::admission_refusal::admission_refusal;
 pub use crate::engine_kernel::claim_identity::claim_identity;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
-    read_package, replay_protocol_over, request_and_envelope, request_and_envelope_model_subject,
-    ProtocolReplayInputs, ReplayShape, WireParts,
+    acquire_clock_selections, clock_selections, read_package, request_and_envelope,
+    request_and_envelope_model_subject, trace_replay_data, ReplayShape, WireParts,
 };
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
@@ -155,7 +155,7 @@ pub use items::settle_protocol_item_retaining_native;
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
-    ModelItem, ProtocolItem, ProtocolReplayFn, RefinementReplayFn, TimedItem, TimedRefinementItem,
+    ModelItem, ProtocolItem, TimedItem, TimedRefinementItem,
 };
 pub use operation_contract_item::contract_item;
 pub(crate) use operation_contract_item::{
@@ -916,16 +916,9 @@ fn replay_documents(
     Ok(output)
 }
 
-/// The analysis-item engine settings a caller can pass to `analyze`, and to
-/// `monitor` beside routed `items`, that the item adapters enforce (FR-255
-/// "Lifecycle caller-limit coverage"). A setting joins this list when its
-/// engine reads the caller's bound. `certificate_check.max_rank` is the one
-/// exception: it is accepted and carried in [`EngineBounds`], but no engine
-/// in this repository reads it yet (FR-255 states only that it is carried).
-/// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 48] = [
-    Setting::IdentityInputBytes,
-    Setting::ExpansionMaxCandidates,
+/// Model bounds recorded as exact FR-331 accounting counts. Byte allowances
+/// belong outside this group even when enforced by the same engine.
+const MODEL_CHECK_COUNTS: [Setting; 10] = [
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
@@ -936,43 +929,61 @@ pub const ENGINE_SETTINGS: [Setting; 48] = [
     Setting::ModelCheckMaxLiveInstances,
     Setting::ModelCheckMaxStoreBuffer,
     Setting::ModelCheckMaxMessages,
-    Setting::HybridMaxSolverSteps,
-    Setting::HybridMaxSolverTime,
-    Setting::CertificateCheckMaxCertificateEdges,
-    Setting::CertificateCheckMaxCertificateBytes,
-    Setting::CertificateCheckMaxWorkingBytes,
-    Setting::SmtEncodingMaxConstants,
-    Setting::SmtEncodingMaxApplications,
-    Setting::SmtEncodingMaxMonitorAtoms,
-    Setting::SmtEncodingMaxMonitorStates,
-    Setting::SmtEncodingMaxCandidates,
-    Setting::SmtEncodingMaxScriptBytes,
-    Setting::ZoneCheckMaxSymbolicStates,
-    Setting::ZoneCheckMaxSymbolicTransitions,
-    Setting::ZoneCheckMaxAutomatonStates,
-    Setting::ZoneCheckMaxZoneBytes,
-    Setting::ZoneCheckMaxCheckWork,
-    Setting::AnalysisRetainedBytes,
-    Setting::SimulationMaxSteps,
-    Setting::ScheduleMaxDemandPoints,
-    Setting::ExactProbMaxStates,
-    Setting::ExactProbMaxTransitions,
-    Setting::ExactProbMaxAutomatonStates,
-    Setting::ExactProbMaxIterations,
-    Setting::ExactProbPrecisionBits,
-    Setting::ExactProbMaxPrecisionBits,
-    Setting::ExactProbMaxRationalBits,
-    Setting::ExactProbMaxPolicyIterations,
-    Setting::ExactProbMaxWitnessPaths,
-    Setting::ExactProbMaxClocks,
-    Setting::ExactProbMaxClockScale,
-    Setting::ExactProbMaxClockCap,
-    Setting::StatisticalMaxSamples,
-    Setting::StatisticalMaxDraws,
-    Setting::StatisticalMaxCycleSteps,
-    Setting::StatisticalMaxSampleSteps,
-    Setting::CertificateCheckMaxRank,
 ];
+
+/// The analysis-item engine settings a caller can pass to `analyze`, and to
+/// `monitor` beside routed `items`, that the item adapters enforce (FR-255
+/// "Lifecycle caller-limit coverage"). A setting joins this list when its
+/// engine reads the caller's bound. `certificate_check.max_rank` is the one
+/// exception: it is accepted and carried in [`EngineBounds`], but no engine
+/// in this repository reads it yet (FR-255 states only that it is carried).
+/// `plan_search.*` is never listed: neither operation executes it.
+pub const ENGINE_SETTINGS: [Setting; 48] = {
+    let mut settings = [Setting::IdentityInputBytes; 48];
+    settings[1] = Setting::ExpansionMaxCandidates;
+    let (_, engines) = settings.split_at_mut(2);
+    let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
+    counts.copy_from_slice(&MODEL_CHECK_COUNTS);
+    other.copy_from_slice(&[
+        Setting::HybridMaxSolverSteps,
+        Setting::HybridMaxSolverTime,
+        Setting::CertificateCheckMaxCertificateEdges,
+        Setting::CertificateCheckMaxCertificateBytes,
+        Setting::CertificateCheckMaxWorkingBytes,
+        Setting::SmtEncodingMaxConstants,
+        Setting::SmtEncodingMaxApplications,
+        Setting::SmtEncodingMaxMonitorAtoms,
+        Setting::SmtEncodingMaxMonitorStates,
+        Setting::SmtEncodingMaxCandidates,
+        Setting::SmtEncodingMaxScriptBytes,
+        Setting::ZoneCheckMaxSymbolicStates,
+        Setting::ZoneCheckMaxSymbolicTransitions,
+        Setting::ZoneCheckMaxAutomatonStates,
+        Setting::ZoneCheckMaxZoneBytes,
+        Setting::ZoneCheckMaxCheckWork,
+        Setting::AnalysisRetainedBytes,
+        Setting::SimulationMaxSteps,
+        Setting::ScheduleMaxDemandPoints,
+        Setting::ExactProbMaxStates,
+        Setting::ExactProbMaxTransitions,
+        Setting::ExactProbMaxAutomatonStates,
+        Setting::ExactProbMaxIterations,
+        Setting::ExactProbPrecisionBits,
+        Setting::ExactProbMaxPrecisionBits,
+        Setting::ExactProbMaxRationalBits,
+        Setting::ExactProbMaxPolicyIterations,
+        Setting::ExactProbMaxWitnessPaths,
+        Setting::ExactProbMaxClocks,
+        Setting::ExactProbMaxClockScale,
+        Setting::ExactProbMaxClockCap,
+        Setting::StatisticalMaxSamples,
+        Setting::StatisticalMaxDraws,
+        Setting::StatisticalMaxCycleSteps,
+        Setting::StatisticalMaxSampleSteps,
+        Setting::CertificateCheckMaxRank,
+    ]);
+    settings
+};
 
 /// The engine settings the caller set for one run: a bound is present only
 /// when the caller named it, so an item that states the same limit in its own
@@ -1077,16 +1088,31 @@ impl EngineBounds {
         })
     }
 
-    /// Refuse a caller bound no hybrid budget can carry: 0, or above the
-    /// `PositiveCount` maximum.
+    /// Refuse caller bounds outside the model accounting count domain or
+    /// the hybrid budget domain before running an item.
     ///
     /// # Errors
     ///
     /// [`AnalyzeRefusal::CallerBound`] naming the setting.
     #[implements("FR-255-AC-49")]
     pub fn admit_bounds(&self) -> Result<(), AnalyzeRefusal> {
-        self.hybrid_budget(fsl_replay::SolverBudget::default())
-            .map(drop)
+        self.hybrid_budget(fsl_replay::SolverBudget::default())?;
+        // FR-255's model-check engine rows are FR-331 counts. Preserve
+        // zero witness samples and leave unrelated u64 allowances alone.
+        for setting in MODEL_CHECK_COUNTS {
+            let Some(value) = self.get(setting) else {
+                continue;
+            };
+            if (value == 0 && setting.is_positive_count())
+                || fsl_replay::outcome::accounting::AccountingCount::new(value).is_err()
+            {
+                return Err(AnalyzeRefusal::CallerBound {
+                    setting,
+                    refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// `budget` under the caller's `hybrid.*` bounds.
@@ -1695,6 +1721,10 @@ pub struct AnalyzeOutcome {
         std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     /// The per-item outcomes.
     pub records: Vec<TerminalRecord>,
+    /// Native protocol items admitted before H, keyed by their request index.
+    /// The document writer consumes these instead of charging them a second time.
+    pub(crate) precomputed_outcomes:
+        std::collections::BTreeMap<RequestIndex, Result<OutcomeItem, OutcomeItemError>>,
     /// Actual dispatch and settlement facts before terminal record projection.
     pub(crate) diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     /// Exactly the counterexamples whose native replay reproduced a refutation.
@@ -1944,6 +1974,7 @@ impl ItemDetail {
     #[implements("FR-237-AC-16")]
     fn of(record: &mut AnalyzeRecord) -> Self {
         let model = record.model_check.as_deref();
+        let refinement = record.refinement_check.as_deref();
         let protocol = record.protocol_check.as_deref();
         Self {
             readmission_entered: record
@@ -1961,6 +1992,7 @@ impl ItemDetail {
             recording_refusal: record.recording_refusal.clone(),
             exploration: model
                 .and_then(|model| model.exploration)
+                .or_else(|| refinement.and_then(|record| record.exploration))
                 .or_else(|| {
                     record
                         .hyper_check
@@ -1971,6 +2003,7 @@ impl ItemDetail {
                 .or_else(|| record.state_graph.as_ref().map(|graph| graph.exploration)),
             checker: model
                 .and_then(|model| model.checker)
+                .or_else(|| refinement.and_then(|record| record.checker))
                 .or_else(|| {
                     record
                         .task_product
@@ -2035,18 +2068,44 @@ impl ItemDetail {
     }
 }
 
+#[implements("FR-255-AC-68")]
 fn output_retention_document(
     operation: Operation,
     failure: &fsl_foundation::budget::OutputAdmissionFailure,
-    message: String,
 ) -> OutcomeDocument {
     let (code, cause) = fsl_replay::output_admission_catalog(failure);
     OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category()).with_diagnostics(
         vec![
-            OutcomeDiagnostic::new(Some(cause), code.as_str(), None, message)
+            OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "output retention")
                 .with_output_admission_details(failure),
         ],
     )
+}
+
+#[implements("FR-255-AC-68")]
+fn replay_materialization_document(
+    operation: Operation,
+    refusal: &fsl_replay::ReplayRefusal,
+) -> OutcomeDocument {
+    if let Some(failure) = refusal.output_admission_failure() {
+        return output_retention_document(operation, failure);
+    }
+    if let fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } =
+        refusal
+    {
+        return OutcomeDocument::native_allocation(operation, *requested, None);
+    }
+    OutcomeDocument::new(
+        operation,
+        Some(OutcomeStage::S6c),
+        refusal.code().category(),
+    )
+    .with_diagnostics(vec![OutcomeDiagnostic::new(
+        refusal.cause(),
+        refusal.code().as_str(),
+        None,
+        refusal.to_string(),
+    )])
 }
 
 fn retention_invariant_document(operation: Operation, message: String) -> OutcomeDocument {
@@ -2096,6 +2155,19 @@ pub enum AnalyzeRefusal {
         /// The output owner's denial of the replacement metadata.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
+    /// A concrete refinement record could not be retained.
+    #[error("native refinement metadata retention refused: {failure:?}")]
+    RefinementMetadataRetention {
+        /// Original record with the concrete transition identities.
+        original: Box<ModelCheckRecord<fsl_replay::ConcreteTransition>>,
+        /// The denial that prevented retention.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// The original refinement and terminal retention failure.
+    #[error("refinement terminal retention refused: {0:?}")]
+    RefinementTerminalRetention(
+        Box<fsl_replay::ModelCheckTerminalRetentionError<fsl_replay::ConcreteTransition>>,
+    ),
     /// The model's canonical retaining adapter returned its exact original record and failure.
     #[error("model terminal retention refused: {0:?}")]
     ModelTerminalRetention(Box<fsl_replay::ModelCheckTerminalRetentionError<ModelTransition>>),
@@ -2268,6 +2340,9 @@ pub enum AnalyzeRefusal {
     /// A document reader or encoder failed before subject binding.
     #[error("the analyze document could not be admitted: {0}")]
     Document(AdmissionFailure),
+    /// The native protocol diagnostic stream could not pass its canonical codecs.
+    #[error("native protocol diagnostic {0} failed its canonical codec")]
+    NativeProtocolDiagnostic(&'static str),
     /// FR-120 did not admit the subject binding.
     #[error("the analyze subject binding did not admit: {0:?}")]
     Binding(AdmissionFailure),
@@ -2308,7 +2383,7 @@ pub enum AnalyzeRefusal {
     },
     /// FR-255-AC-49: the caller's bound is one no item budget can carry; the
     /// run ends before any item runs.
-    #[error("`--limit {}` must be from 1 to 9007199254740991", .setting.name())]
+    #[error("`--limit {}` must be from {} to 9007199254740991", .setting.name(), u8::from(.setting.is_positive_count()))]
     CallerBound {
         /// The setting the caller set.
         setting: Setting,
@@ -2401,6 +2476,8 @@ impl PartialEq for ItemCounterexample {
 /// the in-process engines produce.
 #[derive(Debug)]
 pub enum Counterexample {
+    /// A replayed refinement over concrete model or protocol transitions.
+    Refinement(Box<TemporalCounterexample<fsl_replay::ConcreteTransition>>),
     /// A hyperproperty's reproduced tuple of model behaviours.
     Hyper(Box<fsl_replay::HyperCounterexample>),
     /// EN-1 and EN-6's temporal counterexample over a model subject, with
@@ -2516,6 +2593,7 @@ impl AnalyzeRefusal {
     #[implements("FSpec-FR-520-AC-11")]
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-237-AC-16")]
+    #[implements("FR-255-AC-68")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::TaskReplay(error) => {
@@ -2545,20 +2623,6 @@ impl AnalyzeRefusal {
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
                     .with_diagnostics(native.diagnostics().to_vec())
             }
-            Self::ProviderOutputAdmission(failure) => {
-                output_retention_document(operation, failure, self.to_string())
-            }
-            Self::HybridCertificateRetention { failure, .. } => {
-                let (code, cause) = fsl_replay::output_admission_catalog(failure);
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )
-                    .with_output_admission_details(failure)])
-            }
             Self::HybridCertificationPhase(_)
             | Self::ProtocolCertificationPhase(_)
             | Self::FiniteReplaySourcePhase(_)
@@ -2572,7 +2636,10 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
-            Self::ModelMetadataRetention { failure, .. }
+            Self::ProviderOutputAdmission(failure)
+            | Self::HybridCertificateRetention { failure, .. }
+            | Self::ModelMetadataRetention { failure, .. }
+            | Self::RefinementMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
             | Self::FiniteReplayRetention { failure, .. }
             | Self::ClosedFormRetention { failure, .. }
@@ -2582,42 +2649,29 @@ impl AnalyzeRefusal {
             | Self::GraphStopRetention { failure, .. }
             | Self::ZoneValueRetention { failure, .. }
             | Self::GraphValueRetention { failure, .. } => {
-                let (code, cause) = fsl_replay::output_admission_catalog(failure);
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )])
+                output_retention_document(operation, failure)
             }
-            Self::ReplayMaterialization(error) => match error.as_ref() {
-                fsl_replay::ReplayRefusal::OutputAdmission(failure) => {
-                    output_retention_document(operation, failure, error.to_string())
-                }
-                fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed {
-                    requested,
-                } => OutcomeDocument::native_allocation(operation, *requested, None),
-                original => OutcomeDocument::new(
-                    operation,
-                    Some(OutcomeStage::S6c),
-                    original.code().category(),
-                )
-                .with_diagnostics(vec![OutcomeDiagnostic::new(
-                    original.cause(),
-                    original.code().as_str(),
-                    None,
-                    original.to_string(),
-                )]),
-            },
+            Self::ReplayMaterialization(error) => replay_materialization_document(operation, error),
             Self::HyperTerminalRetention(error) => match error {
-                fsl_replay::HyperTerminalRetentionError::OutputAdmission { failure, .. } => output_retention_document(operation, failure, self.to_string()),
-                fsl_replay::HyperTerminalRetentionError::Terminal { .. } => retention_invariant_document(operation, self.to_string()),
+                fsl_replay::HyperTerminalRetentionError::OutputAdmission { failure, .. } => {
+                    output_retention_document(operation, failure)
+                }
+                fsl_replay::HyperTerminalRetentionError::Terminal { .. } => {
+                    retention_invariant_document(operation, self.to_string())
+                }
             },
             Self::ModelTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
-                } => output_retention_document(operation, failure, self.to_string()),
+                } => output_retention_document(operation, failure),
+                fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
+                    retention_invariant_document(operation, self.to_string())
+                }
+            },
+            Self::RefinementTerminalRetention(error) => match error.as_ref() {
+                fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
+                    failure, ..
+                } => output_retention_document(operation, failure),
                 fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
                 }
@@ -2625,7 +2679,7 @@ impl AnalyzeRefusal {
             Self::ProtocolTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
-                } => output_retention_document(operation, failure, self.to_string()),
+                } => output_retention_document(operation, failure),
                 fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
                 }
@@ -2633,23 +2687,12 @@ impl AnalyzeRefusal {
             Self::StateGraphAdmission { refusal, .. } | Self::ModelSettlement(refusal) => {
                 match refusal {
                     fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) => {
-                        match original.as_ref() {
-                            fsl_replay::ReplayRefusal::OutputAdmission(failure) => output_retention_document(operation, failure, original.to_string()),
-                            fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } => OutcomeDocument::native_allocation(operation, *requested, None),
-                            original => OutcomeDocument::new(operation, Some(OutcomeStage::S6c), original.code().category()).with_diagnostics(vec![OutcomeDiagnostic::new(original.cause(), original.code().as_str(), None, original.to_string())]),
-                        }
+                        replay_materialization_document(operation, original)
                     }
                     fsl_replay::ModelCheckSettlementError::OutputAdmission { failure, .. }
                     | fsl_replay::ModelCheckSettlementError::RunEndAdmission { failure }
                     | fsl_replay::ModelCheckSettlementError::ReplayRetention { failure, .. } => {
-                        let (code, cause) = fsl_replay::output_admission_catalog(failure);
-                        OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                                Some(cause),
-                                code.as_str(),
-                                None,
-                                self.to_string(),
-                            )])
+                        output_retention_document(operation, failure)
                     }
                     fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
                         let catalog = if stop.allocation_requested.is_some() {
@@ -2767,6 +2810,16 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
+            Self::NativeProtocolDiagnostic(_) => {
+                OutcomeDocument::new(operation, None, Category::InternalFailure).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
+                        None,
+                        fsl_foundation::Code::RuntimeInvariant.as_str(),
+                        None,
+                        self.to_string(),
+                    )],
+                )
+            }
             Self::Emission(cause) => {
                 let code = cause.code();
                 OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
@@ -2829,10 +2882,11 @@ impl AnalyzeOutcome {
         for detail in &self.details {
             details.entry(detail.request_index).or_insert(detail);
         }
-        analyze_document_routed_with_conformance(
+        analyze_document_routed_with_precomputed(
             &mut self.records,
             &self.counterexamples,
             &std::collections::BTreeMap::new(),
+            &mut self.precomputed_outcomes,
             conformance,
             &self.shared_recording_outputs,
             &self.item_diagnostics,
@@ -2913,6 +2967,40 @@ fn analyze_document_routed_with_conformance<'a>(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    conformance: std::collections::BTreeMap<
+        RequestIndex,
+        fsl_replay::outcome::ProtocolConformanceOutput,
+    >,
+    shared_recording_outputs: &std::collections::BTreeMap<
+        RequestIndex,
+        fsl_replay::outcome::SharedRecordingOutput,
+    >,
+    item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
+    detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<OutcomeDocument, OutcomeItemError> {
+    analyze_document_routed_with_precomputed(
+        records,
+        counterexamples,
+        routes,
+        &mut std::collections::BTreeMap::new(),
+        conformance,
+        shared_recording_outputs,
+        item_diagnostics,
+        detail_at,
+        output_admission,
+    )
+}
+
+#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
+fn analyze_document_routed_with_precomputed<'a>(
+    records: &mut [TerminalRecord],
+    counterexamples: &[ItemCounterexample],
+    routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    precomputed_outcomes: &mut std::collections::BTreeMap<
+        RequestIndex,
+        Result<OutcomeItem, OutcomeItemError>,
+    >,
     mut conformance: std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::ProtocolConformanceOutput,
@@ -2930,8 +3018,11 @@ fn analyze_document_routed_with_conformance<'a>(
     let mut items = Vec::with_capacity(records.len());
     let mut stage = OutcomeStage::S4;
     for record in records.iter_mut() {
-        let item = analyze_item(record, counterexamples, output_admission)?;
         let index = record.request_index();
+        let item = match precomputed_outcomes.remove(&index) {
+            Some(item) => item?,
+            None => analyze_item(record, counterexamples, output_admission)?,
+        };
         let item = match (
             shared_recording_outputs.get(&index),
             conformance.remove(&index),
@@ -3011,6 +3102,7 @@ fn item_stage(
                     if matches!(found.decision, fsl_replay::protocol_analysis::ProjectionDecision::ActingInstance { .. }))
             }
             Counterexample::Hyper(_)
+            | Counterexample::Refinement(_)
             | Counterexample::Temporal { .. }
             | Counterexample::Protocol { .. }
             | Counterexample::Probabilistic(_)
@@ -3474,6 +3566,8 @@ pub struct Disposed {
 /// What an engine reports for one item. Only the crate's item adapters
 /// construct one, from the engine's own layer-6 settlement.
 pub(crate) enum EngineReport {
+    /// A native protocol item already settled by the shared producer path.
+    Settled(Box<AnalyzeRecord>),
     /// Actual route parameters captured before their original report is consumed.
     Accounted {
         original: Box<EngineReport>,
@@ -3514,7 +3608,7 @@ pub(crate) enum EngineReport {
     /// EN-1's record over a refinement (FR-630), with the counterexample's
     /// per-position abstract images and FR-146 step records.
     Refinement(
-        Box<ModelCheckRecord>,
+        Box<ModelCheckRecord<fsl_replay::ConcreteTransition>>,
         Option<serde_json::Value>,
         Option<fsl_replay::ReferenceOutput>,
         Option<fsl_replay::RetainedRefinementTraceSettlement>,
@@ -3631,6 +3725,8 @@ impl EngineReport {
 
 /// The FR-281 "Engine refusals" table's rows.
 pub(crate) enum Refusal {
+    /// The original item-local replay acquisition allocation record.
+    NativeReplayAllocation(Box<fsl_semantics::model::observation::AdmissionRecord>),
     /// Original independent task replay failure, retained through readmission.
     TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
     /// Original typed task counterexample wire refusal.
@@ -3787,7 +3883,10 @@ impl Refusal {
 }
 
 /// Borrowed authority from the one owner spanning a native request.
-pub(crate) type DiagnosticExecution<'a> = (&'a DiagnosticBudget, &'a DiagnosticGrant);
+#[derive(Clone, Copy)]
+pub(crate) struct DiagnosticExecution<'a> {
+    pub(crate) load_buffering: &'a fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'a>,
+}
 /// The work an engine runs for one item.
 type Work<'a> = Box<
     dyn for<'diagnostic> FnOnce(
@@ -4311,6 +4410,9 @@ fn admission_document(
 /// One item's settlement.
 #[derive(Debug)]
 pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
+    /// An outcome item prepared while native protocol context is alive.
+    /// Reuse it at the document boundary to avoid charging output twice.
+    pub(crate) precomputed_outcome: Option<Result<OutcomeItem, OutcomeItemError>>,
     pub(crate) recording_owner: Option<Box<RecordingReportOwner>>,
     pub(crate) shared_recording_output: Option<fsl_replay::outcome::SharedRecordingOutput>,
     /// The actual route's accounting core, without a fabricated diagnostic stream.
@@ -4343,6 +4445,9 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub non_zeno: Option<fsl_replay::NonZeno>,
     /// EN-1's full record, carrying the counterexample of a `refuted` item.
     pub model_check: Option<Box<ModelCheckRecord<ModelTransition, ProtocolDiagnosticSource>>>,
+    /// The concrete transition and fairness evidence retained by refinement replay.
+    pub(crate) refinement_check:
+        Option<Box<ModelCheckRecord<fsl_replay::ConcreteTransition, ProtocolDiagnosticSource>>>,
     /// EN-1's full record over a protocol subject, carrying the
     /// counterexample of a `refuted` item.
     pub protocol_check: Option<Box<ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>>>,
@@ -4434,6 +4539,8 @@ pub enum ProtocolDiagnosticSource<Stream = Box<fsl_replay::RecordedDiagnosticStr
     Owned(Stream),
     /// The canonical stream owned by this same analyze record's terminal.
     Terminal,
+    /// The final stream was moved into this record's precomputed outcome item.
+    Outcome,
 }
 
 /// A protocol record names terminal diagnostic storage its parent does not hold.
@@ -4483,6 +4590,7 @@ impl<Record> AnalyzeRecord<Record> {
         convert: impl FnOnce(Record) -> Result<E, (Record, F)>,
     ) -> Result<AnalyzeRecord<E>, (Self, F)> {
         let Self {
+            precomputed_outcome,
             recording_owner,
             shared_recording_output,
             recording_refusal,
@@ -4497,6 +4605,7 @@ impl<Record> AnalyzeRecord<Record> {
             settlement,
             non_zeno,
             model_check,
+            refinement_check,
             protocol_check,
             zone_check,
             value_check,
@@ -4535,6 +4644,7 @@ impl<Record> AnalyzeRecord<Record> {
                     let settlement = AnalysisSettlement::Terminal(original);
                     return Err((
                         Self {
+                            precomputed_outcome,
                             recording_owner,
                             shared_recording_output,
                             recording_refusal,
@@ -4549,6 +4659,7 @@ impl<Record> AnalyzeRecord<Record> {
                             settlement,
                             non_zeno,
                             model_check,
+                            refinement_check,
                             protocol_check,
                             zone_check,
                             value_check,
@@ -4587,6 +4698,7 @@ impl<Record> AnalyzeRecord<Record> {
             AnalysisSettlement::Disposed(original) => AnalysisSettlement::Disposed(original),
         };
         Ok(AnalyzeRecord {
+            precomputed_outcome,
             recording_owner,
             shared_recording_output,
             recording_refusal,
@@ -4601,6 +4713,7 @@ impl<Record> AnalyzeRecord<Record> {
             settlement,
             non_zeno,
             model_check,
+            refinement_check,
             protocol_check,
             zone_check,
             value_check,
@@ -4652,6 +4765,7 @@ impl AnalyzeRecord {
             }
         };
         Self {
+            precomputed_outcome: None,
             diagnostic_route: false,
             request_index,
             accounting: Box::new(fsl_replay::outcome::accounting::ItemAccounting::new(
@@ -4668,6 +4782,7 @@ impl AnalyzeRecord {
             settlement,
             non_zeno: None,
             model_check: None,
+            refinement_check: None,
             protocol_check: None,
             zone_check: None,
             value_check: None,
@@ -4711,7 +4826,7 @@ impl AnalyzeRecord {
     ) -> Result<Self, (Box<Self>, fsl_foundation::budget::OutputAdmissionFailure)> {
         let certified = match self.settlement {
             AnalysisSettlement::Terminal(record) => {
-                let record = match record.require_certified(output_owner) {
+                let mut record = match record.require_certified(output_owner) {
                     Ok(record) => record,
                     Err((original, failure)) => {
                         self.settlement = AnalysisSettlement::Terminal(original);
@@ -4725,6 +4840,18 @@ impl AnalyzeRecord {
                         ..
                     }
                 );
+                let cached_proof = self.precomputed_outcome.as_ref().is_some_and(|outcome| {
+                    outcome
+                        .as_ref()
+                        .is_ok_and(|item| item.result() == fsl_replay::ItemLabel::Proved)
+                });
+                if !certified && cached_proof {
+                    if let Some(Ok(item)) = self.precomputed_outcome.take() {
+                        let (item, terminal) = item.refresh_after_certification(*record);
+                        record = Box::new(terminal);
+                        self.precomputed_outcome = Some(Ok(item));
+                    }
+                }
                 self.settlement = AnalysisSettlement::Terminal(record);
                 certified
             }
@@ -4739,6 +4866,9 @@ impl AnalyzeRecord {
             }
             if let Some(output) = &mut self.protocol_conformance {
                 fsl_replay::outcome::WithholdConformanceProofs::withhold_proofs(&mut **output);
+            }
+            if let Some(Ok(item)) = &mut self.precomputed_outcome {
+                item.withhold_conformance_proofs();
             }
         }
         Ok(self)
@@ -4774,16 +4904,7 @@ impl AnalyzeRecord {
         {
             return Some(fsl_replay::hyper_counterexample_wire(found, claim));
         }
-        if let Some(found) = self
-            .model_check
-            .as_ref()
-            .and_then(|record| record.counterexample.as_deref())
-            .or_else(|| {
-                self.zone_check
-                    .as_ref()
-                    .and_then(|record| record.counterexample())
-            })
-        {
+        if let Some(found) = self.refinement_counterexample() {
             return Some(
                 fsl_replay::temporal_wire(found, self.over_reference.as_ref(), claim).map(
                     |mut wire| {
@@ -4796,6 +4917,9 @@ impl AnalyzeRecord {
                     },
                 ),
             );
+        }
+        if let Some(found) = self.counterexample() {
+            return Some(fsl_replay::temporal_wire(found, self.over_reference.as_ref(), claim));
         }
         if let Some(found) = self.protocol_counterexample() {
             return Some(match &self.protocol_subject {
@@ -4907,6 +5031,13 @@ impl AnalyzeRecord {
             return Some(Counterexample::Hyper(Box::new(found)));
         }
         if let Some(found) = self
+            .refinement_check
+            .as_mut()
+            .and_then(|record| record.counterexample.take())
+        {
+            return Some(Counterexample::Refinement(found));
+        }
+        if let Some(found) = self
             .model_check
             .as_mut()
             .and_then(|record| record.counterexample.take())
@@ -5000,6 +5131,16 @@ impl AnalyzeRecord {
             })
     }
 
+    /// The recorded model or protocol trace of a replayed refinement.
+    #[implements("FR-630-AC-14")]
+    pub(crate) fn refinement_counterexample(
+        &self,
+    ) -> Option<&TemporalCounterexample<fsl_replay::ConcreteTransition>> {
+        self.refinement_check
+            .as_ref()
+            .and_then(|record| record.counterexample.as_deref())
+    }
+
     /// The counterexample a `refuted` item over a protocol subject carries.
     pub fn protocol_counterexample(&self) -> Option<&TemporalCounterexample<ProtocolTransition>> {
         self.protocol_check
@@ -5020,6 +5161,9 @@ impl AnalyzeRecord {
         package: &CheckedPackage,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
+        if let Some(outcome) = self.precomputed_outcome.take() {
+            return Some(outcome);
+        }
         self.outcome_item_using(Some(package), output_owner)
     }
 
@@ -5032,6 +5176,7 @@ impl AnalyzeRecord {
         let kind = self
             .counterexample()
             .map(|counterexample| &counterexample.kind)
+            .or_else(|| self.refinement_counterexample().map(|item| &item.kind))
             .or_else(|| {
                 self.protocol_counterexample()
                     .map(|counterexample| &counterexample.kind)
@@ -5074,6 +5219,15 @@ impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
         match source {
             None => Ok(None),
             Some(ProtocolDiagnosticSource::Owned(stream)) => Ok(Some(stream)),
+            Some(ProtocolDiagnosticSource::Outcome) => self
+                .precomputed_outcome
+                .as_ref()
+                .and_then(|outcome| outcome.as_ref().ok())
+                .and_then(OutcomeItem::load_buffering_diagnostics)
+                .map(Some)
+                .ok_or(MissingTerminalDiagnostic {
+                    request_index: self.request_index,
+                }),
             Some(ProtocolDiagnosticSource::Terminal) => self
                 .terminal_holder()
                 .map(|terminal| -> &TerminalRecord { terminal.borrow() })
@@ -5156,6 +5310,7 @@ impl Counterexample {
     /// when it was.
     fn undefined_cause(&self) -> Option<(String, String)> {
         match self {
+            Self::Refinement(counterexample) => undefined_cause(Some(&counterexample.kind), None),
             Self::Temporal { counterexample, .. } => {
                 undefined_cause(Some(&counterexample.kind), None)
             }
@@ -5242,7 +5397,14 @@ pub fn analyze_items_with_diagnostics(
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     diagnostics::admit_request(engines, &items, grant.as_ref())?;
     let owned = grant.map(|grant| (grant.budget(cancel), grant));
-    let context = owned.as_ref().map(|(budget, grant)| (budget, grant));
+    let load_buffering = owned.as_ref().map(|(budget, grant)| {
+        fsl_eval::simulation::protocol::LoadBufferingDiagnostics::new(budget, grant)
+    });
+    let context =
+        owned
+            .as_ref()
+            .zip(load_buffering.as_ref())
+            .map(|((_, _), load_buffering)| DiagnosticExecution { load_buffering });
     analyze_items_with_context(
         engines,
         items,
@@ -5465,10 +5627,29 @@ pub(crate) fn split_records_over_retaining(
     Vec<ItemCounterexample>,
     Vec<RecordingSettlement>,
 ) {
+    let (terminals, counterexamples, recording_settlements, _) =
+        split_records_over_retaining_with_precomputed(records, package);
+    (terminals, counterexamples, recording_settlements)
+}
+
+#[implements("FR-621-AC-42")]
+pub(crate) fn split_records_over_retaining_with_precomputed(
+    records: Vec<AnalyzeRecord>,
+    package: Option<&CheckedPackage>,
+) -> (
+    Vec<TerminalRecord>,
+    Vec<ItemCounterexample>,
+    Vec<RecordingSettlement>,
+    std::collections::BTreeMap<RequestIndex, Result<OutcomeItem, OutcomeItemError>>,
+) {
     let mut terminals = Vec::with_capacity(records.len());
     let mut counterexamples = Vec::new();
     let mut recording_settlements = Vec::new();
+    let mut precomputed_outcomes = std::collections::BTreeMap::new();
     for mut record in records {
+        if let Some(outcome) = record.precomputed_outcome.take() {
+            precomputed_outcomes.insert(record.request_index, outcome);
+        }
         if let Some(graph) = record.state_graph.take() {
             let (terminal, retained) = into_terminal_with_recording(record);
             recording_settlements.extend(retained);
@@ -5516,7 +5697,12 @@ pub(crate) fn split_records_over_retaining(
         }
         terminals.push(terminal);
     }
-    (terminals, counterexamples, recording_settlements)
+    (
+        terminals,
+        counterexamples,
+        recording_settlements,
+        precomputed_outcomes,
+    )
 }
 
 fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
@@ -5755,6 +5941,10 @@ fn run(
             crate::provider::finish(*work, settled.remove(&index), cancel, engine)
         }
     };
+    let report = match report {
+        EngineReport::Settled(record) => return Ok(*record),
+        report => report,
+    };
     let report = match (report, kind, operation_contract_finite_bound_available) {
         (
             EngineReport::Refused(Refusal::RequiresBound),
@@ -5775,6 +5965,7 @@ fn run(
         diagnostic_route,
         backend,
         output_admission,
+        false,
     )
 }
 
@@ -5807,6 +5998,7 @@ fn has_replay_materialization_failure(report: &EngineReport) -> bool {
     reason = "Move the original routing, claim and backend metadata without a second context holder"
 )]
 #[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-785-AC-2")]
+#[implements("FR-621-AC-37")]
 fn settle_finished_report(
     index: RequestIndex,
     kind: Capability,
@@ -5817,6 +6009,7 @@ fn settle_finished_report(
     diagnostic_route: bool,
     backend: BackendId,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    defer_accounting: bool,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     if has_replay_materialization_failure(&report) {
         return settle(index, kind, engine, report, output_admission);
@@ -5857,7 +6050,9 @@ fn settle_finished_report(
                 *cancelled.accounting = Ok(owner);
             }
         }
-        settlement::accounting::finish(&mut cancelled, engine, output_admission);
+        if !defer_accounting {
+            settlement::accounting::finish(&mut cancelled, engine, output_admission);
+        }
         return Ok(cancelled);
     }
     let mut record = AnalyzeRecord {
@@ -5865,7 +6060,9 @@ fn settle_finished_report(
         diagnostic_route,
         ..settle(index, kind, engine, report, output_admission)?
     };
-    settlement::accounting::finish(&mut record, engine, output_admission);
+    if !defer_accounting {
+        settlement::accounting::finish(&mut record, engine, output_admission);
+    }
     Ok(record)
 }
 
@@ -6172,11 +6369,6 @@ enum Overlay {
         Box<fsl_package::occurrence_source::UseSourceRefusal>,
         OccurrenceKey,
     ),
-    Refinement(
-        Option<serde_json::Value>,
-        Option<fsl_replay::ReferenceOutput>,
-        Option<fsl_replay::RetainedRefinementTraceSettlement>,
-    ),
 }
 
 /// The record names `engine`, the one `Engines` holds for the item's
@@ -6192,6 +6384,7 @@ enum Overlay {
 #[implements("FR-531-AC-30")]
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
+#[implements("FR-144-AC-12")]
 #[implements("FR-255-AC-1")]
 fn settle(
     index: RequestIndex,
@@ -6229,10 +6422,6 @@ fn settle(
                 overlays.push(Overlay::Clause(over, non_zeno, wire));
                 pending_report = EngineReport::Model(model);
             }
-            EngineReport::Refinement(model, steps, wire, replay) => {
-                overlays.push(Overlay::Refinement(steps, wire, replay));
-                pending_report = EngineReport::Model(model);
-            }
             other => break other,
         }
     };
@@ -6253,10 +6442,12 @@ fn settle(
     };
     let overlay_backend = backend.clone();
     let mut settled: Box<AnalyzeRecord> = match report {
+        EngineReport::Settled(_) => {
+            unreachable!("pre-settled protocol records return through run")
+        }
         EngineReport::Accounted { .. }
         | EngineReport::RecordingIdentity { .. }
-        | EngineReport::Clause(..)
-        | EngineReport::Refinement(..) => {
+        | EngineReport::Clause(..) => {
             unreachable!("report decorators are unwrapped before settlement")
         }
         EngineReport::ConsumingUse { .. } => {
@@ -6274,6 +6465,25 @@ fn settle(
                 hyper_check: Some(hyper),
                 backend_counterexample: wire,
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
+            })
+        })?,
+        EngineReport::Refinement(model, steps, wire, replay) => fallible_arm(|| {
+            let (settled, refinement) =
+                retain_model_record(model, index, backend, output_admission)
+                    .map_err(|error| match error {
+                        NativeModelRetention::Metadata { original, failure } => {
+                            AnalyzeRefusal::RefinementMetadataRetention { original, failure }
+                        }
+                        NativeModelRetention::Terminal(error) => {
+                            AnalyzeRefusal::RefinementTerminalRetention(error)
+                        }
+                    })?;
+            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
+                refinement_check: Some(refinement),
+                refinement_steps: steps,
+                refinement_replay: replay,
+                backend_counterexample: wire,
+                ..AnalyzeRecord::of(index, terminal(settled))
             })
         })?,
         EngineReport::Model(model) => {
@@ -6736,9 +6946,10 @@ fn settle(
                     output_admission,
                 )?,
                 Refusal::NativeGraphAllocation {
-                    original: _original,
+                    original: _,
                     record: allocation,
-                } => {
+                }
+                | Refusal::NativeReplayAllocation(allocation) => {
                     let refusal = document::effect_decision::allocation_refusal(&allocation);
                     settle(
                         index,
@@ -6977,11 +7188,6 @@ fn settle(
             Overlay::Clause(over, non_zeno, wire) => {
                 settled.over_reference = over;
                 settled.non_zeno = non_zeno;
-                settled.backend_counterexample = wire;
-            }
-            Overlay::Refinement(steps, wire, replay) => {
-                settled.refinement_steps = steps;
-                settled.refinement_replay = replay;
                 settled.backend_counterexample = wire;
             }
         }
@@ -7360,6 +7566,43 @@ mod proof_value_tests {
             )
             .is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod caller_count_tests {
+    use super::{AnalyzeRefusal, EngineBounds, Setting};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-49")]
+    fn model_check_count_admission_keeps_the_exact_setting_and_boundary() {
+        let maximum = (1_u64 << 53) - 1;
+        for setting in super::MODEL_CHECK_COUNTS {
+            let mut bounds = EngineBounds::default();
+            for value in [0, 1, maximum, maximum + 1] {
+                assert!(bounds.set(setting, value));
+                let result = bounds.admit_bounds();
+                if value > maximum || (value == 0 && setting != Setting::ModelCheckWitnessSamples) {
+                    assert!(
+                        matches!(result,
+                            Err(AnalyzeRefusal::CallerBound {
+                                setting: name,
+                                refusal: fsl_replay::BudgetRefusal::OutOfDomain(key),
+                            }) if name == setting && key == setting.name()),
+                        "{setting}={value}: {result:?}"
+                    );
+                } else {
+                    result.unwrap();
+                }
+                assert_eq!(bounds.get(setting), Some(value));
+            }
+        }
+        let mut bounds = EngineBounds::default();
+        assert!(bounds.set(Setting::ModelCheckWitnessSamples, 0));
+        assert!(bounds.set(Setting::IdentityInputBytes, u64::MAX));
+        bounds.admit_bounds().unwrap();
+        assert_eq!(bounds.get(Setting::IdentityInputBytes), Some(u64::MAX));
     }
 }
 

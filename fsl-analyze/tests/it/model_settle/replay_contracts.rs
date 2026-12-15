@@ -27,31 +27,18 @@ fn record(case: Case, output: &mut OutputAdmission) -> fsl_replay::ModelCheckRec
         .map(Some),
         smt_encoding: fsl_replay::SmtEncodingLimits::default(),
     };
-    let replay_subject = trace_subject(&case);
-    let wire = request(
-        &case.checked,
-        &[],
-        &case.documents.document,
-        case.documents.snapshot_bytes(),
-        &case.unit,
-    );
-    let (node, occurrence) = deadlock_freedom_clause();
+    let replay = case.replay_data();
     settle_model_check(
         case.outcome,
-        &ModelCheckLimits::default(),
-        &certificate,
-        output,
-        &Cancel::new(),
-        |witness, _owner| {
-            crate::model_intake_support::replay_model_trace(
-                wire,
-                &replay_subject,
-                &envelope_at(witness, node, occurrence),
-                None,
-                ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
-            )
+        fsl_replay::ModelSettlementRequest {
+            certificate: &certificate,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(replay),
         },
+        output,
     )
     .expect("the fixture native construction succeeds")
 }
@@ -116,8 +103,8 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
             assert!(matches!(
                 replay(&case, &witness, &filament_exact::Cancel::new())
                     .expect("the returned witness admits")
-                    .settlement,
-                ModelTraceSettlement::Reproduced {
+                    .settlement(),
+                ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::Truth(false),
                     ..
                 }
@@ -228,8 +215,8 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
             &filament_exact::Cancel::new()
         )
         .expect("the recorded mode is preserved")
-        .settlement,
-        ModelTraceSettlement::Reproduced {
+        .settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Undefined(_),
             trace_position: Some(1)
         }
@@ -242,11 +229,15 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
     let outcome = check_model(item.request, &Cancel::new()).expect("the request admits");
     let settled = settle_model_check(
         outcome,
-        &limits,
-        &plain.request(),
+        fsl_replay::ModelSettlementRequest {
+            certificate: &plain.request(),
+            limits: &limits,
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(plain.replay_data()),
+        },
         &mut output,
-        &Cancel::new(),
-        |_, _| panic!("a limit carries no counterexample to replay"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -312,20 +303,20 @@ fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity
         .expect("the other recorded successor is chosen");
     assert!(
         matches!(
-            taken.settlement,
-            ModelTraceSettlement::Reproduced {
+            taken.settlement(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 ..
             }
         ),
         "{:?}",
-        taken.settlement
+        taken.settlement()
     );
     // Value 2 still enables `inc`, so the deadlock claim disagrees there: the
     // replay reached the other successor rather than refusing the key.
     assert!(
-        matches!(result.settlement, ModelTraceSettlement::Inconclusive(_)),
+        matches!(result.settlement(), ModelTraceObservation::Inconclusive(_)),
         "{:?}",
-        result.settlement
+        result.settlement()
     );
 }

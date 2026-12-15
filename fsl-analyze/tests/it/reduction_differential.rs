@@ -19,7 +19,7 @@
 
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_replay::{
-    CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
+    CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
     TemporalCounterexample, TerminalValue,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
@@ -61,7 +61,7 @@ struct Case {
     /// declares none.
     classes: Vec<Vec<String>>,
     run: Box<dyn Fn(Reductions) -> Outcome>,
-    replay: Box<dyn Fn(TemporalCounterexample) -> ModelTraceSettlement>,
+    replay: Box<dyn Fn(TemporalCounterexample) -> ModelTraceObservation>,
 }
 
 fn classes(classes: &[&[&str]]) -> Vec<Vec<String>> {
@@ -262,7 +262,7 @@ fn fair_whole_symmetry_preserves_every_counterexample_member_and_replays() {
     for witness in [plain, reduced] {
         assert!(matches!(
             world.replay_clause(0, witness),
-            ModelTraceSettlement::Reproduced {
+            ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
             }
@@ -457,7 +457,7 @@ fn reduced_and_unreduced_runs_agree_over_the_corpus() {
                 assert!(
                     matches!(
                         (case.replay)(counterexample.as_ref().clone()),
-                        ModelTraceSettlement::Reproduced { .. }
+                        ModelTraceObservation::Reproduced { .. }
                     ),
                     "{} under {label}: the counterexample replays",
                     case.name

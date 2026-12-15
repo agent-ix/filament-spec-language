@@ -30,6 +30,7 @@ pub(super) fn execute_recording(
     execute_selected(inputs, file, bytes, operands, analysis, true)
 }
 
+#[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-27", "FR-350-AC-73", "FR-567-AC-12")]
 #[ix_trace_rs::string_edge]
 fn execute_selected(
@@ -82,10 +83,10 @@ fn execute_selected(
             .value
             .to_bytes()
             .map_err(|error| Failure::decode("", error.to_string())),
-        Err(error) => fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(fsl_replay::Operation::Analyze),
-        )
-        .map_err(|error| Failure::decode("", error.to_string())),
+        Err(error) => {
+            fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .map_err(|error| Failure::decode("", error.to_string()))
+        }
     }?;
     let actual = fsl_foundation::unique_json::read(&bytes)
         .map_err(|message| Failure::decode("", message))?;

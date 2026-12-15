@@ -194,6 +194,23 @@ recording, where replay mode reports it as `unexpected`.
 | FR-896-AC-13 | A pending-delivery search whose expansion of one state stops returns that stop with its cause, not the absence of a counterexample; joined with a model check that holds it refuses the item with that cause, and joined with a model check that reports a violation or a stop it leaves that outcome. | Test (TC-2532) |
 | FR-896-AC-14 | A pending-delivery search ended by a cancellation, or by `max_states` or `max_transitions` below what it must cover, returns that cut, not the absence of a counterexample; joined with a model check that holds, with or without a bound, the outcome is `incomplete` naming the cancellation or the limit, and joined with a model check that reports a violation or a stop it leaves that outcome. | Test (TC-2532) |
 | FR-896-AC-15 | The order fixture with the `receive` removed, given four initial snapshots of equal content, settles `refuted` with `temporal.limits.max_states` 4, with the counterexample it has under the default limits. | Test (TC-2532) |
+| FR-896-AC-16 | Direct checker-boundary controls for each of Holds, HoldsReduced, FingerprintComplete and BoundReached check pending Finish and complete absence without producer preselection. Shared controls cover equal-content roots, expansion refusal, cancellation, max_states and max_transitions and prior violation/stop/undecided precedence, preserving AC-11 certification policy. Ordinary deadlock controls keep its distinct terminal rule. | Test |
+
+### Independent global-conformance check
+
+The checker SHALL bind the actual global-conformance obligation, separately
+from its subordinate deadlock-freedom item. It SHALL independently replay
+pending exactly-once delivery at an enabled Finish. That state is not a
+deadlock: ordinary deadlock replay continues to require no enabled step, a
+non-intended end and the exact blocked list.
+
+Before settling a holding candidate (`Holds`, `HoldsReduced`,
+`FingerprintComplete` or `BoundReached`), the checker SHALL independently
+search for pending delivery at Finish. Complete absence retains the
+candidate's existing certificate and bounded-result policy and adds no
+certification of other premises. Refusal or a resource/cancellation cut
+retains its original cause. Existing violation, stop and undecided outcomes
+keep their precedence. Source and genuine-package routes use the same rule.
 
 ## Dependencies
 

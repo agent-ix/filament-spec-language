@@ -32,7 +32,7 @@ fn model_with_next_relationship() -> Vec<u8> {
         "lower": 0, "upper": 1, "ordered": false, "unique": true,
     });
     cell["relationships"] = json!([{
-        "identity": "ix://test/fill/relationship/Cell-next",
+        "identity": "ix://test/fill/relationship/Cell-next-Cell",
         "category": "structural", "composite": false,
         "direction": "source-to-target",
         "origin": {"source": {"sourceIdentity": "ix://test/fill/spec",
@@ -67,7 +67,7 @@ fn request_with_model(
             .expect("the initial snapshot is provisioned");
         let mut document: Value = serde_json::from_slice(snapshot).expect("snapshot JSON");
         document["relationships"] = json!([{
-            "relationship": "ix://test/fill/relationship/Cell-next",
+            "relationship": "ix://test/fill/relationship/Cell-next-Cell",
             "complete": true,
             "instances": []
         }]);

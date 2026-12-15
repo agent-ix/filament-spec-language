@@ -5,6 +5,8 @@
 
 use std::borrow::Cow;
 
+pub(super) mod borrowed;
+
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::memory::MemoryModelName;
@@ -467,21 +469,14 @@ impl Encode for ScComponent {
 impl MemoryModel for Sc {
     type Component = ScComponent;
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_component_into<S: Sink + ?Sized>(
         &self,
         component: &Self::Component,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), crate::simulation::model::ModelKeyError> {
-        component.encode_into(writer).map_err(|error| match error {
-            Error::ReservationDenied { .. } => crate::simulation::model::ModelKeyError::Denied,
-            Error::Allocation { .. } | Error::Limit(_) => {
-                crate::simulation::model::ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
-                )
-            }
-            _ => crate::simulation::model::ModelKeyError::Unsupported("memory component writer"),
-        })
+        borrowed::finish_native(component.encode_into(writer), None, identity)
     }
 
     fn initial(&self) -> ScComponent {
@@ -578,13 +573,20 @@ impl MemoryModel for Sc {
 impl IdentityProjection for MemoryStepId {
     const TAG: Option<&'static str> = Some("memory-step");
 
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
-        emit("model", IdentityValue::Text(self.model.label()))?;
-        emit("step", IdentityValue::Text(self.step))?;
-        emit("thread", IdentityValue::Thread(&self.thread))
+        super::identity::shape::emit_fields(
+            &super::identity::shape::MEMORY,
+            [
+                Some(IdentityValue::Text(self.model.label())),
+                Some(IdentityValue::Text(self.step)),
+                Some(IdentityValue::Thread(&self.thread)),
+            ],
+            emit,
+        )
     }
 }
 
@@ -597,17 +599,19 @@ impl Encode for MemoryStepId {
 impl IdentityProjection for MemoryChoice {
     const TAG: Option<&'static str> = None;
 
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
-        if let Some(depth) = self.read_depth {
-            emit("read_depth", IdentityValue::Ordinal(depth))?;
-        }
-        if let Some(depth) = self.slot_depth {
-            emit("slot_depth", IdentityValue::Ordinal(depth))?;
-        }
-        Ok(())
+        super::identity::shape::emit_fields(
+            &super::identity::shape::CHOICE,
+            [
+                self.read_depth.map(IdentityValue::Ordinal),
+                self.slot_depth.map(IdentityValue::Ordinal),
+            ],
+            emit,
+        )
     }
 }
 

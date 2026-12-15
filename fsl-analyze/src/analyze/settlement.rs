@@ -470,6 +470,14 @@ mod zone_document_tests {
         });
         let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &mut owner)
             .expect_err("the request owner denies the first replay document visit");
+        assert!(matches!(
+            original.output_admission_failure(),
+            Some(fsl_foundation::budget::OutputAdmissionFailure::Work {
+                limit: 0,
+                consumed: 0,
+                requested: 1
+            })
+        ));
         let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(Box::new(original));
         let document: serde_json::Value = serde_json::from_slice(
             &fsl_command::outcome_format::outcome_document_bytes(
@@ -479,22 +487,14 @@ mod zone_document_tests {
         )
         .expect("the replay denial serializes through the canonical analyzer writer");
         assert_eq!(document["last_stage"], "S6c");
-        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
+        assert_eq!(document["diagnostics"][0]["code"], "stage_limit_exceeded");
+        assert_eq!(document["diagnostics"][0]["cause"], "work-budget-exceeded");
         assert_eq!(
-            document["diagnostics"][0]["cause"],
-            "insufficient-next-charge"
-        );
-        assert_eq!(document["diagnostics"][0]["details"]["limit_kind"], "work");
-        assert_eq!(document["diagnostics"][0]["details"]["limit"], 0);
-        assert_eq!(document["diagnostics"][0]["details"]["consumed"], 0);
-        assert_eq!(
-            document["diagnostics"][0]["details"]
-                .as_object()
-                .expect("owner diagnostics use the declared detail object")
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["consumed", "limit", "limit_kind"],
+            document["diagnostics"][0]["details"],
+            serde_json::json!({
+                "kind": "work-budget-exceeded", "bound": "0", "actual": "1",
+                "setting": "accounting.work_units",
+            }),
         );
         assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
     }
