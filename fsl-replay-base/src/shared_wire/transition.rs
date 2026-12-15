@@ -931,7 +931,7 @@ mod typed {
                     &["type", "universe", "object_type", "identity"],
                     &[],
                 )?;
-                node_id(member(map, "universe"), &at("universe"))?;
+                node_id(member(map, "universe"), &at("universe"), domain)?;
                 let object_type = member(map, "object_type");
                 if domain == Domain::Protocol {
                     protocol_effective_id(object_type, &at("object_type"))?;
@@ -1004,11 +1004,33 @@ mod typed {
         }
     }
 
-    fn node_id(value: &Value, pointer: &str) -> Result<(), WireDefect> {
+    fn node_path<'a>(value: &'a Value, pointer: &str) -> Result<&'a [Value], WireDefect> {
         let map = object(value, pointer, &["ordinal", "package", "path"], &[])?;
         count(member(map, "ordinal"), &child(pointer, "ordinal"))?;
         text(member(map, "package"), &child(pointer, "package"))?;
-        array(member(map, "path"), &child(pointer, "path")).map(drop)
+        array(member(map, "path"), &child(pointer, "path"))
+    }
+
+    fn node_id(value: &Value, pointer: &str, domain: Domain) -> Result<(), WireDefect> {
+        let path = node_path(value, pointer)?;
+        if domain == Domain::Protocol {
+            // A NodeId path segment is text or another complete NodeId.
+            let mut stack = vec![(path.iter().enumerate(), child(pointer, "path"))];
+            while let Some((items, base)) = stack.last_mut() {
+                match items.next() {
+                    Some((_, Value::String(_))) => {}
+                    Some((index, node)) => {
+                        let at = child(base, index);
+                        let nested = node_path(node, &at)?;
+                        stack.push((nested.iter().enumerate(), child(&at, "path")));
+                    }
+                    None => {
+                        stack.pop();
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 #[cfg(test)]

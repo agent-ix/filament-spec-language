@@ -191,6 +191,14 @@ mod tests {
         assert_eq!(defect.cause(), "unknown-member");
         assert_eq!(defect.path(), "/prefix/1/transition/operation");
         step.as_object_mut().unwrap().remove("operation");
+        let mut nested = step.clone();
+        nested["actor"]["universe"]["path"][0] = json!({"package":"pay","path":[]});
+        let defect = transition(1, &nested).expect_err("nested node requires an ordinal");
+        assert_eq!(defect.cause(), "missing-member");
+        assert_eq!(
+            defect.path(),
+            "/prefix/1/transition/actor/universe/path/0/ordinal"
+        );
         step["actor"]["object_type"]["original"]["a~/b"] = json!(1);
         let defect = transition(1, &step).expect_err("closed declaration key");
         assert_eq!(defect.cause(), "unknown-member");
