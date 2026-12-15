@@ -7144,7 +7144,7 @@ fn a_consumed_key_budget_refuses_at_the_same_reservation() {
 fn a_cancellation_during_expansion_stops_the_build_with_the_first_cause() {
     use std::sync::{Arc, OnceLock};
     let world = World::new(&prob_world::no_fault(NO_FAULT));
-    let build = |cancel| {
+    let build = |cancel: &Cancel| {
         build_product(
             world.request("NoFault", ModelCheckLimits::default()),
             cancel,
