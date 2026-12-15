@@ -212,6 +212,7 @@ fn walk_binary(root_file: &Path) -> Result<Walked, String> {
     walk_from(root_file, root_dir, true)
 }
 
+#[implements("NFR-145-AC-1")]
 fn walk_from(root_file: &Path, root_dir: &Path, collect_top: bool) -> Result<Walked, String> {
     let mut seen = BTreeSet::new();
     let mut lines = 0_usize;
@@ -333,6 +334,7 @@ struct Declared {
     depth: usize,
 }
 
+#[implements("NFR-145-AC-1")]
 fn collect_mods(items: &[syn::Item], inline: &mut Vec<Inline>, out: &mut Vec<Declared>) {
     for item in items {
         let syn::Item::Mod(module) = item else {
