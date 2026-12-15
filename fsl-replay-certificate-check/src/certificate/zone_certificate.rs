@@ -38,8 +38,8 @@
 //!    instances (the admission instance), and `admitted` walks that; no
 //!    component, fairness or non-Zeno reading counts its nodes.
 //!
-//! The first failure is the rejection. A node no edge reaches from an
-//! initial node is read nowhere and checked for nothing.
+//! The first failure is the rejection. An unreached node has no coverage
+//! obligation. Its edges still cannot assert unreproduced clock bindings.
 //!
 //! Coverage is read under the aLU simulation with the certificate's
 //! bounds; for the deadlock-freedom item under the aM bisimulation
@@ -1852,7 +1852,6 @@ impl<O> Checker<'_, '_, O> {
         }
         self.initial()?;
         self.reach()?;
-        self.check_unmatched_places()?;
         let divergent = if self.state_graph.is_some() {
             vec![false; self.certificate.nodes.len()]
         } else {
@@ -1860,9 +1859,7 @@ impl<O> Checker<'_, '_, O> {
         };
         for node in 0..self.certificate.nodes.len() {
             self.poll()?;
-            if let Some(rejection) = self.refinement_failures.remove(&node) {
-                return Err(Halt::Verdict(ZoneCertificateVerdict::Rejected(rejection)));
-            }
+            self.check_edge_bindings(node)?;
             if self.states[node].is_some() {
                 self.node(node, &divergent)?;
             }
@@ -3778,7 +3775,6 @@ impl<O> Checker<'_, '_, O> {
                     }
                 }
             }
-            self.check_deaths(node)?;
             self.successors[node] = Some(successors);
         }
         Ok(())

@@ -3,6 +3,7 @@
 //! Only the certificate boundary uses parameter declaration order.
 
 use filament_canonical::{Limits, ReservationRequest};
+use filament_checked::key::DeclarationKey;
 use filament_exact::IntegerDecimalBudget;
 use filament_semantic_value::model_transition::{ModelTransition, TransitionFundingRefusal};
 use fsl_eval::simulation::model::ModelKeyError;
@@ -131,6 +132,32 @@ enum Direction<'a> {
     Write(&'a mut Value),
 }
 
+/// The wire carries only the IR node. As in OperationIdentities, repeated
+/// applications of the same declaration agree, but two owners make the URI
+/// ambiguous. Keep the checked signature borrowed throughout the scan.
+fn signature<'a, T>(
+    operation: &str,
+    applications: impl IntoIterator<Item = (&'a DeclarationKey, T)>,
+    mut charge: impl FnMut(usize) -> Result<(), ModelKeyError>,
+) -> Result<Option<T>, ModelKeyError> {
+    let mut found: Option<(&str, T)> = None;
+    for (key, declaration) in applications {
+        charge(1 + key.node.len().min(operation.len()))?;
+        if key.node != operation {
+            continue;
+        }
+        if let Some((package, _)) = &found {
+            charge(1 + package.len().min(key.package.len()))?;
+            if *package != key.package {
+                return Err(ModelKeyError::Unsupported("ambiguous source operation"));
+            }
+        } else {
+            found = Some((&key.package, declaration));
+        }
+    }
+    Ok(found.map(|(_, declaration)| declaration))
+}
+
 impl Direction<'_> {
     #[implements("FR-244-AC-9", "FSpec-FR-418-AC-23")]
     fn apply(
@@ -149,14 +176,9 @@ impl Direction<'_> {
         let Some(operation) = value.get("operation").and_then(Value::as_str) else {
             return Err(ModelKeyError::Unsupported("source operation"));
         };
-        let mut signature = None;
-        for (node, declaration) in source.source_signatures() {
-            work(budget, 1 + node.len().min(operation.len()))?;
-            if node == operation {
-                signature = Some(declaration);
-                break;
-            }
-        }
+        let signature = signature(operation, source.source_signatures(), |units| {
+            work(budget, units)
+        })?;
         let clocks = signature.map_or(&[][..], |op| op.clock_parameters());
         let data = signature.map_or(arguments.len(), |op| op.parameters().len());
         if !clocks.is_empty() && data.checked_add(clocks.len()) != Some(arguments.len()) {
@@ -298,4 +320,35 @@ pub(super) fn read_subtractions<E: From<ZoneCertificateWireError>>(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{signature, DeclarationKey, ModelKeyError};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-244-AC-9")]
+    #[test]
+    fn source_operation_requires_one_declaration_per_uri() {
+        let uri = "ix://test/shared/Call/work";
+        let first = DeclarationKey {
+            package: "test/shared".into(),
+            node: uri.into(),
+        };
+        let other = DeclarationKey {
+            package: "test/shared/Call".into(),
+            node: uri.into(),
+        };
+        let inherited = first.clone();
+        let clock = (&first, &[0_usize][..]);
+        let data = (&other, &[][..]);
+        for rows in [[clock, data], [data, clock]] {
+            assert!(matches!(
+                signature(uri, rows, |_| Ok(())),
+                Err(ModelKeyError::Unsupported(_))
+            ));
+        }
+        let repeated = [clock, (&inherited, clock.1)];
+        assert_eq!(signature(uri, repeated, |_| Ok(())).unwrap(), Some(clock.1));
+    }
 }

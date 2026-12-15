@@ -7,8 +7,8 @@ use ix_trace_rs::implements;
 use serde::Deserialize;
 
 use super::{
-    at_edge, reject, CertificateRule, Checker, Halt, IncompleteCause, ModelCheckLimit, SilentMove,
-    Step, ZoneCertificateVerdict,
+    at_edge, reject, CertificateLocus, CertificateRule, Checker, Halt, IncompleteCause,
+    ModelCheckLimit, SilentMove, Step, ZoneCertificateVerdict,
 };
 
 #[derive(Deserialize)]
@@ -18,30 +18,26 @@ struct Kind<'a> {
 }
 
 impl<O> Checker<'_, '_, O> {
-    // A candidate's death must follow from the independent recomputation.
-    pub(super) fn check_deaths(&self, node: usize) -> Step<(), O> {
-        for &index in &self.leaving[node] {
-            if matches!(
-                self.certificate.edges[index].silent,
-                Some(SilentMove::Dies { .. })
-            ) && self.covers[index].is_none()
-            {
-                return reject(CertificateRule::SuccessorsDiffer, at_edge(index));
-            }
-        }
-        Ok(())
-    }
-
     /// A match in reach() already compared the complete recomputed argument
     /// identity, including the source object's live slot coordinates. Require
     /// such a match even for a surplus edge or one from an unreached node.
     #[implements("FR-245-AC-20", "FSpec-FR-418-AC-23")]
-    pub(super) fn check_unmatched_places(&self) -> Step<(), O> {
+    pub(super) fn check_edge_bindings(&mut self, node: usize) -> Step<(), O> {
+        let failure = self.refinement_failures.remove(&node);
         let mut meter = self.shape_meter();
-        for (index, edge) in self.certificate.edges.iter().enumerate() {
+        for &index in &self.leaving[node] {
             self.poll()?;
+            if matches!(failure.as_ref().map(|failure| &failure.at),
+                Some(CertificateLocus::ZoneEdge { edge, .. }) if usize::try_from(*edge) == Ok(index))
+            {
+                break;
+            }
             if self.covers[index].is_some() {
                 continue;
+            }
+            let edge = &self.certificate.edges[index];
+            if self.states[node].is_some() && matches!(edge.silent, Some(SilentMove::Dies { .. })) {
+                return reject(CertificateRule::SuccessorsDiffer, at_edge(index));
             }
             let Some(transition) = &edge.transition else {
                 continue;
@@ -69,6 +65,9 @@ impl<O> Checker<'_, '_, O> {
                     return reject(CertificateRule::SuccessorsDiffer, at_edge(index));
                 }
             }
+        }
+        if let Some(rejection) = failure {
+            return Err(Halt::Verdict(ZoneCertificateVerdict::Rejected(rejection)));
         }
         Ok(())
     }

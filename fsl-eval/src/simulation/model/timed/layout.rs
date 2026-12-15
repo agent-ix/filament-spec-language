@@ -111,14 +111,14 @@ impl Layout {
 }
 
 impl TimedSystem<'_, '_> {
-    /// Source operation node spelling and checked signature for each effective
+    /// Original operation key and checked signature for each effective
     /// application. A declaration inherited by several types can occur again.
     #[implements("FR-244-AC-9")]
     pub fn source_signatures(
         &self,
     ) -> impl Iterator<
         Item = (
-            &str,
+            &DeclarationKey,
             &filament_checked::model::operation::OperationDeclaration,
         ),
     > {
@@ -126,7 +126,7 @@ impl TimedSystem<'_, '_> {
             .applications
             .values()
             .flatten()
-            .map(|application| (application.key.node.as_str(), &application.declaration))
+            .map(|application| (&application.key, &application.declaration))
     }
 
     /// Whether some clock coordinates must be resolved in a discrete state.
