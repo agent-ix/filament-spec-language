@@ -126,23 +126,24 @@ impl<'ast> Visit<'ast> for Counter {
 fn format_string_has_debug_spec(value: &str) -> bool {
     let bytes = value.as_bytes();
     let mut index = 0;
-    while index + 1 < bytes.len() {
-        if bytes[index] != b'{' {
-            index += 1;
-            continue;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'{' if bytes.get(index + 1) == Some(&b'{') => index += 2,
+            b'}' if bytes.get(index + 1) == Some(&b'}') => index += 2,
+            b'{' => {
+                let start = index + 1;
+                let Some(relative_end) = bytes[start..].iter().position(|byte| *byte == b'}')
+                else {
+                    return false;
+                };
+                let end = start + relative_end;
+                if value[start..end].contains(":?") {
+                    return true;
+                }
+                index = end + 1;
+            }
+            _ => index += 1,
         }
-        if bytes[index + 1] == b'{' {
-            index += 2;
-            continue;
-        }
-        let Some(relative_end) = bytes[index + 1..].iter().position(|byte| *byte == b'}') else {
-            return false;
-        };
-        let end = index + 1 + relative_end;
-        if value[index + 1..end].contains(":?") {
-            return true;
-        }
-        index = end + 1;
     }
     false
 }
@@ -419,6 +420,20 @@ mod tests {
     use super::{compare_counts, Counter};
     use std::collections::BTreeMap;
     use syn::visit::Visit;
+
+    #[test]
+    fn escaped_braces_do_not_look_like_debug_placeholders() {
+        let file = syn::parse_file(
+            r#"fn output() { let _ = Thing { message: format!("{{literal :?}}") }; }"#,
+        )
+        .expect("escaped-brace format fixture parses");
+        let mut counter = Counter::default();
+        counter.visit_file(&file);
+        assert_eq!(
+            counter.count, 0,
+            "literal escaped braces are not placeholders"
+        );
+    }
 
     #[test]
     fn counts_only_the_three_debug_text_shapes_and_skips_test_items() {
