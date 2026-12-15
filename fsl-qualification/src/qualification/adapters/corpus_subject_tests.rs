@@ -361,7 +361,7 @@ fn lowering_mixed_modes_and_unlisted_cross_evaluation_never_execute_host() {
 }
 
 #[test]
-#[trace("FR-350-AC-32", "FR-350-AC-33", "FR-350-AC-35")]
+#[trace("FR-350-AC-35")]
 fn original_fixed_command_batch_preserves_refused_record_and_complete_summary() {
     let (_fspec, schemas) = schemas();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus_subjects/monitor");

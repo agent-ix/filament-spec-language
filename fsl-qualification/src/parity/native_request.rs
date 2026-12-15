@@ -19,6 +19,7 @@ pub(super) enum NativeCase {
 }
 
 // Check intake shape and closure only; the owner retains lowering semantics.
+#[implements("FR-350-AC-78", "FR-563-AC-17")]
 #[ix_trace_rs::string_edge]
 fn lowering_dependencies(
     request: &Value,
