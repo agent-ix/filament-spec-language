@@ -275,6 +275,9 @@ pub trait PlanCertificateChecker<E: std::fmt::Debug, T> {
 /// A plan search that could not produce a result.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanSearchError<E: std::fmt::Debug> {
+    /// The original plan evaluator's contract fault.
+    #[error("native plan evaluation fault: {0:?}")]
+    Fault(filament_semantic_value::catalog::InternalFault),
     /// The request owner refused projected fields or path materialization.
     #[error("plan output materialization stopped: {0}")]
     Output(#[from] fsl_replay_base::result::CauseCodecError),

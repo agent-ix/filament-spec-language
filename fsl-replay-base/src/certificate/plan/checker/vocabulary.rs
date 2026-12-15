@@ -45,6 +45,8 @@ pub enum PlanCertificateOutcome {
 /// The native failures encountered while independently re-deriving a plan.
 #[derive(Debug)]
 pub enum PlanCertificateCheckFailure {
+    /// The original independent evaluator contract fault.
+    Fault(filament_semantic_value::catalog::InternalFault),
     /// The model system could not expand the requested native state.
     Expansion(ExpansionStop),
     /// A native clause failed during model transition derivation.

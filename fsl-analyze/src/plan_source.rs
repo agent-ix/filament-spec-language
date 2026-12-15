@@ -270,6 +270,7 @@ pub(crate) fn stop_cause(
     stop: RuleStop,
 ) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
+        RuleStop::Fault(fault) => PlanStopCause::NativeFailure(Box::new(PlanSearchError::Fault(fault))),
         RuleStop::NativeConstruction(stop) => {
             PlanStopCause::NativeFailure(Box::new(PlanSearchError::Expansion(Box::new(*stop))))
         }
@@ -303,6 +304,7 @@ pub(crate) fn checker_stop_cause(
 
     match stop {
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
+            Failure::Fault(fault) => PlanSearchError::Fault(fault),
             Failure::Expansion(stop) => PlanSearchError::Expansion(Box::new(stop)),
             Failure::NativeEvaluation(outcome) => {
                 PlanSearchError::NativeEvaluation(Box::new(*outcome))

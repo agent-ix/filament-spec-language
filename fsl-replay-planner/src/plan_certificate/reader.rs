@@ -1019,18 +1019,18 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
                 }
             },
-            Err(_fault) => {
-                self.fault.get_or_insert_with(|| {
-                    "a checked plan expression violated its evaluation contract".to_owned()
-                });
-                Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
-            }
+            Err(fault) => Err(RuleStop::Fault(fault)),
         }
     }
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn policy_stop(&mut self, error: PolicyStateError) -> RuleStop {
         match error {
+            PolicyStateError::Invalid => RuleStop::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "plan-policy", "the-original-policy-representation-is-valid",
+                ),
+            ),
             PolicyStateError::Accounting(incomplete) => {
                 self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit)
             }
@@ -1865,8 +1865,9 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         }
         let states = self.prefix(monitor)?;
         if plan.steps.len().checked_add(1) != Some(states.len()) {
-            self.fault.get_or_insert_with(|| "a policy history does not match the completed plan length".to_owned());
-            return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
+            return Err(RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "plan-policy", "the-policy-history-matches-the-original-completed-plan",
+            )));
         }
         let Some(&node) = self.policies.get(policy) else {
             return Ok(false);
