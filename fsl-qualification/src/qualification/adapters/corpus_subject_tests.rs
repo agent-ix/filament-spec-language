@@ -246,6 +246,7 @@ fn lowering_mixed_modes_and_unlisted_cross_evaluation_never_execute_host() {
     ] {
         let mut request: Value = serde_json::from_slice(&contents[1]).unwrap();
         request["request"][selector] = json!({});
+        request["request"]["program"]["source"]["file"] = json!("unlisted.native");
         let bytes = serde_json::to_vec(&request).unwrap();
         assert!(super::specialized_run::execute(
             &inputs(&files, &contents),
