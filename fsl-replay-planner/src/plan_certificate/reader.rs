@@ -1126,10 +1126,6 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     "plan-policy", "the-original-policy-representation-is-valid",
                 ),
             ),
-            PolicyStateError::Accounting(incomplete) => RuleStop::Accounting {
-                counter: incomplete.limit_kind.as_str(),
-                value: incomplete.limit,
-            },
             PolicyStateError::IdentityLimit { value } => RuleStop::IdentityLimit { value },
             PolicyStateError::Cancelled(cause) => RuleStop::Cancelled(cause),
             PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Cancelled(
@@ -1164,7 +1160,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         meter.charge(charge).map_err(|incomplete| {
             match meter.cancel().and_then(filament_exact::Cancel::cause) {
                 Some(cause) => RuleStop::Cancelled(cause),
-                None => self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit),
+                None => self.policy_stop(PolicyStateError::Accounting(incomplete)),
             }
         })?;
         if let Some(cause) = meter.cancel().and_then(filament_exact::Cancel::cause) {
@@ -1342,10 +1338,9 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                             Ok(AtomReading::False) => false,
                             Ok(AtomReading::Undefined(_)) => return Ok(MonitorStep::Reject),
                             Err(AtomStop::Incomplete(incomplete)) => {
-                                return Err(self.evaluation_stop(
-                                    incomplete.limit_kind.as_str(),
-                                    incomplete.limit,
-                                ))
+                                return Err(
+                                    self.policy_stop(PolicyStateError::Accounting(incomplete))
+                                )
                             }
                             Err(error) => {
                                 self.fault.get_or_insert_with(|| format!("{error:?}"));
@@ -1440,7 +1435,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             fsl_eval::temporal::TemporalRefusal::Fault(fault) => RuleStop::Fault(fault),
             fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome) => match *outcome {
                 fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete) => {
-                    self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit)
+                    self.policy_stop(PolicyStateError::Accounting(incomplete))
                 }
                 fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => {
                     RuleStop::FamilyIncomplete(cause)
@@ -1529,7 +1524,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 | TemporalOutcome::InsufficientData(_)
                 | TemporalOutcome::Pending => Ok(!closed),
                 TemporalOutcome::Incomplete(incomplete) => {
-                    Err(self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))
+                    Err(self.policy_stop(PolicyStateError::Accounting(incomplete)))
                 }
                 TemporalOutcome::FamilyIncomplete(cause) => Err(RuleStop::FamilyIncomplete(cause)),
                 TemporalOutcome::FamilyIncompleteShared(cause) => {

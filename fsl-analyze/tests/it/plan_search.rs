@@ -253,6 +253,9 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
 /// The `incomplete` cause of a stopped rule evaluation.
 fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
+        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
+            PlanStopCause::MeterIncomplete(original)
+        }
         RuleStop::NativePolicy(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativePolicy(original))),
         )),
@@ -313,6 +316,9 @@ fn checker_stop_cause(
 
     match stop {
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
+            Failure::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
+                return PlanStopCause::MeterIncomplete(original);
+            }
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
             }
@@ -1618,7 +1624,8 @@ fn source_policy_reads_share_the_request_work_counter() {
         };
         assert!(
             matches!(stopped,
-                Err(RuleStop::Accounting { counter: "work_units", value }) if value == one_read
+                Err(RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)))
+                    if original.limit_kind == LimitKind::WorkUnits && original.limit == one_read
             ),
             "the next policy read uses the exhausted request budget: {stopped:?}"
         );
@@ -3911,6 +3918,7 @@ post SettleNext using v on M::Counter::settle { self.number = 4 }
 #[test]
 #[trace("FR-1011-AC-2", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
 fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellation() {
+    use filament_exact::LimitKind;
     use fsl_eval::simulation::model::{
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
@@ -4019,10 +4027,8 @@ fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellatio
             .unwrap();
             assert!(matches!(
                 reader.prepare_step(&prefix, &step, &post),
-                Err(RuleStop::Accounting {
-                    counter: "work_units",
-                    value: 0
-                })
+                Err(RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)))
+                    if original.limit_kind == LimitKind::WorkUnits && original.limit == 0 && original.consumed == 0
             ));
             assert_eq!(preparation_totals(&system), (0, 0));
             if name == "right" && period.len() > 2 {
@@ -4043,10 +4049,8 @@ fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellatio
                 .unwrap();
                 assert!(matches!(
                     reader.prepare_step(&prefix, &step, &post),
-                    Err(RuleStop::Accounting {
-                        counter: "result_units",
-                        value: 0
-                    })
+                    Err(RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)))
+                        if original.limit_kind == LimitKind::ResultUnits && original.limit == 0 && original.consumed == 0
                 ));
                 assert_eq!(preparation_totals(&system).1, 0);
             }
@@ -4908,9 +4912,9 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
                 limits,
             )
             .unwrap();
-            assert!(
-                matches!(rules.policy_start(0,&initial),Err(RuleStop::Accounting {counter:actual,value:0}) if actual == counter)
-            );
+            assert!(matches!(rules.policy_start(0,&initial),
+                    Err(RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)))
+                    if original.limit_kind.as_str() == counter && original.limit == 0 && original.consumed == 0));
         }
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let system = world_system(&world);
@@ -5577,10 +5581,8 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 .try_initial()
                 .expect("the fixture native initial domain constructs")[0],
         ),
-        Err(RuleStop::Accounting {
-            counter: "work_units",
-            value: 1
-        })
+        Err(RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)))
+            if original.limit_kind == filament_exact::LimitKind::WorkUnits && original.limit == 1
     ));
     let paid = preparation_totals(&system);
     assert_eq!(paid.0, 1);
@@ -5593,10 +5595,8 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 .try_initial()
                 .expect("the fixture native initial domain constructs")[0],
         ),
-        Err(RuleStop::Accounting {
-            counter: "work_units",
-            value: 1
-        })
+        Err(RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)))
+            if original.limit_kind == filament_exact::LimitKind::WorkUnits && original.limit == 1
     ));
     assert_eq!(preparation_totals(&system), paid);
 }
