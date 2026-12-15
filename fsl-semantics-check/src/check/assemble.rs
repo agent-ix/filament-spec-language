@@ -4246,7 +4246,7 @@ fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeSh
         })
 }
 
-#[implements("FR-940-AC-29")]
+#[implements("FR-056-AC-43", "FR-940-AC-29")]
 pub(crate) fn dense_model_data_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,
@@ -4343,7 +4343,7 @@ pub(crate) fn dense_model_data_environment(
 /// environment or the extended declarations are not an admitted environment.
 /// Members with no checked type remain in the retained model view and are
 /// refused only where a clause or input supplies them.
-#[implements("FR-940-AC-66", "FR-940-AC-77")]
+#[implements("FR-056-AC-43", "FR-940-AC-66", "FR-940-AC-77")]
 pub(crate) fn state_object_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,
