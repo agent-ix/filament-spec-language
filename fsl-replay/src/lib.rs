@@ -566,14 +566,6 @@ mod timed_world;
 #[path = "../../tests/support/refinement_cas.rs"]
 mod refinement_cas;
 
-#[cfg(test)]
-#[allow(
-    dead_code,
-    reason = "private checker tests reuse only concrete timed hand models"
-)]
-#[path = "../../fsl-analyze/tests/support/timed_hand_models.rs"]
-mod timed_hand_models;
-
 use fsl_replay_base::reference_budget;
 use fsl_replay_base::reference_codec;
 use fsl_replay_spine::admitted;
