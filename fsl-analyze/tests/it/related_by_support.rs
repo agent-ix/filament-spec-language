@@ -17,7 +17,7 @@ pub(crate) fn add_owns_relationship(doc: &mut Json) {
         .expect("the Cell type");
     let many = json!({"lower": 0, "upper": 2, "ordered": false, "unique": true});
     cell["relationships"] = json!([{
-        "identity": id("relationship/owns"), "category": "structural", "composite": false,
+        "identity": id("relationship/Cell-owns-Cell"), "category": "structural", "composite": false,
         "direction": "source-to-target",
         "origin": {"source": {"sourceIdentity": id("spec"), "path": "model.fspec",
             "startLine": 1, "startColumn": 1}},
