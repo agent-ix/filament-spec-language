@@ -9,7 +9,7 @@ use filament_contract_model::{CheckedPackageV2, ContractSourceV1};
 use fsl_analyze::analyze::document::{AnalyzeSelection, ItemSelection, SubjectSelection};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::provider::ProviderOptions;
-use fsl_foundation::SettingLimits;
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_package::{CheckedPackage, DependencyArtifact};
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
@@ -373,7 +373,11 @@ impl<'a> AnalyzeInputs<'a> {
                     .then(|| provider.max_cases().map(std::num::NonZeroU64::get))
                     .flatten()
             });
-        if expected.is_some_and(|expected| expected != reached.value) {
+        // In-memory search has no spill limit that could have been reached.
+        if expected.is_some_and(|expected| expected != reached.value)
+            || (expected.is_none()
+                && reached.setting == Setting::ModelCheckSpillMemoryCeilingBytes.name())
+        {
             return Err(super::persisted::AnalyzeReadError::Context(
                 "/items/record/cause/value",
             ));
@@ -502,7 +506,13 @@ impl<'a> AnalyzeInputs<'a> {
                 bytes,
             })
             .collect();
-        let settings = meaning_settings(&self.limits)
+        // Both the typed search option and its caller override use the
+        // original dedicated field. Equal effective searches have one key.
+        let mut settings = meaning_settings(&self.limits);
+        let spill = settings
+            .remove(Setting::ModelCheckSpillMemoryCeilingBytes.name())
+            .map(|bytes| bytes.to_string());
+        let settings = settings
             .into_iter()
             .map(|(name, value)| (name, value.to_string()))
             .collect();
@@ -522,14 +532,14 @@ impl<'a> AnalyzeInputs<'a> {
             .iter()
             .map(DeclaredMeaning::selected)
             .collect();
-        let fingerprint = self
-            .limits
-            .model_check_search
-            .fingerprint
-            .map(|fingerprint| Fingerprint {
-                bits: fingerprint.bits.get(),
-                seed: fingerprint.seed.to_hex(),
-            });
+        let fingerprint =
+            self.limits
+                .effective_model_check_search()
+                .fingerprint
+                .map(|fingerprint| Fingerprint {
+                    bits: fingerprint.bits.get(),
+                    seed: fingerprint.seed.to_hex(),
+                });
         let subject = self.subject.canonical_subject(max_bytes)?;
         let memory = self
             .subject
@@ -568,11 +578,7 @@ impl<'a> AnalyzeInputs<'a> {
             require_certified: self.effective_certification
                 == CertificationPolicy::RequireCertified,
             fingerprint,
-            spill: self
-                .limits
-                .model_check_search
-                .spill_memory_ceiling_bytes
-                .map(|bytes| bytes.to_string()),
+            spill,
             subject: &subject,
             memory,
             invocation,
@@ -777,7 +783,15 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
         ),
     ]);
     for setting in fsl_analyze::analyze::ENGINE_SETTINGS {
-        if let Some(bound) = limits.engines.get(setting) {
+        let bound = match setting {
+            Setting::ModelCheckSpillMemoryCeilingBytes => {
+                limits
+                    .effective_model_check_search()
+                    .spill_memory_ceiling_bytes
+            }
+            _ => limits.engines.get(setting),
+        };
+        if let Some(bound) = bound {
             settings.insert(setting.name(), bound);
         }
     }

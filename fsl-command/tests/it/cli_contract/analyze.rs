@@ -188,6 +188,83 @@ fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_
     );
 }
 
+/// Preserve the genuine EN-1 stop and change only the meaning it claims.
+/// A 37-byte ceiling stops at the minimum resident size before spill I/O.
+#[test]
+#[trace("FR-620-AC-19", "FR-621-AC-34", "FR-255-AC-49")]
+fn spill_ceiling_binds_the_persisted_stop_to_the_effective_search() {
+    use fsl_command::command::{self, AnalyzeReadError, AnalyzeReadLimits, CommandLimits};
+    use fsl_foundation::setting::parse_operands;
+
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let limits = AnalyzeReadLimits {
+        bytes: 8_388_608,
+        items: 10,
+        replay_cases: 100,
+    };
+    let mut original: Option<Value> = None;
+    for ceiling in [Some(37), Some(1024), None] {
+        let mut caller = CommandLimits::analyze();
+        if let Some(bytes) = ceiling {
+            let operand = format!("model_check.spill_memory_ceiling_bytes={bytes}");
+            let (setting, bound) = parse_operands([operand.as_str()]).unwrap()[0];
+            caller.set(setting, bound).unwrap();
+        }
+        command::with_analyze_execution(
+            &path,
+            RunLimits::default(),
+            &caller,
+            &crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let meaning = execution.canonical_request(limits.bytes).unwrap();
+                let key: Value = serde_json::from_slice(&meaning).unwrap();
+                assert_eq!(
+                    key.get("spill"),
+                    Some(&json!(ceiling.map(|n| n.to_string())))
+                );
+                assert!(key["settings"]
+                    .get("model_check.spill_memory_ceiling_bytes")
+                    .is_none());
+                let (reader, compute) = execution.into_parts();
+                if let Some(stored) = &original {
+                    let mut wrong = stored.clone();
+                    assert_ne!(wrong["meaning"], json!(meaning));
+                    wrong["meaning"] = json!(meaning);
+                    let read = reader.read(&serde_json::to_vec(&wrong).unwrap(), limits);
+                    match read {
+                        Err(AnalyzeReadError::Context("/items/record/cause/value")) => {}
+                        Err(error) => panic!("wrong refusal under {ceiling:?}: {error}"),
+                        Ok(_) => panic!("accepted a 37-byte stop under {ceiling:?}"),
+                    }
+                } else {
+                    let result = compute.execute().unwrap();
+                    assert_eq!(result.exit_code, 22, "{}", result.value.as_value());
+                    let encoded = reader.encode(&result, limits).unwrap();
+                    reader.read(&encoded, limits).unwrap();
+                    let stored: Value = serde_json::from_slice(&encoded).unwrap();
+                    let item = &stored["outcome"]["items"][0];
+                    assert_eq!(
+                        item["record"]["cause"],
+                        json!({
+                            "kind": "limit-reached", "limit": "spill_memory_bytes",
+                            "setting": "model_check.spill_memory_ceiling_bytes", "value": 37,
+                        })
+                    );
+                    assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], 37);
+                    original = Some(stored);
+                }
+            },
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 #[trace("FR-620-AC-20")]
 fn admitted_analyze_keeps_caller_faults_outside_results_and_refuses_duplicate_identity_first() {
