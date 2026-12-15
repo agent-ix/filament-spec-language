@@ -92,6 +92,33 @@ pub(crate) type DenseTimedTables = (
     Vec<ModelTimeSource>,
 );
 
+pub(crate) fn check_timed_model_owner(
+    root: &TimedModelNodes,
+    previous: &[TimedModelNodes],
+    preparation: &mut crate::input_preparation::InputPreparation<'_>,
+) -> Result<(), BareTimedModelFailure> {
+    for earlier in previous {
+        preparation
+            .work(1)
+            .map_err(BareTimedModelFailure::Stopped)?;
+        if fsl_package_base::wire_id::compare_node_ids_native(
+            &earlier.model,
+            &root.model,
+            preparation,
+        )
+        .map_err(|original| {
+            BareTimedModelFailure::SourceInput(Box::new(
+                crate::input_preparation::InputPreparationFailure::from(original).into(),
+            ))
+        })?
+        .is_eq()
+        {
+            return Err(BareTimedModelFailure::Unread(root.metadata.node_id.clone()));
+        }
+    }
+    Ok(())
+}
+
 impl BarePackage<'_> {
     /// Project an admitted model predicate using only its actual self binder.
     #[implements("FR-940-AC-39")]
@@ -385,17 +412,14 @@ impl BarePackage<'_> {
         let mut selections = BTreeSet::new();
         let mut models = Vec::new();
         let mut sources = Vec::new();
-        for root in roots {
+        for (index, root) in roots.iter().enumerate() {
             preparation
                 .work(1)
                 .map_err(BareTimedModelFailure::Stopped)?;
             let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
+            check_timed_model_owner(root, &roots[..index], preparation)?;
             if let Some(owner) = owner {
-                if owner
-                    .timed_root_unavailable(root, keys, preparation)
-                    .map_err(|original| BareTimedModelFailure::SourceInput(Box::new(original)))?
-                {
-                    owner.consume_timed_root(root, &mut consumed, preparation)?;
+                if owner.consume_if_unavailable(root, keys, &mut consumed, preparation)? {
                     continue;
                 }
             }

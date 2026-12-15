@@ -12,6 +12,9 @@ use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+mod tests;
+
 impl UnavailableSourceModels<'_> {
     /// Validate and retain the complete original timed projection once.
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -47,6 +50,23 @@ impl UnavailableSourceModels<'_> {
             preparation,
             Some(self),
         )
+    }
+
+    pub(crate) fn consume_if_unavailable(
+        &self,
+        root: &TimedModelNodes,
+        keys: &WireGraph,
+        consumed: &mut BTreeSet<CheckedNodeId>,
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<bool, BareTimedModelFailure> {
+        if !self
+            .timed_root_unavailable(root, keys, preparation)
+            .map_err(|original| BareTimedModelFailure::SourceInput(Box::new(original)))?
+        {
+            return Ok(false);
+        }
+        self.consume_timed_root(root, consumed, preparation)?;
+        Ok(true)
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
