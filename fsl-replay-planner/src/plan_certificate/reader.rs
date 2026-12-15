@@ -1685,8 +1685,6 @@ fn update_upper(upper: &mut Option<(Rational, bool)>, value: Rational, closed: b
     }
 }
 
-/// Whether `body` reads the field `field` of the record `record`.
-
 impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     type StepKey = (
         Option<Rational>,
@@ -2015,15 +2013,14 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             return Ok(None);
         };
         let Some(summand) =
-            fsl_replay_base::plan_certificate::types::vocabulary::retained_value(&cost).cloned()
+            fsl_replay_base::plan_certificate::types::vocabulary::retained_value(cost).cloned()
         else {
             self.fault
                 .get_or_insert_with(|| "an exact step cost lost its admitted payload".to_owned());
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
         };
         if index > 0
-            && fsl_replay_base::plan_certificate::types::vocabulary::retained_value(&total)
-                .is_none()
+            && fsl_replay_base::plan_certificate::types::vocabulary::retained_value(total).is_none()
         {
             self.fault
                 .get_or_insert_with(|| "a typed step total lost its admitted payload".to_owned());
@@ -2036,7 +2033,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             .unwrap_or(ValueType::Integer);
         let added = collections::sum_exact(
             &value_type,
-            fsl_replay_base::plan_certificate::types::vocabulary::retained_value(&total).cloned(),
+            fsl_replay_base::plan_certificate::types::vocabulary::retained_value(total).cloned(),
             summand,
             &mut self.system.evaluation_meter(),
         );
