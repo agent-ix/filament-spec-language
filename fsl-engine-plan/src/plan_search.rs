@@ -638,6 +638,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         Ok(())
     }
 
+    #[implements("FR-259-AC-7")]
     fn state_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
         let (key, _) = self
             .system
@@ -656,6 +657,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     /// Canonical key for exact state support, weights and per-outcome
     /// monitors. Scenario and support order do not affect node identity.
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    #[implements("FR-259-AC-7")]
     fn distribution_key(
         &self,
         scenarios: &[PlanScenario],

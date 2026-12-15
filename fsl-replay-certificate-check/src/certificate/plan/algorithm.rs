@@ -22,6 +22,7 @@ fn zero() -> Rational {
     Rational::from_integer(filament_exact::Integer::from(0_i64))
 }
 
+#[implements("FR-259-AC-7")]
 fn state_key(system: &ModelSystem<'_>, state: &ModelSimState) -> Result<Vec<u8>, PlanStopCause> {
     system
         .state_key(state, system.identity_limits())
@@ -33,6 +34,7 @@ fn state_key(system: &ModelSystem<'_>, state: &ModelSimState) -> Result<Vec<u8>,
         })
 }
 
+#[implements("FR-259-AC-7")]
 fn distribution_key(
     system: &ModelSystem<'_>,
     scenarios: &[PlanScenario],
@@ -107,6 +109,7 @@ impl CheckMeter<'_> {
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
+#[implements("FR-259-AC-7")]
 pub(crate) fn check<R: PlanRules>(
     request: CheckRequest<'_, '_, R>,
 ) -> Result<CertificateOutcome, PlanStopCause> {
@@ -319,6 +322,7 @@ pub(crate) fn check<R: PlanRules>(
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
+#[implements("FR-259-AC-7")]
 fn check_deterministic_successors<R: PlanRules>(
     request: DeterministicSuccessorRequest<'_, '_, '_, R>,
 ) -> Result<Option<CertificateRule>, PlanStopCause> {
@@ -615,6 +619,7 @@ struct ProbabilisticSuccessorContext<'a, 's, 'c, R> {
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
 #[implements("FSpec-FR-808-AC-1")]
+#[implements("FR-259-AC-7")]
 fn check_probabilistic_successors<R: PlanRules>(
     context: ProbabilisticSuccessorContext<'_, '_, '_, R>,
 ) -> Result<bool, PlanStopCause> {
@@ -853,6 +858,7 @@ fn check_probabilistic_successors<R: PlanRules>(
 /// invariant cannot be decided ends the check with
 /// [`PlanStopCause::InvariantUndetermined`]: a derivation resting on it is
 /// not a proof, and the cause is distinct from a rejected certificate.
+#[implements("FR-259-AC-7")]
 fn invariants_hold(
     system: &ModelSystem<'_>,
     state: &ModelSimState,

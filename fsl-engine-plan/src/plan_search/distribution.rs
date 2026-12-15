@@ -367,6 +367,7 @@ pub(crate) fn advance_scenarios<R, O: PlanOperations<R>>(
     Ok(Some(reached))
 }
 
+#[implements("FR-259-AC-7")]
 pub(crate) fn canonicalize_scenario<T>(
     system: &ModelSystem<'_>,
     scenario: &mut PlanScenario,
@@ -409,6 +410,7 @@ pub(crate) fn canonicalize_scenario<T>(
 
 /// The canonical identity of the support and its adversarial alternatives.
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+#[implements("FR-259-AC-7")]
 pub(crate) fn key(
     system: &ModelSystem<'_>,
     scenarios: &[PlanScenario],
