@@ -3748,7 +3748,7 @@ fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellatio
     ] {
         let world = native_plan_world(
             POLICY_DIAMOND_MODEL,
-            &format!("dimension Time; unit ms : Time = rational(1,1); time M tick M::Counter::right period {period} ms unit ms; type Lengths = Int[1,1]; synthesis Reach using v grammar M::Counter domain Lengths satisfies {{ true }};"),
+            &format!("dimension Time; unit ms : Time = rational(1,1); time M tick M::Counter::right period {period} ms unit ms; type Lengths = Int[1,1]; synthesis Reach using v grammar M::Counter domain Lengths satisfies {{ Reach.elapsed = {period} ms }};"),
             &[("c", json!({"number":{"integer":"0"}}))],
         );
         let system = world_system(&world);
@@ -3797,6 +3797,8 @@ fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellatio
             .expect("actual native successor relation");
         assert_eq!(candidates.len(), 2, "right and left are both enabled");
         for (name, step, post) in candidates {
+            let request_cancel = Cancel::new();
+            system.cancel_plan_with(&request_cancel);
             let prefix = PlanView {
                 states: std::slice::from_ref(&initial),
                 steps: &[],
@@ -3810,19 +3812,21 @@ fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellatio
                 .prepare_step(&prefix, &step, &post)
                 .unwrap()
                 .expect("native timed step");
-            let expected = if name == "right" {
-                Rational::from_integer(period.parse().unwrap())
-            } else {
-                Rational::from_integer(Integer::zero())
-            };
-            assert_eq!(
-                prepared
-                    .objective_bound()
-                    .map(|(value, attained)| (value, attained)),
-                Some((&expected, true))
-            );
             assert!(prepared.delay().is_zero(), "tick time is not a dense delay");
             let paid = preparation_totals(&system);
+            let completed_states = [initial.clone(), post.clone()];
+            let completed = PlanView {
+                states: &completed_states,
+                steps: std::slice::from_ref(&prepared),
+                scenarios: &[],
+                probability: None,
+            };
+            assert_eq!(
+                reader
+                    .goal(&completed)
+                    .expect("original native elapsed goal"),
+                name == "right"
+            );
             assert!(
                 paid.0 > 0,
                 "actual full tick identity comparison is metered"
@@ -3873,10 +3877,10 @@ fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellatio
             }
             for cause in [CancelCause::Requested, CancelCause::Deadline] {
                 let cancel = Cancel::new();
+                system.cancel_plan_with(&cancel);
                 let mut reader =
                     CheckedPlanReader::new(&world.package, synthesis, &system, vec![], UNLIMITED)
                         .unwrap();
-                system.cancel_plan_with(&cancel);
                 cancel.cancel(cause);
                 assert!(
                     matches!(reader.prepare_step(&prefix, &step, &post), Err(RuleStop::Cancelled(actual)) if actual == cause)
