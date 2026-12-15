@@ -374,8 +374,8 @@ fn original_lowering_and_state_plan_captures_compare_complete_values() {
         (
             "run021",
             "run021.native",
-            "/synthesis/plan/states/3/populations/0/objects/0/fields/value/value",
-            json!("5"),
+            "/synthesis/plan/steps/2/operation",
+            json!("doublf"),
         ),
         (
             "run021-refusal",
