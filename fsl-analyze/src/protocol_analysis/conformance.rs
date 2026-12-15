@@ -2129,6 +2129,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                         certificate_subject,
                         scan_subject,
                         limits.replay,
+                        limits.effective_model_check_search(),
                         temporal.limits,
                         &mut accounting,
                         output_owner,
@@ -2150,7 +2151,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                         break;
                     }
                 }
-                Ok(select_global_report(reports))
+                Ok(select_global_report(reports, &accounting))
             })();
             Ok(report?.with_accounting(accounting))
         },
@@ -2440,6 +2441,7 @@ pub(crate) fn global_behavior_item<'a>(
                         certificate_subject,
                         scan_subject,
                         limits.replay,
+                        limits.effective_model_check_search(),
                         form.limits,
                         &mut accounting,
                         output_owner,
@@ -2461,7 +2463,7 @@ pub(crate) fn global_behavior_item<'a>(
                         break;
                     }
                 }
-                Ok(select_global_report(reports))
+                Ok(select_global_report(reports, &accounting))
             })();
             Ok(report?.with_accounting(accounting))
         },
@@ -2640,13 +2642,23 @@ fn consume_run_stats(
         .saturating_sub(stats.automaton_states);
 }
 
-fn select_global_report(mut reports: Vec<ConformanceReport>) -> crate::analyze::EngineReport {
+#[implements("FR-126-AC-33", "FR-621-AC-37")]
+fn select_global_report(
+    mut reports: Vec<ConformanceReport>,
+    accounting: &AccountingCapture,
+) -> crate::analyze::EngineReport {
     let records = reports
         .iter()
         .map(|report| &report.terminal)
         .collect::<Vec<_>>();
     let selected = crate::analyze::instance_records::decisive(&records);
-    crate::analyze::EngineReport::GlobalConformance(Box::new(reports.remove(selected)))
+    let mut report = reports.remove(selected);
+    if let Some(fingerprint) = accounting.as_ref().ok().and_then(|item| item.fingerprint()) {
+        report
+            .terminal
+            .set_fingerprint_collision_inputs(fingerprint.key_inputs());
+    }
+    crate::analyze::EngineReport::GlobalConformance(Box::new(report))
 }
 
 fn wrong_protocol_subject(
@@ -2878,6 +2890,7 @@ fn every_behavior_result(
     certificate_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
     scan_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
     replay_limits: ReplayLimits,
+    search: crate::analyze::ModelCheckSearchOptions,
     item_limits: fsl_replay::ModelCheckLimits,
     accounting: &mut AccountingCapture,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -2903,8 +2916,8 @@ fn every_behavior_result(
         .collect();
     let item = fsl_replay::ModelCheckItem::DeadlockFreedom;
     let request = crate::model_check::ProtocolCheckRequest {
-        fingerprint: None,
-        spill_memory_ceiling_bytes: None,
+        fingerprint: search.fingerprint,
+        spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         workers: 1,
         subject,
         temporal_clock_selections: &[],
@@ -2951,21 +2964,39 @@ fn every_behavior_result(
         )?;
         record.set_limit("max_automaton_states", item_limits.max_automaton_states)
     });
-    let outcome = match crate::model_check::check_protocol(request, cancel) {
+    let outcome = match fsl_engine_explicit::model_check::check_protocol_with_accounting(
+        request, cancel, accounting,
+    ) {
         Ok(outcome) => outcome,
-        Err(_) => return Ok(internal_fault()),
+        Err(refusal) => {
+            return Ok(crate::analyze::EngineReport::Refused(
+                crate::analyze::items::protocol_refusal(refusal),
+            ))
+        }
     };
     let run_stats = outcome.stats();
     let exactly_once = protocol.channels.iter().any(|channel| {
         channel.delivery == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
     });
-    let pending_delivery = if exactly_once {
+    let primary_spill_stop = matches!(
+        &outcome,
+        fsl_replay::ModelCheckOutcome::Stopped {
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+                ..
+            }),
+            ..
+        }
+    );
+    let pending_delivery = if exactly_once && !primary_spill_stop {
         pending_finish_counterexample(
             &scan_subject,
             form.limits,
             form.max_messages,
             form.max_live_instances,
             cancel,
+            search,
+            accounting,
         )
     } else {
         Ok(PendingFinish::Absent)

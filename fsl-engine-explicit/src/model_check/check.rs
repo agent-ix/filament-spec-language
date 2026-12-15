@@ -811,27 +811,6 @@ pub(super) fn reject_zero_spill_ceiling(
     }
 }
 
-#[implements("FSpec-FR-331-AC-75", "FSpec-FR-331-AC-76")]
-#[implements("FR-126-AC-33")]
-fn reject_unsupported_search_options(
-    item: ModelCheckItem<'_>,
-    fingerprint: Option<FingerprintOptions>,
-    spill_memory_ceiling_bytes: Option<u64>,
-) -> Result<(), ModelCheckRefusal> {
-    let supports_clause_options = matches!(
-        item,
-        ModelCheckItem::Clause { .. } | ModelCheckItem::Invariant { .. }
-    );
-    let supports_fingerprint =
-        supports_clause_options || matches!(item, ModelCheckItem::DeadlockFreedom);
-    if (fingerprint.is_some() && !supports_fingerprint)
-        || (spill_memory_ceiling_bytes.is_some() && !supports_clause_options)
-    {
-        return Err(ModelCheckRefusal::SearchOptionsUnsupported);
-    }
-    Ok(())
-}
-
 pub(super) fn widen(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
@@ -1002,11 +981,6 @@ fn check_model_with_probe<'a>(
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    reject_unsupported_search_options(
-        request.item,
-        request.fingerprint,
-        request.spill_memory_ceiling_bytes,
-    )?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -1568,6 +1542,32 @@ pub fn check_protocol(
     check_protocol_retaining(request, &Reductions::default(), cancel, &retained)
 }
 
+/// Run the ordinary protocol check while contributing search attempts to
+/// the enclosing item's capture, including attempts before an early stop.
+///
+/// # Errors
+/// Returns the same refusals as [`check_protocol`].
+#[doc(hidden)]
+#[implements("FR-621-AC-37", "FR-126-AC-33", "FR-126-AC-34")]
+pub fn check_protocol_with_accounting(
+    request: ProtocolCheckRequest<'_>,
+    cancel: &Cancel,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
+    let retained = published_budget(&request.subject.model, cancel);
+    let constraint = request.constraint;
+    check_protocol_finalizing_with_accounting(
+        request,
+        constraint,
+        &Reductions::default(),
+        cancel,
+        &retained,
+        &mut OutcomeOnly,
+        Some(accounting),
+    )
+}
+
 /// [`check_protocol`] under the state constraint `constraint` (FR-158, FSL
 /// FR-225-AC-4): a state where the constraint is false is stored and read but
 /// never expanded, and a run that reached one settles `ConstraintReached`
@@ -1841,11 +1841,6 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
 ) -> Result<F::Output, ModelCheckRefusal> {
     let SearchControl { cancel, retained } = control;
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    reject_unsupported_search_options(
-        request.item,
-        request.fingerprint,
-        request.spill_memory_ceiling_bytes,
-    )?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
