@@ -128,7 +128,7 @@ pub struct CheckedPlanReader<'a, T: PlanTerms<'a> = CheckedSynthesis> {
     policy_letters: Vec<Option<PreparedClauseLetters<'a, 'a>>>,
     /// Policy instance lists prepared before search. An inner `None` marks a
     /// non-reference `over` binding, not an empty object policy.
-    policy_instances: Option<Vec<Option<std::sync::Arc<[ModelInstance]>>>>,
+    policy_instances: Option<Vec<Option<Vec<ModelInstance>>>>,
     trace_ids: fsl_eval::automaton::PolicyTraceIndex,
     /// Whether the last objective read produced a NaN, kept separate from an
     /// ordinary undefined objective for FR-802 result accounting.
@@ -1177,151 +1177,160 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         if self.policy_instances.is_none() {
             let _ = self.has_empty_policy_instance()?;
         }
-        let policy = self.compiled_policy(index)?;
-        let node = self
-            .policies
-            .get(index)
-            .copied()
-            .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
-        let policy_instances = self
-            .policy_instances
-            .as_ref()
-            .and_then(|instances| instances.get(index))
-            .cloned()
-            .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
-        let instances = policy_instances.as_deref().unwrap_or(&[]);
-        let compact_monitor = policy.uses_compact_source_monitor();
-        let identity = (!compact_monitor).then(|| node.identity());
-        let parameter = (!compact_monitor).then(|| node.over());
-        let contexts = if compact_monitor {
-            None
-        } else {
-            let identity = identity
-                .as_ref()
-                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
-            let parameter = parameter
-                .as_ref()
-                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
-            let mut contexts = Vec::new();
-            self.policy_capacity(&mut contexts, instances.len())?;
-            contexts.extend(instances.iter().map(|instance| PolicyContext {
-                node: identity,
-                claim: node.claim(),
-                parameter,
-                instance: &instance.key,
-            }));
-            Some(contexts)
-        };
-        let before = if let Some(bytes) = previous {
-            let admitted = if compact_monitor {
-                policy.admit_source_monitor(
-                    instances.len(),
-                    bytes,
-                    &mut self.system.evaluation_meter(),
-                )
-            } else {
-                match contexts.as_deref() {
-                    Some(contexts) => {
-                        policy.admit(contexts, bytes, &mut self.system.evaluation_meter())
-                    }
-                    None => {
-                        return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
-                    }
-                }
-            };
-            admitted.map_err(|error| self.policy_stop(error))?
-        } else {
-            Vec::new()
-        };
-        let prepared = self.prepared_policy_letters(index, node)?;
-        let mut letters = None;
+        let cached = self.policy_instances.take().ok_or_else(|| {
+            RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "plan-policy",
+                "native-policy-instances-are-prepared",
+            ))
+        })?;
         let result = (|| {
-            let mut after = Vec::new();
-            self.policy_capacity(&mut after, instances.len())?;
-            for (position, instance) in instances.iter().enumerate() {
-                let old = before.get(position).copied();
-                let needs_atom = if close {
-                    matches!(
-                        old,
-                        Some(PolicyState::Bounded(
-                            fsl_eval::automaton::BoundedState::Open { remaining: 1.. }
-                        ))
+            let policy = self.compiled_policy(index)?;
+            let node = self
+                .policies
+                .get(index)
+                .copied()
+                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+            let policy_instances = cached
+                .get(index)
+                .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+            let instances = policy_instances.as_deref().unwrap_or(&[]);
+            let compact_monitor = policy.uses_compact_source_monitor();
+            let identity = (!compact_monitor).then(|| node.identity());
+            let parameter = (!compact_monitor).then(|| node.over());
+            let contexts = if compact_monitor {
+                None
+            } else {
+                let identity = identity
+                    .as_ref()
+                    .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+                let parameter = parameter
+                    .as_ref()
+                    .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+                let mut contexts = Vec::new();
+                self.policy_capacity(&mut contexts, instances.len())?;
+                contexts.extend(instances.iter().map(|instance| PolicyContext {
+                    node: identity,
+                    claim: node.claim(),
+                    parameter,
+                    instance: &instance.key,
+                }));
+                Some(contexts)
+            };
+            let before = if let Some(bytes) = previous {
+                let admitted = if compact_monitor {
+                    policy.admit_source_monitor(
+                        instances.len(),
+                        bytes,
+                        &mut self.system.evaluation_meter(),
                     )
                 } else {
-                    policy.reads(old)
-                };
-                let holds = if needs_atom {
-                    match letters.get_or_insert_with(|| prepared.reader()).atom(
-                        policy.atom(),
-                        instance,
-                        state,
-                        &mut self.system.evaluation_meter(),
-                    ) {
-                        Ok(AtomReading::True) => true,
-                        Ok(AtomReading::False) => false,
-                        Ok(AtomReading::Undefined(_)) => return Ok(MonitorStep::Reject),
-                        Err(AtomStop::Incomplete(incomplete)) => {
-                            return Err(self
-                                .evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))
+                    match contexts.as_deref() {
+                        Some(contexts) => {
+                            policy.admit(contexts, bytes, &mut self.system.evaluation_meter())
                         }
-                        Err(error) => {
-                            self.fault.get_or_insert_with(|| format!("{error:?}"));
+                        None => {
+                            return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
+                        }
+                    }
+                };
+                admitted.map_err(|error| self.policy_stop(error))?
+            } else {
+                Vec::new()
+            };
+            let prepared = self.prepared_policy_letters(index, node)?;
+            let mut letters = None;
+            let result = (|| {
+                let mut after = Vec::new();
+                self.policy_capacity(&mut after, instances.len())?;
+                for (position, instance) in instances.iter().enumerate() {
+                    let old = before.get(position).copied();
+                    let needs_atom = if close {
+                        matches!(
+                            old,
+                            Some(PolicyState::Bounded(
+                                fsl_eval::automaton::BoundedState::Open { remaining: 1.. }
+                            ))
+                        )
+                    } else {
+                        policy.reads(old)
+                    };
+                    let holds = if needs_atom {
+                        match letters.get_or_insert_with(|| prepared.reader()).atom(
+                            policy.atom(),
+                            instance,
+                            state,
+                            &mut self.system.evaluation_meter(),
+                        ) {
+                            Ok(AtomReading::True) => true,
+                            Ok(AtomReading::False) => false,
+                            Ok(AtomReading::Undefined(_)) => return Ok(MonitorStep::Reject),
+                            Err(AtomStop::Incomplete(incomplete)) => {
+                                return Err(self.evaluation_stop(
+                                    incomplete.limit_kind.as_str(),
+                                    incomplete.limit,
+                                ))
+                            }
+                            Err(error) => {
+                                self.fault.get_or_insert_with(|| format!("{error:?}"));
+                                return Ok(MonitorStep::Reject);
+                            }
+                        }
+                    } else {
+                        false
+                    };
+                    if close {
+                        let Some(old) = old else {
+                            self.fault.get_or_insert_with(|| {
+                                "a closed policy has an initial state".to_owned()
+                            });
+                            return Ok(MonitorStep::Reject);
+                        };
+                        if !policy
+                            .terminal(old, holds, &mut self.system.evaluation_meter())
+                            .map_err(|error| self.policy_stop(error))?
+                        {
                             return Ok(MonitorStep::Reject);
                         }
+                    } else {
+                        let next = policy
+                            .advance(old, holds, &mut self.system.evaluation_meter())
+                            .map_err(|error| self.policy_stop(error))?;
+                        if policy.rejects(next) {
+                            return Ok(MonitorStep::Reject);
+                        }
+                        after.push(next);
                     }
-                } else {
-                    false
-                };
+                }
                 if close {
-                    let Some(old) = old else {
-                        self.fault.get_or_insert_with(|| {
-                            "a closed policy has an initial state".to_owned()
-                        });
-                        return Ok(MonitorStep::Reject);
-                    };
-                    if !policy
-                        .terminal(old, holds, &mut self.system.evaluation_meter())
-                        .map_err(|error| self.policy_stop(error))?
-                    {
-                        return Ok(MonitorStep::Reject);
-                    }
+                    return Ok(MonitorStep::Continue(Vec::new()));
+                }
+                let encoded = if compact_monitor {
+                    policy.encode_source_monitor(
+                        instances.len(),
+                        &after,
+                        &mut self.system.evaluation_meter(),
+                    )
                 } else {
-                    let next = policy
-                        .advance(old, holds, &mut self.system.evaluation_meter())
-                        .map_err(|error| self.policy_stop(error))?;
-                    if policy.rejects(next) {
-                        return Ok(MonitorStep::Reject);
-                    }
-                    after.push(next);
-                }
-            }
-            if close {
-                return Ok(MonitorStep::Continue(Vec::new()));
-            }
-            let encoded = if compact_monitor {
-                policy.encode_source_monitor(
-                    instances.len(),
-                    &after,
-                    &mut self.system.evaluation_meter(),
-                )
-            } else {
-                match contexts.as_deref() {
-                    Some(contexts) => {
-                        policy.encode(contexts, &after, &mut self.system.evaluation_meter())
-                    }
-                    None => {
-                        return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
+                    match contexts.as_deref() {
+                        Some(contexts) => {
+                            policy.encode(contexts, &after, &mut self.system.evaluation_meter())
+                        }
+                        None => {
+                            return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
+                        }
                     }
                 }
-            }
-            .map_err(|error| self.policy_stop(error))?;
-            Ok(MonitorStep::Continue(encoded))
+                .map_err(|error| self.policy_stop(error))?;
+                Ok(MonitorStep::Continue(encoded))
+            })();
+            drop(letters);
+            let Some(policy_letters) = self.policy_letters.get_mut(index) else {
+                return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
+            };
+            *policy_letters = Some(prepared);
+            result
         })();
-        drop(letters);
-        let Some(policy_letters) = self.policy_letters.get_mut(index) else {
-            return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
-        };
-        *policy_letters = Some(prepared);
+        self.policy_instances = Some(cached);
         result
     }
 
@@ -1345,48 +1354,11 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         result.map_err(|error| self.policy_stop(error))
     }
 
-    #[implements("FR-1012-AC-15", "FR-1012-AC-19", "FR-1011-AC-2")]
-    fn history_reading(
-        &mut self,
-        policy: usize,
-        states: &[ModelSimState],
-        closed: bool,
-    ) -> Result<bool, RuleStop> {
-        use fsl_eval::temporal::TemporalOutcome;
-        if self.policy_instances.is_none() {
-            let _ = self.has_empty_policy_instance()?;
-        }
-        let node = self.policies.get(policy).copied().ok_or_else(|| {
-            RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "plan-policy",
-                "selected-policy-is-admitted",
-            ))
-        })?;
-        let instances = self
-            .policy_instances
-            .as_ref()
-            .and_then(|all| all.get(policy))
-            .and_then(Option::as_ref)
-            .cloned()
-            .ok_or_else(|| {
-                RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
-                    "plan-policy",
-                    "selected-policy-has-native-reference-instances",
-                ))
-            })?;
-        let prepared = self.prepared_policy_letters(policy, node)?;
-        let outcome = read_prepared_plan_clause(
-            node,
-            &prepared,
-            &instances,
-            states,
-            closed,
-            &mut self.system.evaluation_meter(),
-        );
-        if let Some(slot) = self.policy_letters.get_mut(policy) {
-            *slot = Some(prepared);
-        }
-        let outcome = outcome.map_err(|refusal| match refusal {
+    fn policy_temporal_stop(&self, stop: RuleStop) -> RuleStop {
+        let RuleStop::Temporal(refusal) = stop else {
+            return stop;
+        };
+        match refusal {
             fsl_eval::temporal::TemporalRefusal::Fault(fault) => RuleStop::Fault(fault),
             fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome) => match *outcome {
                 fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete) => {
@@ -1400,22 +1372,73 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 ),
             },
             other => RuleStop::Temporal(other),
-        })?;
-        match outcome {
-            TemporalOutcome::Holds => Ok(true),
-            TemporalOutcome::Violated { .. } => Ok(false),
-            TemporalOutcome::Undefined(_)
-            | TemporalOutcome::InsufficientData(_)
-            | TemporalOutcome::Pending => Ok(!closed),
-            TemporalOutcome::Incomplete(incomplete) => {
-                Err(self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))
-            }
-            TemporalOutcome::FamilyIncomplete(cause) => Err(RuleStop::FamilyIncomplete(cause)),
-            TemporalOutcome::FamilyIncompleteShared(cause) => {
-                Err(RuleStop::SharedFamilyIncomplete(cause))
-            }
-            other => Err(RuleStop::TemporalOutcome(other)),
         }
+    }
+
+    #[implements("FR-1012-AC-15", "FR-1012-AC-19", "FR-1011-AC-2")]
+    fn history_reading(
+        &mut self,
+        policy: usize,
+        states: &[ModelSimState],
+        closed: bool,
+    ) -> Result<bool, RuleStop> {
+        use fsl_eval::temporal::TemporalOutcome;
+        if self.policy_instances.is_none() {
+            let _ = self.has_empty_policy_instance()?;
+        }
+        let cached = self.policy_instances.take().ok_or_else(|| {
+            RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "plan-policy",
+                "native-policy-instances-are-prepared",
+            ))
+        })?;
+        let result = (|| {
+            let node = self.policies.get(policy).copied().ok_or_else(|| {
+                RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "plan-policy",
+                    "selected-policy-is-admitted",
+                ))
+            })?;
+            let instances = cached
+                .get(policy)
+                .and_then(Option::as_deref)
+                .ok_or_else(|| {
+                    RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                        "plan-policy",
+                        "selected-policy-has-native-reference-instances",
+                    ))
+                })?;
+            let prepared = self.prepared_policy_letters(policy, node)?;
+            let outcome = read_prepared_plan_clause::<RuleStop>(
+                node,
+                &prepared,
+                instances,
+                states,
+                closed,
+                &mut self.system.evaluation_meter(),
+            );
+            if let Some(slot) = self.policy_letters.get_mut(policy) {
+                *slot = Some(prepared);
+            }
+            let outcome = outcome.map_err(|stop| self.policy_temporal_stop(stop))?;
+            match outcome {
+                TemporalOutcome::Holds => Ok(true),
+                TemporalOutcome::Violated { .. } => Ok(false),
+                TemporalOutcome::Undefined(_)
+                | TemporalOutcome::InsufficientData(_)
+                | TemporalOutcome::Pending => Ok(!closed),
+                TemporalOutcome::Incomplete(incomplete) => {
+                    Err(self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))
+                }
+                TemporalOutcome::FamilyIncomplete(cause) => Err(RuleStop::FamilyIncomplete(cause)),
+                TemporalOutcome::FamilyIncompleteShared(cause) => {
+                    Err(RuleStop::SharedFamilyIncomplete(cause))
+                }
+                other => Err(RuleStop::TemporalOutcome(other)),
+            }
+        })();
+        self.policy_instances = Some(cached);
+        result
     }
 
     /// Policy `policy` after reading `state` following `prefix`: rejected
@@ -1855,14 +1878,14 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             let Some(policy) = self.policies.get(index).copied() else {
                 return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
             };
-            let over = policy.clause().over().1.clone();
+            let over = &policy.clause().over().1;
             let instances = if matches!(over, ValueType::Reference(_)) {
                 let instances = self
                     .system
-                    .instances_with_meter(&over, &mut self.system.evaluation_meter())
+                    .instances_with_meter(over, &mut self.system.evaluation_meter())
                     .map_err(|error| self.policy_stop(error))?;
                 has_empty |= instances.is_empty();
-                Some(instances.into())
+                Some(instances)
             } else {
                 None
             };

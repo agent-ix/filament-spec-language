@@ -53,6 +53,7 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
 #[implements("FR-755-AC-2")]
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
+        RuleStop::NativeUse(original) => native_failure(PlanSearchError::NativeUse(original)),
         RuleStop::Letters(refusal) => native_failure(PlanSearchError::Letters(refusal)),
         RuleStop::TemporalOutcome(outcome) => {
             native_failure(PlanSearchError::TemporalOutcome(outcome))
