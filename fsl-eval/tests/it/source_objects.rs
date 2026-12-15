@@ -5,6 +5,8 @@
 //! its model twin gives. Fixture S declares the object types in the unit;
 //! fixture D, its twin, is the domain package `test/orders` selected as `M`.
 
+mod reader_dispatch;
+
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 

@@ -30,6 +30,7 @@ use serde_json::Value;
 
 use fsl_qualification::test_support::fspec_standard::is_ticket_key;
 
+mod model;
 mod projection;
 
 struct Case {
@@ -760,6 +761,22 @@ fn try_compile_supplied_inspecting(
         }
         return try_compile_plan_root(name, source, inputs, plan.clause, &(plan.target)(), inspect);
     }
+    with_checked_emission(name, source, inputs, supplies, |_, emission, admitted| {
+        inspect(admitted, emission.package().bytes())
+    })
+}
+
+fn with_checked_emission<T>(
+    name: &str,
+    source: &str,
+    inputs: &ModelPackageInput,
+    supplies: Supplies,
+    inspect: impl FnOnce(
+        &fsl_package::CheckedPackage,
+        &fsl_package::Emission,
+        &CheckedPackageV2,
+    ) -> Result<T, Refusal>,
+) -> Result<T, Refusal> {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("catalog-source", name);
@@ -839,7 +856,7 @@ fn try_compile_supplied_inspecting(
     if !read.emission().omitted().is_empty() {
         return Err(Refusal::new("admit", "omitted source rows"));
     }
-    inspect(read.admitted(), read.canonical_bytes())
+    inspect(checked.package(), read.emission(), read.admitted())
 }
 
 /// The public source-to-plan handoff has its own emitter and is read through
