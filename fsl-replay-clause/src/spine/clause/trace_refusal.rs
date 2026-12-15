@@ -61,11 +61,10 @@ impl TraceRefusal {
 #[cfg(test)]
 mod timed_tests {
     use super::{ClauseRunStage, TraceRefusal};
-    use fsl_replay_spine::spine::{
-        read_native_run_result, write_clause_run_result,
-        NativeRunResult,
-    };
     use crate::spine::clause::{pending_report, ClauseDisposition};
+    use fsl_replay_spine::spine::{
+        read_native_run_result, write_clause_run_result, NativeRunResult,
+    };
     use ix_trace_rs::trace;
 
     #[test]
@@ -116,15 +115,7 @@ mod timed_tests {
 
 /// The trace kinds a clause under `profile` reads, in FR-641's table order
 /// (FR-645 Outputs).
-pub fn profile_reads(profile: TemporalProfile) -> &'static [&'static str] {
-    match profile {
-        TemporalProfile::EventPositionFalseExtension
-        | TemporalProfile::FixedSampleFalseExtension => &["finite", "progressed"],
-        TemporalProfile::InfiniteTrace => &["finite", "lasso", "model"],
-        TemporalProfile::TimestampedEventFiniteWindow => &["timestamped"],
-        TemporalProfile::Timed => &["timed"],
-    }
-}
+pub use fsl_replay_engine::source_finite_subject::profile_reads;
 
 /// The kinds spelled for a message: `a`, `a or b`, `a, b or c`.
 fn spelled(kinds: &[&str]) -> String {
