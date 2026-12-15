@@ -150,6 +150,11 @@ fn assert_domain(bare: &fsl_package::BarePackage<'_>, model: &ModelSystem<'_>, e
     use filament_exact::{CardinalityBound, CollectionKind, ValueType};
     let projected = work_guard(bare, model);
     let expression = projected.projection();
+    assert_eq!(
+        expression.frame_slots(),
+        1,
+        "only the receiver needs a runtime slot"
+    );
     let Some(NodeKind::SlotPresence { all, field, .. }) = expression.kind(expression.root()) else {
         panic!(
             "expected quantified presence at {}, projected nodes {:#?}",

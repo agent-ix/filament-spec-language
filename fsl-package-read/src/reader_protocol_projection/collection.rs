@@ -68,19 +68,21 @@ impl ReaderBuilder<'_, '_> {
                 .map_err(|_| BuildError::Preparation)?;
         }
         let body = self.project_argument(id, value, context, &body_locals)?;
-        self.grow_frame(
-            context,
-            slot.checked_add(1)
-                .ok_or_else(|| fault("reader-query-slot-fits"))?,
-        );
         let children = self.copy_indices(&[source, body])?;
         if matches!(visit, Visit::Forall | Visit::Exists) {
             if let Some(presence) =
                 self.slot_presence(source, body, slot, matches!(visit, Visit::Forall))?
             {
+                // The wire keeps the selector binding and its visits. SlotPresence
+                // reads the receiver's presence bits without an evaluator local.
                 return Ok((presence, children));
             }
         }
+        self.grow_frame(
+            context,
+            slot.checked_add(1)
+                .ok_or_else(|| fault("reader-query-slot-fits"))?,
+        );
         let query = NodeKind::Query {
             visit,
             slot,
