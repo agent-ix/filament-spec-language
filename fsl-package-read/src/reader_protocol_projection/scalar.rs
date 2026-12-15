@@ -158,13 +158,15 @@ impl ReaderBuilder<'_, '_> {
                 self.parse_scalar(id, operation, source, target, unary()?)?
             }
             Scalar::Round => {
-                let ValueType::Decimal(decimal) = self.conversion_target(id, operation)? else {
+                let target = self.conversion_target(id, operation)?;
+                let ValueType::Decimal(decimal) = &target else {
                     return Err(fault("reader-rounding-has-decimal-target").into());
                 };
                 if ieee_rounding(operation)? != decimal.rounding() {
                     return Err(fault("reader-decimal-rounding-matches-target").into());
                 }
-                NodeKind::ConvertDecimal(unary()?, decimal)
+                self.admit_type_copy(&target)?;
+                NodeKind::ConvertDecimal(unary()?, decimal.clone())
             }
             Scalar::RationalNarrow => {
                 let child = unary()?;
@@ -180,10 +182,12 @@ impl ReaderBuilder<'_, '_> {
             }
             Scalar::ToRational => {
                 self.scalar_laws(operation, &[LawRole::IeeeProfile])?;
-                let ValueType::Rational(domain) = self.conversion_target(id, operation)? else {
+                let target = self.conversion_target(id, operation)?;
+                let ValueType::Rational(domain) = &target else {
                     return Err(fault("reader-ieee-conversion-has-rational-target").into());
                 };
-                NodeKind::IeeeToRational(unary()?, domain)
+                self.admit_type_copy(&target)?;
+                NodeKind::IeeeToRational(unary()?, domain.clone())
             }
             Scalar::Fma(width) => {
                 let [a, b, c] = children.as_slice() else {
