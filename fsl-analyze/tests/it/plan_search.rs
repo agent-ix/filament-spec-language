@@ -3852,7 +3852,16 @@ fn step_profile_plan_tails_reject_a_policy_breaking_reported_candidate() {
             .expect("the unrestricted candidate replays")
             .steps;
         assert_eq!(steps.len(), 1);
-        let fault = PlanFault::ReportPlan(steps);
+        let fault = PlanFault::ReportPlan(
+            steps
+                .iter()
+                .map(|step| {
+                    fsl_engine_plan::plan_search::replay::operation_name(&system, step.invocation())
+                        .expect("the native candidate retains its operation identity")
+                        .to_owned()
+                })
+                .collect(),
+        );
         let mut restricted =
             CheckedPlanReader::new(&world.package, synthesis, &system, vec![node], UNLIMITED)
                 .unwrap();
