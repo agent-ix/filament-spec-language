@@ -705,7 +705,6 @@ fn global_settlement_retains_the_original_native_key_denial_on_both_routes() {
     use filament_contract_model::{
         NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
     };
-    use std::error::Error;
     use std::sync::{Arc, Mutex};
 
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
@@ -773,10 +772,12 @@ fn global_settlement_retains_the_original_native_key_denial_on_both_routes() {
                     }
                     let error =
                         settled.expect_err("settlement preserves the original first native denial");
-                    let original = error
-                        .source()
-                        .and_then(|cause| cause.downcast_ref::<ReplayRefusal>())
-                        .expect("the settlement error carries the typed replay refusal");
+                    let fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) =
+                        error
+                    else {
+                        panic!("the settlement error carries the typed replay refusal: {error:?}");
+                    };
+                    let original = original.as_ref();
                     let ReplayRefusal::NativeProtocolKey(original) = original else {
                         panic!(
                             "the native key denial must not become a code-only row: {original:?}"
