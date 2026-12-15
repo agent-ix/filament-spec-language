@@ -251,7 +251,7 @@ fn stop_and_proof_budgets() -> [(RunBudget, Option<ModelCheckLimit>); 3] {
     ]
 }
 
-fn assert_native_outcome<A, C>(
+fn assert_native_outcome<A: std::fmt::Debug, C: std::fmt::Debug>(
     outcome: &AnalysisOutcome<A, C>,
     expected: Option<ModelCheckLimit>,
     route: &str,
@@ -262,7 +262,7 @@ fn assert_native_outcome<A, C>(
             assert_eq!(actual.value, 0, "{route}");
         }
         (AnalysisOutcome::Proved(_), None) => {}
-        _ => panic!("the genuine {route} run must reach its actual requested stop or proof"),
+        _ => panic!("the genuine {route} run must reach {expected:?}; actual {outcome:?}"),
     }
 }
 
@@ -331,6 +331,7 @@ protocol Flow using pp over (k: M::Counter) on origin {
         };
         let request = |subject| {
             let mut request = realizability(package, subject, object, budget);
+            request.strategy_profile = Some("bounded".to_owned());
             request.subject.model.simulation.limits.meter.work_units = 0;
             request
         };
