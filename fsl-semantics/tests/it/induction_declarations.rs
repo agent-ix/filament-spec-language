@@ -68,6 +68,13 @@ fn a_second_induction_in_another_unit_names_both_declarations() {
         &[("primary", &primary), ("secondary", &secondary)],
         &[&document],
     );
+    let location = filament_semantic_value::location::ExpressionLocation::root(
+        filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
+            name: "induction J".to_owned(),
+        },
+    );
+    let region = declarations.region(&location).expect("the later declaration");
+    assert_eq!(region.source().identity(), "secondary");
     let errors = declarations
         .check(
             CheckMode::Linked,
@@ -84,14 +91,7 @@ fn a_second_induction_in_another_unit_names_both_declarations() {
     let AbstractionRefusal::Induction(reason) = cause.as_ref() else {
         panic!("{error:?}")
     };
-    assert_eq!(
-        declarations
-            .region(&error.location)
-            .unwrap()
-            .source()
-            .identity(),
-        "secondary"
-    );
+    assert_eq!(error.location, location);
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{secondary}\n");
     assert_duplicate_property(reason, &source);
 }
