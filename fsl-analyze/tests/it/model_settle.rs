@@ -505,7 +505,7 @@ fn each_outcome_settles_its_row_of_the_map() {
             bound.basis(),
             bound.execution(),
             bound.truth(),
-            bound.depth
+            bound.depth()
         ),
         (
             ResultLabel::Inconclusive,
@@ -587,7 +587,7 @@ fn each_outcome_settles_its_row_of_the_map() {
             Truth::Unavailable
         )
     );
-    assert_eq!(stopped.limit_reached, Some(reached));
+    assert_eq!(stopped.limit_reached(), Some(reached));
     assert_eq!(stopped.value().category(), Category::Incomplete);
 
     for source in [CancelCause::Requested, CancelCause::Deadline] {

@@ -209,7 +209,7 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
         crate::model_intake_support::replay_model_trace(
             wire,
             &replay_subject,
-            &envelope_at(witness.as_ref(), node, occurrence),
+            &envelope_at(witness, node, occurrence),
             None,
             ReplayLimits::default(),
             &filament_exact::Cancel::new()
