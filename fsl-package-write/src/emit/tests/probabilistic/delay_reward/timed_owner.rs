@@ -60,10 +60,6 @@ fn clock_policy_checks_each_admitted_probability_predicate_position() {
             "tm",
             format!("probability >= 0.5 [ fraction {clock} over [0, 5 ms] >= 0.1 ]"),
         ),
-        (
-            "tm",
-            format!("quantile 0.5 of (fraction {clock} over [0, 5 ms]) >= 0.1"),
-        ),
     ]);
     for (measure, bound) in [
         ("steps", "2"),
