@@ -3973,7 +3973,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
 
     #[implements("FR-940-AC-30", "FR-940-AC-29", "FSpec-FR-828-AC-3")]
     #[implements("FR-940-AC-30", "FR-940-AC-29")]
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-380-AC-7")]
     fn project_fresh(
         &mut self,
         id: &CheckedNodeId,

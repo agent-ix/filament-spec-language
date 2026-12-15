@@ -569,6 +569,7 @@ fn single_target(
 /// than its authored maximum; otherwise `cardinality_out_of_bound`/
 /// `above-maximum` naming the maximum and the count, as an unbounded
 /// reading of a population with a declared maximum refuses (FR-084).
+#[implements("FR-380-AC-7")]
 fn check_authored_bound(
     objects: &ObjectEnvironment,
     (key, maximum): (&DeclarationKey, u64),
@@ -592,6 +593,7 @@ pub(super) fn refused_evaluation(refusal: Refusal) -> Evaluation {
 
 /// The refusal [`check_authored_bound`] gives, when `objects` lists more
 /// objects of the population than `bound` allows.
+#[implements("FR-380-AC-7")]
 pub(super) fn authored_bound_refusal(
     objects: &ObjectEnvironment,
     bound: &AuthoredBound,
@@ -599,6 +601,7 @@ pub(super) fn authored_bound_refusal(
     population_bound_refusal(objects, &bound.population, bound.maximum)
 }
 
+#[implements("FR-380-AC-7")]
 pub(super) fn population_bound_refusal(
     objects: &ObjectEnvironment,
     population: &DeclarationKey,
@@ -6869,6 +6872,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// and otherwise charge `graph.expand` for an undiscovered `t` and
     /// enqueue it; an empty queue gives `false`; then charge
     /// `graph.result-retain`.
+    #[implements("FR-380-AC-7")]
     fn evaluate_reaches(
         &mut self,
         node: N,
@@ -6912,6 +6916,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// decided by `resolve` before their `graph.edge`; the target is compared
     /// by whole-key identity and need not be held; `graph.result-retain` is
     /// charged last. No neighbour count is compared with a multiplicity.
+    #[implements("FR-380-AC-7")]
     fn evaluate_reaches_end(
         &mut self,
         node: N,

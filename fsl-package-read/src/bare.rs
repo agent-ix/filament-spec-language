@@ -424,6 +424,7 @@ impl<'p> BarePackage<'p> {
     }
 
     /// Original population identities and their selected member types.
+    #[implements("FR-380-AC-7")]
     pub(crate) fn population_declarations(&self) -> impl Iterator<Item = &PopulationMembers> {
         self.populations.iter().flat_map(|entries| entries.values())
     }
