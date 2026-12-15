@@ -83,9 +83,11 @@ pub fn protocol_certificate_request<'a>(
         subject,
         temporal_clock_selections,
         item,
-        max_store_buffer,
-        max_messages,
-        max_live_instances,
+        fsl_engine_kernel::model_check::protocol_certificate::ProtocolCertificateBounds {
+            max_store_buffer,
+            max_messages,
+            max_live_instances,
+        },
         claim,
     )
 }
