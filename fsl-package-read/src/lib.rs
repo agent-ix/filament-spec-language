@@ -90,8 +90,6 @@ pub mod evaluation_view;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod export;
-#[cfg(all(test, feature = "std"))]
-mod heavy_test;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod introduced_binders;
@@ -257,6 +255,9 @@ pub use source_read::{
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub use source_read::*;
+#[cfg(all(feature = "std", feature = "test-support"))]
+#[doc(hidden)]
+pub use source_read::tests;
 
 #[cfg(feature = "std")]
 #[doc(hidden)]

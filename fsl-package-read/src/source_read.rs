@@ -24,11 +24,6 @@ pub use crate::internal::read::{
     emitted_hyper_identity, emitted_hyper_wrapper, emitted_state_graph_identity, hyper_wrappers,
     raw_source_ref, read_checked_package_v2_at, source_region, wire_graph, wire_graph_with, V2Read,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use crate::internal::read::{
-    read_checked_package_v2, read_v2, reset_wire_graph_build_count, strict_read_count,
-    wire_graph_build_count, Read,
-};
 pub(crate) use crate::read::V2ReadLimits;
 pub(crate) use crate::read::{
     AdmittedPackages, CheckedClockPlace, ImportViewRefusal, TimedModelError,
