@@ -21,7 +21,14 @@ fn request<'a>(inputs: &'a Inputs<'_>) -> Result<Option<(&'a InputFile, &'a [u8]
     }) {
         return Ok(None);
     }
-    if super::native_monitor::request(inputs)?.is_some() {
+    if inputs.files.iter().any(|(file, bytes)| {
+        file.kind == InputKind::Input
+            && unique_json::read(bytes).is_ok_and(|document| {
+                document.get("format").and_then(serde_json::Value::as_str)
+                    == Some(fsl_foundation::wire_format::WireFormat::MonitorRequest.as_str())
+            })
+    }) {
+        super::native_monitor::request(inputs)?;
         return Ok(None);
     }
     if inputs

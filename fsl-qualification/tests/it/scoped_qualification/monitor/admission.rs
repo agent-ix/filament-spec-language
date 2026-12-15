@@ -58,17 +58,43 @@ impl fsl_qualification::qualification::runtime_i11::NativeI11Caller for Caller {
 }
 
 fn assert_corpus_refusal(fixture: &Fixture, message: &str) {
-    let host = Host(Cell::new(0));
-    let caller = Caller(Cell::new(0));
-    let execution =
-        qualify::execute_with_i11(&fixture.inputs(&[A, B]), Some(&host), &caller).unwrap();
-    let report: Value = serde_json::from_str(&execution.outcome.stdout).unwrap();
-    assert_eq!(execution.outcome.code, 1, "{report}");
-    assert_eq!(part(&report, "corpus")["result"], "failed", "{report}");
-    assert!(report.to_string().contains("corpus-decode"), "{report}");
-    assert!(report.to_string().contains(message), "{report}");
-    assert_eq!(caller.0.get(), 0, "reject before foreign I11 preparation");
-    assert_eq!(host.0.get(), 0, "reject before monitor host dispatch");
+    for reference in [false, true] {
+        let host = Host(Cell::new(0));
+        let caller = Caller(Cell::new(0));
+        let mut inputs = fixture.inputs(&[A, B]);
+        if reference {
+            inputs.parity = Some(qualify::ParityTestOverride {
+                reference: &Interpreter,
+                backends: vec![(ExecutionBackendChoice::Jit, &Interpreter, None)],
+            });
+        }
+        let execution = qualify::execute_with_i11(&inputs, Some(&host), &caller).unwrap();
+        let report: Value = serde_json::from_str(&execution.outcome.stdout).unwrap();
+        assert_eq!(execution.outcome.code, 1, "{report}");
+        assert_eq!(part(&report, "corpus")["result"], "failed", "{report}");
+        let vector = report["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|capability| capability["vectors"].as_array().into_iter().flatten())
+            .find(|vector| vector["id"] == "b-monitor")
+            .expect("the monitor failure stays named");
+        assert_eq!(vector["actual"]["cause"], "corpus-decode", "{vector}");
+        assert!(
+            vector["actual"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(message),
+            "{vector}"
+        );
+        assert_eq!(part(&report, "parity")["result"], "failed", "{report}");
+        assert!(
+            part(&report, "parity").to_string().contains("b-monitor"),
+            "{report}"
+        );
+        assert_eq!(caller.0.get(), 0, "reject before foreign I11 preparation");
+        assert_eq!(host.0.get(), 0, "reject before monitor host dispatch");
+    }
 }
 
 #[test]
