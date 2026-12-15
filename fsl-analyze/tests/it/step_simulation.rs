@@ -14,6 +14,9 @@ use fsl_replay::{CertificateCheckLimits, Certification, ItemLabel, ProofBasis, T
 use ix_trace_rs::trace;
 
 const CAS_INV: &str = "invariant CasInv using inf on Impl::Counter at current { self.busyA or self.tmpA <= self.value }\n";
+// The SMT-only fixture never authored a clause for the empty-frame `peek`.
+// Native contract execution needs that operation's actual admitted anchor.
+const PEEK: &str = "pre PeekReady using v on Impl::Counter::peek { true }\n";
 
 fn owner() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
@@ -144,7 +147,7 @@ fn assert_proved(value: &TerminalValue, expected: Certification) {
 #[test]
 #[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-7", "FR-146-AC-8")]
 fn genuine_native_rows_and_invariant_keep_their_own_certificate_standing() {
-    let world = World::new(&format!("{}\n{CAS_INV}", cas_refines_counter()));
+    let world = World::new(&format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
         let mut output = owner();
         let (records, _) = rows(request, &mut output);
@@ -171,7 +174,7 @@ fn genuine_native_rows_and_invariant_keep_their_own_certificate_standing() {
 #[test]
 #[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
 fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_permutations() {
-    let world = World::new(&cas_refines_counter());
+    let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
         for size in [0, 1, 9] {
             let mut output = owner();
@@ -211,7 +214,7 @@ fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_per
 #[test]
 #[trace("FR-314-AC-17", "FR-146-AC-8", "FR-289-AC-3")]
 fn an_empty_base_proof_keeps_the_real_rejection_locus() {
-    let world = World::new(&format!("{}\n{CAS_INV}", cas_refines_counter()));
+    let world = World::new(&format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
         let mut output = owner();
         let (records, _) = rows(request, &mut output);
