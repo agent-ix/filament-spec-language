@@ -3,6 +3,8 @@ id: TC-3311
 title: "Checked operations retain their meaning after package admission"
 type: TC
 relationships:
+  - target: ix://agent-ix/filament-spec-language/FR-096
+    type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-940
     type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-390
@@ -22,6 +24,16 @@ original identities and equality decisions. Use the same arguments on the
 source and package routes. Compare completed values against the independent
 expectations below and compare ordered charges for scalar calls.
 
+Compare the expression identities in the writer catalog and admitted examples
+with the reader's live dispatch list in both directions
+(`writer_operations_have_reader_projections`). Exclude declarations, claims,
+temporal, protocol and state control operators handled outside expression
+frames. Exclude `filament.op.collection.index` only while IR-1491 prevents
+admission. Remove a dispatch table and keep a sibling call that reaches an
+equality only in its guard or body. Try absent, foreign and missing-row
+equality supplies on each reader path, then select a clause that reaches only
+the missing table.
+
 1. Compare Text with the literal `é` using both equality and inequality.
    Supply composed `é`, decomposed `e` followed by U+0301, then `e`. Use
    `nfc` and `binary-utf8` separately. Compare the first two as String.
@@ -40,8 +52,14 @@ expectations below and compare ordered charges for scalar calls.
    `forall` and `exists`. QSL-4833 covers standalone clock collection size.
 5. Read a relationship in both directions, follow a field edge, upcast
    an object reference and call the overridden and base operations on
-   their respective receivers. Include a dispatch whose foreign model
-   locations are unavailable. Read the refinement history field for the
+   their respective receivers. For relationship and field walks, supply
+   N then N + 1 members for a linked maximum N. Include a skipped branch,
+   pre and post observations, two exceeded bounds and an unbounded walk.
+   Exercise ordinary, funded and diagnostic paths. On a single dispatch
+   table, run a receiver with a usable body and one with missing foreign
+   term locations. Repeat with a false guard before that unavailable body,
+   then with a guard whose own locations are missing. Reach that guard in
+   a temporal `holds` atom. Read the refinement history field for the
    selected concrete object at the row boundary.
 6. Convert both String and Text to integer, rational, decimal, float
    and quantity values. Check Text length, decimal rounding, rational
@@ -50,6 +68,12 @@ expectations below and compare ordered charges for scalar calls.
    of `(1 + ε)(1 − ε) − 1` and convert a finite float to a rational.
 
 ## Expected Results
+
+The sets of expression identities coincide with no duplicate dispatch entry.
+Omitting a dispatch table yields `MissingOperationProjection` naming the call.
+The reached equality takes precedence with `MissingEqualityWitness`,
+`ForeignEqualityWitness` or `UnknownEqualityWitness` respectively. The unrelated
+clause keeps the table refusal. A denied charge retains the first budget stop.
 
 1. Both equality applications select the Text profile law and the declared
    mode. Equality yields true, true, false for NFC and true, false, false
@@ -66,11 +90,21 @@ expectations below and compare ordered charges for scalar calls.
    The checked quantifier uses the original place, its receiver and
    `Set<Integer>[0, 2]`.
 5. Navigation and reachability follow the declared end and field.
+   Both routes check all linked bounds once per clause in source order and
+   within each bound check current, pre, then post. N passes, N + 1 gives
+   the same first set cardinality refusal with bound [0, N] and actual count
+   before any charge, even in a skipped branch. Unbounded walks are unchanged.
+   A context-only bound without a linked walk is outside this case (QSL-4835).
    Upcasting retains the bound reference. The override returns 7 and the
    base operation returns 1. A literal foreign body remains callable.
-   When foreign terms require missing locations, package projection returns
-   `Unsupported` at the linked function with `MissingOperationProjection`
-   naming `filament.op.model.dispatch_call` (QSL-4832).
+   When foreign terms require missing locations, only entry to the selected
+   guard or body raises `DispatchRefusal` (QSL-4832). Selection and preceding
+   charges remain, with zero charges for that function's terms. A false guard
+   leaves its unavailable body unentered. The call keeps its locus. The
+   `unknown_required_feature` / `unsupported-feature` fields are exactly
+   `feature` (`filament.op.model.dispatch_call`), `package` and `node`
+   (canonical full function key). The temporal clause stops at position zero
+   with `ConditionRefused` and the original evaluation.
    History projects the selected concrete
    object type and field `last`. Enclosing execution refuses the history
    form (QSL-4826).

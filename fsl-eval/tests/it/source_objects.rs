@@ -6,6 +6,7 @@
 //! fixture D, its twin, is the domain package `test/orders` selected as `M`.
 
 mod reader_dispatch;
+mod temporal_dispatch;
 
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
@@ -305,6 +306,10 @@ impl Unit {
     }
 
     fn in_package(twin: Twin, extra: &str, package: &str) -> Self {
+        Self::with_profiles(twin, "", extra, package)
+    }
+
+    fn with_profiles(twin: Twin, profiles: &str, extra: &str, package: &str) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let (packages, selection, objects, ty) = match twin {
             Twin::Source => (ModelPackageInput::new(), "", OBJECTS, ""),
@@ -324,7 +329,7 @@ impl Unit {
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile P = \"filament.model.complete/v1\";\n\
-             {selection}{objects}{}{extra}\n",
+             {profiles}{selection}{objects}{}{extra}\n",
             clauses(ty),
         );
         let parsed = fsl_cst::parse(
