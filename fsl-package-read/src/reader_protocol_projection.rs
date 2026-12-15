@@ -4225,6 +4225,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let occurrence = self.sole_expression_occurrence(id, node)?;
         let key = self.key(id)?;
         self.push(ReaderProjectedNode {
+            population_bound: self.project_population_bound(id, &node.body)?,
             kind,
             value_type,
             location: None,
@@ -6979,6 +6980,16 @@ fn population_node_type(
     index: &TypeReader<'_>,
     declaration: &CheckedNodeId,
 ) -> Result<ValueType, TypeError> {
+    let (_, maximum) = population_descriptor(index, declaration)?;
+    Ok(ValueType::Population(maximum))
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FR-380-AC-7", "FR-226-AC-13")]
+fn population_descriptor(
+    index: &TypeReader<'_>,
+    declaration: &CheckedNodeId,
+) -> Result<(ValueType, Option<u64>), TypeError> {
     let population = index.node(declaration).ok_or(TypeError::Unsupported)?;
     if !has_kind(
         index.admitted,
@@ -7004,7 +7015,7 @@ fn population_node_type(
     let [CheckedTerm::Reference { target }] = members.as_slice() else {
         return Err(TypeError::Unsupported);
     };
-    reference_node_type(index, target)?;
+    let member = reference_node_type(index, target)?;
     let CheckedTerm::Aggregate { members, .. } = &population.body else {
         return Err(TypeError::Unsupported);
     };
@@ -7026,7 +7037,7 @@ fn population_node_type(
         }
         _ => return Err(TypeError::Unsupported),
     };
-    Ok(ValueType::Population(maximum))
+    Ok((member, maximum))
 }
 
 /// The node kind a type-projection refusal's `form` names, decoded by
@@ -7913,6 +7924,7 @@ impl From<PackageRefusal> for RouteTypesRefusal {
 #[doc(hidden)]
 #[allow(missing_docs)]
 pub struct ReaderProjectedNode {
+    population_bound: Option<Box<model::PopulationBound>>,
     pub kind: NodeKind<usize, CheckedLiteral>,
     value_type: ValueType,
     /// Set from the paired row for a slot-walk application; `None` for any
@@ -7948,6 +7960,7 @@ impl ReaderProjectedNode {
     #[implements("FR-940-AC-30")]
     fn leaf(kind: NodeKind<usize, CheckedLiteral>, value_type: ValueType) -> Self {
         Self {
+            population_bound: None,
             kind,
             value_type,
             location: None,
