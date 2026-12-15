@@ -850,7 +850,7 @@ impl AdmittedModel {
         else {
             return None;
         };
-        let declaring_key = self.declarations.types.get(&operation.declaring())?;
+        let declaring_key = self.declarations.types.get(operation.declaring())?;
         let declaring_form = match self.declarations.records.get(declaring_key)? {
             DomainPackageRecord::ObjectType(object) if object.interface_features.is_some() => {
                 DeclaringForm::SystemsInterface
@@ -995,7 +995,7 @@ impl AdmittedModel {
         &self,
         operation: &filament_checked::model::operation::ClauseOperation,
     ) -> Option<&DeclarationKey> {
-        let owner = self.declarations.types.get(&operation.declaring())?;
+        let owner = self.declarations.types.get(operation.declaring())?;
         self.index
             .operations()
             .find(|record| {
@@ -1126,7 +1126,7 @@ impl AdmittedModel {
 
         let (Some(context_key), Some(operation_owner)) = (
             self.declarations.types.get(&context),
-            self.declarations.types.get(&operation.declaring()),
+            self.declarations.types.get(operation.declaring()),
         ) else {
             return Ok(BTreeMap::new());
         };

@@ -203,10 +203,9 @@ impl StateModelAssembly for StateModel {
             .views
             .iter()
             .filter(|view| !view.is_source())
-            .filter_map(|view| {
+            .filter(|view| {
                 let model = ModelDeclarationTable::from_view(&view.view);
-                (model.object_type_model_node_keys(None, None).as_slice() == [node.clone()])
-                    .then_some(view)
+                model.object_type_model_node_keys(None, None).as_slice() == [node.clone()]
             });
         let view = matches.next()?;
         if matches.next().is_some() {

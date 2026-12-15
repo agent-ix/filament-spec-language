@@ -75,7 +75,7 @@ pub fn random_parameter_node_key(this: &CheckedRandomParameter, package: &str) -
             Some(format!(
                 "{}*{}",
                 support_spelling(&support.value().0)?,
-                spelling(&support.weight())
+                spelling(support.weight())
             ))
         })
         .collect::<Option<Vec<_>>>()?;

@@ -1359,7 +1359,7 @@ impl Pass<'_, '_> {
         let name = form.operation.name.as_str();
         let Some(source) = self
             .input
-            .time_source(&operation.model(), &operation.key().package)
+            .time_source(operation.model(), &operation.key().package)
             .filter(|source| matches!(source.source, TimeSourceKind::Dense))
         else {
             return self.refuse(ProbabilisticCause::DelayOnUntimedModel {
@@ -1374,7 +1374,7 @@ impl Pass<'_, '_> {
                 span,
             })
         };
-        if self.delays.contains(&operation.key()) {
+        if self.delays.contains(operation.key()) {
             return self
                 .refusals
                 .push(malformed(DelayFault::RepeatedDeclaration, form.span));
@@ -1544,7 +1544,7 @@ impl Pass<'_, '_> {
                     continue;
                 }
             };
-            if weighted.contains(&operation.key()) {
+            if weighted.contains(operation.key()) {
                 refusals.extend(weight.err());
                 refusals.push(refusal(ProbabilisticCause::DuplicateWeight {
                     workload: workload.to_owned(),

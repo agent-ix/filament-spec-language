@@ -492,7 +492,7 @@ pub fn package_temporal_formula(
         .nodes()
         .iter()
         .enumerate()
-        .filter_map(|(index, node)| matches!(node, FormulaNode::Holds { .. }).then_some(index))
+        .filter_map(|(index, node)| matches!(node, FormulaNode::Holds).then_some(index))
         .collect::<Vec<_>>();
     if atoms.len() != conditions.len()
         || atoms.iter().any(|index| {

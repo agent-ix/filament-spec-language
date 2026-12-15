@@ -5246,7 +5246,7 @@ fn check_urgency(
                         source_owner.as_ref(),
                         checking,
                         &declarations,
-                        &named,
+                        named,
                         cx,
                         nodes_used,
                     )?);

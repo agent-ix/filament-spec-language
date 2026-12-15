@@ -120,7 +120,7 @@ pub(crate) fn simulation_records(
             clause.kind() == StateClauseKind::Invariant
                 && refinement
                     .concrete_object_types()
-                    .contains(&clause.context())
+                    .contains(clause.context())
         })
         .map(|clause| clause.identity().clone())
         .collect::<BTreeSet<_>>()

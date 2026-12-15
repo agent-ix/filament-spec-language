@@ -1086,7 +1086,7 @@ mod tests {
     }
 
     fn recorded(graph: &SourceCheckedGraph) -> &[CheckedChannel] {
-        &graph
+        graph
             .checked()
             .protocol("Pipeline")
             .expect("the checked protocol")
@@ -1597,7 +1597,7 @@ mod tests {
             .checked()
             .protocol("Pipeline")
             .expect("checked protocol");
-        let [parallel] = &checked.parallels()[..] else {
+        let [parallel] = checked.parallels() else {
             panic!("one checked parallel: {:?}", checked.parallels());
         };
         let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } =
@@ -1694,11 +1694,11 @@ mod tests {
         );
         assert_ne!(with_channel, flow);
         let graph = checks(&with_channel);
-        let [recorded] = &graph
+        let [recorded] = graph
             .checked()
             .protocol("Flow")
             .expect("the checked protocol")
-            .channels()[..]
+            .channels()
         else {
             panic!("one channel");
         };

@@ -121,7 +121,7 @@ impl StateGraphClaimDraft {
 
     /// The name each slot of the `from` (or `unique path` `X`) body was
     /// bound under; empty for a constant `true` or an absent `from`.
-    pub(crate) fn from_slot_names(&self) -> &[String] {
+    pub(crate) fn source_slot_names(&self) -> &[String] {
         &self.from.slot_names
     }
 

@@ -658,7 +658,7 @@ impl ProtocolClasses {
                     .slots
                     .binders
                     .get(1)
-                    .map(|trigger| binder_record(types, &trigger.value_type())),
+                    .map(|trigger| binder_record(types, trigger.value_type())),
                 ActivationForm::Origin => None,
             },
             memory,

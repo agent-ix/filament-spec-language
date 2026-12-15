@@ -555,7 +555,7 @@ fn classify_accesses(
                 crate::model::footprint::Operation {
                     receiver_type: binding.receiver.clone(),
                     declaring,
-                    operation: &binding.operation.declaration(),
+                    operation: binding.operation.declaration(),
                     arguments: &arguments,
                 },
                 &|_| true,
@@ -922,7 +922,8 @@ fn publish_temporal(
                         .map(|domain| population_domain_key(object_types, object_nodes, domain))
                         .collect::<Result<Vec<_>, _>>()
                 };
-                for claimed in [checked.claim().clone()] {
+                {
+                    let claimed = checked.claim().clone();
                     let extent = claimed
                         .populations()
                         .iter()
@@ -1383,7 +1384,7 @@ fn bind_compensations(
                 .into_iter()
                 .collect();
             let record = state_clause::frame_record(
-                &template.operation(),
+                template.operation(),
                 frame.clone(),
                 &populations,
                 lowered_template.boolean.clone(),

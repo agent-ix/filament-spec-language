@@ -161,7 +161,7 @@ impl std::ops::Deref for AnchorRefusal {
 }
 
 fn terminal(graph: &SourceCheckedGraph) -> &CheckedTerminalMember {
-    &graph
+    graph
         .checked()
         .protocol("Fill")
         .expect("the checked protocol")

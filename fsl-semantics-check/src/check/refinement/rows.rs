@@ -131,16 +131,23 @@ pub enum KeyedStepTarget {
     /// An abstract operation: its `operation_anchor`, declared target type,
     /// receiver and arguments.
     Operation {
+        /// The operation's declared anchor.
         operation: NodeKey,
+        /// The operation's declared target type.
         target_type: NodeKey,
+        /// The selected receiver term.
         receiver: LeafTerm,
+        /// Argument terms in parameter order; `None` spells `_`.
         arguments: Vec<Option<LeafTerm>>,
     },
     /// An abstract protocol step: its alias-free class spelling, its node
     /// when the class has one, and the arguments.
     ProtocolStep {
+        /// The alias-free abstract step-class spelling.
         class: String,
+        /// The class's node identity, when it has one.
         node: Option<NodeKey>,
+        /// Argument terms in class order; `None` spells `_`.
         arguments: Vec<Option<LeafTerm>>,
     },
     /// `stutter`.

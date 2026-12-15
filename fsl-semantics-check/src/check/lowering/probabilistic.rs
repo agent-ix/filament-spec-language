@@ -546,15 +546,15 @@ impl Lowering<'_> {
                 Statement::Aggregate(vec![
                     (
                         "alpha",
-                        Statement::rational(rational.clone(), &confidence.alpha()),
+                        Statement::rational(rational.clone(), confidence.alpha()),
                     ),
                     (
                         "beta",
-                        Statement::rational(rational.clone(), &confidence.beta()),
+                        Statement::rational(rational.clone(), confidence.beta()),
                     ),
                     (
                         "indifference",
-                        Statement::rational(rational, &confidence.indifference()),
+                        Statement::rational(rational, confidence.indifference()),
                     ),
                 ])
             }
