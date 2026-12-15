@@ -141,11 +141,15 @@ pub(crate) fn resolve(identity: &str) -> Option<Operation> {
     classify(identity)
 }
 
-/// Include every equality that consumes an admitted decision when walking
-/// both the requested slot and the bodies of functions it calls.
-#[implements("FR-940-AC-70", "FSpec-FR-322-AC-481", "FR-390-AC-41")]
-pub(super) fn is_equality_identity(identity: &str) -> bool {
-    matches!(resolve(identity), Some(Operation::Equality(..)))
+/// Dispatch references live outside the application term. Projection and
+/// witness preflight must visit the same candidate bodies and guards.
+#[implements("FR-390-AC-41", "FR-390-AC-67")]
+pub(super) fn dispatch_targets(
+    table: &filament_contract_model::CheckedDispatchCandidateTable,
+) -> impl Iterator<Item = &filament_contract_model::CheckedNodeId> {
+    table.candidates.iter().flat_map(|candidate| {
+        std::iter::once(&candidate.operation_body).chain(candidate.effective_precondition.iter())
+    })
 }
 
 /// A dereference is absorbed by its enclosing field read.

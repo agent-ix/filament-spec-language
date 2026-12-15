@@ -30,7 +30,7 @@ impl ReaderBuilder<'_, '_> {
                 LawRole::IeeeProfile => DefinitionRole::IeeeProfile,
                 _ => return Err(fault("reader-scalar-law-has-profile-role").into()),
             };
-            let (authority, identity) = definition.reference_parts();
+            let (authority, identity) = DefinitionRole::reference_parts(definition);
             if law.role != *role
                 || !self.same_text(&law.definition.authority, authority)?
                 || !self.same_text(&law.definition.identity, identity)?
