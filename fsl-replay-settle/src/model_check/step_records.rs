@@ -211,7 +211,6 @@ pub fn settle_step_simulations(
     {
         return Err(StepSimulationRefusal::Hypotheses);
     }
-    let rows = entries.len() - 1;
     let output_owner = OutputAdmission::new(OutputAdmissionLimits {
         work_units: request.concrete_limits.meter.work_units,
         output_bytes: fsl_package_base::internal::emit_limit_values(&request.concrete_limits.emit)
@@ -231,7 +230,6 @@ pub fn settle_step_simulations(
     let certification = certify_step_records(
         request,
         certificate.as_ref(),
-        rows,
         &certificate_limits,
         cancel,
         output_owner,

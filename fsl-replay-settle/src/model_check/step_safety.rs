@@ -42,6 +42,8 @@ use fsl_replay_certificate_check::certificate::smt::{
     check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
 };
 use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_semantics::check::StepSimulationEntry;
+use filament_semantic_value::step_simulation::StepObligation;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -170,6 +172,8 @@ pub struct StepCertification<'r, 'p> {
     output_owner: OutputAdmission,
     /// The exact SMT request checked by the certification entry.
     selection: Option<&'r RefinementSmtRequest<'p>>,
+    /// The original checked entries, including each occurrence and query part.
+    entries: &'r [StepSimulationEntry],
     cancel: Option<&'r Cancel>,
 }
 
@@ -209,6 +213,8 @@ pub struct InitialRefinementReplay<'a> {
 /// Why certificate checking or owner-funded retention stopped.
 #[derive(Debug)]
 pub enum StepCertificationError {
+    /// The checked refinement does not emit Initial followed by its exact step rows.
+    Selection,
     /// Native query construction stopped.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The output owner could not fund one shared stopped cause.
@@ -234,6 +240,19 @@ impl StepCertification<'_, '_> {
     fn of_check(
         check: Option<Result<SmtProofCheck, CertificateRejection>>,
         rows: usize,
+        output_owner: OutputAdmission,
+    ) -> Result<Self, StepCertificationError> {
+        let rejected_record = check.as_ref().and_then(|check| check.as_ref().err())
+            .and_then(|rejection| rejection_part(&rejection.at))
+            .and_then(|part| record_of(part, rows));
+        Self::from_check(check, rejected_record, output_owner)
+    }
+
+    /// Fold the native check only after the caller has resolved its rejection
+    /// against the original checked query selection.
+    fn from_check(
+        check: Option<Result<SmtProofCheck, CertificateRejection>>,
+        rejected_record: Option<usize>,
         mut output_owner: OutputAdmission,
     ) -> Result<Self, StepCertificationError> {
         let (standing, rejection) = match check {
@@ -256,12 +275,7 @@ impl StepCertification<'_, '_> {
         };
         let rejected = match rejection {
             Some(rejection) => {
-                let record = match &rejection.at {
-                    CertificateLocus::Query { part } | CertificateLocus::ProofStep { part, .. } => {
-                        record_of(part, rows)
-                    }
-                    _ => None,
-                };
+                let record = rejected_record;
                 let CertificateRejection { rule, at } = rejection;
                 let at = SharedCertificateLocus::try_new(at, &mut output_owner).map_err(
                     |(at, failure)| StepCertificationError::RejectedLocusAdmission {
@@ -279,6 +293,7 @@ impl StepCertification<'_, '_> {
             rejected,
             output_owner,
             selection: None,
+            entries: &[],
             cancel: None,
         })
     }
@@ -308,6 +323,23 @@ impl StepCertification<'_, '_> {
     }
 }
 
+/// Read only a query-bearing locus; other native loci remain unindexed.
+fn rejection_part(locus: &CertificateLocus) -> Option<&QueryPart> {
+    match locus {
+        CertificateLocus::Query { part } | CertificateLocus::ProofStep { part, .. } => Some(part),
+        _ => None,
+    }
+}
+
+/// The actual query encoded by this checked occurrence, independent of its
+/// eventual position in any caller's result vector.
+fn entry_part(entry: &StepSimulationEntry) -> QueryPart {
+    match entry.record().obligation {
+        StepObligation::Initial => QueryPart::Base,
+        StepObligation::Step { ref row } => QueryPart::Step { row: Some(u64::from(row.index())) },
+    }
+}
+
 /// The exact value layout requested for an Arc strong/weak header plus cause.
 fn shared_cause_layout_bytes() -> usize {
     let header = std::alloc::Layout::new::<(
@@ -334,8 +366,8 @@ fn record_of(part: &QueryPart, rows: usize) -> Option<usize> {
     }
 }
 
-/// FR-146: check `certificate` for the refinement `request` names, whose
-/// `steps` has `rows` rows; no certificate leaves every record `Uncertified`.
+/// FR-146: check `certificate` for the refinement's own nonempty checked
+/// Initial and ordered step selection; absent proof leaves rows Uncertified.
 /// # Errors
 ///
 /// Returns the original physical native construction failure or typed replay
@@ -344,18 +376,33 @@ fn record_of(part: &QueryPart, rows: usize) -> Option<usize> {
 pub fn certify_step_records<'r, 'p>(
     request: &'r RefinementSmtRequest<'p>,
     certificate: Option<&RefinementSmtCertificate>,
-    rows: usize,
     limits: &CertificateCheckLimits,
     cancel: &'r Cancel,
     output_owner: OutputAdmission,
 ) -> Result<StepCertification<'r, 'p>, StepCertificationError> {
-    let mut certification = StepCertification::of_check(
-        certificate
-            .map(|certificate| check_refinement_smt_proof(request, certificate, limits, cancel)),
-        rows,
+    let entries = request.package.checker_record().refinement_emitting(&request.refinement)
+        .map(|(_, facts)| facts.step_simulations())
+        .filter(|entries| !entries.is_empty())
+        .ok_or(StepCertificationError::Selection)?;
+    if !matches!(entries[0].record().obligation, StepObligation::Initial)
+        || entries.iter().enumerate().skip(1).any(|(position, entry)| {
+            entry_part(entry) != (QueryPart::Step { row: u64::try_from(position - 1).ok() })
+        })
+    {
+        return Err(StepCertificationError::Selection);
+    }
+    let check = certificate
+        .map(|certificate| check_refinement_smt_proof(request, certificate, limits, cancel));
+    let rejected_record = check.as_ref().and_then(|check| check.as_ref().err())
+        .and_then(|rejection| rejection_part(&rejection.at))
+        .and_then(|part| entries.iter().position(|entry| entry_part(entry) == *part));
+    let mut certification = StepCertification::from_check(
+        check,
+        rejected_record,
         output_owner,
     )?;
     certification.selection = Some(request);
+    certification.entries = entries;
     certification.cancel = Some(cancel);
     Ok(certification)
 }
