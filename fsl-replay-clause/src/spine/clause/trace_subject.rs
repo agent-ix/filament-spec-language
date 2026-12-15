@@ -60,7 +60,7 @@ pub struct TraceSubjectClauseRequest {
 
 /// Run one temporal clause on a closed finite event-position trace of record
 /// samples. Model-subject clauses continue to use [`super::run_clause`].
-#[ix_trace_rs::implements("NFR-141-AC-10")]
+#[implements("NFR-141-AC-10", "FR-330-AC-17")]
 pub fn run_trace_subject_clause(
     request: TraceSubjectClauseRequest,
 ) -> Result<ClauseRunReport, ClauseRunRefusal> {
@@ -217,6 +217,7 @@ pub struct PackageTraceSubjectRequest<'a> {
 
 /// Run a checked package clause over FR-283 finite samples. Its profile
 /// determines whether the samples are a closed trace or a finite prefix.
+#[implements("FR-283-AC-11", "FR-895-AC-72", "FR-895-AC-73")]
 pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> ClauseRunReport {
     let empty = DocumentProvision::default();
     let run = CompiledRun {
@@ -397,6 +398,7 @@ pub(super) enum SubjectInput<'a> {
 
 /// Evaluate a record subject, retaining the first undefined `holds` reading
 /// other than a data shortfall for the counterexample (FR-330 Outputs).
+#[implements("FR-330-AC-17", "FR-283-AC-11", "FR-895-AC-72", "FR-895-AC-73")]
 pub(super) fn run_subject_observing(
     run: &CompiledRun<'_>,
     name: &str,

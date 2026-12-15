@@ -205,6 +205,7 @@ fn cancelled(cause: filament_exact::CancelCause) -> RecordingRefusal {
 }
 
 #[implements("FR-895-AC-67")]
+#[implements("FR-895-AC-72", "FR-895-AC-73")]
 fn source_requirement(
     package: &fsl_package::CheckedPackage,
     clause_name: &str,
@@ -311,6 +312,7 @@ fn trace_refusal(
 }
 
 #[implements("FR-895-AC-67")]
+#[implements("FR-895-AC-72", "FR-895-AC-73")]
 fn package_requirement(
     (owner, clause, key): (
         &fsl_eval::simulation::model::PackageModelInput<'_>,
@@ -365,6 +367,7 @@ fn package_requirement(
 
 /// Interpret the original clause report on both routes. The recording
 /// engine applies closure to missing evidence after temporal evaluation.
+#[implements("FR-895-AC-8", "FR-895-AC-67", "FR-895-AC-68", "FR-895-AC-72", "FR-895-AC-73")]
 fn temporal_verdict(
     name: &str,
     disposition: &fsl_replay::spine::ClauseDisposition,
