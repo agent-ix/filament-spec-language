@@ -4986,7 +4986,9 @@ pub fn read_plan_clause(
         TemporalProfile::EventPositionFalseExtension | TemporalProfile::InfiniteTrace => {
             ClauseBoundary::PlanStutter
         }
-        _ => ClauseBoundary::ModelClosed,
+        TemporalProfile::FixedSampleFalseExtension
+        | TemporalProfile::TimestampedEventFiniteWindow
+        | TemporalProfile::Timed => ClauseBoundary::ModelClosed,
     };
     read_clause_with_boundary(system, node, states, boundary, meter)
 }

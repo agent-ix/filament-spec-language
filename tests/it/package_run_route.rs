@@ -341,7 +341,7 @@ fn step_profile_plan_tails_agree_between_source_and_strict_package_runs() {
                 let formula = if kept {
                     "always[0,4] holds(c.number >= 0)"
                 } else {
-                    "eventually[0,4] holds(c.number = 4)"
+                    "eventually[0,4] holds(c.number = 2)"
                 };
                 let unit = format!(
                     "language \"ix:native\" edition \"1-draft\"; profile t = \"{profile}\"; \

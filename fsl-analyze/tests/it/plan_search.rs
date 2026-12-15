@@ -3647,7 +3647,7 @@ fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification
         for terminal in [false, true] {
             for (formula, kept) in [
                 ("always[0,4] holds(c.number >= 0)", true),
-                ("eventually[0,4] holds(c.number = 4)", false),
+                ("eventually[0,4] holds(c.number = 2)", false),
             ] {
                 let world = plan_tail_world(profile, terminal, formula);
                 let system = world_system(&world);
@@ -3745,7 +3745,7 @@ fn step_profile_plan_tails_preserve_certificate_demotion_and_named_limits() {
             let formula = if kept {
                 "always[0,4] holds(c.number >= 0)"
             } else {
-                "eventually[0,4] holds(c.number = 4)"
+                "eventually[0,4] holds(c.number = 2)"
             };
             let world = plan_tail_world(profile, false, formula);
             let system = world_system(&world);
