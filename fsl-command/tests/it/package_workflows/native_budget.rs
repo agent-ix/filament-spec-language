@@ -95,7 +95,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
     assert_eq!(direct.1["code"], "cancelled");
     let cancel = filament_exact::Cancel::new();
     let plan = run_cancelled(package_plan(plan_request()), &cancel, &CancelAfterNegotiation(cancel.clone()));
-    assert_eq!(plan.0, 22);
+    assert_eq!(plan.0, 21, "FR-285 preserves the unsupported first step in the mixed plan category");
     let dispositions = &plan.1["verification_plan"]["dispositions"];
     assert_eq!(dispositions["second"]["status"], "incomplete");
     assert_eq!(dispositions["second"]["result"]["code"], direct.1["code"]);
@@ -109,7 +109,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
 #[trace("FR-753-AC-11", "FR-1039-AC-20")]
 #[test]
 fn an_actual_clause_construction_horizon_stop_is_incomplete_on_both_routes() {
-    let declarations = PROGRAM.split("verify Release").next().unwrap().replace("always[0,5]", "always[0,20000]");
+    let declarations = PROGRAM.split("verify Release").next().unwrap().replace("always[0,5]", "always[0,18446744073709551615] always[0,1]");
     let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first_step claim Ready method model_based_test domain M::Counter bound 1;\ncheck second claim Safe method model_based_test domain M::Counter bound 1;\ncheck blocked claim Ready method model_based_test domain M::Counter depends [second] bound 1;\n}}\n"));
     let root = directory.path();
     emitted_plan(root);

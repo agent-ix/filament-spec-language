@@ -2,6 +2,8 @@
 //! FR-752 model-based run record over a checked counter invariant.
 
 use super::*;
+#[path = "model_based_run/frame_authority.rs"]
+mod frame_authority;
 use filament_exact::ValueType;
 use unicode_normalization::UnicodeNormalization;
 

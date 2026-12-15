@@ -10,10 +10,9 @@ fn value_parameter_bounds_have_the_same_missing_and_supplied_inputs_on_both_rout
         r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 model M = "test/workflows";
-type Counts = Int[0,3];
 predicate Open using v(x: Integer): Boolean { x >= 0 }
 verify Release using v {
- check tested claim Open method model_based_test domain Counts bound 20;
+ check tested claim Open method model_based_test domain M::Counter bound 20;
 }
 "#,
     );

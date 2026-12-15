@@ -4,6 +4,10 @@
 use super::*;
 
 pub(super) fn library_fixture() -> tempfile::TempDir {
+    library_fixture_for_domain("Counts")
+}
+
+fn library_fixture_for_domain(domain: &str) -> tempfile::TempDir {
     let directory = fixture();
     let root = directory.path();
     std::fs::remove_dir_all(root.join("handoff")).unwrap();
@@ -21,7 +25,7 @@ type Counts = Int[0,3];
 verify Release using v {
  check libraryCheck claim l::Nonneg method model_based_test domain Counts bound 20;
 }
-"#).unwrap();
+"#.replace("domain Counts", &format!("domain {domain}"))).unwrap();
     let mut compile: Value = serde_json::from_slice(&std::fs::read(root.join("compile.json")).unwrap()).unwrap();
     let mut library = source("library.native");
     library["identity"] = json!("lib");
@@ -40,6 +44,30 @@ fn library_request(mut request: Value) -> Value {
 
 #[trace("FR-752-AC-23", "FR-1039-AC-20", "FSpec-FR-190-AC-48", "FSpec-FR-192-AC-13")]
 #[test]
+fn imported_callable_with_an_admitted_model_domain_keeps_the_same_claim_and_evidence() {
+    let directory = library_fixture_for_domain("M::Counter");
+    let root = directory.path();
+    let bytes = std::fs::read(root.join("handoff/verification-plans/0.json")).unwrap();
+    std::fs::write(root.join("plan.json"), &bytes).unwrap();
+    let document: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(document["nodes"][0]["domain"], json!({"package":"test/workflows", "node":"ix://test/workflows/Counter"}));
+    let direct = json!({"model_based_test":{"clause":document["nodes"][0]["claim"]["node"], "seed":7,"max_cases":20}});
+    let plan = json!({"verification_plan":{"plan":"Release","seed":7}});
+    let source_direct = run(root, false, library_request(direct.clone()), &BTreeMap::new());
+    let source_plan = run(root, false, library_request(plan.clone()), &BTreeMap::new());
+    assert_eq!(source_direct.0, 0);
+    assert_eq!(source_plan.0, 0);
+    assert_eq!(source_direct.1["model_based_test"]["clause"]["package"], "lib");
+    assert_eq!(source_direct.1["model_based_test"]["package"], "test:workflows:program.native");
+    assert_eq!(source_plan.1["verification_plan"]["dispositions"]["libraryCheck"]["result"], source_direct.1["model_based_test"]);
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    std::fs::remove_file(root.join("library.native")).unwrap();
+    assert_run_equal(&run(root, true, direct, &BTreeMap::new()), &source_direct);
+    assert_run_equal(&run(root, true, package_plan(plan), &BTreeMap::new()), &source_plan);
+}
+
+#[trace("FR-752-AC-23", "FR-1039-AC-20", "FSpec-FR-190-AC-48", "FSpec-FR-192-AC-13")]
+#[test]
 fn imported_callable_uses_library_identity_and_keeps_outer_package_on_both_routes() {
     let directory = library_fixture();
     let root = directory.path();
@@ -54,13 +82,6 @@ fn imported_callable_uses_library_identity_and_keeps_outer_package_on_both_route
     assert_eq!(expected_direct.0, 0, "{expected_direct:?}");
     assert_eq!(expected_direct.1["model_based_test"]["clause"]["package"], "lib");
     assert_eq!(expected_direct.1["model_based_test"]["package"], "test:workflows:program.native");
-    super::preparation::with_input(root, |owner, _| {
-        use fsl_package::AnalysisView;
-        let bytes = std::fs::read(root.join("handoff/checked-package.json")).unwrap();
-        eprintln!("Counts alias diagnostic: artifact spelling={}, named declarations={:?}",
-            bytes.windows(b"Counts".len()).any(|window| window == b"Counts"),
-            owner.package().declared_names().iter().map(|(name, _)| name).collect::<Vec<_>>());
-    });
     let plan_request = json!({"verification_plan":{"plan":"Release","seed":7}});
     let expected_plan = run(root, false, library_request(plan_request.clone()), &BTreeMap::new());
     assert_eq!(expected_plan.0, 0, "{expected_plan:?}");

@@ -195,6 +195,11 @@ impl<'a> ResolvedPlan<'a> {
             });
             let value_domain = match &owner {
                 PlanPackage::Source(package) => std::iter::once(*package).chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+                    .any(|declaring| declaring.checker_record().verification_plans().iter().enumerate().any(|(plan_index, form)| {
+                        form.steps.iter().enumerate().any(|(step_index, _)| declaring.checker_record()
+                            .verification_plan_domain_key(plan_index, step_index)
+                            .is_some_and(|key| key.package == node.domain.package && key.node == node.domain.node))
+                    })) || std::iter::once(*package).chain(package.dependencies().values().map(std::sync::Arc::as_ref))
                     .filter(|declaring| declaring.checked().package_name() == node.domain.package)
                     .flat_map(|declaring| declaring.checker_record().semantic_graph().nodes())
                     .any(|candidate| matches!(candidate.node_tag(), fsl_semantics::check::NodeTag::ScalarType | fsl_semantics::check::NodeTag::CompositeType | fsl_semantics::check::NodeTag::BoundedDomain)
