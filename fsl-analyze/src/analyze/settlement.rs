@@ -546,6 +546,20 @@ mod zone_document_tests {
             )
             .expect("the source-key refusal serializes through the canonical analyzer writer");
             assert_eq!(document["diagnostics"][0]["code"], expected_code.as_str());
+            let message = document["diagnostics"][0]["message"]
+                .as_str()
+                .expect("the source-key diagnostic has text");
+            if allocation {
+                assert!(message.contains("native allocation failed"), "{message}");
+            } else {
+                assert!(message.contains(expected_code.as_str()), "{message}");
+            }
+            assert!(!message.contains("ModelKeyError"), "{message}");
+            assert!(!message.contains("Unsupported"), "{message}");
+            assert!(
+                !message.contains('{') && !message.contains('}'),
+                "{message}"
+            );
             if allocation {
                 assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
                 assert_eq!(

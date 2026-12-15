@@ -77,10 +77,10 @@ pub enum ReplayRefusal {
     NativeClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
     /// Original native mapping failure of an Initial query, including its
     /// row, object and evaluation allocation location.
-    #[error("native Initial mapping stopped: {0:?}")]
+    #[error("native Initial mapping stopped")]
     InitialMapping(Box<fsl_replay_base::proof_result::refinement_values::MappingUndetermined>),
     /// Original native expansion refusal, before any replay observation exists.
-    #[error("native replay expansion stopped: {0:?}")]
+    #[error("native replay expansion stopped: {cause}", cause = .0.cause)]
     NativeExpansion(fsl_eval::simulation::ExpansionStop),
     /// The original source-package provision failure, before replay admission.
     #[error("source replay provision refused: {0}")]
@@ -776,3 +776,46 @@ pub fn fault(invariant: &'static str) -> ReplayRefusal {
 
 #[cfg(test)]
 mod terminal_record_tests;
+
+#[cfg(test)]
+mod diagnostic_text_tests {
+    use super::ReplayRefusal;
+    use filament_checked::key::DeclarationKey;
+    use fsl_eval::simulation::ExpansionStop;
+    use fsl_replay_base::model_check::counterexample::{MappingRowRef, ObjectKey};
+    use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-1051-AC-44")]
+    #[test]
+    fn replay_refusal_messages_preserve_plain_catalog_text() {
+        let mapping = MappingUndetermined {
+            row: MappingRowRef::Object {
+                concrete_type: DeclarationKey {
+                    package: "native".into(),
+                    node: "Counter".into(),
+                },
+            },
+            object: Some(ObjectKey {
+                population: DeclarationKey {
+                    package: "native".into(),
+                    node: "counters".into(),
+                },
+                key: "c".into(),
+            }),
+            cause: EvalFailure::OutOfType,
+        };
+        let initial = ReplayRefusal::InitialMapping(Box::new(mapping)).to_string();
+        assert_eq!(initial, "native Initial mapping stopped");
+
+        let stop = ExpansionStop::allocation(42);
+        let expansion = ReplayRefusal::NativeExpansion(stop).to_string();
+        assert!(
+            expansion.starts_with("native replay expansion stopped: "),
+            "{expansion}"
+        );
+        assert!(expansion.contains(stop.cause.cause()), "{expansion}");
+        assert!(!expansion.contains('{'), "{expansion}");
+        assert!(!expansion.contains("ExpansionStop"), "{expansion}");
+    }
+}

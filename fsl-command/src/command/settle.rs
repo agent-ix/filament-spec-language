@@ -93,10 +93,7 @@ pub(super) fn value_call_items(
             .get(position)
             .ok_or(RunCause::AnalyzeFault)?;
         if row.kind != filament_contract_model::CapabilityKind::ValueValidity {
-            return Err(RunCause::ClauseRequest {
-                member: "call.requirements".to_owned(),
-                reason: format!("unsupported requirement kind: {:?}", row.kind),
-            });
+            return Err(unsupported_requirement_kind_cause());
         }
         let claim = filament_semantic_value::provenance::OccurrenceKey::new(
             graph.key(&row.claim).map_err(|_| RunCause::AnalyzePackage {
@@ -132,6 +129,13 @@ pub(super) fn value_call_items(
     }
     refuse_unknown_claims(&claims, requirements, original)?;
     Ok(ValueCallItems { items, selections })
+}
+
+fn unsupported_requirement_kind_cause() -> RunCause {
+    RunCause::ClauseRequest {
+        member: "call.requirements".to_owned(),
+        reason: "unsupported requirement kind".to_owned(),
+    }
 }
 
 /// FR-960 "Unknown claim": an `items` entry naming no item of the call
@@ -603,10 +607,26 @@ pub(super) fn resolve_held_claims_in<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::package_settlement_cause;
+    use super::{package_settlement_cause, unsupported_requirement_kind_cause};
     use crate::command::RunCause;
     use fsl_analyze::analyze::document::{AnalyzeDocumentError, PackageRunError};
     use ix_trace_rs::trace;
+
+    #[trace("FR-621-AC-31")]
+    #[test]
+    fn unsupported_requirement_kind_message_has_no_debug_enum() {
+        let cause = unsupported_requirement_kind_cause();
+        let message = cause.to_string();
+        assert!(
+            message.contains("unsupported requirement kind"),
+            "{message}"
+        );
+        assert!(!message.contains("ValueValidity"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+    }
 
     /// FR-940-AC-65: both routes report a failed package settlement with the
     /// one mapping: a refusal stays the analyze refusal and an internal fault

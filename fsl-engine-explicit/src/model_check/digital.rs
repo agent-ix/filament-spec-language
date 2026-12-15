@@ -45,9 +45,13 @@
 //! never resets is past every constant at its entry, so FR-237's replay
 //! closes it; an idle tail ends in the terminal stutter.
 
+use super::fingerprint::{fingerprint, FingerprintOptions};
+use super::spill::{Scratch, SeenSet, SpillStorageError};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use fsl_engine_kernel::model_check::spill::Resident;
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Integer, Meter, Rational};
@@ -169,6 +173,10 @@ pub enum Strict {
 /// Why the digital-clock route decided nothing and settles no outcome.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DigitalRefusal {
+    /// A supplied byte ceiling must be positive.
+    SpillMemoryCeiling,
+    /// A scratch failure precludes a model verdict.
+    SpillStorage(SpillStorageError),
     /// TA-2: the subject or the claim is not closed; no state is explored.
     Strict(Strict),
     /// FR-243: digitisation does not preserve the claim's verdict; no state
@@ -191,6 +199,12 @@ pub enum DigitalRefusal {
 enum Halt {
     Outcome(Box<ModelCheckOutcome>),
     Refusal(DigitalRefusal),
+}
+
+impl From<SpillStorageError> for Halt {
+    fn from(error: SpillStorageError) -> Self {
+        Self::Refusal(DigitalRefusal::SpillStorage(error))
+    }
 }
 
 impl From<DigitalRefusal> for Halt {
@@ -226,11 +240,18 @@ type CombineDigitalInstances = fn(
 /// claim is not closed, [`DigitalRefusal::NotDigitisable`] when its verdict
 /// is not digitisable; the other [`DigitalRefusal`]s as they state.
 #[implements("FR-243-AC-5", "FR-243-AC-7")]
+#[implements("FR-126-AC-33", "FR-126-AC-35")]
 pub fn run_digital<L: ModelLetters>(
     request: &DigitalRequest<'_, '_, '_, L>,
     cancel: &Cancel,
+    fingerprint: Option<FingerprintOptions>,
+    ceiling: Option<u64>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     combine_instances: CombineDigitalInstances,
 ) -> Result<DigitalCheckOutcome, DigitalRefusal> {
+    if ceiling == Some(0) {
+        return Err(DigitalRefusal::SpillMemoryCeiling);
+    }
     // FR-337 "Capture observation" (QSL-4251): this route keeps no capture
     // lanes, so a clause whose `holds` condition reads a capture is refused
     // before any state is read.
@@ -291,11 +312,43 @@ pub fn run_digital<L: ModelLetters>(
         }
         Err(_) => return Err(DigitalRefusal::UnsupportedForm),
     };
-    let mut run = Digital::new(request, &automaton, cancel, budget, combine_instances)?;
+    let resident = Resident::new(ceiling);
+    let search = Search {
+        fingerprint,
+        ceiling,
+        accounting,
+        resident: &resident,
+        inputs: 0,
+        active: false,
+    };
+    let mut run = Digital::new(
+        request,
+        &automaton,
+        cancel,
+        budget,
+        combine_instances,
+        search,
+    )?;
     let outcome = match run.decide(&mut automaton) {
         Ok(outcome) => outcome,
         Err(Halt::Outcome(outcome)) => *outcome,
         Err(Halt::Refusal(refusal)) => return Err(refusal),
+    };
+    let outcome = match (fingerprint, outcome) {
+        (
+            Some(options),
+            ModelCheckOutcome::HoldsReduced { stats, .. }
+            | ModelCheckOutcome::Undecided {
+                cause: fsl_replay_base::model_check::outcome::UndecidedCause::NoAdmittedBehaviour,
+                stats,
+            },
+        ) if run.search.inputs != 0 => ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits: options.bits.get(),
+            fingerprint_seed: options.seed.bytes(),
+            fingerprint_key_inputs: run.search.inputs,
+            stats,
+        },
+        (_, outcome) => outcome,
     };
     let non_zeno = match &outcome {
         _ if !states_non_zeno(request.clause) => None,
@@ -440,7 +493,17 @@ struct Product {
     edges: Vec<DEdge>,
     out: Vec<Vec<usize>>,
     parent: Vec<Option<usize>>,
-    index: BTreeMap<Vec<u8>, usize>,
+    index: SeenSet,
+    scratch: Option<Scratch>,
+}
+
+struct Search<'a> {
+    fingerprint: Option<FingerprintOptions>,
+    ceiling: Option<u64>,
+    accounting: Option<&'a mut Result<ItemAccounting, AccountingError>>,
+    resident: &'a Resident,
+    inputs: u64,
+    active: bool,
 }
 
 /// A step guard or protocol expression an expansion evaluated undefined
@@ -468,6 +531,7 @@ type CombineInstances = fn(
 ) -> Result<Option<Combined<ModelCheckOutcome>>, DigitalRefusal>;
 
 struct Digital<'q, 'r, 's, 'a, L> {
+    search: Search<'q>,
     request: &'q DigitalRequest<'r, 's, 'a, L>,
     cancel: &'q Cancel,
     budget: Budget,
@@ -500,6 +564,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         cancel: &'q Cancel,
         budget: Budget,
         combine_instances: CombineInstances,
+        search: Search<'q>,
     ) -> Result<Self, DigitalRefusal> {
         let timed = request.subject;
         let mut model_constants: Vec<Rational> =
@@ -527,6 +592,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         let automaton_cap = digital_grid::rational_cap(&most(&claim_constants), &unit);
         let ceiling = most(&model_constants).max(most(&claim_constants));
         Ok(Self {
+            search,
             request,
             cancel,
             budget,
@@ -815,14 +881,78 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             .collect())
     }
 
-    /// Store `vertex` unless an equal one is stored; the new vertex's index,
-    /// or `None` with the edge recorded to the equal one.
+    /// A continuation can start while an outer product is still growing.
+    /// Only their indexes overlap; both traverse retained nodes in insertion order.
+    #[implements("FR-126-AC-34", "FR-126-AC-35", "FR-621-AC-37")]
+    fn indexed<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self, &mut Product) -> Result<T, Halt>,
+    ) -> Result<T, Halt> {
+        let nested = self.search.active;
+        if let Some(accounting) = self.search.accounting.as_deref_mut() {
+            fsl_engine_kernel::analyze::accounting::update(accounting, |core| {
+                if let Some(bytes) = self.search.ceiling {
+                    core.set_spill_memory_ceiling(bytes)?;
+                }
+                if let Some(fp) = self.search.fingerprint {
+                    core.add_fingerprint_key_inputs(fp.bits.get(), &fp.seed.bytes(), 0)?;
+                }
+                Ok(())
+            });
+        }
+        let _reservation = match self.search.ceiling {
+            Some(bytes) => {
+                let owner = self.search.resident;
+                if nested {
+                    Some(
+                        owner
+                            .try_reserve(Resident::nested_index_bytes())
+                            .ok_or_else(|| self.limit(ModelCheckLimit::SpillMemoryBytes, bytes))?,
+                    )
+                } else if Resident::fits(owner, 0) {
+                    None
+                } else {
+                    return Err(self.limit(ModelCheckLimit::SpillMemoryBytes, bytes));
+                }
+            }
+            None => None,
+        };
+        self.search.active = true;
+        let mut product = Product::default();
+        let result = operation(self, &mut product);
+        self.search.active = nested;
+        let cleanup = product
+            .index
+            .close()
+            .and(product.scratch.as_mut().map_or(Ok(()), Scratch::remove));
+        if !matches!(result, Err(Halt::Refusal(DigitalRefusal::SpillStorage(_)))) {
+            cleanup?;
+        }
+        result
+    }
+
+    #[implements("FR-126-AC-33", "FR-621-AC-37")]
+    fn identity(&mut self, key: Vec<u8>) -> Vec<u8> {
+        let Some(options) = self.search.fingerprint else {
+            return key;
+        };
+        self.search.inputs = self.search.inputs.saturating_add(1);
+        if let Some(accounting) = self.search.accounting.as_deref_mut() {
+            fsl_engine_kernel::analyze::accounting::update(accounting, |core| {
+                core.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
+            });
+        }
+        fingerprint(options, &key)
+    }
+
+    /// Store a new vertex, or record the edge to its existing representative.
+    #[implements("FR-126-AC-33", "FR-126-AC-34")]
     fn add_vertex(
         &mut self,
         product: &mut Product,
         vertex: DVertex,
         from: Option<(usize, Via)>,
-    ) -> Result<Option<usize>, Halt> {
+    ) -> Result<(), Halt> {
         let mut key = self.discrete_key(vertex.state.discrete())?;
         push_clocks(&mut key, vertex.state.clocks());
         key.extend_from_slice(
@@ -835,11 +965,12 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         key.push(u8::from(vertex.divergent));
         key.push(u8::from(vertex.tail));
         key.push(u8::from(vertex.initial.is_some()));
-        if let Some(&held) = product.index.get(&key) {
+        let key = self.identity(key);
+        if let Some(held) = product.index.get(&key)? {
             if let Some((from, via)) = from {
                 self.add_edge(product, from, held, via)?;
             }
-            return Ok(None);
+            return Ok(());
         }
         let limits = self.request.limits;
         let automaton_states = u64::try_from(vertex.q.index())
@@ -868,12 +999,14 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         product.vertices.push(vertex);
         product.out.push(Vec::new());
         product.parent.push(None);
-        product.index.insert(key, index);
+        product
+            .index
+            .insert(&key, index, self.search.ceiling, &mut product.scratch)?;
         if let Some((from, via)) = from {
             self.add_edge(product, from, index, via)?;
             product.parent[index] = Some(product.edges.len() - 1);
         }
-        Ok(Some(index))
+        Ok(())
     }
 
     fn add_edge(
@@ -925,7 +1058,6 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     ) -> Result<Option<UndefinedAt>, Halt> {
         let start = self.automaton_stop(automaton.initial())?;
         let zeros = ClockValuation::new(vec![zero(); automaton.clock_count()]);
-        let mut queue = VecDeque::new();
         for (index, initial) in self.timed().initial()?.iter().enumerate() {
             self.poll()?;
             let state = self.capped_state(initial);
@@ -956,53 +1088,54 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                             tail: false,
                             initial: Some(index),
                         };
-                        queue.extend(self.add_vertex(product, vertex, None)?);
+                        self.add_vertex(product, vertex, None)?;
                     }
                 }
             }
         }
-        self.grow(product, automaton, universal, instance, queue)
+        self.grow(product, automaton, universal, instance)
     }
 
-    /// [`Self::build`] from the vertices `queue` holds: every vertex they
+    /// [`Self::build`] from the initial vertices: every vertex they
     /// reach, then the idle tails and theirs.
+    #[implements("FR-126-AC-34")]
     fn grow(
         &mut self,
         product: &mut Product,
         automaton: &mut PositionAutomaton,
         universal: bool,
         instance: &ModelInstance,
-        mut queue: VecDeque<usize>,
     ) -> Result<Option<UndefinedAt>, Halt> {
-        while let Some(at) = queue.pop_front() {
+        // Each new vertex is appended once. Its ordinal is its FIFO position.
+        let mut at = 0;
+        while at < product.vertices.len() {
             self.poll()?;
-            match self.expand(product, automaton, universal, instance, at)? {
-                Ok(created) => queue.extend(created),
-                Err(undefined) => return Ok(Some(undefined)),
+            if let Err(undefined) = self.expand(product, automaton, universal, instance, at)? {
+                return Ok(Some(undefined));
             }
+            at += 1;
         }
         // The idle tails after every stepping vertex.
         for at in 0..product.vertices.len() {
             self.poll()?;
             let vertex = product.vertices[at].clone();
             if !vertex.tail && self.quiescent(&vertex.state)? {
-                match self.stutter(product, automaton, universal, instance, at)? {
-                    Ok(created) => queue.extend(created),
-                    Err(undefined) => return Ok(Some(undefined)),
+                if let Err(undefined) = self.stutter(product, automaton, universal, instance, at)? {
+                    return Ok(Some(undefined));
                 }
             }
         }
-        while let Some(at) = queue.pop_front() {
+        while at < product.vertices.len() {
             self.poll()?;
-            match self.expand(product, automaton, universal, instance, at)? {
-                Ok(created) => queue.extend(created),
-                Err(undefined) => return Ok(Some(undefined)),
+            if let Err(undefined) = self.expand(product, automaton, universal, instance, at)? {
+                return Ok(Some(undefined));
             }
+            at += 1;
         }
         Ok(None)
     }
 
-    /// The vertices `at`'s edges create, or the undefined position a step
+    /// Append the vertices `at`'s edges create, or return the undefined position a step
     /// from it reaches.
     #[implements("FR-239-AC-5", "FR-243-AC-9")]
     fn expand(
@@ -1012,13 +1145,11 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         universal: bool,
         instance: &ModelInstance,
         at: usize,
-    ) -> Result<Result<Vec<usize>, UndefinedAt>, Halt> {
+    ) -> Result<Result<(), UndefinedAt>, Halt> {
         let vertex = product.vertices[at].clone();
-        let mut created = Vec::new();
         if vertex.tail {
-            match self.stutter(product, automaton, universal, instance, at)? {
-                Ok(next) => created.extend(next),
-                Err(undefined) => return Ok(Err(undefined)),
+            if let Err(undefined) = self.stutter(product, automaton, universal, instance, at)? {
+                return Ok(Err(undefined));
             }
         } else {
             for (index, (_, post)) in self.steps_of(&vertex.state)?.into_iter().enumerate() {
@@ -1062,11 +1193,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                                 tail: false,
                                 initial: None,
                             };
-                            created.extend(self.add_vertex(
-                                product,
-                                next,
-                                Some((at, Via::Step(index))),
-                            )?);
+                            self.add_vertex(product, next, Some((at, Via::Step(index))))?;
                         }
                     }
                 }
@@ -1082,9 +1209,9 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 initial: None,
                 ..vertex
             };
-            created.extend(self.add_vertex(product, next, Some((at, Via::Delay)))?);
+            self.add_vertex(product, next, Some((at, Via::Delay)))?;
         }
-        Ok(Ok(created))
+        Ok(Ok(()))
     }
 
     /// The idle-tail stutters from `at`: the state's letter read again.
@@ -1096,10 +1223,10 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         universal: bool,
         instance: &ModelInstance,
         at: usize,
-    ) -> Result<Result<Vec<usize>, UndefinedAt>, Halt> {
+    ) -> Result<Result<(), UndefinedAt>, Halt> {
         let vertex = product.vertices[at].clone();
         let Some(later) = self.delayed(&vertex.state)? else {
-            return Ok(Ok(Vec::new()));
+            return Ok(Ok(()));
         };
         let delay = self
             .timed()
@@ -1124,7 +1251,6 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 }));
             }
         };
-        let mut created = Vec::new();
         for (q, clocks) in self.reads(automaton, universal, vertex.q, letter, &clocks)? {
             let next = DVertex {
                 state: later.clone(),
@@ -1135,9 +1261,9 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 tail: true,
                 initial: None,
             };
-            created.extend(self.add_vertex(product, next, Some((at, Via::Stutter)))?);
+            self.add_vertex(product, next, Some((at, Via::Stutter)))?;
         }
-        Ok(Ok(created))
+        Ok(Ok(()))
     }
 
     /// The product as the fairness kernels read it.
@@ -1426,8 +1552,16 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         if let Some(counterexample) = self.initial_bad_prefix(automaton, instance)? {
             return Ok(InstanceVerdict::Refuted(self.violated(counterexample)));
         }
-        let mut product = Product::default();
-        let built = self.build(&mut product, automaton, false, instance)?;
+        self.indexed(|run, product| run.decide_product(product, automaton, instance))
+    }
+
+    fn decide_product(
+        &mut self,
+        product: &mut Product,
+        automaton: &mut PositionAutomaton,
+        instance: &ModelInstance,
+    ) -> Result<InstanceVerdict<ModelCheckOutcome>, Halt> {
+        let built = self.build(product, automaton, false, instance)?;
         let automaton_states: BTreeSet<usize> = product
             .vertices
             .iter()
@@ -1438,17 +1572,17 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             .automaton_states
             .max(u64::try_from(automaton_states.len()).unwrap_or(u64::MAX));
         if let Some(undefined) = built {
-            let found = self.undefined(&product, undefined)?;
+            let found = self.undefined(product, undefined)?;
             return Ok(InstanceVerdict::Refuted(self.violated(found)));
         }
-        let model = self.fair_model(&product, automaton, false, true)?;
-        if let Some((entry, cycle)) = self.fair_cycle(&product, &model)? {
-            let found = self.lasso(&product, instance, entry, &cycle)?;
+        let model = self.fair_model(product, automaton, false, true)?;
+        if let Some((entry, cycle)) = self.fair_cycle(product, &model)? {
+            let found = self.lasso(product, instance, entry, &cycle)?;
             self.non_zeno = Some(NonZeno::Checked);
             return Ok(InstanceVerdict::Refuted(self.violated(found)));
         }
-        let without_divergence = self.fair_model(&product, automaton, false, false)?;
-        if self.fair_cycle(&product, &without_divergence)?.is_some() {
+        let without_divergence = self.fair_model(product, automaton, false, false)?;
+        if self.fair_cycle(product, &without_divergence)?.is_some() {
             self.non_zeno = Some(NonZeno::Assumed);
         }
         Ok(InstanceVerdict::Proved(ModelCheckOutcome::HoldsReduced {
@@ -1480,13 +1614,14 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         automaton: &mut PositionAutomaton,
         instance: &ModelInstance,
     ) -> Result<bool, Halt> {
-        let mut product = Product::default();
-        self.build(&mut product, automaton, true, instance)?;
-        if product.vertices.iter().any(|vertex| vertex.tail) {
-            return Ok(true);
-        }
-        let model = self.fair_model(&product, automaton, true, true)?;
-        Ok(self.fair_cycle(&product, &model)?.is_some())
+        self.indexed(|run, product| {
+            run.build(product, automaton, true, instance)?;
+            if product.vertices.iter().any(|vertex| vertex.tail) {
+                return Ok(true);
+            }
+            let model = run.fair_model(product, automaton, true, true)?;
+            Ok(run.fair_cycle(product, &model)?.is_some())
+        })
     }
 
     fn vacuous(&self, vacuity: TimedVacuity) -> ModelCheckOutcome {
@@ -1722,7 +1857,6 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         if let Some(&known) = self.fair_continuation.get(&from) {
             return Ok(known);
         }
-        let mut product = Product::default();
         let root = DVertex {
             state: start.clone(),
             q: self.automaton_stop(automaton.initial())?,
@@ -1732,16 +1866,12 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             tail: false,
             initial: None,
         };
-        let queue = self.add_vertex(&mut product, root, None)?;
-        self.grow(
-            &mut product,
-            automaton,
-            true,
-            instance,
-            queue.into_iter().collect(),
-        )?;
-        let model = self.fair_model(&product, automaton, true, true)?;
-        let found = self.fair_cycle(&product, &model)?.is_some();
+        let found = self.indexed(|run, product| {
+            run.add_vertex(product, root, None)?;
+            run.grow(product, automaton, true, instance)?;
+            let model = run.fair_model(product, automaton, true, true)?;
+            Ok(run.fair_cycle(product, &model)?.is_some())
+        })?;
         self.fair_continuation.insert(from, found);
         Ok(found)
     }
@@ -1755,26 +1885,36 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         if let Some(&known) = self.divergence.get(&from) {
             return Ok(known);
         }
-        let found = self.search_divergence(start)?;
+        let found = self.indexed(|run, product| run.search_divergence(start, product))?;
         self.divergence.insert(from, found);
         Ok(found)
     }
 
     #[implements("FR-239-AC-5")]
-    fn search_divergence(&mut self, start: &TimedState) -> Result<bool, Halt> {
-        let mut index: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+    #[implements("FR-126-AC-33", "FR-126-AC-34")]
+    fn search_divergence(
+        &mut self,
+        start: &TimedState,
+        product: &mut Product,
+    ) -> Result<bool, Halt> {
         let mut states: Vec<TimedState> = Vec::new();
         let mut edges: Vec<(usize, usize, bool)> = Vec::new();
-        let mut queue = VecDeque::new();
-        let key = |run: &Self, state: &TimedState| -> Result<Vec<u8>, Halt> {
+        let key = |run: &mut Self, state: &TimedState| -> Result<Vec<u8>, Halt> {
             let mut key = run.discrete_key(state.discrete())?;
             push_clocks(&mut key, state.clocks());
-            Ok(key)
+            Ok(run.identity(key))
         };
-        index.insert(key(self, start)?, 0);
+        product.index.insert(
+            &key(self, start)?,
+            0,
+            self.search.ceiling,
+            &mut product.scratch,
+        )?;
         states.push(start.clone());
-        queue.push_back(0_usize);
-        while let Some(at) = queue.pop_front() {
+        let mut cursor = 0;
+        while cursor < states.len() {
+            let at = cursor;
+            cursor += 1;
             self.poll()?;
             let state = states[at].clone();
             if self.quiescent(&state)? {
@@ -1790,16 +1930,20 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             }
             for (post, delay) in next {
                 let found = key(self, &post)?;
-                let to = match index.get(&found) {
-                    Some(&to) => to,
+                let to = match product.index.get(&found)? {
+                    Some(to) => to,
                     None => {
                         let limits = self.request.limits;
                         if u64::try_from(states.len()).unwrap_or(u64::MAX) >= limits.max_states {
                             return Err(self.limit(ModelCheckLimit::MaxStates, limits.max_states));
                         }
-                        index.insert(found, states.len());
+                        product.index.insert(
+                            &found,
+                            states.len(),
+                            self.search.ceiling,
+                            &mut product.scratch,
+                        )?;
                         states.push(post);
-                        queue.push_back(states.len() - 1);
                         states.len() - 1
                     }
                 };

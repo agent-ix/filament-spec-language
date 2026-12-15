@@ -320,6 +320,32 @@ mod tests {
             }],
         };
         assert!(!group.is_trivial());
+        // The first two assignments fill the two distinct slots. (1,0)
+        // is symmetric to (0,1), but (1,1) would consume a third slot.
+        let distinct = std::cell::Cell::new(0);
+        let mut roots = system.generated_initial_for_search(
+            2,
+            Some(&group),
+            IdentityLimits::default(),
+            Some(&distinct),
+        );
+        #[cfg(feature = "test-support")]
+        let before = system.generated_initial_count();
+        for (index, expected) in states.iter().take(3).enumerate() {
+            distinct.set(index);
+            let root = roots.next().unwrap().expect("two canonical roots fit");
+            assert_eq!(
+                (value(&root, "a"), value(&root, "b")),
+                (value(expected, "a"), value(expected, "b"))
+            );
+        }
+        assert!(matches!(
+            roots.next(),
+            Some(Err(InitialStateRefusal::OverBudget(2)))
+        ));
+        assert!(roots.next().is_none());
+        #[cfg(feature = "test-support")]
+        assert_eq!(system.generated_initial_count() - before, 3);
         let exact = states
             .iter()
             .map(|state| {
@@ -356,6 +382,21 @@ mod tests {
         .expect("small declaration");
         assert!(declaration_bound < exact);
         for bound in [0, declaration_bound, exact - 1] {
+            let bounded = system
+                .generated_initial_for_search(
+                    2,
+                    Some(&group),
+                    IdentityLimits { input_bytes: bound },
+                    Some(&distinct),
+                )
+                .next()
+                .expect("bounded projection");
+            let Err(InitialStateRefusal::Encoding(EncodingRefusal::Limit(limit))) = bounded else {
+                panic!("identity refusal precedes comparison with the admitted prefix");
+            };
+            assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
+            assert_eq!(limit.configured_bound(), bound);
+            assert!(limit.actual() > u128::from(bound));
             let denied = system
                 .generated_initial_for_check_with_identity(
                     4,
@@ -371,5 +412,29 @@ mod tests {
             assert_eq!(limit.configured_bound(), bound);
             assert!(limit.actual() > u128::from(bound));
         }
+        drop(roots);
+        // Feed the same complete assignments as supplied starts. Mapping
+        // receives one image per distinct root, but both input occurrences
+        // count when the second root is repeated after reaching capacity.
+        system.initial_domain = false;
+        system.initial_stages.clear();
+        system.initial_base = [0, 1, 1, 2].map(|i| states[i].clone()).to_vec();
+        #[cfg(feature = "test-support")]
+        let before = system.generated_initial_count();
+        let mut mapped = system.initial_distinct_for_mapping(2);
+        for expected in states.iter().take(2) {
+            let state = mapped.next().unwrap().expect("admitted image");
+            assert_eq!(
+                (value(&state, "a"), value(&state, "b")),
+                (value(expected, "a"), value(expected, "b"))
+            );
+        }
+        assert!(matches!(
+            mapped.next(),
+            Some(Err(InitialStateRefusal::OverBudget(2)))
+        ));
+        assert!(mapped.next().is_none());
+        #[cfg(feature = "test-support")]
+        assert_eq!(system.generated_initial_count() - before, 3);
     }
 }

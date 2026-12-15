@@ -449,7 +449,6 @@ baseline	function	fsl-analyze/src/analyze/state_graph_item.rs	run_digital#1	352
 baseline	function	fsl-engine-probabilistic/src/exact_probabilistic/digital/class_race.rs	class_race#1	443
 baseline	function	fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run.rs	source#1	316
 baseline	function	fsl-engine-explicit/src/model_check/check.rs	check_reduced#1	322
-baseline	function	fsl-engine-explicit/src/model_check/check.rs	explore#1	318
 baseline	function	fsl-engine-explicit/src/model_check/hyper/single.rs	decide_closed#1	323
 baseline	function	fsl-engine-explicit/src/model_check/refine.rs	candidate_graph#1	418
 baseline	function	fsl-engine-explicit/src/model_check/refine.rs	expand#1	341

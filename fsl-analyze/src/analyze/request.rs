@@ -610,6 +610,7 @@ pub struct NegotiatedItem {
 ///
 /// # Errors
 /// Returns the shared binding or missing-provision refusal before any item runs.
+#[implements("FR-255-AC-71")]
 pub fn analyze(
     package: &fsl_package::CheckedPackage,
     request: &super::AnalyzeRequest<'_>,
@@ -622,6 +623,21 @@ pub fn analyze(
 > {
     let mut analysis = super::RunInput::source(package);
     analysis.invocation = request.invocation.clone();
+    limits
+        .engines
+        .admit_spill(
+            request.items.iter().filter_map(|entry| {
+                entry.disposition.target().map(|target| {
+                    (
+                        &entry.item,
+                        std::slice::from_ref(target),
+                        !request.binding.initial.is_empty(),
+                    )
+                })
+            }),
+            |claim| super::EngineBounds::source_invariant(package, claim),
+        )
+        .map_err(fsl_foundation::diagnostic::StageFailure::Refused)?;
     analyze_bound(
         analysis,
         &request.binding,
@@ -1396,6 +1412,7 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-940-AC-67")]
 #[implements("FR-1051-AC-43")]
+#[implements("FR-941-AC-15")]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -1805,19 +1822,16 @@ fn work<'a>(
             });
             match protocol {
                 Some(protocol) => {
-                    let trace = item
-                        .options
-                        .trace
-                        .as_ref()
-                        .and_then(|reference| binding.snapshots.get(reference))
-                        .map_or(
-                            Err(crate::protocol_analysis::TraceDefect::unreadable()),
-                            |bytes| crate::protocol_analysis::SuppliedTrace::read(bytes),
-                        );
+                    let trace = crate::protocol_analysis::finite_replay::admit_trace(
+                        limits,
+                        cancel,
+                        binding,
+                        item.options.trace.as_ref(),
+                    );
                     crate::protocol_analysis::finite_replay_item(
                         item.request_index,
                         analysis,
-                        binding.clone(),
+                        binding,
                         *limits,
                         provision,
                         protocol,

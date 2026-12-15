@@ -97,6 +97,25 @@ undefined violation without accepting an undefined success or true violation.
   `post_state` is FSpec FR-331's `State`: a `key` that is not the canonical
   unpadded base64url of any octets is `invalid-value` at its `post_state/key`.
   The first defect in document order is reported.
+- **Read admission.** Before strict parsing, the producer SHALL poll the
+  caller's cancellation token and charge the supplied byte count for work
+  and storage on the item's meter. It SHALL fund materialization and step
+  copies before use. A read stop ends the item before any diagnostic grant
+  for a valid trace. A missing trace or a funded structural defect keeps its
+  input refusal.
+- **First denial.** Replay SHALL stop as soon as a charge fails, including
+  while constructing an initial state before the requested index and
+  while evaluating an invariant before candidate generation. A missing
+  index or later candidate limit cannot replace that denial.
+  The producer SHALL charge work and storage before allocating each owned
+  prefix or suffix, including any nested values copied with its steps.
+  Reusing the same steps across clauses requires no second allocation.
+- **Cancellation.** The item SHALL poll the caller's `Cancel` before
+  enumerating claim instances and before replaying each instance on both
+  source and admitted-package routes. If cancellation has been requested at
+  either boundary, the item SHALL stop there and settle `incomplete` with
+  cause `cancelled` and the original source. Setup follows FR-255's
+  charging and cancellation rules.
 - **Strict input.** The reader SHALL reject duplicate member names at every
   depth before constructing the replay prefix. Compare names after JSON
   decoding. A duplicate is `invalid_runtime_input`/`duplicate-member`
@@ -158,6 +177,18 @@ observations.
 
 ### Formula claims
 
+- The producer SHALL use the same item meter and cancellation token from
+  trace admission through model setup, instance enumeration, successor
+  expansion, binding, evaluation and any shortened replay. A denial on that meter or caller
+  cancellation SHALL end the item immediately as `incomplete`, retaining the
+  original limit and consumed prefix or the original cancellation source.
+  Exhausting the local expansion candidate limit SHALL instead report
+  `expansion.max_candidates` and its own bound as an incomplete item.
+  No subsequent clause runs and no full witness replaces a stopped
+  shortening attempt. A completed clause-local disposition such as
+  `window-limit-reached` leaves the meter usable and participates in
+  canonical selection. A selected refutation still requires independent
+  replay.
 - The item SHALL bind each required clause's `over` parameter to the
   protocol's subject object of the same type, and SHALL evaluate the clause
   over the observations of the replayed positions.
@@ -278,6 +309,9 @@ The order fixture is FR-636's.
 | FR-941-AC-11 | Repeating `prefix` at the document root or repeating the first transition's `step` through an escaped spelling declines with `duplicate-member` at `/prefix` or `/prefix/0/transition/step`. Only the latter has position 0. | Test |
 | FR-941-AC-12 | A trace missing its identity object refuses the request at `/documents/<index>/identity` with or without a stated identity. Direct reading reports `missing-member` at `/identity`. Equal declared and stated identities are accepted. An empty `authority` or `identity` in a provisioned trace refuses the request at `/documents/<index>/identity/<label>`. Direct reading reports `invalid-value` at `/identity/<label>`. | Test |
 | FR-941-AC-13 | The extra root member `extra/name` declines with `unknown-member` at `/extra~1name`. The extra first step member `extra~1name` declines at `/prefix/0/extra~01name` with position 0. | Test |
+| FR-941-AC-14 | On each of the source and admitted-package routes, a caller's `Cancel` tripped before instance enumeration stops enumeration. Tripped instead before replay of a selected instance, it stops that replay. At all four boundaries the item settles `incomplete` with `cancelled` and preserves `Requested` and `Deadline` in separate runs. | Test |
+| FR-941-AC-15 | On both routes an N-byte supplied trace with either `accounting.work_units` or `accounting.result_units` set to N minus one stops at read admission with that limit and bound. Cancellation at the read preserves its source. Neither case enters strict parsing or model admission. The funded trace replays. A missing trace document refuses the request with `invalid-request` before the producer runs. An empty initial set with bounded universes declines the item with `invalid-value` at `/initial_state`. | Test |
+| FR-941-AC-16 | On both routes a `pending` reading followed in canonical order by a false reading at position zero selects the latter and independently reproduces the empty prefix of AC-1's three steps. The same selection holds for a completed `window-limit-reached` reading followed by a violation in a direct check of the selector, since FR-194-AC-7 excludes window aggregates on model subjects. A work denial in the first initial guard, successor expansion, clause evaluation, shortened binding or shortened evaluation retains the cumulative `accounting.work_units` bound and stops immediately without further evaluation or evidence. This holds for a later selected root and a missing root, and for an invariant before another invariant and a competing candidate cap. With sufficient work the missing root declines and the local candidate denial retains the `expansion.max_candidates` bound. A denial of `accounting.result_units` after binding stops before the first root of each reconstruction, both for the two readings of the three-step prefix and for its shortened reading. A storage denial while splitting the prefix stops before reevaluation. Cancellation at shortening preserves its source and yields no fallback witness. | Test |
 
 ## Dependencies
 

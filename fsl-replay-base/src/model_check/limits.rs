@@ -141,12 +141,15 @@ impl ModelCheckLimit {
     /// `expansion.max_candidates`, solver/encoding settings, `accounting.*`,
     /// `hybrid.max_solver_steps`, `statistical.*`, `exact_prob.*`, or `identity.input_bytes`.
     #[implements("FSpec-FR-059-AC-11")]
+    #[implements("FR-255-AC-12")]
     pub fn setting(self) -> &'static str {
         match self {
             Self::MaxStates => "model_check.max_states",
             Self::MaxTransitions => "model_check.max_transitions",
             Self::MaxAutomatonStates => "model_check.max_automaton_states",
-            Self::SpillMemoryBytes => "model_check.spill_memory_ceiling_bytes",
+            Self::SpillMemoryBytes => {
+                fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name()
+            }
             Self::ExactProbMaxStates => "exact_prob.max_states",
             Self::ExactProbMaxTransitions => "exact_prob.max_transitions",
             Self::ExactProbMaxAutomatonStates => "exact_prob.max_automaton_states",

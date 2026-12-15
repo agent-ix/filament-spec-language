@@ -483,8 +483,7 @@ fn a_proof_eligible_refinements_four_occurrences_are_relation_claims() {
 #[trace("TC-1302", "FR-507-AC-8")]
 #[test]
 fn derived_items_take_temporal_trace_from_their_item_kind_on_any_anchor() {
-    use crate::protocol_roles::{unit, EACH};
-    use crate::protocol_system::touch;
+    use crate::protocol_role_support::{touch, unit, EACH};
 
     let temporal = DeclarationFamily::TemporalTrace;
     // The derived items over a model subject and over a timed subject are

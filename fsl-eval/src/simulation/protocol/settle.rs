@@ -210,6 +210,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// advances and leaves written to `instance`. `model` is the state the
     /// guards are evaluated at; they read no model state (FO-2).
     #[implements("FR-206-AC-1", "FR-206-AC-5")]
+    #[implements("FR-941-AC-16")]
     pub(super) fn settle(
         &self,
         instance: &mut Instance,
@@ -284,6 +285,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             .ok_or_else(|| ProtocolRefusal::fault("a-choice-has-cases"))?;
                         let mut entered = None;
                         for (case, guard) in cases {
+                            #[cfg(feature = "test-support")]
+                            {
+                                use crate::simulation::model::finite_replay_probe::{visit, Event};
+                                visit(&self.model, Event::Guard);
+                            }
                             let decision = match guard {
                                 super::program::ChoiceGuard::Source(guard) => {
                                     self.decide(instance, path, node, guard, model)?

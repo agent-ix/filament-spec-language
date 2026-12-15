@@ -1363,9 +1363,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     function: function.name.clone(),
                 })
             }
-            fsl_analyze::analyze::document::ClauseTarget::Unread(refusal) => {
-                Err(unread(format!("{refusal:?}")))
-            }
+            fsl_analyze::analyze::document::ClauseTarget::Unread(_refusal) => Err(unread(
+                "the selected function claim is not a package form yet".to_owned(),
+            )),
         }
     }
 
@@ -3755,6 +3755,24 @@ mod claim_route_tests;
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-255-AC-19")]
+    #[test]
+    fn unread_function_claim_message_omits_debug_refusal_payload() {
+        let error = GeneratePackageItemError::FunctionClauseUnread {
+            function: "Counter::step".to_owned(),
+            reason: "the selected function claim is not a package form yet".to_owned(),
+            native_join: None,
+        };
+        let message = error.to_string();
+        assert!(message.contains("Counter::step"), "{message}");
+        assert!(message.contains("not a package form yet"), "{message}");
+        assert!(!message.contains("Unread"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+    }
 
     const REQUEST: &str = r#"{"format":"native-generate/1","request":{"program":{"source":{"file":"input.fsl","authority":"test","identity":"input","document":"Input","formal_revision":1}},"kani":{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1},"items":[{"claim":"Counter::step","kind":"temporal-satisfaction","target":"proof-harness"},{"claim":"Counter::step","kind":"temporal-satisfaction","target":"aot-crate"}]}}"#;
 

@@ -675,7 +675,8 @@ use fsl_replay_spine::object_environment;
 use fsl_replay_spine::object_reference_witness;
 use fsl_replay_spine::replay_model_input;
 pub use model_check::digital_state_graph::{
-    explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
+    explore_digital_state_graph, explore_digital_state_graph_with, DigitalGraphEdge,
+    DigitalGraphLimit, DigitalStateGraph,
 };
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
 pub use solver_status::SolverStatus;

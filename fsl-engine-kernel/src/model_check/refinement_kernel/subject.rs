@@ -114,7 +114,7 @@ pub fn open_systems_with_initial_limit<'a>(
         abstract_package,
         abstract_initial,
         false,
-        Some(max_states),
+        Some((max_states, None)),
     )
 }
 
@@ -176,7 +176,7 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
         abstract_package,
         abstract_initial,
         true,
-        max_states,
+        max_states.map(|count| (count, None)),
     )?;
     let AbstractSide::Protocol { clause, .. } = super::read::abstract_side(refinement) else {
         return Err(SubjectRefusal::ProtocolAbstractSide.into());
@@ -267,7 +267,7 @@ fn with_protocol_systems_with_initial_limit<R>(
     abstract_package: &dyn RefinementWorld,
     abstract_initial: AbstractInitial,
     binding: &ProtocolBindingData,
-    max_states: Option<usize>,
+    initial_limits: Option<(usize, Option<u64>)>,
     visit: impl FnOnce(RefinementSystems<'_>) -> R,
 ) -> Result<R, ProtocolSystemsRefusal> {
     let capacities = &binding.capacities;
@@ -278,7 +278,7 @@ fn with_protocol_systems_with_initial_limit<R>(
         abstract_package,
         abstract_initial,
         true,
-        max_states,
+        initial_limits,
     )?;
     let AbstractSide::Protocol { clause, .. } = super::read::abstract_side(refinement) else {
         return Err(SubjectRefusal::ProtocolAbstractSide.into());
@@ -359,14 +359,17 @@ fn with_protocol_systems_with_initial_limit<R>(
 
 /// Bind each selected protocol to its own checked declaration and keep any
 /// borrowed package program alive until exploration or output finishes.
+/// The initial limits pair the state count with the producer's optional
+/// resident ceiling. Independent reopening supplies no producer ceiling.
 #[implements("FR-136-AC-15", "FR-940-AC-81")]
+#[implements("FR-126-AC-34")]
 pub fn with_bound_systems<R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,
     abstract_package: &dyn RefinementWorld,
     abstract_initial: AbstractInitial,
     bindings: (Option<&ProtocolBindingData>, Option<&ProtocolBindingData>),
-    max_states: usize,
+    initial_limits: (usize, Option<u64>),
     visit: impl FnOnce(RefinementSystems<'_>) -> R,
 ) -> Result<R, ProtocolSystemsRefusal> {
     use super::protocol_system::AbstractProtocolSystem;
@@ -451,7 +454,7 @@ pub fn with_bound_systems<R>(
             abstract_package,
             abstract_initial,
             true,
-            Some(max_states),
+            Some(initial_limits),
         )?),
         (AbstractSide::Protocol { clause, .. }, Some(binding)) if *clause == binding.protocol => {
             with_protocol_systems_with_initial_limit(
@@ -460,7 +463,7 @@ pub fn with_bound_systems<R>(
                 abstract_package,
                 abstract_initial,
                 binding,
-                Some(max_states),
+                Some(initial_limits),
                 bind,
             )?
         }
@@ -475,7 +478,7 @@ fn open_systems_inner<'a>(
     abstract_package: &'a dyn RefinementWorld,
     abstract_initial: AbstractInitial,
     allow_protocol: bool,
-    max_states: Option<usize>,
+    initial_limits: Option<(usize, Option<u64>)>,
 ) -> Result<RefinementSystems<'a>, SubjectRefusal> {
     if !allow_protocol && super::read::concrete_protocol(refinement).is_some() {
         return Err(SubjectRefusal::ProtocolSubject);
@@ -547,7 +550,12 @@ fn open_systems_inner<'a>(
     let mut abstract_system =
         ModelSystem::over_model(abstract_request.clone(), abstract_model).map_err(admit)?;
     if mapped {
-        let images = mapped_initial(refinement, &concrete_system, &abstract_system, max_states)?;
+        let images = mapped_initial(
+            refinement,
+            &concrete_system,
+            &abstract_system,
+            initial_limits,
+        )?;
         abstract_system = abstract_system.with_initial_states(images).map_err(admit)?;
     }
     Ok(RefinementSystems {
@@ -567,21 +575,24 @@ fn open_systems_inner<'a>(
 /// over the values the abstract model's invariants admit, so one concrete
 /// state can give several abstract states, and none when the image violates
 /// the abstract constraint (the initial check then refutes at position 0).
+#[implements("FR-126-AC-26", "FR-126-AC-34")]
 fn mapped_initial(
     refinement: &dyn RefinementRead,
     concrete: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
-    max_states: Option<usize>,
+    initial_limits: Option<(usize, Option<u64>)>,
 ) -> Result<Vec<(ModelState, SelectedAnchor)>, SubjectRefusal> {
     let mut images = Vec::new();
-    let mut admitted_roots = std::collections::BTreeSet::new();
+    let mut admitted_roots =
+        matches!(initial_limits, Some((_, None))).then(std::collections::BTreeSet::new);
     // One budget for every concrete initial state: the total of assignments.
     let mut budget = u128::from(abstract_system.max_candidates());
     let initial_states: Box<
         dyn Iterator<Item = Result<fsl_eval::simulation::model::ModelSimState, InitialStateRefusal>>
             + '_,
-    > = match max_states {
-        Some(limit) => Box::new(concrete.initial_for_check(limit)),
+    > = match initial_limits {
+        Some((limit, Some(_))) => concrete.initial_distinct_for_mapping(limit),
+        Some((limit, None)) => Box::new(concrete.initial_for_check(limit)),
         None => Box::new(
             concrete
                 .generated_initial()
@@ -604,7 +615,7 @@ fn mapped_initial(
                 return Err(SubjectRefusal::InitialConstruction(fault));
             }
         };
-        if max_states.is_some() {
+        if let Some(admitted_roots) = &mut admitted_roots {
             let (key, _) = concrete
                 .state_key(
                     &initial,

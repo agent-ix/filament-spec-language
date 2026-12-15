@@ -40,7 +40,7 @@ pub(crate) fn run(
     package: &CheckedPackage,
     abstract_initials: Vec<DocumentRef>,
 ) -> RefinementOutcome {
-    run_with_spill(refinement, concrete, package, abstract_initials, None)
+    run_with_spill(refinement, concrete, package, abstract_initials, None, None)
 }
 
 pub(crate) fn run_with_spill(
@@ -49,12 +49,13 @@ pub(crate) fn run_with_spill(
     package: &CheckedPackage,
     abstract_initials: Vec<DocumentRef>,
     spill_memory_ceiling_bytes: Option<u64>,
+    fingerprint: Option<fsl_analyze::model_check::FingerprintOptions>,
 ) -> RefinementOutcome {
     check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,
-            fingerprint: None,
+            fingerprint,
             spill_memory_ceiling_bytes,
             refinement,
             concrete: ModelSubject {

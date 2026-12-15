@@ -17,7 +17,8 @@ use fsl_eval::hyper::{
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{
     ExistentialOutcome, HyperCounterexampleKind, HyperLocus, HyperOutcome, ModelCheckLimits,
-    ModelTraceObservation, ProductClosureRequest, StateGraphMethod, UndefinedLocus,
+    ModelTraceObservation, ProductClosureRequest, ResultLabel, SettledHyperCheck, SettlementBasis,
+    StateGraphMethod, TerminalValue, UndefinedLocus,
 };
 use ix_trace_rs::trace;
 
@@ -218,11 +219,12 @@ fn an_undefined_postcondition_refutes_and_replays() {
     );
 }
 
-fn hyper(
-    declaration: &str,
-    starts: &[(i64, i64)],
-) -> Result<(HyperOutcome, String), ModelCheckRefusal> {
+fn hyper(declaration: &str, starts: &[(i64, i64)]) -> Result<SettledHyperCheck, ModelCheckRefusal> {
     let world = World::new_with_kernel_function(GUARDED, false, starts, declaration, QUOTIENT);
+    settled(&world)
+}
+
+fn settled(world: &World) -> Result<SettledHyperCheck, ModelCheckRefusal> {
     let outcome = world.run(ModelCheckLimits::default(), &Cancel::new())?;
     let subjects = (0..world.extra.clause.identity().aliases().len())
         .map(|_| world.subject())
@@ -262,9 +264,30 @@ fn hyper(
     let settled =
         fsl_replay::settle_hyper_check_with_source(outcome, &settlement_request, &mut output_owner)
             .expect("settled");
-    let label = format!("{:?}", settled.record().label);
-    let outcome = settled.into_source().expect("source is retained");
-    Ok((outcome, label))
+    Ok(settled)
+}
+
+/// A refutation commits the independently replayed tuple to the record.
+/// Only holding outcomes have a source slot.
+fn refuted(settlement: SettledHyperCheck) -> (fsl_replay::HyperUndefined, [usize; 2]) {
+    let record = settlement.into_record();
+    assert_eq!(record.label, ResultLabel::Refuted, "{:?}", record.basis);
+    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
+    assert!(matches!(record.value, TerminalValue::Refuted));
+    let counterexample = record.counterexample.expect("reproduced tuple");
+    let HyperCounterexampleKind::Undefined(undefined) = counterexample.kind else {
+        panic!("expected undefined, got {:?}", counterexample.kind);
+    };
+    assert_eq!(undefined.position, counterexample.trace_position);
+    assert_eq!(undefined.cause, DIVISION);
+    let [a, b] = counterexample.traces.as_slice() else {
+        panic!(
+            "expected both trace components, got {:?}",
+            counterexample.traces
+        );
+    };
+    assert_eq!([a.variable.as_str(), b.variable.as_str()], ["a", "b"]);
+    (undefined, [a.steps.len(), b.steps.len()])
 }
 
 fn universal(profile: &str, matched: &str, body: &str) -> String {
@@ -291,51 +314,37 @@ const A_ZERO: &str =
 /// The outcome is an `undefined` counterexample at `position` naming the
 /// `Guard` conjunction of exactly `named`, and its record is `Refuted`.
 fn assert_refuted(
-    run: Result<(HyperOutcome, String), ModelCheckRefusal>,
+    run: Result<SettledHyperCheck, ModelCheckRefusal>,
     position: u64,
     named: &[&str],
 ) {
-    let (outcome, label) = run.expect("not refused");
-    let HyperOutcome::Violated { counterexample, .. } = outcome else {
-        panic!("expected a counterexample, got {outcome:?}");
-    };
-    let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
-        panic!("expected the undefined kind, got {:?}", counterexample.kind);
-    };
+    let (undefined, _) = refuted(run.expect("not refused"));
     assert_eq!(undefined.position, position);
-    assert_eq!(counterexample.trace_position, position);
     assert_eq!(undefined.locus, HyperLocus::Contract("Guard".to_owned()));
-    assert_eq!(undefined.cause, DIVISION);
     let variables: Vec<&str> = undefined
         .variables
         .iter()
         .map(|(variable, _)| variable.as_str())
         .collect();
     assert_eq!(variables, named);
-    assert_eq!(label, "Refuted");
 }
 
 /// The closed forms refute at the state whose guard has no value, with the
 /// contract clause as the locus (ADR-023 HV-8).
-fn assert_closed_undefined_refuted(run: Result<(HyperOutcome, String), ModelCheckRefusal>) {
-    let (outcome, label) = run.expect("not refused");
-    let HyperOutcome::Violated { counterexample, .. } = outcome else {
-        panic!("expected a violation, got {outcome:?}");
-    };
-    let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
-        panic!("expected undefined, got {:?}", counterexample.kind);
-    };
+fn assert_closed_undefined_refuted(
+    run: Result<SettledHyperCheck, ModelCheckRefusal>,
+    position: u64,
+) {
+    let (undefined, _) = refuted(run.expect("not refused"));
     assert_eq!(undefined.locus, HyperLocus::Contract("Guard".to_owned()));
-    assert_eq!(undefined.cause, DIVISION);
-    assert_eq!(label, "Refuted");
+    assert_eq!(undefined.position, position);
 }
 
 /// Universal, infinite: the body is decided true at position 0 on every
 /// start, yet `(0, 1)` is a component state at position 1. Canonical order
 /// tries `a` on `step(0)` first, so the first tuple to reach it has `b` on `step(1)`.
-#[trace("TC-602", "FR-176-AC-5")]
+#[trace("TC-602", "FR-176-AC-5", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_universal_infinite_body_decided_at_position_zero_is_refuted_at_the_guard() {
     assert_refuted(
         hyper(
@@ -357,13 +366,14 @@ fn a_universal_infinite_body_decided_at_position_zero_is_refuted_at_the_guard() 
 #[trace("TC-602", "FR-176-AC-5")]
 #[test]
 fn a_state_no_matched_universal_tuple_reaches_is_outside_the_clause() {
-    let (outcome, label) = hyper(
+    let run = hyper(
         &universal("inf", BOTH_ZERO, "always holds(v.l @ a = v.l @ a)"),
         &[(0, 0)],
     )
     .expect("not refused");
+    assert_eq!(run.record().label, ResultLabel::Proved);
+    let outcome = run.into_source().expect("holding source");
     assert!(matches!(outcome, HyperOutcome::Holds { .. }), "{outcome:?}");
-    assert_eq!(label, "Proved");
 }
 
 /// The same scope reading for `forall` `exists`: both components stay on
@@ -371,21 +381,21 @@ fn a_state_no_matched_universal_tuple_reaches_is_outside_the_clause() {
 #[trace("TC-602", "FR-177-AC-7")]
 #[test]
 fn a_state_no_matched_partner_reaches_is_outside_the_clause() {
-    let (outcome, label) = hyper(
+    let run = hyper(
         &forall_exists("inf", BOTH_ZERO, "always holds(v.l @ a = v.l @ b)"),
         &[(0, 0)],
     )
     .expect("not refused");
+    assert_eq!(run.record().label, ResultLabel::Proved);
+    let outcome = run.into_source().expect("holding source");
     assert!(matches!(outcome, HyperOutcome::Holds { .. }), "{outcome:?}");
-    assert_eq!(label, "Proved");
 }
 
 /// `a` stays on `step(0)` but the existential member `b` may take `step(1)`
 /// into `(0, 1)`: the member's guard has no value there, which refutes at
 /// position 1 and names `b` alone.
-#[trace("TC-602", "FR-177-AC-7")]
+#[trace("TC-602", "FR-177-AC-7", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn an_existential_member_at_the_guard_refutes_the_universal_side() {
     assert_refuted(
         hyper(
@@ -401,19 +411,24 @@ fn an_existential_member_at_the_guard_refutes_the_universal_side() {
 /// `(0, 0)` and start there from `(0, 1)`: the state's guard has no value, so
 /// both closed forms refute there with the contract clause as the locus
 /// (ADR-023 HV-8), never proving the clause.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn closed_universal_and_forall_exists_refute_at_the_guard() {
-    for start in [(0, 0), (0, 1)] {
-        assert_closed_undefined_refuted(hyper(
-            &universal("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ a)"),
-            &[start],
-        ));
-        assert_closed_undefined_refuted(hyper(
-            &forall_exists("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ b)"),
-            &[start],
-        ));
+    for (start, position) in [((0, 0), 1), ((0, 1), 0)] {
+        assert_closed_undefined_refuted(
+            hyper(
+                &universal("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ a)"),
+                &[start],
+            ),
+            position,
+        );
+        assert_closed_undefined_refuted(
+            hyper(
+                &forall_exists("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ b)"),
+                &[start],
+            ),
+            position,
+        );
     }
 }
 
@@ -465,9 +480,8 @@ fn an_undefined_match_refutes_the_infinite_universal_and_forall_exists() {
 /// An undefined `match` on a joint step of the closed forms refutes the
 /// clause with a `match` locus (ADR-023 HV-8), settled `Refuted`; a `match`
 /// the evaluator refuses stays `MatchUndetermined`.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn an_undefined_match_refutes_the_closed_forms() {
     for quantifier in ["forall", "exists"] {
         let declaration = match_undefined(
@@ -482,16 +496,7 @@ fn an_undefined_match_refutes_the_closed_forms() {
             &declaration,
             QUOTIENT,
         );
-        let (outcome, label) = settled(&world);
-        let HyperOutcome::Violated { counterexample, .. } = outcome else {
-            panic!("{quantifier}: expected a counterexample, got {outcome:?}");
-        };
-        let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
-            panic!(
-                "{quantifier}: expected undefined, got {:?}",
-                counterexample.kind
-            );
-        };
+        let (undefined, _) = refuted(settled(&world).expect("not refused"));
         assert!(
             matches!(
                 undefined.locus,
@@ -500,56 +505,7 @@ fn an_undefined_match_refutes_the_closed_forms() {
             "{quantifier}: {:?}",
             undefined.locus
         );
-        assert_eq!(label, "Refuted", "{quantifier}");
     }
-}
-
-/// The outcome of `world`'s clause and the label it settles with.
-fn settled(world: &World) -> (HyperOutcome, String) {
-    let outcome = world
-        .run(ModelCheckLimits::default(), &Cancel::new())
-        .expect("not refused");
-    let subjects = (0..world.extra.clause.identity().aliases().len())
-        .map(|_| world.subject())
-        .collect::<Vec<_>>();
-    let certificate = ProductClosureRequest {
-        subject: fsl_replay::CheckedProductSubject {
-            subjects: subjects
-                .iter()
-                .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
-                })
-                .collect(),
-            claim: (&world.extra.clause)
-                .occurrence()
-                .expect("authored claim occurrence")
-                .clone(),
-            position_limit: u64::MAX,
-        },
-        meter: UNLIMITED,
-    };
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
-    let cancel = Cancel::new();
-    let mut replay_request = world.replay_request(&cancel);
-    replay_request.subject = certificate.subject.clone();
-    replay_request.meter = certificate.meter;
-    let settlement_request = fsl_replay::HyperSettlementRequest {
-        replay: replay_request,
-        limits: ModelCheckLimits::default(),
-        requested: &[],
-    };
-    let settled =
-        fsl_replay::settle_hyper_check_with_source(outcome, &settlement_request, &mut output_owner)
-            .expect("settled");
-    let label = format!("{:?}", settled.record().label);
-    let outcome = settled.into_source().expect("source is retained");
-    (outcome, label)
 }
 
 /// The refutation `declaration` settles with over `vault` from `starts`: its
@@ -560,23 +516,14 @@ fn refuted_undefined(
     declaration: &str,
 ) -> fsl_replay::HyperUndefined {
     let world = World::new_with_kernel_function(vault, false, starts, declaration, QUOTIENT);
-    let (outcome, label) = settled(&world);
-    let HyperOutcome::Violated { counterexample, .. } = outcome else {
-        panic!("expected a counterexample, got {outcome:?}");
-    };
-    let HyperCounterexampleKind::Undefined(undefined) = counterexample.kind else {
-        panic!("expected undefined, got {:?}", counterexample.kind);
-    };
-    assert_eq!(label, "Refuted");
-    undefined
+    refuted(settled(&world).expect("not refused")).0
 }
 
 /// An atom of the body with no value at a position the executions reach
 /// refutes with the atom as the locus, not the guard (ADR-023 HV-8): from
 /// `(0, 0)` the body reads `quotient(v.l @ a)` at `l = 0`.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_body_atom_with_no_value_refutes_at_the_atom() {
     let undefined = refuted_undefined(
         Vault::Secure,
@@ -593,9 +540,8 @@ fn a_closed_body_atom_with_no_value_refutes_at_the_atom() {
 /// A two-subject clause reaches the guard on one component and every other
 /// component holds the prefix of its own: both traces are named, replayed
 /// and settled.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_two_subject_clause_refutes_with_every_component_traced() {
     let undefined = refuted_undefined(
         GUARDED,
@@ -607,9 +553,8 @@ fn a_closed_two_subject_clause_refutes_with_every_component_traced() {
 
 /// Tuples whose executions end at different lengths: the guard of `(0, 0)`
 /// fails at `(0, 1)` after `step(1)`, the other component being terminal.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_tuple_with_a_terminal_component_replays() {
     const TERMINAL: Vault = Vault::Custom(
         "pre Guard using v on V::Vault::step { self.h = 0 and quotient(1 - self.l + self.h) >= 0 }\n\
@@ -626,9 +571,8 @@ fn a_closed_tuple_with_a_terminal_component_replays() {
 /// The body atom is read on the prefix before the contract is claimed
 /// (ADR-018 UE-4): from `(0, 0)` the atom has no value at position 0, though
 /// the guard has none at position 1.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_body_atom_is_read_before_the_contract() {
     let undefined = refuted_undefined(
         GUARDED,
@@ -665,13 +609,7 @@ fn two_subjects(quantifiers: &str) -> World {
 /// the refutation replays and settles `Refuted`.
 fn assert_n_guard_refutes(quantifiers: &str, lengths: [usize; 2]) {
     let world = two_subjects(quantifiers);
-    let (outcome, label) = settled_two(&world);
-    let HyperOutcome::Violated { counterexample, .. } = outcome else {
-        panic!("expected a counterexample, got {outcome:?}");
-    };
-    let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
-        panic!("expected undefined, got {:?}", counterexample.kind);
-    };
+    let (undefined, taken) = refuted(settled_two(&world));
     assert_eq!(undefined.locus, HyperLocus::Contract("NGuard".to_owned()));
     assert_eq!(undefined.position, 1);
     let variables: Vec<&str> = undefined
@@ -680,22 +618,15 @@ fn assert_n_guard_refutes(quantifiers: &str, lengths: [usize; 2]) {
         .map(|(variable, _)| variable.as_str())
         .collect();
     assert_eq!(variables, ["b"]);
-    let taken: Vec<usize> = counterexample
-        .traces
-        .iter()
-        .map(|trace| trace.steps.len())
-        .collect();
     assert_eq!(taken, lengths);
-    assert_eq!(label, "Refuted");
 }
 
 /// FR-173-AC-7 over two different subjects, `forall` `forall`: the guard of
 /// `N` has no value at the state `b` reaches after one step. The tuple is the
 /// joint prefix that reaches the state, one step of each component, so both
 /// traces take one step.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_two_subject_universal_clause_refutes_at_the_joint_prefix() {
     assert_n_guard_refutes("forall trace a of V forall trace b of N", [1, 1]);
 }
@@ -705,9 +636,8 @@ fn a_closed_two_subject_universal_clause_refutes_at_the_joint_prefix() {
 /// `N`, the existential component's subject, has the guard with no value:
 /// `forall` `exists` refutes with `NGuard` as the locus, naming `b` alone;
 /// `a` is at its initial state, `b` took one step.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn an_existential_members_undefined_guard_refutes_naming_the_member() {
     assert_n_guard_refutes("forall trace a of V exists trace b of N", [0, 1]);
 }
@@ -718,9 +648,8 @@ fn an_existential_members_undefined_guard_refutes_naming_the_member() {
 /// has no value at position 1 on every tuple that reaches `l = 1`, the state
 /// whose guard has no value too: the atom is the locus, at position 1,
 /// whichever component took the step.
-#[trace("TC-2243", "FR-173-AC-7")]
+#[trace("TC-2243", "FR-173-AC-7", "FR-182-AC-1")]
 #[test]
-#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_atom_at_a_position_is_read_before_that_positions_contract() {
     let undefined = refuted_undefined(
         GUARDED,
@@ -741,7 +670,7 @@ fn a_closed_atom_at_a_position_is_read_before_that_positions_contract() {
 
 /// [`settled`] without a product-closure certificate, for a world of two
 /// subject models.
-fn settled_two(world: &World) -> (HyperOutcome, String) {
+fn settled_two(world: &World) -> SettledHyperCheck {
     let outcome = world
         .run_selecting(fsl_route::reductions::Reductions::default())
         .expect("not refused");
@@ -758,12 +687,8 @@ fn settled_two(world: &World) -> (HyperOutcome, String) {
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled =
-        fsl_replay::settle_hyper_check_with_source(outcome, &settlement_request, &mut output_owner)
-            .expect("settled");
-    let label = format!("{:?}", settled.record().label);
-    let outcome = settled.into_source().expect("source is retained");
-    (outcome, label)
+    fsl_replay::settle_hyper_check_with_source(outcome, &settlement_request, &mut output_owner)
+        .expect("settled")
 }
 
 /// The closed execution of `system` that takes `step(i)` for each of

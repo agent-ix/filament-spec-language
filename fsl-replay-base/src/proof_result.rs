@@ -3301,6 +3301,25 @@ impl<A> TerminalStorage<A> {
         self.value.native_value()
     }
 
+    /// Use the whole item's search count for a clean collision bound.
+    /// Other conclusions retain their original evidence and disposition.
+    #[implements("FR-126-AC-33")]
+    pub fn set_fingerprint_collision_inputs(&mut self, inputs: u64) {
+        if let TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits,
+            fingerprint_seed,
+            ..
+        }) = self.value()
+        {
+            self.value =
+                TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound {
+                    fingerprint_bits: *fingerprint_bits,
+                    fingerprint_seed: *fingerprint_seed,
+                    fingerprint_key_inputs: inputs,
+                });
+        }
+    }
+
     test_support_public!(pub(crate),
     /// Borrow storage for a codec view that retains the same admitted source.
     fn storage_value(&self) -> &TerminalValue {

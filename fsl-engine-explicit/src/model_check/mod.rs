@@ -12,6 +12,9 @@
 //! FR-101's exploration outcome, never a proof of a temporal property.
 
 mod ample;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod cancellation_probe;
 mod check;
 mod concretise;
 mod cycle_reads;
@@ -55,7 +58,7 @@ pub use check::check_model_with_probe_counters;
 #[doc(hidden)]
 pub use check::check_protocol_finalizing;
 #[cfg(feature = "test-support")]
-pub use check::choose_protocol_ample_for_test;
+pub use check::{choose_protocol_ample_for_test, observe_discoveries_for_test};
 #[cfg(not(feature = "test-support"))]
 #[doc(hidden)]
 pub use check::ProtocolFinalizer;
@@ -66,7 +69,7 @@ pub use check::{
 #[doc(hidden)]
 pub use check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing_with_accounting,
+    check_protocol_finalizing_with_accounting, check_protocol_with_accounting,
 };
 #[cfg(feature = "test-support")]
 pub use check::{
