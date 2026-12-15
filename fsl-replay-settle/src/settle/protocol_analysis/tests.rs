@@ -22,7 +22,7 @@ protocol Flow using pp over (k: M::Counter) on origin {
     channel Wire from Left to Right carries Ack ordering unordered delivery exactly-once-premise capacity 4 overflow reject;
     run sequence Main {
         send Sent via Wire as (msg: Ack) { true };
-        receive Received via Wire of Sent as (msg: Ack) { true };
+        receive Received via Wire of Sent as (received: Ack) { true };
     }
     finish Done as (zz: Boolean) { true };
 }
