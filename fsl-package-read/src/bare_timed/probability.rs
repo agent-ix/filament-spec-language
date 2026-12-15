@@ -30,6 +30,7 @@ impl TimedReadContext<'_, '_> {
             .map(|entry| entry.map(|(node, _)| node))
     }
 
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn node_and_kind<'p>(
         &self,
         package: &'p BarePackage<'_>,
@@ -106,6 +107,7 @@ impl TimedReadContext<'_, '_> {
             })
     }
 
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn canonical_equal(
         &self,
         left: &CheckedNodeId,
@@ -122,6 +124,7 @@ impl TimedReadContext<'_, '_> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn text_equal(&self, left: &str, right: &str) -> Result<bool, ProbabilityReadFailure> {
         let work = (left.len() as u128)
             .checked_add(right.len() as u128)
@@ -137,6 +140,7 @@ impl TimedReadContext<'_, '_> {
 }
 
 impl BarePackage<'_> {
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn probability_model_member(
         &self,
         node: &filament_contract_model::CheckedSemanticNodeV2,
@@ -167,6 +171,7 @@ impl BarePackage<'_> {
         Ok(false)
     }
 
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn probability_source_member(
         &self,
         node: &filament_contract_model::CheckedSemanticNodeV2,
@@ -207,6 +212,7 @@ impl BarePackage<'_> {
     }
 
     /// Select one retained time binding through its admitted object/package owner.
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     pub(crate) fn probability_timed_root<'a>(
         &self,
         subject: &CheckedNodeId,

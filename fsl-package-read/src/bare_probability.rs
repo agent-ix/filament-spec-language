@@ -693,7 +693,7 @@ impl BarePackage<'_> {
     /// Convert an admitted quantity threshold to the timed subject's unit.
     /// The subject root and both units come from the checked package graph;
     /// the scale comes from the same admitted unit table as time admission.
-    #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn elapsed_bound(
         &self,
         subject: &CheckedNodeId,
