@@ -2,7 +2,7 @@
 //! Native policy histories retained under the original scalar session.
 
 use filament_exact::{
-    Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, Meter, Reservation,
+    Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, Meter, Rational, Reservation,
     ReservationDenied,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -12,6 +12,22 @@ use ix_trace_rs::implements;
 
 use super::PolicyStateError;
 use crate::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem};
+
+/// Copy an actual timed delay under the original plan session.
+///
+/// # Errors
+/// The original accounting, cancellation or native copy refusal.
+pub fn copy_policy_delay(
+    system: &ModelSystem<'_>,
+    delay: &Rational,
+    meter: &mut Meter,
+) -> Result<Rational, PolicyStateError> {
+    let cancel = cancellation(system, meter);
+    let budget = Budget::new(meter);
+    native(&budget, |admission| {
+        system.clone_rational_with_budget(delay, IdentityLimits::default(), admission, &cancel)
+    })
+}
 
 /// Retain the original discrete history without copying shared populations.
 ///
