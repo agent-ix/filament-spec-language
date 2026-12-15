@@ -1814,12 +1814,16 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
 
         let mut policy_instances = Vec::new();
         let mut has_empty = false;
-        let policy_types = self
-            .policies
-            .iter()
-            .map(|policy| policy.clause().over().1.clone())
-            .collect::<Vec<_>>();
-        for over in policy_types {
+        for index in 0..self.policies.len() {
+            let Some(policy) = self.policies.get(index).copied() else {
+                return Err(RuleStop::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "plan-policy",
+                        "selected-policy-is-admitted",
+                    ),
+                ));
+            };
+            let over = &policy.clause().over().1;
             let instances = if matches!(over, ValueType::Reference(_)) {
                 let instances = self
                     .system
