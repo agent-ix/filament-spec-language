@@ -9,7 +9,8 @@ use crate::simulation::protocol::history::values::BaselineRoots;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Value;
 use filament_semantic_value::admission::PathStep;
-use fsl_semantics::model::observation::{Observation, ObservationPreparationError};
+use fsl_semantics::model::observation::{AdmissionFailure, Observation};
+use crate::simulation::protocol::LoadBufferingDiagnostics;
 
 mod fixture;
 
@@ -407,36 +408,63 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
                 .clone();
             let cancel = Cancel::new();
             let _polls = cancel.count_charges();
-            let owner = DiagnosticBudget::new(
-                0,
-                filament_exact::ScalarLimits {
+            let grant = fsl_foundation::budget::DiagnosticGrant {
+                retained_bytes: 0,
+                scalar_limits: filament_exact::ScalarLimits {
                     work_units: 0,
                     ..LIMITS
                 },
-                &cancel,
-            );
+                max_candidates: 10_000,
+            };
+            let owner = grant.budget(&cancel);
             if cancelled {
                 owner.cancel(CancelCause::Requested);
             }
-            let mut diagnostic = model.for_diagnostics(
+            let diagnostic = model.for_diagnostics(
                 &owner,
                 ExpansionLimits {
                     max_candidates: 10_000,
                 },
             );
-            let mut producers = Producers::new(&owner);
-            let result =
-                native::prepare_precheck_observation(&mut diagnostic, &mut producers, SESSION);
-            let Err(Stop::Observation(ObservationPreparationError::Native(actual))) = result else {
-                panic!("{route}: original cached error must win before diagnostic fees")
-            };
-            assert_eq!(
-                actual, expected,
-                "original complete native record/path, not a synthetic error"
+            let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
+            let stream: crate::simulation::protocol::OwnedDiagnosticStream<()> = diagnostics
+                .produce_unprepared_model_context(
+                diagnostic,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                SESSION,
             );
+            let projected = stream.try_into_projected().unwrap_or_else(|_| {
+                panic!("{route}: the production codec preserves the cached native O failure")
+            });
+            let fsl_foundation::budget::DiagnosticWarningStream::Incomplete {
+                warnings,
+                cause,
+                usage,
+            } = projected
+            else {
+                panic!("{route}: cached native O failure remains incomplete")
+            };
+            assert!(warnings.is_empty());
+            assert_eq!(usage.retained_bytes, 0);
+            assert_eq!(usage.work_units, 0);
+            match (&expected, cause.native_stop()) {
+                (
+                    AdmissionFailure::Refused(expected),
+                    Some(DiagnosticStop::AdmissionRefused(actual)),
+                ) => assert_eq!(actual, expected),
+                (
+                    AdmissionFailure::Incomplete(expected),
+                    Some(DiagnosticStop::AdmissionIncomplete(actual)),
+                ) => assert_eq!(actual, expected),
+                (AdmissionFailure::Fault(expected), Some(DiagnosticStop::Fault(actual))) => {
+                    assert_eq!(actual, expected)
+                }
+                (expected, actual) => {
+                    panic!("{route}: cached typed O cause preserved: {expected:?} -> {actual:?}")
+                }
+            }
             assert_eq!(owner.usage().retained_bytes, 0);
             assert_eq!(owner.usage().work_units, 0);
-            assert!(diagnostic.take_diagnostic_stop().is_none());
             assert_eq!(cancel.charges(), 0);
             assert_eq!(cancel.tripped(), None);
         });

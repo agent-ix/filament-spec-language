@@ -1662,14 +1662,16 @@ test_support_public!(
             result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
             preparation: ProtocolPreparation<'_>,
             _max_live_instances: u64,
+            accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
         ) -> Self::Output {
-            self.model_prepared(result, preparation.into_model())
+            self.model_prepared(result, preparation.into_model(), accounting)
         }
 
         /// No protocol system was constructed. The original result remains intact.
         fn unprepared(
             &mut self,
             result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+            accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
         ) -> Self::Output;
 
         /// Construction stopped after model admission. Preserve that same model
@@ -1678,6 +1680,7 @@ test_support_public!(
             &mut self,
             result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
             model: ModelSystem<'_>,
+            accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
         ) -> Self::Output;
 
         /// Move the actual system after its semantic run, without rebuilding its
@@ -1687,6 +1690,19 @@ test_support_public!(
             result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
             system: ProtocolSystem<'_, M>,
         ) -> Self::Output;
+
+        /// Finalize after native search with the same accounting record that
+        /// the search mutated. The borrow is lent only for this callback; an
+        /// implementation must not retain it after returning.
+        #[implements("FR-226-AC-13", "FR-621-AC-37")]
+        fn prepared_with_accounting<M: MemoryModel>(
+            &mut self,
+            result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+            system: ProtocolSystem<'_, M>,
+            _accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        ) -> Self::Output {
+            self.prepared(result, system)
+        }
     }
 );
 
@@ -1704,7 +1720,7 @@ fn check_protocol_finalizing_published<F: ProtocolFinalizer>(
     finalizer: &mut F,
 ) -> F::Output {
     if let Err(original) = reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes) {
-        return finalizer.unprepared(Err(original));
+        return finalizer.unprepared(Err(original), None);
     }
     let retained = published_budget(&request.subject.model, cancel);
     check_protocol_finalizing(
@@ -1724,12 +1740,21 @@ impl ProtocolFinalizer for OutcomeOnly {
     type Output = Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>;
 
     #[implements("FR-226-AC-13")]
-    fn unprepared(&mut self, result: Self::Output) -> Self::Output {
+    fn unprepared(
+        &mut self,
+        result: Self::Output,
+        _accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ) -> Self::Output {
         result
     }
 
     #[implements("FR-226-AC-13")]
-    fn model_prepared(&mut self, result: Self::Output, _model: ModelSystem<'_>) -> Self::Output {
+    fn model_prepared(
+        &mut self,
+        result: Self::Output,
+        _model: ModelSystem<'_>,
+        _accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ) -> Self::Output {
         result
     }
 
@@ -1772,7 +1797,7 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
     cancel: &Cancel,
     retained: &Budget,
     finalizer: &mut F,
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> F::Output {
     let reads = super::cycle_reads::of_item(&request.item);
     match check_protocol_prepared(
@@ -1782,10 +1807,10 @@ pub fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
         &reads,
         SearchControl { cancel, retained },
         finalizer,
-        accounting,
+        accounting.as_deref_mut(),
     ) {
         Ok(output) => output,
-        Err(refusal) => finalizer.unprepared(Err(refusal)),
+        Err(refusal) => finalizer.unprepared(Err(refusal), accounting),
     }
 }
 
@@ -1835,7 +1860,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         return Err(ModelCheckRefusal::InvariantOverProtocol);
     }
     if let Some(outcome) = protocol_reduction_precheck(request.item, reductions)? {
-        return Ok(finalizer.unprepared(Ok(outcome)));
+        return Ok(finalizer.unprepared(Ok(outcome), accounting.as_deref_mut()));
     }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
@@ -1883,7 +1908,13 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         Meter::new(request.subject.model.simulation.limits.meter).with_cancel(cancel.clone()),
     ) {
         Ok(prepared) => prepared,
-        Err(refusal) => return Ok(finalizer.model_prepared(prepare_stop(refusal), model)),
+        Err(refusal) => {
+            return Ok(finalizer.model_prepared(
+                prepare_stop(refusal),
+                model,
+                accounting.as_deref_mut(),
+            ))
+        }
     };
     let certified = certified
         && !(on_each
@@ -1984,7 +2015,6 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 if letters.step_reads().reads_any());
     }
     let mut protocol_run = ProtocolRun {
-        accounting,
         item: &item,
         instances: &instances,
         root_cancelled,
@@ -2009,15 +2039,17 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         request.max_store_buffer,
         request.max_messages,
     );
+    let loop_proof_target = protocol_run.loop_proof_target();
     let built = match memory {
         SubjectMemory::Sc => finish_protocol_system(
             model,
             subject,
             Sc,
-            protocol_run.loop_proof_target(),
+            loop_proof_target,
             finalizer,
             (&meter, max_candidates, live_instances),
-            |system, finalizer| {
+            accounting,
+            |system, finalizer, mut accounting| {
                 let bound = system.has_channels().then_some(MemoryBound {
                     member: MemoryBoundMember::MaxMessages,
                     value: request.max_messages.unwrap_or(DEFAULT_MEMORY_BOUND),
@@ -2028,8 +2060,9 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                     )
                     .with_max_live_instances(live_instances)
                     .with_step_reads(reads);
-                let outcome = protocol_run.decide(&system, automaton, bound);
-                finalizer.prepared(outcome, system)
+                let outcome =
+                    protocol_run.decide(&system, automaton, bound, accounting.as_deref_mut());
+                finalizer.prepared_with_accounting(outcome, system, accounting)
             },
         ),
         SubjectMemory::Tso(tso) => {
@@ -2041,18 +2074,24 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 model,
                 subject,
                 tso,
-                protocol_run.loop_proof_target(),
+                loop_proof_target,
                 finalizer,
                 (&meter, max_candidates, live_instances),
-                |system, finalizer| {
+                accounting,
+                |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(
                             request.max_messages.unwrap_or(DEFAULT_MEMORY_BOUND),
                         )
                         .with_max_live_instances(live_instances)
                         .with_step_reads(reads);
-                    let outcome = protocol_run.decide(&system, automaton, Some(bound));
-                    finalizer.prepared(outcome, system)
+                    let outcome = protocol_run.decide(
+                        &system,
+                        automaton,
+                        Some(bound),
+                        accounting.as_deref_mut(),
+                    );
+                    finalizer.prepared_with_accounting(outcome, system, accounting)
                 },
             )
         }
@@ -2066,16 +2105,22 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 model,
                 subject,
                 ra,
-                protocol_run.loop_proof_target(),
+                loop_proof_target,
                 finalizer,
                 (&meter, max_candidates, live_instances),
-                |system, finalizer| {
+                accounting,
+                |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
                         .with_step_reads(reads);
-                    let outcome = protocol_run.decide(&system, automaton, Some(bound));
-                    finalizer.prepared(outcome, system)
+                    let outcome = protocol_run.decide(
+                        &system,
+                        automaton,
+                        Some(bound),
+                        accounting.as_deref_mut(),
+                    );
+                    finalizer.prepared_with_accounting(outcome, system, accounting)
                 },
             )
         }
@@ -2091,7 +2136,12 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
     loop_proof_target: Option<fsl_eval::simulation::protocol::ProtocolLoopProofTarget>,
     finalizer: &mut F,
     policy: (&filament_exact::ScalarLimits, u64, u64),
-    success: impl FnOnce(ProtocolSystem<'a, M>, &mut F) -> F::Output,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    success: impl FnOnce(
+        ProtocolSystem<'a, M>,
+        &mut F,
+        Option<&mut Result<ItemAccounting, AccountingError>>,
+    ) -> F::Output,
 ) -> F::Output {
     let (meter, max_candidates, live_instances) = policy;
     let Some(definition) = subject
@@ -2109,17 +2159,19 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
                 max_candidates,
             ),
             model,
+            accounting,
         );
     };
     if finalizer.retains_diagnostic_preparation() {
         let finish = |result: Result<ProtocolSystem<'a, M>, ProtocolRefusal>,
                       recovered: Option<ProtocolPreparation<'a>>| match result
         {
-            Ok(system) => success(system, finalizer),
+            Ok(system) => success(system, finalizer, accounting),
             Err(refusal) => finalizer.construction_prepared(
                 construction_refusal(refusal, meter, max_candidates),
                 recovered.expect("failed construction retains its same original model owner"),
                 live_instances,
+                accounting,
             ),
         };
         match definition {
@@ -2143,10 +2195,11 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
     } else {
         let finish = |result: Result<ProtocolSystem<'a, M>, ProtocolRefusal>,
                       recovered: Option<ModelSystem<'a>>| match result {
-            Ok(system) => success(system, finalizer),
+            Ok(system) => success(system, finalizer, accounting),
             Err(refusal) => finalizer.model_prepared(
                 construction_refusal(refusal, meter, max_candidates),
                 recovered.expect("failed construction retains its original admitted model"),
+                accounting,
             ),
         };
         match definition {
@@ -2265,7 +2318,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 None,
                 finalizer,
                 (&meter, max_candidates, live_instances),
-                |system, finalizer| {
+                accounting.as_deref_mut(),
+                |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
@@ -2299,7 +2353,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         ),
                         outcome => outcome,
                     };
-                    finalizer.prepared(outcome, system)
+                    finalizer.prepared_with_accounting(outcome, system, accounting)
                 },
             )
         }
@@ -2315,7 +2369,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 None,
                 finalizer,
                 (&meter, max_candidates, live_instances),
-                |system, finalizer| {
+                accounting.as_deref_mut(),
+                |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
@@ -2349,7 +2404,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         ),
                         outcome => outcome,
                     };
-                    finalizer.prepared(outcome, system)
+                    finalizer.prepared_with_accounting(outcome, system, accounting)
                 },
             )
         }
@@ -2360,7 +2415,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
             None,
             finalizer,
             (&meter, max_candidates, live_instances),
-            |system, finalizer| {
+            accounting.as_deref_mut(),
+            |system, finalizer, mut accounting| {
                 let system = system
                     .with_channel_message_bound(channel_bound)
                     .with_max_live_instances(live_instances)
@@ -2384,7 +2440,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         retained,
                     },
                     cancel,
-                    accounting,
+                    accounting.as_deref_mut(),
                 );
                 let outcome = match outcome {
                     Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
@@ -2394,7 +2450,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     ),
                     outcome => outcome,
                 };
-                finalizer.prepared(outcome, system)
+                finalizer.prepared_with_accounting(outcome, system, accounting)
             },
         ),
     };
@@ -2430,8 +2486,7 @@ fn construction_refusal(
 
 /// What [`check_protocol`] runs over its protocol system, whichever memory
 /// model the subject's resolved models need.
-struct ProtocolRun<'r, 'capture> {
-    accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
+struct ProtocolRun<'r> {
     item: &'r Item<'r>,
     instances: &'r [Instance],
     root_cancelled: Option<filament_exact::CancelCause>,
@@ -2457,7 +2512,7 @@ struct ProtocolRun<'r, 'capture> {
     partial_order: bool,
 }
 
-impl ProtocolRun<'_, '_> {
+impl ProtocolRun<'_> {
     fn loop_proof_target(&self) -> Option<fsl_eval::simulation::protocol::ProtocolLoopProofTarget> {
         use fsl_eval::simulation::protocol::{
             ProtocolLoopProofKind as Kind, ProtocolLoopProofTarget,
@@ -2485,6 +2540,7 @@ impl ProtocolRun<'_, '_> {
         system: &ProtocolSystem<'_, M>,
         automaton: Box<dyn SafetyAutomaton>,
         bound: Option<MemoryBound>,
+        accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>
     where
         M: MemoryModel + Sync,
@@ -2513,7 +2569,7 @@ impl ProtocolRun<'_, '_> {
             .then(|| protocol_ample_of(system, self.item, self.constraint))
             .transpose()?;
         let mut run = Run {
-            accounting: self.accounting.as_deref_mut(),
+            accounting,
             system,
             fairness: &fairness,
             reducer: (self.constraint.is_some() || self.partial_order)

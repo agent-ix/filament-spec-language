@@ -1551,8 +1551,8 @@ fn with_package_settlement<R>(
         } else {
             Vec::new()
         };
-        let (mut records, counterexamples, recording_settlements) =
-            super::super::split_records_over_retaining(records, None);
+        let (mut records, counterexamples, recording_settlements, precomputed_outcomes) =
+            super::super::split_records_over_retaining_with_precomputed(records, None);
         super::gate_compositions(&mut records, &gates);
         let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
         let mut simulated = Vec::new();
@@ -1615,6 +1615,8 @@ fn with_package_settlement<R>(
                 diagnostics,
                 item_diagnostics,
                 protocol_conformance,
+                precomputed_outcomes,
+                diagnostic_item_level: false,
                 graphs: super::super::DocumentGraphs {
                     own: super::super::DocumentGraphs::of_bytes(package_bytes),
                     unavailable_nodes: BTreeMap::new(),
