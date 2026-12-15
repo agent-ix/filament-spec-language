@@ -13388,3 +13388,9 @@ baseline	fsl-replay-certificate-check	reexport	model_check::replay::ModelTraceRe
 baseline	fsl-analyze	function	model_check::graph_settlement::settle_state_graph_run
 # QSL-4555; coordinator 170d7281 group 2b -> 1; fsl-analyze/src/analyze/items.rs:1650
 baseline	fsl-replay-settle	field	settle::zone_check::TimedRefinementProofData::max_clocks
+# QSL-4555; coordinator 55fd77a1; EXACT MARKER TEST INTERFACE fsl-analyze/tests/it/state_graph_settle.rs:545; parent uses existing test-support gate
+baseline	fsl-analyze	variant	model_check::graph_settlement::StateGraphPipelineRefusal::AcquisitionShape
+# QSL-4555; coordinator 55fd77a1; EXACT MARKER TEST INTERFACE fsl-analyze/tests/it/state_graph_settle.rs:545; parent uses existing test-support gate
+baseline	fsl-analyze	variant	model_check::graph_settlement::StateGraphPipelineRefusal::Engine
+# QSL-4555; coordinator 55fd77a1; EXACT MARKER TEST INTERFACE fsl-analyze/tests/it/state_graph_settle.rs:545; parent uses existing test-support gate
+baseline	fsl-analyze	variant	model_check::graph_settlement::StateGraphPipelineRefusal::Settlement
