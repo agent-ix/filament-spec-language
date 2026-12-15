@@ -1273,6 +1273,7 @@ fn types_consume_value_bits(
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FR-620-AC-22")]
 #[implements("FR-237-AC-16")]
+#[implements("FR-224-AC-9")]
 fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
     Some(match refusal {
         crate::analyze::AnalyzeRefusal::HyperTerminalRetention(_)
