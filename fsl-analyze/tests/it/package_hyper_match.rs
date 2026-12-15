@@ -229,7 +229,7 @@ fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
     use fsl_replay::{
-        HyperOutcome, ModelCheckLimits, ModelTraceRefusal, ModelTraceSettlement, ReplayRefusal,
+        HyperOutcome, ModelCheckLimits, ModelTraceObservation, ModelTraceRefusal, ReplayRefusal,
     };
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -249,7 +249,7 @@ fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
     };
     assert!(matches!(
         free.replay(&counterexample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        Ok(ref settled) if matches!(settled.observation(), ModelTraceObservation::Reproduced { .. })
     ));
     let (ws, bytes, _) = vault_parity(
         "package-fair-replay",
