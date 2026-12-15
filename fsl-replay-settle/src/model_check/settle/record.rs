@@ -47,6 +47,7 @@ use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 /// ```
 #[derive(Debug)]
 #[non_exhaustive]
+#[implements("FR-289-AC-3")]
 pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = RecordedDiagnosticStream> {
     /// Checked request and original decision, written only by settlement.
     pub(crate) transfer_context: Option<std::sync::Arc<crate::settling::TransferContext>>,
