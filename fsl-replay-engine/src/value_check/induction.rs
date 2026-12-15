@@ -10,9 +10,14 @@ use super::{
 };
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_contract_model::CheckedNodeId;
-use filament_semantic_value::declaration::EqualityOperator;
+use filament_semantic_value::call::InputRefusal;
+use filament_semantic_value::declaration::{CompositeShape, EqualityOperator, TypeEnvironment};
+use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedLimits, SuppliedRun};
 use fsl_package::AnalysisView;
+use fsl_replay_base::witness::WitnessValue;
 use ix_trace_rs::implements;
+
+use crate::execute::{argument, checked_package_enum_declarations, ReplayRefusal};
 
 type ReplayResult = (Result<Option<ReproducedViolation>, BudgetStop>, u64, bool);
 
@@ -285,6 +290,102 @@ fn unique_declaration<'p>(
 }
 
 impl ValueTarget<'_> {
+    /// Declaration keys that the run-value reader can resolve in this
+    /// target's checked world. A union uses its sealed key on the wire.
+    ///
+    /// # Errors
+    /// Returns a refusal if the checked type environment is unavailable.
+    pub fn induction_declarations(&self) -> Result<Vec<NodeKey>, ReplayRefusal> {
+        self.with_induction_types(|types, enums| {
+            let declarations =
+                types
+                    .composites()
+                    .filter_map(|declaration| match declaration.shape() {
+                        CompositeShape::Union(_) => types.union_key(declaration.key()),
+                        _ => Some(declaration.key()),
+                    });
+            Ok(declarations
+                .chain(enums.into_iter().map(|e| e.key))
+                .collect())
+        })
+    }
+
+    /// Decode an ordered base or step witness against the entire declared
+    /// domain. Both step operands spend one supplied-value conversion budget.
+    ///
+    /// # Errors
+    /// Preserves typed conversion, cancellation and accounting refusals.
+    pub fn induction_values(
+        &self,
+        values: &[WitnessValue],
+        cancel: &Cancel,
+    ) -> Result<Vec<Value>, ReplayRefusal> {
+        if let Some(cause) = cancel.tripped() {
+            return Err(ReplayRefusal::Cancelled(cause));
+        }
+        let invalid = || ReplayRefusal::Input(InputRefusal::WrongValueKind { parameter: 0 });
+        let induction = self.induction().ok_or_else(invalid)?;
+        if !matches!(values, [_] | [_, _]) {
+            return Err(invalid());
+        }
+        let domains = vec![induction.domain().clone(); values.len()];
+        let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
+            .map_err(ReplayRefusal::Supplied)?;
+        self.with_induction_types(|types, enums| {
+            // An authored value induction carries no model instance or
+            // reference universe. Never infer one from a witness.
+            argument::convert_arguments_from_projection(
+                types,
+                enums,
+                &domains,
+                values,
+                &self.limits.0,
+                &mut run,
+                &argument::ReferenceModel::unselected(),
+            )
+            .map(|converted| converted.values)
+            .map_err(|stopped| match stopped {
+                argument::Stopped::Refusal(refusal) => *refusal,
+                argument::Stopped::Supplied(SuppliedFailure::Stop(stop)) => {
+                    ReplayRefusal::Supplied(stop)
+                }
+                argument::Stopped::Supplied(SuppliedFailure::Unsupported(stop)) => {
+                    ReplayRefusal::UnsupportedHelper(stop)
+                }
+                argument::Stopped::Supplied(SuppliedFailure::Fault(fault)) => {
+                    ReplayRefusal::Fault(fault)
+                }
+            })
+        })
+    }
+
+    fn with_induction_types<T>(
+        &self,
+        read: impl FnOnce(&TypeEnvironment, Vec<argument::EnumDeclaration>) -> Result<T, ReplayRefusal>,
+    ) -> Result<T, ReplayRefusal> {
+        match self.evaluator {
+            Evaluator::Source(package) => read(
+                package.checked().scope().types(),
+                argument::enum_declarations(package),
+            ),
+            Evaluator::Package(view) => {
+                let fault = || {
+                    ReplayRefusal::Fault(InternalFault::new(
+                        "induction",
+                        "selected-package-has-type-supply",
+                    ))
+                };
+                let world = view.world().map_err(|_| fault())?;
+                let mut enums = Vec::new();
+                for package in std::iter::once(view).chain(view.dependency_views()) {
+                    let rows = package.supply().ok_or_else(fault)?.identities;
+                    enums.extend(checked_package_enum_declarations(rows, &[]));
+                }
+                read(world.types(), enums)
+            }
+        }
+    }
+
     /// The authored induction of this exact clause, if any.
     #[implements("FSpec-FR-347-AC-2")]
     pub fn induction(&self) -> Option<&InductionObligation> {
