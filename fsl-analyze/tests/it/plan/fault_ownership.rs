@@ -180,6 +180,10 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
     .into_value();
     assert_eq!(outcome.dispositions.len(), 5);
     assert_eq!(*negotiate.calls.borrow(), [0, 1, 3]);
+    for item in negotiate.items.borrow().iter() {
+        assert_eq!(item.claim.node(), &body_key);
+        assert_eq!(item.claim.origin(), &body_origin);
+    }
     let broken = &outcome.dispositions[2];
     assert_eq!(broken.0, "broken");
     assert_eq!(broken.1.status, PlanStatus::Failed);

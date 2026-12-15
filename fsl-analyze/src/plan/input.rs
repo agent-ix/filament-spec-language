@@ -30,6 +30,7 @@ struct ResolvedNode {
     state_subject: bool,
     value_bits: bool,
     package_selection: Option<(usize, usize)>,
+    callable: Option<usize>,
 }
 
 /// A plan whose complete reference graph was admitted before any dispatch.
@@ -159,6 +160,7 @@ impl<'a> ResolvedPlan<'a> {
                         state_subject: super::consumes_initial(package, node),
                         value_bits: false,
                         package_selection: None,
+                        callable: None,
                     }
                 }
                 PlanPackage::Package(package) => {
@@ -174,7 +176,7 @@ impl<'a> ResolvedPlan<'a> {
                             }) || (node.method.name == "model_based_test" && declaring.package().node_kind(&candidate.node_id) == Some(
                                 filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame)));
                     let read_parameters = node.method.name == "model_based_test" && node.bound.is_some();
-                    let (clause, value_bits) = package_callable(package, declaring, &found, read_parameters)?;
+                    let (clause, value_bits, callable_index) = package_callable(package, declaring, &found, read_parameters)?;
                     let callable = matches!(declaring.package().node_kind(&candidate.node_id), Some(
                         filament_contract_model::CheckedNodeKind::Function(
                             filament_contract_model::FunctionForm::PureFunction | filament_contract_model::FunctionForm::Predicate)));
@@ -189,6 +191,7 @@ impl<'a> ResolvedPlan<'a> {
                         state_subject: state_subject && matches!(node.method.name.as_str(), "model_check" | "model_based_test" | "simulate" | "contract_check"),
                         value_bits,
                         package_selection: Some(location),
+                        callable: callable_index,
                     }
                 }
             };
@@ -282,12 +285,15 @@ impl<'a> ResolvedPlan<'a> {
     }
 
     pub(super) fn package_selection(&self, node: &VerificationPlanNode)
-        -> Option<(&fsl_package::BarePackage<'_>, &filament_contract_model::CheckedNodeId)> {
+        -> Option<(&fsl_package::BarePackage<'_>, &filament_contract_model::CheckedNodeId,
+            Option<&filament_contract_model::CheckedSemanticNodeV2>)> {
         let PlanPackage::Package(package) = &self.owner else { return None };
         let index = self.document.nodes.iter().position(|candidate| std::ptr::eq(candidate, node))?;
         let (owner, declaration) = self.nodes[index].package_selection?;
         let declaring = std::iter::once(package.model.package()).chain(package.model.package().dependency_views()).nth(owner)?;
-        Some((declaring, &declaring.package().resolved_graph().nodes.get(declaration)?.node_id))
+        let graph = &declaring.package().resolved_graph().nodes;
+        let callable = self.nodes[index].callable.and_then(|index| graph.get(index));
+        Some((declaring, &graph.get(declaration)?.node_id, callable))
     }
 }
 
@@ -319,9 +325,9 @@ fn package_claim<'p>(
 fn package_callable(
     package: &PackagePlanInput<'_>, declaring: &fsl_package::BarePackage<'_>,
     selected: &OccurrenceKey, read_parameters: bool,
-) -> Result<(filament_exact::NodeKey, bool), StageFailure<PlanRefusal>> {
+) -> Result<(filament_exact::NodeKey, bool, Option<usize>), StageFailure<PlanRefusal>> {
     use filament_contract_model::{CheckedNodeKind, CheckedTerm, FunctionForm};
-    for candidate in &declaring.package().resolved_graph().nodes {
+    for (index, candidate) in declaring.package().resolved_graph().nodes.iter().enumerate() {
         let key = package.model.prepare_node_key(declaring, &candidate.node_id)
             .map_err(|failure| package_preflight_failure(declaring.package().name(), failure))?;
         if !matches!(declaring.package().node_kind(&candidate.node_id),
@@ -347,7 +353,7 @@ fn package_callable(
             occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration) else { continue };
         let declaration = OccurrenceKey::new(key.clone(), filament_exact::Origin::new(
             filament_exact::Role::new(occurrence.role.as_wire()), occurrence.ordinal));
-        if !read_parameters { return Ok((key, false)) }
+        if !read_parameters { return Ok((key, false, Some(index))) }
         let function = fsl_package::ValueFunction {
             node: candidate.node_id.clone(), name: String::new(), declaration: occurrence.clone(),
         };
@@ -359,9 +365,9 @@ fn package_callable(
             Some(parameters) => super::types_consume_value_bits(parameters.iter().map(|parameter| parameter.value_type.clone()).collect(), world.types())?,
             None => false,
         };
-        return Ok((key, bits));
+        return Ok((key, bits, Some(index)));
     }
-    Ok((selected.node().clone(), false))
+    Ok((selected.node().clone(), false, None))
 }
 
 fn malformed(pointer: &str, reason: &str) -> StageFailure<PlanRefusal> {

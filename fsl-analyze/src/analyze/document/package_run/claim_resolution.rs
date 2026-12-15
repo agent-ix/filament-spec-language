@@ -41,10 +41,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             Named::Value {
                 index,
                 name,
+                function_name,
                 selection,
                 claim,
             } => self
-                .value(index, name, selection, claim.as_ref())?
+                .value(index, name, function_name, selection, claim.as_ref())?
                 .map(|target| target.map(|target| Route::Value(Box::new(target)))),
             Named::Probability {
                 index,

@@ -796,13 +796,13 @@ impl Execution<'_> {
             );
         }
         if let PlanPackage::Package(package) = &self.plan.owner {
-            let (declaring, declaration) = self.plan.package_selection(node)
+            let (declaring, declaration, callable) = self.plan.package_selection(node)
                 .ok_or_else(|| plan_fault("package-plan-selection"))?;
             let record = crate::analyze::document::settle_plan_step(
                 crate::analyze::document::PlanStep {
                     input: package.model, bytes: package.bytes, supply: package.supply,
                     binding, node, claim: self.plan.selected(node).0,
-                    declaring, declaration,
+                    declaring, declaration, callable,
                     index: RequestIndex::new(index), backend: inputs.backend.clone(),
                     backend_options: inputs.backend_options.clone(), certification: inputs.certification,
                     seed: inputs.seed,

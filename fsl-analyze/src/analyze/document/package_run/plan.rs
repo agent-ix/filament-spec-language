@@ -12,6 +12,7 @@ pub(crate) struct PlanStep<'a> {
     pub claim: &'a OccurrenceKey,
     pub declaring: &'a BarePackage<'a>,
     pub declaration: &'a CheckedNodeId,
+    pub callable: Option<&'a filament_contract_model::CheckedSemanticNodeV2>,
     pub index: RequestIndex,
     pub backend: Option<BackendId>,
     pub backend_options: BTreeMap<String, String>,
@@ -39,6 +40,7 @@ pub(crate) fn settle_plan_step(
         claim,
         declaring,
         declaration,
+        callable,
         index,
         backend,
         backend_options,
@@ -69,7 +71,10 @@ pub(crate) fn settle_plan_step(
             ..super::super::TemporalSelection::default()
         });
     }
-    if matches!(node.method.name.as_str(), "probabilistic_exact" | "probabilistic_statistical") {
+    if matches!(
+        node.method.name.as_str(),
+        "probabilistic_exact" | "probabilistic_statistical"
+    ) {
         let statistical = node.method.name == "probabilistic_statistical";
         selection.probabilistic_input = Some(super::super::ProbabilisticSelectionInput {
             selection: Ok(super::super::ProbabilisticSelection {
@@ -93,17 +98,24 @@ pub(crate) fn settle_plan_step(
         invocation: None,
         source_observation: None,
     };
-    let (mut resolved, route, family) =
-        match reads.selected_claim(index, &node.name, declaration, claim, &selection, cancel)? {
-            Resolution::Claim(claim, route) => {
-                let family = route
-                    .as_ref()
-                    .map_or(DeclarationFamily::Value, Route::family);
-                (*claim, route, family)
-            }
-            Resolution::Settled(ResolvedItem::Settled { record, .. }) => return Ok(*record),
-            Resolution::Settled(_) => return Err(AnalyzeDocumentError::Fault.into()),
-        };
+    let (mut resolved, route, family) = match reads.selected_claim(
+        index,
+        &node.name,
+        declaration,
+        callable,
+        claim,
+        &selection,
+        cancel,
+    )? {
+        Resolution::Claim(claim, route) => {
+            let family = route
+                .as_ref()
+                .map_or(DeclarationFamily::Value, Route::family);
+            (*claim, route, family)
+        }
+        Resolution::Settled(ResolvedItem::Settled { record, .. }) => return Ok(*record),
+        Resolution::Settled(_) => return Err(AnalyzeDocumentError::Fault.into()),
+    };
     resolved.item.extent = if bound.is_some() {
         ExtentClassification::Bounded
     } else {
@@ -115,12 +127,21 @@ pub(crate) fn settle_plan_step(
     resolved.item.options.required = true;
     if node.method.name == "hybrid_solver" {
         let fairness: std::collections::BTreeSet<_> = match &resolved.item.form {
-            Some(ItemForm::Temporal(form)) => form.fairness.iter().map(|constraint| constraint.kind()).collect(),
+            Some(ItemForm::Temporal(form)) => form
+                .fairness
+                .iter()
+                .map(|constraint| constraint.kind())
+                .collect(),
             _ => Default::default(),
         };
         resolved.item.form = Some(ItemForm::Hybrid(super::super::super::HybridItem::default()));
         resolved.candidates = registry.candidates_for_temporal_dynamics(
-            resolved.item.kind, resolved.item.backend.as_ref(), &fairness, &Default::default(), true);
+            resolved.item.kind,
+            resolved.item.backend.as_ref(),
+            &fairness,
+            &Default::default(),
+            true,
+        );
         resolved.item.candidates = candidate_list(&resolved.candidates);
     }
     let (disposition, diagnostic) = negotiate.negotiate(&resolved.item, &resolved.candidates);
@@ -197,6 +218,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         index: RequestIndex,
         name: &str,
         declaration: &CheckedNodeId,
+        callable: Option<&filament_contract_model::CheckedSemanticNodeV2>,
         claim: &OccurrenceKey,
         selection: &ItemSelection,
         cancel: &Cancel,
@@ -210,32 +232,109 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             .find(|node| node.node_id == *declaration)
             .ok_or(AnalyzeDocumentError::Fault)?;
         let ordinal = claim.origin().ordinal();
+        let function_name = callable
+            .and_then(|callable| callable.declaration.as_ref())
+            .map(|declaration| {
+                declaration
+                    .qualified_name
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .collect::<Vec<&str>>()
+                    .join("::")
+            });
         let selected = if self
             .input
             .is_some_and(|input| input.state_clause(claim.node(), claim.origin()).is_some())
         {
-            Named::StateClause { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
+            Named::StateClause {
+                index,
+                name,
+                declaration: declaration.node_id.clone(),
+                ordinal,
+                selection,
+            }
         } else if self
             .package
             .clause_names()
             .iter()
             .any(|row| row.declaration == declaration.node_id)
         {
-            Named::Clause { index, name, claim: claim.clone(), selection }
-        } else if declaration.semantic_form.as_ref() == filament_contract_model::ClaimForm::ProbabilisticClaim.as_wire() {
-            Named::Probability { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
-        } else if declaration.semantic_form.as_ref() == filament_contract_model::ClaimForm::Hyperproperty.as_wire() {
-            Named::Hyper { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
+            Named::Clause {
+                index,
+                name,
+                claim: claim.clone(),
+                selection,
+            }
+        } else if declaration.semantic_form.as_ref()
+            == filament_contract_model::ClaimForm::ProbabilisticClaim.as_wire()
+        {
+            Named::Probability {
+                index,
+                name,
+                declaration: declaration.node_id.clone(),
+                ordinal,
+                selection,
+            }
+        } else if declaration.semantic_form.as_ref()
+            == filament_contract_model::ClaimForm::Hyperproperty.as_wire()
+        {
+            Named::Hyper {
+                index,
+                name,
+                declaration: declaration.node_id.clone(),
+                ordinal,
+                selection,
+            }
         } else if declaration.step_relation_body().is_some() {
-            Named::Relation { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
-        } else if matches!(self.package.package().term(&declaration.node_id), Some(filament_contract_model::CheckedTerm::Refinement { .. })) {
-            Named::Refinement { index, name, declaration: declaration.node_id.clone(), selection }
+            Named::Relation {
+                index,
+                name,
+                declaration: declaration.node_id.clone(),
+                ordinal,
+                selection,
+            }
+        } else if matches!(
+            self.package.package().term(&declaration.node_id),
+            Some(filament_contract_model::CheckedTerm::Refinement { .. })
+        ) {
+            Named::Refinement {
+                index,
+                name,
+                declaration: declaration.node_id.clone(),
+                selection,
+            }
         } else if is_schedulability(self.package, &declaration.node_id) {
-            Named::Schedule { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
+            Named::Schedule {
+                index,
+                name,
+                declaration: declaration.node_id.clone(),
+                ordinal,
+                selection,
+            }
         } else if is_state_graph(self.package, &declaration.node_id) {
-            Named::StateGraph { index, name, declaration: declaration.node_id.clone(), ordinal, selection }
+            Named::StateGraph {
+                index,
+                name,
+                declaration: declaration.node_id.clone(),
+                ordinal,
+                selection,
+            }
         } else {
-            Named::Value { index, name, claim: Some(claim.clone()), selection }
+            let function_name = function_name.as_deref().ok_or_else(|| {
+                PackageRunError::Pending(PendingPackageFamily {
+                    request_index: Some(index),
+                    note: Some("callable-declaration-name".to_owned()),
+                    family: PendingFamily::Declaration,
+                    node: None,
+                })
+            })?;
+            Named::Value {
+                index,
+                name,
+                function_name,
+                claim: Some(claim.clone()),
+                selection,
+            }
         };
         self.resolve_named(selected, cancel)
     }

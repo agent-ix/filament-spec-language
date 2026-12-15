@@ -417,6 +417,7 @@ enum Named<'s> {
     Value {
         index: RequestIndex,
         name: &'s str,
+        function_name: &'s str,
         selection: &'s ItemSelection,
         claim: Option<OccurrenceKey>,
     },
@@ -748,6 +749,7 @@ fn with_package_settlement<R>(
             .map(|(item, selection)| Named::Value {
                 index: item.request_index,
                 name: function,
+                function_name: function,
                 selection,
                 claim: Some(item.claim.clone()),
             })
@@ -1871,6 +1873,7 @@ fn resolve_names<'s>(
                     return Ok(Named::Value {
                         index,
                         name,
+                        function_name: name,
                         selection,
                         claim: None,
                     });
@@ -2597,6 +2600,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         &self,
         index: RequestIndex,
         name: &str,
+        function_name: &str,
         selection: &ItemSelection,
         selected_claim: Option<&OccurrenceKey>,
     ) -> Result<Resolution<Option<PackageValue<'a>>>, PackageRunError> {
@@ -2640,7 +2644,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             ))
         };
         let (function, claim, semantic_type) =
-            match package_value_claim(self.package, name, selected_claim) {
+            match package_value_claim(self.package, function_name, selected_claim) {
                 None | Some(ValueClaim::Pending { .. }) => return Err(pending()),
                 Some(ValueClaim::NotAForm { function, .. }) => return inapplicable(function),
                 Some(ValueClaim::Clause {
@@ -2725,7 +2729,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 return Ok(Resolution::Settled(refused));
             }
         }
-        let record = if selected_claim.is_some() {
+        let selected_expression = selected_claim.is_some_and(|selected|
+            filament_contract_model::CheckedOccurrenceRole::from_wire(selected.origin().role().as_str())
+                == Some(filament_contract_model::CheckedOccurrenceRole::Expression));
+        let record = if selected_expression {
             let rows = self
                 .package
                 .requirement_items()
