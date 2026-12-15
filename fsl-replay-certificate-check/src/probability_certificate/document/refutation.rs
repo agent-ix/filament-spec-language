@@ -1529,7 +1529,10 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn key(index: usize) -> ProbabilityProductKey {
-        super::super::tests::fixture_key(index)
+        let mut model: Value = serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
+        model["semantic"]["entries"][0]["value"]["entries"][0]["value"]["fields"][1]["value"]
+            ["value"] = Value::String(index.to_string());
+        model_state_product_key(None, &serde_json::to_vec(&model).unwrap()).unwrap()
     }
 
     fn graph() -> CheckerGraph {
@@ -1639,7 +1642,7 @@ mod tests {
         );
         assert_eq!(graph.initial_states, vec![key(0)]);
         assert!(matches!(
-            root_at(&mut graph, &key(3)),
+            root_at(&mut graph, &key(2)),
             Err(ProbabilityDocumentError::Malformed)
         ));
     }
