@@ -2,10 +2,10 @@
 //! Item-scoped clock binding, independent of package emission acquisition.
 
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
-use ix_trace_rs::implements;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::TemporalClockSelection;
 use fsl_package_read::analysis_view::AnalysisView;
+use ix_trace_rs::implements;
 
 use super::subject::{CheckedSubject, SettlementClockSelection, SubjectPackage};
 use crate::execute::ReplayRefusal;
@@ -253,10 +253,11 @@ pub(crate) fn validate_package_clock(
                     && entry.ordinal == claim.origin().ordinal()
             })
             .ok_or_else(fail)?;
+        // The label fixes the native interpretation; each row below binds
+        // the complete selected definition, including its authority.
         if Some(fsl_package_base::clock_kind(&binding.clock))
             != fsl_package_base::profile_clock_kind(clause.profile())
             || fsl_package_base::clock_configuration_invalid_field(&binding.clock).is_some()
-            || view.profile().definition.authority.as_ref() != "agent-ix"
             || view.profile().definition.identity.as_ref() != clause.profile().identity()
             || selections.iter().any(|row| {
                 row.clock != binding.clock
@@ -273,4 +274,161 @@ pub(crate) fn validate_package_clock(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::refinement_cas::World;
+    use filament_exact::{Cancel, Origin, Role};
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    #[trace("FR-1051-AC-43")]
+    fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind() {
+        let world = World::new(
+            "profile boundary = \"filament.temporal.event-position.false-extension/v1\";\n\
+             temporal ClockA using boundary over (c: Impl::Counter) clock \"events\" on origin {\n\
+               always[0, 1] holds(c.value >= 0)\n\
+             }\n\
+             temporal ClockB using boundary over (c: Impl::Counter) clock \"events\" on origin {\n\
+               always[0, 1] holds(c.value >= -1)\n\
+             }",
+        );
+        let source_rows: Vec<_> = world
+            .package()
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .map(|node| {
+                let facts = world
+                    .package()
+                    .checker_record()
+                    .temporal_clause_facts_of(node)
+                    .expect("the source declaration span");
+                fsl_package::temporal_clock_selection(
+                    world.package().checker_record().source().clone(),
+                    facts.span(),
+                    fsl_package::ClockConfiguration::EventPosition {
+                        sequence_authority: "events".into(),
+                    },
+                )
+            })
+            .collect();
+        assert_eq!(source_rows.len(), 2);
+        let mut request = EmitRequest::new(EmitLimits::fixture());
+        request.temporal_selections = Some(&source_rows);
+        let emission = fsl_package::emit(world.package(), &request).expect("the configured source");
+        let original: serde_json::Value =
+            serde_json::from_slice(emission.package().bytes()).expect("the emitted package");
+        let authorities = ["clock-owner-a", "clock-owner-b"];
+        for reversed in [false, true] {
+            let mut wire = original.clone();
+            let selections = wire["lock"]["profile_selections"]
+                .as_array_mut()
+                .expect("the selected definitions");
+            let at = selections
+                .iter()
+                .position(|row| {
+                    row["role"] == "temporal_profile"
+                        && row["definition"]["identity"]
+                            == source_rows[0].definition.identity.as_ref()
+                })
+                .expect("the original bounded profile");
+            selections[at]["definition"]["authority"] = json!(authorities[0]);
+            let mut second = selections[at].clone();
+            second["definition"]["authority"] = json!(authorities[1]);
+            selections.insert(at + 1, second);
+            if reversed {
+                selections.swap(at, at + 1);
+            }
+            for (index, name) in ["ClockA", "ClockB"].into_iter().enumerate() {
+                let declaration = wire["temporal_clause_names"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["name"] == name)
+                    .expect("the named declaration")["declaration"]
+                    .clone();
+                let node = wire["semantic_graph"]["nodes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|node| node["node_id"] == declaration)
+                    .expect("the actual clause body");
+                node["body"]["operation"]["laws"][0]["definition"]["authority"] =
+                    json!(authorities[index]);
+            }
+            let bytes = serde_json::to_vec(&wire).unwrap();
+            let limits = V2ReadLimits::fixture();
+            let admitted =
+                fsl_package::admit_checked_package(&bytes, world.package_provision(), limits)
+                    .expect("both exact same-kind selections are legitimate package input");
+            let mut budget = limits.native_join_budget();
+            // These unchanged model/object/field identities come from the
+            // shared owner; no source-body equality is asserted for the wire variant.
+            let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+                .expect("the unchanged model identities");
+            let bare = BarePackage::new(&admitted)
+                .with_supply(
+                    BareSupply {
+                        identities: &identities,
+                        equality: None,
+                    },
+                    &mut budget,
+                )
+                .expect("the original identity supply");
+            let cancel = Cancel::new();
+            let input = PackageModelInput::of_with_native_budget(
+                &bare,
+                world.package_provision(),
+                fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+                &cancel,
+                Some(&mut budget),
+            )
+            .expect("the package's native model forms")
+            .with_reference_budget(
+                Arc::new(Mutex::new(budget)),
+                IdentityLimits {
+                    input_bytes: 1_000_000,
+                },
+            );
+            for (index, name) in ["ClockA", "ClockB"].into_iter().enumerate() {
+                let named = admitted
+                    .temporal_clause_names()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row.name.as_ref() == name)
+                    .unwrap();
+                let claim = OccurrenceKey::new(
+                    bare.node_key(&named.declaration).unwrap(),
+                    Origin::new(Role::Claim, named.occurrence),
+                );
+                let clause = input
+                    .temporal_run_clause(&claim, 100_000)
+                    .expect("the actual package clause and profile");
+                let mut selected = source_rows[index].clone();
+                selected.definition.authority = authorities[index].into();
+                validate_package_clock(&input, &clause, &claim, std::slice::from_ref(&selected))
+                    .expect("each clause keeps its own exact full definition in either lock order");
+                for wrong in [authorities[1 - index], "not-selected"] {
+                    let mut different = selected.clone();
+                    different.definition.authority = wrong.into();
+                    let refused = validate_package_clock(
+                        &input,
+                        &clause,
+                        &claim,
+                        std::slice::from_ref(&different),
+                    )
+                    .expect_err("the actual package-root gate refuses another definition");
+                    assert_eq!(refused.root, claim);
+                }
+            }
+        }
+    }
 }
