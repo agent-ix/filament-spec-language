@@ -120,10 +120,63 @@ invariant Bounded using m on Queue::Counter at current { self.value <= 2 }
 #[test]
 #[trace("FR-1022-AC-18")]
 fn tlc_enum_case_with_underscore_reproduces_from_export_name_map() {
+    let fixture = enum_replay_fixture();
+    assert_eq!(
+        reproduces(&fixture.assembled, &fixture.trace, "Bounded")
+            .expect("model expansion is admitted"),
+        Ok(()),
+        "the native replay reproduces the false temporal clause over B_A"
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-814")]
+fn enum_export_name_map_binds_each_case_to_its_variant_type() {
+    let fixture = enum_replay_fixture();
+    let type_node = fsl_semantics::model::key::model_declaration_key(
+        "test/counter",
+        "model",
+        "variant_type",
+        "ix://test/counter/State",
+    )
+    .expect("the enum type has a model declaration key");
+    let type_node = fsl_foundation::node_wire::node_key_to_text(&type_node)
+        .expect("the enum type node has wire text");
+    let actual = fixture.assembled.export()["name_map"]
+        .as_array()
+        .expect("the export has a name map")
+        .iter()
+        .filter_map(|entry| {
+            let name = entry["name"].as_str()?;
+            name.starts_with("e_").then(|| {
+                (
+                    name.to_owned(),
+                    entry["binding"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        actual,
+        vec![
+            ("e_A".to_owned(), type_node.clone()),
+            ("e_B__A".to_owned(), type_node),
+        ],
+        "enum names are ordered and bound to their variant type declaration"
+    );
+}
+
+struct EnumReplayFixture {
+    assembled: Assembled,
+    trace: tlc::Trace,
+}
+
+fn enum_replay_fixture() -> EnumReplayFixture {
     use crate::evidence::{InitialSnapshot, ReplayDerivation};
     use fsl_replay::spine::{
         check, package_with_temporal_selections, parse, select, DependencyInput, ParseRequest,
-        SpineLimits, UnitCheckOptions, SuppliedObservation,
+        SpineLimits, SuppliedObservation, UnitCheckOptions,
     };
     use std::collections::BTreeMap;
 
@@ -242,7 +295,10 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
         &crate::ExportRequestLimits::default().effective(),
     )
     .expect("the real exporter maps the checked package");
-    let crate::Mapped::Assembled { name_map, records, .. } = mapped else {
+    let crate::Mapped::Assembled {
+        name_map, records, ..
+    } = mapped
+    else {
         panic!("the TLA export assembles");
     };
 
@@ -254,35 +310,34 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
         limits,
         "test/counter".to_owned(),
     );
-    let system = replay.model_system().expect("the typed initial model admits");
+    let system = replay
+        .model_system()
+        .expect("the typed initial model admits");
     let type_key = system
         .populations()
         .first()
         .and_then(|population| population.member_types.first())
         .expect("the counter population has one object type");
-    let type_node = fsl_semantics::model::key::declaring_node_key(
-        type_key,
-        "test/counter",
-    )
-    .expect("the object type has a declaring node");
+    let type_node = fsl_semantics::model::key::declaring_node_key(type_key, "test/counter")
+        .expect("the object type has a declaring node");
     let type_node = fsl_foundation::node_wire::node_key_to_text(&type_node)
         .expect("the object type node has wire text");
     let variable = name_map
         .iter()
         .find(|entry| {
             entry["node"].as_str() == Some(type_node.as_str())
-                && entry["name"].as_str().is_some_and(|name| name.starts_with("v_"))
+                && entry["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("v_"))
         })
         .and_then(|entry| entry["name"].as_str())
         .expect("the export name map contains the object variable")
         .to_owned();
-    let enum_token = format!(
-        "{}_{}",
-        crate::mangle("e_", "ix://test/counter/State"),
-        crate::mangle("", "B_A")
-    );
-    assert!(name_map.iter().any(|entry| entry["name"] == enum_token),
-        "the test state uses a token emitted by the exporter: {enum_token}");
+    let enum_token = name_map
+        .iter()
+        .find_map(|entry| entry["name"].as_str().filter(|name| name.ends_with("B__A")))
+        .expect("the exporter emits the B_A enum token")
+        .to_owned();
     let assembled = Assembled::new(json!({"name_map": name_map}), records, replay);
     let trace = tlc::Trace {
         variables: vec![variable.clone()],
@@ -296,9 +351,5 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
         actions: Vec::new(),
     };
 
-    assert_eq!(
-        reproduces(&assembled, &trace, "Bounded").expect("model expansion is admitted"),
-        Ok(()),
-        "the native replay reproduces the false temporal clause over B_A"
-    );
+    EnumReplayFixture { assembled, trace }
 }
