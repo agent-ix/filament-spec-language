@@ -58,7 +58,7 @@ fn clock_policy_checks_each_admitted_probability_predicate_position() {
         ),
         (
             "tm",
-            format!("probability >= 0.5 [ fraction {clock} over [0, 5 ms] >= 0.1 ]"),
+            format!("probability >= 0.5 [ fraction {clock} over [0, 5 ms] >= rational(1, 10) ]"),
         ),
     ]);
     for (measure, bound) in [

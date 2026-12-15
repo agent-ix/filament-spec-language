@@ -953,9 +953,11 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
         if method == "invalid-method" {
             assert_eq!(
                 run.exit,
-                fsl_foundation::Code::InvalidRuntimeInput
-                    .category()
-                    .exit_code(),
+                i32::from(
+                    fsl_foundation::Code::InvalidRuntimeInput
+                        .category()
+                        .exit_code()
+                ),
                 "{result}"
             );
             let items = result["items"].as_array().unwrap();
