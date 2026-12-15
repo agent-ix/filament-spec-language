@@ -54,7 +54,8 @@ the missing table.
    an object reference and call the overridden and base operations on
    their respective receivers. For relationship and field walks, supply
    N then N + 1 members for a linked maximum N. Include a skipped branch,
-   pre and post observations, two exceeded bounds and an unbounded walk.
+   pre and post observations, two exceeded bounds with labels ordered
+   opposite to their population keys and an unbounded walk.
    Exercise ordinary, funded and diagnostic paths. On a single dispatch
    table, run a receiver with a usable body and one with missing foreign
    term locations. Repeat with a false guard before that unavailable body,
@@ -90,8 +91,8 @@ clause keeps the table refusal. A denied charge retains the first budget stop.
    The checked quantifier uses the original place, its receiver and
    `Set<Integer>[0, 2]`.
 5. Navigation and reachability follow the declared end and field.
-   Both routes check all linked bounds once per clause in source order and
-   within each bound check current, pre, then post. N passes, N + 1 gives
+   Both routes check each linked population once per clause in ascending
+   `DeclarationKey` order, checking current, pre, then post. N passes, N + 1 gives
    the same first set cardinality refusal with bound [0, N] and actual count
    before any charge, even in a skipped branch. Unbounded walks are unchanged.
    A context-only bound without a linked walk is outside this case (QSL-4835).
