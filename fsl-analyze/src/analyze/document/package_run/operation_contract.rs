@@ -13,6 +13,8 @@ pub use fsl_replay_engine::contract_execution::package_input::{
     OperationContractFact, PackageSimulationInput,
 };
 
+#[cfg(feature = "test-support")]
+use fsl_replay_base::refinement::package::vocabulary::PackageRefinement;
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::model::observation::DocumentRef;
 

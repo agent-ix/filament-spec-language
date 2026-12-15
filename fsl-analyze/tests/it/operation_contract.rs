@@ -948,6 +948,7 @@ fn a_claim_that_selects_no_form_is_declined_invalid_input() {
 }
 
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-6")]
+#[trace("FSpec-FR-331-AC-87")]
 #[test]
 fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
     let world = world("", 0);
@@ -974,6 +975,36 @@ fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
     };
     assert_eq!(form.as_str(), "frame");
     assert_eq!(reason.as_str(), "no-contract-level-reading");
+    let request = fsl_replay::contract_check::ContractReplayRequest {
+        subject: fsl_replay::checked_subject(
+            &world.subject(&["a"], UNLIMITED).simulation,
+            Vec::new(),
+        )
+        .expect("the original checked frame subject"),
+        claim,
+        abstract_initial: Vec::new(),
+    };
+    let mut output = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        },
+    );
+    let native = fsl_replay_engine::contract_execution::check_contract_record(
+        &request,
+        None,
+        NonZeroU64::new(10).unwrap(),
+        &Cancel::new(),
+        &mut output,
+    )
+    .expect("the existing unsupported form wins before preparing a model subject");
+    assert!(
+        matches!(native.outcome(), Err(fsl_analyze::contract_check::ContractRefusal::Unsupported(
+        form, reason,
+    )) if form.as_str() == "frame" && reason.as_str() == "no-contract-level-reading")
+    );
+    assert_eq!(output.work_units(), 0);
+    assert_eq!(output.output_bytes(), 0);
 }
 
 /// The target of `name` over `world`'s system, and the counterexample the

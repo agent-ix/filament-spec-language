@@ -70,6 +70,19 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
             OpenArgumentRows::Admit,
         )
         .map_err(|_| OperationContractFact::AdmittedPackageRefinement)?;
+        if refinement
+            .objects
+            .iter()
+            .any(|object| !object.hidden.is_empty())
+            || refinement.steps.iter().any(|step| {
+                matches!(
+                    step.target,
+                    fsl_replay_base::refinement::package::vocabulary::Target::Any
+                )
+            })
+        {
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
+        }
         let facts = simulation_facts(view, input, &refinement, position_limit)?;
         let ordinal = usize::try_from(occurrence.origin().ordinal())
             .map_err(|_| OperationContractFact::GeneratedRefinementOrdinal)?;

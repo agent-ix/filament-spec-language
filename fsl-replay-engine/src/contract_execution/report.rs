@@ -121,17 +121,7 @@ fn native_record<'r, 'p>(
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
     let run = |native: super::ContractRequest<'_>| {
-        let query = match &native.claim.target {
-            fsl_replay_base::contract_check::vocabulary::ContractSubject::Simulation { row } => {
-                Some(match row {
-                    None => QueryPart::Base,
-                    Some(row) => QueryPart::Step {
-                        row: Some(u64::try_from(*row).map_err(|_| ContractRefusal::Admission)?),
-                    },
-                })
-            }
-            _ => None,
-        };
+        let query = query_part(&native.claim)?;
         let outcome = if let Some(received) = received {
             super::read_received_inner(&native, received, Some(request), |replay, candidate, wire| {
                 use fsl_replay_certificate_check::contract_check::ReadDocument;
@@ -186,6 +176,9 @@ fn native_record<'r, 'p>(
             }
             let selected =
                 super::select_contract(package, &request.claim).map_err(selection_refusal)?;
+            if let Some(reason) = super::refusal(&selected) {
+                return issued_refusal(request, selected, reason);
+            }
             let simulation_selected = matches!(
                 selected.target,
                 fsl_replay_base::contract_check::vocabulary::ContractSubject::Simulation { .. }
@@ -240,6 +233,9 @@ fn package_record<'r, 'p>(
         }
         let selected =
             super::select_package_contract(owner, &request.claim).map_err(selection_refusal)?;
+        if let Some(reason) = super::refusal(&selected) {
+            return issued_refusal(request, selected, reason);
+        }
         return run(super::ContractRequest {
             package: None,
             input: None,
@@ -277,6 +273,35 @@ fn package_record<'r, 'p>(
         subject: prepared_subject(request, output)?,
         abstract_subject: None,
         max_cases: Some(max_cases),
+    })
+}
+
+fn query_part(selected: &ContractClaim) -> Result<Option<QueryPart>, ContractRefusal> {
+    Ok(match &selected.target {
+        fsl_replay_base::contract_check::vocabulary::ContractSubject::Simulation { row } => {
+            Some(match row {
+                None => QueryPart::Base,
+                Some(row) => QueryPart::Step {
+                    row: Some(u64::try_from(*row).map_err(|_| ContractRefusal::Admission)?),
+                },
+            })
+        }
+        _ => None,
+    })
+}
+
+fn issued_refusal<'r, 'p>(
+    request: &'r ContractReplayRequest<'p>,
+    selected: ContractClaim,
+    reason: fsl_replay_base::proof_result::claim_forms::ContractCheckUnsupported,
+) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
+    let query = query_part(&selected)?;
+    let outcome = Err(ContractRefusal::Unsupported(selected.form(), reason));
+    Ok(ContractReport {
+        outcome,
+        request,
+        selected,
+        query,
     })
 }
 
