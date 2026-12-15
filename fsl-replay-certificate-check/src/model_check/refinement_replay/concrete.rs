@@ -222,7 +222,7 @@ pub(super) fn check_fairness(
                 .into_iter()
                 .map(|(transition, _)| transition)
                 .collect(),
-            taken: Some(taken.clone()),
+            taken: Some(taken.as_ref().clone()),
         });
     }
     let fairness = trace
