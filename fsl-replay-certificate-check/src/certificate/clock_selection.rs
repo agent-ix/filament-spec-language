@@ -239,7 +239,10 @@ pub(crate) fn validate_package_clock(
         | TemporalProfile::TimestampedEventFiniteWindow => true,
     };
     if needs_clock {
-        if selections.len() != 1 || selections[0].trace.is_some() {
+        if selections.len() != 1
+            || selections[0].trace.is_some()
+            || occurrence.role.as_wire() != "claim"
+        {
             return Err(fail());
         }
         let binding = view.clock_of(occurrence).ok_or_else(fail)?;
@@ -466,6 +469,16 @@ mod tests {
                     .expect_err("the actual package-root gate refuses another definition");
                     assert_eq!(refused.root, claim);
                 }
+                let mut wrong_region = selected.clone();
+                wrong_region.declaration_span.start += 1;
+                let refused = validate_package_clock(
+                    &input,
+                    &clause,
+                    &claim,
+                    std::slice::from_ref(&wrong_region),
+                )
+                .expect_err("another declaration region cannot supply the selected clock");
+                assert_eq!(refused.root, claim);
             }
         }
     }
