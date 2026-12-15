@@ -23,6 +23,8 @@ use ix_trace_rs::trace;
 use super::{export_bindings, BoundItem, ExportRefusal};
 use crate::CheckedPackage;
 
+mod backend_routes;
+
 #[path = "../../../fsl-semantics/tests/support/abstraction.rs"]
 mod fixture;
 
