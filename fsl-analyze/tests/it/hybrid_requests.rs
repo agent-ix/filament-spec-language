@@ -370,17 +370,10 @@ fn a_covering_delta_complete_proof_settles_proved_bounded_solver() {
     assert_eq!(seen.calls(), 1, "the provider is dispatched once");
 }
 
-/// FR-750-AC-6: an item's `options` reach the provider as the strings the
-/// request wrote, and its exact numbers are read only as FSpec FR-193
-/// `{numerator, denominator}` objects.
+/// The original native hybrid issuer preserves registered-party proof labels,
+/// rejected certificates and nonreproducing traces on both party routes.
 #[test]
-#[trace(
-    "FR-289-AC-3",
-    "FR-290-AC-18",
-    "FR-290-AC-22",
-    "FR-250-AC-2",
-    "FR-750-AC-10"
-)]
+#[trace("FR-289-AC-3", "FR-290-AC-22", "FR-250-AC-2")]
 fn hybrid_native_issuance_preserves_registered_party_and_evidence() {
     for (party, certification, suffix) in [
         (fsl_route::ProviderParty::FirstParty, "uncertified", "first"),
@@ -460,6 +453,9 @@ fn hybrid_native_issuance_preserves_registered_party_and_evidence() {
     }
 }
 
+/// FR-750-AC-6: an item's `options` reach the provider as the strings the
+/// request wrote, and its exact numbers are read only as FSpec FR-193
+/// `{numerator, denominator}` objects.
 #[test]
 #[trace("TC-3035", "FR-750-AC-6")]
 fn item_options_reach_the_provider_as_strings() {

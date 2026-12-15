@@ -702,16 +702,15 @@ fn a_liveness_violation_settles_refuted_through_replay() {
     let prefix = (output_owner.work_units(), output_owner.output_bytes());
     let record = settled.record();
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(record.label, ResultLabel::Refuted);
-    assert!(record.counterexample.is_some());
+    assert_eq!(record.label(), ResultLabel::Refuted);
+    assert!(record.counterexample().is_some());
     assert_eq!(
         std::ptr::from_ref(
             record
-                .counterexample
-                .as_deref()
+                .counterexample()
                 .expect("the record owns the reproduced witness")
         ),
         original_witness,
@@ -784,13 +783,13 @@ fn a_liveness_violation_settles_refuted_through_replay() {
     .expect("the fixture native construction succeeds");
     assert!(
         matches!(
-            stale.value,
+            stale.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
                 Code::InvalidRuntimeInput
             ))
         ),
         "{:?}",
-        stale.value
+        stale.value()
     );
 }
 

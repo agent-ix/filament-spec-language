@@ -1176,7 +1176,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    #[trace("FR-290-AC-18", "FR-290-AC-22")]
+    #[trace("FR-290-AC-22")]
     fn registered_party_preserves_native_hybrid_trust_and_original_shared_phase() {
         use fsl_route::ProviderParty::{FirstParty, ThirdParty};
         let proof = |certification| TerminalValue::Proved {

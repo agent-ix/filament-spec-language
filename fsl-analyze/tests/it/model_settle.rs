@@ -496,15 +496,15 @@ fn each_outcome_settles_its_row_of_the_map() {
     let stats = RunStats::default();
     let bound = settle(ModelCheckOutcome::BoundReached { depth: 2, stats });
     assert!(matches!(
-        bound.value.native_value(),
+        bound.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 2 })
     ));
     assert_eq!(
         (
-            bound.label,
-            bound.basis,
-            bound.execution,
-            bound.truth,
+            bound.label(),
+            bound.basis(),
+            bound.execution(),
+            bound.truth(),
             bound.depth
         ),
         (
@@ -515,7 +515,7 @@ fn each_outcome_settles_its_row_of_the_map() {
             Some(2)
         )
     );
-    assert_eq!(bound.value.category(), Category::Inconclusive);
+    assert_eq!(bound.value().category(), Category::Inconclusive);
 
     for (cause, expected) in [
         (
@@ -530,7 +530,7 @@ fn each_outcome_settles_its_row_of_the_map() {
     ] {
         let record = settle(ModelCheckOutcome::Undecided { cause, stats });
         assert!(matches!(
-            (record.value.native_value(), expected),
+            (record.value().native_value(), expected),
             (
                 TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor),
                 InconclusiveCause::UndecidedSuccessor
@@ -542,8 +542,8 @@ fn each_outcome_settles_its_row_of_the_map() {
                 InconclusiveCause::NoInstance
             )
         ));
-        assert_eq!(record.label, ResultLabel::Inconclusive);
-        assert_eq!(record.basis, SettlementBasis::Unsettled);
+        assert_eq!(record.label(), ResultLabel::Inconclusive);
+        assert_eq!(record.basis(), SettlementBasis::Unsettled);
     }
 
     let reached = ReachedLimit {
@@ -561,7 +561,7 @@ fn each_outcome_settles_its_row_of_the_map() {
         required: None,
     };
     assert!(matches!(
-        stopped.value.incomplete_cause(),
+        stopped.value().incomplete_cause(),
         Some(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 2,
@@ -575,10 +575,10 @@ fn each_outcome_settles_its_row_of_the_map() {
     );
     assert_eq!(
         (
-            stopped.label,
-            stopped.basis,
-            stopped.execution,
-            stopped.truth
+            stopped.label(),
+            stopped.basis(),
+            stopped.execution(),
+            stopped.truth()
         ),
         (
             ResultLabel::Failed,
@@ -588,7 +588,7 @@ fn each_outcome_settles_its_row_of_the_map() {
         )
     );
     assert_eq!(stopped.limit_reached, Some(reached));
-    assert_eq!(stopped.value.category(), Category::Incomplete);
+    assert_eq!(stopped.value().category(), Category::Incomplete);
 
     for source in [CancelCause::Requested, CancelCause::Deadline] {
         let cancelled = settle(ModelCheckOutcome::Stopped {
@@ -597,10 +597,10 @@ fn each_outcome_settles_its_row_of_the_map() {
             stats,
         });
         assert!(
-            matches!(cancelled.value.incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual }) if *actual == source)
+            matches!(cancelled.value().incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual }) if *actual == source)
         );
-        assert_eq!(cancelled.execution, Execution::ResourceIncomplete);
-        assert_eq!(cancelled.limit_reached, None);
+        assert_eq!(cancelled.execution(), Execution::ResourceIncomplete);
+        assert_eq!(cancelled.limit_reached(), None);
     }
 
     let used = [
@@ -609,8 +609,8 @@ fn each_outcome_settles_its_row_of_the_map() {
         (ModelCheckLimit::MaxAutomatonStates, 1_048_576),
     ];
     for record in [bound, stopped] {
-        assert_eq!(record.method, EXPLICIT_STATE);
-        assert_eq!(record.limits, used);
+        assert_eq!(record.method(), EXPLICIT_STATE);
+        assert_eq!(record.limits(), used);
     }
 }
 
@@ -679,10 +679,15 @@ fn a_meter_or_candidate_stop_settles_naming_its_setting() {
             &mut output_admission,
         );
         assert!(
-            matches!(record.value.incomplete_cause(), Some(IncompleteCause::LimitReached { limit: actual_limit, value: actual_value, required: None }) if *actual_limit == limit && *actual_value == value)
+            matches!(record.value().incomplete_cause(), Some(IncompleteCause::LimitReached { limit: actual_limit, value: actual_value, required: None }) if *actual_limit == limit && *actual_value == value)
         );
         assert_eq!(
-            (record.label, record.basis, record.execution, record.truth),
+            (
+                record.label(),
+                record.basis(),
+                record.execution(),
+                record.truth()
+            ),
             (
                 ResultLabel::Failed,
                 SettlementBasis::Unavailable,
@@ -690,8 +695,8 @@ fn a_meter_or_candidate_stop_settles_naming_its_setting() {
                 Truth::Unavailable
             )
         );
-        assert_eq!(record.value.category(), Category::Incomplete);
-        assert_eq!(record.limit_reached, Some(reached));
+        assert_eq!(record.value().category(), Category::Incomplete);
+        assert_eq!(record.limit_reached(), Some(reached));
         assert_eq!(limit.as_str(), name);
         assert_eq!(limit.setting(), setting);
         assert!(!matches!(setting, "meter" | "max_candidates"));
@@ -728,26 +733,26 @@ fn a_deadlock_violation_settles_refuted_through_its_replay() {
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(
-        record.counterexample.as_deref(),
+        record.counterexample().as_deref(),
         Some(&counterexample(&case)),
         "the independently reproduced native evidence is retained"
     );
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Refuted
     ));
     assert_eq!(
-        (record.label, record.basis, record.truth),
+        (record.label(), record.basis(), record.truth()),
         (
             ResultLabel::Refuted,
             SettlementBasis::DecisiveCounterexample,
             Truth::Violated
         )
     );
-    assert_eq!(record.value.category(), Category::Violation);
+    assert_eq!(record.value().category(), Category::Violation);
     assert_eq!(
         record
-            .counterexample
+            .into_counterexample()
             .map(|counterexample| counterexample.kind),
         Some(CounterexampleKind::Deadlock)
     );
@@ -786,7 +791,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         &mut output_admission,
     )
     .expect("the fixture native construction succeeds");
-    let TerminalValue::Inconclusive(cause) = parity.value.native_value() else {
+    let TerminalValue::Inconclusive(cause) = parity.value().native_value() else {
         panic!("expected inconclusive: {parity:?}");
     };
     assert!(
@@ -797,7 +802,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         "{cause:?}"
     );
     assert_eq!(cause.as_str(), "replay-parity");
-    assert_eq!(parity.label, ResultLabel::Inconclusive);
+    assert_eq!(parity.label(), ResultLabel::Inconclusive);
 
     let mut altered = counterexample(&case);
     let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
@@ -825,7 +830,7 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        refused.value.native_value(),
+        refused.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
     ));
 
@@ -845,9 +850,12 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         &mut output_admission,
     )
     .expect("the fixture native construction succeeds");
-    assert!(matches!(failed.value.native_value(), TerminalValue::Failed));
-    assert_eq!(failed.label, ResultLabel::Failed);
-    assert_eq!(failed.value.category(), Category::InternalFailure);
+    assert!(matches!(
+        failed.value().native_value(),
+        TerminalValue::Failed
+    ));
+    assert_eq!(failed.label(), ResultLabel::Failed);
+    assert_eq!(failed.value().category(), Category::InternalFailure);
 }
 
 const TERMINAL_WHEN: &str = "terminal Done using v on M when { q(3 - self.value) = 0 };\n";
@@ -920,7 +928,7 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Refuted
     ));
 }
@@ -1243,10 +1251,10 @@ fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
         };
         assert_eq!(cancel.tripped(), Some(cause));
         assert!(
-            matches!(record.value.incomplete_cause(), Some(IncompleteCause::Cancelled { source }) if *source == cause),
+            matches!(record.value().incomplete_cause(), Some(IncompleteCause::Cancelled { source }) if *source == cause),
             "{cause:?}: {record:?}"
         );
-        assert!(record.counterexample.is_none());
+        assert!(record.counterexample().is_none());
     }
 }
 

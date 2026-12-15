@@ -655,12 +655,12 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        record.value,
+        record.value(),
         fsl_replay::TerminalValue::Inconclusive(
             fsl_replay::InconclusiveCause::RefutedIgnoringConstraints
         )
     ));
-    assert!(record.counterexample.is_none());
+    assert!(record.counterexample().is_none());
 }
 
 /// FR-339's checker over a protocol subject: `Spin`'s component certificate

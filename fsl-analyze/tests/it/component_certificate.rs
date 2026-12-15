@@ -483,7 +483,18 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
     .expect("the fixture native construction succeeds");
     let mut at = serde_json::to_value(&source).expect("the source state serializes");
     at["model_state"] = json!({"key": at["model_state"].take()});
-    assert_backward_edge_at(record.value, "ProductStateLocus", at, &mut output_admission);
+    let terminal = fsl_replay::model_terminal(
+        record,
+        fsl_foundation::RequestIndex::new(0),
+        fsl_foundation::BackendId::new("en-1"),
+    )
+    .expect("the actual native rejection converts");
+    assert_backward_edge_at(
+        terminal.into_value(),
+        "ProductStateLocus",
+        at,
+        &mut output_admission,
+    );
 
     let world = hyper_world::World::new(
         Vault::Secure,
@@ -558,8 +569,16 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
     for state in at["states"].as_array_mut().expect("component keys") {
         *state = json!({"key": state.take()});
     }
+    let (terminal, _record) =
+        <fsl_replay::TerminalRecord as fsl_replay::settle::TerminalRecordSettlement>::of_hyper(
+            fsl_foundation::RequestIndex::new(0),
+            fsl_foundation::BackendId::new("en-1"),
+            Box::new(record),
+            &mut output_admission,
+        )
+        .expect("the original owner retains the actual hyper rejection");
     assert_backward_edge_at(
-        record.value,
+        terminal.into_value(),
         "HyperProductStateLocus",
         at,
         &mut output_admission,
@@ -605,7 +624,7 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        proved.record().value.native_value(),
+        proved.record().value().native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -613,9 +632,9 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
     ));
     assert_eq!(
         (
-            proved.record().label,
-            proved.record().basis,
-            proved.record().execution
+            proved.record().label(),
+            proved.record().basis(),
+            proved.record().execution()
         ),
         (
             ResultLabel::Proved,
@@ -656,7 +675,7 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
         &mut output_admission,
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
 }
 
 // ---------------------------------------------------------------------------
@@ -1238,7 +1257,7 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
         )
         .expect("the fixture native construction succeeds")
     });
-    assert_eq!(settled.record().label, ResultLabel::Proved);
+    assert_eq!(settled.record().label(), ResultLabel::Proved);
     let ModelCheckOutcome::Holds {
         certificate: ProofCertificate::Component(certificate),
         ..
@@ -1401,7 +1420,7 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
         .expect("the fixture native construction succeeds")
     };
     let record = settle(ProofCertificate::Closure(forged.closure.clone()), &request);
-    assert_eq!(record.label, ResultLabel::Failed);
+    assert_eq!(record.label(), ResultLabel::Failed);
     assert!(matches!(
         check_closure(
             &request,
@@ -1418,7 +1437,7 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
         &fixture.certificate_request(&honest_letters, UNLIMITED),
     );
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -1509,7 +1528,7 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
 }
