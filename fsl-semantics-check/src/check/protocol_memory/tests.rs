@@ -23,7 +23,7 @@ use crate::model::normalize::{normalize, NormalizeOutcome};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
-use filament_checked::model::protocol::{AccessClass, CheckedAccess};
+use filament_checked::model::protocol::AccessClass;
 
 #[allow(dead_code)]
 mod attempt_fixture {

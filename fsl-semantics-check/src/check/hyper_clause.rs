@@ -22,7 +22,6 @@ use filament_checked::model::hyper::{
     HyperForm, HyperIdentity, HyperUnsupported, ObjectParameter, StepRead,
 };
 use filament_checked::model::operation::OperationKey;
-use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -53,7 +52,7 @@ use super::refusal::{CheckCause, Obligation, SemanticCheckRefusal, TemporalCause
 use super::state_clause::populations_overlapping;
 use super::temporal_clause::{
     self, build_formula, checked_constraint, checked_operators, in_safety_fragment,
-    CheckedOperator, IntervalReading, TemporalDeclarations,
+    IntervalReading, TemporalDeclarations,
 };
 use super::AdmittedModel;
 use super::Scope;
@@ -63,11 +62,9 @@ use crate::model::state::StateModel;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::population::PopulationDomain;
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_checked::model::temporal::{CheckedFormula, TemporalClaim};
+use filament_checked::model::temporal::TemporalClaim;
 use filament_checked::CheckedBody;
-use filament_checked::CheckedNode;
 
 mod argument;
 pub use argument::package_argument_read;

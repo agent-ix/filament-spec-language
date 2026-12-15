@@ -99,11 +99,6 @@ pub(crate) struct StateGraphClaimDraft {
 }
 
 impl StateGraphClaimDraft {
-    /// The declared claim name.
-    pub(crate) fn name(&self) -> &str {
-        &self.name
-    }
-
     /// The `over` binding: `Some` when written, `None` when absent.
     pub(crate) fn over(&self) -> Option<&OverParameter> {
         self.over.as_ref()

@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use filament_checked::key::DeclarationKey;
 use filament_exact::NodeKey;
 use filament_semantic_value::declaration::TypeEnvironment;
 use ix_trace_rs::implements;

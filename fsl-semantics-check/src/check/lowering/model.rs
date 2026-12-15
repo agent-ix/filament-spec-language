@@ -1934,19 +1934,6 @@ impl AdmittedModel {
             .populations_of(&target, &self.population_bounds, conforms)
     }
 
-    /// FR-336: every population whose member type overlaps `target` by
-    /// subtyping, for temporal requirement records. A population can overlap
-    /// from either direction; this is broader than `populations_of`, whose
-    /// coverage direction is used by state-clause resolution.
-    pub(crate) fn populations_overlapping(
-        &self,
-        target: EffectiveId,
-        conforms: impl Fn(EffectiveId, EffectiveId) -> bool,
-    ) -> Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> {
-        self.declarations
-            .populations_overlapping(&target, &self.population_bounds, conforms)
-    }
-
     /// FR-391: every population of this package as a population position
     /// names it: the name past the package's identity, its ordinal and
     /// canonical member (as [`Self::population_domains`] gives them), the

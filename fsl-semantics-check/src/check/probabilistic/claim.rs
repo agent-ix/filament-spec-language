@@ -36,7 +36,6 @@ use filament_exact::{
     DecimalType, EffectiveId, Identifier, IllTypedCause, Integer, IntegerInterval, Meter, NodeKey,
     Quantity, Rational, RationalDomain, RoundingMode, UnitId, Value, ValueType,
 };
-use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
@@ -54,7 +53,6 @@ use fsl_forms::{
     MeasureWindowForm, ProbabilisticBody, ProbabilisticForm, SchedulerForm, TemporalFormulaForm,
     TemporalNodeForm, TemporalOperatorForm, WeightingForm,
 };
-use fsl_foundation::bound::DomainKind;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -71,9 +69,6 @@ use super::model::{literal, site_location, Pass, Site};
 use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
 use crate::check::observations_of;
 use crate::family::CheckContext;
-use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
-use filament_checked::model::capability::Capability;
-use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::model::temporal::CheckedInterval;

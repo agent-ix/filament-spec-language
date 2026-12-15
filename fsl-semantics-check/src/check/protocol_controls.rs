@@ -26,7 +26,7 @@ use filament_exact::ValueType;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
+use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_forms::{
     BinaryOperator, BinderKind, ChannelForm, ChannelOrdering, Expression, ExpressionForm,
     JoinPolicy, ParallelForm, ParameterForm, ProtocolDeclarationForm, ProtocolMemberForm,

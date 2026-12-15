@@ -31,9 +31,9 @@ use filament_checked::construct;
 use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::{
-    CheckedClockAlternative, CheckedClockCollectionWrite, CheckedClockConstraint,
+    CheckedClockAlternative, CheckedClockCollectionWrite,
     CheckedClockGuard, CheckedClockGuardPart, CheckedClockParameterRange, CheckedClockResets,
-    CheckedClockSelection, CheckedClockWritten, CheckedTimeInvariant, CheckedTimedPredicate,
+    CheckedTimedPredicate,
     CheckedUrgency, ClockCollectionShape, ClockElementBinding, ClockId, ClockPlaceStep,
     ClockSlotRef,
 };
@@ -62,11 +62,10 @@ use ix_trace_rs::implements;
 pub use self::collection_write::written_of_pre_state;
 use super::assemble::TimedDeclaration;
 use super::check::NamedScope;
-use super::lowering::{strictly_below, AdmittedModel, ClaimConstraint};
+use super::lowering::{strictly_below, AdmittedModel};
 use super::refusal::TimedConstruct;
 use super::refusal::{
     CheckCause, ExcludedClauseForm, SemanticCheckRefusal, TemporalCause, TimedOmission,
-    UnwrittenTimedMember,
 };
 use super::state_clause::{
     check_clause, check_clause_named, population_of, ClauseDeclarations, ClauseView,
@@ -77,10 +76,7 @@ use super::time_units::{TimeScale, TimeUnits};
 use crate::family::CheckContext;
 use crate::value::member::AcceptedPoint;
 use filament_checked::model::population::PopulationDomain;
-use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_checked::CheckedBody;
-use filament_checked::CheckedNode;
 
 mod collection_write;
 mod draft;

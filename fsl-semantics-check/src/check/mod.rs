@@ -256,7 +256,7 @@ pub mod test_support {
     /// Text of a value's `Debug` rendering. `CheckCause` carries no value
     /// equality (its `Debug` is the stack-safe typed-graph rendering), so
     /// tests compare causes through this text.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "test-heavy"))]
     pub(crate) fn debug_text<T: std::fmt::Debug + ?Sized>(value: &T) -> String {
         format!("{value:?}")
     }
@@ -411,11 +411,6 @@ pub use probabilistic::{
     PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
     QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason, WeightOwner,
 };
-pub(crate) use probabilistic::{
-    ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
-    PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
-    TemporalFormulaDraft,
-};
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
@@ -436,10 +431,7 @@ pub use refinement::{
     RefinementRefusal, RefinementStepSource, RefinementSupport, RefinementThreadTarget, RowClass,
     RowObservation, StepLabel, UnsupportedFeature,
 };
-pub(crate) use refinement::{
-    FieldRowDraft, HistoryRowDraft, HistoryUpdateDraft, ObjectRowDraft, RefinementDraft, RowDraft,
-    StepRowDraft, StepTargetDraft, UseDraft,
-};
+pub(crate) use refinement::{RefinementDraft, RowDraft, StepTargetDraft};
 pub use terminal::{
     terminal_predicate_site, TerminalClauseDeclaration, TerminalClauseKind, TerminalMode,
     TerminalNode, TerminalRefusal,
@@ -474,7 +466,7 @@ use filament_exact::Identifier;
 use crate::family::FamilyContract;
 use filament_exact::{Cancel, ValueType};
 use filament_semantic_value::node_table::{
-    scoped, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, NodeMap, Seq, ValueMap, With,
+    scoped, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, Seq, ValueMap, With,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};

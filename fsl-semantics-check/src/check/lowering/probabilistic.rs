@@ -1201,7 +1201,6 @@ mod stack_safe_tests {
     use crate::check::probabilistic::{
         OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
     };
-    use crate::check::timed_model::ClockConstraintDraft;
     use crate::check::{AdmittedModel, OccurrenceKey};
     use crate::model::accounting::ModelNormalizationLimits;
     use crate::model::domain_package::DomainPackage;

@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::construct;
 use filament_checked::model::protocol::{
-    CheckedConnection, CheckedRelationship, ConnectionDirection,
+    CheckedRelationship, ConnectionDirection,
 };
 use filament_exact::ValueType;
 use filament_semantic_value::location::{

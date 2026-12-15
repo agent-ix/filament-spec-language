@@ -28,8 +28,7 @@
 use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::model::refinement::{
-    CheckedChannelStepKind, CheckedMemoryStepKind, CheckedPopulationRow, CheckedProtocolStepKind,
-    CheckedRoleStepKind, CheckedStepClass, PopulationValue, RefinementEmissionFailure,
+    CheckedPopulationRow, CheckedStepClass, PopulationValue, RefinementEmissionFailure,
 };
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
 mod catalog;
@@ -50,7 +49,7 @@ pub use catalog::{
     RefinementCatalogNode, RefinementClassCatalog,
 };
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, EffectiveId, IllTypedCause, Integer,
+    CollectionKind, EffectiveId, IllTypedCause, Integer,
     IntegerInterval, NodeKey, Presence, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
@@ -75,7 +74,6 @@ use fsl_foundation::{Code, Span};
 pub(crate) use history::{HistoryRowDraft, HistoryUpdateDraft};
 pub use internal_list::{AbstractStepClass, AbstractStepKind, ListDefect, ListDefectKind};
 pub(crate) use internal_list::{ImportedProtocolClasses, NodeClass, ParsedLists, ProtocolClasses};
-pub(crate) use protocol::MemoryStep;
 mod publish;
 pub(crate) use protocol::{ProtocolClause, ProtocolRefinement, SelectedProtocol};
 pub use rows::{
@@ -99,11 +97,9 @@ use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_checked::model::observation::Observation;
 use filament_checked::model::observation::Observations;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::population::PopulationDomain;
-use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
@@ -463,93 +459,11 @@ impl std::fmt::Debug for RowDraft {
 }
 
 impl RowDraft {
-    /// Every model read of the body and the observation it takes, by the
-    /// read's location.
-    pub(crate) fn reads(&self) -> impl Iterator<Item = (&Location, Observation)> {
-        self.observations.iter()
-    }
-
-    /// The parameters the body is checked over, `self` first.
-    pub(crate) fn parameters(&self) -> &[(String, ValueType)] {
-        &self.parameters
-    }
-
     /// The checked body.
     pub(crate) fn body(&self) -> CheckedNode<'_> {
         self.body.root()
     }
 
-    /// The number of evaluation slots of the body.
-    pub(crate) fn slots(&self) -> usize {
-        self.slots
-    }
-
-    /// The bounds of this row that depend on a population's universe size,
-    /// which a subject's admission checks (FR-139).
-    pub(crate) fn population_uses(&self) -> &[UseDraft] {
-        &self.uses
-    }
-
-    /// The enclosing refinement row, as `Type.field` or `step operation`.
-    pub(crate) fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Project the evaluator row while retaining source spans and row-site
-    /// data on this FSL record.
-    pub(crate) fn checked_row(&self) -> filament_checked::model::refinement::CheckedRow {
-        use filament_checked::construct;
-        use filament_checked::model::observation::Observation as EvaluatorObservation;
-        use filament_checked::model::refinement::PopulationValue as EvaluatorPopulationValue;
-
-        let population_uses = self
-            .population_uses()
-            .iter()
-            .map(|usage| {
-                let value = match usage.value() {
-                    PopulationValue::Objects => EvaluatorPopulationValue::Objects,
-                    PopulationValue::Count => EvaluatorPopulationValue::Count,
-                    PopulationValue::Sum { summand } => EvaluatorPopulationValue::Sum {
-                        summand: summand.clone(),
-                    },
-                };
-                construct::checked_population_use(
-                    usage.row().to_owned(),
-                    usage.population().to_owned(),
-                    usage.key.clone(),
-                    usage.member.clone(),
-                    value,
-                    usage.required().clone(),
-                )
-            })
-            .collect();
-        let observations = self
-            .reads()
-            .map(|(location, observation)| {
-                let observation = match observation {
-                    filament_checked::model::observation::Observation::Current => {
-                        EvaluatorObservation::Current
-                    }
-                    filament_checked::model::observation::Observation::Pre => {
-                        EvaluatorObservation::Pre
-                    }
-                    filament_checked::model::observation::Observation::Post => {
-                        EvaluatorObservation::Post
-                    }
-                };
-                (location.clone(), observation)
-            })
-            .collect();
-        construct::checked_row(
-            self.name.clone(),
-            self.parameters.clone(),
-            self.body.clone(),
-            self.slots,
-            population_uses,
-            construct::observations(observations),
-            self.slot_names.clone(),
-        )
-    }
 }
 
 /// A row whose result is a population-size-dependent value (FR-139).
@@ -568,32 +482,6 @@ pub(crate) struct UseDraft {
     pub(crate) required: ValueType,
 }
 
-impl UseDraft {
-    /// The row, as `Type.field` or `step operation`.
-    pub(crate) fn row(&self) -> &str {
-        &self.row
-    }
-
-    /// The population, as the row writes it.
-    pub(crate) fn population(&self) -> &str {
-        &self.population
-    }
-
-    /// The population's declaration.
-    pub(crate) fn population_key(&self) -> &DeclarationKey {
-        &self.key
-    }
-
-    /// Which value the row is.
-    pub(crate) fn value(&self) -> &PopulationValue {
-        &self.value
-    }
-
-    /// The type the row's value is used as.
-    pub(crate) fn required(&self) -> &ValueType {
-        &self.required
-    }
-}
 
 impl RefinementDraft {
     /// FR-375: the class catalog of a model-abstract refinement, rebuilt
@@ -823,13 +711,6 @@ pub(crate) struct StepRowDraft {
 }
 
 impl StepRowDraft {
-    /// The concrete operation of an operation row, as a record references
-    /// it: its declaring type and name; `None` for a protocol row.
-    pub(crate) fn concrete_operation(&self) -> Option<(EffectiveId, &str)> {
-        self.roots
-            .as_ref()
-            .map(|roots| (roots.operation.0.clone(), roots.operation.1.as_str()))
-    }
 }
 
 /// FR-146 "Claim extent": what an operation row's `Step` record ranges over
@@ -1168,28 +1049,6 @@ impl std::fmt::Debug for RefinementDraft {
 }
 
 impl RefinementDraft {
-    /// FR-144: the occurrence that keys the refinement's requirement record
-    /// in [`super::SourceCheckedGraph::requirements`], the `declaration`
-    /// occurrence of its V2 node. `None` for a refinement S3 wrote no record
-    /// for, which a package that emits never holds.
-    pub(crate) fn requirement_occurrence(
-        &self,
-    ) -> Option<&filament_semantic_value::provenance::OccurrenceKey> {
-        self.requirement.as_ref()
-    }
-
-    /// FR-146: the per-step simulation records S3 wrote beside the
-    /// refinement record, `Initial` first and then one `Step` per row in
-    /// declaration order, each with its ADR-013 O-07 occurrence. Empty for a
-    /// refinement with a hidden field, a history field or an `any` row.
-    ///
-    /// Interim, withdrawn when the spec defines a protocol row's `Step`
-    /// record extent (STD-493 comment c699936f): a protocol subject writes
-    /// none yet.
-    pub(crate) fn step_simulations(&self) -> &[super::step_simulation::StepSimulationEntry] {
-        &self.simulations
-    }
-
     /// FR-144 (ADR-020 "Negotiation"): the TP-5 property form of the
     /// refinement's record, with a liveness half exactly when `F_A` is
     /// non-empty.
@@ -1231,37 +1090,9 @@ impl RefinementDraft {
         &self.name
     }
 
-    /// The infinite-trace profile selection.
-    pub(crate) fn profile(&self) -> &AuthoredProfileSelection {
-        &self.profile
-    }
-
-    /// The abstract model's alias.
-    pub(crate) fn abstract_model(&self) -> &str {
-        &self.abstract_model
-    }
-
     /// The selected package identity for the abstract model.
     pub(crate) fn abstract_model_selection(&self) -> &DomainPackageRef {
         &self.abstract_model_selection
-    }
-
-    /// The selected abstract model package's source version, when admitted.
-    pub(crate) fn abstract_model_version(&self) -> Option<&str> {
-        self.abstract_model_version.as_deref()
-    }
-
-    /// The abstract subject: the model, or a protocol clause of it (FR-147).
-    pub(crate) fn abstract_side(&self) -> &AbstractSide {
-        &self.abstract_side
-    }
-
-    /// The abstract step classes the refinement's internal list makes
-    /// internal, in ascending UTF-8 byte order of their alias-free
-    /// spellings; empty for a model subject and for an absent list
-    /// (FR-147 "Outputs").
-    pub(crate) fn abstract_internal(&self) -> &[AbstractStepClass] {
-        &self.abstract_internal
     }
 
     /// The concrete model's alias, the declaring package's.
@@ -1272,11 +1103,6 @@ impl RefinementDraft {
     /// The selected package identity for the concrete model.
     pub(crate) fn concrete_model_selection(&self) -> &DomainPackageRef {
         &self.concrete_model_selection
-    }
-
-    /// The selected concrete model package's source version, when admitted.
-    pub(crate) fn concrete_model_version(&self) -> Option<&str> {
-        self.concrete_model_version.as_deref()
     }
 
     /// The population rows, in source order.
@@ -1292,45 +1118,6 @@ impl RefinementDraft {
     /// The step rows, in source order.
     pub(crate) fn steps(&self) -> &[StepRowDraft] {
         &self.steps
-    }
-
-    /// Every authored step row's source region in source-row order.
-    pub(crate) fn step_sources(&self) -> &[RefinementStepSource] {
-        &self.step_sources
-    }
-
-    /// The protocol clause the step rows select (FR-136 "Selecting the
-    /// concrete protocol"); `None` for a model subject.
-    pub(crate) fn concrete_protocol(&self) -> Option<&NodeKey> {
-        self.concrete_protocol.as_ref()
-    }
-
-    /// The abstract model's `model_root` node (FSpec FR-375).
-    pub(crate) fn abstract_subject_node(&self) -> Option<&NodeKey> {
-        self.abstract_subject_node.as_ref()
-    }
-
-    /// The concrete model's `model_root` node (FSpec FR-375).
-    pub(crate) fn concrete_subject_node(&self) -> Option<&NodeKey> {
-        self.concrete_subject_node.as_ref()
-    }
-
-    /// The authored refinement declaration span.
-    pub(crate) fn declaration_span(&self) -> Span {
-        self.declaration_span
-    }
-
-    /// The complete checked class catalogs for a refinement whose subjects
-    /// contribute protocol or memory step classes. Model-only refinements
-    /// have no catalog.
-    pub(crate) fn class_catalog(&self) -> Option<&RefinementClassCatalog> {
-        self.class_catalog.as_ref()
-    }
-
-    /// The abstract protocol clause's node of a protocol subject, once it is
-    /// minted.
-    pub(crate) fn abstract_protocol(&self) -> Option<&NodeKey> {
-        self.abstract_protocol.as_ref()
     }
 
     /// The class catalog lowered to node keys, when every class node of it
@@ -1369,11 +1156,6 @@ impl RefinementDraft {
         &self.history
     }
 
-    /// The concrete fairness set `F_C`, with the origin of each member.
-    pub(crate) fn concrete_fairness(&self) -> &[RefinementFairness] {
-        &self.concrete_fairness
-    }
-
     /// The authored operation constraints of `F_C`.
     ///
     /// Scheduler members of a concrete protocol subject do not name model
@@ -1386,11 +1168,6 @@ impl RefinementDraft {
         self.concrete_fairness
             .iter()
             .filter_map(RefinementFairness::operation_constraint)
-    }
-
-    /// The abstract fairness set `F_A`, with the origin of each member.
-    pub(crate) fn abstract_fairness(&self) -> &[RefinementFairness] {
-        &self.abstract_fairness
     }
 
     /// The authored operation constraints of `F_A`.

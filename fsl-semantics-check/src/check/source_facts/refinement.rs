@@ -26,7 +26,7 @@ use fsl_foundation::Span;
 
 use crate::check::refinement::{
     KeyedClassCatalog, KeyedRefinementRows, RefinementClassCatalog, RefinementFairness,
-    RefinementStepSource, RowRoots, SimulationRoots,
+    RefinementStepSource, RowRoots,
 };
 use crate::check::step_simulation::StepSimulationEntry;
 use crate::check::{AbstractSide, AbstractStepClass, RefinementCause, RefinementRefusal};
@@ -71,9 +71,6 @@ impl StepFacts {
             .map(|roots| (roots.operation.0.clone(), roots.operation.1.as_str()))
     }
 
-    pub(crate) fn roots(&self) -> Option<&RowRoots> {
-        self.roots.as_ref()
-    }
 }
 
 /// The FSL-only facts of one checked refinement.
@@ -96,7 +93,6 @@ pub struct RefinementFacts {
     pub(crate) package_name: Option<String>,
     pub(crate) declaration_span: Span,
     pub(crate) requirement: Option<filament_semantic_value::provenance::OccurrenceKey>,
-    pub(crate) simulation: Option<SimulationRoots>,
     pub(crate) simulations: Vec<StepSimulationEntry>,
     pub(crate) rows: Vec<RowFacts>,
     pub(crate) steps: Vec<StepFacts>,
@@ -245,9 +241,6 @@ impl RefinementFacts {
         self.row_keys.as_ref()
     }
 
-    pub(crate) fn simulation_roots(&self) -> Option<&SimulationRoots> {
-        self.simulation.as_ref()
-    }
 }
 
 /// Every row expression of `refinement`, in the order `RefinementFacts::row`

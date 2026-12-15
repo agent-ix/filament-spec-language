@@ -67,7 +67,7 @@ use crate::family::CheckContext;
 use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::protocol::{
-    CheckedCase, CheckedChoice, CheckedLifetime, CheckedLoopProof, CheckedNodeBody, CheckedRepeat,
+    CheckedCase, CheckedChoice, CheckedLifetime, CheckedNodeBody, CheckedRepeat,
     CheckedReplicatedRole, CheckedScheduling, CheckedSlotBinder, CheckedSlots,
     CheckedTerminalMember, ProtocolNodeId,
 };
