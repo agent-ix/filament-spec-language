@@ -35,6 +35,7 @@ mod native_source_projection;
 mod native_workflow_family_cases;
 mod negotiation;
 mod override_members;
+mod operation_range_preconditions;
 #[path = "../../../tests/support/package_inputs_helpers.rs"]
 mod package_inputs_helpers;
 mod package_run;
