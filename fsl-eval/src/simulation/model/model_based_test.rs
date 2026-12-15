@@ -26,8 +26,10 @@ mod graph_reads;
 use graph_reads::{frame_by_anchor, function_name, operation_anchor, state_clause_of};
 mod capture_storage;
 mod plan_clause;
+mod timed_plan_clause;
 use plan_clause::{read_clause_with_boundary, ClauseBoundary, ModelTemporalLetters};
 pub use plan_clause::{read_plan_clause, read_prepared_plan_clause};
+pub use timed_plan_clause::read_timed_plan_clause;
 
 use crate::simulation::order::Expanded;
 use crate::simulation::{
@@ -4833,6 +4835,7 @@ fn temporal_result(
             node,
             capture_values: Vec::new(),
             selected_activation: None,
+            plan_stutter: false,
         };
         let mut meter = Meter::new(system.meter_limits());
         let outcome = if open {

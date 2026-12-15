@@ -80,28 +80,41 @@ impl TimedTrace {
     /// The trace whose position `i` has the stamp `stamps[i]`, refusing an
     /// empty trace, a negative stamp and a stamp below its predecessor.
     pub fn new(stamps: Vec<Rational>) -> Result<Self, TemporalRefusal> {
-        let zero = Rational::from_integer(Integer::zero());
-        let mut previous = &zero;
-        for (index, stamp) in stamps.iter().enumerate() {
-            if stamp < previous {
-                let position = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
-                return Err(if stamp < &zero {
-                    TemporalRefusal::NegativeStamp { position }
-                } else {
-                    TemporalRefusal::DecreasingStamp { position }
-                });
-            }
-            previous = stamp;
+        match Self::new_with_operations(stamps, |left, right| {
+            Ok::<_, std::convert::Infallible>(left.cmp(right))
+        }) {
+            Ok(result) => result,
+            Err(impossible) => match impossible {},
         }
-        if stamps.is_empty() {
-            return Err(TemporalRefusal::EmptyTrace);
+    }
+
+    /// Validate original stamps through the caller's native funding callback.
+    /// Ready stamp storage is moved, not copied or charged a second time.
+    ///
+    /// # Errors
+    /// Original native funding failure is separate from trace-shape refusal.
+    pub fn new_with_funding<E>(
+        stamps: Vec<Rational>,
+        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+    ) -> Result<Result<Self, TemporalRefusal>, filament_exact::ValueFundingError<E>> {
+        Self::new_with_operations(stamps, |left, right| {
+            left.compare_with_funding(right, before)
+        })
+    }
+
+    fn new_with_operations<E>(
+        stamps: Vec<Rational>,
+        compare: impl FnMut(&Rational, &Rational) -> Result<std::cmp::Ordering, E>,
+    ) -> Result<Result<Self, TemporalRefusal>, E> {
+        if let Some(refusal) = validate_stamps_with(&stamps, compare)? {
+            return Ok(Err(refusal));
         }
-        Ok(Self {
+        Ok(Ok(Self {
             stamps,
             through: None,
             looping: None,
             locked: None,
-        })
+        }))
     }
 
     /// The finite trace that ends in a time-lock at `stamp` (FR-416): time
@@ -150,30 +163,82 @@ impl TimedTrace {
         loop_delay: Rational,
     ) -> Result<Self, TemporalRefusal> {
         let trace = Self::new(stamps)?;
-        let start = usize::try_from(loop_start)
+        match Self::lasso_with_operations(
+            trace,
+            loop_start,
+            loop_delay,
+            |left, right| Ok::<_, std::convert::Infallible>(left.cmp(right)),
+            |left, right| Ok::<_, std::convert::Infallible>(left.add(right)),
+        ) {
+            Ok(result) => result,
+            Err(impossible) => match impossible {},
+        }
+    }
+
+    /// The same original timed lasso with funded numeric validation.
+    ///
+    /// # Errors
+    /// Original funding failure remains separate from the original refusal.
+    pub fn lasso_with_funding<E>(
+        stamps: Vec<Rational>,
+        loop_start: u64,
+        loop_delay: Rational,
+        before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+    ) -> Result<Result<Self, TemporalRefusal>, filament_exact::ValueFundingError<E>> {
+        let trace = match Self::new_with_funding(stamps, before)? {
+            Ok(trace) => trace,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let original = std::cell::RefCell::new(before);
+        Self::lasso_with_operations(
+            trace,
+            loop_start,
+            loop_delay,
+            |left, right| left.compare_with_funding(right, &mut **original.borrow_mut()),
+            |left, right| left.add_with_funding(right, &mut **original.borrow_mut()),
+        )
+    }
+
+    fn lasso_with_operations<E>(
+        trace: Self,
+        loop_start: u64,
+        loop_delay: Rational,
+        mut compare: impl FnMut(&Rational, &Rational) -> Result<std::cmp::Ordering, E>,
+        mut add: impl FnMut(&Rational, &Rational) -> Result<Rational, E>,
+    ) -> Result<Result<Self, TemporalRefusal>, E> {
+        let Some(start) = usize::try_from(loop_start)
             .ok()
             .filter(|start| *start < trace.stamps.len())
-            .ok_or(TemporalRefusal::EmptyLoop)?;
-        if loop_delay <= Rational::from_integer(Integer::zero()) {
-            return Err(TemporalRefusal::NonPositiveLoopDelay);
+        else {
+            return Ok(Err(TemporalRefusal::EmptyLoop));
+        };
+        if !compare(&loop_delay, &Rational::from_integer(Integer::zero()))?.is_gt() {
+            return Ok(Err(TemporalRefusal::NonPositiveLoopDelay));
         }
-        let reentry = trace.stamps[start].add(&loop_delay);
-        if trace.stamps.last().is_some_and(|last| &reentry < last) {
-            return Err(TemporalRefusal::LoopReentersBeforeLastStamp);
+        let reentry = add(&trace.stamps[start], &loop_delay)?;
+        if let Some(last) = trace.stamps.last() {
+            if compare(&reentry, last)?.is_lt() {
+                return Ok(Err(TemporalRefusal::LoopReentersBeforeLastStamp));
+            }
         }
-        Ok(Self {
+        Ok(Ok(Self {
             looping: Some(TimedLoop {
                 start,
                 delay: loop_delay,
             }),
             through: None,
             ..trace
-        })
+        }))
     }
 
     /// The time stamp of each represented position, in position order.
     pub fn stamps(&self) -> &[Rational] {
         &self.stamps
+    }
+
+    /// Recover ready original stamp storage after a borrowed clause reading.
+    pub fn into_stamps(self) -> Vec<Rational> {
+        self.stamps
     }
 
     /// Whether this is a timed lasso.
@@ -860,4 +925,24 @@ fn unrolled(
         stamps.extend(loop_stamps.iter().map(|stamp| stamp.add(&shift)));
     }
     Ok(stamps)
+}
+
+fn validate_stamps_with<E>(
+    stamps: &[Rational],
+    mut compare: impl FnMut(&Rational, &Rational) -> Result<std::cmp::Ordering, E>,
+) -> Result<Option<TemporalRefusal>, E> {
+    let zero = Rational::from_integer(Integer::zero());
+    let mut previous = &zero;
+    for (index, stamp) in stamps.iter().enumerate() {
+        if compare(stamp, previous)?.is_lt() {
+            let position = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
+            return Ok(Some(if compare(stamp, &zero)?.is_lt() {
+                TemporalRefusal::NegativeStamp { position }
+            } else {
+                TemporalRefusal::DecreasingStamp { position }
+            }));
+        }
+        previous = stamp;
+    }
+    Ok(stamps.is_empty().then_some(TemporalRefusal::EmptyTrace))
 }

@@ -376,3 +376,178 @@ pub fn copy_policy_stamps(
     }
     Err(PolicyStateError::Invalid)
 }
+
+/// Compare complete native state identities on the original plan session.
+///
+/// # Errors
+/// Original identity, accounting, allocation or cancellation condition.
+pub fn policy_states_equal(
+    system: &ModelSystem<'_>,
+    left: &ModelSimState,
+    right: &ModelSimState,
+    meter: &mut Meter,
+) -> Result<bool, PolicyStateError> {
+    let cancel = cancellation(system, meter);
+    let budget = Budget::new(meter);
+    let left = native(&budget, |admission| {
+        system.state_key_bytes_with_budget(left, IdentityLimits::default(), admission, &cancel)
+    })?;
+    let right = native(&budget, |admission| {
+        system.state_key_bytes_with_budget(right, IdentityLimits::default(), admission, &cancel)
+    })?;
+    budget
+        .compare_bytes(&left, &right)
+        .map(|order| order.is_eq())
+}
+
+/// Original native timed initial states, with their first admission stop.
+///
+/// # Errors
+/// Local funding failure remains separate from native initial construction.
+pub fn policy_timed_initial(
+    timed: &crate::simulation::model::TimedSystem<'_, '_>,
+) -> Result<
+    Result<Vec<crate::simulation::model::TimedState>, crate::simulation::ExpansionStop>,
+    PolicyStateError,
+> {
+    let stopped = std::cell::RefCell::new(None);
+    let mut admission = SystemAdmission::new(timed.system(), &stopped)?;
+    let cancel = {
+        let meter = timed.system().evaluation_meter();
+        cancellation(timed.system(), &meter)
+    };
+    let result = timed.initial_with_budget(IdentityLimits::default(), &mut admission, &cancel);
+    if let Some(original) = stopped.borrow_mut().take() {
+        return Err(original);
+    }
+    match result {
+        Ok(states) => Ok(Ok(states)),
+        Err(crate::simulation::model::ModelKeyExpansionError::Key(original)) => {
+            Err(PolicyStateError::NativeKey(original))
+        }
+        Err(crate::simulation::model::ModelKeyExpansionError::Expansion(original)) => {
+            Ok(Err(original))
+        }
+    }
+}
+
+/// Prove the original final state's native unbounded idle continuation.
+/// Primitive admissions release the original meter before native predicates
+/// evaluate on that same meter; no mutex guard spans native interpretation.
+///
+/// # Errors
+/// Native predicate stops are distinct from the original caller's funding stop.
+pub fn policy_plan_tail_diverges(
+    timed: &crate::simulation::model::TimedSystem<'_, '_>,
+    state: &crate::simulation::model::TimedState,
+) -> Result<Result<bool, crate::simulation::model::TimedStop>, PolicyStateError> {
+    let stopped = std::cell::RefCell::new(None);
+    let mut admission = SystemAdmission::new(timed.system(), &stopped)?;
+    let cancel = {
+        let meter = timed.system().evaluation_meter();
+        cancellation(timed.system(), &meter)
+    };
+    let result = timed.plan_tail_diverges_with_budget(
+        state,
+        IdentityLimits::default(),
+        &mut admission,
+        &cancel,
+        &mut |original| {
+            stopped
+                .borrow_mut()
+                .get_or_insert(PolicyStateError::NativeCopy(original));
+        },
+    );
+    if let Some(original) = stopped.borrow_mut().take() {
+        return Err(original);
+    }
+    result.map_err(PolicyStateError::NativeKey)
+}
+
+/// Move original funded stamps into the same timed trace constructor.
+/// A tail period is supplied only after native divergence has been proved.
+///
+/// # Errors
+/// Native funding failure is distinct from original trace validation refusal.
+pub fn policy_timed_trace(
+    system: &ModelSystem<'_>,
+    stamps: Vec<Rational>,
+    tail_period: Option<Rational>,
+    meter: &mut Meter,
+) -> Result<Result<crate::temporal::TimedTrace, crate::temporal::TemporalRefusal>, PolicyStateError>
+{
+    let cancel = cancellation(system, meter);
+    let budget = Budget::new(meter);
+    let mut before = |event| stamp_funding(&budget, &cancel, event);
+    let result = match tail_period {
+        Some(period) => {
+            let start = u64::try_from(stamps.len().saturating_sub(1))
+                .map_err(|_| PolicyStateError::Invalid)?;
+            crate::temporal::TimedTrace::lasso_with_funding(stamps, start, period, &mut before)
+        }
+        None => crate::temporal::TimedTrace::new_with_funding(stamps, &mut before),
+    };
+    result.map_err(stamp_native_failure)
+}
+
+/// A short loan of the existing model session, not a meter or allowance.
+/// Native predicates independently borrow that same session between primitive
+/// key admissions. Reuse Admission's mapping; typed-input preparation keeps
+/// wire's separate original-context adapter and firststop custody.
+struct SystemAdmission<'s, 'a> {
+    system: &'s ModelSystem<'a>,
+    stopped: &'s std::cell::RefCell<Option<PolicyStateError>>,
+}
+impl<'s, 'a> SystemAdmission<'s, 'a> {
+    fn new(
+        system: &'s ModelSystem<'a>,
+        stopped: &'s std::cell::RefCell<Option<PolicyStateError>>,
+    ) -> Result<Self, PolicyStateError> {
+        if !system.shares_evaluation_meter() {
+            return Err(PolicyStateError::Invalid);
+        }
+        Ok(Self { system, stopped })
+    }
+    fn with_original<T, E>(
+        &mut self,
+        operation: impl FnOnce(&mut Admission<'_, '_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut meter = self.system.evaluation_meter();
+        let budget = Budget::new(&mut meter);
+        let result = operation(&mut Admission(&budget));
+        if let Some(original) = budget.take_stopped() {
+            self.stopped.borrow_mut().get_or_insert(original);
+        }
+        result
+    }
+}
+impl Reservation for SystemAdmission<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        if self.stopped.borrow().is_some() {
+            return Err(ReservationDenied);
+        }
+        self.with_original(|original| original.reserve(bytes))
+    }
+}
+impl IntegerDecimalBudget for SystemAdmission<'_, '_> {
+    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        if self.stopped.borrow().is_some() {
+            return Err(ReservationDenied);
+        }
+        self.with_original(|original| original.work(units))
+    }
+}
+impl ModelKeyBudget for SystemAdmission<'_, '_> {
+    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
+        if self.stopped.borrow().is_some() {
+            return Err(ReservationDenied);
+        }
+        self.with_original(|original| original.integer(value))
+    }
+    fn owned_storage(&mut self, units: u128) -> Result<(), ModelKeyError> {
+        if self.stopped.borrow().is_some() {
+            return Err(ModelKeyError::Denied);
+        }
+        self.with_original(|original| original.owned_storage(units))
+    }
+}
