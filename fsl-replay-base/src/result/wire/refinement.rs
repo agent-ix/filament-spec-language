@@ -286,6 +286,16 @@ fn read_constraint(value: Value) -> Result<FairnessConstraint, Error> {
     Ok(serde_json::from_value::<FairnessRead>(value)?.typed())
 }
 
+fn matches_locus(failure: &Failure, locus: &UndefinedLocus) -> bool {
+    match (failure, locus) {
+        (Failure::Undefined { row, .. }, UndefinedLocus::Mapping(site)) => row == &site.row,
+        (Failure::UndefinedContract { clause, .. }, UndefinedLocus::Contract(actual)) => {
+            clause == actual
+        }
+        _ => false,
+    }
+}
+
 impl Site {
     #[implements("FR-072-AC-8")]
     fn of(site: &UndefinedSite) -> Result<Self, Error> {
@@ -325,10 +335,8 @@ impl Site {
         if failure.position() != Some(position) {
             return Err(Error::Shape(path));
         }
-        let locus = match (failure, self.locus) {
-            (Failure::Undefined { .. }, Locus::Mapping { row, object })
-                if self.transition.is_none() =>
-            {
+        let locus = match self.locus {
+            Locus::Mapping { row, object } if self.transition.is_none() => {
                 UndefinedLocus::Mapping(Box::new(MappingSite {
                     row: read_row(&row)?,
                     object: object.map(|object| ObjectKey {
@@ -337,11 +345,12 @@ impl Site {
                     }),
                 }))
             }
-            (Failure::UndefinedContract { .. }, Locus::Contract { clause }) => {
-                UndefinedLocus::Contract(clause)
-            }
-            _ => return Err(invalid()),
+            Locus::Contract { clause } => UndefinedLocus::Contract(clause),
+            Locus::Mapping { .. } => return Err(invalid()),
         };
+        if !matches_locus(failure, &locus) {
+            return Err(invalid());
+        }
         let time = self
             .time
             .map(|time| {
@@ -372,6 +381,9 @@ impl FailureObject {
     pub(super) fn of(evidence: &FailureEvidence) -> Result<Self, Error> {
         let failure = &evidence.failure;
         if let Some(evaluation) = &evidence.evaluation {
+            if !matches_locus(failure, &evaluation.site.locus) {
+                return Err(invalid());
+            }
             let site = Site::of(&evaluation.site)?;
             let reason = undefined_reason(&evaluation.cause).to_owned();
             if failure.position() != Some(evaluation.site.position)
@@ -380,21 +392,19 @@ impl FailureObject {
                 return Err(invalid());
             }
             let position = site.position.clone();
-            return match (failure, &site.locus) {
-                (Failure::Undefined { row, .. }, Locus::Mapping { .. }) => Ok(Self::Undefined {
+            return match failure {
+                Failure::Undefined { row, .. } => Ok(Self::Undefined {
                     position,
                     row: row_text(row)?,
                     site,
                     reason,
                 }),
-                (Failure::UndefinedContract { clause, .. }, Locus::Contract { .. }) => {
-                    Ok(Self::UndefinedContract {
-                        position,
-                        clause: clause.clone(),
-                        site,
-                        reason,
-                    })
-                }
+                Failure::UndefinedContract { clause, .. } => Ok(Self::UndefinedContract {
+                    position,
+                    clause: clause.clone(),
+                    site,
+                    reason,
+                }),
                 _ => Err(invalid()),
             };
         }

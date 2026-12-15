@@ -333,6 +333,50 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-072-AC-8", "FR-630-AC-15", "FSpec-FR-379-AC-15")]
+    fn failure_pair_requires_each_evaluation_to_name_its_own_row_or_clause() {
+        let contract = |name: &str| {
+            let mut value = mapping();
+            value.failure = RefinementFailure::UndefinedContract {
+                clause: name.into(),
+                position: 2,
+            };
+            value.evaluation.as_mut().unwrap().site.locus = UndefinedLocus::Contract(name.into());
+            value
+        };
+        let mut other = mapping();
+        let row = MappingRowRef::Object {
+            concrete_type: filament_checked::key::DeclarationKey {
+                package: "unit".into(),
+                node: "U".into(),
+            },
+        };
+        other.failure = RefinementFailure::Undefined {
+            position: 2,
+            row: row.clone(),
+        };
+        other.evaluation.as_mut().unwrap().site.locus =
+            UndefinedLocus::Mapping(Box::new(MappingSite { row, object: None }));
+        for (member, expected, recomputed) in [
+            ("row", mapping(), other),
+            ("clause", contract("guard"), contract("post")),
+        ] {
+            let mut wire = written(expected.clone(), recomputed.clone()).unwrap();
+            wire["disagreement"]["recomputed"]["where"]["locus"][member] =
+                wire["disagreement"]["expected"][member].clone();
+            assert!(RefinementReplayOutput::read_row(&wire).is_err(), "{wire}");
+
+            let mut wrong = expected;
+            wrong.failure = recomputed.failure.clone();
+            let cause = DisagreementCause::Failure {
+                expected: Box::new(wrong),
+                recomputed: Box::new(recomputed),
+            };
+            assert!(cause.to_json(None).is_err(), "{member}");
+        }
+    }
+
+    #[test]
     #[trace("FR-630-AC-15", "FSpec-FR-323-AC-53")]
     fn failure_pair_refuses_equal_evaluations() {
         assert!(written(mapping(), mapping()).is_err());
