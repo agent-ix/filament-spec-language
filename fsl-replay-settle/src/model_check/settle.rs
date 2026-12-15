@@ -427,6 +427,7 @@ fn record_of_value(
 /// All verdict and evidence fields move unchanged, and the converter retains
 /// its own admission policy. This transfer allocates nothing and supplies no
 /// diagnostic completion or provenance authority.
+#[implements("FR-226-AC-6", "FR-226-AC-16", "FR-1030-AC-13")]
 pub fn map_model_diagnostics<T: SubjectTransition, D, E>(
     record: ModelCheckRecord<T, D>,
     convert: impl FnOnce(Option<D>) -> Option<E>,
