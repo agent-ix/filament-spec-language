@@ -197,11 +197,11 @@ pub(crate) fn graph_parameters(
     accounting: &mut ItemAccounting,
     graph: &fsl_replay::StateGraphRecord,
 ) -> Result<(), AccountingError> {
-    accounting.set_method(exploration_method(&graph.value), graph.max_depth)?;
-    for (limit, value) in &graph.limits {
+    accounting.set_method(exploration_method(graph.value()), graph.max_depth())?;
+    for (limit, value) in graph.limits() {
         accounting.set_limit(limit.as_str(), *value)?;
     }
-    super::super::accounting::reached(accounting, graph.limit_reached)
+    super::super::accounting::reached(accounting, graph.limit_reached())
 }
 
 #[cfg(test)]
