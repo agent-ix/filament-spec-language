@@ -1061,7 +1061,7 @@ impl ModelBasedTestResult {
 #[derive(Debug, thiserror::Error)]
 pub enum ModelBasedTestError {
     /// The original authority, cache or evidence-construction invariant failed.
-    #[error(transparent)]
+    #[error("model-based invariant failed: {0:?}")]
     Fault(filament_semantic_value::catalog::InternalFault),
     /// Request validation at the admitted native preparation boundary.
     #[error(transparent)]
