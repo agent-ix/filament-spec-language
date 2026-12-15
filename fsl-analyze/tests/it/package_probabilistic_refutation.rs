@@ -14,7 +14,7 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use super::package_probabilistic_parity::read_package_claim;
+use super::package_probabilistic_parity::{assert_predicate_parity, read_package_claim};
 use crate::analyze_cli_support::{
     analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
@@ -702,24 +702,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             meter: &mut package_meter,
         })
         .expect("the package probability predicate evaluates");
-    assert!(matches!(
-        &expected.outcome,
-        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-            Value::Boolean(false)
-        ))
-    ));
-    assert_eq!(
-        format!("{:?}", actual.outcome),
-        format!("{:?}", expected.outcome)
-    );
-    assert_eq!(actual.location, expected.location);
-    assert!(!source_meter.admitted_charges().is_empty());
-    assert!(!source_meter.charge_log_truncated());
-    assert!(!package_meter.charge_log_truncated());
-    assert_eq!(
-        package_meter.admitted_charges(),
-        source_meter.admitted_charges()
-    );
+    assert_predicate_parity(&expected, &actual, &source_meter, &package_meter);
 
     let package = analyze(
         &ws.write(
