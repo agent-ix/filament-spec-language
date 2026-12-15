@@ -776,6 +776,58 @@ fn paid_unit_equality_copy_preserves_native_affine_and_compound_tables_at_bounds
     use filament_checked::node::NodeKind;
     use filament_semantic_value::declaration::EqualitySchedule;
 
+    fn cost_facts(bare: &BarePackage<'_>) {
+        use filament_contract_model::CheckedNodePathSegment;
+        use filament_exact::PathSegmentView;
+
+        let nodes = &bare.package().resolved_graph().nodes;
+        let paths: usize = nodes.iter().map(|node| node.node_id.path.len()).sum();
+        let copied_nodes: usize = nodes
+            .iter()
+            .flat_map(|node| &node.node_id.path)
+            .filter(|segment| matches!(segment, CheckedNodePathSegment::Node(_)))
+            .count();
+        let held = nodes.len() + 5 * paths;
+        eprintln!(
+            "UNIT_COST_FACTS nodes={} direct_paths={paths} direct_node_copies={copied_nodes} build_held={held} build_delta={} two_held_passes_delta={}",
+            nodes.len(), held + copied_nodes, 2 * held + copied_nodes
+        );
+        let mut large = 0;
+        for (index, node) in nodes.iter().enumerate() {
+            let key = bare
+                .node_key(&node.node_id)
+                .expect("original fixture native key");
+            let mut pending = vec![key.view()];
+            let (mut heads, mut segments, mut text) = (0_usize, 0_usize, 0_usize);
+            while let Some(view) = pending.pop() {
+                heads += 1;
+                text += view.package().len();
+                for segment in view.path() {
+                    segments += 1;
+                    match segment {
+                        PathSegmentView::Text(value) => text += value.len(),
+                        PathSegmentView::Node(child) => pending.push(child),
+                    }
+                }
+            }
+            // Each expanded head has one head visit and one terminal-path
+            // visit; each direct segment has one additional visit.
+            let visits = 2 * heads + segments;
+            let structure = 2 * visits;
+            let one = structure * (structure + text);
+            let charge = index * one;
+            if charge > LIMITS.work_units as usize {
+                eprintln!(
+                    "UNIT_COST_KEY index={index} heads={heads} segments={segments} visits={visits} text={text} structure={structure} one={one} entries={index} next={charge}"
+                );
+                large += 1;
+                if large == 3 {
+                    break;
+                }
+            }
+        }
+    }
+
     // These native checked functions exercise a selected affine conversion and
     // a genuine compound UnitId. Parsing, checking, emission and strict reading
     // produce the original admitted decisions; this fixture does not mint them.
@@ -866,6 +918,11 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     assert!(cause.next_charge > filament_exact::Integer::zero());
                     assert_eq!(cause.charge_point, filament_exact::ChargePoint::GraphEdge);
                     if capture == 0 {
+                        eprintln!(
+                            "UNIT_COST_DENIED consumed={} next={} refusal={:?}",
+                            cause.consumed, cause.next_charge, full.refusal
+                        );
+                        cost_facts(bare);
                         assert_eq!(cause.consumed, 5_372_691);
                         assert_eq!(
                             cause.next_charge,

@@ -379,11 +379,12 @@ fn a_subtype_value_at_a_supertype_slot_walks_as_the_source_walk_does() {
 /// declares are paid from the model's original normalization allowance and
 /// stop on the request's Cancel; no allowance is granted afresh. The exact
 /// allowance builds the input; one unit short refuses typed at the first
-/// unpaid charge; a tripped Cancel stops the declaration.
+/// unpaid charge; a tripped Cancel stops the original preparation.
 #[trace("FR-940-AC-67")]
 #[test]
 fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
     use fsl_eval::simulation::model::PendingPackageForm;
+    use fsl_package::input_preparation::InputPreparationStop;
     use fsl_semantics::model::observation::AdmissionFailure;
     let documents = with_snapshot(&package_fixture(|_| {}), &[]);
     with_bare(&documents, |bare| {
@@ -426,59 +427,88 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
 
         let tripped = Cancel::new();
         tripped.cancel(CancelCause::Requested);
+        let stopped = build(ceiling, &tripped);
+        let Err(PendingPackageForm::Preparation(failure)) = stopped else {
+            panic!("a tripped Cancel retains its original preparation carrier: {stopped:?}");
+        };
         assert!(
             matches!(
-                build(ceiling, &tripped),
-                Err(PendingPackageForm::Operations(_))
+                failure.stop(),
+                Some(InputPreparationStop::Cancelled(CancelCause::Requested))
             ),
-            "a tripped Cancel stops the declaration"
+            "{failure:?}"
         );
+        assert_eq!(failure.catalog().0.as_str(), "cancelled");
+        assert_eq!(failure.catalog().1, Some("requested"));
+        assert_eq!(tripped.tripped(), Some(CancelCause::Requested));
     });
 }
 
 /// FR-940-AC-67: the state-machine and process object types are charged to
 /// the invocation's cumulative native ledger before they are admitted. The
 /// exact native allowance builds the input; one unit short refuses as the
-/// world's native-join denial, whose first unpaid charge is the state-object
-/// type environment.
+/// original native-join denial, including the earlier timed-key preparation.
 #[trace("FR-940-AC-67")]
 #[test]
 fn the_state_object_types_pay_the_invocations_native_ledger() {
+    use filament_contract_model::{
+        CheckedTraversalBudgetError, NativeJoinChargeKind, NativeJoinLocusSource,
+    };
     use fsl_eval::simulation::model::PendingPackageForm;
+    use fsl_package::input_preparation::InputPreparationStop;
     let documents = with_snapshot(&package_fixture(|_| {}), &[]);
     with_bare(&documents, |bare| {
         let build = |work: u64| {
             let mut ledger = NativeJoinBudget::new(work, u64::MAX);
-            PackageModelInput::of_cancellable(
+            let result = PackageModelInput::of_cancellable(
                 bare,
                 &documents.packages,
                 ModelNormalizationLimits::default(),
                 &Cancel::new(),
                 Some(&mut ledger),
             )
-            .map(|_| ())
+            .map(|_| ());
+            (result, ledger)
         };
         let ceiling = 1_u64 << 40;
-        assert!(build(ceiling).is_ok());
+        assert!(build(ceiling).0.is_ok());
         let (mut low, mut high) = (0_u64, ceiling);
         while high - low > 1 {
             let middle = low + (high - low) / 2;
-            if build(middle).is_ok() {
+            if build(middle).0.is_ok() {
                 high = middle;
             } else {
                 low = middle;
             }
         }
-        match build(high - 1) {
-            Err(PendingPackageForm::World(failure)) => {
-                let fsl_package::BareSelectionFailure::NativeJoin(failure) = *failure else {
-                    panic!("one unit short is the native-join denial: {failure:?}")
-                };
-                let text = format!("{failure:?}");
-                assert!(text.contains("state-object-type-environment"), "{text}");
-            }
-            other => panic!("one unit short is the native-join denial: {other:?}"),
-        }
+        let (complete, complete_ledger) = build(high);
+        assert!(
+            complete.is_ok(),
+            "the exact allowance constructs the input: {complete:?}"
+        );
+        assert_eq!(complete_ledger.consumed().work, high);
+        let (stopped, original) = build(high - 1);
+        let Err(PendingPackageForm::Preparation(failure)) = stopped else {
+            panic!("one unit short retains the original preparation denial: {stopped:?}");
+        };
+        let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+            denied,
+            bound,
+            paid,
+            locus,
+        })) = failure.stop()
+        else {
+            panic!("the first unpaid native charge is retained: {failure:?}");
+        };
+        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+        assert_eq!(denied.amount, 1);
+        assert_eq!(bound, high - 1);
+        assert_eq!(paid, original.consumed());
+        assert_eq!(Some(denied), original.first_unpaid());
+        assert_eq!(Some(locus), original.first_unpaid_locus());
+        assert_eq!(u128::from(paid.work) + denied.amount, u128::from(high));
+        assert_eq!(locus.source, NativeJoinLocusSource::Package);
+        assert_eq!(locus.form, "timed-model-input");
     });
 }
 

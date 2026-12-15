@@ -347,11 +347,16 @@ fn the_model_check_input_over_a_stepping_source_object_is_refused() {
          workload W on O { weight O::step = 1; }\n",
     );
     through_the_route("source-object-probabilistic", &package, |bare| {
-        let Err(PendingPackageForm::Form { form, node }) =
-            PackageModelInput::of(bare, &packages(), ModelNormalizationLimits::default())
-        else {
-            panic!("the model-check input is refused");
-        };
+        let (form, node) =
+            match PackageModelInput::of(bare, &packages(), ModelNormalizationLimits::default()) {
+                Err(PendingPackageForm::Form { form, node }) => (form, node),
+                Err(other) => panic!("source-object intake returned another refusal: {other:?}"),
+                Ok(input) => panic!(
+                    "source-object intake returned Ok: model selections={}, state clauses={}",
+                    input.input().model_selections.len(),
+                    input.input().state_clauses.len()
+                ),
+            };
         assert_eq!(form, UnreadModelForm::SourceObject);
         assert_eq!(
             Some(&node),

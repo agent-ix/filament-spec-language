@@ -1531,9 +1531,10 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
 fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_representation() {
     let world = transported_clock_world();
     with_bare_system(&world, false, |system| {
-        let Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record)) = system
-        else {
-            panic!("a Bare package without a call model refuses");
+        let record = match system {
+            Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record)) => record,
+            Err(other) => panic!("Bare clock data returned another admission failure: {other:?}"),
+            Ok(_) => panic!("Bare clock data returned Ok without explicit with_call_model"),
         };
         assert_eq!(record.catalog.code(), "unknown_required_feature");
         assert_eq!(record.catalog.cause(), "unsupported-feature");
