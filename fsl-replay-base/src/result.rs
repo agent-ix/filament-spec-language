@@ -62,8 +62,8 @@ use ix_trace_rs::implements;
 /// assignments (a corpus counterexample), and settles
 /// `reproduced-without-witness`, never backend evidence (FR-072). `Hybrid`
 /// carries the FR-331 counterexample for a `state_clause` target.
-/// `ClaimFree` explicitly marks a plain call whose completed value supplies
-/// the verdict used for settlement; an empty `Input` remains a counterexample.
+/// `ClaimFree` has no source-selected observation for function replay.
+/// An empty `Input` remains a counterexample.
 // Protocol analysis evidence retains native witness identity. The source
 // keeps a shared handle so requests can retain it without cloning the evidence.
 #[derive(Clone)]
@@ -75,8 +75,8 @@ pub enum ReplaySource {
     /// violation, never backend evidence. Empty assignments do not change
     /// that counterexample claim.
     Input(Vec<CanonicalAssignment>),
-    /// Replay a plain call without a counterexample claim. This marker is
-    /// distinct from `Input`, including an empty assignment list.
+    /// A request without a counterexample claim. Function replay refuses
+    /// it with `SourceUnavailable` before argument binding.
     ClaimFree,
     /// An observed temporal counterexample, whose envelope carries its
     /// counterexample payload and checked-item identity (FR-331).

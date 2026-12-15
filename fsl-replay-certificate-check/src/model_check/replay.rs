@@ -411,7 +411,7 @@ fn native_join_refusal(
 
 /// Reconstruct with the invocation's original optional ledger and cancellation.
 /// The guard is released before the input retains the shared ledger handle.
-#[implements("FR-1051-AC-43")]
+#[implements("FR-1051-AC-43", "FR-531-AC-69")]
 pub(crate) fn package_model_input<'p>(
     bare: &'p fsl_package_read::bare::BarePackage<'p>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -433,6 +433,7 @@ pub(crate) fn package_model_input<'p>(
         guard.as_deref_mut(),
     )
     .map_err(|failure| match failure {
+        PendingPackageForm::ImportedUse(failure) => ReplayRefusal::ConsumingUse { failure },
         PendingPackageForm::Model(original) => ReplayRefusal::Admission(original),
         PendingPackageForm::Operations(original) => match &original.errors()[0].cause {
             fsl_semantics::check::AssemblyCause::TypeLimit(limit)

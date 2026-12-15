@@ -2503,7 +2503,7 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
 
 /// Classify the original dependency-input refusal after its native owner has
 /// attached the diagnostic from the same cumulative ledger that refused it.
-#[implements("FR-630-AC-13", "FR-940-AC-76")]
+#[implements("FR-630-AC-13", "FR-940-AC-76", "FR-531-AC-69")]
 fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Refusal {
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_replay::ProtocolSystemsRefusal;
@@ -2523,6 +2523,7 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
         ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
             PendingPackageForm::InvalidBinding => Refusal::Failed(
                 CatalogCode::new("invalid_model_binding", "malformed-declaration")),
+            PendingPackageForm::ImportedUse(failure) => Refusal::Failed(failure.catalog_code()),
             PendingPackageForm::Preparation(failure) => preparation_refusal(failure),
             PendingPackageForm::Task(failure) => match failure.as_ref() {
                 fsl_package::TaskInputRefusal::Preparation(stop) => preparation_refusal(

@@ -27,7 +27,7 @@ use super::{
     pre_observations, text_limits, text_of, transition_of, FrameRefused, OrderedResults, Run,
 };
 use crate::simulation::expansion::{Expansion, ExpansionStop};
-use crate::simulation::model::contracts::{conjunction, Conjunction};
+use crate::simulation::model::contracts::{conjunction, requires, Conjunction};
 use crate::simulation::model::domain::{Domain, Odometer};
 use crate::simulation::model::encode::{declaration_text, reference_enc};
 use crate::simulation::model::walk::{expand_state, rows_of, stop, walk_of};
@@ -306,6 +306,7 @@ impl ModelSystem<'_> {
     /// An [`ExpansionStop`] when a clause cannot be evaluated: a spent
     /// evaluation meter, or a broken invariant (a receiver that is no object
     /// of `pre`, or an operation the receiver's type does not have).
+    #[implements("FR-940-AC-85")]
     pub fn judge_application(
         &self,
         request: &AbstractApplication<'_>,
@@ -346,9 +347,7 @@ impl ModelSystem<'_> {
                 .map(|domain| domain.as_ref().map_or(1, Domain::len))
                 .collect(),
         );
-        let selected = walk.selected(row, application, |_| true);
-        let preconditions = selected.preconditions;
-        let postconditions = selected.postconditions;
+        let selected = walk.model_selected(row, application, |_| true);
         let mut judged = Vec::new();
         let frames = super::ArgumentFrames::default();
         while let Some(digits) = arguments.next_digits() {
@@ -379,14 +378,14 @@ impl ModelSystem<'_> {
                 self_population: None,
                 transition: &transition,
                 transition_bytes: &transition_bytes,
-                postconditions: &postconditions,
-                operation_postconditions: &[],
+                postconditions: &selected.postconditions,
+                operation_postconditions: &selected.operation_postconditions,
                 footprint: None,
                 references: super::reference_arguments(&args),
                 result_order_cache: RefCell::new(None),
                 frames: &frames,
             };
-            let judgement = run.judge(&preconditions, request)?;
+            let judgement = run.judge(&selected, request)?;
             judged.push(Judged {
                 transition,
                 judgement,
@@ -399,14 +398,24 @@ impl ModelSystem<'_> {
 impl Run<'_, '_, '_> {
     /// This application's three checks over `request.post`, in the order
     /// expansion makes them (FR-120 "Post-states").
+    #[implements("FR-940-AC-85")]
     fn judge(
         &self,
-        preconditions: &[&super::ClauseInfo],
+        selected: &super::Selected<'_>,
         request: &AbstractApplication<'_>,
     ) -> Result<Judgement, ExpansionStop> {
-        match conjunction(self.walk, preconditions, |info| {
+        let ordinary = conjunction(self.walk, &selected.preconditions, |info| {
             Ok(pre_observations(self.walk, info, self.row, self.args))
-        })? {
+        })?;
+        match requires(
+            self.walk,
+            &selected.operation_preconditions,
+            self.row,
+            self.args,
+            self.self_population.as_ref(),
+            Default::default(),
+            ordinary,
+        )? {
             Conjunction::True => {}
             Conjunction::DiagnosticUndecided(original) => {
                 return Err(self.walk.stop_diagnostic_clause(original));

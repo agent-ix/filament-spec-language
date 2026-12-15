@@ -4,10 +4,32 @@
 use super::*;
 use ix_trace_rs::implements;
 
+/// Missing package forms can still use source settlement. An imported use
+/// refusal or a preparation failure is final, including codec errors that
+/// have no native stop.
+#[implements("FR-531-AC-69", "FR-940-AC-67")]
+pub(super) fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
+    use fsl_eval::simulation::model::PendingPackageForm;
+    match failure {
+        PackageRunError::Pending(_) => true,
+        PackageRunError::Input(
+            PendingPackageForm::InvalidBinding
+            | PendingPackageForm::ImportedUse(_)
+            | PendingPackageForm::Preparation(_),
+        ) => false,
+        PackageRunError::Input(PendingPackageForm::World(failure)) => {
+            !matches!(failure.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(_))
+        }
+        PackageRunError::Input(_) => true,
+        _ => false,
+    }
+}
+
 /// Retain the original admission, limit or invariant class of an input that
 /// could not rebuild from the admitted package.
 #[implements("FR-1044-AC-16", "FR-940-AC-76")]
 #[implements("FR-753-AC-11")]
+#[implements("FR-531-AC-69")]
 pub(in crate::command) fn package_input_refusal(
     refusal: fsl_eval::simulation::model::PendingPackageForm,
     package: &str,
@@ -21,6 +43,9 @@ pub(in crate::command) fn package_input_refusal(
             pointer: Some("/package".to_owned()),
             message,
         },
+        PendingPackageForm::ImportedUse(failure) => reference_output_cause(Box::new(
+            fsl_replay::ReferenceOutputError::UseSource(failure),
+        )),
         PendingPackageForm::Preparation(failure) => preparation_cause(*failure),
         PendingPackageForm::Task(failure) => match *failure {
             fsl_package::TaskInputRefusal::Preparation(failure) => {
@@ -143,5 +168,83 @@ pub(in crate::command) fn preparation_cause(
         cause: cause.map(str::to_owned),
         pointer: None,
         message,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use fsl_eval::simulation::model::PendingPackageForm;
+    use fsl_package::input_preparation::InputPreparation;
+    use ix_trace_rs::trace;
+
+    fn codec_resource_failures_are_terminal_but_missing_forms_allow_source() {
+        use fsl_package::input_preparation::InputPreparationFailure;
+        use fsl_package_base::wire_id::WireGraphPreparationError as Codec;
+
+        let allocation = Vec::<u8>::new().try_reserve(usize::MAX).unwrap_err();
+        for codec in [Codec::Allocation(allocation), Codec::SizeOverflow] {
+            let failure = InputPreparationFailure::Codec(codec);
+            assert!(failure.stop().is_none());
+            let original = failure.to_string();
+            let error = PackageRunError::Input(PendingPackageForm::Preparation(Box::new(failure)));
+            assert!(!admitted_forms_do_not_cover(&error));
+            let RunCause::AnalyzePackage {
+                code,
+                cause,
+                message,
+                ..
+            } = package_run_cause(error, "test")
+            else {
+                panic!("codec failures must retain their package cause");
+            };
+            assert_eq!(code, fsl_foundation::Code::ResourceExhausted);
+            assert_eq!(cause, None);
+            assert_eq!(message, original);
+        }
+
+        let missing = PackageRunError::Input(PendingPackageForm::Form {
+            form: fsl_package::UnreadModelForm::TimedGuardFamilies,
+            node: fsl_package::CheckedNodeId {
+                package: "test".into(),
+                path: Vec::new(),
+                ordinal: 1,
+            },
+        });
+        assert!(admitted_forms_do_not_cover(&missing));
+    }
+
+    #[test]
+    #[trace("FR-531-AC-69", "FR-940-AC-67")]
+    fn imported_use_and_preparation_stops_never_retry_over_source() {
+        let cancel = filament_exact::Cancel::new();
+        let mut budget = NativeJoinBudget::new(1, 1);
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "imported-operation-clauses",
+        };
+        let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
+        input.work(1).unwrap();
+        let stop = input.work(1).unwrap_err();
+        let denial = PackageRunError::Input(PendingPackageForm::Preparation(Box::new(stop.into())));
+        assert!(!admitted_forms_do_not_cover(&denial));
+        assert_eq!(
+            package_run_cause(denial, "test").code().as_str(),
+            "stage_limit_exceeded"
+        );
+
+        let failure = PackageRunError::Input(PendingPackageForm::ImportedUse(Box::new(
+            fsl_package::UseSourceRefusal::SizeOverflow,
+        )));
+        assert!(!admitted_forms_do_not_cover(&failure));
+        let RunCause::AnalyzePackage { cause, pointer, .. } = package_run_cause(failure, "test")
+        else {
+            panic!("imported consuming-use failure must retain its package cause");
+        };
+        assert_eq!(cause.as_deref(), Some("size-overflow"));
+        assert_eq!(pointer.as_deref(), Some("/checked_term_data/use_locations"));
+
+        codec_resource_failures_are_terminal_but_missing_forms_allow_source();
     }
 }
