@@ -48,6 +48,17 @@ pub use settling::hybrid_plugin_proof_record;
 ///
 /// Raw observations have a different, non-promotable owner.
 ///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::result::ReplayResult;
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn supplied(replay: ReplayResult) {
+///     let _ = TerminalRecord::new(RequestIndex::new(0), BackendId::new("caller"), replay);
+/// }
+/// ```
+///
 /// ```
 /// use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue};
 /// use fsl_foundation::{BackendId, RequestIndex};

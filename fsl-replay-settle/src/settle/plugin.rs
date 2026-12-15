@@ -15,15 +15,38 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
-/// A plugin counterexample settled by its S6a replay as canonical
-/// assignments (`ReplaySource::Input`). A reproduced violation settles
+/// Independently replay one original plugin request as canonical assignments
+/// (`ReplaySource::Input`). A reproduced violation settles
 /// `refuted`, naming `plugin` and keeping the replay result; a replay
 /// that did not reproduce it settles `inconclusive` with `replay-parity`;
 /// a refusal settles through `TerminalValue`'s `From<&ReplayRefusal>`. A
 /// witness-arm result is not a plugin counterexample's replay and
 /// settles `failed`.
+///
+/// Caller-produced replay results cannot issue native standing.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::settle::plugin_counterexample_record;
+/// use fsl_replay_base::result::ReplayResult;
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn supplied(result: ReplayResult) {
+///     let _ = plugin_counterexample_record(RequestIndex::new(0), BackendId::new("plugin"), Ok(result));
+/// }
+/// ```
 #[implements("FR-289-AC-4", "FR-289-AC-5", "FR-289-AC-6")]
 pub fn plugin_counterexample_record(
+    request_index: RequestIndex,
+    plugin: BackendId,
+    job: fsl_replay_engine::execute::ReplayJob<'_>,
+) -> TerminalRecord {
+    record_plugin_replay(request_index, plugin, fsl_replay_engine::execute::replay(job))
+}
+
+/// Fold only the result produced by this owner's replay. Raw result mapping
+/// stays private, including when a client enables test support.
+pub(crate) fn record_plugin_replay(
     request_index: RequestIndex,
     plugin: BackendId,
     replay: Result<ReplayResult, ReplayRefusal>,

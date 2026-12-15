@@ -2336,7 +2336,12 @@ impl<A> TerminalStorage<A> {
         self
     }
 
-    /// Build a refuted terminal record from a replay result that reproduced
+}
+
+impl TerminalStorage<core::convert::Infallible> {
+    /// Build an observational record from supplied replay observations.
+    /// This cannot construct the native settlement owner.
+    /// A replay result that reproduced
     /// a violation.  The backend identity is required evidence for the
     /// producing provider; a replay that did not settle `violation` is
     /// refused rather than being relabelled as `refuted`.
@@ -2395,6 +2400,9 @@ impl<A> TerminalStorage<A> {
         })
     }
 
+}
+
+impl<A> TerminalStorage<A> {
     /// Build a proved record with the producing backend identity and the
     /// number of successful checks that established the proof.
     pub fn proved(request_index: RequestIndex, backend: BackendId, success_checks: u32) -> Self {

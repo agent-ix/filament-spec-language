@@ -1002,9 +1002,17 @@ fn settle(
 ) -> TerminalRecord {
     match context.request(key, bounds, &plugin(), assignments) {
         Ok(wire) => {
-            let replayed =
-                crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
-            plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed)
+            let packages = crate::replay_packages::package_input_for_wire(&wire);
+            let limits = ReplayLimits::default();
+            let mut output = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: wire.accounting_limits.work_units,
+                    output_bytes: u64::MAX,
+                },
+            );
+            let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
+            plugin_counterexample_record(RequestIndex::new(0), plugin(),
+                fsl_replay_engine::execute::ReplayJob::new(request, &packages, limits, &mut output))
         }
         Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
     }
@@ -1012,7 +1020,7 @@ fn settle(
 
 /// FR-290-AC-12 and the QSL-977 correctness fix: a value-validity item is not
 /// replayed as the owning function's predicate but as its application claim.
-#[trace("TC-774", "FR-290-AC-12")]
+#[trace("TC-774", "FR-290-AC-12", "FR-289-AC-3", "FR-289-AC-4")]
 #[test]
 fn tc_774_function_contract_and_application_items_replay() {
     let fixture = fixture();
