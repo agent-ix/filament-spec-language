@@ -1874,6 +1874,7 @@ fn replay_terminal_stutter(
 #[implements("FR-145-AC-2")]
 #[implements("FR-145-AC-9")]
 #[implements("FR-145-AC-10")]
+#[implements("FR-145-AC-11")]
 fn replay_lasso(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -2456,6 +2457,7 @@ fn timed_loop_segments(
 /// Replay FR-148's fairness-independent observable divergence check over the
 /// same protocol candidate sets and the concrete lasso.
 #[implements("FR-148-AC-5")]
+#[implements("FR-145-AC-10", "FR-145-AC-11")]
 fn replay_protocol_divergence(
     refinement: &dyn RefinementRead,
     protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
@@ -2505,6 +2507,7 @@ fn replay_protocol_divergence(
     }))
 }
 
+#[implements("FR-145-AC-10")]
 fn expansion_stop(
     protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     stop: fsl_eval::simulation::ExpansionStop,

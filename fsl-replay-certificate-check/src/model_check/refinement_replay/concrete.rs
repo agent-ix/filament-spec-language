@@ -191,6 +191,7 @@ fn reexecute_protocol<M: MemoryModel>(
 
 /// Liveness reads the already admitted concrete alphabet and fairness set
 /// only after FR-148's safety product has excluded observable divergence.
+#[implements("FR-145-AC-11")]
 pub(super) fn check_fairness(
     owner: &AbstractProtocolSystem<'_>,
     trace: &TemporalCounterexample<ConcreteTransition>,
