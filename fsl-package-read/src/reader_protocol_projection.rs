@@ -38,7 +38,7 @@ use filament_contract_model::{
     OperationModeKind, ScalarTypeForm, ValueForm,
 };
 use filament_exact::{
-    admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, ScalarLimits, TextPayload,
+    admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, TextPayload,
     Timestamp, Uuid, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
@@ -7892,7 +7892,7 @@ fn literal_value_using(
     value: filament_contract_model::CheckedLiteralValue<'_>,
     type_id: &CheckedNodeId,
     index: &WireIndex<'_>,
-    native_meter: Option<&mut Meter>,
+    native_meter: Option<&mut dyn preparation::caller::LiteralOwner>,
     preparation: Option<&dyn ReaderProvision>,
 ) -> Option<Result<Value, fsl_foundation::budget::DiagnosticStop>> {
     use filament_contract_model::CheckedLiteralValue as Literal;
@@ -7918,8 +7918,7 @@ fn literal_value_using(
                 (Some(meter), Some(caller)) => {
                     // A denial has already moved its original cause into the
                     // enclosing caller; None only unwinds to that boundary.
-                    preparation::rational::construct(&numerator, &denominator, meter, caller)
-                        .ok()??
+                    meter.rational(&numerator, &denominator, caller).ok()??
                 }
                 (None, None) => filament_exact::Rational::new(numerator, denominator).ok()?,
                 _ => unreachable!("paid literal preparation borrows both original capabilities"),
@@ -7988,26 +7987,13 @@ fn literal_value_using(
                 (Some(meter), Some(caller)) => {
                     // Native reserved admission MOVES this runtime payload;
                     // its initialization callback pays only actual owned UTF8.
-                    let text =
-                        preparation::text::construct(value, text_type, meter, caller).ok()?;
+                    let text = meter.text(value, text_type, caller).ok()?;
                     return Some(Ok(Value::Text(text)));
                 }
                 (None, None) => {
                     // Preserve the original ordinary constructor/meter route.
                     let payload = TextPayload::from_utf8(value.as_bytes()).ok()?;
-                    let mut meter = Meter::new(ScalarLimits {
-                        integer_bits: u64::MAX,
-                        decimal_digits: u64::MAX,
-                        scale_expansion: u64::MAX,
-                        text_input_bytes: u64::MAX,
-                        text_scalars: u64::MAX,
-                        normalized_scalars: u64::MAX,
-                        unit_edges: u64::MAX,
-                        value_occurrences: u64::MAX,
-                        work_units: u64::MAX,
-                        result_units: u64::MAX,
-                        projection_bytes: 0,
-                    });
+                    let mut meter = preparation::text::literal_meter();
                     literal_text(&payload, text_type, &mut meter)
                 }
                 _ => unreachable!("paid literal preparation borrows both original capabilities"),

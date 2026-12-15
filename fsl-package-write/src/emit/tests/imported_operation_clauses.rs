@@ -240,7 +240,6 @@ fn declarations_from(
 
 #[test]
 #[trace(
-    "FR-940-AC-85",
     "FR-105-AC-20",
     "FR-105-AC-21",
     "FSpec-FR-341-AC-21",
@@ -753,7 +752,7 @@ fn imported_operation_clauses_preserve_string_equality_facts_and_generated_type_
     }
 }
 
-/// TC-3310. Equal bodies with distinct roots keep both original locations.
+/// Equal bodies with distinct roots keep both original locations.
 fn assert_imported_projection(
     emission: &Emission,
     admitted: &filament_contract_model::CheckedPackageV2,
@@ -812,7 +811,12 @@ fn assert_imported_projection(
         bare.imported_operation_clauses(&model, &world, &keys, &mut preparation)
     };
     let cancel = Cancel::new();
-    let clauses = read(Some(&mut budget), &cancel).unwrap();
+    let mut funded = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    NODE_PREFIX.set(None);
+    let clauses = filament_contract_model::with_native_budget_observer(observe_projection, || {
+        read(Some(&mut funded), &cancel)
+    })
+    .unwrap();
     assert_eq!(clauses.len(), 3);
     for (kind, position, name) in [
         (OperationClauseKind::Requires, 1, "ZBefore"),
@@ -864,6 +868,43 @@ fn assert_imported_projection(
             );
         }
     }
+    let (work, storage) = NODE_PREFIX
+        .take()
+        .expect("the slot builder projects a real body node");
+    for (work_limit, storage_limit, expected, amount) in [
+        (work, u64::MAX, NativeJoinChargeKind::Work, 1),
+        (
+            u64::MAX,
+            storage,
+            NativeJoinChargeKind::Storage,
+            PROJECTED_BYTES,
+        ),
+    ] {
+        let mut limited = NativeJoinBudget::new(work_limit, storage_limit);
+        let Err(ImportedClauseFailure::Preparation(failure)) = read(Some(&mut limited), &cancel)
+        else {
+            panic!("an unpaid body node cannot enter the projection")
+        };
+        let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+            denied,
+            paid,
+            locus,
+            ..
+        })) = failure.stop()
+        else {
+            panic!("the node refusal retains the original owner")
+        };
+        assert_eq!(locus.form, "imported-clause-projection");
+        assert_eq!(denied.kind, expected);
+        assert_eq!(denied.amount, amount);
+        assert_eq!(limited.first_unpaid(), Some(denied));
+        assert_eq!(paid, limited.consumed());
+        assert_eq!(
+            paid.work,
+            work + u64::from(expected == NativeJoinChargeKind::Storage)
+        );
+        assert_eq!(paid.storage, storage);
+    }
     for (work, storage, expected) in [
         (0, u64::MAX, NativeJoinChargeKind::Work),
         (u64::MAX, 0, NativeJoinChargeKind::Storage),
@@ -892,4 +933,34 @@ fn assert_imported_projection(
         failure.stop(),
         Some(InputPreparationStop::Cancelled(CancelCause::Requested))
     );
+}
+
+const PROJECTED_BYTES: u128 = std::mem::size_of::<
+    fsl_package_read::reader_protocol_projection::ReaderProjectedNode,
+>() as u128;
+
+thread_local! {
+    static NODE_PREFIX: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+    static LAST_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Observe the original builder's work immediately preceding its first body
+/// node storage request. Index construction and binder setup have succeeded.
+fn observe_projection(event: filament_contract_model::NativeBudgetEvent) {
+    use filament_contract_model::NativeBudgetResource;
+    if !event.admitted
+        || NODE_PREFIX.get().is_some()
+        || event
+            .locus
+            .is_none_or(|locus| locus.form != "imported-clause-projection")
+    {
+        return;
+    }
+    match event.resource {
+        NativeBudgetResource::Work if event.amount == 1 => LAST_WORK.set(event.consumed_before),
+        NativeBudgetResource::LogicalStorage if event.amount == PROJECTED_BYTES => {
+            NODE_PREFIX.set(Some((LAST_WORK.get(), event.consumed_before)));
+        }
+        _ => {}
+    }
 }

@@ -183,7 +183,7 @@ impl BarePackage<'_> {
                 kind,
                 position,
             };
-            let (binders, mut parameters) = self.imported_binders(members, graph, preparation)?;
+            let mut frame = self.imported_binders(members, graph, preparation)?;
             let root = graph
                 .try_key_native(body, preparation)
                 .map_err(InputPreparationFailure::from)?;
@@ -192,7 +192,7 @@ impl BarePackage<'_> {
                 graph,
                 world,
                 &root,
-                &binders,
+                &mut frame,
                 owner.clone(),
                 preparation,
             )?;
@@ -203,10 +203,7 @@ impl BarePackage<'_> {
                 slot: CheckedUseLocationSlot::StateCondition,
             };
             projection.pair_visits(self.package(), &use_root, preparation, owner, &mut graph)?;
-            for ((_, slot), binder) in parameters.iter_mut().zip(&binders) {
-                preparation.work(1)?;
-                *slot = projection.local_slot(binder).ok_or_else(malformed)?;
-            }
+            let (binders, parameters) = frame;
             clauses.push(BareImportedOperationClause {
                 operation,
                 declaring,
@@ -312,7 +309,7 @@ impl BarePackage<'_> {
         graph: &WireGraph,
         world: &crate::BareWorld,
         root: &NodeKey,
-        keys: &[NodeKey],
+        frame: &mut ImportedBinders,
         owner: ExpressionOwner,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<ReaderProtocolProjection, ImportedClauseFailure> {
@@ -329,17 +326,56 @@ impl BarePackage<'_> {
             &lookup,
         )?
         .with_populations_prepared(self)?;
-        let result = walker.project_term(root, keys, owner);
+        let result = crate::reader_protocol_projection::preparation::caller::with_input(
+            &context,
+            |caller| {
+                let (keys, parameters) = frame;
+                let projection = walker.project_term_with(root, keys, 0, owner, caller)?;
+                if projection
+                    .has_unrepresented_types_with(world.types(), caller)
+                    .map_err(|_| caller.stopped())?
+                {
+                    let key = caller.copy_key(root).map_err(|_| caller.stopped())?;
+                    return Err(BareSelectionFailure::Unsupported(Box::new(
+                        UnsupportedView::missing_type(self.package().name(), key),
+                    ))
+                    .into());
+                }
+                for ((_, slot), binder) in parameters.iter_mut().zip(keys) {
+                    *slot = projection
+                        .local_slot_with(binder, caller)
+                        .map_err(|_| caller.stopped())?
+                        .ok_or_else(|| fault("imported-clause-binder-has-a-local-slot"))?;
+                }
+                Ok(projection)
+            },
+        );
+        if let Some(stop) = context.borrow().first_stop() {
+            return Err(stop.into());
+        }
         if let Some(failure) = lookup.take_failure() {
             return Err(failure.into());
         }
-        let projection = result.map_err(walk_failure)?;
-        if projection.has_unrepresented_types(world.types()) {
-            return Err(BareSelectionFailure::Unsupported(Box::new(
-                UnsupportedView::missing_type(self.package().name(), root.clone()),
-            ))
-            .into());
-        }
-        Ok(projection)
+        result.map_err(|failure| match failure {
+            BareProtocolPreparationError::Selection(selection) => selection.into(),
+            BareProtocolPreparationError::Identity(error) => {
+                InputPreparationFailure::Codec(error).into()
+            }
+            BareProtocolPreparationError::Native(stop) => match *stop {
+                fsl_foundation::budget::DiagnosticStop::Allocation { requested } => {
+                    // The reserved Rational literal kernel reports its integer
+                    // limb allocation by requested bytes, without a Vec error.
+                    InputPreparationFailure::Codec(WireGraphPreparationError::Integer(
+                        filament_exact::IntegerReserveError::Allocation { requested },
+                    ))
+                    .into()
+                }
+                fsl_foundation::budget::DiagnosticStop::Fault(original) => {
+                    BareSelectionFailure::from(SlotSelectionFailure::Fault(original)).into()
+                }
+                _ => fault("imported-clause-literal-is-admitted").into(),
+            },
+            BareProtocolPreparationError::ForeignWorld => malformed(),
+        })
     }
 }
