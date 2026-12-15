@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native allocation refusal of the same history read on both routes.
 
-use filament_checked::node::NodeKind;
-use filament_exact::Cancel;
+use filament_checked::node::{CheckedLiteral, NodeKind};
+use filament_exact::{Cancel, Value};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_eval::simulation::model::{
@@ -17,7 +17,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use super::{certified, run, run_package, with_package_history};
-use crate::refinement_aux::{register_history, Shape, Unit, World, LAST, UNLIMITED};
+use crate::refinement_aux::{register_history, Unit, World, LAST, UNLIMITED};
 use crate::refinement_auxiliary::{history_row, register_key};
 
 #[global_allocator]
@@ -130,10 +130,10 @@ fn assert_route(
 #[trace("FR-138-AC-11")]
 #[test]
 fn register_history_preserves_the_native_allocation_refusal_on_both_routes() {
-    let unit = Unit::registers(&["r"], &["r"], Shape::Heap);
+    let unit = Unit::register();
     let world = unit.world(&register_history(&format!(
         "{LAST}\nhistory Impl::Register.captured : Int[0, 1] = 0 {{\n\
-         on Impl::Register::write : self.payload mod 2;\n\
+         on Impl::Register::write : 340282366920938463463374607431768211456 mod (x + 2);\n\
          }}"
     )));
     let SafetyOutcome::Holds { certificate, .. } = run(&world) else {
@@ -149,8 +149,10 @@ fn register_history_preserves_the_native_allocation_refusal_on_both_routes() {
     let expected = loop {
         let node = pending
             .pop()
-            .expect("the history update reads its authored attribute");
-        if matches!(node.kind(), NodeKind::Attribute { .. }) {
+            .expect("the history update reads its authored integer");
+        if matches!(node.kind(), NodeKind::Literal(CheckedLiteral(Value::Integer(value)))
+            if value.copy_footprint().bytes > 0)
+        {
             break node.location();
         }
         pending.extend(node.children_iter());

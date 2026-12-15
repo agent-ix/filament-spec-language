@@ -102,8 +102,6 @@ pub enum Shape {
     Subtype,
     /// Also a non-mutating `peek` operation, for an infinite stutter loop.
     Peeker,
-    /// Also a frozen heap-backed integer field.
-    Heap,
 }
 
 /// The operations of the concrete `Register`.
@@ -132,7 +130,6 @@ fn concrete_register_operations(package: &str, shape: Shape) -> Vec<Json> {
 
 const REGISTER_SPEC: &str = "example/register-spec";
 const REGISTER_IMPL: &str = "example/register-impl";
-const HEAP_VALUE: &str = "340282366920938463463374607431768211456";
 const COUNTER_SPEC: &str = "example/halting-spec";
 const COUNTER_IMPL: &str = "example/halting-impl";
 const PAIR_SPEC: &str = "example/pair-spec";
@@ -191,23 +188,6 @@ impl Unit {
         };
         let concrete = {
             let package = REGISTER_IMPL;
-            let mut fields = vec![single(package, "Register", "value", &bit(package))];
-            let heap = (shape == Shape::Heap).then(|| {
-                fields.push(single(
-                    package,
-                    "Register",
-                    "payload",
-                    &node(package, "Heap"),
-                ));
-                let mut heap = bounded(package, "Heap", 1);
-                for constraint in heap["constraints"]
-                    .as_array_mut()
-                    .expect("integer constraints")
-                {
-                    constraint["operands"]["value"] = json!(HEAP_VALUE);
-                }
-                heap
-            });
             document(
                 package,
                 vec![
@@ -215,7 +195,7 @@ impl Unit {
                     object_type(
                         package,
                         "Register",
-                        fields,
+                        vec![single(package, "Register", "value", &bit(package))],
                         concrete_register_operations(package, shape),
                     ),
                     // A type no refinement row names, for a clause about a
@@ -223,7 +203,6 @@ impl Unit {
                     object_type(package, "Other", Vec::new(), Vec::new()),
                 ]
                 .into_iter()
-                .chain(heap)
                 .chain((shape == Shape::Subtype).then(|| {
                     let mut sub = object_type(
                         package,
@@ -245,10 +224,6 @@ impl Unit {
                 }],
             )
         };
-        let mut concrete_initial = json!({"value": integer_field(0)});
-        if shape == Shape::Heap {
-            concrete_initial["payload"] = json!({"integer": HEAP_VALUE});
-        }
         Self {
             kernel: false,
             keys: keys.to_vec(),
@@ -262,7 +237,7 @@ impl Unit {
                         post ImplWrite using v on Impl::Register::write { self.value = x }\n"
                 .to_owned(),
             abstract_fields: json!({"value": integer_field(0), "prev": integer_field(0)}),
-            concrete_initials: vec![concrete_initial],
+            concrete_initials: vec![json!({"value": integer_field(0)})],
             abstract_extra: Vec::new(),
         }
     }
