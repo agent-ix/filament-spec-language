@@ -4,9 +4,9 @@
 use filament_exact::{Cancel, Identifier, Integer, Rational, Value};
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_expected_reward, decide_long_run_mdp, decide_reachability,
-    decide_reachability_threshold, ExactProbLimits, ExtRational, MonitorVerdict, ProbBuild,
-    ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedError, UnboundedObjective,
-    UnboundedOutcome,
+    decide_reachability_threshold, ExactProbLimits, ExtRational, LongRunResult, MonitorVerdict,
+    ProbBuild, ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedError,
+    UnboundedObjective, UnboundedOutcome,
 };
 use ix_trace_rs::trace;
 
@@ -372,12 +372,96 @@ fn pending_post_state_resolutions_remain_scheduler_choices_after_the_draw() {
     }
 }
 
-/// A maximal end component of three states, tied optimal actions, and edges
-/// ordered so the shared kernel's member order differs from the stack-pop
-/// order of the copy it replaced. The optimizer's whole result is that of
-/// origin/main (FNV-1a over its `Debug` text, with the text length): a
-/// progress owner or a policy tie broken by member order would change it.
-// Characterisation test: the shared SCC kernel has no FR-196 acceptance criterion yet.
+// Domain-specific oracle for the three-state cycle below. Each row has the
+// fast, slow-next, slow-self and duplicate-fast edges in that order.
+fn cycle_result_matches(
+    product: &ProbProduct,
+    predicate: &[bool; 3],
+    objective: UnboundedObjective,
+    expected: &Rational,
+    result: &LongRunResult,
+) -> bool {
+    let [component] = result.components.as_slice() else {
+        return false;
+    };
+    let mut members = component
+        .states
+        .iter()
+        .map(|id| id.index())
+        .collect::<Vec<_>>();
+    members.sort_unstable();
+    if members != [0, 1, 2]
+        || component.rho != *expected
+        || result.values != vec![ExtRational::Finite(expected.clone()); 3]
+        || !result.zero_weight.is_empty()
+    {
+        return false;
+    }
+    for policy in [&result.policy, &result.component_policy] {
+        let Some(policy) = policy else { return false };
+        if policy.len() != 3 {
+            return false;
+        }
+        for (state, choice) in policy.iter().enumerate() {
+            let slow = match objective {
+                UnboundedObjective::Min => !predicate[state],
+                UnboundedObjective::Max => predicate[state],
+            };
+            if if slow {
+                *choice != Some(1)
+            } else {
+                !matches!(choice, Some(0 | 2))
+            } {
+                return false;
+            }
+        }
+    }
+    let [pair] = result.gain_bias.as_slice() else {
+        return false;
+    };
+    if pair.gain != *expected || pair.bias.len() != 3 {
+        return false;
+    }
+    let mut bias = [None; 3];
+    for (id, value) in &pair.bias {
+        let Some(slot) = bias.get_mut(id.index()) else {
+            return false;
+        };
+        if slot.replace(value).is_some() {
+            return false;
+        }
+    }
+    let [Some(first), Some(second), Some(third)] = bias else {
+        return false;
+    };
+    let bias = [first, second, third];
+    let Some(policy) = &result.component_policy else {
+        return false;
+    };
+    for state in 0..3 {
+        let row = &product.edges[state * 4..state * 4 + 4];
+        let centered = ratio(i64::from(predicate[state]), 1).sub(expected);
+        for (choice, edges) in [&row[..1], &row[1..3], &row[3..]].into_iter().enumerate() {
+            let right = edges.iter().fold(ratio(0, 1), |sum, edge| {
+                sum.add(&edge.probability.mul(&centered.add(bias[edge.to.index()])))
+            });
+            let violates_bound = match objective {
+                UnboundedObjective::Min => *bias[state] > right,
+                UnboundedObjective::Max => *bias[state] < right,
+            };
+            if violates_bound || (policy[state] == Some(choice) && *bias[state] != right) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// One MEC with tied fast actions, traversed in opposite member orders.
+/// Mean residence is one for fast actions and two for slow actions, so
+/// summing true residence over total residence gives the exact extrema.
+// Partial FR-199 kernel characterization, not the Avail2 acceptance fixture
+// or an FR-196 product-construction criterion. Ties and bias origins are free.
 #[test]
 fn long_run_results_do_not_depend_on_the_component_member_order() {
     let cycle = |forward: bool| {
@@ -418,12 +502,18 @@ fn long_run_results_do_not_depend_on_the_component_member_order() {
         }
         product
     };
-    let mut digests = Vec::new();
+    let mut forward_values = Vec::new();
     for forward in [true, false] {
-        for predicate in [[true, false, false], [false, true, true]] {
+        let product = cycle(forward);
+        let mut case = 0;
+        for (predicate, extrema) in [
+            ([true, false, false], [ratio(1, 5), ratio(1, 2)]),
+            ([false, true, true], [ratio(1, 2), ratio(4, 5)]),
+        ] {
             for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
+                let expected = &extrema[usize::from(objective == UnboundedObjective::Max)];
                 let result = decide_long_run_mdp(
-                    &cycle(forward),
+                    &product,
                     &predicate,
                     None,
                     objective,
@@ -431,25 +521,54 @@ fn long_run_results_do_not_depend_on_the_component_member_order() {
                     &Cancel::new(),
                 )
                 .expect("the cycle is one maximal end component");
-                let text = format!("{result:?}");
-                let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-                });
-                digests.push((hash, text.len()));
+                assert!(
+                    cycle_result_matches(&product, &predicate, objective, expected, &result),
+                    "{forward:?} {predicate:?} {objective:?}: {result:?}"
+                );
+                if forward {
+                    forward_values.push(result.values.clone());
+                } else {
+                    for (state, original) in [0, 2, 1].into_iter().enumerate() {
+                        assert_eq!(result.values[state], forward_values[case][original]);
+                    }
+                }
+                let mut changed = result.clone();
+                changed.values[0] = ExtRational::Finite(expected.add(&ratio(1, 1)));
+                assert!(!cycle_result_matches(
+                    &product, &predicate, objective, expected, &changed
+                ));
+                case += 1;
             }
         }
+        // Change a probability operand, preserving normalization and the MEC.
+        // Slow residence at state zero is now three, not two.
+        let mut changed = product;
+        changed.edges[1].probability = ratio(1, 3);
+        changed.edges[2].probability = ratio(2, 3);
+        for (predicate, objective, expected) in [
+            ([true, false, false], UnboundedObjective::Max, ratio(3, 5)),
+            ([false, true, true], UnboundedObjective::Min, ratio(2, 5)),
+        ] {
+            let result = decide_long_run_mdp(
+                &changed,
+                &predicate,
+                None,
+                objective,
+                &ExactProbLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the altered cycle remains one maximal end component");
+            assert!(
+                cycle_result_matches(&changed, &predicate, objective, &expected, &result),
+                "altered {forward:?} {predicate:?} {objective:?}: {result:?}"
+            );
+            assert!(!cycle_result_matches(
+                &changed,
+                &predicate,
+                objective,
+                &ratio(1, 2),
+                &result
+            ));
+        }
     }
-    assert_eq!(
-        digests,
-        vec![
-            (6_315_365_455_296_142_127, 826),
-            (4_893_571_048_575_727_847, 826),
-            (11_799_988_898_009_254_199, 824),
-            (16_676_146_437_924_017_208, 824),
-            (6_564_254_061_098_720_739, 826),
-            (15_884_790_131_800_577_519, 826),
-            (8_559_499_874_728_114_397, 824),
-            (3_521_310_132_125_941_080, 824),
-        ]
-    );
 }
