@@ -443,7 +443,7 @@ fn controlled_witness_requests_keep_agreement_and_disagreement_distinct() {
         assert_eq!(row["value"], value, "{row}");
         assert_eq!(
             row["category"],
-            if value { "inconclusive" } else { "violation" }
+            if value { "success" } else { "violation" }
         );
         assert!(
             row["record"].is_null(),
