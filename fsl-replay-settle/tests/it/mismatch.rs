@@ -158,6 +158,39 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             assert!(matches!(package, Err(ComponentRefutationRefusal::Premise)));
         }
     }
+    // This is a genuine closure-stutter liveness refutation. It cannot be
+    // used by an ordinary component slot, regardless of the property form.
+    let closure = crate::native_refutation_fixture::refuted(RequestIndex::new(42), true);
+    for refusal in [
+        settle_source_component_refutation(
+            RequestIndex::new(0),
+            BackendId::new("native"),
+            &fixture.source,
+            &claim,
+            0,
+            PremiseDecision::native(&closure),
+            &binding,
+            &mut output(),
+        ),
+        settle_package_component_refutation(
+            RequestIndex::new(0),
+            BackendId::new("native"),
+            &bare,
+            &claim,
+            0,
+            PremiseDecision::native(&closure),
+            &binding,
+            &mut budget,
+            &mut output(),
+        ),
+    ] {
+        assert!(matches!(
+            refusal,
+            Err(ComponentRefutationRefusal::Binding(
+                "ordinary component mode"
+            ))
+        ));
+    }
     let bound = admitted.work + call_work.expect("actual native read") - 1;
     let mut exhausted = NativeJoinBudget::new(bound, 10_000_000);
     let bare = fixture

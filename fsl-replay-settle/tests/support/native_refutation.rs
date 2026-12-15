@@ -20,7 +20,12 @@ use fsl_replay_settle::TerminalRecord;
 
 pub(crate) fn refuted(index: RequestIndex, closure: bool) -> TerminalRecord {
     use crate::counter::{self, CounterStarts};
-    let body = counter::clause_text("FalseInitially", "", "always holds(c.value > 0)");
+    let formula = if closure {
+        "always eventually holds(c.value > 0)"
+    } else {
+        "always holds(c.value > 0)"
+    };
+    let body = counter::clause_text("FalseInitially", "", formula);
     let unit = counter::unit_text(&body);
     let document = counter::document(false);
     let package = counter::package(&document, &body);
@@ -88,17 +93,40 @@ pub(crate) fn refuted(index: RequestIndex, closure: bool) -> TerminalRecord {
         excluded_documents: Vec::new(),
         terminals: None,
     };
+    let closure_stutters = if closure {
+        let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation.clone())
+            .expect("the original model subject admits");
+        let initial = system
+            .try_initial()
+            .expect("the original initial state constructs");
+        let (bytes, _) = system
+            .state_key(&initial[0], system.identity_limits())
+            .expect("the original initial key encodes");
+        vec![
+            fsl_replay_base::model_check::counterexample::ClosureStutter {
+                site: fsl_replay_base::model_check::counterexample::StepSite::Loop(0),
+                post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
+                delay: None,
+            },
+        ]
+    } else {
+        Vec::new()
+    };
     let candidate = TemporalCounterexample {
         initial_state: 0,
         prefix: Vec::new(),
         over_binding: Some(counter::instance("c")),
         fairness: Vec::new(),
         kind: CounterexampleKind::Formula,
-        lasso: None,
+        lasso: closure.then_some(fsl_replay_base::model_check::counterexample::Lasso {
+            entry: 0,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        }),
         blocked: Vec::new(),
         refinement: None,
         final_delay: None,
-        closure_stutters: Vec::new(),
+        closure_stutters,
     };
     let outcome = ModelCheckOutcome::Violated {
         counterexample: Box::new(candidate),
