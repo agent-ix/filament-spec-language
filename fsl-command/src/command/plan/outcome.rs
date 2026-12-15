@@ -303,6 +303,7 @@ fn status(disposition: &fsl_analyze::plan::PlanDisposition) -> StepStatus {
 /// them, and a `model_based_test` step's FR-190 record.
 #[implements("FR-753-AC-6", "FR-752-AC-12")]
 #[implements("FR-262-AC-14", "FSpec-FR-331-AC-87")]
+#[implements("FR-753-AC-11")]
 fn result_value(
     result: &mut PlanResult,
     package: &str,

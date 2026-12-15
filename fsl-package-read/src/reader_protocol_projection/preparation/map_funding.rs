@@ -2,6 +2,7 @@
 //! The ID table borrows its original diagnostic or native input operations.
 
 use filament_contract_model::CheckedNodeId;
+use ix_trace_rs::implements;
 
 use super::super::native_index::NativeLookup;
 use super::super::BuildError;
@@ -50,18 +51,22 @@ impl TypeInspectionFunding for &dyn ReaderProvision {
 
 impl TypeInspectionFunding for MapFunding<'_> {
     type Error = BuildError;
+    #[implements("FR-752-AC-26")]
     fn inspection_work(self, units: usize) -> Result<(), Self::Error> {
         MapFunding::work(self, units)
     }
+    #[implements("FR-752-AC-26")]
     fn inspection_room<T>(self, values: &mut Vec<T>) -> Result<(), Self::Error> {
         MapFunding::room(self, values)
     }
+    #[implements("FR-752-AC-26")]
     fn inspection_copy_key(
         self,
         key: &filament_exact::NodeKey,
     ) -> Result<filament_exact::NodeKey, Self::Error> {
         MapFunding::copy_key(self, key)
     }
+    #[implements("FR-752-AC-26")]
     fn inspection_compare_keys(
         self,
         left: &filament_exact::NodeKey,
@@ -78,6 +83,7 @@ fn native_locus() -> filament_contract_model::NativeJoinLocus {
     }
 }
 
+#[implements("FR-752-AC-26")]
 fn field_error(
     caller: MapFunding<'_>,
     original: filament_contract_model::CheckedModelFieldReadError<BuildError>,
@@ -104,6 +110,7 @@ pub(in crate::reader_protocol_projection) enum MapFunding<'a> {
 }
 
 impl MapFunding<'_> {
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn integer_u64(
         self,
         value: &filament_exact::Integer,
@@ -116,6 +123,7 @@ impl MapFunding<'_> {
             }
         }
     }
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn check(self) -> Result<(), BuildError> {
         match self {
             Self::Diagnostic(caller) => caller.check().map_err(BuildError::from),
@@ -123,6 +131,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn structural_key<'a>(
         self,
         package: &'a filament_contract_model::CheckedPackageV2,
@@ -155,6 +164,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn object_fields<'a>(
         self,
         package: &'a filament_contract_model::CheckedPackageV2,
@@ -172,6 +182,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn record_fields<'a>(
         self,
         package: &'a filament_contract_model::CheckedPackageV2,
@@ -189,6 +200,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn member_type<'a>(
         self,
         reader: filament_contract_model::CheckedMemberTypeReader<'a>,
@@ -198,9 +210,11 @@ impl MapFunding<'_> {
             Self::Native(_) => reader.read(&mut super::body::FundedTraversal(self), native_locus()),
         }
     }
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn overflow(self) -> BuildError {
         self.codec_failure(crate::wire_id::WireGraphPreparationError::SizeOverflow)
     }
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn admit_integer_copy(
         self,
         value: &filament_exact::Integer,
@@ -210,6 +224,7 @@ impl MapFunding<'_> {
             Self::Native(native) => native.admit_integer_copy(value).map_err(BuildError::from),
         }
     }
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn admit_unit_copy(
         self,
         value: &filament_exact::UnitId,
@@ -219,6 +234,7 @@ impl MapFunding<'_> {
             Self::Native(native) => native.admit_unit_copy(value).map_err(BuildError::from),
         }
     }
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn admit_key_copy(
         self,
         value: &filament_exact::NodeKey,
@@ -228,6 +244,7 @@ impl MapFunding<'_> {
             Self::Native(native) => native.admit_key_copy(value).map_err(BuildError::from),
         }
     }
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn retain_key_input(
         self,
         value: &filament_exact::NodeKey,
@@ -237,6 +254,7 @@ impl MapFunding<'_> {
             Self::Native(native) => native.work(0).map_err(BuildError::from),
         }
     }
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn admit_key_index(
         self,
         value: &filament_exact::NodeKey,
@@ -256,6 +274,7 @@ impl MapFunding<'_> {
             }
         }
     }
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn copy_unit(
         self,
         value: &filament_exact::UnitId,
@@ -265,6 +284,7 @@ impl MapFunding<'_> {
             Self::Native(native) => native.copy_unit(value).map_err(BuildError::from),
         }
     }
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn storage(
         self,
         bytes: usize,
@@ -275,6 +295,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn permit(
         self,
         bytes: usize,
@@ -285,6 +306,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn allocation(
         self,
         result: Result<(), std::collections::TryReserveError>,
@@ -295,6 +317,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn copy_key(
         self,
         key: &filament_exact::NodeKey,
@@ -305,6 +328,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn compare_keys(
         self,
         left: &filament_exact::NodeKey,
@@ -316,6 +340,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn text(
         self,
         value: &str,
@@ -326,6 +351,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn codec_failure(
         self,
         error: crate::wire_id::WireGraphPreparationError,
@@ -338,6 +364,7 @@ impl MapFunding<'_> {
             Self::Native(native) => native.codec_failure(error).into(),
         }
     }
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn work(
         self,
         units: usize,
@@ -348,6 +375,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn compare(
         self,
         left: &CheckedNodeId,
@@ -359,6 +387,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn copy_id(
         self,
         original: &CheckedNodeId,
@@ -369,6 +398,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn room<T>(
         self,
         values: &mut Vec<T>,
@@ -404,6 +434,7 @@ impl MapFunding<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn table_room<T>(
         self,
         values: &mut Vec<T>,

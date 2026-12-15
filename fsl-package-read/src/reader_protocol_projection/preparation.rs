@@ -46,6 +46,7 @@ struct LocationAdmission<'a> {
 }
 
 impl LocationAdmission<'_> {
+    #[implements("FR-752-AC-26")]
     fn retain_native_failure(&mut self, original: super::TypeError) -> WireGraphPreparationError {
         if self.failure.is_none() {
             self.failure = Some(original.into());

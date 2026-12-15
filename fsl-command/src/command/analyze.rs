@@ -675,6 +675,7 @@ fn run_package_with<R>(
 }
 
 #[implements("FR-620-AC-21")]
+#[implements("FR-753-AC-11")]
 pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
         PackageRunError::ModelTestPreparation(error) => super::model_based_test::model_input_error(*error),
@@ -701,6 +702,7 @@ pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunC
 /// A selected clause is distinct from an absent claim name, including when
 /// its checked form reaches a stage limit.
 #[implements("FR-940-AC-6")]
+#[implements("FR-753-AC-11")]
 fn package_clause_refusal(
     node: fsl_package::CheckedNodeId,
     refusal: fsl_semantics::check::PackageClauseRefusal,

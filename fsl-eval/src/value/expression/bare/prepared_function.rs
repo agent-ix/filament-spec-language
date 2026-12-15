@@ -2,6 +2,7 @@
 //! Pure-function calls over a world already prepared by the invocation.
 
 use super::*;
+use ix_trace_rs::implements;
 
 pub(crate) fn call_prepared_package_function(
     world: &BareWorld,
@@ -15,6 +16,7 @@ pub(crate) fn call_prepared_package_function(
     call(world, projection, arguments, objects, meter, &mut run)
 }
 
+#[implements("FR-1039-AC-20")]
 pub(super) fn call(
     world: &BareWorld,
     projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,

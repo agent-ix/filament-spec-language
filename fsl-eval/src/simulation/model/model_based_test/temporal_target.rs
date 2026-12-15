@@ -2,6 +2,7 @@
 //! Temporal metadata for the single native trace oracle.
 
 use super::*;
+use ix_trace_rs::implements;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNode, FormulaNodeId};
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::ClauseBinder;
@@ -17,6 +18,7 @@ pub(super) enum TemporalTarget<'a> {
 }
 
 impl<'a> TemporalTarget<'a> {
+    #[implements("FR-1039-AC-20", "FR-752-AC-26")]
     pub(super) fn prepare_package(
         input: &super::super::PackageModelInput<'_>,
         identity: &NodeKey,
@@ -127,6 +129,7 @@ impl<'a> TemporalTarget<'a> {
         }
     }
 
+    #[implements("FR-1039-AC-20")]
     pub(super) fn letters<'s, 'm>(
         &'s self,
         system: &'s ModelSystem<'m>,

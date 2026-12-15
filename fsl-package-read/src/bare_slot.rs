@@ -1626,6 +1626,7 @@ impl<'p> BarePackage<'p> {
     ///
     /// # Errors
     /// A foreign world or the existing typed function projection refusal.
+    #[implements("FR-752-AC-26", "FR-753-AC-11")]
     pub fn project_value_function_in_world(
         &self,
         function: &crate::ValueFunction,
@@ -1642,6 +1643,7 @@ impl<'p> BarePackage<'p> {
     ///
     /// # Errors
     /// Retains the original native stop or admitted selection failure.
+    #[implements("FR-752-AC-26", "FR-753-AC-11")]
     pub fn value_function_parameters_in_world(
         &self,
         function: &crate::ValueFunction,
@@ -1654,6 +1656,7 @@ impl<'p> BarePackage<'p> {
         })
     }
 
+    #[implements("FR-752-AC-26", "FR-753-AC-11")]
     fn read_callable_in_world<T>(
         &self,
         function: &crate::ValueFunction,

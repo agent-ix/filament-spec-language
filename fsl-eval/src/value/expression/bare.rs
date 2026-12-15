@@ -2456,6 +2456,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         }
     }
 
+    #[implements("FR-1039-AC-20")]
     fn call_supplied(
         &self,
         function: &QualifiedName,

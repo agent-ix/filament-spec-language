@@ -76,6 +76,7 @@ impl PlanRequest {
     /// `unknown-member` or `missing-member` at the first defective member's
     /// `/request/verification_plan` pointer.
     #[implements("FR-1038-AC-2")]
+    #[implements("FR-1038-AC-4")]
     pub fn close_by_plan(&self, consumers: &Consumers<'_>) -> Result<()> {
         let unknown = |member: &str| {
             refuse(

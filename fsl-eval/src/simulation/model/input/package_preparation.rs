@@ -5,6 +5,7 @@ use super::*;
 use ix_trace_rs::implements;
 
 impl PackageModelInput<'_> {
+    #[implements("FR-752-AC-26")]
     pub(super) fn prepare_dependency_node_key(
         &self,
         declaring: &BarePackage<'_>,

@@ -740,6 +740,7 @@ pub fn replay_model_subject_from_package<P: FamilyPayload + Borrow<TemporalCount
 
 #[implements("FR-940-AC-6", "FR-850-AC-2")]
 #[implements("FR-1051-AC-43")]
+#[implements("FR-1039-AC-20")]
 fn replay_model_trace_from_package_with_target<
     P: FamilyPayload + Borrow<TemporalCounterexample>,
 >(

@@ -39,6 +39,7 @@ pub enum ReferenceOutputError {
 impl ReferenceOutputError {
     /// The shared run boundary's existing code and cause for this refusal.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-753-AC-11")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         if let Self::UseSource(cause) = self {
             return cause.catalog_code();

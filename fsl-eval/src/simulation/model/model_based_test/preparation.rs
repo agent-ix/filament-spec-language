@@ -2,6 +2,7 @@
 //! Occurrence-local native facts belong to the original admitted invocation.
 
 use super::*;
+use ix_trace_rs::implements;
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 
@@ -22,6 +23,7 @@ struct Entry {
     target: PreparedTarget,
 }
 
+#[implements("FR-752-AC-26")]
 fn find_prepared(
     cache: &PreparationCache,
     node: &NodeKey,
@@ -218,6 +220,7 @@ pub(super) fn select(
 }
 
 impl super::super::PackageModelInput<'_> {
+    #[implements("FR-752-AC-26")]
     fn fund_cache_access<T>(
         &self,
         node: &NodeKey,
@@ -251,6 +254,7 @@ impl super::super::PackageModelInput<'_> {
     ///
     /// # Errors
     /// The original request refusal or typed package/clausal projection stop.
+    #[implements("FR-752-AC-25", "FR-752-AC-26")]
     pub fn prepare_model_based_target(
         &self,
         request: &ModelBasedTestRequest<'_>,
@@ -370,6 +374,7 @@ impl super::super::PackageModelInput<'_> {
         Ok(())
     }
 
+    #[implements("FR-752-AC-25", "FR-752-AC-26")]
     pub(super) fn prepared_model_based_target(
         &self,
         request: &ModelBasedTestRequest<'_>,
@@ -411,6 +416,7 @@ impl super::super::PackageModelInput<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     pub(super) fn prepared_temporal_target(
         &self,
         identity: &NodeKey,

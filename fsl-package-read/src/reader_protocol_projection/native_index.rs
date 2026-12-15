@@ -148,6 +148,7 @@ impl InputLoan for LookupPreparation<'_, '_, '_> {
 }
 
 impl NativeLookup for LookupPreparation<'_, '_, '_> {
+    #[implements("FR-752-AC-26")]
     fn text(&self, value: &str) -> Result<String, TypeError> {
         self.work(value.len())?;
         self.storage(1, value.len())?;
@@ -157,6 +158,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
         result.push_str(value);
         Ok(result)
     }
+    #[implements("FR-752-AC-26")]
     fn binders<'p>(
         &self,
         package: &'p CheckedPackageV2,
@@ -188,6 +190,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
         )?;
         Ok(found)
     }
+    #[implements("FR-752-AC-26")]
     fn references<'p>(&self, term: &'p CheckedTerm) -> Result<Vec<&'p CheckedNodeId>, TypeError> {
         self.types().apply(|input| {
             let mut references = Vec::new();
@@ -215,6 +218,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             Ok(references)
         })
     }
+    #[implements("FR-752-AC-26")]
     fn rational(
         &self,
         numerator: &filament_exact::Integer,
@@ -223,6 +227,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
         self.types()
             .apply(|input| input.rational(numerator, denominator))
     }
+    #[implements("FR-752-AC-26")]
     fn compare_keys(
         &self,
         left: &NodeKey,
@@ -232,27 +237,33 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             crate::wire_id::compare_node_keys_native(left, right, input).map_err(Into::into)
         })
     }
+    #[implements("FR-752-AC-26")]
     fn admit_type_copy(&self, value: &ValueType) -> Result<(), TypeError> {
         self.types().rows(|rows| {
             fsl_package_base::internal::native_row::value_type(rows, body_locus(), value)
         })
     }
+    #[implements("FR-752-AC-26")]
     fn admit_key_copy(&self, _value: &NodeKey) -> Result<(), TypeError> {
         self.types().work(1)?;
         self.types().storage(1, std::mem::size_of::<NodeKey>())
     }
+    #[implements("FR-752-AC-26")]
     fn admit_unit_copy(&self, value: &filament_exact::UnitId) -> Result<(), TypeError> {
         self.types()
             .rows(|rows| fsl_package_base::internal::native_row::unit(rows, body_locus(), value))
     }
+    #[implements("FR-752-AC-26")]
     fn admit_integer_copy(&self, value: &filament_exact::Integer) -> Result<(), TypeError> {
         self.types()
             .rows(|rows| fsl_package_base::internal::native_row::integer(rows, body_locus(), value))
     }
+    #[implements("FR-752-AC-26")]
     fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, TypeError> {
         self.types().copy_id(original)
     }
 
+    #[implements("FR-752-AC-26")]
     fn codec_failure(&self, original: WireGraphPreparationError) -> TypeError {
         self.types()
             .apply::<()>(|_| Err(original.into()))
@@ -424,6 +435,7 @@ fn body_locus() -> NativeJoinLocus {
 struct ReferenceFunding<'a, 'budget>(&'a mut InputPreparation<'budget>);
 impl CheckedTraversalBudget for ReferenceFunding<'_, '_> {
     type Error = InputPreparationFailure;
+    #[implements("FR-752-AC-26")]
     fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
         self.0.charge(event).map_err(Into::into)
     }

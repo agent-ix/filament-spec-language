@@ -41,6 +41,7 @@ use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Value, ValueT
 use filament_semantic_value::catalog::InternalFault;
 
 /// Preserve a real poisoned owner as an invariant; never recover its contents.
+#[implements("FR-752-AC-25", "FR-752-AC-26")]
 pub(in crate::simulation::model) fn poisoned_input_lock<T>(
     lock: &'static str,
     original: std::sync::PoisonError<T>,
@@ -334,6 +335,7 @@ impl<'a> ModelCheckInput<'a> {
     /// to every runtime cloned from this input. Resource metadata grants no
     /// declaration or evaluator authority.
     #[must_use]
+    #[implements("FR-752-AC-24")]
     pub fn with_reference_budget(
         mut self,
         budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
@@ -369,6 +371,7 @@ impl<'a> ModelCheckInput<'a> {
     /// The source route's input (FR-531): every table read from the source
     /// package's `CheckedGraph`, and the package itself as the evaluator.
     #[implements("FR-940-AC-61")]
+    #[implements("FR-752-AC-24")]
     pub fn source(package: &'a CheckedPackage) -> Self {
         let graph = package.checked();
         let scope = graph.scope();
@@ -1224,6 +1227,7 @@ impl<'p> PackageModelInput<'p> {
     /// # Errors
     /// Retains the original caller stop and native structural codec failure.
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    #[implements("FR-752-AC-26")]
     pub fn prepare_node_key(
         &self,
         declaring: &BarePackage<'_>,
@@ -1338,6 +1342,7 @@ impl<'p> PackageModelInput<'p> {
 
     /// Carry the already consumed invocation ledger into package runtimes.
     #[must_use]
+    #[implements("FR-752-AC-26")]
     pub fn with_reference_budget(
         mut self,
         budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
@@ -1354,6 +1359,7 @@ impl<'p> PackageModelInput<'p> {
         self
     }
 
+    #[implements("FR-752-AC-26")]
     pub(in crate::simulation::model) fn original_binding_valid(&self) -> bool {
         !self.reference_rebound && self.original_reference_budget.as_ref()
             .zip(self.reference_budget.as_ref()).is_some_and(|(original, actual)| {

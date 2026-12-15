@@ -177,6 +177,7 @@ pub(super) fn run_bytes(
 }
 
 /// Load consumed inputs and execute the one admitted coordinator on either route.
+#[implements("FR-1038-AC-2", "FR-1038-AC-4", "FR-753-AC-8", "FR-753-AC-10")]
 pub(super) fn run_selected(
     plan: &ResolvedPlan<'_>, plan_request: &request::PlanRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -623,6 +624,8 @@ fn non_plan_declaration_form(
 /// A coordinator refusal at its request pointer (FSpec FR-824): a missing
 /// consumed bound at its member, an `initial` no consuming model admits at
 /// `/initial`, and a plan document of another package at `/document`.
+#[implements("FR-753-AC-11")]
+#[implements("FR-1039-AC-22")]
 pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
     let refusal = match failure {
         StageFailure::Fault(original) => return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),

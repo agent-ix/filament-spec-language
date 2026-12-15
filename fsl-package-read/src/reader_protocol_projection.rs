@@ -252,6 +252,7 @@ impl ReaderProtocolProjection {
     /// Apply the original representability/declared-field closure policy while
     /// borrowing the native types and this preparation's actual owner.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(crate) fn has_unrepresented_types_with(
         &self,
         types: &TypeEnvironment,
@@ -260,6 +261,7 @@ impl ReaderProtocolProjection {
         self.has_unrepresented_types_funded(types, caller)
     }
 
+    #[implements("FR-752-AC-26")]
     fn has_unrepresented_types_funded<F: TypeInspectionFunding>(
         &self,
         types: &TypeEnvironment,
@@ -702,6 +704,7 @@ impl ReaderProtocolProjection {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn locate_function_bodies_using(
         &mut self,
         admitted: &CheckedPackageV2,
@@ -1466,6 +1469,7 @@ impl From<InternalFault> for BuildError {
 }
 
 impl From<AdmissionStopped> for BuildError {
+    #[implements("FR-752-AC-26")]
     fn from(AdmissionStopped: AdmissionStopped) -> Self {
         Self::Preparation
     }
@@ -1779,6 +1783,7 @@ impl<'wire> WireIndex<'wire> {
     /// emission's producer rows on the source route, from the handoff's
     /// equality file on the bytes route (FR-531 "The equality file").
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn equality_decision_ref_using(
         &self,
         id: &CheckedNodeId,
@@ -2042,6 +2047,7 @@ impl<'wire> WireIndex<'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn project_function_using(
         &self,
         root: &CheckedNodeId,
@@ -2156,6 +2162,7 @@ pub struct BareWalker<'wire> {
 }
 
 impl<'wire> BareWalker<'wire> {
+    #[implements("FR-752-AC-26", "FR-753-AC-11")]
     pub(crate) fn function_parameters(
         &self,
         function: &CheckedNodeId,
@@ -3269,11 +3276,13 @@ fn projection_reference<'a>(
 }
 
 impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
+    #[implements("FR-752-AC-26")]
     fn map_funding(&self) -> Option<MapFunding<'index>> {
         self.preparation
             .map(MapFunding::Diagnostic)
             .or_else(|| self.root_index.native.map(MapFunding::Native))
     }
+    #[implements("FR-752-AC-26", "FR-753-AC-11")]
     fn read_parameters(
         &self,
         parameters: &[CheckedTerm],
@@ -3304,6 +3313,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn work(&self, units: usize) -> Result<(), BuildError> {
         if let Some(caller) = self.preparation {
             caller.work(units).map_err(BuildError::from)?;
@@ -3314,6 +3324,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn storage(&self, bytes: usize) -> Result<(), BuildError> {
         if let Some(caller) = self.preparation {
             caller.storage(bytes).map_err(BuildError::from)?;
@@ -3325,6 +3336,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn room<T>(&self, list: &mut Vec<T>) -> Result<(), BuildError> {
         self.work(1)?;
         if let Some(caller) = self.preparation {
@@ -3382,6 +3394,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, BuildError> {
         match self.preparation {
             Some(caller) => caller.copy_id(original).map_err(BuildError::from),
@@ -3393,6 +3406,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn copy_effective(
         &self,
         original: &filament_exact::EffectiveId,
@@ -3412,6 +3426,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         Ok(left == right)
     }
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn same_key(&self, left: &NodeKey, right: &NodeKey) -> Result<bool, BuildError> {
         match self.preparation {
             Some(caller) => caller
@@ -3464,6 +3479,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn admit_type_copy(&self, original: &ValueType) -> Result<(), BuildError> {
         if let Some(caller) = self.preparation {
             caller.admit_type_copy(original).map_err(BuildError::from)?;
@@ -3474,6 +3490,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn copy_type(&self, original: &ValueType) -> Result<ValueType, BuildError> {
         match self.preparation {
             Some(caller) => caller.copy_type(original).map_err(BuildError::from),
@@ -3587,6 +3604,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn union_members(
         &self,
         declared: &CheckedNodeId,
@@ -3633,6 +3651,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn callee(&self, term: &CheckedTerm) -> Result<(usize, CheckedNodeId), BuildError> {
         match term {
             CheckedTerm::Reference { target } => Ok((self.owner, self.copy_id(target)?)),
@@ -3686,6 +3705,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
     }
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn unsupported_form(&self, id: &CheckedNodeId, tag: &str, form: &str) -> BuildError {
         let result = (|| {
             let mut operation = self.copy_text(tag)?;
@@ -3724,6 +3744,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn read_functions(&mut self, root: &CheckedNodeId) -> Result<(), BuildError> {
         let mut reachable = NodeMap::new(self.map_funding());
         let mut pending = Vec::new();
@@ -3924,6 +3945,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn push(&mut self, mut node: ReaderProjectedNode) -> Result<usize, BuildError> {
         node.owner = self.owner;
         self.work(1)?;
@@ -3985,6 +4007,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     /// requested ([`BuildError::Suspended`]) and the node is projected again
     /// once it exists. A function body shares a node reached twice.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn project_node(
         &mut self,
         id: &CheckedNodeId,
@@ -4028,6 +4051,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     /// has not projected is requested at once, so a node of any width is
     /// attempted twice at most for these children.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn project_terms<'a>(
         &mut self,
         parent: &CheckedNodeId,
@@ -4197,6 +4221,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-940-AC-30", "FR-940-AC-29", "FSpec-FR-828-AC-3")]
     #[implements("FR-940-AC-30", "FR-940-AC-29")]
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn project_fresh(
         &mut self,
         id: &CheckedNodeId,
@@ -4512,6 +4537,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn union_value(
         &mut self,
         node: &CheckedSemanticNodeV2,
@@ -5400,6 +5426,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn equality(
         &mut self,
         id: &CheckedNodeId,
@@ -5650,6 +5677,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     /// that never reads its binder reaches none, and the binder then takes a
     /// frame slot no node reads. Levels are slot-relative and play no part.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn binder_of(
         &mut self,
         id: &CheckedNodeId,
@@ -5677,6 +5705,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
 
     /// [`Self::binder_of`] without the memo.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn binder_node(
         &self,
         name: &str,
@@ -5799,6 +5828,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
 
     /// Project the reader-admitted tuple position with its original declaration.
     #[implements("FR-940-AC-30", "FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn tuple_projection(
         &mut self,
         id: &CheckedNodeId,
@@ -5849,6 +5879,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     /// `record.project`: a field of a record value, or an attribute of a
     /// model object read through `model.deref` (FR-107's charged read).
     #[implements("FR-531-AC-64", "FR-531-AC-65")]
+    #[implements("FR-752-AC-26")]
     fn projection(
         &mut self,
         id: &CheckedNodeId,
@@ -6202,6 +6233,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     /// The presence of record member `field` as the admitted record
     /// declaration `record` declares it.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn declared_member_presence(
         &self,
         record: &NodeKey,
@@ -6321,6 +6353,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn project_inline_literal(
         &mut self,
         parent: &CheckedNodeId,

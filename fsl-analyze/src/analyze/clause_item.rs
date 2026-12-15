@@ -1355,6 +1355,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// The package clause subject with the run's caller-selected invocation
     /// identity for a function-target protocol replay.
     #[implements("FR-620-AC-17")]
+    #[implements("FR-1039-AC-20")]
     pub fn new_with_invocation(
         inputs: super::PackageItemInputs<'a>,
         claim: &OccurrenceKey,

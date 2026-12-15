@@ -107,6 +107,7 @@ pub enum PlanRefusal {
 
 impl CatalogCoded for PlanRefusal {
     #[implements("FR-255-AC-68")]
+    #[implements("FR-1039-AC-22", "FR-753-AC-11")]
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
             Self::UnavailableDomainDeclaration { pointer, package, name } => Some(BTreeMap::from([
@@ -143,6 +144,7 @@ impl CatalogCoded for PlanRefusal {
         }
     }
     #[implements("FR-255-AC-68")]
+    #[implements("FR-1039-AC-22", "FR-753-AC-11")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::UnavailableDomainDeclaration { .. } => CatalogCode::new("unknown_required_feature", "unsupported-feature"),
@@ -285,6 +287,7 @@ pub struct PlanOutcome {
 /// Returns a whole-plan `PlanRefusal` before any step runs. Internal engine
 /// adapter failures remain stage failures.
 #[implements("FR-753-AC-5", "FSpec-FR-331-AC-87")]
+#[implements("FR-753-AC-9", "FR-753-AC-10", "FR-753-AC-11")]
 pub fn execute_plan(
     plan: &ResolvedPlan<'_>,
     inputs: &PlanInputs<'_>,
@@ -422,6 +425,7 @@ pub struct PlanConsumers {
 /// consuming step's model; a stage fault when a step names a claim the
 /// package does not hold.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1038-AC-2", "FR-1038-AC-4", "FR-753-AC-8")]
 pub fn plan_consumers(
     plan: &ResolvedPlan<'_>,
     inputs: &PlanInputs<'_>,
@@ -610,6 +614,7 @@ fn status(record: &TerminalRecord) -> PlanStatus {
 /// FR-824), and a clause over a state model runs from the step's admitted
 /// `initial` binding. The FR-190 record is the step's result.
 #[implements("FR-752-AC-12", "FR-753-AC-6", "FR-752-AC-13", "FR-753-AC-7")]
+#[implements("FR-752-AC-25", "FR-753-AC-10", "FR-753-AC-11")]
 #[ix_trace_rs::string_edge]
 fn model_based_test(
     plan: &ResolvedPlan<'_>,
@@ -754,6 +759,7 @@ struct Execution<'a> {
 
 impl Execution<'_> {
     #[ix_trace_rs::string_edge]
+    #[implements("FR-753-AC-9", "FR-753-AC-10", "FR-753-AC-11")]
     fn run_step(
         &self,
         node: &VerificationPlanNode,
@@ -1063,6 +1069,7 @@ fn analysis_disposition(node: &VerificationPlanNode, record: TerminalRecord) -> 
         }
 }
 
+#[implements("FR-753-AC-11")]
 fn package_disposition(node: &VerificationPlanNode, request_index: RequestIndex, failure: crate::analyze::document::PackageRunError) -> PlanDisposition {
     use crate::analyze::document::{AnalyzeDocumentError, PackageRunError};
     use fsl_eval::simulation::model::PendingPackageForm;

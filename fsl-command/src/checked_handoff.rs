@@ -449,6 +449,7 @@ pub(crate) fn write_compiled_from_command(
     )
 }
 
+#[implements("FR-517-AC-36")]
 fn write_compiled(
     request: &CheckedHandoffRequest,
     directory: &Path,

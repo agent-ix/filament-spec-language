@@ -247,6 +247,7 @@ fn claim_site_in_graph(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-753-AC-8")]
 fn method_semantics(name: &str, bounded: bool) -> VerificationPlanMethod {
     VerificationPlanMethod::named(name, bounded)
         .expect("S3 admits only the closed verification method vocabulary")

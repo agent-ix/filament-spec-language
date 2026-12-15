@@ -2,8 +2,10 @@
 //! Named and occurrence-selected claims use one existing family dispatch.
 
 use super::*;
+use ix_trace_rs::implements;
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+    #[implements("FR-753-AC-9", "FSpec-FR-521-AC-2", "FR-622-AC-3")]
     pub(super) fn resolve_named(
         &self,
         selected: Named<'_>,

@@ -2,9 +2,11 @@
 //! Validate all public source execution/evidence facts before selection.
 
 use super::*;
+use ix_trace_rs::implements;
 use super::super::{ModelTerminalDeclaration, TerminalWhen};
 use fsl_package_read::source_read::{PackageTerminalDeclaration, resolve_terminals};
 
+#[implements("FR-752-AC-24")]
 pub(super) fn source_owner<'a>(input: &ModelCheckInput<'a>)
     -> Result<&'a fsl_package_base::CheckedPackage, ModelBasedTestRefusal> {
     let invalid = || refuse_binding("package");

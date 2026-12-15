@@ -21,6 +21,7 @@ pub(in crate::reader_protocol_projection) enum NodeMap<V> {
 
 impl<V> NodeMap<V> {
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn new(caller: Option<MapFunding<'_>>) -> Self {
         if caller.is_some() {
             Self::Caller(Vec::new())
@@ -30,6 +31,7 @@ impl<V> NodeMap<V> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn position(
         entries: &[((usize, CheckedNodeId), V)],
         owner: usize,
@@ -56,6 +58,7 @@ impl<V> NodeMap<V> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn get(
         &self,
         owner: usize,
@@ -75,6 +78,7 @@ impl<V> NodeMap<V> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn get_mut(
         &mut self,
         owner: usize,
@@ -128,6 +132,7 @@ impl<V> NodeMap<V> {
     /// The key's actual copy/move has already been admitted at its producer.
     /// Only the new table entry and its actual insertion work are owed here.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn insert(
         &mut self,
         owner: usize,
@@ -157,6 +162,7 @@ impl<V> NodeMap<V> {
 
 impl NodeMap<usize> {
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn max_slot(
         &self,
         caller: Option<MapFunding<'_>>,
@@ -180,6 +186,7 @@ impl NodeMap<usize> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn copy(
         &self,
         caller: Option<MapFunding<'_>>,

@@ -641,6 +641,7 @@ fn refuse_binding(member: &'static str) -> ModelBasedTestRefusal {
 }
 
 #[implements("FR-752-AC-12")]
+#[implements("FR-752-AC-25")]
 fn entry_error(error: ModelBasedTestError) -> ModelBasedTestError {
     let refusal = match error {
         original @ ModelBasedTestError::RequestRefused(_) => return original,
@@ -703,6 +704,7 @@ impl ModelBasedTestInput<'_> {
     "FSpec-FR-190-AC-37",
     "FR-752-AC-12"
 )]
+#[implements("FR-752-AC-23", "FR-752-AC-24", "FR-752-AC-25", "FR-752-AC-26")]
 pub fn run_model_based_test(
     package: ModelBasedTestInput<'_>,
     request: &ModelBasedTestRequest<'_>,
@@ -1002,6 +1004,7 @@ fn run_model_subject(
 /// FR-353 implementation binding. Its goal reads the implementation's
 /// outcomes, which this runner cannot produce, so it settles `unsupported`
 /// and is not tested against the contract relation.
+#[implements("FR-752-AC-25")]
 fn bound_postcondition(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
@@ -1035,6 +1038,7 @@ fn cancelled() -> ModelBasedTestRefusal {
 }
 
 /// FR-120's admission refusal for a subject the model system does not admit.
+#[implements("FR-752-AC-25")]
 fn subject_error(failure: AdmissionFailure) -> ModelBasedTestError {
     match failure {
         AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
@@ -1984,6 +1988,7 @@ fn validate_value_bound<'a>(
     reason = "these are the model-based request inputs"
 )]
 #[implements("FR-752-AC-15", "FR-752-AC-9", "FR-752-AC-10")]
+#[implements("FR-1039-AC-20")]
 fn run_model_based_value_function_entry(
     function: &ValueTarget<'_>,
     identity: &NodeKey,
@@ -2640,6 +2645,7 @@ fn shrink_value_assignment(
     clippy::too_many_arguments,
     reason = "these are the model-based request inputs"
 )]
+#[implements("FR-1039-AC-20")]
 fn run_model_based_temporal_clause(
     system: &ModelSystem<'_>,
     clause: &TemporalTarget<'_>,
@@ -4525,6 +4531,7 @@ fn build_partition_trace(
     })
 }
 
+#[implements("FSpec-FR-331-AC-50")]
 fn partition_field_key(
     system: &ModelSystem<'_>,
     partition: &ModelBoundaryPartition,

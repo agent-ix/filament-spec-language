@@ -94,6 +94,7 @@ impl Admission<'_> {
         self.with_location_admission(|admission| admission.copy(original))
     }
 
+    #[implements("FR-752-AC-26")]
     fn with_location_admission<T>(
         &self,
         visit: impl FnOnce(&mut LocationAdmission<'_>) -> Result<T, WireGraphPreparationError>,
@@ -188,6 +189,7 @@ pub(in crate::reader_protocol_projection) struct FundedTraversal<'a>(
 );
 impl CheckedTraversalBudget for FundedTraversal<'_> {
     type Error = BuildError;
+    #[implements("FR-752-AC-26")]
     fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
         match event {
             CheckedTraversalCharge::Work { units, .. } => {
@@ -291,6 +293,7 @@ struct Captured {
 /// reader in both modes. All captured rows of one function are reconstructed
 /// before its projected application nodes receive any location.
 #[implements("FR-226-AC-13")]
+#[implements("FR-752-AC-26")]
 pub(in crate::reader_protocol_projection) fn locate(
     projection: &mut ReaderProtocolProjection,
     package: &CheckedPackageV2,

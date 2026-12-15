@@ -707,6 +707,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-621-AC-42")]
 #[implements("FR-940-AC-28")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
+#[implements("FR-753-AC-9", "FR-753-AC-10")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -2596,6 +2597,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// family; unsupported parameter shapes keep their typed refusal.
     #[implements("FR-940-AC-13")]
     #[ix_trace_rs::string_edge]
+    #[implements("FR-753-AC-9")]
     fn value(
         &self,
         index: RequestIndex,
@@ -4757,6 +4759,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
 
 /// The typed refusal of a package whose model-check input meets a form the
 /// package route does not read.
+#[implements("FR-753-AC-11")]
 fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
     match refusal {
         PendingPackageForm::Form { form, node } => PackageRunError::Pending(PendingPackageFamily {

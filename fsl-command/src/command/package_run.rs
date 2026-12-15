@@ -1056,6 +1056,7 @@ pub(super) fn admit_files(
     finish_admit_files(core, budget, &mut intake, request, files, stage)
 }
 
+#[implements("FR-255-AC-51", "FR-1039-AC-16", "FR-660-AC-10")]
 fn admit_core_cached<'d>(
     directory: &'d Path,
     request: &wire::Request,
@@ -1531,6 +1532,7 @@ pub(super) fn execute_with_settle(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-945-AC-1")]
+#[implements("FR-1039-AC-20")]
 fn execute_inner(
     prepared: PreparedPackageRun,
     settle: Option<&super::settle::Settle<'_>>,

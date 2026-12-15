@@ -2,6 +2,7 @@
 //! The direct model-test adapter over admitted package inputs.
 
 use super::*;
+use ix_trace_rs::implements;
 use fsl_package::AnalysisView;
 use fsl_eval::simulation::model::{
     ModelBasedTestInput, ModelBasedTestRequest, ModelBasedTestSubject, PackageModelInput,
@@ -16,6 +17,7 @@ pub(super) struct Work {
     limits: fsl_analyze::analyze::AnalyzeLimits,
 }
 
+#[implements("FR-1039-AC-20")]
 pub(super) fn prepare(
     directory: &Path,
     request: &wire::Request,
@@ -87,6 +89,7 @@ pub(super) fn prepare(
     })
 }
 
+#[implements("FR-1039-AC-20", "FR-752-AC-25", "FR-752-AC-26")]
 pub(super) fn execute(
     bare: &fsl_package::BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,

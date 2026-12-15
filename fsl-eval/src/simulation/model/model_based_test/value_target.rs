@@ -2,6 +2,7 @@
 //! Selected value metadata; generation and shrinking stay in the one tester.
 
 use super::*;
+use ix_trace_rs::implements;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
@@ -24,6 +25,7 @@ pub(super) struct ValueTarget<'a> {
 }
 
 impl<'a> ValueTarget<'a> {
+    #[implements("FR-1039-AC-20")]
     pub(super) fn source(
         package: &'a fsl_package_base::CheckedPackage,
         identity: &NodeKey,
@@ -45,6 +47,7 @@ impl<'a> ValueTarget<'a> {
         })
     }
 
+    #[implements("FR-1039-AC-20", "FR-752-AC-26")]
     pub(super) fn prepare_package(
         input: &super::super::PackageModelInput<'_>,
         identity: &NodeKey,
@@ -225,6 +228,7 @@ impl<'a> ValueTarget<'a> {
         }
     }
 
+    #[implements("FR-1039-AC-20")]
     pub(super) fn evaluate(
         &self,
         function: &QualifiedName,

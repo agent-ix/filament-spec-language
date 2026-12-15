@@ -42,6 +42,7 @@ fn push<'id>(
 }
 
 impl Admission<'_> {
+    #[implements("FR-752-AC-26")]
     fn retain_failure(&mut self, original: BuildError) -> WireGraphPreparationError {
         if self.failure.is_none() {
             self.failure = Some(original);
@@ -288,6 +289,7 @@ fn refusal_using<'walk, 'wire: 'walk>(
     Ok(first)
 }
 
+#[implements("FR-752-AC-26")]
 pub(in crate::reader_protocol_projection) fn refusal_native(
     index: &WireIndex<'_>,
     root: &CheckedNodeId,

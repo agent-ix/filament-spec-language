@@ -2,6 +2,7 @@
 //! Whole-plan admission over source or admitted package facts.
 
 use super::*;
+use ix_trace_rs::implements;
 use fsl_eval::simulation::model::{
     ModelBasedTestInput, ModelCheckInput, PackageModelInput, ReferenceBudget,
 };
@@ -56,6 +57,8 @@ impl<'a> ResolvedPlan<'a> {
     /// # Errors
     /// A located malformed reference or the original package/plan refusal.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-753-AC-8", "FR-753-AC-10", "FR-753-AC-11")]
+    #[implements("FR-1039-AC-22")]
     pub fn admit(
         owner: PlanPackage<'a>,
         document: &'a VerificationPlan,
@@ -253,10 +256,12 @@ impl<'a> ResolvedPlan<'a> {
     }
 
     /// Borrow this plan's admitted model facts and its original native ledger.
+    #[implements("FR-753-AC-10")]
     pub fn model_input(&self) -> ModelCheckInput<'_> {
         self.model.clone()
     }
 
+    #[implements("FR-752-AC-25", "FR-753-AC-10")]
     pub(super) fn tester(&self) -> ModelBasedTestInput<'_> {
         match &self.owner {
             PlanPackage::Source(_) => ModelBasedTestInput::Source(self.model_input()),
@@ -297,6 +302,7 @@ impl<'a> ResolvedPlan<'a> {
     }
 }
 
+#[implements("FR-753-AC-11")]
 fn package_preflight_failure(package: &str, failure: fsl_eval::simulation::model::PendingPackageForm)
     -> StageFailure<PlanRefusal> {
     StageFailure::Refused(PlanRefusal::PackageInput {
@@ -304,6 +310,7 @@ fn package_preflight_failure(package: &str, failure: fsl_eval::simulation::model
     })
 }
 
+#[implements("FR-753-AC-8", "FR-752-AC-23", "FR-752-AC-26")]
 fn package_claim<'p>(
     package: &PackagePlanInput<'p>, node: &VerificationPlanNode, pointer: &str,
 ) -> Result<(&'p fsl_package::BarePackage<'p>, &'p filament_contract_model::CheckedSemanticNodeV2, OccurrenceKey, (usize, usize)), StageFailure<PlanRefusal>> {
@@ -322,6 +329,7 @@ fn package_claim<'p>(
     Err(malformed(&format!("{pointer}/claim/occurrence/ordinal"), "the exact selected claim occurrence is absent"))
 }
 
+#[implements("FR-753-AC-8", "FR-752-AC-26")]
 fn package_callable(
     package: &PackagePlanInput<'_>, declaring: &fsl_package::BarePackage<'_>,
     selected: &OccurrenceKey, read_parameters: bool,

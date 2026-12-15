@@ -586,6 +586,7 @@ type AdmittedLookup<'a, 'w, 'budget, E> = dyn FnMut(
     ) -> Result<Option<&'w CheckedSemanticNodeV2>, E>
     + 'a;
 
+#[implements("FR-752-AC-26")]
 pub(crate) fn reach_term_input<'w>(
     lookup: &mut impl FnMut(
         &CheckedNodeId,
@@ -624,6 +625,7 @@ pub(crate) fn reach_term_input<'w>(
     })
 }
 
+#[implements("FR-752-AC-26")]
 fn retain_input_failure(
     slot: &std::cell::RefCell<Option<crate::reader_protocol_projection::BuildError>>,
     original: crate::reader_protocol_projection::BuildError,

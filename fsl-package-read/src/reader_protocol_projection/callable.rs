@@ -2,9 +2,11 @@
 //! The existing callable projection borrowing its invocation's native input.
 
 use super::*;
+use ix_trace_rs::implements;
 use crate::{BareSelectionFailure, CallableReadFailure, SlotSelectionFailure};
 
 impl BareWalker<'_> {
+    #[implements("FR-752-AC-26", "FR-753-AC-11")]
     pub(crate) fn project_callable_in_world(
         &self,
         function: &crate::ValueFunction,
@@ -96,6 +98,7 @@ impl BareWalker<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     fn callable_parts<'a>(
         &self,
         selected: &'a CheckedSemanticNodeV2,
@@ -108,6 +111,7 @@ impl BareWalker<'_> {
             .ok_or_else(|| fault("reader-pure-function-has-checked-body").into())
     }
 
+    #[implements("FR-752-AC-26", "FR-753-AC-11")]
     fn callable_read_failure(&self, mut original: BuildError) -> CallableReadFailure {
         let native = self.index.native.expect("native callable reader");
         loop {
@@ -144,6 +148,7 @@ impl BareWalker<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     fn callable_name(
         &self,
         selected: &CheckedSemanticNodeV2,
@@ -161,6 +166,7 @@ impl BareWalker<'_> {
         }
     }
 
+    #[implements("FR-752-AC-26")]
     fn callable_missing_type(
         &self,
         key: &NodeKey,
@@ -169,6 +175,7 @@ impl BareWalker<'_> {
         self.callable_view(key, UnsupportedReason::MissingTypeRepresentation, native)
     }
 
+    #[implements("FR-752-AC-26")]
     fn callable_view(
         &self,
         key: &NodeKey,
@@ -186,6 +193,7 @@ impl BareWalker<'_> {
         }))
     }
 
+    #[implements("FR-752-AC-26")]
     fn unrepresented_callable_type(
         &self,
         value: &ValueType,

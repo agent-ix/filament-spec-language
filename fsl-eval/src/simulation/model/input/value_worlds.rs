@@ -2,12 +2,14 @@
 //! Selected dependency worlds remain owned by the original model input.
 
 use super::*;
+use ix_trace_rs::implements;
 
 impl PackageModelInput<'_> {
     /// Lend complete signature facts read under this invocation's original context.
     ///
     /// # Errors
     /// The typed binding, native preparation or selection owner stops the read.
+    #[implements("FR-752-AC-26", "FR-753-AC-11")]
     pub fn value_parameters_for(
         &self,
         declaring: &BarePackage<'_>,
@@ -156,6 +158,7 @@ impl PackageModelInput<'_> {
     ///
     /// # Errors
     /// Retains original binding, native preparation or world-read failures.
+    #[implements("FR-752-AC-26")]
     pub fn value_world_for(
         &self,
         package: &BarePackage<'_>,

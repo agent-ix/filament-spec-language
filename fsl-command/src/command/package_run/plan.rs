@@ -2,6 +2,7 @@
 //! Admitted plan documents and the retained package invocation they execute.
 
 use super::*;
+use ix_trace_rs::implements;
 use fsl_analyze::plan::{PackagePlanInput, PlanInputs, PlanPackage, ResolvedPlan};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::verification_plan::VerificationPlan;
@@ -16,6 +17,7 @@ pub(super) struct Work {
     named: super::super::requirements::Named,
 }
 
+#[implements("FR-1039-AC-20")]
 pub(super) fn prepare(
     directory: &Path,
     request: &wire::Request,
@@ -120,6 +122,7 @@ pub(super) fn prepare(
     })
 }
 
+#[implements("FR-1039-AC-20", "FR-753-AC-8", "FR-753-AC-10", "FR-753-AC-11")]
 pub(super) fn execute(
     bare: &fsl_package::BarePackage<'_>,
     bytes: &[u8],

@@ -11,6 +11,7 @@ use super::{
     RunCause,
 };
 
+#[implements("FR-1039-AC-20")]
 pub(super) fn initial_subject(
     initial: Option<&fsl_semantics::model::observation::DocumentRef>,
 ) -> fsl_analyze::analyze::document::SubjectSelection {
@@ -140,6 +141,7 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
 /// closure. A string remains package-local; it never falls through to an
 /// imported declaration with the same spelling.
 #[implements("FSpec-FR-190-AC-48")]
+#[implements("FR-752-AC-23")]
 fn resolve_clause<'a>(
     package: &'a fsl_package::CheckedPackage,
     selection: &ClauseSelector,
@@ -232,6 +234,7 @@ pub(super) fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTes
     }
 }
 
+#[implements("FR-752-AC-25", "FR-753-AC-11")]
 pub(super) fn model_input_error(original: fsl_eval::simulation::model::ModelBasedTestError) -> RunCause {
     use fsl_analyze::analyze::document::{AnalyzeDocumentError, PackageRunError, PendingFamily, PendingPackageFamily};
     use fsl_eval::simulation::model::{ModelBasedTestError as E, PendingClauseForm, PendingPackageForm};

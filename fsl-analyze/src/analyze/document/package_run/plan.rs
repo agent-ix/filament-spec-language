@@ -2,6 +2,7 @@
 //! Plan steps borrow the invocation's existing package input and adapters.
 
 use super::*;
+use ix_trace_rs::implements;
 
 pub(crate) struct PlanStep<'a> {
     pub input: &'a PackageModelInput<'a>,
@@ -22,6 +23,7 @@ pub(crate) struct PlanStep<'a> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-1039-AC-20", "FR-753-AC-9", "FR-753-AC-10", "FR-753-AC-11")]
 pub(crate) fn settle_plan_step(
     step: PlanStep<'_>,
     engines: &Engines,
@@ -213,6 +215,7 @@ impl Route<'_> {
 }
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+    #[implements("FR-753-AC-9")]
     fn selected_claim(
         &self,
         index: RequestIndex,
