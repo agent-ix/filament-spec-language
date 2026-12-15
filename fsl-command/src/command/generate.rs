@@ -646,6 +646,10 @@ pub enum GeneratePackageItemError {
         function: String,
         /// The reader's refusal.
         reason: String,
+        /// The supplier's typed cause when the join itself failed. A function
+        /// claim has no requirement row index to identify it as a row join.
+        #[source]
+        native_join: Option<Box<fsl_package_base::NativeJoinFailure>>,
     },
     /// A canonical package reader refused the exact route context.
     #[error("strict package route context at row {row_index} was refused: {field}")]
@@ -739,10 +743,17 @@ impl GeneratePackageItemError {
         item: &GenerateRequestItem,
         claim: Option<&GenerateClaimContext>,
     ) -> GenerateSettlement {
-        let limit = match self {
-            Self::NativeJoin { failure, .. } => failure.limit().cloned(),
-            Self::HybridRead(error) => error.limit_exceeded(),
+        let native_join = match self {
+            Self::NativeJoin { failure, .. }
+            | Self::FunctionClauseUnread {
+                native_join: Some(failure),
+                ..
+            } => Some(failure.as_ref()),
             _ => None,
+        };
+        let limit = match self {
+            Self::HybridRead(error) => error.limit_exceeded(),
+            _ => native_join.and_then(|failure| failure.limit()).cloned(),
         };
         if let Some(limit) = limit {
             let original = super::RunError::new(
@@ -766,18 +777,15 @@ impl GeneratePackageItemError {
                 }
             };
         }
-        let allocation = match self {
-            Self::CompositionAllocation(_) | Self::FairnessAllocation(_) => true,
-            Self::NativeJoin { failure, .. } => {
-                match fsl_package_base::NativeJoinFailure::native(failure) {
-                    fsl_package_base::NativeJoinFailure::SourceEnum(
-                        fsl_package_base::SourceEnumCatalogError::Allocation,
-                    ) => true,
-                    _ => false,
-                }
-            }
-            _ => false,
-        };
+        let allocation = matches!(
+            self,
+            Self::CompositionAllocation(_) | Self::FairnessAllocation(_)
+        ) || matches!(
+            native_join.map(fsl_package_base::NativeJoinFailure::native),
+            Some(fsl_package_base::NativeJoinFailure::SourceEnum(
+                fsl_package_base::SourceEnumCatalogError::Allocation,
+            ))
+        );
         if allocation {
             // These existing owners retain no requested-byte amount. Keep
             // their typed refusal and resource class without inventing the
@@ -818,7 +826,9 @@ impl GeneratePackageItemError {
                 "the requested function is not a form",
                 serde_json::Map::from_iter([("function".to_owned(), json!(function))]),
             ),
-            Self::FunctionClauseUnread { function, reason } => (
+            Self::FunctionClauseUnread {
+                function, reason, ..
+            } => (
                 "unsupported_projection",
                 "unsupported-requested-capability",
                 "the clause of the requested function is not readable from the admitted package",
@@ -1309,6 +1319,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     /// [`GeneratePackageItemError::FunctionClauseUnread`] when the identity
     /// supply or the function's projection is refused: the extent is never
     /// guessed.
+    #[implements("FR-255-AC-19")]
     fn function_clause_extent(
         &self,
         claim: &fsl_analyze::analyze::document::ValueClaim,
@@ -1324,6 +1335,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let unread = |reason: String| GeneratePackageItemError::FunctionClauseUnread {
             function: function.name.clone(),
             reason,
+            native_join: None,
         };
         let identities = self
             .identity_rows
@@ -1336,7 +1348,11 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 },
                 native_join_budget,
             )
-            .map_err(|failure| unread(format!("{failure:?}")))?;
+            .map_err(|failure| GeneratePackageItemError::FunctionClauseUnread {
+                function: function.name.clone(),
+                reason: failure.to_string(),
+                native_join: Some(Box::new(failure)),
+            })?;
         match fsl_analyze::analyze::document::clause_target(&bare, function, claim) {
             fsl_analyze::analyze::document::ClauseTarget::Target(target) => Ok(target
                 .clause_extent()

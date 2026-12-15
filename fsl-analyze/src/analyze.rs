@@ -916,16 +916,9 @@ fn replay_documents(
     Ok(output)
 }
 
-/// The analysis-item engine settings a caller can pass to `analyze`, and to
-/// `monitor` beside routed `items`, that the item adapters enforce (FR-255
-/// "Lifecycle caller-limit coverage"). A setting joins this list when its
-/// engine reads the caller's bound. `certificate_check.max_rank` is the one
-/// exception: it is accepted and carried in [`EngineBounds`], but no engine
-/// in this repository reads it yet (FR-255 states only that it is carried).
-/// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 48] = [
-    Setting::IdentityInputBytes,
-    Setting::ExpansionMaxCandidates,
+/// Model bounds recorded as exact FR-331 accounting counts. Byte allowances
+/// belong outside this group even when enforced by the same engine.
+const MODEL_CHECK_COUNTS: [Setting; 10] = [
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
@@ -936,43 +929,61 @@ pub const ENGINE_SETTINGS: [Setting; 48] = [
     Setting::ModelCheckMaxLiveInstances,
     Setting::ModelCheckMaxStoreBuffer,
     Setting::ModelCheckMaxMessages,
-    Setting::HybridMaxSolverSteps,
-    Setting::HybridMaxSolverTime,
-    Setting::CertificateCheckMaxCertificateEdges,
-    Setting::CertificateCheckMaxCertificateBytes,
-    Setting::CertificateCheckMaxWorkingBytes,
-    Setting::SmtEncodingMaxConstants,
-    Setting::SmtEncodingMaxApplications,
-    Setting::SmtEncodingMaxMonitorAtoms,
-    Setting::SmtEncodingMaxMonitorStates,
-    Setting::SmtEncodingMaxCandidates,
-    Setting::SmtEncodingMaxScriptBytes,
-    Setting::ZoneCheckMaxSymbolicStates,
-    Setting::ZoneCheckMaxSymbolicTransitions,
-    Setting::ZoneCheckMaxAutomatonStates,
-    Setting::ZoneCheckMaxZoneBytes,
-    Setting::ZoneCheckMaxCheckWork,
-    Setting::AnalysisRetainedBytes,
-    Setting::SimulationMaxSteps,
-    Setting::ScheduleMaxDemandPoints,
-    Setting::ExactProbMaxStates,
-    Setting::ExactProbMaxTransitions,
-    Setting::ExactProbMaxAutomatonStates,
-    Setting::ExactProbMaxIterations,
-    Setting::ExactProbPrecisionBits,
-    Setting::ExactProbMaxPrecisionBits,
-    Setting::ExactProbMaxRationalBits,
-    Setting::ExactProbMaxPolicyIterations,
-    Setting::ExactProbMaxWitnessPaths,
-    Setting::ExactProbMaxClocks,
-    Setting::ExactProbMaxClockScale,
-    Setting::ExactProbMaxClockCap,
-    Setting::StatisticalMaxSamples,
-    Setting::StatisticalMaxDraws,
-    Setting::StatisticalMaxCycleSteps,
-    Setting::StatisticalMaxSampleSteps,
-    Setting::CertificateCheckMaxRank,
 ];
+
+/// The analysis-item engine settings a caller can pass to `analyze`, and to
+/// `monitor` beside routed `items`, that the item adapters enforce (FR-255
+/// "Lifecycle caller-limit coverage"). A setting joins this list when its
+/// engine reads the caller's bound. `certificate_check.max_rank` is the one
+/// exception: it is accepted and carried in [`EngineBounds`], but no engine
+/// in this repository reads it yet (FR-255 states only that it is carried).
+/// `plan_search.*` is never listed: neither operation executes it.
+pub const ENGINE_SETTINGS: [Setting; 48] = {
+    let mut settings = [Setting::IdentityInputBytes; 48];
+    settings[1] = Setting::ExpansionMaxCandidates;
+    let (_, engines) = settings.split_at_mut(2);
+    let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
+    counts.copy_from_slice(&MODEL_CHECK_COUNTS);
+    other.copy_from_slice(&[
+        Setting::HybridMaxSolverSteps,
+        Setting::HybridMaxSolverTime,
+        Setting::CertificateCheckMaxCertificateEdges,
+        Setting::CertificateCheckMaxCertificateBytes,
+        Setting::CertificateCheckMaxWorkingBytes,
+        Setting::SmtEncodingMaxConstants,
+        Setting::SmtEncodingMaxApplications,
+        Setting::SmtEncodingMaxMonitorAtoms,
+        Setting::SmtEncodingMaxMonitorStates,
+        Setting::SmtEncodingMaxCandidates,
+        Setting::SmtEncodingMaxScriptBytes,
+        Setting::ZoneCheckMaxSymbolicStates,
+        Setting::ZoneCheckMaxSymbolicTransitions,
+        Setting::ZoneCheckMaxAutomatonStates,
+        Setting::ZoneCheckMaxZoneBytes,
+        Setting::ZoneCheckMaxCheckWork,
+        Setting::AnalysisRetainedBytes,
+        Setting::SimulationMaxSteps,
+        Setting::ScheduleMaxDemandPoints,
+        Setting::ExactProbMaxStates,
+        Setting::ExactProbMaxTransitions,
+        Setting::ExactProbMaxAutomatonStates,
+        Setting::ExactProbMaxIterations,
+        Setting::ExactProbPrecisionBits,
+        Setting::ExactProbMaxPrecisionBits,
+        Setting::ExactProbMaxRationalBits,
+        Setting::ExactProbMaxPolicyIterations,
+        Setting::ExactProbMaxWitnessPaths,
+        Setting::ExactProbMaxClocks,
+        Setting::ExactProbMaxClockScale,
+        Setting::ExactProbMaxClockCap,
+        Setting::StatisticalMaxSamples,
+        Setting::StatisticalMaxDraws,
+        Setting::StatisticalMaxCycleSteps,
+        Setting::StatisticalMaxSampleSteps,
+        Setting::CertificateCheckMaxRank,
+    ]);
+    settings
+};
 
 /// The engine settings the caller set for one run: a bound is present only
 /// when the caller named it, so an item that states the same limit in its own
@@ -1077,16 +1088,31 @@ impl EngineBounds {
         })
     }
 
-    /// Refuse a caller bound no hybrid budget can carry: 0, or above the
-    /// `PositiveCount` maximum.
+    /// Refuse caller bounds outside the model accounting count domain or
+    /// the hybrid budget domain before running an item.
     ///
     /// # Errors
     ///
     /// [`AnalyzeRefusal::CallerBound`] naming the setting.
     #[implements("FR-255-AC-49")]
     pub fn admit_bounds(&self) -> Result<(), AnalyzeRefusal> {
-        self.hybrid_budget(fsl_replay::SolverBudget::default())
-            .map(drop)
+        self.hybrid_budget(fsl_replay::SolverBudget::default())?;
+        // FR-255's model-check engine rows are FR-331 counts. Preserve
+        // zero witness samples and leave unrelated u64 allowances alone.
+        for setting in MODEL_CHECK_COUNTS {
+            let Some(value) = self.get(setting) else {
+                continue;
+            };
+            if (value == 0 && setting.is_positive_count())
+                || fsl_replay::outcome::accounting::AccountingCount::new(value).is_err()
+            {
+                return Err(AnalyzeRefusal::CallerBound {
+                    setting,
+                    refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// `budget` under the caller's `hybrid.*` bounds.
@@ -2038,18 +2064,44 @@ impl ItemDetail {
     }
 }
 
+#[implements("FR-255-AC-68")]
 fn output_retention_document(
     operation: Operation,
     failure: &fsl_foundation::budget::OutputAdmissionFailure,
-    message: String,
 ) -> OutcomeDocument {
     let (code, cause) = fsl_replay::output_admission_catalog(failure);
     OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category()).with_diagnostics(
         vec![
-            OutcomeDiagnostic::new(Some(cause), code.as_str(), None, message)
+            OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "output retention")
                 .with_output_admission_details(failure),
         ],
     )
+}
+
+#[implements("FR-255-AC-68")]
+fn replay_materialization_document(
+    operation: Operation,
+    refusal: &fsl_replay::ReplayRefusal,
+) -> OutcomeDocument {
+    if let Some(failure) = refusal.output_admission_failure() {
+        return output_retention_document(operation, failure);
+    }
+    if let fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } =
+        refusal
+    {
+        return OutcomeDocument::native_allocation(operation, *requested, None);
+    }
+    OutcomeDocument::new(
+        operation,
+        Some(OutcomeStage::S6c),
+        refusal.code().category(),
+    )
+    .with_diagnostics(vec![OutcomeDiagnostic::new(
+        refusal.cause(),
+        refusal.code().as_str(),
+        None,
+        refusal.to_string(),
+    )])
 }
 
 fn retention_invariant_document(operation: Operation, message: String) -> OutcomeDocument {
@@ -2324,7 +2376,7 @@ pub enum AnalyzeRefusal {
     },
     /// FR-255-AC-49: the caller's bound is one no item budget can carry; the
     /// run ends before any item runs.
-    #[error("`--limit {}` must be from 1 to 9007199254740991", .setting.name())]
+    #[error("`--limit {}` must be from {} to 9007199254740991", .setting.name(), u8::from(.setting.is_positive_count()))]
     CallerBound {
         /// The setting the caller set.
         setting: Setting,
@@ -2534,6 +2586,7 @@ impl AnalyzeRefusal {
     #[implements("FSpec-FR-520-AC-11")]
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-237-AC-16")]
+    #[implements("FR-255-AC-68")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::TaskReplay(error) => {
@@ -2563,20 +2616,6 @@ impl AnalyzeRefusal {
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
                     .with_diagnostics(native.diagnostics().to_vec())
             }
-            Self::ProviderOutputAdmission(failure) => {
-                output_retention_document(operation, failure, self.to_string())
-            }
-            Self::HybridCertificateRetention { failure, .. } => {
-                let (code, cause) = fsl_replay::output_admission_catalog(failure);
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )
-                    .with_output_admission_details(failure)])
-            }
             Self::HybridCertificationPhase(_)
             | Self::ProtocolCertificationPhase(_)
             | Self::FiniteReplaySourcePhase(_)
@@ -2590,7 +2629,9 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
-            Self::ModelMetadataRetention { failure, .. }
+            Self::ProviderOutputAdmission(failure)
+            | Self::HybridCertificateRetention { failure, .. }
+            | Self::ModelMetadataRetention { failure, .. }
             | Self::RefinementMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
             | Self::FiniteReplayRetention { failure, .. }
@@ -2601,42 +2642,21 @@ impl AnalyzeRefusal {
             | Self::GraphStopRetention { failure, .. }
             | Self::ZoneValueRetention { failure, .. }
             | Self::GraphValueRetention { failure, .. } => {
-                let (code, cause) = fsl_replay::output_admission_catalog(failure);
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )])
+                output_retention_document(operation, failure)
             }
-            Self::ReplayMaterialization(error) => match error.as_ref() {
-                fsl_replay::ReplayRefusal::OutputAdmission(failure) => {
-                    output_retention_document(operation, failure, error.to_string())
-                }
-                fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed {
-                    requested,
-                } => OutcomeDocument::native_allocation(operation, *requested, None),
-                original => OutcomeDocument::new(
-                    operation,
-                    Some(OutcomeStage::S6c),
-                    original.code().category(),
-                )
-                .with_diagnostics(vec![OutcomeDiagnostic::new(
-                    original.cause(),
-                    original.code().as_str(),
-                    None,
-                    original.to_string(),
-                )]),
-            },
+            Self::ReplayMaterialization(error) => replay_materialization_document(operation, error),
             Self::HyperTerminalRetention(error) => match error {
-                fsl_replay::HyperTerminalRetentionError::OutputAdmission { failure, .. } => output_retention_document(operation, failure, self.to_string()),
-                fsl_replay::HyperTerminalRetentionError::Terminal { .. } => retention_invariant_document(operation, self.to_string()),
+                fsl_replay::HyperTerminalRetentionError::OutputAdmission { failure, .. } => {
+                    output_retention_document(operation, failure)
+                }
+                fsl_replay::HyperTerminalRetentionError::Terminal { .. } => {
+                    retention_invariant_document(operation, self.to_string())
+                }
             },
             Self::ModelTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
-                } => output_retention_document(operation, failure, self.to_string()),
+                } => output_retention_document(operation, failure),
                 fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
                 }
@@ -2644,7 +2664,7 @@ impl AnalyzeRefusal {
             Self::RefinementTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
-                } => output_retention_document(operation, failure, self.to_string()),
+                } => output_retention_document(operation, failure),
                 fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
                 }
@@ -2652,7 +2672,7 @@ impl AnalyzeRefusal {
             Self::ProtocolTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
-                } => output_retention_document(operation, failure, self.to_string()),
+                } => output_retention_document(operation, failure),
                 fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
                 }
@@ -2660,23 +2680,12 @@ impl AnalyzeRefusal {
             Self::StateGraphAdmission { refusal, .. } | Self::ModelSettlement(refusal) => {
                 match refusal {
                     fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) => {
-                        match original.as_ref() {
-                            fsl_replay::ReplayRefusal::OutputAdmission(failure) => output_retention_document(operation, failure, original.to_string()),
-                            fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } => OutcomeDocument::native_allocation(operation, *requested, None),
-                            original => OutcomeDocument::new(operation, Some(OutcomeStage::S6c), original.code().category()).with_diagnostics(vec![OutcomeDiagnostic::new(original.cause(), original.code().as_str(), None, original.to_string())]),
-                        }
+                        replay_materialization_document(operation, original)
                     }
                     fsl_replay::ModelCheckSettlementError::OutputAdmission { failure, .. }
                     | fsl_replay::ModelCheckSettlementError::RunEndAdmission { failure }
                     | fsl_replay::ModelCheckSettlementError::ReplayRetention { failure, .. } => {
-                        let (code, cause) = fsl_replay::output_admission_catalog(failure);
-                        OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                                Some(cause),
-                                code.as_str(),
-                                None,
-                                self.to_string(),
-                            )])
+                        output_retention_document(operation, failure)
                     }
                     fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
                         let catalog = if stop.allocation_requested.is_some() {
@@ -7413,6 +7422,43 @@ mod proof_value_tests {
             )
             .is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod caller_count_tests {
+    use super::{AnalyzeRefusal, EngineBounds, Setting};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-49")]
+    fn model_check_count_admission_keeps_the_exact_setting_and_boundary() {
+        let maximum = (1_u64 << 53) - 1;
+        for setting in super::MODEL_CHECK_COUNTS {
+            let mut bounds = EngineBounds::default();
+            for value in [0, 1, maximum, maximum + 1] {
+                assert!(bounds.set(setting, value));
+                let result = bounds.admit_bounds();
+                if value > maximum || (value == 0 && setting != Setting::ModelCheckWitnessSamples) {
+                    assert!(
+                        matches!(result,
+                            Err(AnalyzeRefusal::CallerBound {
+                                setting: name,
+                                refusal: fsl_replay::BudgetRefusal::OutOfDomain(key),
+                            }) if name == setting && key == setting.name()),
+                        "{setting}={value}: {result:?}"
+                    );
+                } else {
+                    result.unwrap();
+                }
+                assert_eq!(bounds.get(setting), Some(value));
+            }
+        }
+        let mut bounds = EngineBounds::default();
+        assert!(bounds.set(Setting::ModelCheckWitnessSamples, 0));
+        assert!(bounds.set(Setting::IdentityInputBytes, u64::MAX));
+        bounds.admit_bounds().unwrap();
+        assert_eq!(bounds.get(Setting::IdentityInputBytes), Some(u64::MAX));
     }
 }
 

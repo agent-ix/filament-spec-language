@@ -127,18 +127,27 @@ fn with_subject_package_input<R>(
             .temporal_clauses()
             .iter()
             .zip(graph.temporal_clause_facts())
-            .filter(|(temporal, _)| {
-                temporal.clause().profile()
-                    == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
-            })
-            .map(|(temporal, facts)| {
-                fsl_package::temporal_clock_selection(
+            .filter_map(|(temporal, facts)| {
+                use filament_checked::model::temporal::TemporalProfile;
+                use fsl_package::ClockConfiguration;
+                let clock = match temporal.clause().profile() {
+                    TemporalProfile::EventPositionFalseExtension => {
+                        ClockConfiguration::EventPosition {
+                            sequence_authority: temporal.clause().clock().into(),
+                        }
+                    }
+                    TemporalProfile::TimestampedEventFiniteWindow => {
+                        ClockConfiguration::TimestampedEvent {
+                            timestamp_unit: "ms".into(),
+                        }
+                    }
+                    _ => return None,
+                };
+                Some(fsl_package::temporal_clock_selection(
                     graph.source().clone(),
                     facts.span(),
-                    fsl_package::ClockConfiguration::EventPosition {
-                        sequence_authority: temporal.clause().clock().into(),
-                    },
-                )
+                    clock,
+                ))
             }),
     );
     let emitted = fsl_package::emit(

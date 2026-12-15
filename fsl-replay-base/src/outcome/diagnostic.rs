@@ -271,41 +271,36 @@ impl OutcomeDiagnostic {
     /// detail helpers, borrowing its request-owner refusal without replacement.
     /// QSL-3899 requires this transport; no broader funding claim is made.
     #[implements("FR-286-AC-43")]
+    #[implements("FR-255-AC-68")]
     pub fn from_cause_codec_error(error: &crate::result::CauseCodecError) -> Self {
         let (code, cause) = error.catalog();
-        let diagnostic = Self::new(Some(cause), code.as_str(), None, error.to_string());
         if let Some(failure) = error.output_admission_failure() {
-            return diagnostic.with_output_admission_details(failure);
+            return Self::new(Some(cause), code.as_str(), None, "output admission")
+                .with_output_admission_details(failure);
         }
+        let diagnostic = Self::new(Some(cause), code.as_str(), None, error.to_string());
         if let Some(requested) = error.native_allocation_requested() {
             return diagnostic.with_details(Some(native_allocation_details(requested, None)));
         }
         diagnostic
     }
 
-    /// Attach the original request output owner's counters without changing
-    /// its catalog classification. Shared by replay and analyze retention.
-    /// QSL-3899's owner-forwarding ruling requires these native counters;
-    /// no separate acceptance-criterion mapping is claimed here.
+    /// Render the original request output owner's limit using the message
+    /// as context. Shared by replay and analyze retention.
+    /// The refused total can exceed u64 even though each charge fits.
+    #[implements("FR-255-AC-68")]
     pub fn with_output_admission_details(
-        self,
+        mut self,
         failure: &fsl_foundation::budget::OutputAdmissionFailure,
     ) -> Self {
-        use fsl_foundation::budget::OutputAdmissionFailure;
-
-        let (kind, limit, consumed) = match failure {
-            OutputAdmissionFailure::Work {
-                limit, consumed, ..
-            } => ("work", limit, consumed),
-            OutputAdmissionFailure::OutputBytes {
-                limit, consumed, ..
-            } => ("output_bytes", limit, consumed),
-        };
-        self.with_details(Some(serde_json::Map::from_iter([
-            ("limit_kind".to_owned(), kind.into()),
-            ("limit".to_owned(), (*limit).into()),
-            ("consumed".to_owned(), (*consumed).into()),
-        ])))
+        use filament_semantic_value::catalog::CatalogCoded;
+        self.message = format!("{}: {failure}", self.message);
+        self.with_details(failure.catalog_fields().map(|fields| {
+            fields
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value.into()))
+                .collect()
+        }))
     }
 
     /// A diagnostic with the catalog `code` and its typed `cause` (the

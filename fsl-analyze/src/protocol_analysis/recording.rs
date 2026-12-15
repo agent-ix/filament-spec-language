@@ -159,7 +159,7 @@ pub fn recording_prefixes_package(
 /// cancellation and accounting limits.
 ///
 /// # Errors
-/// A cancelled [`RecordingRefusal`] when the caller's handle fired.
+/// A requirement's trace refusal, evaluation failure, or cancellation.
 #[implements("FR-895-AC-8", "FR-895-AC-68")]
 pub fn monitor_requirement(
     run: RequirementRun<'_, '_>,
@@ -239,18 +239,9 @@ fn source_requirement(
         retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
     };
-    let outcome = match fsl_monitor::monitor::monitor(package, &request, &limits, cancel) {
-        Ok(outcome) => outcome.into_value(),
-        Err(fsl_foundation::diagnostic::StageFailure::Cancelled(cause)) => {
-            return Err(cancelled(cause));
-        }
-        Err(other) => {
-            return Err(RecordingRefusal::fault(
-                "requirement-evaluation",
-                format!("requirement `{clause_name}` could not be evaluated: {other:?}"),
-            ));
-        }
-    };
+    let outcome = fsl_monitor::monitor::monitor(package, &request, &limits, cancel)
+        .map_err(|failure| monitor_failure(clause_name, failure))?
+        .into_value();
     let Some(record) = outcome.records.first() else {
         return Err(RecordingRefusal::fault(
             "requirement-evaluation",
@@ -266,19 +257,78 @@ fn source_requirement(
         ))),
         V::Inactive if closed => Ok(Some((RecordingVerdict::Satisfied, None))),
         V::Inactive => Ok(Some((RecordingVerdict::Pending, None))),
-        V::Pending | V::InsufficientData | V::Indeterminate | V::MissingFairnessPremise => {
-            Ok(None)
-        }
+        V::Pending | V::InsufficientData | V::Indeterminate | V::MissingFairnessPremise => Ok(None),
         V::Incomplete | V::WindowLimitReached => Err(RecordingRefusal::limit(
             "requirement-evaluation",
             format!("requirement `{clause_name}` stopped at an evaluation limit"),
         )),
-        V::FamilyIncomplete | V::ConditionRefused | V::TraceRefused => {
-            Err(RecordingRefusal::fault(
-                "requirement-evaluation",
-                format!("requirement `{clause_name}` could not be decided: {:?}", record.verdict),
-            ))
+        V::TraceRefused => Err(trace_refusal(clause_name, &record.report().disposition)),
+        V::FamilyIncomplete | V::ConditionRefused => Err(RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!(
+                "requirement `{clause_name}` could not be decided: {:?}",
+                record.verdict
+            ),
+        )),
+    }
+}
+
+#[implements("FR-283-AC-13", "FR-895-AC-68")]
+fn monitor_failure(
+    name: &str,
+    failure: fsl_foundation::diagnostic::StageFailure<fsl_monitor::monitor::MonitorRefusal>,
+) -> RecordingRefusal {
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_monitor::monitor::MonitorRefusal;
+    use fsl_semantics::model::observation::AdmissionFailure;
+
+    if let StageFailure::Cancelled(cause) = &failure {
+        return cancelled(*cause);
+    }
+    // The samples reader rejects an unsupported sample profile before it
+    // evaluates a condition. Only its input diagnostic belongs to the recording.
+    if let StageFailure::Refused(MonitorRefusal::ClauseRefused { clause, failure }) = &failure {
+        if let AdmissionFailure::Refused(record) = failure.as_ref() {
+            if record.catalog.code() == "invalid_runtime_input" {
+                return RecordingRefusal::new(
+                    record.catalog.cause(),
+                    format!("requirement `{clause}` refused the recording samples"),
+                    None,
+                );
+            }
         }
+    }
+    RecordingRefusal::fault(
+        "requirement-evaluation",
+        format!("requirement `{name}` could not be evaluated: {failure:?}"),
+    )
+}
+
+#[implements("FR-645-AC-3")]
+fn trace_refusal(
+    name: &str,
+    disposition: &fsl_replay::spine::ClauseDisposition,
+) -> RecordingRefusal {
+    use fsl_replay::spine::ClauseDisposition;
+    match disposition {
+        ClauseDisposition::TraceRefused(refusal) => RecordingRefusal::new(
+            "invalid-value",
+            format!("requirement `{name}`: {}", refusal.message),
+            None,
+        ),
+        ClauseDisposition::TemporalRefusal(refusal)
+            if refusal.catalog_code().code() == "invalid_runtime_input" =>
+        {
+            RecordingRefusal::new(
+                refusal.catalog_code().cause(),
+                format!("requirement `{name}`: {refusal}"),
+                None,
+            )
+        }
+        other => RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!("requirement `{name}` produced no temporal verdict: {other:?}"),
+        ),
     }
 }
 
@@ -335,10 +385,7 @@ fn package_requirement(
     })?;
     match &report.disposition {
         ClauseDisposition::Temporal(verdict) => temporal_verdict(name, verdict, closed, cancel),
-        other => Err(RecordingRefusal::fault(
-            "requirement-evaluation",
-            format!("requirement `{name}` produced no temporal verdict: {other:?}"),
-        )),
+        other => Err(trace_refusal(name, other)),
     }
 }
 

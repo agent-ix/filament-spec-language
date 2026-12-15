@@ -690,9 +690,10 @@ mod tests {
         assert_eq!(
             document["diagnostics"][0]["details"],
             serde_json::json!({
-                "limit_kind": "output_bytes",
-                "limit": 50,
-                "consumed": 48,
+                "setting": "emit.output_bytes",
+                "kind": "output-bytes-exceeded",
+                "bound": "50",
+                "actual": "56",
             })
         );
         let super::super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure } =

@@ -25,6 +25,7 @@ mod fr311_s3_forms;
 mod generate_public;
 mod inspect_handoff_locus;
 mod integer_division_request;
+mod limit_outcomes;
 mod missing_selection_schema;
 mod model_systems_admission;
 mod model_unit_request;
