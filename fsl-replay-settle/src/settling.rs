@@ -216,6 +216,7 @@ pub(crate) fn refuted_record(
 /// Transfer a closed native result's original value without replacing its
 /// retained source handle. Callers have already established the refutation
 /// under that result's own checked selection.
+#[implements("FR-289-AC-3")]
 pub(crate) fn checked_record_value(
     request_index: RequestIndex,
     backend: BackendId,

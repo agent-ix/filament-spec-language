@@ -394,6 +394,7 @@ impl<T: SubjectTransition, D> SettlementProduct<T, D> {
 
 /// The record of `value`. A `refuted` value comes only from a record whose
 /// counterexample the replay reproduced; the callers hold that gate.
+#[implements("FR-289-AC-3")]
 fn record_of_value(
     request_index: RequestIndex,
     backend: BackendId,
@@ -716,6 +717,7 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
 #[implements("FR-226-AC-6")]
 #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
 #[implements("FR-1030-AC-13")]
+#[implements("FR-289-AC-3")]
 pub fn model_terminal<T: SubjectTransition>(
     record: ModelCheckRecord<T>,
     request_index: RequestIndex,

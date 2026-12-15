@@ -155,6 +155,7 @@ impl ZoneCheckRecord {
     /// Retain the terminal under this checked record's own settlement owner.
     /// A terminal value extracted by a caller is not accepted as evidence.
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-289-AC-3")]
     pub fn retain_terminal(
         mut self: Box<Self>,
         request_index: fsl_foundation::RequestIndex,
