@@ -43,6 +43,10 @@ mod summary;
 mod topology;
 mod transfer;
 mod values;
+#[cfg(feature = "test-support")]
+mod dispatch_test;
+#[cfg(feature = "test-support")]
+pub(crate) use dispatch_test::funded_clause;
 mod witness;
 
 #[cfg(test)]

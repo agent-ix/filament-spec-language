@@ -11,7 +11,10 @@ use crate::wire_id::{
 use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm};
 use filament_exact::IntegerDecimalBudget;
 
-use super::super::{is_equality_identity, BuildError, EqualityWitnessRefusal, WireIndex};
+use super::super::{
+    operation::{self, Model, Operation},
+    BuildError, EqualityWitnessRefusal, WireIndex,
+};
 
 enum Seen<'id> {
     Existing(BTreeSet<CheckedNodeId>),
@@ -125,6 +128,42 @@ impl Admission<'_> {
             }),
         }
     }
+    /// A missing sibling table is a node refusal. Continue with the other
+    /// applicable tables so it cannot hide a package witness refusal.
+    #[implements("FR-390-AC-67", "FR-226-AC-13")]
+    fn dispatch<'walk, 'wire: 'walk>(
+        &mut self,
+        index: &WireIndex<'wire>,
+        node: &CheckedSemanticNodeV2,
+        pending: &mut Vec<&'walk CheckedNodeId>,
+    ) -> Result<(), WireGraphPreparationError> {
+        let Some(data) = index.admitted.checked_term_data() else {
+            return Ok(());
+        };
+        for table in &data.dispatch_tables {
+            self.work(1)?;
+            let applies = match &mut self.caller {
+                Some(caller) => {
+                    compare_node_ids_with(&table.application, &node.node_id, *caller)?.is_eq()
+                }
+                None => table.application == node.node_id,
+            };
+            if !applies
+                || table.occurrence.role
+                    != filament_contract_model::CheckedOccurrenceRole::Expression
+            {
+                continue;
+            }
+            self.work(node.occurrences.len())?;
+            if node.occurrences.contains(&table.occurrence) {
+                for target in operation::dispatch_targets(table) {
+                    self.push(pending, target)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[implements("FR-226-AC-13")]
     fn refusal(
         &mut self,
@@ -175,7 +214,13 @@ pub(in crate::reader_protocol_projection) fn refusal_with(
     )
 }
 
-#[implements("FR-226-AC-13")]
+#[implements(
+    "FR-226-AC-13",
+    "FR-940-AC-70",
+    "FSpec-FR-322-AC-481",
+    "FR-390-AC-41",
+    "FR-390-AC-67"
+)]
 fn refusal_using<'walk, 'wire: 'walk>(
     index: &'walk WireIndex<'wire>,
     root: &'walk CheckedNodeId,
@@ -198,20 +243,23 @@ fn refusal_using<'walk, 'wire: 'walk>(
             continue;
         };
         admission.references(&node.body, &mut pending)?;
-        let is_equality = match &node.body {
-            CheckedTerm::Application { operation, .. } => match operation.identity() {
-                Some(identity) => {
-                    admission.work(identity.len())?;
-                    is_equality_identity(identity)
-                }
-                None => false,
-            },
-            _ => false,
+        let CheckedTerm::Application { operation, .. } = &node.body else {
+            continue;
         };
-        if is_equality {
-            if let Some(refusal) = admission.refusal(index, id)? {
-                first.get_or_insert(refusal);
+        let Some(identity) = operation.identity() else {
+            continue;
+        };
+        admission.work(identity.len())?;
+        match operation::resolve(identity) {
+            Some(Operation::Equality(..)) => {
+                if let Some(refusal) = admission.refusal(index, id)? {
+                    first.get_or_insert(refusal);
+                }
             }
+            Some(Operation::Model(Model::DispatchCall)) => {
+                admission.dispatch(index, node, &mut pending)?
+            }
+            _ => {}
         }
     }
     Ok(first)
@@ -375,5 +423,4 @@ mod tests {
             }
         }
     }
-
 }
