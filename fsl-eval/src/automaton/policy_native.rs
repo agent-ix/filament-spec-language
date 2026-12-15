@@ -462,11 +462,6 @@ pub fn policy_plan_tail_diverges(
         timed.system().identity_limits(),
         &mut admission,
         &cancel,
-        &mut |original| {
-            stopped
-                .borrow_mut()
-                .get_or_insert(PolicyStateError::NativeCopy(original));
-        },
     );
     if let Some(original) = stopped.borrow_mut().take() {
         return Err(original);
