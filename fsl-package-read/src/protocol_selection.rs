@@ -417,8 +417,8 @@ pub(crate) fn select<'a>(
     package: &'a CheckedPackage,
     slot: &ProtocolSlotDescriptor,
 ) -> Result<Selected<'a>, SlotSelectionFailure> {
-    let (protocol, node) = identify(package, slot.node().clone(), &slot.member(), slot.index())?;
-    let absent = || missing_member(&slot.member(), slot.index());
+    let (protocol, node) = identify(package, slot.node().clone(), slot.member(), slot.index())?;
+    let absent = || missing_member(slot.member(), slot.index());
     let indexed = member_is_indexed(protocol, node, slot.member());
     if indexed != slot.index().is_some() {
         return Err(absent());
@@ -727,7 +727,7 @@ pub(crate) fn select<'a>(
         Node::Terminal => return Err(absent()),
         Node::Role(_) | Node::Channel(_) => return Err(absent()),
         Node::Run(node) => {
-            let Some((body, frame)) = run_body(protocol, node, &slot.member(), slot.index()) else {
+            let Some((body, frame)) = run_body(protocol, node, slot.member(), slot.index()) else {
                 return Err(absent());
             };
             (body, frame)

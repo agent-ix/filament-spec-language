@@ -172,22 +172,6 @@ impl BarePackage<'_> {
         )
     }
 
-    #[implements("FR-940-AC-29", "FR-940-AC-39")]
-    fn timed_model_nodes(&self) -> Vec<&CheckedNodeId> {
-        self.package()
-            .resolved_graph()
-            .nodes
-            .iter()
-            .filter(|node| {
-                matches!(
-                    self.package().node_kind(&node.node_id),
-                    Some(CheckedNodeKind::TimedModel(_))
-                )
-            })
-            .map(|node| &node.node_id)
-            .collect()
-    }
-
     /// Project an admitted timed predicate and its ordered parameter nodes
     /// into the reader evaluator's shared expression representation.
     #[implements("FR-940-AC-39")]

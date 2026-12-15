@@ -13,7 +13,7 @@ use timed_route::{fairness_free_route, region_product, timed_route, TimedRoute};
 mod accounting;
 mod bound_members;
 mod candidate;
-use crate::exact_probabilistic::route::{FundedProbability, ProbabilityFunding};
+use crate::exact_probabilistic::route::ProbabilityFunding;
 use candidate::build_product;
 mod chain_search;
 #[cfg(test)]
@@ -1569,7 +1569,7 @@ fn run_timed(
             (values, policy)
         }
         Ok(FhResult::PrecisionBudget { lower, upper }) => {
-            return finite_horizon_budget(&bound, &starts, &lower, &upper, subject);
+            return finite_horizon_budget(bound, &starts, &lower, &upper, subject);
         }
         // A product with an instance that never activates leaves dead ends the
         // solver cannot value; the per-instance documents price such a claim.
@@ -3813,7 +3813,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
 
 /// The product build of the claim: under the candidate budget where the form
 /// keeps one, with the undefined-read re-exploration of the budgeted builder.
-
+///
 /// The product the build settled on, its lower completion when the build
 /// stopped partway, and the property monitor it kept.
 struct Built {

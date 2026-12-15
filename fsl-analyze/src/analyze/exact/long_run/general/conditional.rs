@@ -303,7 +303,7 @@ fn reset(
             let mut admission = candidate.admission();
             process.states[state].certificate_state = Some(
                 fsl_replay::reset_product_key_with_budget(
-                    &key,
+                    key,
                     ordinal,
                     root_count,
                     identity,

@@ -3,14 +3,11 @@
 pub(crate) use fsl_replay_certificate_check::proof_result::plugin_read;
 pub use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 pub use fsl_replay_base::result::terminal_data::{
-    ExactRational, IncompleteCause, RetainedClauseSemanticIncomplete,
+    ExactRational, IncompleteCause,
 };
-pub use fsl_replay_base::proof_result::{BoundsExploration, BoundsMethod, Certification, CertificationPolicy, DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, Extremum, FslOnlyCause, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultRefusal, RecordWarnings, RecordedWarning, RecordedWarningView, RecordingObservationStorage, ReportedInconclusiveCause, RetainedLoadBufferingWarning, RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure, read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics, read_plugin_cause_kind};
+pub use fsl_replay_base::proof_result::{BoundsExploration, BoundsMethod, Certification, CertificationPolicy, DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, Extremum, FslOnlyCause, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultRefusal, RecordWarnings, RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure, read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics, read_plugin_cause_kind};
 pub(crate) use fsl_replay_base::proof_result::{
-assumption_witness, axes, bound_dimension, certificate_locus, certificate_refusals, certificate_rule, claim_forms, closed_form_outcome, cross_check_vocabulary, failed_step, native_prefix_refusal, plugin_refusal, proof_certificate, protocol_causes, protocol_evidence, protocol_key, refinement_values, scalar_agreement, settling, solver_basis, state_graph_record, verdict_label, vocabulary, warning_retention,
-RecordWarning, child, first_undefined, name_order, CrossCheck, CrossCheckVerdict, PROOF_NOT_CERTIFIED_KIND, serialize_bounded_solver, shared_storage_bytes};
-use certificate_locus::CertificateLocus;
-use certificate_rule::CertificateRule;
+axes, bound_dimension, certificate_locus, certificate_refusals, claim_forms, closed_form_outcome, cross_check_vocabulary, native_prefix_refusal, proof_certificate, refinement_values, scalar_agreement, solver_basis, verdict_label, warning_retention};
 
 #[cfg(test)]
 pub(crate) use fsl_replay_base::proof_result::{

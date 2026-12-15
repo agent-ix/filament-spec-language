@@ -496,7 +496,7 @@ impl RouteState<'_, '_> {
             registry.restrict_to_state_graph_form(
                 registry.restrict_to_options_and_timing(
                     candidates,
-                    &backend_options,
+                    backend_options,
                     timed(package),
                 ),
                 fsl_route::StateGraphFormKind::of(claim.form()),
@@ -507,7 +507,7 @@ impl RouteState<'_, '_> {
             // subject reaches EN-1's digital-clock route and `zones` EN-6.
             registry.restrict_to_options_and_timing(
                 candidates,
-                &backend_options,
+                backend_options,
                 claim_timed(package, &claim, binding),
             )
         } else {
