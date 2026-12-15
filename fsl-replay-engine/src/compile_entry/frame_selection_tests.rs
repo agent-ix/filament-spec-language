@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Cancellation at the actual proved-package association walk.
 use super::*;
-use fsl_foundation::{Identifier, SourceIdentity};
+use filament_exact::Identifier;
+use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::limits::AccountingLimits;
 use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
