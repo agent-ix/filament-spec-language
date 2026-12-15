@@ -699,6 +699,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-620-AC-22")]
 #[implements("FR-621-AC-42")]
 #[implements("FR-940-AC-28")]
+#[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -1755,6 +1756,7 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 #[implements("FR-1048-AC-4")]
 #[implements("FR-940-AC-64")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],

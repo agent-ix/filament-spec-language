@@ -1195,6 +1195,7 @@ impl ItemSelection {
     /// A refusal can precede claim lookup or kind admission. Keep only the
     /// scope known at that point, without changing which error wins. A
     /// derived temporal item or a recording can identify its own scope.
+    #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
     fn early_settlement(&self, item: ResolvedItem) -> ResolvedItem {
         let inferred = if self.recording.is_some() {
             Some(Capability::GlobalConformance)
@@ -1209,6 +1210,7 @@ impl ItemSelection {
     }
 
     /// Use the declaration's default only if no kind was supplied.
+    #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
     fn settlement(&self, item: ResolvedItem, inferred: Option<Capability>) -> ResolvedItem {
         if !matches!(item, ResolvedItem::Settled { .. }) {
             return item;
@@ -1767,6 +1769,7 @@ pub enum ResolvedItem {
 impl ResolvedItem {
     /// Only a settlement without an echo needs to retain its scope here.
     /// Claims carry their own kind into negotiation.
+    #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
     fn with_settlement_kind(mut self, kind: Capability) -> Self {
         if let Self::Settled { scoped, .. } = &mut self {
             *scoped = has_activation_scope(kind);
@@ -2285,6 +2288,7 @@ pub fn resolve_items(
 /// Resolve items while retaining physical protocol control ordinals from the
 /// emitted package used by a source-fallback route.
 #[implements("FR-940-AC-54", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[implements("FSpec-FR-521-AC-2")]
 pub fn resolve_items_with_protocol_ordinals(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -4068,6 +4072,7 @@ fn derived_claim(
 /// that are decided over it: a `deadlock-freedom` item, and, when a resolved
 /// model is weak and an access is non-atomic, a `race-freedom` item.
 #[implements("FSpec-FR-336-AC-20", "FSpec-FR-368-AC-14")]
+#[implements("FSpec-FR-521-AC-2")]
 fn protocol_derived_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -6994,6 +6999,7 @@ fn outcome_document_data_value(
 
 /// Whether an item of `kind` has an activation scope, so it carries
 /// FR-622's `axes`.
+#[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 const fn has_activation_scope(kind: Capability) -> bool {
     !matches!(
         kind,

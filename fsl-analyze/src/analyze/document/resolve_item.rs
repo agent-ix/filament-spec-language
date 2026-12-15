@@ -38,6 +38,7 @@ pub(super) fn resolve_one_at_occurrence(
 #[implements("FR-507-AC-1")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+#[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -281,6 +282,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
 #[implements("FR-507-AC-1")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+#[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 fn resolve_named_claim_request<'selection, 'binding>(
     package: &CheckedPackage,
     subject: &SubjectSelection,
