@@ -151,26 +151,59 @@ pub(crate) fn mode_product(binding: Option<&str>) -> World {
     )
 }
 
-#[trace("FR-249-AC-18")]
+#[trace("FR-249-AC-18", "FSpec-FR-418-AC-14")]
 #[test]
 fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() {
     for mode in [false, true] {
         let world = sole_alias(mode);
-        // The producer omits the N binding by spelling. Its source closure
-        // and S queue row are otherwise complete; the checker must find the
-        // one reachable aliased release before accepting NoRelease.
-        let certificate = no_release_certificate(&world, "SFp");
+        let free = alias_world(mode, false);
+        // Only the release declaration is absent. The mode switch, source
+        // operation and its postcondition stay in both worlds.
+        let mut certificate = no_release_certificate(&free, "SFp");
+        assert_task_verdict(
+            verdict(&free, "SFp", &certificate, correctness_limits()),
+            Ok(ZoneCertificateVerdict::Accepted),
+            format_args!("honest release-free source closure: mode={mode}"),
+        );
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").unwrap();
+        let product = TaskProductSystem::new(timed, "SFp").unwrap();
+        let plan = product.plan();
+        assert_eq!(plan.releases.len(), 1);
+        let release = &plan.releases[0];
+        assert_eq!(release.release.operation().model(), "N");
+        assert_eq!(release.task.name(), "b");
+        assert_eq!(plan.mode_switches.len(), usize::from(mode));
+        if mode {
+            assert_eq!(plan.mode_switches[0].operation, release.operation);
+        }
+        assert_source_closure(product.source(), &certificate);
         let releasing = certificate
             .edges
             .iter()
             .find(|edge| {
                 edge.transition
                     .as_ref()
-                    .is_some_and(|step| step.operation().contains("Call/fire_b\""))
+                    .is_some_and(|step| step.operation() == release.operation)
             })
             .expect("the complete source closure reaches the sole release operation")
             .from;
         assert!(certificate.initials.contains(&releasing));
+        // Bind only the obligation header to the original selected claim.
+        // The entire producer body remains the accepted release-free proof.
+        certificate.obligation =
+            fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "SFp")).unwrap();
+        assert!(
+            fsl_analyze::zone_check::no_release_task_product_certificate(
+                &product,
+                certificate.obligation.clone(),
+                fsl_analyze::zone_check::ZoneCheckLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the aliased source search completes")
+            .is_none(),
+            "the producer retains the reachable release: mode={mode}"
+        );
         assert_task_rejection(
             rejected(verdict(&world, "SFp", &certificate, correctness_limits())),
             (CertificateRule::SuccessorMissing, node_at(releasing)),
@@ -179,7 +212,44 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
     }
 }
 
+/// Compare the release-free proof with the full timed source graph explored
+/// independently of the scheduler in the release-backed world.
+fn assert_source_closure(timed: &TimedSystem<'_, '_>, certificate: &Certificate) {
+    let graph = fsl_analyze::zone_check::explore_timed_state_graph(
+        timed,
+        fsl_analyze::zone_check::ZoneCheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the complete timed source graph");
+    assert!(graph.undefined.is_empty());
+    assert_eq!(graph.initials, certificate.initials);
+    assert_eq!(graph.nodes.len(), certificate.nodes.len());
+    for (node, stored) in graph.nodes.iter().zip(&certificate.nodes) {
+        let (_, key) = timed
+            .system()
+            .state_key(&node.state, timed.system().identity_limits())
+            .unwrap();
+        assert_eq!(key, stored.state_key);
+        assert_eq!(producer_zone(&node.zone), stored.zone);
+    }
+    assert_eq!(graph.edges.len(), certificate.edges.len());
+    for (edge, stored) in graph.edges.iter().zip(&certificate.edges) {
+        assert_eq!((edge.from, edge.to), (stored.from, stored.to));
+        assert_eq!(Some(edge.part_index), stored.part);
+        assert_eq!(Some(&edge.transition), stored.transition.as_ref());
+    }
+}
+
 pub(crate) fn sole_alias(mode: bool) -> World {
+    alias_world(mode, true)
+}
+
+fn alias_world(mode: bool, with_release: bool) -> World {
+    let release = if with_release {
+        "release S.b on N::Call::fire_b;\n"
+    } else {
+        ""
+    };
     let switch = if mode {
         "mode S hi on N::Call::fire_b;\n"
     } else {
@@ -190,7 +260,7 @@ pub(crate) fn sole_alias(mode: bool) -> World {
             "model N = \"test/timed\";\n{DENSE}\
              taskset S {{ task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
              schedulable SFp on S under fixed_priority;\n\
-             release S.b on N::Call::fire_b;\n{switch}\
+             {release}{switch}\
              post B using v on M::Call::fire_b {{ self.phase = pre(self.phase) }}\n"
         ),
     )
@@ -308,7 +378,7 @@ fn check_wrong_model_producer_certificate(world: &World) {
         &Cancel::new(),
     )
     .expect("the public producer closes its selected source")
-    .expect("its alias filter produces a no-release certificate");
+    .expect("the release belongs to a different model identity");
     let certificate = checked(stored);
     let result = check_zone_certificate(
         ZoneCertificateRequest {
