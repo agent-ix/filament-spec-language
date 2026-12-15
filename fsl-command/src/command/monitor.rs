@@ -190,6 +190,7 @@ fn exact_rational(value: fsl_package_base::number::ExactRational) -> filament_ex
 }
 
 /// The request-stage cause a session refusal stands for.
+#[implements("FR-285-AC-3")]
 fn cause_of(failure: StageFailure<MonitorRefusal>) -> RunCause {
     match failure {
         StageFailure::Refused(refusal) => RunCause::MonitorRefused(Box::new(refusal)),
@@ -1087,6 +1088,7 @@ fn drive(
 /// Run the records through `session` and write the summary.
 #[implements("FR-644-AC-6")]
 #[implements("FR-644-AC-7", "FR-644-AC-12")]
+#[implements("FR-853-AC-1", "FR-853-AC-2", "FR-853-AC-3")]
 fn stream(
     directory: &Path,
     mut session: MonitorSession<'_>,
