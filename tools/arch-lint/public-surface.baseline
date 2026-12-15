@@ -4381,7 +4381,6 @@ baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::from_parse
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::has_result
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::with_empty_analyze_members
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::with_empty_lifecycle_members
-baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::with_items
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocumentRead::accounting
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocumentRead::prove
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::accounting
