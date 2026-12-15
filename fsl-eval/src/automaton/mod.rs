@@ -35,5 +35,6 @@ pub use timed_window::{
 pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, StepPolicy};
 
 pub use policy_native::{
-    append_policy_state, copy_policy_delay, copy_policy_trace, grow_policy_storage, retain_policy_trace,
+    append_policy_state, copy_policy_delay, copy_policy_trace, grow_policy_storage,
+    retain_policy_trace,
 };
