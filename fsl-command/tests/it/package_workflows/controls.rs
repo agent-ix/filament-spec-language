@@ -87,6 +87,12 @@ fn the_selected_frame_node_retains_its_caseless_contract_diagnostic_on_both_rout
     let plan = run(root, false, plan_request(), &BTreeMap::new());
     assert_eq!(plan.0, 21, "{plan:?}");
     assert_eq!(plan.1["verification_plan"]["dispositions"]["tested"]["result"], *record);
+    super::preparation::with_input(root, |owner, _| {
+        let identity: filament_contract_model::CheckedNodeId = serde_json::from_value(request["model_based_test"]["clause"].clone()).unwrap();
+        let key = fsl_package::wire_id::structural_key(&identity).unwrap();
+        let frame = owner.package().frame_operation(&key);
+        assert!(frame.is_ok(), "the admitted frame retains its operation mapping: {frame:?}");
+    });
     std::fs::remove_file(root.join("program.native")).unwrap();
     assert_eq!(run(root, true, request, &BTreeMap::new()), direct);
     assert_eq!(run(root, true, package_plan(plan_request()), &BTreeMap::new()), plan);
@@ -132,7 +138,7 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         } else {
             "check safe claim Safe method model_check domain M::Counter bound 6;\ncheck tested claim Ready method model_based_test domain M::Counter bound 20;"
         };
-        let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{ {steps}\ncheck blocked claim Safe method model_check domain M::Counter bound 6 depends [safe]; }}\n"));
+        let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{ {steps}\ncheck blocked claim Safe method model_check domain M::Counter depends [safe] bound 6; }}\n"));
         let root = directory.path();
         emitted_plan(root);
         let source_calls = Recording::default();

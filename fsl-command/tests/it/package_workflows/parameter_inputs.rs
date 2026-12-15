@@ -11,7 +11,7 @@ fn value_parameter_bounds_have_the_same_missing_and_supplied_inputs_on_both_rout
 profile v = "filament.model.complete/v1";
 model M = "test/workflows";
 type Counts = Int[0,3];
-predicate Open using v(x: Int): Boolean { x >= 0 }
+predicate Open using v(x: Integer): Boolean { x >= 0 }
 verify Release using v {
  check tested claim Open method model_based_test domain Counts bound 20;
 }
@@ -73,7 +73,7 @@ population nodes: Node;
     let program = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 model M = "test/workflows";
-function Connected using v(x: Int, a: M::Node, b: M::Node): Boolean pure {
+function Connected using v(x: Integer, a: M::Node, b: M::Node): Boolean pure {
  x >= 0 and reaches(deref(a), deref(b), next)
 }
 verify Release using v {

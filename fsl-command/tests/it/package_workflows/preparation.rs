@@ -6,11 +6,19 @@ use super::*;
 mod declaring_indices;
 use fsl_eval::simulation::model::{ModelBasedTestInput, ModelBasedTestRequest, PackageModelInput};
 
-fn with_input<T>(root: &Path, run: impl FnOnce(&PackageModelInput<'_>, &fsl_analyze::analyze::AnalyzeLimits) -> T) -> T {
+pub(super) fn with_input<T>(root: &Path, run: impl FnOnce(&PackageModelInput<'_>, &fsl_analyze::analyze::AnalyzeLimits) -> T) -> T {
     let compiled = fsl_command::checked_handoff::compile(&root.join("handoff")).unwrap();
     let package = compiled.checked();
     let emit = compiled.emit_limits();
-    let emission = fsl_package::emit(package, &fsl_package::EmitRequest::original(emit)).unwrap();
+    let graph = package.checker_record();
+    let clocks: Vec<_> = graph.temporal_clause_facts().iter().map(|clause|
+        fsl_package::temporal_clock_selection(graph.source().clone(), clause.span(),
+            filament_contract_model::ClockConfiguration::EventPosition { sequence_authority: "model-steps".into() }))
+        .collect();
+    let emission = fsl_package::emit(package, &fsl_package::EmitRequest {
+        temporal_selections: (!clocks.is_empty()).then_some(clocks.as_slice()),
+        ..fsl_package::EmitRequest::original(emit)
+    }).unwrap();
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let read = fsl_package::read_evaluation_emission(
         package, &emission,

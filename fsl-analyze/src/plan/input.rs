@@ -144,7 +144,9 @@ impl<'a> ResolvedPlan<'a> {
                             || occurrence.node().clone(),
                             |declaration| declaration.key(),
                         );
-                    if clause == *occurrence.node() && !super::selected_frame(package, node)
+                    let callable = std::iter::once(*package).chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+                        .any(|declaring| declaring.checked().functions().callable_by_identity(occurrence.node()).is_some());
+                    if clause == *occurrence.node() && !callable && !super::selected_frame(package, node)
                         && crate::claim_family::claim_family(package, fsl_route::request::ItemKind::Formula, &occurrence).is_none() {
                         return Err(malformed(&format!("{pointer}/claim/occurrence/ordinal"), "the selected occurrence is not an eligible claim"));
                     }

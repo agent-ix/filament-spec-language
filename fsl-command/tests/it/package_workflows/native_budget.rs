@@ -27,7 +27,7 @@ fn minimum_complete(root: &Path, document: &Value) -> u64 {
 #[test]
 fn two_steps_share_the_original_measured_native_allowance() {
     let declarations = PROGRAM.split("verify Release").next().unwrap();
-    let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first claim Ready method model_based_test domain M::Counter bound 1;\ncheck second claim Ready method model_based_test domain M::Counter bound 1;\n}}\n"));
+    let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first_step claim Ready method model_based_test domain M::Counter bound 1;\ncheck second claim Ready method model_based_test domain M::Counter bound 1;\n}}\n"));
     let root = directory.path();
     let both = emitted_plan(root);
     let mut first = both.clone();
@@ -46,7 +46,7 @@ fn two_steps_share_the_original_measured_native_allowance() {
     let result = selected(root, &both, allowance);
     assert_eq!(result.0, 22);
     let dispositions = &result.1["verification_plan"]["dispositions"];
-    assert_eq!(dispositions["first"]["status"], "tested", "the first step must complete at allowance{allowance}");
+    assert_eq!(dispositions["first_step"]["status"], "tested", "the first step must complete at allowance{allowance}");
     assert_eq!(dispositions["second"]["status"], "incomplete");
     let denied = &dispositions["second"]["result"];
     assert_eq!(denied["code"], "stage_limit_exceeded");
@@ -72,7 +72,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
         }
     }
     let declarations = PROGRAM.split("verify Release").next().unwrap();
-    let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first claim Safe method model_check domain M::Counter bound 6;\ncheck second claim Ready method model_based_test domain M::Counter bound 1;\ncheck dependent claim Ready method model_based_test domain M::Counter bound 1 depends [second];\ncheck unbounded claim Ready method model_based_test domain M::Counter;\n}}\n"));
+    let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first_step claim Safe method model_check domain M::Counter bound 6;\ncheck second claim Ready method model_based_test domain M::Counter bound 1;\ncheck dependent claim Ready method model_based_test domain M::Counter depends [second] bound 1;\ncheck unbounded claim Ready method model_based_test domain M::Counter;\n}}\n"));
     let root = directory.path();
     emitted_plan(root);
     std::fs::remove_file(root.join("program.native")).unwrap();
@@ -110,7 +110,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
 #[test]
 fn an_actual_clause_construction_horizon_stop_is_incomplete_on_both_routes() {
     let declarations = PROGRAM.split("verify Release").next().unwrap().replace("always[0,5]", "always[0,20000]");
-    let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first claim Ready method model_based_test domain M::Counter bound 1;\ncheck second claim Safe method model_based_test domain M::Counter bound 1;\ncheck blocked claim Ready method model_based_test domain M::Counter bound 1 depends [second];\n}}\n"));
+    let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{\ncheck first_step claim Ready method model_based_test domain M::Counter bound 1;\ncheck second claim Safe method model_based_test domain M::Counter bound 1;\ncheck blocked claim Ready method model_based_test domain M::Counter depends [second] bound 1;\n}}\n"));
     let root = directory.path();
     emitted_plan(root);
     std::fs::remove_file(root.join("program.native")).unwrap();
@@ -120,7 +120,7 @@ fn an_actual_clause_construction_horizon_stop_is_incomplete_on_both_routes() {
     let plan = run(root, true, package_plan(plan_request()), &BTreeMap::new());
     assert_eq!(plan.0, 22);
     let dispositions = &plan.1["verification_plan"]["dispositions"];
-    assert_eq!(dispositions["first"]["status"], "tested");
+    assert_eq!(dispositions["first_step"]["status"], "tested");
     assert_eq!(dispositions["second"]["status"], "incomplete");
     assert_eq!(dispositions["second"]["result"]["code"], direct.1["code"]);
     assert_eq!(dispositions["second"]["result"]["cause"], direct.1["cause"]);
