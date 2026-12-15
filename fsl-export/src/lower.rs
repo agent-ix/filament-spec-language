@@ -233,6 +233,56 @@ fn enum_declarations(graph: &Graph<'_>) -> BTreeMap<String, EnumDecl> {
     declarations
 }
 
+#[implements("FSpec-FR-814")]
+fn selected_enums(
+    objects: &[Object],
+    exprs: &Exprs,
+    declarations: &BTreeMap<String, EnumDecl>,
+) -> Lower<BTreeSet<String>> {
+    let mut selected = BTreeSet::new();
+    fn include(
+        selected: &mut BTreeSet<String>,
+        identity: &str,
+        case: &str,
+        declarations: &BTreeMap<String, EnumDecl>,
+    ) -> Lower<()> {
+        let Some(declaration) = declarations.get(identity) else {
+            return refuse(
+                "model/variant_type",
+                format!("selected enum `{identity}` has no checked declaration"),
+            );
+        };
+        if !declaration.case_nodes.contains_key(case) {
+            return refuse(
+                "model/variant_type",
+                format!("selected enum case `{case}` has no checked value node"),
+            );
+        }
+        selected.insert(identity.to_owned());
+        Ok(())
+    }
+    for kind in objects
+        .iter()
+        .flat_map(|object| object.fields.iter().map(|field| &field.kind))
+        .chain(
+            objects
+                .iter()
+                .flat_map(|object| object.operations.iter())
+                .flat_map(|operation| operation.params.iter().map(|param| &param.kind)),
+        )
+    {
+        if let Kind::Enum { id, cases, .. } = kind {
+            for case in cases {
+                include(&mut selected, id, case, declarations)?;
+            }
+        }
+    }
+    for (identity, case) in exprs.enum_literals() {
+        include(&mut selected, identity, case, declarations)?;
+    }
+    Ok(selected)
+}
+
 #[ix_trace_rs::string_edge]
 fn kind_of(type_ref: &str, values: &BTreeMap<String, Kind>, optional: bool) -> Lower<Kind> {
     match type_ref {
@@ -1047,6 +1097,7 @@ struct OpLow {
 struct Input<'a> {
     objects: &'a [Object],
     enums: &'a BTreeMap<String, EnumDecl>,
+    selected_enums: &'a BTreeSet<String>,
     operations: &'a [Vec<OpLow>],
     snapshot: Option<&'a Value>,
     show: &'a Show<'a>,
@@ -1770,6 +1821,7 @@ pub(super) fn lower(
     }
 
     let exprs = lowerer.exprs;
+    let selected_enums = selected_enums(&objects, &exprs, &enums)?;
     let show = Show {
         target,
         objects: &objects,
@@ -1780,6 +1832,7 @@ pub(super) fn lower(
     let input = Input {
         objects: &objects,
         enums: &enums,
+        selected_enums: &selected_enums,
         operations: &operations,
         snapshot,
         show: &show,
@@ -1800,7 +1853,16 @@ pub(super) fn lower(
             extra
         }
     };
-    assemble(graph, target, module, &objects, &extra, &enums, definitions)
+    assemble(
+        graph,
+        target,
+        module,
+        &objects,
+        &extra,
+        &enums,
+        &selected_enums,
+        definitions,
+    )
 }
 
 #[implements("FSpec-FR-813-AC-24")]
@@ -2419,23 +2481,7 @@ fn lean_float64(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
 #[implements("FSpec-FR-812-AC-6")]
 #[implements("FSpec-FR-814")]
 fn lean_enum_types(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
-    let objects = input.objects;
-    let mut enums = BTreeMap::new();
-    for kind in objects
-        .iter()
-        .flat_map(|object| object.fields.iter().map(|field| &field.kind))
-        .chain(
-            objects
-                .iter()
-                .flat_map(|object| object.operations.iter())
-                .flat_map(|operation| operation.params.iter().map(|param| &param.kind)),
-        )
-    {
-        if let Kind::Enum { id, name, .. } = kind {
-            enums.entry(id.clone()).or_insert_with(|| name.clone());
-        }
-    }
-    for (id, name) in &enums {
+    for id in input.selected_enums {
         let Some(declaration) = input.enums.get(id) else {
             return refuse(
                 "model/variant_type",
@@ -2455,10 +2501,10 @@ fn lean_enum_types(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
             .collect::<Vec<_>>();
         out.push(define(
             declaration.node,
-            Some(enum_type_name(name)),
+            Some(enum_type_name(id)),
             format!(
                 "inductive {} where\n{}\nderiving DecidableEq",
-                enum_type_name(name),
+                enum_type_name(id),
                 constructors.join("\n")
             ),
             None,
@@ -2859,6 +2905,7 @@ fn assemble(
     objects: &[Object],
     extra: &Extra,
     enums: &BTreeMap<String, EnumDecl>,
+    selected_enums: &BTreeSet<String>,
     definitions: Vec<Definition>,
 ) -> Lower<Lowered> {
     let state_clauses = state_clauses(graph)?;
@@ -2933,34 +2980,20 @@ fn assemble(
             }
         }
     }
-    for object in objects {
-        for kind in object.fields.iter().map(|field| &field.kind).chain(
-            object
-                .operations
-                .iter()
-                .flat_map(|operation| operation.params.iter().map(|param| &param.kind)),
-        ) {
-            if let Kind::Enum { name, cases, .. } = kind {
-                for case in cases {
-                    let declaration = enums.get(name).ok_or_else(|| {
-                        refusal(
-                            "model/variant_type",
-                            "a selected enum case without its checked declaration",
-                        )
-                    })?;
-                    let &node = declaration.case_nodes.get(case).ok_or_else(|| {
-                        refusal(
-                            "model/variant_type",
-                            "a selected enum case without its checked value node",
-                        )
-                    })?;
-                    name_records.push(NameRecord {
-                        name: enum_member_name(case),
-                        node,
-                        binding: Some(node_id_text(graph, declaration.node)?),
-                    });
-                }
-            }
+    for identity in selected_enums {
+        let declaration = enums.get(identity).ok_or_else(|| {
+            refusal(
+                "model/variant_type",
+                &format!("selected enum `{identity}` has no checked declaration"),
+            )
+        })?;
+        let binding = node_id_text(graph, declaration.node)?;
+        for (case, &node) in &declaration.case_nodes {
+            name_records.push(NameRecord {
+                name: enum_member_name(case),
+                node,
+                binding: Some(binding.clone()),
+            });
         }
     }
     let count = definitions.len();

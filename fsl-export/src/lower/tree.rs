@@ -92,6 +92,14 @@ impl Exprs {
             .ok_or_else(|| refusal("checked package", "a lowered expression is missing"))
     }
 
+    #[implements("FSpec-FR-814")]
+    pub(super) fn enum_literals(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.nodes.iter().filter_map(|(_, node)| match node {
+            E::Enum { owner, case } => Some((owner.as_str(), case.as_str())),
+            _ => None,
+        })
+    }
+
     pub(super) fn uses_float64(&self, id: ExprId) -> bool {
         self.float64.get(id.index()).copied().unwrap_or(false)
     }

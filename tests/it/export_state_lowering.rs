@@ -800,6 +800,54 @@ fn enum_names_and_name_map_preserve_distinct_declaration_owners() {
     }
 }
 
+#[test]
+#[trace("FSpec-FR-814")]
+fn literal_only_enum_members_lower_with_a_lean_declaration_before_use() {
+    let mut document: Value = serde_json::from_slice(&enum_spec_doc()).unwrap();
+    let counter = document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == "ix://example/counter-spec/Counter")
+        .expect("the counter declaration");
+    counter["fields"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field["name"] != "tier");
+    let model = serde_json::to_vec(&document).expect("the enum model serializes");
+    let models = [("spec.json", refinement_cas::SPEC, model)];
+    let unit = format!(
+        "{}model Spec = \"example/counter-spec\";\n\
+         invariant Low using m on Spec::Counter at current {{ \
+             Spec::Tier::Gold = Spec::Tier::Gold }}\n",
+        HEADER
+    );
+
+    for profile in ["filament.output.tla2/v1", "filament.output.lean4/v1"] {
+        let (exit, value) = exported(&models, &unit, &spec_member(profile));
+        assert_eq!(exit, 0, "{profile}: {value}");
+        let target = text(&value);
+        assert_enum_case_rows(
+            value["export"]["name_map"].as_array().unwrap(),
+            &["example/counter-spec"],
+        );
+        if profile.contains("tla") {
+            assert!(target.contains("\"e_Gold\""), "{target}");
+        } else {
+            let enum_type = "T_ix_u3A__u2F__u2F_example_u2F_counter_u2D_spec_u2F_Tier";
+            let declaration = target
+                .find(&format!("inductive {enum_type}"))
+                .expect("Lean emits the enum declaration");
+            let constructor_use = target
+                .find(&format!("{enum_type}.e_Gold"))
+                .expect("the invariant uses the typed enum constructor");
+            assert!(declaration < constructor_use, "{target}");
+            assert!(target.contains("| e_Gold"), "{target}");
+            assert!(target.contains("| e_Silver"), "{target}");
+        }
+    }
+}
+
 /// Population bounds (`bound`, FSpec FR-812-AC-6) are not lowered, so an
 /// The authored population bound remains in both targets.
 #[test]
