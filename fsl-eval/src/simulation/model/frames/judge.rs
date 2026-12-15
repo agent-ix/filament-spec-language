@@ -306,6 +306,7 @@ impl ModelSystem<'_> {
     /// An [`ExpansionStop`] when a clause cannot be evaluated: a spent
     /// evaluation meter, or a broken invariant (a receiver that is no object
     /// of `pre`, or an operation the receiver's type does not have).
+    #[implements("FR-940-AC-85")]
     pub fn judge_application(
         &self,
         request: &AbstractApplication<'_>,
@@ -397,6 +398,7 @@ impl ModelSystem<'_> {
 impl Run<'_, '_, '_> {
     /// This application's three checks over `request.post`, in the order
     /// expansion makes them (FR-120 "Post-states").
+    #[implements("FR-940-AC-85")]
     fn judge(
         &self,
         selected: &super::Selected<'_>,

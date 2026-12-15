@@ -817,7 +817,7 @@ fn evaluate_checked_state_predicate(
 /// FR-702: evaluate one checked model operation contract against its
 /// admitted invocation. `requires` reads the pre-state; `ensures` reads the
 /// post-state and may bind the operation result.
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FR-940-AC-85")]
 pub fn evaluate_operation_contract<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(

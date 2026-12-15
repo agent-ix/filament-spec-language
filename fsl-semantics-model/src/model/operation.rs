@@ -3,8 +3,11 @@
 //! effective view (FR-103, FR-104), over the provider's operation table
 //! (FR-400).
 
+use ix_trace_rs::implements;
+
 /// The authored operation member of an operation clause, such as
 /// `Operation.pre[0]`.
+#[implements("FR-940-AC-85")]
 pub fn operation_clause_member(
     clause: &filament_checked::model::operation_clause::CheckedOperationClause,
 ) -> crate::model::refusal::MemberPath {
@@ -12,6 +15,7 @@ pub fn operation_clause_member(
 }
 
 /// The same operation member for a checked body or an admitted package row.
+#[implements("FR-940-AC-85")]
 pub fn operation_clause_member_fields(
     kind: filament_semantic_value::location::OperationClauseKind,
     position: usize,

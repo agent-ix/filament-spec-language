@@ -644,7 +644,7 @@ struct ApplicationContext<'a, 'c> {
 #[implements("FR-262-AC-14")]
 #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-226-AC-13")]
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
-#[implements("FR-893-AC-6")]
+#[implements("FR-893-AC-6", "FR-940-AC-85")]
 fn apply_argument(
     walk: &Walk<'_, '_>,
     context: ApplicationContext<'_, '_>,

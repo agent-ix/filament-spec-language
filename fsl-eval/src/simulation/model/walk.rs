@@ -1514,7 +1514,7 @@ impl<'s, 'a> Walk<'s, 'a> {
     }
 
     /// Model steps additionally read their actual operation's contracts.
-    #[implements("FR-120-AC-2")]
+    #[implements("FR-120-AC-2", "FR-940-AC-85")]
     pub(super) fn model_selected<'c>(
         &'c self,
         row: &Row,
@@ -1534,7 +1534,7 @@ impl<'s, 'a> Walk<'s, 'a> {
 
     /// Ordered clause metadata depends on type and actual operation, never on
     /// the receiver, arguments or a caller's clause selection.
-    #[implements("FR-120-AC-2", "FR-120-AC-15")]
+    #[implements("FR-120-AC-2", "FR-120-AC-15", "FR-940-AC-85")]
     fn unselected(&self, row: &Row, application: &Application) -> Rc<Selected<'s>> {
         use filament_semantic_value::location::OperationClauseKind;
         if let Some(selected) = self
@@ -2323,7 +2323,7 @@ struct ExpansionSelection<'s> {
 }
 
 #[implements("FR-752-AC-22", "FR-120-AC-5")]
-#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-13", "FR-940-AC-85")]
 fn expand<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,

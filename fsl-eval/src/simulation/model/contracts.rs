@@ -362,7 +362,7 @@ impl Conjunction {
 /// Read imported operation clauses after the ordinary unit clause group,
 /// retaining authored positions and each clause's operation-scoped origin.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
-#[implements("FR-941-AC-16")]
+#[implements("FR-941-AC-16", "FR-940-AC-85")]
 pub(super) fn operation_conjunction<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
