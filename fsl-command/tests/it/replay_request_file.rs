@@ -463,7 +463,7 @@ fn controlled_witness_requests_keep_agreement_and_disagreement_distinct() {
 }
 
 #[test]
-#[trace("FR-070-AC-2", "FR-071-AC-33", "FSpec-FR-197-AC-3")]
+#[trace("FR-070-AC-2", "FR-071-AC-33", "FR-098-AC-4", "FSpec-FR-197-AC-3")]
 fn controlled_witness_requests_refuse_malformed_and_substituted_sources() {
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let (path, request) = controlled_witness_request(&fixture);
@@ -488,6 +488,23 @@ fn controlled_witness_requests_refuse_malformed_and_substituted_sources() {
         refused.to_string().contains("/replay/invocation"),
         "{refused}"
     );
+
+    let mut substituted = request.clone();
+    substituted["request"]["replay_target"]["members"]["function"] = json!("missing");
+    std::fs::write(&path, serde_json::to_vec(&substituted).unwrap()).unwrap();
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .err()
+    .expect("a substituted function cannot discharge the selected claim");
+    let fsl_command::command::RunCause::Replay(failure) = &error.cause else {
+        panic!("the request must reach replay's typed selection refusal: {error:?}");
+    };
+    let fsl_replay::ReplayRefusal::UnknownFunction { selection, .. } = &failure.refusal else {
+        panic!("the missing selected function must be named: {failure:?}");
+    };
+    assert_eq!(selection.render_dotted(), "missing");
 
     let mut substituted = request;
     substituted["request"]["observation"]["identity"] = json!("different-observation");
