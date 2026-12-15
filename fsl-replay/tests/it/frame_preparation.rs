@@ -402,13 +402,13 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
         model Config = \"example/config-version\";\n\
         record Reading { level: Int[0, 9]; }\n\
         pre Guard using v on Config::ConfigVersion::attemptUpdate { true }\n\
-        temporal UnitLate using w over (r: Reading) clock \"shared\" on origin { eventually[0,5] holds(r.level > 0) }\n";
+        temporal UnitLate using w over (r: Reading) clock \"unit-ms\" on origin { eventually[0,5] holds(r.level > 0) }\n";
     let library = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
         profile w = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
         record Reading { level: Int[0, 9]; }\n\
         function flag using v(): Boolean pure { true }\n\
-        temporal LibraryLate using w over (r: Reading) clock \"shared\" on origin { eventually[0,5] holds(r.level > 0) }\n";
+        temporal LibraryLate using w over (r: Reading) clock \"library-s\" on origin { eventually[0,5] holds(r.level > 0) }\n";
     let dependencies = DependencyInput::new([SuppliedLibrary {
         identity: "test/clocklib".to_owned(),
         source: SourceIdentity::new("test", "clocklib"),
@@ -421,8 +421,8 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
     };
     let clocks = RequestClocks::for_replay(
         ("test".to_owned(), "unit".to_owned()),
-        BTreeMap::from([("shared".to_owned(), clock("ms"))]),
-        BTreeMap::from([("shared".to_owned(), clock("s"))]),
+        BTreeMap::from([("unit-ms".to_owned(), clock("ms"))]),
+        BTreeMap::from([("library-s".to_owned(), clock("s"))]),
     )
     .unwrap();
     let models = fsl_model_intake::package_input([MODEL]).unwrap();
