@@ -2934,6 +2934,7 @@ impl AnalyzeOutcome {
 /// [`OutcomeItemError::MissingCounterexample`] for a `refuted` record with
 /// none in `counterexamples`, and [`OutcomeItemError::Unspelled`] for one
 /// whose counterexample has no wire spelling.
+#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
 pub fn analyze_document<A>(
     records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &[ItemCounterexample],
@@ -2966,6 +2967,7 @@ pub enum ItemRoute {
 /// # Errors
 ///
 /// As [`analyze_document`].
+#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
 pub fn analyze_document_routed<A>(
     records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &[ItemCounterexample],
