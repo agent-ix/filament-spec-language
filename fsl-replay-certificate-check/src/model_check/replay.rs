@@ -1229,6 +1229,7 @@ mod cancellation_precedence_tests {
                 .expect_err("the real native reader refuses its zero-byte ceiling");
             let cancel = Cancel::new();
             cancel.cancel(cause);
+            cancel.poll();
             let original = original_cancellation(&cancel, ReplayRefusal::PackageWireRead(native));
             assert!(matches!(original, ReplayRefusal::PackageWireRead(
                 filament_canonical::ReadError::Limit(limit)

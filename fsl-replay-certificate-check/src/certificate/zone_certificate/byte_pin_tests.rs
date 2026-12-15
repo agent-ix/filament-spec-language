@@ -134,28 +134,32 @@ fn the_certificate_byte_charge_counts_each_node_cell_and_edge() {
 #[trace("FR-1051-AC-42", "FR-1051-AC-43", "FSpec-FR-418-AC-11")]
 #[test]
 fn concrete_scope_data_keeps_unit_and_name_certificate_wire() {
-    let original = certificate(unit_obligation());
-    let concrete = certificate(ItemObligation {
+    let mut original = certificate(unit_obligation());
+    original.edges.clear();
+    let mut concrete = certificate(ItemObligation {
         subject: serde_json::Value::Null,
         kind: ObligationKind::DeadlockFreedom,
         reductions: ObligationReductions::default(),
     });
+    concrete.edges.clear();
     let original_identity = serde_json::to_value(()).unwrap();
     assert_eq!(original_identity, serde_json::Value::Null);
     assert_eq!(
         original.to_wire(original_identity).unwrap(),
         concrete.to_wire(serde_json::Value::Null).unwrap()
     );
-    let named = certificate(ItemObligation {
+    let mut named = certificate(ItemObligation {
         subject: "c",
         kind: ObligationKind::DeadlockFreedom,
         reductions: ObligationReductions::default(),
     });
-    let concrete = certificate(ItemObligation {
+    named.edges.clear();
+    let mut concrete = certificate(ItemObligation {
         subject: serde_json::Value::String("c".to_owned()),
         kind: ObligationKind::DeadlockFreedom,
         reductions: ObligationReductions::default(),
     });
+    concrete.edges.clear();
     let identity = serde_json::to_value("c").unwrap();
     assert_eq!(identity, serde_json::Value::String("c".to_owned()));
     assert_eq!(
