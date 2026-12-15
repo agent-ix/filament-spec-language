@@ -147,6 +147,19 @@ impl StepRecordVerdict {
 }
 
 /// What FR-314 made of a refinement's SMT certificate, for its records.
+///
+/// A caller-provided proof-standing value cannot issue certification.
+///
+/// ```compile_fail,E0624
+/// use fsl_replay_settle::model_check::step_safety::StepCertification;
+/// use fsl_replay_certificate_check::certificate::smt::SmtProofCheck;
+/// use fsl_foundation::budget::OutputAdmission;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3", "FR-146-AC-7", "FR-146-AC-8")]
+/// fn raw_verified(owner: OutputAdmission) {
+///     let _ = StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 0, owner);
+/// }
+/// ```
 pub struct StepCertification<'r, 'p> {
     /// The standing of every record the check did not reject.
     standing: BackendCertificate,
@@ -217,7 +230,7 @@ impl StepCertification<'_, '_> {
     /// The certification of `check`, the result of checking a refinement's
     /// certificate against `rows` step rows; `None` when no certificate came.
     #[implements("FR-146-AC-7", "FR-146-AC-8")]
-    pub fn of_check(
+    fn of_check(
         check: Option<Result<SmtProofCheck, CertificateRejection>>,
         rows: usize,
         mut output_owner: OutputAdmission,

@@ -4651,11 +4651,11 @@ fn served_over(
 fn the_provider_entry_refuses_an_on_each_claim_at_the_profile_boundary() {
     let record = served(&on_each_timed_world(&["c"]));
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Unsupported(fsl_replay::UnavailabilityCause::Disposition)
     ));
     assert_eq!(
-        record.diagnostic,
+        record.diagnostic(),
         Some(filament_semantic_value::catalog::CatalogCode::new(
             "unsupported_construct",
             "not-yet-implemented"
@@ -4670,7 +4670,7 @@ fn the_provider_entry_refuses_an_on_each_claim_at_the_profile_boundary() {
 fn the_provider_entry_settles_an_on_each_claim_over_no_instance() {
     let record = served(&on_each_timed_world(&[]));
     assert!(matches!(
-        (record.value).native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
     ));
 }
@@ -4685,7 +4685,7 @@ fn the_provider_entry_settles_an_on_each_claim_over_no_initial_state() {
     simulation.initial = Vec::new();
     let record = served_over(&world, simulation);
     assert!(matches!(
-        (record.value).native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
     ));
 }

@@ -769,7 +769,7 @@ fn shared_predicate_scalar_outcomes_use_the_owned_classification() {
         },
         9,
     );
-    assert_eq!(record.diagnostic, None);
+    assert_eq!(record.diagnostic(), None);
 }
 
 /// FR-192-AC-7 (TC-1166): a refused predicate read settles as EN-5
@@ -788,15 +788,15 @@ fn a_refused_predicate_read_settles_as_en5_does() {
             Integer::from(1_i64),
         )),
     }));
-    assert!(matches!(refused.value, TerminalValue::Failed));
+    assert!(matches!(refused.value(), TerminalValue::Failed));
     assert_eq!(
-        refused.diagnostic,
+        refused.diagnostic(),
         Some(CatalogCode::new("integer_out_of_domain", "outside-domain"))
     );
 
     let family = CatalogCode::new("invalid_runtime_input", "invalid-value");
     assert_eq!(
-        predicate(ClauseOutcome::FamilyRefused(family)).diagnostic,
+        predicate(ClauseOutcome::FamilyRefused(family)).diagnostic(),
         Some(family)
     );
 
@@ -811,7 +811,7 @@ fn a_refused_predicate_read_settles_as_en5_does() {
     };
     let exhausted_text = exhausted(LimitKind::TextInputBytes);
     assert_limit(
-        &exhausted_text.value,
+        exhausted_text.value(),
         ModelCheckLimit::EvaluationMeter {
             counter: LimitKind::TextInputBytes,
         },
@@ -823,7 +823,7 @@ fn a_refused_predicate_read_settles_as_en5_does() {
     );
     let exhausted_work = exhausted(LimitKind::WorkUnits);
     assert_limit(
-        &exhausted_work.value,
+        exhausted_work.value(),
         ModelCheckLimit::EvaluationMeter {
             counter: LimitKind::WorkUnits,
         },
@@ -841,8 +841,8 @@ fn a_refused_predicate_read_settles_as_en5_does() {
         }),
     ] {
         let record = predicate(broken);
-        assert!(matches!(record.value, TerminalValue::Failed));
-        assert_eq!(record.diagnostic, Some(BROKEN));
+        assert!(matches!(record.value(), TerminalValue::Failed));
+        assert_eq!(record.diagnostic(), Some(BROKEN));
     }
 }
 
