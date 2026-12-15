@@ -44,7 +44,6 @@ fn run(name: &str, reset: bool, items: Value) -> Run {
 }
 
 #[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-34", "FR-621-AC-37")]
-#[trace("FR-621-AC-24")]
 #[test]
 fn digital_graph_search_preserves_traps_and_counts_all_discoveries() {
     use crate::analyze_cli_support::native_with_search_controls;
