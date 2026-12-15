@@ -1648,6 +1648,7 @@ fn apply_it_filters(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-356-AC-10")]
 fn integration_roots(package: &str) -> Vec<(String, String)> {
     let roots = match package {
         "fsl-analyze" => Some(ANALYZE_IT_ROOTS),
