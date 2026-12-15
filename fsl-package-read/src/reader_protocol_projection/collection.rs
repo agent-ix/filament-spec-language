@@ -25,14 +25,14 @@ impl ReaderBuilder<'_, '_> {
     ) -> Result<Projected, BuildError> {
         let visit = match kind {
             Collection::Sequence | Collection::Set | Collection::Bag | Collection::OrderedSet => {
-                let ValueType::Collection(collection) = self.value_type(id)? else {
+                let ValueType::Collection(collection) = &self.value_type(id)? else {
                     return Err(fault("reader-collection-has-collection-type").into());
                 };
                 let elements = self.project_arguments(id, Some(arguments), context, locals)?;
                 let children = self.copy_indices(&elements)?;
                 return Ok((
                     NodeKind::Collection {
-                        collection_type: self.collection_copy(&collection)?,
+                        collection_type: self.collection_copy(collection)?,
                         elements,
                     },
                     children,
