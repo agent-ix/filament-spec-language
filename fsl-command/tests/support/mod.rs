@@ -26,6 +26,6 @@ pub mod route_result;
 pub mod spine_model;
 
 pub(crate) use replay_model::{
-    replay_model_graph, replay_model_graph_from_package, replay_model_packages, replay_model_trace,
+    replay_model_packages, replay_model_trace,
     replay_model_trace_with_temporal_selections, replay_with_model_input,
 };
