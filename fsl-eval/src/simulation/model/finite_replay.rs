@@ -36,6 +36,36 @@ impl PlanLedger {
 }
 
 impl ModelSystem<'_> {
+    /// Route-local stop, recorded before the simulation lowers a kernel
+    /// denial to an expansion counter or a protocol finding.
+    pub fn finite_replay_stop(&self) -> Option<&filament_exact::Incomplete> {
+        self.replay_denial.as_ref()?.get()
+    }
+
+    /// Ordinary simulation may record an undecided observation. A finite
+    /// replay cannot run the next expression after an item denial.
+    pub(crate) fn check_replay_evaluation(
+        &self,
+        outcome: &filament_eval::FamilyOutcome<filament_exact::Value>,
+    ) -> Result<(), crate::simulation::ExpansionStop> {
+        let Some(first) = &self.replay_denial else {
+            return Ok(());
+        };
+        if let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(stop)) =
+            outcome
+        {
+            let original = first.get_or_init(|| {
+                #[cfg(feature = "test-support")]
+                super::finite_replay_probe::visit(self, super::finite_replay_probe::Event::Denied);
+                stop.clone()
+            });
+            return Err(super::walk::exhausted(
+                crate::simulation::ExpansionLimit::EvaluationMeter(original.limit_kind),
+            ));
+        }
+        Ok(())
+    }
+
     /// An undecided guard, contract or invariant may carry an original
     /// scalar denial even when the expansion itself completed.
     #[implements("FR-941-AC-16")]

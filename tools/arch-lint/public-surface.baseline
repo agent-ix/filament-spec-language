@@ -9005,7 +9005,6 @@ baseline	fsl-foundation	method	bound::TimedIntervalKey::clock_binding
 baseline	fsl-foundation	method	bound::TimedIntervalKey::interval
 baseline	fsl-foundation	method	bound::TimedIntervalKey::profile
 baseline	fsl-foundation	method	budget::Budget::admit_completed_size
-baseline	fsl-foundation	method	budget::Budget::work_scope
 baseline	fsl-foundation	method	budget::HeldSetting::new
 baseline	fsl-foundation	method	budget::diagnostic::DiagnosticBudget::observe_cancellation
 baseline	fsl-foundation	method	budget::diagnostic::DiagnosticBudget::retained_bound

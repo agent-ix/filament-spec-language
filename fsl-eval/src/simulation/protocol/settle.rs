@@ -284,6 +284,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             .ok_or_else(|| ProtocolRefusal::fault("a-choice-has-cases"))?;
                         let mut entered = None;
                         for (case, guard) in cases {
+                            #[cfg(feature = "test-support")]
+                            {
+                                use crate::simulation::model::finite_replay_probe::{visit, Event};
+                                visit(&self.model, Event::Guard);
+                            }
                             let decision = match guard {
                                 super::program::ChoiceGuard::Source(guard) => {
                                     self.decide(instance, path, node, guard, model)?

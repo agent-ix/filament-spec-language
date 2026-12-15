@@ -250,6 +250,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             }
         };
+        self.model.check_replay_evaluation(&outcome.outcome)?;
         match super::value_outcome(outcome)? {
             Ok(value) => {
                 let enc = value_enc(&value, self.model.typing());

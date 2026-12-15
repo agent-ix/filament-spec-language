@@ -127,6 +127,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     else {
                         return Err(super::broken().into());
                     };
+                    self.model.check_replay_evaluation(&evaluation.outcome)?;
                     match evaluation.outcome {
                         filament_eval::FamilyOutcome::Evaluated(
                             filament_exact::Outcome::Completed(value),
@@ -500,6 +501,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for record in records {
             if let Some(guard) = &activation.guard {
                 let evaluation = self.evaluate_activation_guard(guard, &record, state)?;
+                self.model.check_replay_evaluation(&evaluation.outcome)?;
                 match crate::simulation::model::verdict(
                     evaluation.outcome,
                     evaluation.location.as_ref(),

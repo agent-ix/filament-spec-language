@@ -195,9 +195,9 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
 )]
 fn unread_trace_item<'a>(
     index: RequestIndex,
-    failure: super::finite_replay::TraceReadError,
+    failure: fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError,
 ) -> AnalyzeItem<'a> {
-    use super::finite_replay::{FiniteReplayReport, ReplayFault, TraceReadError};
+    use super::finite_replay::{FiniteReplayReport, ReplayFault};
     AnalyzeItem::new_with_output_admission(
         index,
         Capability::FiniteReplay,
@@ -206,20 +206,20 @@ fn unread_trace_item<'a>(
         super::manifest::BACKEND_ID,
         move |_, _, _, _, _| {
             Ok(match failure {
-                TraceReadError::Defect(defect) => {
+                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Defect(defect) => {
                     EngineReport::FiniteReplay(Box::new(FiniteReplayReport::Declined {
                         cause: defect.cause(),
                         position: defect.position(),
                         path: Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
                     }))
                 }
-                TraceReadError::Accounting(stop) => {
+                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Accounting(stop) => {
                     finite_replay_report_fault(ReplayFault::Accounting(stop))
                 }
-                TraceReadError::Cancelled(source) => {
+                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Cancelled(source) => {
                     finite_replay_report_fault(ReplayFault::Cancelled(source))
                 }
-                TraceReadError::Broken => finite_replay_fault(),
+                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Broken => finite_replay_fault(),
             })
         },
     )
@@ -236,7 +236,10 @@ pub(crate) fn finite_replay_item<'a>(
     limits: AnalyzeLimits,
     provision: &'a SourceProvision,
     protocol: &'a filament_checked::model::protocol::CheckedProtocol,
-    trace: Result<super::finite_replay::FundedTrace, super::finite_replay::TraceReadError>,
+    trace: Result<
+        super::finite_replay::FundedTrace,
+        fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError,
+    >,
 ) -> AnalyzeItem<'a> {
     let trace = match trace {
         Ok(trace) => trace,
@@ -303,7 +306,10 @@ pub(crate) fn package_finite_replay_item<'a: 'b, 'b>(
     run: impl FnOnce() -> super::finite_replay::PackageFiniteReplay<'a, 'b>,
     adapter_limits: AnalyzeLimits,
     protocol: String,
-    trace: Result<super::finite_replay::FundedTrace, super::finite_replay::TraceReadError>,
+    trace: Result<
+        super::finite_replay::FundedTrace,
+        fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError,
+    >,
 ) -> AnalyzeItem<'b> {
     let trace = match trace {
         Ok(trace) => trace,

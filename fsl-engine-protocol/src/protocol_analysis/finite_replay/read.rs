@@ -20,8 +20,7 @@ pub enum TraceReadError {
 
 #[implements("FR-941-AC-15")]
 fn pay(ledger: &PlanLedger, work: usize, bytes: usize) -> Result<(), TraceReadError> {
-    ledger
-        .finite_replay_charge(work, bytes)
+    fsl_eval::simulation::model::plan_ledger::PlanLedger::finite_replay_charge(ledger, work, bytes)
         .map_err(|error| match error {
             PolicyStateError::Accounting(stop) => TraceReadError::Accounting(stop),
             PolicyStateError::Cancelled(cause) => TraceReadError::Cancelled(cause),

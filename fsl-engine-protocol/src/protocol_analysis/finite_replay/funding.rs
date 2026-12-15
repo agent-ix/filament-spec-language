@@ -60,8 +60,7 @@ impl<S> ReplayFault<S> {
 
 #[implements("FR-255-AC-70", "FR-941-AC-16")]
 pub(super) fn pay<S>(ledger: &PlanLedger, work: usize, bytes: usize) -> Result<(), ReplayFault<S>> {
-    ledger
-        .finite_replay_charge(work, bytes)
+    fsl_eval::simulation::model::plan_ledger::PlanLedger::finite_replay_charge(ledger, work, bytes)
         .map_err(ReplayFault::policy)
 }
 
@@ -102,7 +101,7 @@ pub(super) fn admit<'a, S>(
     limits: &FiniteReplayLimits,
     ledger: &PlanLedger,
 ) -> Result<ModelSystem<'a>, ReplayFault<S>> {
-    let system = ModelSystem::for_finite_replay(
+    let system = fsl_eval::simulation::model::ModelSystem::for_finite_replay(
         input,
         binding.packages,
         binding.snapshots,

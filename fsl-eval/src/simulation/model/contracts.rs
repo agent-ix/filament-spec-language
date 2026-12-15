@@ -206,6 +206,8 @@ fn visit_invariants(
                 continue;
             }
             let observations = invariant_observations(walk, clause, *row);
+            #[cfg(feature = "test-support")]
+            super::finite_replay_probe::visit(system, super::finite_replay_probe::Event::Invariant);
             let evaluation = match system.evaluator().evaluate_clause(
                 &clause.qualified,
                 &observations,
@@ -223,6 +225,7 @@ fn visit_invariants(
                 }
                 Err(_) => return Err(stop(BROKEN)),
             };
+            system.check_replay_evaluation(&evaluation.evaluation.outcome)?;
             if walk
                 .cancel
                 .as_ref()
@@ -440,6 +443,7 @@ pub(super) fn operation_conjunction<
             &mut walk.meter(),
         )
         .map_err(|_| stop(BROKEN))?;
+        walk.system.check_replay_evaluation(&evaluation.outcome)?;
         let name = || {
             format!(
                 "{:?} {:?}",
@@ -528,6 +532,11 @@ pub(super) fn conjunction(
         .map_err(|_| stop(BROKEN))?;
     match evaluation.outcome {
         ClauseSetOutcome::Incomplete => {
+            if walk.system.replay_denial.is_some() {
+                for entry in &evaluation.results {
+                    walk.system.check_replay_evaluation(&entry.evaluation.evaluation.outcome)?;
+                }
+            }
             let counter = evaluation
                 .results
                 .iter()

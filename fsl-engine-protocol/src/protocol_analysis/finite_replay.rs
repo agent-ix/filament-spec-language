@@ -22,7 +22,7 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
 use fsl_foundation::QualifiedName;
-use fsl_package::{AnalysisView, CheckedPackage};
+use fsl_package::CheckedPackage;
 use fsl_replay_base::certificate::subject::vocabulary::SubjectBinding;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
@@ -62,6 +62,8 @@ pub mod cancellation_probe {
         Evaluating(u64),
         /// An ordinary clause completed with a pending disposition.
         Pending,
+        /// Result units consumed before moving the suffix out for shortening.
+        Splitting(u64),
         /// Work consumed before evaluating a shortened prefix.
         Shortening(u64),
         /// The shortened evaluation completed.
@@ -341,7 +343,6 @@ impl SuppliedTrace {
     /// missing, extra or mistyped member, and a `send` step without a
     /// `send_record` or another step with one, are each a wire-shape defect,
     /// and the first one is reported (FR-941 "Read", FSpec FR-433-AC-8).
-    #[ix_trace_rs::string_edge]
     #[implements("FR-941-AC-10", "FR-941-AC-11", "FR-941-AC-12", "FR-941-AC-13")]
     #[implements("FR-941-AC-15")]
     pub fn read(bytes: &[u8], ledger: &PlanLedger) -> Result<Self, TraceReadError> {
@@ -354,6 +355,7 @@ impl SuppliedTrace {
         })
     }
 
+    #[ix_trace_rs::string_edge]
     #[implements("FR-941-AC-10", "FR-941-AC-12", "FR-941-AC-13")]
     fn header(document: Value) -> Result<(usize, Vec<Value>), TraceDefect> {
         use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
@@ -614,14 +616,14 @@ impl RequiredClause<'_> {
 /// The counterexample over the first `steps` steps of a replay, of `kind`.
 fn behaviour(
     initial_state: usize,
-    steps: &[ModelStep<ProtocolTransition>],
+    steps: Vec<ModelStep<ProtocolTransition>>,
     over_binding: Option<ModelInstance>,
     fairness: Vec<ProtocolFairness>,
     kind: CounterexampleKind,
 ) -> TemporalCounterexample<ProtocolTransition> {
     TemporalCounterexample {
         initial_state,
-        prefix: steps.to_vec(),
+        prefix: steps,
         over_binding,
         fairness,
         kind,
@@ -720,23 +722,26 @@ fn select_reading(
 fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
-    steps: &[ModelStep<ProtocolTransition>],
-    keys: &[StateKey],
+    steps: Vec<ModelStep<ProtocolTransition>>,
+    initial_key: StateKey,
     formula: &Formula<'_, '_>,
 ) -> Result<Claimed, ReplayFault<A::Error>> {
     let ledger = formula.ledger;
     let over = copy_instance(ledger, formula.instance)?;
+    let count = steps.len();
+    // Every clause borrows this same replay. A step owns its transition,
+    // including variable-size fields that must not be cloned per clause.
+    let mut payload = behaviour(
+        trace.initial_state,
+        steps,
+        Some(copy_instance(ledger, &over)?),
+        Vec::new(),
+        CounterexampleKind::Formula,
+    );
     let mut decided: Option<(usize, Reading, Vec<ProtocolFairness>)> = None;
     for (index, node) in formula.required.iter().enumerate() {
         poll(ledger)?;
-        let fairness = fairness_of::<M, A::Error>(system, node)?;
-        let payload = behaviour(
-            trace.initial_state,
-            steps,
-            Some(copy_instance(ledger, &over)?),
-            fairness.clone(),
-            CounterexampleKind::Formula,
-        );
+        payload.fairness = fairness_of::<M, A::Error>(system, node)?;
         #[cfg(feature = "test-support")]
         {
             let work = ledger
@@ -749,7 +754,12 @@ fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
         if matches!(reading.evaluation, Ok(TemporalOutcome::Pending)) {
             visit(Event::Pending);
         }
-        if select_reading(&mut decided, index, reading, fairness) {
+        if select_reading(
+            &mut decided,
+            index,
+            reading,
+            std::mem::take(&mut payload.fairness),
+        ) {
             break;
         }
     }
@@ -757,28 +767,31 @@ fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
         return Ok(Claimed {
             deciding: None,
             evaluation: Ok(TemporalOutcome::Holds),
-            steps: steps.len(),
+            steps: count,
             counterexample: None,
             over,
         });
     };
     let node = formula.required.get(index).ok_or(ReplayFault::Broken)?;
+    payload.fairness = fairness;
     let counterexample = match &reading.evaluation {
         Ok(TemporalOutcome::Violated { at }) => {
             // The counterexample is the supplied trace through the first false
             // activation, as long as that prefix still violates the clause
             // there; otherwise it is the whole trace.
-            let through = usize::try_from(at.index())
-                .ok()
-                .and_then(|at| steps.get(..at))
-                .ok_or(ReplayFault::Broken)?;
-            let shortened = behaviour(
-                trace.initial_state,
-                through,
-                Some(copy_instance(ledger, &over)?),
-                fairness.clone(),
-                CounterexampleKind::Formula,
-            );
+            let end = usize::try_from(at.index()).map_err(|_| ReplayFault::Broken)?;
+            let tail = payload.prefix.get(end..).ok_or(ReplayFault::Broken)?;
+            #[cfg(feature = "test-support")]
+            {
+                let units = ledger
+                    .meter()
+                    .consumed(filament_exact::LimitKind::ResultUnits);
+                visit(Event::Splitting(units));
+            }
+            // Move the suffix while retaining the prefix allocation for a
+            // possible fallback. No nested transition data is duplicated.
+            pay(ledger, tail.len(), std::mem::size_of_val(tail))?;
+            let mut suffix = payload.prefix.split_off(end);
             #[cfg(feature = "test-support")]
             {
                 let work = ledger
@@ -786,7 +799,7 @@ fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
                     .consumed(filament_exact::LimitKind::WorkUnits);
                 visit(Event::Shortening(work));
             }
-            let shortest = read_clause::<A, M>(system, node, &shortened, formula)?;
+            let shortest = read_clause::<A, M>(system, node, &payload, formula)?;
             #[cfg(feature = "test-support")]
             {
                 let work = ledger
@@ -794,55 +807,48 @@ fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
                     .consumed(filament_exact::LimitKind::WorkUnits);
                 visit(Event::Shortened(work));
             }
-            Some(
-                if matches!(
-                    &shortest.evaluation,
-                    Ok(TemporalOutcome::Violated { at: held }) if held == at
-                ) {
-                    shortened
-                } else {
-                    behaviour(
-                        trace.initial_state,
-                        steps,
-                        Some(copy_instance(ledger, &over)?),
-                        fairness,
-                        CounterexampleKind::Formula,
-                    )
-                },
-            )
+            if !matches!(
+                &shortest.evaluation,
+                Ok(TemporalOutcome::Violated { at: held }) if held == at
+            ) {
+                pay(ledger, suffix.len(), 0)?;
+                payload.prefix.append(&mut suffix);
+            }
+            Some(payload)
         }
         Ok(TemporalOutcome::Undefined(undefined)) => {
             let position = undefined.at.index();
-            let (named, locus) = reading.undefined.clone().ok_or(ReplayFault::Broken)?;
+            let (named, locus) = reading.undefined.ok_or(ReplayFault::Broken)?;
             if named != position {
                 return Err(ReplayFault::Broken);
             }
             let at = usize::try_from(position).map_err(|_| ReplayFault::Broken)?;
-            let through = steps.get(..at).ok_or(ReplayFault::Broken)?;
-            let state_key = keys.get(at).ok_or(ReplayFault::Broken)?.clone();
-            Some(behaviour(
-                trace.initial_state,
-                through,
-                Some(copy_instance(ledger, &over)?),
-                fairness,
-                CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
-                    site: UndefinedSite {
-                        position,
-                        state_key,
-                        locus,
-                        transition: None,
-                        time: None,
-                    },
-                    cause: undefined.cause.clone(),
-                }),
-            ))
+            if at > count {
+                return Err(ReplayFault::Broken);
+            }
+            payload.prefix.truncate(at);
+            let state_key = payload
+                .prefix
+                .last()
+                .map_or(initial_key, |step| step.post_state.clone());
+            payload.kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
+                site: UndefinedSite {
+                    position,
+                    state_key,
+                    locus,
+                    transition: None,
+                    time: None,
+                },
+                cause: undefined.cause.clone(),
+            });
+            Some(payload)
         }
         _ => None,
     };
     Ok(Claimed {
         deciding: Some(index),
         evaluation: reading.evaluation,
-        steps: steps.len(),
+        steps: count,
         counterexample,
         over,
     })
@@ -866,10 +872,21 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
 ) -> Result<ReplayVerdict, ReplayFault<A::Error>> {
     use fsl_eval::simulation::SubjectSystem;
     poll(formula.ledger)?;
-    let initial = system.try_initial();
+    let initial = fsl_eval::simulation::protocol::ProtocolSystem::finite_replay_initial(
+        system,
+        trace.initial_state,
+    );
     poll(formula.ledger)?;
-    let initial = initial.map_err(|_| ReplayFault::Protocol)?;
-    let Some(mut state) = initial.into_iter().nth(trace.initial_state) else {
+    if let Some(stop) = fsl_eval::simulation::model::ModelSystem::finite_replay_stop(system.model())
+    {
+        return Err(ReplayFault::Accounting(stop.clone()));
+    }
+    let initial = initial.map_err(|refusal| match refusal {
+        ProtocolRefusal::InitialStop(stop) => ReplayFault::expansion(stop, formula),
+        ProtocolRefusal::Encoding(error) => ReplayFault::Identity(error),
+        _ => ReplayFault::Protocol,
+    })?;
+    let Ok(mut state) = initial else {
         return Ok(ReplayVerdict::NoInitialState);
     };
     let key_of = |state: &_| {
@@ -877,7 +894,15 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
             .canonical_state_key(state)
             .map_err(ReplayFault::Identity)
     };
-    let mut keys = vec![key_of(&state)?];
+    let initial_key = key_of(&state)?;
+    pay(
+        formula.ledger,
+        trace.steps.len(),
+        trace
+            .steps
+            .len()
+            .saturating_mul(std::mem::size_of::<ModelStep<ProtocolTransition>>()),
+    )?;
     let mut steps: Vec<ModelStep<ProtocolTransition>> = Vec::with_capacity(trace.steps.len());
     for position in 0..=trace.steps.len() {
         #[cfg(feature = "test-support")]
@@ -891,16 +916,22 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
         poll(formula.ledger)?;
         let expansion = system.successors(&state);
         poll(formula.ledger)?;
+        if let Some(stop) = system.model().finite_replay_stop() {
+            return Err(ReplayFault::Accounting(stop.clone()));
+        }
         let expansion = expansion.map_err(|stop| ReplayFault::expansion(stop, formula))?;
         if let Some(stop) = ModelSystem::finite_replay_denial(&expansion.findings) {
             return Err(ReplayFault::Accounting(stop));
         }
         if let Some((locus, guard_of, cause)) = undefined_finding(&expansion.findings) {
-            let state_key = keys.get(position).ok_or(ReplayFault::Broken)?.clone();
+            // StateKey is an Arc handle. Keep the same key as the last step.
+            let state_key = steps
+                .last()
+                .map_or(initial_key, |step| step.post_state.clone());
             return Ok(ReplayVerdict::Undefined(Box::new(UndefinedStep {
                 counterexample: behaviour(
                     trace.initial_state,
-                    &steps,
+                    steps,
                     None,
                     Vec::new(),
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
@@ -938,10 +969,9 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
             Some((transition, post, key)) => {
                 steps.push(ModelStep {
                     transition,
-                    post_state: key.clone(),
+                    post_state: key,
                     delay: None,
                 });
-                keys.push(key);
                 state = post;
             }
             None => return Ok(ReplayVerdict::StaleStep(position)),
@@ -950,7 +980,7 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
     if formula.required.is_empty() {
         return Ok(ReplayVerdict::Replayed(steps.len()));
     }
-    read_claim::<A, M>(system, trace, &steps, &keys, formula)
+    read_claim::<A, M>(system, trace, steps, initial_key, formula)
         .map(|claimed| ReplayVerdict::Claimed(Box::new(claimed)))
 }
 
@@ -1112,8 +1142,7 @@ impl<'a> ReplaySubject<'a, '_> {
         let subject = self.bound_subject(
             copy_instance(ledger, &instance)?,
             memory,
-            model
-                .finite_replay_simulation()
+            fsl_eval::simulation::model::ModelSystem::finite_replay_simulation(&model)
                 .map_err(ReplayFault::policy)?,
         );
         let built = |_refusal: ProtocolRefusal| ReplayFault::Protocol;
@@ -1433,9 +1462,10 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
         let model = admit(input.clone(), binding, limits, ledger)?;
         let subject = ProtocolSubject {
             model: ModelSubject {
-                simulation: model
-                    .finite_replay_simulation()
-                    .map_err(ReplayFault::policy)?,
+                simulation: fsl_eval::simulation::model::ModelSystem::finite_replay_simulation(
+                    &model,
+                )
+                .map_err(ReplayFault::policy)?,
                 proof_bounds: Vec::new(),
             },
             protocol: protocol.to_owned(),

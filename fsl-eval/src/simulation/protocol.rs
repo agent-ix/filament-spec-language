@@ -2887,6 +2887,26 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         preparation::role_universes_using(model, program, &preparation::LegacyRoleUniverses)
     }
 
+    /// Pull roots only through the requested ordinal. Every earlier root
+    /// must settle successfully, including on a missing-index request.
+    ///
+    /// # Errors
+    /// Return the first construction refusal or the number of available roots.
+    pub fn finite_replay_initial(
+        &self,
+        index: usize,
+    ) -> Result<Result<ProtocolState<M>, usize>, ProtocolRefusal> {
+        let mut count = 0;
+        for root in self.initial_iter() {
+            let state = root?;
+            if count == index {
+                return Ok(Ok(state));
+            }
+            count += 1;
+        }
+        Ok(Err(count))
+    }
+
     /// FO-3: for each initial model state, instance 0 with its root thread
     /// settled from the start of `run`; under `activation on each`, no
     /// instance (ADR-027 AE-1).
@@ -2896,6 +2916,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         model: &ModelSimState,
         over: &Value,
     ) -> Result<ProtocolState<M>, ProtocolRefusal> {
+        #[cfg(feature = "test-support")]
+        {
+            use super::model::finite_replay_probe::{visit, Event};
+            visit(&self.model, Event::Initial);
+        }
         #[cfg(feature = "test-support")]
         let _ = self.constructed_initial.try_update(
             std::sync::atomic::Ordering::Relaxed,
@@ -3562,6 +3587,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
+        self.model.check_replay_evaluation(&evaluation.outcome)?;
         Ok(loop_value_outcome(evaluation.outcome))
     }
 
@@ -3599,6 +3625,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
             return Err(broken());
         };
+        self.model.check_replay_evaluation(&evaluation.outcome)?;
         Ok(loop_value_outcome(evaluation.outcome))
     }
 
@@ -3610,7 +3637,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
     ) -> Result<filament_eval::Evaluation, ExpansionStop> {
-        match expression {
+        let evaluation = match expression {
             program::Expression::Source(body) => {
                 let observation = self.model.observation_of(state)?;
                 self.evaluator
@@ -3640,7 +3667,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     crate::value::ProtocolSlotEvaluation::Unavailable { .. } => Err(broken()),
                 }
             }
-        }
+        }?;
+        self.model.check_replay_evaluation(&evaluation.outcome)?;
+        Ok(evaluation)
     }
 
     /// [`Self::evaluate`] over a thread's observation, whose synthesized
@@ -3671,7 +3700,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
-        evaluation_verdict(evaluation)
+        evaluation_verdict(&self.model, evaluation)
     }
 
     /// Evaluate a protocol expression that yields a value rather than a
@@ -3692,6 +3721,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
+        self.model.check_replay_evaluation(&evaluation.outcome)?;
         value_outcome(evaluation)
     }
 
@@ -3714,6 +3744,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .map_err(|_| broken())?;
         match result {
             crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
+                self.model.check_replay_evaluation(&evaluation.outcome)?;
                 value_outcome(evaluation)
             }
             crate::value::ProtocolSlotEvaluation::Unavailable { .. } => Err(broken()),
@@ -3780,7 +3811,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let result = package
             .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
-        package_slot_verdict(Some(result))
+        package_slot_verdict(&self.model, Some(result))
     }
 
     /// Evaluate the package finish constraint over its finish record.
@@ -3805,7 +3836,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .evaluate_finish(&supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         result
-            .map(|evaluation| package_slot_verdict(Some(evaluation)))
+            .map(|evaluation| package_slot_verdict(&self.model, Some(evaluation)))
             .transpose()
     }
 
@@ -4038,7 +4069,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                                 &mut self.model.fresh_meter(),
                             )
                             .map_err(|_| broken())?;
-                        package_slot_verdict(Some(result))?
+                        package_slot_verdict(&self.model, Some(result))?
                     }
                     Terminal::None | Terminal::Any => return Err(broken()),
                 };
@@ -4151,20 +4182,23 @@ fn value_outcome(
 }
 
 fn package_slot_verdict(
+    model: &ModelSystem<'_>,
     result: Option<crate::value::ProtocolSlotEvaluation>,
 ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
     match result {
         None => Ok(ClauseEvaluationVerdict::True),
         Some(crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _)) => {
-            evaluation_verdict(evaluation)
+            evaluation_verdict(model, evaluation)
         }
         Some(crate::value::ProtocolSlotEvaluation::Unavailable { .. }) => Err(broken()),
     }
 }
 
 fn evaluation_verdict(
+    model: &ModelSystem<'_>,
     evaluation: filament_eval::Evaluation,
 ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
+    model.check_replay_evaluation(&evaluation.outcome)?;
     let verdict = verdict(evaluation.outcome, evaluation.location.as_ref());
     if let ClauseEvaluationVerdict::Undecided(outcome) = &verdict {
         if let Some(stop) = outcome.allocation_stop() {

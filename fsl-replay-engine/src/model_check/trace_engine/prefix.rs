@@ -5,7 +5,9 @@ use super::{fault, refused};
 use crate::execute::ReplayRefusal;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::ModelSimState;
-use fsl_eval::simulation::protocol::ProtocolTransition;
+use fsl_eval::simulation::protocol::{
+    MemoryModel, ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition,
+};
 use fsl_eval::simulation::{Expansion, ExpansionStop, SubjectSystem, TransitionSystem};
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
 use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
@@ -86,6 +88,36 @@ type Replayed<S> = (
     Vec<<S as TransitionSystem>::TransitionId>,
 );
 
+/// A finite protocol producer consumes each visited root's construction
+/// result before advancing, including when the supplied prefix is empty.
+pub(super) fn protocol_initial<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    index: usize,
+) -> Result<Result<ProtocolState<M>, ProtocolStop>, ReplayRefusal> {
+    match system.finite_replay_initial(index) {
+        Err(ProtocolRefusal::InitialStop(stop)) => Ok(Err(ProtocolStop::Expansion(stop))),
+        Err(refusal) => Err(refused(ModelTraceRefusal::Protocol(refusal))),
+        Ok(Err(count)) => Err(refused(ModelTraceRefusal::InitialState { index, count })),
+        Ok(Ok(state)) => Ok(Ok(state)),
+    }
+}
+
+/// The model route still validates the complete set of initial states.
+pub(super) fn model_initial<S: SubjectSystem>(
+    system: &S,
+    index: usize,
+) -> Result<Result<S::State, ExpansionStop>, ReplayRefusal> {
+    let initial = system
+        .try_initial()
+        .map_err(|error| refused(ModelTraceRefusal::Protocol(error.into())))?;
+    let count = initial.len();
+    initial
+        .into_iter()
+        .nth(index)
+        .map(Ok)
+        .ok_or_else(|| refused(ModelTraceRefusal::InitialState { index, count }))
+}
+
 #[allow(
     clippy::type_complexity,
     reason = "a replay or the stop of an expansion, or a refusal"
@@ -95,6 +127,7 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
     rules: &StepRules<S::TransitionId, Stop>,
+    select_initial: impl FnOnce(&S, usize) -> Result<Result<S::State, Stop>, ReplayRefusal>,
 ) -> Result<Result<Replayed<S>, Stop>, ReplayRefusal> {
     if let Some(step) = payload.prefix.iter().position(|step| step.delay.is_some()) {
         return Err(refused(ModelTraceRefusal::UntimedDelay {
@@ -104,19 +137,10 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
     if payload.final_delay.is_some() {
         return Err(refused(ModelTraceRefusal::UntimedDelay { step: None }));
     }
-    let initial = system
-        .try_initial()
-        .map_err(|error| refused(ModelTraceRefusal::Protocol(error.into())))?;
-    let count = initial.len();
-    let state = initial
-        .into_iter()
-        .nth(payload.initial_state)
-        .ok_or_else(|| {
-            refused(ModelTraceRefusal::InitialState {
-                index: payload.initial_state,
-                count,
-            })
-        })?;
+    let state = match select_initial(system, payload.initial_state)? {
+        Ok(state) => state,
+        Err(stop) => return Ok(Err(stop)),
+    };
     let state_key = state_key_of(system, &state)?;
     let mut positions = vec![Position { state, state_key }];
     let mut steps = Vec::with_capacity(payload.prefix.len());

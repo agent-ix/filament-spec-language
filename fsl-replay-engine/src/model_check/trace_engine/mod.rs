@@ -55,10 +55,11 @@ pub fn evaluate_model_trace(
     // `/transition/type` before any step runs (FSpec FR-364).
     refuse_closure_alphabet(payload)?;
     admitted_over(system, clause, payload.over_binding.as_ref())?;
-    let positions = match replay_prefix_stopped(system, payload, &MODEL_STEPS)? {
-        Ok((positions, _)) => positions,
-        Err(stop) => return Ok(ModelTraceEnd::Stopped(stop)),
-    };
+    let positions =
+        match replay_prefix_stopped(system, payload, &MODEL_STEPS, prefix::model_initial)? {
+            Ok((positions, _)) => positions,
+            Err(stop) => return Ok(ModelTraceEnd::Stopped(stop)),
+        };
     let trace = match payload.lasso.as_ref() {
         Some(lasso) => {
             if lasso.terminal_stutter {
@@ -287,14 +288,27 @@ pub fn evaluate_protocol_trace<M: MemoryModel>(
     }
     let over = &clause.over().1;
     if let (Some(binding), ValueType::Reference(_)) = (payload.over_binding.as_ref(), over) {
-        if !system
-            .model()
-            .finite_replay_contains(over, binding, ledger)?
-        {
+        if !fsl_eval::simulation::model::ModelSystem::finite_replay_contains(
+            system.model(),
+            over,
+            binding,
+            ledger,
+        )? {
             return Ok(Err(refused(ModelTraceRefusal::OverBinding)));
         }
     }
-    let positions = match replay_prefix_stopped(system, payload, &PROTOCOL_STEPS) {
+    let replay = replay_prefix_stopped(system, payload, &PROTOCOL_STEPS, prefix::protocol_initial);
+    if let Some(stop) = system.model().finite_replay_stop() {
+        if let Some(cause) = ledger
+            .meter()
+            .cancel()
+            .and_then(filament_exact::Cancel::cause)
+        {
+            return Err(PolicyStateError::Cancelled(cause));
+        }
+        return Err(PolicyStateError::Accounting(stop.clone()));
+    }
+    let positions = match replay {
         Err(refusal) => return Ok(Err(refusal)),
         Ok(Ok((positions, _))) => positions,
         Ok(Err(prefix::ProtocolStop::Expansion(stop))) => {

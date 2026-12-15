@@ -7,7 +7,11 @@ use crate::protocol_composition::order_requiring;
 use filament_exact::{Cancel, CancelCause};
 use fsl_engine_protocol::protocol_analysis::finite_replay::cancellation_probe::{
     observe,
-    Event::{self, Evaluating, Expanding, Pending, Read, Shortened, Shortening},
+    Event::{self, Evaluating, Expanding, Pending, Read, Shortened, Shortening, Splitting},
+};
+use fsl_eval::simulation::model::finite_replay_probe::{
+    observe as observe_model,
+    Event::{Denied, Guard, Initial, Invariant},
 };
 
 fn both_inputs(name: &str, protocol: &str, check: impl Fn(&Workspace, &Value, u64)) {
@@ -64,6 +68,16 @@ fn stopped(run: &Run) -> Value {
     assert!(item["counterexample"].is_null(), "{item}");
     assert!(item["replay"].is_null(), "{item}");
     item["record"]["cause"].clone()
+}
+
+fn work_exhausted(run: &Run, bound: u64) {
+    assert_eq!(
+        stopped(run),
+        json!({
+            "kind": "limit-reached", "limit": "work_units",
+            "setting": "accounting.work_units", "value": bound
+        })
+    );
 }
 
 fn denied(ws: &Workspace, members: &Value, counter: &str, bound: u64, expected: &[Event]) {
@@ -156,7 +170,7 @@ fn finite_replay_charges_each_evaluation_and_shortening_to_the_same_prefix() {
     both_inputs("replay-cumulative", &protocol, |ws, members, size| {
         let (control, events) = measured(ws, members);
         assert_short_witness(&control);
-        let [.., Evaluating(first), Pending, Evaluating(second), Shortening(short), Shortened(done)] =
+        let [.., Evaluating(first), Pending, Evaluating(second), Splitting(stored), Shortening(short), Shortened(done)] =
             events.as_slice()
         else {
             panic!("expected two ordinary reads and the shortened read, got {events:?}");
@@ -196,6 +210,15 @@ fn finite_replay_charges_each_evaluation_and_shortening_to_the_same_prefix() {
             *second,
             through(Evaluating(*second)),
         );
+        // Both clauses consumed the same three steps. Deny the suffix storage
+        // before the empty prefix can be evaluated or replaced by a fallback.
+        denied(
+            ws,
+            members,
+            "result_units",
+            *stored,
+            through(Splitting(*stored)),
+        );
         denied(
             ws,
             members,
@@ -223,6 +246,111 @@ fn finite_replay_charges_each_evaluation_and_shortening_to_the_same_prefix() {
             stopped(&cancelled),
             json!({"kind":"cancelled","source":"deadline"})
         );
+    });
+}
+
+#[test]
+fn finite_replay_denied_initial_guard_precedes_selected_and_missing_roots() {
+    let protocol = order_protocol(true).replace(
+        "run sequence Main {",
+        "run sequence Main {
+         choice Pick by Buyer visible () {
+            case a when { true } sequence A { }
+            case b when { false } sequence B { }
+         }",
+    );
+    both_inputs("replay-roots", &protocol, |ws, members, _| {
+        let mut request = members.clone();
+        let mut second: Value =
+            serde_json::from_slice(&std::fs::read(ws.path("snapshot-0.json")).unwrap()).unwrap();
+        second["identity"]["identity"] = json!("s1");
+        let cores = second["populations"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["population"] == "ix://test/litmus/cores")
+            .unwrap();
+        cores["objects"][0]["fields"]["r1"]["integer"] = json!("2");
+        ws.write("second.json", second.to_string().as_bytes());
+        request["documents"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"file":"second.json"}));
+        request["subject"] = json!({
+            "initial_states":[{"authority":"test","identity":"s0"},{"authority":"test","identity":"s1"}],
+            "universes":[{"authority":"test","identity":"s0"}]
+        });
+        for index in [1, 2] {
+            let mut trace = trace_document("recorded", &[]);
+            trace["initial_state"] = json!(index);
+            ws.write("trace.json", trace.to_string().as_bytes());
+            let (funded, events) = observe_model(|| run(ws, &request, &Cancel::new()));
+            if index == 1 {
+                assert_eq!(funded.exit, 0, "{}", funded.document());
+                assert_eq!(label(&funded.item(0)), "proved");
+            } else {
+                assert_eq!(funded.exit, 20, "{}", funded.document());
+                assert_eq!(
+                    funded.item(0)["disposition"]["refusal"],
+                    json!({
+                        "code":"invalid_runtime_input","cause":"invalid-value","fields":{"path":"/initial_state"}
+                    })
+                );
+            }
+            let [Initial(start), Guard(bound), Guard(next), Initial(_), ..] = events.as_slice()
+            else {
+                panic!("expected two guarded initial states, got {events:?}");
+            };
+            assert!(bound < next, "{events:?}");
+            let mut limited = request.clone();
+            limited["limits"]["accounting"]["work_units"] = json!(bound);
+            let ((result, producer), observed) = observe_model(|| measured(ws, &limited));
+            assert_eq!(observed, [Initial(*start), Guard(*bound), Denied(*bound)]);
+            assert!(
+                !producer.iter().any(|e| matches!(e, Expanding(_))),
+                "{producer:?}"
+            );
+            work_exhausted(&result, *bound);
+        }
+    });
+}
+
+#[test]
+fn finite_replay_denied_invariant_precedes_later_invariants_and_candidate_cap() {
+    use crate::analyze_cli_support::analyze_under;
+    use fsl_foundation::Setting;
+
+    let protocol = format!(
+        "invariant Nonnegative using v on M::Core at current {{ self.r1 >= 0 }}\n\
+         invariant Bounded using v on M::Core at current {{ self.r2 <= 3 }}\n{}",
+        order_protocol(true)
+    );
+    both_inputs("replay-invariants", &protocol, |ws, members, _| {
+        let capped = |request: &Value| {
+            let input = json!({"format":"native-analyze/1","request":request});
+            let path = ws.write("invariants.json", input.to_string().as_bytes());
+            analyze_under(&path, &[(Setting::ExpansionMaxCandidates, 1)])
+        };
+        let (competing, events) = observe_model(|| capped(members));
+        assert_eq!(
+            stopped(&competing),
+            json!({
+                "kind":"limit-reached", "limit":"max_candidates",
+                "setting":"expansion.max_candidates", "value":1
+            })
+        );
+        let [Initial(start), Invariant(bound), Invariant(next), ..] = events.as_slice() else {
+            panic!("expected both invariants before send candidates, got {events:?}");
+        };
+        assert!(bound < next, "{events:?}");
+        let mut limited = members.clone();
+        limited["limits"]["accounting"]["work_units"] = json!(bound);
+        let (result, observed) = observe_model(|| capped(&limited));
+        assert_eq!(
+            observed,
+            [Initial(*start), Invariant(*bound), Denied(*bound)]
+        );
+        work_exhausted(&result, *bound);
     });
 }
 

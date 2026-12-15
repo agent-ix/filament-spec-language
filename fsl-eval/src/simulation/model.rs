@@ -32,6 +32,8 @@ pub use contract_state::{
 mod contracts;
 mod diagnostic_frames;
 mod finite_replay;
+#[cfg(feature = "test-support")]
+pub mod finite_replay_probe;
 pub use finite_replay::FiniteReplayAdmissionError;
 mod domain;
 #[cfg(test)]
@@ -1629,6 +1631,8 @@ pub struct ModelSystem<'a> {
     limits: ExpansionLimits,
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
+    /// Finite replay only. Retain the original charge behind an expansion stop.
+    replay_denial: Option<std::sync::OnceLock<Incomplete>>,
     probability_cancel: Option<filament_exact::Cancel>,
     diagnostic_budget: Option<DiagnosticAccounting>,
     probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
@@ -3619,6 +3623,7 @@ impl<'a> ModelSystem<'a> {
             limits: request.limits.expansion,
             meter: request.limits.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
+            replay_denial: replay.map(|_| std::sync::OnceLock::new()),
             diagnostic_budget: None,
             probability_work,
             probability_admission: std::sync::Mutex::new(None),
