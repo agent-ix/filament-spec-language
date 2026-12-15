@@ -80,7 +80,7 @@ fn round_trip(
     edge
 }
 
-#[trace("FSpec-FR-418-AC-23", "FR-230-AC-78")]
+#[trace("FSpec-FR-418-AC-23", "FR-230-AC-78", "FR-244-AC-9")]
 #[trace("FR-244-AC-9")]
 #[test]
 fn flat_zone_clock_binding_preserves_declared_argument_order() {
