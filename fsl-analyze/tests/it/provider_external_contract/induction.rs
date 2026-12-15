@@ -195,7 +195,10 @@ fn induction_evidence_cannot_move_between_repeated_items_or_invocations() {
             ..
         }
     ));
-    assert!(matches!(result.records[1].value(), TerminalValue::Failed));
+    assert!(matches!(
+        result.records[1].value(),
+        TerminalValue::ToolFailed(ToolFailure::UnroutedItem)
+    ));
     assert!(matches!(
         result.records[2].value(),
         TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
@@ -230,7 +233,10 @@ fn induction_evidence_cannot_move_between_repeated_items_or_invocations() {
         result.records[9].value(),
         TerminalValue::Unsupported(fsl_replay::UnavailabilityCause::ValueCheck { .. })
     ));
-    assert!(matches!(run().records[4].value(), TerminalValue::Failed));
+    assert!(matches!(
+        run().records[4].value(),
+        TerminalValue::ToolFailed(ToolFailure::UnroutedItem)
+    ));
 }
 
 #[test]
