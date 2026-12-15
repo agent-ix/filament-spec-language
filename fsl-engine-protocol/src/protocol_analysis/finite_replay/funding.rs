@@ -10,6 +10,7 @@ use ix_trace_rs::implements;
 impl<S> ReplayFault<S> {
     /// An expansion can expose just the exhausted counter. Recover its
     /// configured bound without inventing an attempted charge.
+    #[implements("FR-941-AC-16")]
     pub(super) fn expansion(
         stop: fsl_eval::simulation::ExpansionStop,
         formula: &super::Formula<'_, '_>,
@@ -41,6 +42,7 @@ impl<S> ReplayFault<S> {
         Self::ExpansionLimit { limit, bound }
     }
 
+    #[implements("FR-255-AC-70", "FR-941-AC-16")]
     pub(super) fn policy(error: PolicyStateError) -> Self {
         match error {
             PolicyStateError::Accounting(stop) => Self::Accounting(stop),
@@ -56,6 +58,7 @@ impl<S> ReplayFault<S> {
     }
 }
 
+#[implements("FR-255-AC-70", "FR-941-AC-16")]
 pub(super) fn pay<S>(ledger: &PlanLedger, work: usize, bytes: usize) -> Result<(), ReplayFault<S>> {
     ledger
         .finite_replay_charge(work, bytes)
@@ -64,6 +67,7 @@ pub(super) fn pay<S>(ledger: &PlanLedger, work: usize, bytes: usize) -> Result<(
 
 /// Poll without attempting another charge, in particular after an evaluation
 /// that may already have been denied.
+#[implements("FR-941-AC-16", "FR-1051-AC-43")]
 pub(super) fn poll<S>(ledger: &PlanLedger) -> Result<(), ReplayFault<S>> {
     let cancel = ledger.meter().cancel().cloned();
     if let Some(cancel) = cancel {
@@ -76,6 +80,7 @@ pub(super) fn poll<S>(ledger: &PlanLedger) -> Result<(), ReplayFault<S>> {
     Ok(())
 }
 
+#[implements("FR-255-AC-69")]
 pub(super) fn copy_instance<S>(
     ledger: &PlanLedger,
     instance: &ModelInstance,
@@ -90,6 +95,7 @@ pub(super) fn copy_instance<S>(
     Ok(instance.clone())
 }
 
+#[implements("FR-255-AC-69", "FR-255-AC-70", "FR-1051-AC-43")]
 pub(super) fn admit<'a, S>(
     input: ModelCheckInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -115,6 +121,7 @@ pub(super) fn admit<'a, S>(
     Ok(system)
 }
 
+#[implements("FR-125-AC-13", "FR-255-AC-69")]
 pub(super) fn instances<S>(
     model: &ModelSystem<'_>,
     over: &filament_exact::ValueType,

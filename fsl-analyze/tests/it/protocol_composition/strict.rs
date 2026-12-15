@@ -29,6 +29,7 @@ fn read_defect(trace: &Value) -> TraceDefect {
 
 /// Byte admission precedes even strict duplicate detection. A denied
 /// indivisible read leaves the earlier prefix paid and the input untouched.
+#[trace("FR-941-AC-15")]
 #[test]
 fn trace_admission_preserves_paid_work_and_the_original_cancel_before_parsing() {
     let raw = br#"{"prefix":[],"prefix":[]}"#;

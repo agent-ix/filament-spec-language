@@ -5,6 +5,7 @@ use super::{select_reading, Reading, TemporalOutcome};
 use fsl_eval::temporal::{TemporalPosition, WindowLimitReached};
 use ix_trace_rs::trace;
 
+#[trace("FR-941-AC-16")]
 #[test]
 fn a_completed_window_limit_yields_to_the_next_refutation() {
     let mut selected = None;

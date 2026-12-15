@@ -35,6 +35,7 @@ pub(crate) struct FundedTrace {
 }
 
 /// Read before diagnostic selection so only valid traces require a grant.
+#[implements("FR-941-AC-14", "FR-941-AC-15", "FR-941-AC-16")]
 pub(crate) fn admit_trace(
     limits: &crate::analyze::AnalyzeLimits,
     cancel: &filament_exact::Cancel,
@@ -106,7 +107,7 @@ impl engine::FiniteReplayEvaluator for NativeEvaluation {
     type Evaluation = Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>;
     type Error = fsl_replay::ModelCheckSettlementError;
 
-    #[implements("FR-941-AC-4")]
+    #[implements("FR-941-AC-4", "FR-941-AC-16")]
     fn evaluate<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         payload: &fsl_replay::TemporalCounterexample<
@@ -345,6 +346,7 @@ fn replay_declined<R>(
 
 /// Execute an admitted finite trace and return only engine-owned outcomes.
 #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
+#[implements("FR-941-AC-14", "FR-941-AC-16")]
 pub(crate) fn replay_trace(
     run: &Run<'_, '_>,
     trace: &FundedTrace,
@@ -592,6 +594,7 @@ fn refute_package<'a>(
     })
 }
 
+#[implements("FR-941-AC-14", "FR-941-AC-16")]
 pub(crate) fn package_replay_trace<'a>(
     run: &PackageFiniteReplay<'a, '_>,
     protocol: &str,

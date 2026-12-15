@@ -54,6 +54,7 @@ fn finite_replay_fault() -> EngineReport {
 /// Settle an engine fault through analyzer refusal vocabulary.
 #[implements("FSpec-FR-785-AC-2")]
 #[implements("FR-1051-AC-43")]
+#[implements("FR-941-AC-14", "FR-941-AC-15", "FR-941-AC-16")]
 fn finite_replay_report_fault(
     error: super::finite_replay::ReplayFault<fsl_replay::ModelCheckSettlementError>,
 ) -> EngineReport {
@@ -185,6 +186,13 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
 
 /// A denied or malformed trace never enters native work or requires a
 /// diagnostic grant. Preserve strict reader pointers and typed budget stops.
+#[implements(
+    "FR-941-AC-10",
+    "FR-941-AC-11",
+    "FR-941-AC-12",
+    "FR-941-AC-13",
+    "FR-941-AC-15"
+)]
 fn unread_trace_item<'a>(
     index: RequestIndex,
     failure: super::finite_replay::TraceReadError,
@@ -220,6 +228,7 @@ fn unread_trace_item<'a>(
 /// Construct the analyzer item and retain document/output responsibilities
 /// in this adapter while the protocol engine replays its typed trace.
 #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
+#[implements("FR-941-AC-14", "FR-941-AC-15", "FR-941-AC-16")]
 pub(crate) fn finite_replay_item<'a>(
     index: RequestIndex,
     analysis: &crate::analyze::RunInput<'a>,
@@ -288,6 +297,7 @@ pub(crate) fn finite_replay_item<'a>(
 
 /// Analyzer item for finite replay over admitted package facts.
 #[implements("FR-205-AC-1", "FR-941-AC-4", "FR-941-AC-5", "FR-850-AC-2")]
+#[implements("FR-941-AC-14", "FR-941-AC-15", "FR-941-AC-16")]
 pub(crate) fn package_finite_replay_item<'a: 'b, 'b>(
     index: RequestIndex,
     run: impl FnOnce() -> super::finite_replay::PackageFiniteReplay<'a, 'b>,

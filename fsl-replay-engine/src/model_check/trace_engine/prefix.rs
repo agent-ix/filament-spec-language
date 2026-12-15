@@ -62,6 +62,7 @@ pub(super) enum ProtocolStop {
 }
 
 impl From<ExpansionStop> for ProtocolStop {
+    #[implements("FR-941-AC-16")]
     fn from(stop: ExpansionStop) -> Self {
         Self::Expansion(stop)
     }
@@ -89,6 +90,7 @@ type Replayed<S> = (
     clippy::type_complexity,
     reason = "a replay or the stop of an expansion, or a refusal"
 )]
+#[implements("FR-941-AC-16")]
 pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,

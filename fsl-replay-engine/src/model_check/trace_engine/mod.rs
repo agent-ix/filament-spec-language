@@ -271,7 +271,7 @@ pub fn behaviour_valuations(
 /// # Errors
 /// Returns an outer instancing or accounting error, or an inner replay
 /// refusal for invalid binding, steps, or a supplied loop.
-#[implements("FR-941-AC-4")]
+#[implements("FR-941-AC-4", "FR-941-AC-16", "FR-255-AC-69")]
 pub fn evaluate_protocol_trace<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     payload: &TemporalCounterexample<ProtocolTransition>,

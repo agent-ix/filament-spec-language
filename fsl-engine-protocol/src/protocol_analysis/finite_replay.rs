@@ -343,6 +343,7 @@ impl SuppliedTrace {
     /// and the first one is reported (FR-941 "Read", FSpec FR-433-AC-8).
     #[ix_trace_rs::string_edge]
     #[implements("FR-941-AC-10", "FR-941-AC-11", "FR-941-AC-12", "FR-941-AC-13")]
+    #[implements("FR-941-AC-15")]
     pub fn read(bytes: &[u8], ledger: &PlanLedger) -> Result<Self, TraceReadError> {
         let document = read::document(bytes, ledger)?;
         let (initial_state, prefix) = Self::header(document).map_err(TraceReadError::Defect)?;
@@ -353,6 +354,7 @@ impl SuppliedTrace {
         })
     }
 
+    #[implements("FR-941-AC-10", "FR-941-AC-12", "FR-941-AC-13")]
     fn header(document: Value) -> Result<(usize, Vec<Value>), TraceDefect> {
         use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
         let Value::Object(mut document) = document else {
@@ -396,6 +398,7 @@ impl SuppliedStep {
     /// The step at `position` that `step` spells.
     #[implements("FR-941-AC-9")]
     #[implements("FR-941-AC-10", "FR-941-AC-13")]
+    #[implements("FR-941-AC-15")]
     fn read(position: usize, step: Value) -> Result<Self, TraceDefect> {
         use DefectKind::{MissingMember, UnknownMember, WrongValueKind};
         let defect = |kind, member| TraceDefect::in_step(kind, position, member);
@@ -639,7 +642,7 @@ struct Reading {
 
 /// FR-941 "Formula claims": `clause` read over the finite behaviour
 /// `payload` replays, by the one temporal evaluator.
-#[implements("FR-941-AC-4")]
+#[implements("FR-941-AC-4", "FR-941-AC-16")]
 fn read_clause<A: FiniteReplayEvaluator, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     node: &RequiredClause<'_>,
@@ -692,6 +695,7 @@ fn fairness_of<M: MemoryModel, S>(
 
 /// Retain the first non-holding disposition until a refutation decides.
 /// A scalar denial has already returned through the producer fault path.
+#[implements("FR-941-AC-4", "FR-941-AC-16")]
 fn select_reading(
     selected: &mut Option<(usize, Reading, Vec<ProtocolFairness>)>,
     index: usize,
@@ -712,7 +716,7 @@ fn select_reading(
 /// FR-941 "Formula claims": each required clause in canonical order over the
 /// replayed behaviour; the first violated or undefined clause decides, else
 /// the first that is not `holds`, else the claim holds.
-#[implements("FR-941-AC-4")]
+#[implements("FR-941-AC-4", "FR-941-AC-16")]
 fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
@@ -854,7 +858,7 @@ fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
 #[implements("FR-286-AC-41")]
 #[implements("FR-941-AC-4", "FR-941-AC-5")]
 #[implements("FR-1051-AC-43")]
-#[implements("FR-941-AC-9")]
+#[implements("FR-941-AC-9", "FR-941-AC-16")]
 fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
@@ -1017,6 +1021,7 @@ impl<'a> ReplaySubject<'a, '_> {
         Ok(self.bound_subject(over, memory, self.simulation()))
     }
 
+    #[implements("FSpec-FR-785-AC-2")]
     fn memory<S>(&self) -> Result<ResolvedMemory, ReplayFault<S>> {
         // FSpec FR-785: an analyze request's subject carries no capacity
         // binding, so a symbolic capacity is an unbounded root of every
@@ -1028,6 +1033,7 @@ impl<'a> ReplaySubject<'a, '_> {
         ResolvedMemory::resolve(self.protocol, &[]).map_err(|_| ReplayFault::Broken)
     }
 
+    #[implements("FSpec-FR-785-AC-2", "FR-255-AC-70")]
     fn bound_subject(
         &self,
         over: ModelInstance,
@@ -1051,6 +1057,7 @@ impl<'a> ReplaySubject<'a, '_> {
     /// The instances the protocol's `over` input can be bound to.
     #[implements("FR-125-AC-13")]
     #[implements("FR-1051-AC-43")]
+    #[implements("FR-255-AC-69", "FR-255-AC-70")]
     pub fn instances<S>(&self, ledger: &PlanLedger) -> Result<Vec<ModelInstance>, ReplayFault<S>> {
         #[cfg(feature = "test-support")]
         visit(Event::SourceInstances);
@@ -1090,6 +1097,7 @@ impl<'a> ReplaySubject<'a, '_> {
     /// Replay `trace` with `over` bound to `instance`.
     #[implements("FR-941-AC-4", "FR-941-AC-5")]
     #[implements("FR-1051-AC-43")]
+    #[implements("FR-255-AC-69", "FR-255-AC-70")]
     fn replay_over<A: FiniteReplayEvaluator>(
         &self,
         instance: ModelInstance,
@@ -1150,6 +1158,7 @@ impl<'a> ReplaySubject<'a, '_> {
     /// bound to. The trace replays when any binding replays it; otherwise
     /// the verdict is the stale step that came furthest.
     #[implements("FR-941-AC-4", "FR-941-AC-5")]
+    #[implements("FR-255-AC-70")]
     pub fn replay<A: FiniteReplayEvaluator>(
         &self,
         trace: &SuppliedTrace,
@@ -1359,6 +1368,7 @@ pub struct PackageReplayFinding<'a> {
 
 /// Evaluate a package trace and return raw native evidence for its owner.
 #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-1051-AC-43")]
+#[implements("FR-255-AC-69", "FR-255-AC-70")]
 pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
     run: &PackageFiniteReplay<'a, '_>,
     protocol: &str,

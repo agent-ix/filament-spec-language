@@ -529,7 +529,7 @@ fn a_finite_replay_of_a_recorded_trace_settles_as_the_source_route() {
     assert!(item["record"].get("obligations").is_none(), "{item}");
 }
 
-#[trace("FR-941-AC-14")]
+#[trace("FR-941-AC-14", "FR-941-AC-15")]
 #[test]
 fn finite_replay_stops_at_each_producer_boundary_with_the_callers_cause() {
     use crate::analyze_cli_support::Fr290;

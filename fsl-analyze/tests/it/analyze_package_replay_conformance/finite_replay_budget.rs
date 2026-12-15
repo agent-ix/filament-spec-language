@@ -78,6 +78,7 @@ fn denied(ws: &Workspace, members: &Value, counter: &str, bound: u64, expected: 
     assert_eq!(cause["value"], bound, "{cause}");
 }
 
+#[trace("FR-941-AC-15")]
 #[test]
 fn finite_replay_admits_the_document_before_strict_parsing() {
     both_inputs("replay-read", &order_protocol(true), |ws, members, size| {
@@ -91,6 +92,7 @@ fn finite_replay_admits_the_document_before_strict_parsing() {
     });
 }
 
+#[trace("FR-941-AC-15")]
 #[test]
 fn finite_replay_missing_trace_and_unavailable_initial_remain_input_defects() {
     both_inputs("replay-input", &order_protocol(true), |ws, members, _| {
@@ -144,6 +146,7 @@ fn assert_short_witness(run: &Run) {
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
 }
 
+#[trace("FR-941-AC-16")]
 #[test]
 fn finite_replay_charges_each_evaluation_and_shortening_to_the_same_prefix() {
     let protocol = order_requiring(&[
@@ -223,6 +226,7 @@ fn finite_replay_charges_each_evaluation_and_shortening_to_the_same_prefix() {
     });
 }
 
+#[trace("FR-941-AC-16")]
 #[test]
 fn finite_replay_preserves_the_expansion_candidate_limit() {
     use crate::analyze_cli_support::analyze_under;

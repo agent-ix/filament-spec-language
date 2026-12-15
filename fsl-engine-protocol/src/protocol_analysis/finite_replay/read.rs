@@ -18,6 +18,7 @@ pub enum TraceReadError {
     Broken,
 }
 
+#[implements("FR-941-AC-15")]
 fn pay(ledger: &PlanLedger, work: usize, bytes: usize) -> Result<(), TraceReadError> {
     ledger
         .finite_replay_charge(work, bytes)
@@ -34,10 +35,12 @@ struct Reader<'a> {
 }
 
 impl Reservation for Reader<'_> {
+    #[implements("FR-941-AC-15")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.request(ReservationRequest::Capacity { bytes })
     }
 
+    #[implements("FR-941-AC-15")]
     fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationDenied> {
         if self.first.is_some() {
             return Err(ReservationDenied);
@@ -58,6 +61,7 @@ impl Reservation for Reader<'_> {
 /// Admit the logical serde tree from the validated native representation.
 /// Use an explicit stack so adversarial nesting cannot recurse here. Leave
 /// number interpretation and the depth check with the original serde reader.
+#[implements("FR-941-AC-15")]
 fn materialization(
     document: &filament_canonical::Document,
     ledger: &PlanLedger,
@@ -99,6 +103,7 @@ fn materialization(
     Ok(())
 }
 
+#[implements("FR-941-AC-11", "FR-941-AC-15")]
 pub(super) fn document(bytes: &[u8], ledger: &PlanLedger) -> Result<Value, TraceReadError> {
     #[cfg(feature = "test-support")]
     super::visit(super::Event::Read);
@@ -136,6 +141,7 @@ pub(super) fn document(bytes: &[u8], ledger: &PlanLedger) -> Result<Value, Trace
     Ok(value)
 }
 
+#[implements("FR-941-AC-15")]
 pub(super) fn steps(
     prefix: Vec<Value>,
     ledger: &PlanLedger,

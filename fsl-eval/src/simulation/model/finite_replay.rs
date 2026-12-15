@@ -23,6 +23,7 @@ impl PlanLedger {
     ///
     /// # Errors
     /// Propagates the original cancellation or accounting stop.
+    #[implements("FR-941-AC-15", "FR-941-AC-16", "FR-255-AC-70")]
     pub fn finite_replay_charge(&self, work: usize, bytes: usize) -> Result<(), PolicyStateError> {
         let mut meter = self.meter();
         let budget = SetupBudget::new(&mut meter);
@@ -37,6 +38,7 @@ impl PlanLedger {
 impl ModelSystem<'_> {
     /// An undecided guard, contract or invariant may carry an original
     /// scalar denial even when the expansion itself completed.
+    #[implements("FR-941-AC-16")]
     pub fn finite_replay_denial(
         findings: &[super::ModelFinding],
     ) -> Option<filament_exact::Incomplete> {
@@ -59,6 +61,7 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     /// Retains instancing failures and original scalar stops.
+    #[implements("FR-941-AC-16", "FR-255-AC-69")]
     pub fn finite_replay_contains(
         &self,
         over: &filament_exact::ValueType,
