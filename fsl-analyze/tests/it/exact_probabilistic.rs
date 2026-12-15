@@ -7024,21 +7024,30 @@ fn the_undefined_path_keeps_its_steps_and_keys() {
     );
 }
 
-/// A key budget that records every reservation and refuses past `limit`
-/// bytes in total.
+/// Ordinary byte admission with an independently forced, latched denial.
+#[derive(Default)]
 struct Recorded {
     attempts: usize,
     reserved: usize,
     limit: usize,
+    stop_at: Option<usize>,
+    last_requested: usize,
 }
 
 impl filament_exact::Reservation for Recorded {
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        assert!(self.stop_at.is_none_or(|at| self.attempts < at));
         self.attempts += 1;
-        if self.reserved.saturating_add(bytes) > self.limit {
+        self.last_requested = bytes;
+        let next = self
+            .reserved
+            .checked_add(bytes)
+            .expect("fixture prefix fits");
+        if self.stop_at == Some(self.attempts) || next > self.limit {
+            self.stop_at = Some(self.attempts);
             return Err(filament_exact::ReservationDenied);
         }
-        self.reserved += bytes;
+        self.reserved = next;
         Ok(())
     }
 }
@@ -7055,70 +7064,76 @@ impl fsl_eval::simulation::model::ModelKeyBudget for Recorded {
     }
 }
 
-fn budgeted(
-    world: &World,
-    limit: usize,
-) -> (
-    Result<ProbBuild, fsl_analyze::exact_probabilistic::BudgetedProductError>,
-    Recorded,
-) {
-    use fsl_analyze::exact_probabilistic::build_product_with_key_budget;
-    let mut budget = Recorded {
-        attempts: 0,
-        reserved: 0,
-        limit,
-    };
-    let result = build_product_with_key_budget(
-        world.request("NoFault", ModelCheckLimits::default()),
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &mut budget,
-        &Cancel::new(),
-        crate::prob_world::native_operations::NativeProbabilityOperations,
-    );
-    (result, budget)
-}
-
 /// FR-196-AC-9: a budget stop returns no default or truncated key and lands
-/// at the same reservation. Every node reserves its key, its `ProbKey`, its
-/// stored node and a handle, so the reservation count and total are pinned:
-/// storing nodes in the shared graph must not move where a budget refuses.
+/// at the caller's independently denied ordinal and its positive byte boundary.
 #[trace("TC-631", "FR-196-AC-9")]
 #[test]
-#[ignore = "QSL-4351: post-alpha probabilistic consumed-key budget qualification remains deferred"]
 fn a_consumed_key_budget_refuses_at_the_same_reservation() {
+    use fsl_analyze::exact_probabilistic::{
+        build_product_with_key_budget, BudgetedProductError::Key,
+    };
+    use fsl_eval::simulation::model::ModelKeyError::Denied;
     let world = World::new(&prob_world::no_fault(NO_FAULT));
-    let (built, all) = budgeted(&world, usize::MAX);
+    let budgeted = |limit, stop_at| {
+        let mut budget = Recorded {
+            limit,
+            stop_at,
+            ..Recorded::default()
+        };
+        let result = build_product_with_key_budget(
+            world.request("NoFault", ModelCheckLimits::default()),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut budget,
+            &Cancel::new(),
+            crate::prob_world::native_operations::NativeProbabilityOperations,
+        );
+        (result, budget)
+    };
+    let witness = |spent: &Recorded| (spent.attempts, spent.reserved, spent.last_requested);
+    let (built, all) = budgeted(usize::MAX, None);
     let built = built.expect("an unlimited budget builds");
     let plain = digest_of(&world, "NoFault", ModelCheckLimits::default());
     assert_eq!(digest(&built), plain, "a budget leaves the product alone");
-    // The 5,005 predicate-cache rows now reserve their 64 retained bytes
-    // through the same budget as product keys (build.rs::reading).
-    assert_eq!(
-        (all.attempts, all.reserved),
-        (1_479_482 + 5_005, 151_737_079 + 5_005 * 64)
-    );
-    let (exact, at_total) = budgeted(&world, all.reserved);
-    assert!(exact.is_ok(), "a budget of exactly the total admits");
-    assert_eq!(at_total.attempts, all.attempts);
-    for limit in [all.reserved - 1, all.reserved / 2, 0] {
-        let (refused, spent) = budgeted(&world, limit);
-        assert!(
-            matches!(
-                refused,
-                Err(fsl_analyze::exact_probabilistic::BudgetedProductError::Key(
-                    _
-                ))
-            ),
-            "limit {limit} refuses with no product"
-        );
-        assert!(spent.reserved <= limit);
+    assert_eq!(all.attempts, 1_484_487);
+    for limit in [
+        all.reserved,
+        all.reserved.checked_add(1).expect("total fits"),
+    ] {
+        let (complete, spent) = budgeted(limit, None);
+        assert_eq!(digest(&complete.expect("sufficient bytes build")), plain);
+        assert_eq!(witness(&spent), witness(&all));
+        assert_eq!(spent.stop_at, None);
     }
-    let (_, half) = budgeted(&world, all.reserved / 2);
-    let (_, repeated_half) = budgeted(&world, all.reserved / 2);
-    let (_, last) = budgeted(&world, all.reserved - 1);
-    assert_eq!(half.attempts, repeated_half.attempts);
-    assert_eq!(half.reserved, repeated_half.reserved);
-    assert_eq!(last.attempts, all.attempts);
+    let denied = |limit, stop_at| {
+        let (result, spent) = budgeted(limit, stop_at);
+        assert!(matches!(result, Err(Key(Denied))), "{result:?}");
+        assert_eq!(spent.stop_at, Some(spent.attempts));
+        assert!(spent.reserved <= limit);
+        spent
+    };
+    for at in [1, 1_484_487 / 2, 1_484_487] {
+        let ordinal = denied(usize::MAX, Some(at));
+        assert_eq!(ordinal.attempts, at);
+        assert!(ordinal.last_requested > 0);
+        let prefix = ordinal
+            .reserved
+            .checked_add(ordinal.last_requested)
+            .expect("prefix fits");
+        assert_eq!(witness(&denied(prefix - 1, None)), witness(&ordinal));
+        if at == all.attempts {
+            assert_eq!(prefix, all.reserved);
+        }
+    }
+    let zero = denied(0, None);
+    assert_eq!((zero.attempts, zero.reserved), (1, 0));
+    let half = denied(all.reserved / 2, None);
+    assert!(
+        half.reserved
+            .checked_add(half.last_requested)
+            .expect("prefix fits")
+            > all.reserved / 2
+    );
+    assert_eq!(witness(&half), witness(&denied(all.reserved / 2, None)));
 }
 
 /// FR-203 (cancellation): a handle cancelled between two polls of the build
@@ -7129,14 +7144,16 @@ fn a_consumed_key_budget_refuses_at_the_same_reservation() {
 fn a_cancellation_during_expansion_stops_the_build_with_the_first_cause() {
     use std::sync::{Arc, OnceLock};
     let world = World::new(&prob_world::no_fault(NO_FAULT));
+    let build = |cancel| {
+        build_product(
+            world.request("NoFault", ModelCheckLimits::default()),
+            cancel,
+            crate::prob_world::native_operations::NativeProbabilityOperations,
+        )
+    };
     let counted = Cancel::new();
     let guard = counted.count_charges();
-    assert!(build_product(
-        world.request("NoFault", ModelCheckLimits::default()),
-        &counted,
-        crate::prob_world::native_operations::NativeProbabilityOperations
-    )
-    .is_ok());
+    assert!(build(&counted).is_ok());
     let polls = counted.charges();
     drop(guard);
     assert!(polls > 10, "the build polls while it expands: {polls}");
@@ -7156,11 +7173,7 @@ fn a_cancellation_during_expansion_stops_the_build_with_the_first_cause() {
             })
         };
         handle.set(cancel.clone()).ok();
-        let result = build_product(
-            world.request("NoFault", ModelCheckLimits::default()),
-            &cancel,
-            crate::prob_world::native_operations::NativeProbabilityOperations,
-        );
+        let result = build(&cancel);
         assert!(
             matches!(
                 result,
