@@ -6582,6 +6582,84 @@ fn a_timed_guard_reads_the_second_data_argument_after_a_clock_parameter() {
     }
 }
 
+/// Both branches admit their data tuple before the clock test. Swapping the
+/// native arguments in candidate replay exchanges the two deadlines.
+#[trace("FR-231-AC-5")]
+#[test]
+fn a_timed_guard_replays_native_candidates_in_declaration_order() {
+    use filament_exact::Value;
+    use fsl_eval::simulation::TransitionSystem;
+
+    let document = clock_operation_document(
+        &[("c", CLOCK), ("a", BOOLEAN), ("b", BOOLEAN)],
+        &["x"],
+        &[],
+        None,
+    );
+    let world = world_over(
+        document,
+        "",
+        &only(
+            &["work"],
+            "pre Ready using v on M::Call::work { (b and c >= 1 ms) or (not b and c >= 2 ms) }\n\
+             post Work using v on M::Call::work { c = 0 ms }\n",
+        ),
+    );
+    let held = system(&world);
+    let timed = TimedSystem::new(&held, "M").expect("a timed subject");
+    let initial = timed.initial().expect("initial state").remove(0);
+    let native = held
+        .successors(initial.discrete())
+        .expect("discrete expansion");
+    for (a, b, encoded) in [
+        (false, true, [FALSE_ARGUMENT, TRUE_ARGUMENT]),
+        (true, false, [TRUE_ARGUMENT, FALSE_ARGUMENT]),
+    ] {
+        let (invocation, post) = native
+            .successors
+            .iter()
+            .find(|(step, _)| {
+                step.operation().contains("Call/work\"") && step.arguments() == encoded
+            })
+            .expect("both tuples pass the discrete precondition");
+        let receiver = ModelSystem::transition_receiver(invocation).expect("Call receiver");
+        let arguments = [Value::Boolean(a), Value::Boolean(b)];
+        for ms in [1, 2] {
+            let state = timed
+                .delay(&initial, &exact(ms, 1))
+                .expect("decided")
+                .expect("delay");
+            let replay = timed
+                .steps_for_candidate(&state, invocation, &receiver, &arguments, post)
+                .expect("candidate replay");
+            let expanded = timed.steps(&state).expect("full expansion");
+            let matching: Vec<_> = expanded
+                .iter()
+                .filter(|(step, _)| {
+                    step.transition()
+                        .arguments()
+                        .starts_with(invocation.arguments())
+                })
+                .collect();
+            let enabled = usize::from(b || ms == 2);
+            assert_eq!(matching.len(), enabled, "full ({a}, {b}) at {ms} ms");
+            assert_eq!(replay.len(), enabled, "replay ({a}, {b}) at {ms} ms");
+            if let Some((candidate, next)) = replay.first() {
+                let (full, expected) = matching[0];
+                assert_eq!(candidate.transition(), full.transition());
+                let [_, _, place] = candidate.transition().arguments() else {
+                    panic!("two Boolean arguments and one clock place");
+                };
+                assert!(place.contains("clock_place") && place.contains("Call/x"));
+                assert_eq!(candidate.resets(), full.resets());
+                assert_eq!(candidate.resets(), &[(0, exact(0, 1))]);
+                assert_eq!(next.clocks(), expected.clocks());
+                assert_eq!(next.clocks().values(), [exact(0, 1)]);
+            }
+        }
+    }
+}
+
 #[trace("FR-231-AC-5", "FR-230-AC-21")]
 #[test]
 fn a_timed_guard_binds_the_family_element_after_the_ordinary_argument() {
