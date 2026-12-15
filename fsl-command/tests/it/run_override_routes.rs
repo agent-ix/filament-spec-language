@@ -132,11 +132,24 @@ fn a_monitor_run_refuses_an_override_it_cannot_apply() {
     );
     assert!(!output.exists());
 
+    let profile = "filament.temporal.event-position.false-extension/v1";
     let clock = json!({"kind": "event_position", "sequence_authority": "steps"});
     let (_stream_directory, stream_path) = monitor_request(json!({
+        "clocks": {"steps": clock},
         "trace": {"kind": "progressed", "lower_boundary": "authoritative-origin",
-            "binding": {"profile": "filament.temporal.infinite-trace/v1", "clock": "steps", "parameters": clock}}
+            "binding": {"profile": profile, "clock": "steps", "parameters": clock}}
     }));
+    let stream_source = SOURCE
+        .replace("filament.temporal.infinite-trace/v1", profile)
+        .replace(
+            "always holds(s.bins <= 6)",
+            "always[0,9] holds(s.bins <= 6)",
+        );
+    std::fs::write(
+        stream_path.parent().unwrap().join("load.fsl"),
+        stream_source,
+    )
+    .unwrap();
     let records = [
         json!({"observation": {"sample": {"bins": {"integer": "1"}}}}),
         json!({"observation": {"sample": {"bins": {"integer": "2"}}}}),
