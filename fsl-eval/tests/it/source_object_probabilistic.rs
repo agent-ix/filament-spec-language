@@ -321,7 +321,7 @@ fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
         panic!("the route refuses the unread parameter");
     };
     assert!(matches!(
-        &fault,
+        fault.as_ref(),
         SourceModelFault::UnreadParameter { operation, parameter, .. }
             if operation == "O::odd" && parameter == "r"
     ));
@@ -402,7 +402,7 @@ fn a_malformed_source_operation_identity_is_refused_at_the_row() {
         panic!("the route refuses the malformed operation identity");
     };
     assert!(matches!(
-        &fault,
+        fault.as_ref(),
         SourceModelFault::MalformedOperation { identity, .. } if identity == "Ostep"
     ));
 }

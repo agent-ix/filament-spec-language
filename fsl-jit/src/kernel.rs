@@ -43,7 +43,7 @@ pub(crate) enum Halt {
     /// up unchanged with the node's location.
     Stop(Stop),
     /// A collection operation could not evaluate an unavailable source value.
-    FamilyIncomplete(UnavailableObservation),
+    FamilyIncomplete(Box<UnavailableObservation>),
     /// A backend invariant broke.
     Fault(&'static str),
 }
@@ -1061,7 +1061,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                     store_value(values, outcome_into_stop(outcome)?)
                 }
                 filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
-                    Err(Halt::FamilyIncomplete(cause))
+                    Err(Halt::FamilyIncomplete(Box::new(cause)))
                 }
             }
         }

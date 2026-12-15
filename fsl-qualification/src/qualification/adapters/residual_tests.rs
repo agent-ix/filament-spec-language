@@ -15,7 +15,7 @@ use crate::qualification::{
     CapabilityOutcome, ConsumerType, Expected, Input, InputFile, InputKind, Operation, Subject,
     Vector, VectorApplicability, VectorOutcome,
 };
-use crate::qualify::NativeAnalysis;
+use crate::qualify::{NativeAnalysis, NativeCompositionRequest};
 
 const ROOT: &str = "proposals/conformance-corpus-v1/drafts/protocol-residuals/";
 
@@ -80,15 +80,18 @@ impl NativeAnalysis for Host {
 
     fn settle_composition(
         &self,
-        path: &Path,
-        limits: RunLimits,
-        caller: &CommandLimits,
-        cancel: &fsl_replay::Cancel,
-        index: u64,
-        bytes: &[u8],
-        read: &fsl_replay::planner::ReadLimits,
-        budget: fsl_replay::planner::Budget,
+        request: NativeCompositionRequest<'_>,
     ) -> Result<fsl_replay::planner::PlannerResult, Box<command::RunError>> {
+        let NativeCompositionRequest {
+            path,
+            limits,
+            caller,
+            cancel,
+            request_index: index,
+            settlement: bytes,
+            read_limits: read,
+            budget,
+        } = request;
         self.calls.set(self.calls.get() + 1);
         command::with_analyze_execution(
             path,

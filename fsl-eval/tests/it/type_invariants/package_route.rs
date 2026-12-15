@@ -470,9 +470,10 @@ fn the_state_object_types_pay_the_invocations_native_ledger() {
             }
         }
         match build(high - 1) {
-            Err(PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(
-                failure,
-            ))) => {
+            Err(PendingPackageForm::World(failure)) => {
+                let fsl_package::BareSelectionFailure::NativeJoin(failure) = *failure else {
+                    panic!("one unit short is the native-join denial: {failure:?}")
+                };
                 let text = format!("{failure:?}");
                 assert!(text.contains("state-object-type-environment"), "{text}");
             }
@@ -534,9 +535,10 @@ fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
             )
             .unwrap();
         let first_denial = match build(&mut exhausted, &live) {
-            Err(PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(
-                error,
-            ))) => error,
+            Err(PendingPackageForm::World(failure)) => match *failure {
+                fsl_package::BareSelectionFailure::NativeJoin(error) => error,
+                other => panic!("the first unpaid environment charge remains native: {other:?}"),
+            },
             other => panic!("the first unpaid environment charge remains native: {other:?}"),
         };
         match first_denial.native() {
@@ -552,9 +554,10 @@ fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
         let cancelled = Cancel::new();
         cancelled.cancel(CancelCause::Deadline);
         match build(&mut exhausted, &cancelled) {
-            Err(PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(
-                error,
-            ))) => {
+            Err(PendingPackageForm::World(failure)) => {
+                let fsl_package::BareSelectionFailure::NativeJoin(error) = *failure else {
+                    panic!("the unpaid ledger charge precedes cancellation: {failure:?}")
+                };
                 assert_eq!(error, first_denial);
             }
             other => panic!("the unpaid ledger charge precedes cancellation: {other:?}"),
