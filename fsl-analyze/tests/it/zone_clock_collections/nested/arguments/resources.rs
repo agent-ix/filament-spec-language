@@ -49,7 +49,16 @@ pub(super) fn check(
         &mut joins,
     )
     .unwrap();
-    let codec = fsl_replay::ReferenceCodec::new(&catalog, timed.system()).unwrap();
+    let system = timed.system();
+    let source = &certificate.nodes[certificate.edges[edge].from];
+    let state = system
+        .restore_state_key_for_reconstruction(source.state_key.as_bytes(), system.identity_limits())
+        .unwrap();
+    let observation = system.observe(state.state()).unwrap();
+    let codec = fsl_replay::ReferenceCodec::new(&catalog, system)
+        .unwrap()
+        .with_observation(&observation)
+        .unwrap();
     let limits = filament_canonical::Limits::new(1 << 20);
     let mut budget = Budget::default();
     let cancel = Cancel::new();
