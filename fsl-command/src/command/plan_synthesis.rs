@@ -936,7 +936,12 @@ mod tests {
             assert_eq!(rendered["stage"], "evaluate");
             assert_eq!(rendered["code"], diagnostic["code"]);
             assert_eq!(rendered["cause"], diagnostic["cause"]);
-            assert_eq!(rendered["details"], diagnostic["details"]);
+            if requested.is_some() {
+                assert_eq!(rendered["details"], diagnostic["details"]);
+            } else {
+                assert!(diagnostic["details"].is_null());
+                assert_eq!(rendered["details"], json!({}));
+            }
         }
     }
 
