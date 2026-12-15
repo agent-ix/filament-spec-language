@@ -7144,7 +7144,6 @@ baseline	fsl-package-read	enum	checked_views::mapping::MappingRefusal
 baseline	fsl-package-read	enum	checked_views::subject::ClauseBodyRefusal
 baseline	fsl-package-read	enum	equality_file::EqualityDecisionFailure
 baseline	fsl-package-read	enum	read::Read
-baseline	fsl-package-read	enum	read::test_support::FixtureSupportError
 baseline	fsl-package-read	field	bare_term::DeclaredComposite::key
 baseline	fsl-package-read	field	bare_term::DeclaredComposite::shape
 baseline	fsl-package-read	field	bare_terminal::BareTerminal::declaration
@@ -7232,10 +7231,6 @@ baseline	fsl-package-read	field	read::V2Read::package
 baseline	fsl-package-read	field	read::V2Read::source_map
 baseline	fsl-package-read	field	read::V2Read::timed_models
 baseline	fsl-package-read	field	read::hyper_root::HyperRootUnresolved::root
-baseline	fsl-package-read	field	read::timed_model::CheckedGuardPart::binders
-baseline	fsl-package-read	field	read::timed_model::CheckedGuardPart::constraints
-baseline	fsl-package-read	field	read::timed_model::CheckedGuardPart::predicate
-baseline	fsl-package-read	field	read::timed_model::CheckedGuardPart::quantifier
 baseline	fsl-package-read	field	read::timed_model::ResolvedClockPathStep::collection_kind
 baseline	fsl-package-read	field	read::timed_model::ResolvedClockPathStep::declaring_type
 baseline	fsl-package-read	field	read::timed_model::ResolvedClockPathStep::maximum
@@ -7251,8 +7246,6 @@ baseline	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::ar
 baseline	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::required_features
 baseline	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::semantic_profiles
 baseline	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::wire_versions
-baseline	fsl-package-read	field	source_model_read::SourceModel::packages
-baseline	fsl-package-read	field	source_model_read::SourceModel::unread
 baseline	fsl-package-read	field	source_model_read::UnreadSourceParameter::declaring
 baseline	fsl-package-read	field	source_model_read::UnreadSourceParameter::node
 baseline	fsl-package-read	field	source_model_read::UnreadSourceParameter::object
@@ -7321,7 +7314,6 @@ baseline	fsl-package-read	function	read::reset_wire_graph_build_count
 baseline	fsl-package-read	function	read::strict_read_count
 baseline	fsl-package-read	function	read::test_support::admitted_fixture
 baseline	fsl-package-read	function	read::test_support::admitted_fixture_graph
-baseline	fsl-package-read	function	read::test_support::fspec_directory
 baseline	fsl-package-read	function	read::test_support::read_fixture_graph
 baseline	fsl-package-read	function	read::wire_graph_build_count
 baseline	fsl-package-read	function	source_model_read::collection_wrapper
@@ -7543,7 +7535,6 @@ baseline	fsl-package-read	method	source_read::SourceRead::admitted_for
 baseline	fsl-package-read	method	source_read::hybrid::HybridReadError::limit_exceeded
 baseline	fsl-package-read	module	internal::plan_candidate
 baseline	fsl-package-read	module	internal::source_operation
-baseline	fsl-package-read	module	internal::test_support::reader_fixtures
 baseline	fsl-package-read	module	introduced_binders
 baseline	fsl-package-read	module	protocol_activation
 baseline	fsl-package-read	module	source_read::tests
@@ -7773,7 +7764,6 @@ baseline	fsl-package-read	reexport	internal::test_support::reader_fixtures::Fixt
 baseline	fsl-package-read	reexport	internal::test_support::reader_fixtures::FixtureSupportError::Read
 baseline	fsl-package-read	reexport	internal::test_support::reader_fixtures::FixtureSupportError::SourceIdentity
 baseline	fsl-package-read	reexport	internal::test_support::reader_fixtures::admitted_fixture_graph
-baseline	fsl-package-read	reexport	internal::test_support::reader_fixtures::fspec_directory
 baseline	fsl-package-read	reexport	internal::test_support::reader_fixtures::read_fixture_graph
 baseline	fsl-package-read	reexport	is_plan_synthesis
 baseline	fsl-package-read	reexport	read_checked_package_v2
@@ -7856,10 +7846,6 @@ baseline	fsl-package-read	reexport	timed_model::CheckedConstraintTarget
 baseline	fsl-package-read	reexport	timed_model::CheckedConstraintTarget::Parameter
 baseline	fsl-package-read	reexport	timed_model::CheckedConstraintTarget::Place
 baseline	fsl-package-read	reexport	timed_model::CheckedGuardPart
-baseline	fsl-package-read	reexport	timed_model::CheckedGuardPart::binders
-baseline	fsl-package-read	reexport	timed_model::CheckedGuardPart::constraints
-baseline	fsl-package-read	reexport	timed_model::CheckedGuardPart::predicate
-baseline	fsl-package-read	reexport	timed_model::CheckedGuardPart::quantifier
 baseline	fsl-package-read	reexport	timed_model::CheckedGuardQuantifier
 baseline	fsl-package-read	reexport	timed_model::CheckedGuardQuantifier::Each
 baseline	fsl-package-read	reexport	timed_model::CheckedGuardQuantifier::Some
@@ -7978,15 +7964,6 @@ baseline	fsl-package-read	variant	read::Read::Verified
 baseline	fsl-package-read	variant	read::state_graph_root::StateGraphKind::AlwaysPossible
 baseline	fsl-package-read	variant	read::state_graph_root::StateGraphKind::Possible
 baseline	fsl-package-read	variant	read::state_graph_root::StateGraphKind::UniquePath
-baseline	fsl-package-read	variant	read::test_support::FixtureSupportError::Admission
-baseline	fsl-package-read	variant	read::test_support::FixtureSupportError::Evidence
-baseline	fsl-package-read	variant	read::test_support::FixtureSupportError::InvalidPatch
-baseline	fsl-package-read	variant	read::test_support::FixtureSupportError::Io
-baseline	fsl-package-read	variant	read::test_support::FixtureSupportError::Json
-baseline	fsl-package-read	variant	read::test_support::FixtureSupportError::LibraryName
-baseline	fsl-package-read	variant	read::test_support::FixtureSupportError::MalformedPublication
-baseline	fsl-package-read	variant	read::test_support::FixtureSupportError::Read
-baseline	fsl-package-read	variant	read::test_support::FixtureSupportError::SourceIdentity
 baseline	fsl-package-write	field	emit::request::EmitRequest::limits
 baseline	fsl-package-write	field	emit::request::EmitRequest::purpose
 baseline	fsl-package-write	method	emit::ProtocolEmission::aggregate
@@ -10239,13 +10216,10 @@ baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowPremises::
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::admitted_late
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::atom_regions
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::basis
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::correction
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::identity
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::key
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::late
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::named_atom_region
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::premises
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::support
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::unmatched_admissions
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowSupport::atom
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowSupport::position
@@ -12339,9 +12313,7 @@ baseline	fsl-semantics-check	method	check::timed_model::draft::ClockFieldDraft::
 baseline	fsl-semantics-check	method	check::timed_model::draft::ClockFieldDraft::resolved_path
 baseline	fsl-semantics-check	method	check::timed_model::draft::ClockFieldDraft::slots
 baseline	fsl-semantics-check	method	check::timed_model::draft::TimedModelDraft::clock_fields
-baseline	fsl-semantics-check	method	check::timed_model::draft::TimedModelDraft::clocks
 baseline	fsl-semantics-check	method	check::timed_model::draft::TimedModelDraft::is_timed_by
-baseline	fsl-semantics-check	method	check::timed_model::draft::TimedModelDraft::model
 baseline	fsl-semantics-check	method	check::timed_model::draft::TimedModelDraft::model_node
 baseline	fsl-semantics-check	method	check::timed_model::draft::TimedModelDraft::publish
 baseline	fsl-semantics-check	method	check::timed_model::draft::TimedModelDraft::unwritten
@@ -13302,9 +13274,7 @@ baseline	fsl-source	method	ExtractedSource::language
 baseline	fsl-source	method	preflight::PreflightFailure::code
 baseline	fsl-source	reexport	PreflightFailure::ContractVersion
 baseline	fsl-source	reexport	PreflightFailure::Package
-baseline	fsl-source	reexport	PreflightFailure::SourceBytes
 baseline	fsl-source	reexport	PreflightFailure::SourceIdentity
-baseline	fsl-source	reexport	PreflightFailure::SourceLines
 baseline	fsl-source	reexport	PreflightFailure::SourcePath
 baseline	fsl-source	reexport	PreflightFailure::code
 baseline	fsl-string-edge	enum	error::Error
