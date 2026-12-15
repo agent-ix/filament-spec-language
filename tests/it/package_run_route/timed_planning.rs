@@ -70,7 +70,6 @@ fn timed_plan_request(
 /// checked before the periodic tail. Strictly read package execution keeps
 /// the same exact delays, native replay and independent certificate outcome.
 #[trace("FR-1012-AC-16", "FR-1012-AC-17", "FR-1012-AC-18", "FR-1012-AC-19")]
-#[trace("FR-1039-AC-2")]
 #[test]
 fn timed_policy_regions_and_actual_captures_agree_between_source_and_package() {
     for (formula, activation, instances, kept, first_delay) in [
@@ -165,7 +164,6 @@ fn timed_policy_regions_and_actual_captures_agree_between_source_and_package() {
 /// The alternatives require disjoint exact delays. Coverage retains both;
 /// the later operation wins the default-length tie by its smaller delay.
 #[trace("FR-1012-AC-18", "FR-1012-AC-20")]
-#[trace("FR-1039-AC-2")]
 #[test]
 fn timed_delay_precedes_operation_order_with_disjoint_policy_alternatives() {
     let model = r#"language "ix:native" edition "1-draft";
