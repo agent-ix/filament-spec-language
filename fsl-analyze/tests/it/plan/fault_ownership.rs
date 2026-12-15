@@ -229,7 +229,7 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
         })
     );
     assert_eq!(outcome.dispositions[3].0, "independent");
-    assert_eq!(outcome.dispositions[3].1.status, PlanStatus::Passed);
+    assert_eq!(outcome.dispositions[3].1.status, PlanStatus::Proved);
     assert!(matches!(
         outcome.dispositions[3].1.result,
         Some(PlanResult::Analysis(_))
