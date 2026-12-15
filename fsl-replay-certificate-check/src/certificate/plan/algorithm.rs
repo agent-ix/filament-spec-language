@@ -956,6 +956,7 @@ fn parent_records(entries: &[Entry], index: usize) -> bool {
             .any(|(recorded, target)| recorded == step && *target == index)
 }
 
+#[implements("FR-755-AC-2", "FR-1012-AC-15")]
 fn goal_holds<R: PlanRules>(
     rules: &mut R,
     states: &[ModelSimState],
