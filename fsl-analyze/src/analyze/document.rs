@@ -1192,6 +1192,30 @@ pub struct ItemSelection {
 }
 
 impl ItemSelection {
+    /// Resolve scope only after the offending member is fixed. An unknown
+    /// name or ambiguous declaration cannot replace that diagnostic.
+    fn recording_refusal(
+        &self,
+        index: RequestIndex,
+        on_each: Option<bool>,
+        temporal: impl FnOnce(&str) -> bool,
+    ) -> Option<ResolvedItem> {
+        let (member, cause) = self.recording_selection_member(on_each)?;
+        let item = invalid_member_cause(
+            index,
+            self.claim.as_deref().unwrap_or_default(),
+            member,
+            cause,
+        );
+        if self.kind.is_none()
+            && self.recording.is_none()
+            && self.claim.as_deref().is_some_and(temporal)
+        {
+            return Some(item.with_settlement_kind(Capability::TemporalSatisfaction));
+        }
+        Some(self.early_settlement(item))
+    }
+
     /// A refusal can precede claim lookup or kind admission. Keep only the
     /// scope known at that point, without changing which error wins. A
     /// derived temporal item or a recording can identify its own scope.
@@ -2319,13 +2343,12 @@ pub fn resolve_items_with_protocol_ordinals(
                         )
                     })
                 });
-                if let Some((member, cause)) = selection.recording_selection_member(on_each) {
-                    resolved.push(selection.early_settlement(invalid_member_cause(
-                        RequestIndex::new(resolved.len()),
-                        selection.claim.as_deref().unwrap_or_default(),
-                        member,
-                        cause,
-                    )));
+                if let Some(refusal) = selection.recording_refusal(
+                    RequestIndex::new(resolved.len()),
+                    on_each,
+                    |name| resolve_item::temporal_declaration(package, name),
+                ) {
+                    resolved.push(refusal);
                     continue;
                 }
                 if let Some(occurrences) =

@@ -1,6 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 
+/// Read the checked claim's kind without building candidates or admitting
+/// a subject. State graphs and hyper claims can lack requirement records.
+pub(super) fn temporal_declaration(package: &CheckedPackage, name: &str) -> bool {
+    let Some(node) = declarations(package).remove(name) else {
+        return false;
+    };
+    let graph = package.checker_record();
+    let mut kinds = graph
+        .requirements()
+        .iter()
+        .filter(|(occurrence, _)| occurrence.node() == &node)
+        .map(|(_, record)| record.requirements().kind());
+    match kinds.next() {
+        Some(kind) => kind == Capability::TemporalSatisfaction && kinds.all(|other| other == kind),
+        None => {
+            named_state_graph(package, name, &node).is_some()
+                || graph
+                    .checked()
+                    .hyper_clauses()
+                    .iter()
+                    .any(|clause| clause.name() == name)
+                || graph
+                    .checked()
+                    .temporal_clauses()
+                    .iter()
+                    .any(|clause| clause.clause().name() == name)
+        }
+    }
+}
+
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-55")]
 #[implements("FR-940-AC-57")]

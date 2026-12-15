@@ -1232,25 +1232,8 @@ fn with_package_settlement<R>(
             },
         }
     }
-    // A default derived item is named by no claim (FR-620), as the source
-    // route writes it; an authored one is named by its model's identity.
     if defaults.is_some() {
-        for (selection, item) in items.iter().zip(resolved.iter_mut()) {
-            let derived = selection
-                .temporal
-                .as_ref()
-                .is_some_and(|temporal| temporal.item_kind.is_some());
-            if let (true, ResolvedItem::Claim(claim)) = (derived, item) {
-                if let Some(protocol) = subject.protocol.as_ref() {
-                    claim.claim_name.clone_from(&protocol.protocol);
-                    claim.item.extent = ExtentClassification::Unbounded {
-                        finite_bound_available: false,
-                    };
-                } else {
-                    claim.claim_name.clear();
-                }
-            }
-        }
+        resolution_helpers::default_derived_items(items, &mut resolved, &subject);
     }
     // FR-1044: the premise items follow every other item, each resolved
     // over its component package and run on its own route.
@@ -1779,19 +1762,17 @@ fn resolve_names<'s>(
         .collect();
     let mut named = Vec::with_capacity(selections.len());
     for selection in selections {
-        let position = named.len();
+        let index = RequestIndex::new(named.len());
+        if let Some(item) =
+            selection.recording_refusal(index, selection_on_each(view, selection)?, |name| {
+                resolution_helpers::temporal_declaration(view, name)
+            })
+        {
+            named.push(Named::Settled(item));
+            continue;
+        }
         let resolved = (|| {
-            let index = RequestIndex::new(position);
             let pending = |family| pending(Some(index), family);
-            let on_each = selection_on_each(view, selection)?;
-            if let Some((member, cause)) = selection.recording_selection_member(on_each) {
-                return Ok(Named::Settled(super::invalid_member_cause(
-                    index,
-                    selection.claim.as_deref().unwrap_or_default(),
-                    member,
-                    cause,
-                )));
-            }
             let item_kind = selection
                 .temporal
                 .as_ref()
