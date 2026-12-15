@@ -1,3 +1,16 @@
+# QSL-4755 coordinator d4d89322 known over-count: fsl-engine-explicit / field / model_check::refine::RefinementCheckRequest::concrete_protocol_binding ; shipped consumer fsl-analyze/src/analyze/refinement_item.rs:222
+# QSL-4755 coordinator d4d89322 known over-count: fsl-engine-kernel / function / model_check::refinement_kernel::subject::with_bound_systems ; shipped consumer fsl-engine-explicit/src/model_check/refine.rs:324
+# QSL-4755 coordinator d4d89322 known over-count: fsl-engine-kernel / method / model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::fairness_set ; shipped consumer fsl-engine-explicit/src/model_check/refine.rs:442
+# QSL-4755 coordinator d4d89322 known over-count: fsl-engine-kernel / method / model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::initial ; shipped consumer fsl-engine-explicit/src/model_check/refine.rs:484
+# QSL-4755 coordinator d4d89322 known over-count: fsl-engine-kernel / method / model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::successors_cut_and_terminal ; shipped consumer fsl-engine-explicit/src/model_check/refine.rs:774
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / field / source_model_read::SourceModel::packages ; shipped consumer fsl-eval/src/simulation/model/input.rs:916
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::UnavailableSourceModels::occurrence_refusal ; shipped consumer fsl-eval/src/simulation/model/input/prepared_facts.rs:101
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::UnavailableSourceModels::read ; shipped consumer fsl-eval/src/simulation/model/input.rs:900
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::UnavailableSourceModels::retain_available ; shipped consumer fsl-eval/src/simulation/model/input.rs:988
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::UnavailableSourceModels::task_refusal ; shipped consumer fsl-eval/src/simulation/model/input.rs:1307
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::timed::UnavailableSourceModels::direct_dense_tables ; shipped consumer fsl-eval/src/simulation/model/input.rs:1742
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::timed::UnavailableSourceModels::prepare_timed_models ; shipped consumer fsl-eval/src/simulation/model/input.rs:1703
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::timed::UnavailableSourceModels::timed_model_nodes ; shipped consumer fsl-eval/src/simulation/model/input.rs:1722
 origin	filament-spec-language	const	VERSION
 origin	filament-spec-language	const	population_fixtures::CASES
 origin	filament-spec-language	const	population_fixtures::DOMAIN_PACKAGE_FILE
@@ -2566,6 +2579,7 @@ origin	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::ab
 origin	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::abstract_package
 origin	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::abstract_protocol_binding
 origin	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::concrete
+origin	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::concrete_protocol_binding
 origin	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::fingerprint
 origin	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::limits
 origin	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::max_depth
@@ -2731,6 +2745,7 @@ origin	fsl-engine-kernel	function	model_check::refinement_kernel::step::check_pr
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::step::check_step_for_model
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::subject::open_protocol_systems
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::subject::open_systems_with_initial_limit
+origin	fsl-engine-kernel	function	model_check::refinement_kernel::subject::with_bound_systems
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::subject::with_protocol_systems_with_initial_limit
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::subject::with_source_abstract_world
 origin	fsl-engine-kernel	function	model_check::scripted::apply_for_test
@@ -2775,9 +2790,12 @@ origin	fsl-engine-kernel	method	model_check::reduce::TableForm::property_form
 origin	fsl-engine-kernel	method	model_check::refinement_kernel::liveness::AbstractClass::covers
 origin	fsl-engine-kernel	method	model_check::refinement_kernel::liveness::AbstractClass::is_taken_along
 origin	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::assumption_fairness
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::fairness_set
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::initial
 origin	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::model_state
 origin	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::state_key
 origin	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::successors
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::successors_cut_and_terminal
 origin	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::transition_key
 origin	fsl-engine-kernel	method	model_check::spill::Frontier::close
 origin	fsl-engine-kernel	method	model_check::spill::Frontier::is_empty
@@ -7189,6 +7207,7 @@ origin	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::arti
 origin	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::required_features
 origin	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::semantic_profiles
 origin	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::wire_versions
+origin	fsl-package-read	field	source_model_read::SourceModel::packages
 origin	fsl-package-read	field	source_model_read::SourceModelInput::declarations
 origin	fsl-package-read	field	source_model_read::SourceModelInput::identity
 origin	fsl-package-read	field	source_model_read::SourceModelInput::input
@@ -7524,6 +7543,13 @@ origin	fsl-package-read	method	source_enum_catalog::SourceEnumCatalog::classify_
 origin	fsl-package-read	method	source_enum_catalog::SourceEnumCatalog::enum_members
 origin	fsl-package-read	method	source_enum_catalog::SourceEnumCatalog::from_joined
 origin	fsl-package-read	method	source_enum_catalog::SourceEnumCatalog::unsupported_scope_refusal
+origin	fsl-package-read	method	source_model_availability::UnavailableSourceModels::occurrence_refusal
+origin	fsl-package-read	method	source_model_availability::UnavailableSourceModels::read
+origin	fsl-package-read	method	source_model_availability::UnavailableSourceModels::retain_available
+origin	fsl-package-read	method	source_model_availability::UnavailableSourceModels::task_refusal
+origin	fsl-package-read	method	source_model_availability::timed::UnavailableSourceModels::direct_dense_tables
+origin	fsl-package-read	method	source_model_availability::timed::UnavailableSourceModels::prepare_timed_models
+origin	fsl-package-read	method	source_model_availability::timed::UnavailableSourceModels::timed_model_nodes
 origin	fsl-package-read	method	source_model_read::BarePackage::source_model
 origin	fsl-package-read	method	source_model_read::SourceModel::unread_named
 origin	fsl-package-read	method	source_model_read::SourceModelFault::node

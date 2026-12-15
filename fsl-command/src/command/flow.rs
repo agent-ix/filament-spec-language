@@ -209,6 +209,57 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-056-AC-5", "FR-821-AC-1")]
+    fn generated_relationship_declarations_and_extents_reach_native_intake() {
+        let report = report(false);
+        let generated = fsl_model_intake::flow_report::lower(&report).expect("lower report");
+        let model: Value = serde_json::from_str(generated.model()).unwrap();
+        let snapshot: Value = serde_json::from_str(generated.snapshot()).unwrap();
+        let expected = BTreeSet::from([
+            "ix://filament/flow-report/relationship/Fact-edge0-Fact",
+            "ix://filament/flow-report/relationship/Fact-edge1-Fact",
+            "ix://filament/flow-report/relationship/Fact-hasValue-Fact",
+        ]);
+        let declarations = model["types"][0]["relationships"].as_array().unwrap();
+        assert_eq!(declarations.len(), expected.len());
+        assert_eq!(
+            declarations
+                .iter()
+                .map(|relationship| relationship["identity"].as_str().unwrap())
+                .collect::<BTreeSet<_>>(),
+            expected,
+            "every declaration has the independently expected canonical identity"
+        );
+        let extents = snapshot["relationships"].as_array().unwrap();
+        assert_eq!(extents.len(), expected.len());
+        assert_eq!(
+            extents
+                .iter()
+                .map(|extent| extent["relationship"].as_str().unwrap())
+                .collect::<BTreeSet<_>>(),
+            expected,
+            "every extent names its complete canonical declaration"
+        );
+        for extent in extents {
+            assert_eq!(extent["complete"], true);
+            assert!(
+                !extent["instances"].as_array().unwrap().is_empty(),
+                "edge and field-value extents both carry real links: {extent}"
+            );
+        }
+        let analyzed = analyze_flow_report(&report, &Supported, &Cancel::new())
+            .expect("generated declarations and extents pass real native intake");
+        assert_eq!(
+            analyzed.value.as_value()["items"][0]["record"]["result"],
+            "refuted"
+        );
+        assert!(analyzed.value.as_value()["items"][0]["claim_name"]
+            .as_str()
+            .unwrap()
+            .contains("subject_connection_CONN_1"));
+    }
+
+    #[test]
     #[trace("FR-821-AC-1")]
     #[trace("FR-821-AC-2")]
     #[trace("FR-821-AC-8")]
@@ -422,7 +473,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-821-AC-7")]
+    #[trace("FR-056-AC-5")]
     fn empty_array_field_is_preserved_in_the_native_snapshot() {
         let report = json!({
             "schema":"quire.flow-report/v1",
@@ -457,11 +508,15 @@ mod tests {
             .unwrap()
             .iter()
             .find(|relationship| {
-                relationship["relationship"]
-                    .as_str()
-                    .is_some_and(|name| name.ends_with("/relationship/hasValue"))
+                relationship["relationship"].as_str().is_some_and(|name| {
+                    name == "ix://filament/flow-report/relationship/Fact-hasValue-Fact"
+                })
             })
             .expect("hasValue relationship extent");
+        let model: Value = serde_json::from_str(generated.model()).unwrap();
+        let declarations = model["types"][0]["relationships"].as_array().unwrap();
+        assert_eq!(declarations.len(), 1);
+        assert_eq!(declarations[0]["identity"], has_value["relationship"]);
         let links = has_value["instances"].as_array().unwrap();
         assert_eq!(links.len(), 1);
         let source = links[0]["source"]["key"].as_str().unwrap();

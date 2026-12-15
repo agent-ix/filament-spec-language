@@ -414,6 +414,7 @@ impl OutcomeDiagnostic {
 
     /// The diagnostic of a spine compile refusal: its catalog code, cause,
     /// region and message.
+    #[implements("FR-255-AC-1", "FR-255-AC-50")]
     pub fn from_compile_refusal(refusal: &CompileRefusal) -> Self {
         if let CompileRefusal::Source(diagnostic) = refusal {
             return Self::project_source_diagnostic(diagnostic);
@@ -426,6 +427,17 @@ impl OutcomeDiagnostic {
                 .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
             refusal.to_string(),
         );
+        if refusal
+            .limit()
+            .is_some_and(|limit| limit.setting().is_emission_limit())
+        {
+            diagnostic = diagnostic.with_details(refusal.fields().map(|fields| {
+                fields
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), value.into()))
+                    .collect()
+            }));
+        }
         if let Some(origin) = refusal.unbounded_parameter_origin() {
             diagnostic.locus = origin.map(|origin| OutcomeLocus::ImportedLocated {
                 file: origin.path.clone(),

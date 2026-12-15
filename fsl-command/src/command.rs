@@ -1332,6 +1332,9 @@ pub enum RunCause {
     /// Original recording-result admission failure under its retained analyze owner.
     #[error("{0}")]
     RecordingResultRead(#[source] AnalyzeReadError),
+    /// The current analyze operation's outcome reader refused its own record.
+    #[error("analyze outcome could not be read: {0}")]
+    AnalyzeOutcomeRead(#[source] AnalyzeReadError),
     /// FR-644: the monitor session refused the request, with FR-643's record.
     #[error("{0:?}")]
     MonitorRefused(Box<fsl_analyze::monitor::MonitorRefusal>),
@@ -1635,6 +1638,7 @@ impl RunCause {
                 fsl_analyze::analyze::document::UniverseRefusal::Incomplete { .. },
             ) => Code::IncompletePopulation,
             Self::RecordingResultRead(error) => recording_read_code(error),
+            Self::AnalyzeOutcomeRead(error) => recording_read_code(error),
             Self::AnalyzeRefused(refusal) => refusal
                 .document()
                 .diagnostics()
@@ -2093,6 +2097,7 @@ impl RunError {
     #[implements("FR-862-AC-3")]
     #[implements("FR-287-AC-15")]
     #[implements("FR-255-AC-68")]
+    #[implements("FSpec-FR-461-AC-1")]
     fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -2179,8 +2184,19 @@ impl RunError {
                     .with_details(Some(recording_read_details(error))),
                 ])
             }
+            RunCause::AnalyzeOutcomeRead(error) => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        recording_read_cause(error),
+                        self.cause.code().as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(recording_read_details(error))),
+                ])
+            }
             RunCause::MonitorRefused(refusal) => refusal.document(),
-            RunCause::Replay(failure) => OutcomeDocument::from_replay_refusal(&failure.refusal),
+            RunCause::Replay(failure) => failure.refusal_document(),
             RunCause::ReplayOutput {
                 error,
                 row_position,

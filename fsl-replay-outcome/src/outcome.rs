@@ -3786,6 +3786,47 @@ pub fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
 }
 
 impl OutcomeItem {
+    /// Withhold conformance proof labels under RequireCertified while keeping
+    /// the final item in sync with its settled terminal record.
+    #[doc(hidden)]
+    #[implements("FR-1052-AC-9")]
+    pub fn withhold_conformance_proofs(&mut self) {
+        if let Some(output) = &mut self.protocol_conformance {
+            WithholdConformanceProofs::withhold_proofs(output);
+        }
+    }
+
+    /// Refresh an already-admitted result after certification changes its
+    /// terminal settlement. The original diagnostic stream and route-owned
+    /// output move to the refreshed item; no second output admission runs.
+    #[doc(hidden)]
+    #[implements("FSpec-FR-331-AC-87", "FR-1052-AC-8")]
+    pub fn refresh_after_certification(
+        mut self,
+        terminal: TerminalRecord,
+    ) -> (Self, TerminalRecord) {
+        let mut diagnostic = self.load_buffering_diagnostics.take();
+        let mut terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
+            if original.is_some() {
+                Err((original, ()))
+            } else {
+                Ok(diagnostic.take())
+            }
+        }) {
+            Ok(terminal) => terminal,
+            Err((terminal, ())) => {
+                self.load_buffering_diagnostics = diagnostic;
+                return (self, terminal);
+            }
+        };
+        let mut refreshed = Self::from_terminal(&mut terminal);
+        refreshed.diagnostics = std::mem::replace(&mut self.diagnostics, ItemDiagnostics::empty());
+        refreshed.notes = std::mem::take(&mut self.notes);
+        refreshed.protocol_conformance = self.protocol_conformance.take();
+        refreshed.shared_recording_output = self.shared_recording_output.take();
+        (refreshed, terminal)
+    }
+
     /// Whether the item's cause is a `certificate-rejected` whose rule FSpec
     /// FR-331 does not list at its locus.
     fn has_unlisted_rejection_pair(&self) -> bool {
@@ -6699,11 +6740,43 @@ impl OutcomeDocument {
     #[implements("FR-286-AC-43")]
     #[implements("FR-255-AC-1")]
     #[implements("FR-255-AC-68")]
+    #[implements("FR-255-AC-50")]
+    #[implements("FSpec-FR-461-AC-1")]
     pub fn from_replay_refusal_with_context(
         refusal: &ReplayRefusal,
         request_path: Option<&str>,
         artifact_identity: Option<&fsl_foundation::source::provenance::RawSourceRef>,
     ) -> Self {
+        if let ReplayRefusal::Recompile {
+            refusal: compile,
+            pointer,
+        }
+        | ReplayRefusal::RecompileWithProtocolResults {
+            refusal: compile,
+            pointer,
+            ..
+        } = refusal
+        {
+            if compile
+                .limit()
+                .is_some_and(|limit| limit.setting().is_emission_limit())
+            {
+                // Keep the compiler's original region unless the replay request
+                // supplies an authoritative wire pointer in its place.
+                let mut diagnostic = OutcomeDiagnostic::from_compile_refusal(compile);
+                if let Some(pointer) = pointer {
+                    diagnostic =
+                        diagnostic.with_locus(Some(request_document_locus(pointer, request_path)));
+                }
+                diagnostic::set_message(&mut diagnostic, refusal.to_string());
+                return Self::new(
+                    Operation::Replay,
+                    replay_stage(refusal),
+                    refusal.code().category(),
+                )
+                .with_diagnostics(vec![diagnostic]);
+            }
+        }
         let locus = match refusal {
             ReplayRefusal::Request(ReplayRequestRefusal::PackageMember { .. })
             | ReplayRefusal::PackageSources(_)
@@ -10830,6 +10903,11 @@ mod tests {
                 let bytes = fsl_foundation::canonical_json::encode(&wire).unwrap();
                 let read = read_outcome_document(&bytes).expect("replay limit meets the schema");
                 assert_eq!(read.diagnostics()[0]["details"], details);
+                assert_eq!(read.diagnostics()[0]["cause"], kind);
+                assert_eq!(
+                    read.diagnostics()[0]["message"],
+                    format!("replay output admission: {setting} limit {limit} reached ({actual}). Raise it with --limit {setting}=<n>.")
+                );
                 let after = refusal
                     .output_admission_failure()
                     .expect("same native denial");

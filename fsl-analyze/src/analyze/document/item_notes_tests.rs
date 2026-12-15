@@ -36,6 +36,7 @@ fn an_item_keeps_every_note_in_code_order() {
             producer: None,
             disposed: false,
             smt_cross_check_disagreement: Some(disagreement.clone()),
+            diagnostic_item_level: false,
         },
         None,
     )

@@ -73,17 +73,19 @@ pub(super) fn required_grant_at(
         .map(|item| item.index)
 }
 
-#[cfg(any(test, feature = "test-support"))]
 mod native_protocol_record;
 
-#[cfg(any(test, feature = "test-support"))]
 pub(super) use native_protocol_record::{
     consume_model_prepared_protocol, consume_protocol_preparation, consume_protocol_system,
-    consume_unprepared_protocol,
+    consume_unprepared_protocol, finish_native_protocol_record,
 };
 
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
+pub use native_protocol_record::NativeProtocolRecord;
+
 #[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub use native_protocol_record::{
     try_project_native_protocol_record, try_record_native_protocol_record,
-    NativeCauseProtocolRecord, NativeProtocolRecord, RecordedProtocolRecord,
+    NativeCauseProtocolRecord, RecordedProtocolRecord,
 };

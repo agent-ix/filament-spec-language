@@ -107,7 +107,7 @@ impl Fixture {
             .expect("operations")
             .push(choose);
         let mut other = cell["relationships"][0].clone();
-        other["identity"] = json!("ix://test/fill/relationship/other");
+        other["identity"] = json!("ix://test/fill/relationship/Cell-other-Cell");
         cell["relationships"]
             .as_array_mut()
             .expect("relationships")
@@ -141,9 +141,9 @@ impl Fixture {
                 {"population": "ix://test/fill/idles", "complete": true, "objects": []}
             ],
             "relationships": [
-                {"relationship": "ix://test/fill/relationship/owns", "complete": true,
+                {"relationship": "ix://test/fill/relationship/Cell-owns-Cell", "complete": true,
                  "instances": if owns {vec![json!({"source": reference, "target": reference})]} else {vec![]}},
-                {"relationship": "ix://test/fill/relationship/other", "complete": true, "instances": []}
+                {"relationship": "ix://test/fill/relationship/Cell-other-Cell", "complete": true, "instances": []}
             ]
         });
         let bytes = serde_json::to_vec(&snapshot).expect("snapshot bytes");

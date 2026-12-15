@@ -14,6 +14,20 @@
 # QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
 # QSL-4484, coordinator ruling eec2616a: consumed by filament-driver fsl version
 # QSL-4485: active rows for the named external-boundary registration in public-surface.origin.
+# QSL-4755 coordinator d4d89322: 13 named known scanner over-counts; shipped consumer lines in attribution 242b4dfe.
+# QSL-4755 coordinator d4d89322 known over-count: fsl-engine-explicit / field / model_check::refine::RefinementCheckRequest::concrete_protocol_binding ; shipped consumer fsl-analyze/src/analyze/refinement_item.rs:222
+# QSL-4755 coordinator d4d89322 known over-count: fsl-engine-kernel / function / model_check::refinement_kernel::subject::with_bound_systems ; shipped consumer fsl-engine-explicit/src/model_check/refine.rs:324
+# QSL-4755 coordinator d4d89322 known over-count: fsl-engine-kernel / method / model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::fairness_set ; shipped consumer fsl-engine-explicit/src/model_check/refine.rs:442
+# QSL-4755 coordinator d4d89322 known over-count: fsl-engine-kernel / method / model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::initial ; shipped consumer fsl-engine-explicit/src/model_check/refine.rs:484
+# QSL-4755 coordinator d4d89322 known over-count: fsl-engine-kernel / method / model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::successors_cut_and_terminal ; shipped consumer fsl-engine-explicit/src/model_check/refine.rs:774
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / field / source_model_read::SourceModel::packages ; shipped consumer fsl-eval/src/simulation/model/input.rs:916
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::UnavailableSourceModels::occurrence_refusal ; shipped consumer fsl-eval/src/simulation/model/input/prepared_facts.rs:101
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::UnavailableSourceModels::read ; shipped consumer fsl-eval/src/simulation/model/input.rs:900
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::UnavailableSourceModels::retain_available ; shipped consumer fsl-eval/src/simulation/model/input.rs:988
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::UnavailableSourceModels::task_refusal ; shipped consumer fsl-eval/src/simulation/model/input.rs:1307
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::timed::UnavailableSourceModels::direct_dense_tables ; shipped consumer fsl-eval/src/simulation/model/input.rs:1742
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::timed::UnavailableSourceModels::prepare_timed_models ; shipped consumer fsl-eval/src/simulation/model/input.rs:1703
+# QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::timed::UnavailableSourceModels::timed_model_nodes ; shipped consumer fsl-eval/src/simulation/model/input.rs:1722
 # category: used only by tests; gate it behind test-support (5205 items)
 baseline	filament-spec-language	enum	complete::editor::CompletionKind
 baseline	filament-spec-language	enum	complete::editor::DocumentFailure
@@ -1243,6 +1257,7 @@ baseline	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::
 baseline	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::abstract_package
 baseline	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::abstract_protocol_binding
 baseline	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::concrete
+baseline	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::concrete_protocol_binding
 baseline	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::fingerprint
 baseline	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::limits
 baseline	fsl-engine-explicit	field	model_check::refine::RefinementCheckRequest::max_depth
@@ -5143,7 +5158,7 @@ baseline	fsl-string-edge	struct	detector::Occurrence
 baseline	fsl-string-edge	struct	rules::AllowListEntry
 baseline	fsl-string-edge	struct	rules::EdgeRules
 baseline	fsl-string-edge	type	error::Result
-# category: no reference from another crate (7985 items)
+# category: no reference from another crate (7988 items)
 baseline	filament-spec-language	const	VERSION
 baseline	filament-spec-language	const	population_fixtures::CASES
 baseline	filament-spec-language	const	population_fixtures::DOMAIN_PACKAGE_FILE
@@ -6580,6 +6595,7 @@ baseline	fsl-engine-kernel	function	model_check::refinement_kernel::step::check_
 baseline	fsl-engine-kernel	function	model_check::refinement_kernel::step::check_step_for_model
 baseline	fsl-engine-kernel	function	model_check::refinement_kernel::subject::open_protocol_systems
 baseline	fsl-engine-kernel	function	model_check::refinement_kernel::subject::open_systems_with_initial_limit
+baseline	fsl-engine-kernel	function	model_check::refinement_kernel::subject::with_bound_systems
 baseline	fsl-engine-kernel	function	model_check::refinement_kernel::subject::with_source_abstract_world
 baseline	fsl-engine-kernel	function	model_check::scripted::apply_for_test
 baseline	fsl-engine-kernel	method	model_check::fair_summary::CandidateInvariant::invariant
@@ -6615,9 +6631,12 @@ baseline	fsl-engine-kernel	method	model_check::product::ProductKey::read_model_v
 baseline	fsl-engine-kernel	method	model_check::reduce::TableForm::of
 baseline	fsl-engine-kernel	method	model_check::reduce::TableForm::property_form
 baseline	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::assumption_fairness
+baseline	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::fairness_set
+baseline	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::initial
 baseline	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::model_state
 baseline	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::state_key
 baseline	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::successors
+baseline	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::successors_cut_and_terminal
 baseline	fsl-engine-kernel	method	model_check::refinement_kernel::protocol_system::AbstractProtocolSystem::transition_key
 baseline	fsl-engine-kernel	method	model_check::spill::Frontier::close
 baseline	fsl-engine-kernel	method	model_check::spill::Frontier::is_empty
@@ -9273,6 +9292,7 @@ baseline	fsl-package-read	field	refinement_view::RefinementViewRefusal::code
 baseline	fsl-package-read	field	refinement_view::RefinementViewRefusal::fact
 baseline	fsl-package-read	field	semantic_reference::SemanticReferenceError::code
 baseline	fsl-package-read	field	semantic_reference::SemanticReferenceError::message
+baseline	fsl-package-read	field	source_model_read::SourceModel::packages
 baseline	fsl-package-read	field	source_model_read::SourceModelInput::declarations
 baseline	fsl-package-read	field	source_model_read::SourceModelInput::identity
 baseline	fsl-package-read	field	source_model_read::SourceModelInput::input
@@ -9519,6 +9539,13 @@ baseline	fsl-package-read	method	refinement_view::RefinementView::abstract_root
 baseline	fsl-package-read	method	refinement_view::RefinementView::concrete_root
 baseline	fsl-package-read	method	refinement_view::crate::BarePackage::project_refinement_row
 baseline	fsl-package-read	method	refinement_view::crate::BarePackage::project_refinement_step_argument
+baseline	fsl-package-read	method	source_model_availability::UnavailableSourceModels::occurrence_refusal
+baseline	fsl-package-read	method	source_model_availability::UnavailableSourceModels::read
+baseline	fsl-package-read	method	source_model_availability::UnavailableSourceModels::retain_available
+baseline	fsl-package-read	method	source_model_availability::UnavailableSourceModels::task_refusal
+baseline	fsl-package-read	method	source_model_availability::timed::UnavailableSourceModels::direct_dense_tables
+baseline	fsl-package-read	method	source_model_availability::timed::UnavailableSourceModels::prepare_timed_models
+baseline	fsl-package-read	method	source_model_availability::timed::UnavailableSourceModels::timed_model_nodes
 baseline	fsl-package-read	method	source_model_read::SourceModel::unread_named
 baseline	fsl-package-read	method	source_model_read::SourceModelFault::node
 baseline	fsl-package-read	method	source_operation::DeclaredSourceOperation::owner
@@ -12238,7 +12265,6 @@ baseline	fsl-semantics-check	method	check::hyper_clause::HyperCause::code
 baseline	fsl-semantics-check	method	check::hyper_clause::HyperCause::span
 baseline	fsl-semantics-check	method	check::hyper_clause::HyperCause::tag
 baseline	fsl-semantics-check	method	check::hyper_clause::OperationContractClaim::requirements
-baseline	fsl-semantics-check	method	check::hyper_clause::PackageHyperForm::bind_populations
 baseline	fsl-semantics-check	method	check::hyper_clause::PackageMatchConjunct::reads_existential
 baseline	fsl-semantics-check	method	check::hyper_clause::PackageMatchConjunct::variables
 baseline	fsl-semantics-check	method	check::identity::CheckedClauseKind::all

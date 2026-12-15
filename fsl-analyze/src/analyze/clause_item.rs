@@ -45,7 +45,7 @@ use fsl_route::Mode;
 use ix_trace_rs::implements;
 
 use super::items::{
-    admission, settle_model_item, settle_protocol_item, ModelItem, ProtocolItem, BROKEN,
+    admission, settle_model_item, ModelItem, ProtocolItem, BROKEN,
     CLAUSE_FAMILY,
 };
 use super::request::ProtocolBinding;
@@ -1962,7 +1962,7 @@ impl<'a> PackageProtocolWork<'a> {
             family,
             Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            move |cancel, engine, claim, diagnostic, output_owner| {
 
                 let unsupported = || {
                     EngineReport::Refused(Refusal::Unsupported(
@@ -2202,10 +2202,22 @@ impl<'a> PackageProtocolWork<'a> {
                     max_live_instances: self.form.max_live_instances,
                 };
                 let replay = self.settlement_replay_data(&trace);
-                let report = settle_protocol_item(
+                let transform = |report| match clause_letters
+                    .as_ref()
+                    .and_then(|letters| letters.take_use_failure())
+                {
+                    Some(failure) => {
+                        super::reference_output::consuming_use(report, failure, &self.occurrence)
+                    }
+                    None => report,
+                };
+                super::items::settle_protocol_item_with_diagnostics(
                     index,
+                    Capability::TemporalSatisfaction,
+                    engine,
+                    claim,
                     ProtocolItem {
-        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request,
                         certificate,
                         engines: self.limits.engines,
@@ -2215,11 +2227,9 @@ impl<'a> PackageProtocolWork<'a> {
                     &self.form.reductions,
                     output_owner,
                     cancel,
-                )?;
-Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) {
-                    Some(failure) => super::reference_output::consuming_use(report, failure, &self.occurrence),
-                    None => report,
-                })
+                    diagnostic,
+                    transform,
+                )
 
             },
         )
