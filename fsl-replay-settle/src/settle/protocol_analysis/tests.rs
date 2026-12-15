@@ -507,3 +507,138 @@ fn assert_publication_denial(failure: OutputAdmissionFailure, bytes: bool) {
         );
     }
 }
+
+#[test]
+#[trace("FR-289-AC-3", "FR-1051-AC-43")]
+fn native_protocol_realizability_binds_original_owner_and_preserves_admission_refusals_on_both_routes(
+) {
+    let document = counter::document(false);
+    let checked = counter::package_with_profiles(
+        &document,
+        "profile pp = \"filament.protocol.finite-global/v1\";\n",
+        PROTOCOL,
+    );
+    let documents = ModelDocuments::new(document);
+    let foreign = fsl_package::read_evaluation_package(
+        &checked,
+        fsl_semantics::library::LibraryName::new(checked.checked().package_name().to_owned())
+            .unwrap(),
+        &documents.packages,
+        fsl_package::V2ReadLimits::fixture(),
+        fsl_package::EmitLimits::fixture(),
+    )
+    .expect("an independent genuine read of the same declared protocol");
+    both_routes(|route, package, subject, object| {
+        let budget = RunBudget {
+            max_states: 1_000,
+            max_transitions: 1_000,
+        };
+        let request = realizability(package, same_subject(&subject), object, budget);
+        assert_eq!(
+            selected(foreign.admitted(), "Flow"),
+            request.protocol,
+            "equal selected node data does not authenticate another read"
+        );
+        assert!(!package.retains(&foreign.admitted().admission_binding()));
+        let cancel = Cancel::new();
+        let mut owner = original_output();
+        owner.admit_work(3).unwrap();
+        let (result, controls) = settle_protocol_realizability(
+            RequestIndex::new(19),
+            BackendId::new("protocol-analysis"),
+            foreign.admitted(),
+            &request,
+            &cancel,
+            &mut owner,
+        );
+        assert!(
+            matches!(
+                result,
+                Err((
+                    None,
+                    RealizabilityRefusal::Binding("original protocol owner")
+                ))
+            ),
+            "{route}"
+        );
+        assert!(controls.0.is_none() && controls.1.is_none());
+        assert_eq!((owner.work_units(), owner.output_bytes()), (3, 0));
+
+        let mut request = realizability(package, same_subject(&subject), object, budget);
+        request.subject.model.simulation.input.model_selections = &[];
+        let (result, _) = settle_protocol_realizability(
+            RequestIndex::new(20),
+            BackendId::new("protocol-analysis"),
+            package,
+            &request,
+            &cancel,
+            &mut owner,
+        );
+        assert!(
+            matches!(
+                result,
+                Err((
+                    None,
+                    RealizabilityRefusal::Binding("original protocol owner")
+                ))
+            ),
+            "{route}: a mixed input is not a checked owner"
+        );
+
+        let mut request = realizability(package, same_subject(&subject), object, budget);
+        request.definition_key = None;
+        let (result, _) = settle_protocol_realizability(
+            RequestIndex::new(21),
+            BackendId::new("protocol-analysis"),
+            package,
+            &request,
+            &cancel,
+            &mut owner,
+        );
+        let Err((None, RealizabilityRefusal::Missing(missing))) = result else {
+            panic!("{route}: preserve the original first missing-key refusal");
+        };
+        assert_eq!(missing.member, "definition_key");
+
+        let mut request = realizability(package, same_subject(&subject), object, budget);
+        request.definition_key = Some("ix://foreign/Flow".into());
+        let (result, _) = settle_protocol_realizability(
+            RequestIndex::new(22),
+            BackendId::new("protocol-analysis"),
+            package,
+            &request,
+            &cancel,
+            &mut owner,
+        );
+        assert!(
+            matches!(
+                result,
+                Err((
+                    None,
+                    RealizabilityRefusal::Binding("selected full protocol definition")
+                ))
+            ),
+            "{route}"
+        );
+
+        let mut request = realizability(package, same_subject(&subject), object, budget);
+        request.strategy_profile = Some("unsupported-profile".into());
+        let (result, _) = settle_protocol_realizability(
+            RequestIndex::new(23),
+            BackendId::new("protocol-analysis"),
+            package,
+            &request,
+            &cancel,
+            &mut owner,
+        );
+        assert!(
+            matches!(result, Err((None, RealizabilityRefusal::InvalidProfile(ref profile))) if profile == "unsupported-profile"),
+            "{route}: original profile refusal precedes evaluation"
+        );
+        assert_eq!(
+            (owner.work_units(), owner.output_bytes()),
+            (3, 0),
+            "refused source/package selection never reaches output preparation"
+        );
+    });
+}

@@ -51,6 +51,16 @@ enum OriginalRequest<'r, 'p> {
 ///     let _ = ProtocolAnalysisResult::new(key, AnalysisOutcome::<(), ()>::Proved(()));
 /// }
 /// ```
+///
+/// ```compile_fail,E0277
+/// use fsl_replay_engine::protocol_analysis::{ProtocolAnalysisResult, RealizabilityWitness, RealizabilityCounterexample};
+/// use fsl_replay_engine::protocol_analysis::realize::RealizabilityOutcome;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observations<'a>(data: RealizabilityOutcome) -> ProtocolAnalysisResult<'a, 'a, RealizabilityWitness, RealizabilityCounterexample> {
+///     data.into()
+/// }
+/// ```
 #[derive(Debug)]
 pub struct ProtocolAnalysisResult<'r, 'p, A, C> {
     key: ProtocolAnalysisKey,
