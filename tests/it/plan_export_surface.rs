@@ -2476,6 +2476,44 @@ fn probabilistic_plans_compute_exact_probabilities() {
     );
 }
 
+/// Every stochastic outcome advances the original policy after preparation;
+/// native replay and the independent closure checker keep that same rule.
+#[test]
+#[trace(
+    "FR-1012-AC-5",
+    "FSpec-FR-803-AC-5",
+    "FSpec-FR-809-AC-1",
+    "FSpec-FR-809-AC-2"
+)]
+fn probabilistic_plan_policies_keep_native_replay_and_independent_certificates() {
+    for (formula, status) in [
+        ("next holds(d.done)", "optimal"),
+        ("next holds(not d.done)", "infeasible"),
+    ] {
+        let (_, value) = fixture(
+            "probabilistic-try",
+            &|unit| {
+                unit.replacen(
+                    "model M",
+                    "profile policy = \"filament.temporal.infinite-trace/v1\";\nmodel M",
+                    1,
+                ) + &format!(
+                    "\ntemporal FirstOutcome using policy over (d: M::Device) clock \"model-steps\" on origin {{ {formula} }}\n"
+                )
+            },
+            json!({"policy":["FirstOutcome"]}),
+        );
+        let outcome = &value["synthesis"];
+        assert_eq!(outcome["status"], status, "{value}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+        if status == "optimal" {
+            assert_eq!(operations(outcome), ["retry"], "{value}");
+        } else {
+            assert!(outcome["plan"].is_null(), "{value}");
+        }
+    }
+}
+
 /// FR-1013-AC-2, FSpec FR-806-AC-3/AC-4 and FR-823-AC-4: admission refuses a
 /// value-type declaration carrying the plan member `initial`, an unknown
 /// declaration, an unknown policy, a policy over another declaration and an
