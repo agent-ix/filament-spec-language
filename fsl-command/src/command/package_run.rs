@@ -1001,6 +1001,21 @@ pub(super) fn admit(
     snapshot: Option<&str>,
     stage: &fsl_replay::spine::SpineLimits,
 ) -> Result<AdmittedCommandPackage> {
+    let (core, budget, mut intake) = admit_core_cached(
+        directory, request, package, dependent_bytes, files.len(), stage, cache,
+    )?;
+    finish_admit_files(core, budget, &mut intake, request, files, stage)
+}
+
+fn admit_core_cached<'d>(
+    directory: &'d Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    observations: usize,
+    stage: &fsl_replay::spine::SpineLimits,
+    cache: Option<&AdmissionCache>,
+) -> Result<(AdmissionCore, filament_contract_model::NativeJoinBudget, super::Intake<'d>)> {
     admit_cached(
         directory,
         request,
@@ -1050,14 +1065,14 @@ pub(super) fn admit_files(
     cache: Option<&AdmissionCache>,
 ) -> Result<AdmittedCommandPackage> {
     let cached = cache.and_then(AdmissionCache::get);
-    let (core, budget, mut intake) = match cached {
+    let (core, budget, intake) = match cached {
         Some(core) => {
             let mut intake = super::intake_with_bytes(
                 directory,
                 FileCounts {
                     programs: 0,
                     models: 0,
-                    observations: files.len(),
+                    observations,
                     extensions: 0,
                 },
                 dependent_bytes,
@@ -1072,7 +1087,7 @@ pub(super) fn admit_files(
                 request,
                 package,
                 dependent_bytes,
-                files.len(),
+                observations,
                 stage,
             )?;
             if let Some(cache) = cache {
@@ -1081,6 +1096,17 @@ pub(super) fn admit_files(
             (core, budget, intake)
         }
     };
+    Ok((core, budget, intake))
+}
+
+fn finish_admit_files(
+    core: AdmissionCore,
+    budget: filament_contract_model::NativeJoinBudget,
+    intake: &mut super::Intake<'_>,
+    request: &wire::Request,
+    files: &[&str],
+    stage: &fsl_replay::spine::SpineLimits,
+) -> Result<AdmittedCommandPackage> {
     let relationship_navigation = if let Some(selection) = request
         .call
         .as_ref()

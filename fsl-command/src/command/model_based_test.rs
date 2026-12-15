@@ -11,6 +11,18 @@ use super::{
     RunCause,
 };
 
+pub(super) fn initial_subject(
+    initial: Option<&fsl_semantics::model::observation::DocumentRef>,
+) -> fsl_analyze::analyze::document::SubjectSelection {
+    let selected = initial.map(fsl_analyze::analyze::document::DocumentSelection::of)
+        .into_iter().collect::<Vec<_>>();
+    fsl_analyze::analyze::document::SubjectSelection {
+        initial_states: selected.clone(),
+        universes: selected,
+        ..Default::default()
+    }
+}
+
 /// Limits and selection admitted by the direct model-based test member.
 pub(super) struct Request {
     pub(super) clause: ClauseSelector,
@@ -874,14 +886,7 @@ pub(super) fn prepare(
             initial.clone(),
             initial_bytes,
         )]);
-        let reference =
-            serde_json::json!({"authority": initial.authority, "identity": initial.identity});
-        let universe_subject: fsl_analyze::analyze::document::SubjectSelection =
-            serde_json::from_value(serde_json::json!({
-                "initial_states": [reference],
-                "universes": [reference],
-                "proof_bounds": [],
-            }))?;
+        let universe_subject = initial_subject(Some(&initial));
         universe_subject
             .check_universes(&snapshots)
             .map_err(RunCause::AnalyzeUniverse)?;

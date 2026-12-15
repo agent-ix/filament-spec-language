@@ -9,7 +9,10 @@ use fsl_eval::simulation::model::{
 
 pub(super) struct Work {
     selection: super::super::model_based_test::Request,
-    initial: Option<Vec<u8>>,
+    directory: std::path::PathBuf,
+    remaining: usize,
+    additional_files: usize,
+    dependent_bytes: usize,
     limits: fsl_analyze::analyze::AnalyzeLimits,
 }
 
@@ -37,12 +40,12 @@ pub(super) fn prepare(
     }
     let selection = super::super::model_based_test::decode(member)?;
     let stage = overrides.spine_limits();
-    let admitted = admit_cached(
+    let (admitted, budget, intake) = admit_core_cached(
         directory,
         request,
         package,
         dependent_bytes,
-        selection.initial.as_deref(),
+        usize::from(selection.initial.is_some()),
         &stage,
         cache,
     )?;
@@ -62,15 +65,18 @@ pub(super) fn prepare(
         dependencies: admitted.dependencies,
         identities: admitted.identities,
         equality: admitted.equality,
-        budget: admitted.budget,
+        budget,
         definition_catalog: admitted.definition_catalog,
         packages: admitted.packages,
-        model_limits: admitted.model_limits,
+        model_limits: stage.model,
         emit_output_bytes: super::super::overrides::stated_emit(overrides)
             .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: super::Work::ModelTest(Box::new(Work {
             selection,
-            initial: admitted.snapshot,
+            directory: directory.to_owned(),
+            remaining: intake.remaining,
+            additional_files: intake.additional_files,
+            dependent_bytes,
             limits,
         })),
         certification,
@@ -120,9 +126,42 @@ pub(super) fn execute(
             .or_else(|| bare.value_function(name).and_then(|function| bare.node_key(&function.node)))
             .ok_or_else(|| super::super::model_based_test::refuse("clause", "unknown-member"))?,
     };
-    let initial = work
-        .initial
-        .as_ref()
+    let owner_node = std::iter::once(bare)
+        .chain(bare.dependency_views())
+        .find_map(|owner| owner.package().resolved_graph().nodes.iter()
+            .find(|node| owner.node_key(&node.node_id).as_ref() == Some(&identity))
+            .map(|node| (owner, node)));
+    let (owner, node) = owner_node
+        .ok_or_else(|| super::super::model_based_test::refuse("clause", "invalid-value"))?;
+    let is_value = matches!(owner.package().node_kind(&node.node_id),
+        Some(filament_contract_model::CheckedNodeKind::Function(
+            filament_contract_model::FunctionForm::PureFunction | filament_contract_model::FunctionForm::Predicate)));
+    let is_state = model.state_clause_at(&identity).is_some()
+        || owner.clause_names().iter().any(|row| row.declaration == node.node_id)
+        || owner.package().node_kind(&node.node_id) == Some(
+            filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame));
+    if !is_value && !is_state {
+        return Err(super::super::model_based_test::refuse("clause", "invalid-value"));
+    }
+    if !is_value && work.selection.max_trace_length.is_none() {
+        return Err(super::super::model_based_test::refuse("max_trace_length", "missing-member"));
+    }
+    if is_value && work.selection.initial.is_some() {
+        return Err(super::super::model_based_test::refuse("initial", "unknown-member"));
+    }
+    if !is_value && work.selection.initial.is_none() {
+        return Err(super::super::model_based_test::refuse("initial", "missing-member"));
+    }
+    let mut intake = super::super::intake_with_bytes(
+        &work.directory,
+        FileCounts { programs: 0, models: 0, observations: 0, extensions: 0 },
+        work.dependent_bytes,
+    )?;
+    intake.remaining = work.remaining;
+    intake.additional_files = work.additional_files;
+    let initial_bytes = work.selection.initial.as_deref()
+        .map(|file| intake.file(file, intake.remaining)).transpose()?;
+    let initial = initial_bytes.as_ref()
         .map(|bytes| {
             fsl_replay::spine::SuppliedObservation::from_document(
                 "model_based_test.initial",
@@ -137,7 +176,9 @@ pub(super) fn execute(
             std::collections::BTreeMap::from([(initial.reference.clone(), initial.bytes.clone())])
         })
         .unwrap_or_default();
-    let selection = fsl_analyze::analyze::document::SubjectSelection::default_over(&documents);
+    let selection = super::super::model_based_test::initial_subject(
+        initial.as_ref().map(|initial| &initial.reference),
+    );
     selection
         .check_universes(&documents)
         .map_err(RunCause::AnalyzeUniverse)?;

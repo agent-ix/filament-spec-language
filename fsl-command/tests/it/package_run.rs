@@ -1592,19 +1592,28 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
 #[test]
 #[trace("FR-1039-AC-20")]
 fn a_model_based_test_over_a_package_matches_source() {
-    let directory = tempfile::tempdir().unwrap();
-    let models = compile_graph(directory.path());
-    let (from_source, from_package) = from_source_then_package(
-        directory.path(),
-        &models,
-        json!({"model_based_test": {"clause": "Low", "seed": 1, "max_cases": 1,
-            "max_trace_length": 2, "initial": "data/current.json"}}),
-    );
-    assert_ne!(
-        from_source.1["code"], "unknown_required_feature",
-        "{from_source:?}"
-    );
-    assert_eq!(from_package, from_source);
+    for initialization in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let models = compile_graph(directory.path());
+        if initialization {
+            let mut snapshot = graph_snapshot();
+            snapshot["anchor"] = json!({"kind": "initialization", "name": "start"});
+            std::fs::write(directory.path().join("data/current.json"),
+                serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        }
+        let (from_source, from_package) = from_source_then_package(
+            directory.path(),
+            &models,
+            json!({"model_based_test": {"clause": "Origin", "seed": 1, "max_cases": 1,
+                "max_trace_length": 2, "initial": "data/current.json"}}),
+        );
+        assert_eq!(from_source.0, if initialization { 0 } else { 20 }, "{from_source:?}");
+        if initialization {
+            assert_eq!(from_source.1["model_based_test"]["result"], "tested", "{from_source:?}");
+            assert_eq!(from_source.1["model_based_test"]["cases"]["generated"], 1, "{from_source:?}");
+        }
+        assert_eq!(from_package, from_source);
+    }
 }
 
 /// FR-1039-AC-21: a compiled package carries its (here empty) type-invariant
@@ -1650,7 +1659,7 @@ fn a_verification_plan_over_a_package_locates_a_missing_document() {
                 "document": {"file": "plan.json"}, "max_trace_length": 8}}),
     );
     assert_ne!(exit, 0, "{value}");
-    assert_eq!(value["code"], "io_error", "{value}");
+    assert_eq!(value["code"], "io-error", "{value}");
     assert!(value.to_string().contains("/request/verification_plan/document"), "{value}");
 }
 
