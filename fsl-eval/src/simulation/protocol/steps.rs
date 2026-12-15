@@ -1575,6 +1575,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-7's enabledness: the join policy holds over the dispositions of
     /// the labels it awaits, a branch counting once `completed`.
     #[implements("FR-206-AC-11", "FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn join_enabled(
         &self,
         instance: &Instance,

@@ -89,6 +89,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// `run`, started by `trigger` under `activation on each`.
     #[implements("FR-226-AC-13")]
     #[implements("FR-1048-AC-5")]
+    #[implements("FR-941-AC-16")]
     pub(super) fn start(
         &self,
         ordinal: u64,
@@ -483,6 +484,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// bound none is expanded (AE-4). Whether the state is instance-limited:
     /// at the bound, with some `activate` enabled.
     #[implements("FR-1048-AC-5")]
+    #[implements("FR-941-AC-16")]
     pub(super) fn activate_steps(
         &self,
         state: &ProtocolState<M>,

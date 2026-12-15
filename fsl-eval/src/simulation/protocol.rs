@@ -2892,6 +2892,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     ///
     /// # Errors
     /// Return the first construction refusal or the number of available roots.
+    #[implements("FR-941-AC-16")]
     pub fn finite_replay_initial(
         &self,
         index: usize,
@@ -2911,6 +2912,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// settled from the start of `run`; under `activation on each`, no
     /// instance (ADR-027 AE-1).
     #[implements("FR-126-AC-26")]
+    #[implements("FR-941-AC-16")]
     fn initial_state(
         &self,
         model: &ModelSimState,
@@ -3571,6 +3573,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-063-AC-7")]
     #[implements("FR-226-AC-13")]
     #[implements("FR-090-AC-27")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_loop_value(
         &self,
         body: &filament_checked::CheckedBody,
@@ -3595,6 +3598,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// original observation provenance, through the shared value evaluator.
     #[implements("FR-1048-AC-4")]
     #[implements("FR-090-AC-27")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_package_loop_value(
         &self,
         proof: &fsl_package_read::BareProtocolProof,
@@ -3631,6 +3635,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate an ordinary stage expression using its admitted binder identities.
     #[implements("FR-1048-AC-3", "FR-1048-AC-5")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_expression(
         &self,
         expression: &program::Expression<'_>,
@@ -3685,6 +3690,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// `body` with `frame`, read over `observation`.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_in(
         &self,
         body: &filament_checked::CheckedBody,
@@ -3706,6 +3712,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Evaluate a protocol expression that yields a value rather than a
     /// Boolean predicate (FR-390, FR-731).
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_value_in(
         &self,
         body: &filament_checked::CheckedBody,
@@ -3727,6 +3734,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate an admitted native value slot with precisely its required binders.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_package_value(
         &self,
         slot: &crate::value::ProtocolSlot,
@@ -3796,6 +3804,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate an admitted package predicate, including a choice case guard.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     pub(super) fn evaluate_package_slot(
         &self,
         slot: &crate::value::ProtocolSlot,
@@ -3816,6 +3825,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate the package finish constraint over its finish record.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     pub(super) fn evaluate_package_finish(
         &self,
         frame: Vec<Option<Value>>,
@@ -4003,6 +4013,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// instance is intended; otherwise the protocol's `terminal` member
     /// decides, read through the one clause evaluator.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn classify(
         &self,
         state: &ProtocolState<M>,
@@ -4181,6 +4192,7 @@ fn value_outcome(
     Ok(result)
 }
 
+#[implements("FR-941-AC-16")]
 fn package_slot_verdict(
     model: &ModelSystem<'_>,
     result: Option<crate::value::ProtocolSlotEvaluation>,
@@ -4194,6 +4206,7 @@ fn package_slot_verdict(
     }
 }
 
+#[implements("FR-941-AC-16")]
 fn evaluation_verdict(
     model: &ModelSystem<'_>,
     evaluation: filament_eval::Evaluation,

@@ -90,6 +90,7 @@ type Replayed<S> = (
 
 /// A finite protocol producer consumes each visited root's construction
 /// result before advancing, including when the supplied prefix is empty.
+#[implements("FR-941-AC-16")]
 pub(super) fn protocol_initial<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     index: usize,
@@ -103,6 +104,7 @@ pub(super) fn protocol_initial<M: MemoryModel>(
 }
 
 /// The model route still validates the complete set of initial states.
+#[implements("FR-330-AC-16")]
 pub(super) fn model_initial<S: SubjectSystem>(
     system: &S,
     index: usize,

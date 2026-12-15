@@ -249,6 +249,7 @@ fn finite_replay_charges_each_evaluation_and_shortening_to_the_same_prefix() {
     });
 }
 
+#[trace("FR-941-AC-16")]
 #[test]
 fn finite_replay_denied_initial_guard_precedes_selected_and_missing_roots() {
     let protocol = order_protocol(true).replace(
@@ -315,6 +316,7 @@ fn finite_replay_denied_initial_guard_precedes_selected_and_missing_roots() {
     });
 }
 
+#[trace("FR-941-AC-16")]
 #[test]
 fn finite_replay_denied_invariant_precedes_later_invariants_and_candidate_cap() {
     use crate::analyze_cli_support::analyze_under;

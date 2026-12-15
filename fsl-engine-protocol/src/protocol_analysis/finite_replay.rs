@@ -614,6 +614,7 @@ impl RequiredClause<'_> {
 }
 
 /// The counterexample over the first `steps` steps of a replay, of `kind`.
+#[implements("FR-941-AC-4", "FR-941-AC-16")]
 fn behaviour(
     initial_state: usize,
     steps: Vec<ModelStep<ProtocolTransition>>,

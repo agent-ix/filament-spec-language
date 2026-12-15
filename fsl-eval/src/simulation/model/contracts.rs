@@ -181,6 +181,7 @@ pub(super) fn invariant_values(
 }
 
 #[implements("FR-120-AC-5", "FR-120-AC-6", "FR-752-AC-22")]
+#[implements("FR-941-AC-16")]
 fn visit_invariants(
     walk: &Walk<'_, '_>,
     alone: bool,
@@ -356,6 +357,7 @@ impl Conjunction {
 /// Read imported operation clauses after the ordinary unit clause group,
 /// retaining authored positions and each clause's operation-scoped origin.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-941-AC-16")]
 pub(super) fn operation_conjunction<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
@@ -499,6 +501,7 @@ pub(super) fn operation_conjunction<
 /// An `Incomplete` evaluation stops the expansion with
 /// `resource_exhausted`/`insufficient-next-charge`; a call failure stops it
 /// with `runtime_invariant`/`established-invariant-broken`.
+#[implements("FR-941-AC-16")]
 pub(super) fn conjunction(
     walk: &Walk<'_, '_>,
     clauses: &[&ClauseInfo],

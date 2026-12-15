@@ -38,12 +38,14 @@ impl PlanLedger {
 impl ModelSystem<'_> {
     /// Route-local stop, recorded before the simulation lowers a kernel
     /// denial to an expansion counter or a protocol finding.
+    #[implements("FR-941-AC-16")]
     pub fn finite_replay_stop(&self) -> Option<&filament_exact::Incomplete> {
         self.replay_denial.as_ref()?.get()
     }
 
     /// Ordinary simulation may record an undecided observation. A finite
     /// replay cannot run the next expression after an item denial.
+    #[implements("FR-941-AC-16")]
     pub(crate) fn check_replay_evaluation(
         &self,
         outcome: &filament_eval::FamilyOutcome<filament_exact::Value>,
