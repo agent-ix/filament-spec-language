@@ -300,6 +300,7 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FR-286-AC-21", "FR-286-AC-43", "FR-286-AC-45")]
 #[implements("FR-255-AC-68")]
 #[implements("FR-255-AC-1", "FR-255-AC-50")]
+#[implements("FR-259-AC-7")]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     // Reuse the operation owner's diagnostic for both command representations.
     let admission = match &error.cause {

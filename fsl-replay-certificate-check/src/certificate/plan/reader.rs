@@ -1109,6 +1109,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     }
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
+    #[implements("FR-259-AC-7")]
     fn policy_stop(&self, error: PolicyStateError) -> RuleStop {
         match error {
             PolicyStateError::NativeCopy(original) => RuleStop::NativeCopy(original),

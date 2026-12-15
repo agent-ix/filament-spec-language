@@ -1552,6 +1552,7 @@ impl RunCause {
     #[implements("FR-286-AC-21", "FR-286-AC-43")]
     #[implements("FR-862-AC-3")]
     #[implements("FR-255-AC-68")]
+    #[implements("FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
             Self::PlanEncoding(original) => match original {
@@ -2122,6 +2123,7 @@ impl RunError {
     #[implements("FR-255-AC-68")]
     #[implements("FSpec-FR-461-AC-1")]
     #[implements("FR-940-AC-83")]
+    #[implements("FR-259-AC-7")]
     fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
