@@ -308,7 +308,7 @@ fn assert_cancelled(
 
 #[test]
 #[trace("FR-289-AC-3", "FR-621-AC-37", "FR-1051-AC-43")]
-fn native_protocol_original_meter_stop_and_late_cancel_keep_their_own_accounting_on_both_routes() {
+fn native_protocol_accounting_keeps_original_meter_stop_and_late_cancel_on_both_routes() {
     const METER_PROTOCOL: &str = r#"
 record Ack { ok: Boolean; }
 function both using v(left: Boolean, right: Boolean): Boolean pure { left and right }
@@ -388,7 +388,7 @@ protocol Flow using pp over (k: M::Counter) on origin {
 
 #[test]
 #[trace("FR-289-AC-3", "FR-621-AC-37", "FR-1051-AC-43")]
-fn native_protocol_uncancelled_stops_keep_exact_configured_and_reached_limits_on_both_routes() {
+fn native_protocol_accounting_keeps_uncancelled_configured_and_reached_limits_on_both_routes() {
     both_routes(|route, package, subject, object| {
         for (budget, expected) in stop_and_proof_budgets().into_iter().take(2) {
             let cancel = Cancel::new();

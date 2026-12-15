@@ -813,7 +813,9 @@ impl Runs<'_> {
         };
         let model_subject = matches!(node.clause().over().1, ValueType::Reference(_));
         let cause = if samples {
-            (clause.over.is_some() || model_subject)
+            (!fsl_replay_engine::source_finite_subject::samples_subject_admitted(
+                node.clause(), clause.over.is_some(),
+            ))
                 .then_some(("invalid-value", Code::InvalidRuntimeInput))
         } else if !model_subject {
             Some(("invalid-value", Code::InvalidRuntimeInput))

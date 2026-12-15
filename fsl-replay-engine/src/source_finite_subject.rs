@@ -836,14 +836,30 @@ pub enum SourceSubjectRefusal {
 
 /// The native evaluation and the same meter, before diagnostic work.
 pub struct SourceSubjectRun<'a> {
+    /// The same checked clause selected before evaluation.
     pub node: &'a CheckedTemporalClauseNode,
+    /// The evaluator's original outcome or refusal.
     pub result: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
+    /// Whether the closed trace had no active clause instance.
     pub inactive: bool,
+    /// The last data-shortfall atom read.
     pub undefined_atom: Option<usize>,
+    /// The first undefined reading other than a data shortfall.
     pub first_undefined: Option<FirstUndefined>,
+    /// Atom observations in their original node and position coordinates.
     pub atom_values: BTreeMap<(usize, u64), Option<bool>>,
+    /// The original refused condition evaluation, when present.
     pub refused: Option<filament_eval::Evaluation>,
+    /// The original meter before any report or diagnostic work.
     pub meter: Meter,
+}
+
+/// Whether the selected clause admits the monitor's record-sample subject mode.
+pub fn samples_subject_admitted(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    has_over_selector: bool,
+) -> bool {
+    !has_over_selector && !matches!(clause.over().1, ValueType::Reference(_))
 }
 
 /// Evaluate the original source clause over its admitted finite or carried input.
@@ -864,6 +880,9 @@ pub fn run_source_subject<'a>(
     else {
         return Err(SourceSubjectRefusal::MissingName);
     };
+    if !samples_subject_admitted(node.clause(), false) {
+        return Err(SourceSubjectRefusal::InvalidValue);
+    }
     let record_type = match subject {
         ValueType::Composite(key) => package
             .checked()

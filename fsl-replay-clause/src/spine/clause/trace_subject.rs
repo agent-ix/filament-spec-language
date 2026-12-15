@@ -269,8 +269,13 @@ pub(super) fn run_subject_observing(
                 name: name.to_owned(),
             })
         }
-        Err(SourceSubjectRefusal::InvalidValue | SourceSubjectRefusal::Cancelled(_)) => {
+        Err(SourceSubjectRefusal::InvalidValue) => {
             return run.report(refuse("invalid-value", BTreeMap::new()));
+        }
+        Err(SourceSubjectRefusal::Cancelled(cause)) => {
+            return run.report(ClauseDisposition::Temporal(
+                super::TemporalVerdict::Cancelled(cause),
+            ));
         }
     };
     let fsl_replay_engine::source_finite_subject::SourceSubjectRun {
