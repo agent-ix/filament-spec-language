@@ -135,7 +135,7 @@ fn assert_first_receiver_denial(
     original
 }
 
-#[trace("FR-940-AC-67", "FR-149-AC-11")]
+#[trace("FR-940-AC-67")]
 #[test]
 fn funded_package_history_receiver_preserves_the_first_denial_in_producer_and_checker() {
     let unit = Unit::register();
