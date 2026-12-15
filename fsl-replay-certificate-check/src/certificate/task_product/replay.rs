@@ -132,8 +132,13 @@ impl TaskProductTraceReplayRefusal {
                     fsl_eval::simulation::model::TimedStop::Undefined(_) => {
                         Code::UndefinedExpression
                     }
-                    fsl_eval::simulation::model::TimedStop::Undecided(_) => {
+                    fsl_eval::simulation::model::TimedStop::Undecided(_)
+                    | fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(_) => {
                         Code::InvalidRuntimeInput
+                    }
+                    fsl_eval::simulation::model::TimedStop::PredicateAccounting(_)
+                    | fsl_eval::simulation::model::TimedStop::PredicateAllocation { .. } => {
+                        Code::ResourceExhausted
                     }
                 }
             }

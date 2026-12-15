@@ -137,9 +137,9 @@ pub struct CheckedPlanReader<'a, T: PlanTerms<'a> = CheckedSynthesis> {
 }
 
 impl<'a> CheckedPlanReader<'a> {
-    /// Whether a checked model-step policy can be read over a positive-length
-    /// plan prefix and its terminal stutter. Model compatibility is admitted
-    /// separately against the plan grammar.
+    /// Whether the plan has an exact clock for this positive-length policy.
+    /// Both step-counting profiles use positions. A tick source supplies
+    /// exactly one timestamp for each original invoked operation.
     #[ix_trace_rs::string_edge]
     #[implements(
         "FSpec-FR-803-AC-1",
@@ -148,12 +148,23 @@ impl<'a> CheckedPlanReader<'a> {
         "FSpec-FR-803-AC-5"
     )]
     #[implements("FR-1012-AC-15")]
-    pub fn supports_positive_policy(node: &CheckedTemporalClauseNode) -> bool {
-        node.clause().clock() == "model-steps"
-            && matches!(
-                node.clause().profile(),
-                TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
-            )
+    pub fn supports_positive_policy(
+        node: &CheckedTemporalClauseNode,
+        time_source: Option<&CheckedTimeSourceRef>,
+    ) -> bool {
+        match (node.clause().profile(), node.clause().clock()) {
+            (
+                TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension,
+                "model-steps",
+            ) => true,
+            (TemporalProfile::Timed, "model-time") => time_source.is_some_and(|source| {
+                matches!(
+                    source.source(),
+                    filament_checked::model::temporal::TimeSourceKind::Tick { .. }
+                )
+            }),
+            _ => false,
+        }
     }
 
     /// The rules of `synthesis` over `system`, evaluating under `limits`.
@@ -194,14 +205,14 @@ impl<'a> CheckedPlanReader<'a> {
             !matches!(synthesis.domain(), ValueType::Int(domain) if domain.upper().is_zero());
         let positive_policies = policies
             .iter()
-            .all(|node| Self::supports_positive_policy(node));
+            .all(|node| Self::supports_positive_policy(node, facts.time_source()));
         let canonical_policies = positive_policies
             && policies
                 .iter()
                 .all(|node| StepPolicy::new(node.clause()).is_some());
         if positive_length && !positive_policies {
             return Err(PlanReaderError::UnsupportedForm {
-                form: "positive-length source policy outside the supported model-steps adapter"
+                form: "positive-length policy requires a supported clock and plan profile"
                     .to_owned(),
                 location: synthesis.satisfies().root().location().clone(),
             });
@@ -375,12 +386,12 @@ impl<'a> CheckedPlanReader<'a> {
 
         let timed = match facts.time_source() {
             Some(source) => Some(
-                fsl_eval::simulation::model::TimedSystem::new(system, source.model()).map_err(
-                    |_| PlanReaderError::UnsupportedForm {
+                fsl_eval::simulation::model::TimedSystem::new(system, source.model())
+                    .map_err(|_| PlanReaderError::UnsupportedForm {
                         form: "the admitted timed model has no timed plan subject".to_owned(),
                         location: synthesis.satisfies().root().location().clone(),
-                    },
-                )?,
+                    })?
+                    .retaining_plan_predicate_stops(),
             ),
             None => None,
         };
@@ -545,33 +556,41 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             let Some(next_state) = prefix.states.get(next_index) else {
                 return Ok(None);
             };
-            let Some((receiver, arguments)) = step.native_values() else {
-                return Ok(None);
-            };
-            let Some(delayed) = timed
-                .delay(&current, step.delay())
-                .map_err(RuleStop::NativeTimed)?
+            let Some(reached) =
+                self.timed_replay_step(timed, &current, step, next_state, step.delay())?
             else {
-                return Ok(None);
-            };
-            let candidates = timed
-                .steps_for_candidate(&delayed, step.invocation(), receiver, arguments, next_state)
-                .map_err(RuleStop::NativeTimed)?;
-            let mut selected = None;
-            for (candidate, reached) in candidates {
-                if self.same_state(candidate.post(), next_state)?
-                    && self.same_state(reached.discrete(), next_state)?
-                {
-                    selected = Some(reached);
-                    break;
-                }
-            }
-            let Some(reached) = selected else {
                 return Ok(None);
             };
             current = reached;
         }
         Ok(Some(current))
+    }
+
+    fn timed_replay_step(
+        &self,
+        timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+        current: &fsl_eval::simulation::model::TimedState,
+        step: &PlanStep,
+        post: &ModelSimState,
+        delay: &Rational,
+    ) -> Result<Option<fsl_eval::simulation::model::TimedState>, RuleStop> {
+        let Some((receiver, arguments)) = step.native_values() else {
+            return Ok(None);
+        };
+        let Some(delayed) = timed.delay(current, delay).map_err(RuleStop::NativeTimed)? else {
+            return Ok(None);
+        };
+        let candidates = timed
+            .steps_for_candidate(&delayed, step.invocation(), receiver, arguments, post)
+            .map_err(RuleStop::NativeTimed)?;
+        for (candidate, reached) in candidates {
+            if self.same_state(candidate.post(), post)?
+                && self.same_state(reached.discrete(), post)?
+            {
+                return Ok(Some(reached));
+            }
+        }
+        Ok(None)
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
@@ -1924,6 +1943,34 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         Ok(timed.map(|(delay, infimum, attained)| {
             step.clone().with_timed_objective(delay, infimum, attained)
         }))
+    }
+
+    fn prepare_replayed_step(
+        &mut self,
+        prefix: &PlanView<'_>,
+        step: &PlanStep,
+        post: &ModelSimState,
+        delay: &Rational,
+    ) -> Result<Option<PlanStep>, RuleStop> {
+        let Some(timed) = self.timed.as_ref() else {
+            return Ok((step.delay() == delay).then(|| step.clone()));
+        };
+        let Some(current) = self.timed_state_of_prefix(prefix)? else {
+            return Ok(None);
+        };
+        if self
+            .timed_replay_step(timed, &current, step, post, delay)?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let exact = fsl_eval::automaton::copy_policy_delay(
+            self.system,
+            delay,
+            &mut self.system.evaluation_meter(),
+        )
+        .map_err(|error| self.policy_stop(error))?;
+        Ok(Some(step.clone().with_delay(exact)))
     }
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]

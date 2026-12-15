@@ -58,6 +58,19 @@ pub trait PlanOperations<R> {
         step: &Self::Step,
         post: &ModelSimState,
     ) -> Result<Option<Self::Step>, Self::Stop>;
+    /// Validate the recorded delay against the original invocation and post-state.
+    /// Integrations with one possible delay retain their default preparation.
+    fn prepare_replayed_step(
+        &self,
+        rules: &mut R,
+        prefix: PlanPrefix<'_, Self::Step>,
+        step: &Self::Step,
+        post: &ModelSimState,
+        recorded: &Self::Step,
+    ) -> Result<Option<Self::Step>, Self::Stop> {
+        let prepared = self.prepare_step(rules, prefix, step, post)?;
+        Ok(prepared.filter(|step| self.delay(step) == self.delay(recorded)))
+    }
     /// Read an exact objective bound and its attainment.
     fn objective_bound(
         &self,

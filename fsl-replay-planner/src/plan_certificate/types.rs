@@ -399,6 +399,21 @@ pub trait PlanRules {
         Ok(Some(step.clone()))
     }
 
+    /// Qualify an actual reported invocation delay against the native path.
+    ///
+    /// # Errors
+    /// As in [Self::prepare_step].
+    fn prepare_replayed_step(
+        &mut self,
+        prefix: &PlanView<'_>,
+        step: &PlanStep,
+        post: &ModelSimState,
+        delay: &Rational,
+    ) -> Result<Option<PlanStep>, RuleStop> {
+        let prepared = self.prepare_step(prefix, step, post)?;
+        Ok(prepared.filter(|step| step.delay() == delay))
+    }
+
     /// A lower bound on the completed plan's objective, and whether a plan
     /// attains it. Timed elapsed sources provide FR-808's exact infimum.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]

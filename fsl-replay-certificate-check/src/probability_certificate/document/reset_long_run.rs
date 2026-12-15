@@ -994,6 +994,15 @@ pub(super) fn timed_stop(error: TimedStop) -> ProbabilityDocumentError {
                 crate::ExactProbBuildIssue::UndecidedSuccessor,
             )),
         },
+        TimedStop::PredicateReadingRefused(_) => ProbabilityDocumentError::Build(Box::new(
+            crate::ExactProbBuildIssue::UndecidedSuccessor,
+        )),
+        TimedStop::PredicateAccounting(original) => {
+            ProbabilityDocumentError::Accounting(Box::new(original))
+        }
+        TimedStop::PredicateAllocation { requested, .. } => timed_stop(TimedStop::Expansion(
+            fsl_eval::simulation::ExpansionStop::allocation(requested),
+        )),
         TimedStop::UnplacedElement { .. } => {
             ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::BrokenInvariant))
         }

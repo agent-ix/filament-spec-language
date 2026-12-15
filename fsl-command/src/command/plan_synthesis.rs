@@ -692,6 +692,18 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
         other => other,
     };
     if let PlanSearchError::RuleStopped(stop) = &error {
+        if let RuleStop::NativeTimed(
+            fsl_eval::simulation::model::TimedStop::PredicateAllocation {
+                requested,
+                location,
+            },
+        ) = stop.as_ref()
+        {
+            return RunCause::NativeConstruction {
+                requested: *requested,
+                location: location.clone(),
+            };
+        }
         if let RuleStop::NativeConstruction(stop) = stop.as_ref() {
             if let Some(requested) = stop.allocation_requested {
                 return RunCause::NativeConstruction {

@@ -172,9 +172,9 @@ pub(crate) struct CheckedPlanReader<'a, T: PlanTerms<'a> = CheckedSynthesis> {
 }
 
 impl<'a> CheckedPlanReader<'a> {
-    /// Whether a checked model-step policy can be read over a positive-length
-    /// plan prefix and its terminal stutter. Model compatibility is admitted
-    /// separately against the plan grammar.
+    /// Whether the plan has an exact clock for this positive-length policy.
+    /// Both step-counting profiles use positions. A tick source supplies
+    /// exactly one timestamp for each original invoked operation.
     #[ix_trace_rs::string_edge]
     #[implements(
         "FSpec-FR-803-AC-1",
@@ -183,12 +183,23 @@ impl<'a> CheckedPlanReader<'a> {
         "FSpec-FR-803-AC-5"
     )]
     #[implements("FR-1012-AC-15")]
-    pub(crate) fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
-        node.clause().clock() == "model-steps"
-            && matches!(
-                node.clause().profile(),
-                TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
-            )
+    pub(crate) fn supports_positive_policy(
+        node: &TemporalClauseNode,
+        time_source: Option<&CheckedTimeSourceRef>,
+    ) -> bool {
+        match (node.clause().profile(), node.clause().clock()) {
+            (
+                TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension,
+                "model-steps",
+            ) => true,
+            (TemporalProfile::Timed, "model-time") => time_source.is_some_and(|source| {
+                matches!(
+                    source.source(),
+                    filament_checked::model::temporal::TimeSourceKind::Tick { .. }
+                )
+            }),
+            _ => false,
+        }
     }
 
     /// The rules of `synthesis` over `system`, evaluating under `limits`.
@@ -254,14 +265,14 @@ impl<'a> CheckedPlanReader<'a> {
             !matches!(synthesis.domain(), ValueType::Int(domain) if domain.upper().is_zero());
         let positive_policies = policies
             .iter()
-            .all(|node| Self::supports_positive_policy(node));
+            .all(|node| Self::supports_positive_policy(node, facts.time_source()));
         let canonical_policies = positive_policies
             && policies
                 .iter()
                 .all(|node| StepPolicy::new(node.clause()).is_some());
         if positive_length && !positive_policies {
             return Err(PlanReaderError::UnsupportedForm {
-                form: "positive-length source policy outside the supported model-steps adapter"
+                form: "positive-length policy requires a supported clock and plan profile"
                     .to_owned(),
                 location: synthesis.satisfies().root().location().clone(),
             });
@@ -415,12 +426,12 @@ impl<'a> CheckedPlanReader<'a> {
 
         let timed = match time_source {
             Some(source) => Some(
-                fsl_eval::simulation::model::TimedSystem::new(system, source.model()).map_err(
-                    |_| PlanReaderError::UnsupportedForm {
+                fsl_eval::simulation::model::TimedSystem::new(system, source.model())
+                    .map_err(|_| PlanReaderError::UnsupportedForm {
                         form: "the admitted timed model has no timed plan subject".to_owned(),
                         location: synthesis.satisfies().root().location().clone(),
-                    },
-                )?,
+                    })?
+                    .retaining_plan_predicate_stops(),
             ),
             None => None,
         };

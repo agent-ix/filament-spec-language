@@ -55,6 +55,16 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     ) -> Result<Option<Self::Step>, Self::Stop> {
         PlanRules::prepare_step(rules, &native_view(prefix), step, post)
     }
+    fn prepare_replayed_step(
+        &self,
+        rules: &mut CheckedPlanReader<'a>,
+        prefix: PlanPrefix<'_, PlanStep>,
+        step: &PlanStep,
+        post: &ModelSimState,
+        recorded: &PlanStep,
+    ) -> Result<Option<PlanStep>, RuleStop> {
+        PlanRules::prepare_replayed_step(rules, &native_view(prefix), step, post, recorded.delay())
+    }
     fn objective_bound(
         &self,
         rules: &CheckedPlanReader<'a>,
@@ -280,6 +290,17 @@ pub(crate) fn stop_cause(
         RuleStop::NativePolicy(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativePolicy(original))),
         )),
+        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::MaxClocks { max_clocks }) => {
+            let limit = fsl_replay::ModelCheckLimit::MaxClocks;
+            PlanStopCause::LimitReached {
+                limit: limit.as_str(),
+                value: max_clocks,
+                setting: limit.setting().to_owned(),
+            }
+        }
+        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateAccounting(
+            original,
+        )) => PlanStopCause::MeterIncomplete(original),
         RuleStop::NativeTimed(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(original))),
         )),

@@ -126,7 +126,7 @@ pub fn replay<R, O: PlanOperations<R>>(
             probability: None,
         };
         let prepared = ops
-            .prepare_step(rules, prefix, &candidate, &plan.states[index + 1])
+            .prepare_replayed_step(rules, prefix, &candidate, &plan.states[index + 1], step)
             .map_err(PlanSearchError::rule_stopped)?;
         let Some(prepared) = prepared else {
             return Err(PlanSearchError::ReplayFailed {
@@ -136,14 +136,6 @@ pub fn replay<R, O: PlanOperations<R>>(
                     .unwrap_or_else(|| ops.invocation(step).operation().to_owned()),
             });
         };
-        if ops.delay(&prepared) != ops.delay(&step) {
-            return Err(PlanSearchError::ReplayFailed {
-                step: index,
-                operation: operation_name(system, ops.invocation(step))
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| ops.invocation(step).operation().to_owned()),
-            });
-        }
         validated_steps.push(prepared);
     }
     for state in &plan.states {
@@ -291,17 +283,16 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
             probability: None,
         };
         let prepared = ops
-            .prepare_step(rules, prefix, &candidate, &representative)
-            .map_err(PlanSearchError::rule_stopped)?
-            .ok_or_else(rejected)?;
-        if ops.delay(&prepared) != ops.delay(&recorded) {
+            .prepare_replayed_step(rules, prefix, &candidate, &representative, recorded)
+            .map_err(PlanSearchError::rule_stopped)?;
+        let Some(prepared) = prepared else {
             return Err(PlanSearchError::ReplayFailed {
                 step: index,
                 operation: operation_name(system, ops.invocation(recorded))
                     .unwrap_or(ops.invocation(recorded).operation())
                     .to_owned(),
             });
-        }
+        };
         for scenario in &mut reached {
             for outcome in &mut scenario.outcomes {
                 match super::admission(system, &outcome.state)

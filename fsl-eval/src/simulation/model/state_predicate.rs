@@ -21,6 +21,7 @@ use fsl_semantics::model::object_environment::PlacePresences;
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
+use super::timed::TimedStop;
 use super::walk::{exhausted, stop, walk_of};
 use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
@@ -100,6 +101,7 @@ impl ModelSystem<'_> {
             PlacePresences::default(),
             Some(cancel),
             None,
+            |evaluation, _| reading_of(evaluation),
         )
     }
 
@@ -237,7 +239,14 @@ impl ModelSystem<'_> {
             .iter()
             .map(|(predicate, over)| (*predicate, *over, Vec::new()))
             .collect();
-        self.state_predicates_with_impl(state, &bound, PlacePresences::default(), cancel, None)
+        self.state_predicates_with_impl(
+            state,
+            &bound,
+            PlacePresences::default(),
+            cancel,
+            None,
+            |evaluation, _| reading_of(evaluation),
+        )
     }
 
     /// [`Self::state_predicates`] with each predicate's slots after `over`
@@ -253,20 +262,55 @@ impl ModelSystem<'_> {
         predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
         presence: PlacePresences,
         policy: Option<&dyn super::key_budget::KeyPolicy>,
-    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_predicates_with_impl(state, predicates, presence, None, policy)
+    ) -> Result<Vec<PredicateReading>, TimedStop> {
+        self.state_predicates_with_impl(
+            state,
+            predicates,
+            presence,
+            None,
+            policy,
+            |evaluation, _| Ok(reading_of(evaluation)?),
+        )
+    }
+
+    pub(super) fn plan_predicates_with_in<P: StatePredicate>(
+        &self,
+        state: &ModelSimState,
+        predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
+        presence: PlacePresences,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
+        inspect: impl Fn(
+            PredicateReading,
+            Option<&ObjectReference>,
+        ) -> Result<PredicateReading, TimedStop>,
+    ) -> Result<Vec<PredicateReading>, TimedStop> {
+        self.state_predicates_with_impl(
+            state,
+            predicates,
+            presence,
+            None,
+            policy,
+            |evaluation, over| {
+                let reading = timed_reading_of(evaluation)?;
+                inspect(reading, over)
+            },
+        )
     }
 
     #[implements("FR-940-AC-39", "FR-204-AC-45")]
     #[implements("FR-226-AC-13")]
-    fn state_predicates_with_impl<P: StatePredicate>(
+    fn state_predicates_with_impl<P: StatePredicate, E: From<ExpansionStop>>(
         &self,
         state: &ModelSimState,
         predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
         presence: PlacePresences,
         cancel: Option<&filament_exact::Cancel>,
         policy: Option<&dyn super::key_budget::KeyPolicy>,
-    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
+        read: impl Fn(
+            filament_eval::Evaluation,
+            Option<&ObjectReference>,
+        ) -> Result<PredicateReading, E>,
+    ) -> Result<Vec<PredicateReading>, E> {
         if let Some(policy) = policy {
             policy.work(1)?;
         }
@@ -357,7 +401,8 @@ impl ModelSystem<'_> {
                     )
                     .map_err(|_| stop(BROKEN))?
             };
-            readings.push(reading_of(evaluation)?);
+            drop(meter);
+            readings.push(read(evaluation, *over)?);
         }
         Ok(readings)
     }
@@ -370,29 +415,50 @@ impl ModelSystem<'_> {
 ///
 /// `resource_exhausted` naming the evaluation meter when it was exhausted.
 fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, ExpansionStop> {
-    Ok(
-        match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-            ClauseEvaluationVerdict::True => PredicateReading::True,
-            ClauseEvaluationVerdict::False => PredicateReading::False,
-            ClauseEvaluationVerdict::Undecided(outcome) => {
-                if let Some(stop) = outcome.allocation_stop() {
-                    return Err(stop);
-                }
-                if let Some(cause) = outcome.undefined_cause() {
-                    PredicateReading::Undefined {
-                        cause,
-                        location: evaluation.location,
-                    }
-                } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
-                    return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                        incomplete.limit_kind,
-                    )));
-                } else {
-                    PredicateReading::Refused(std::sync::Arc::new(outcome))
-                }
-            }
+    predicate_verdict(evaluation, |outcome| {
+        if let Some(stop) = outcome.allocation_stop() {
+            return Err(stop);
+        }
+        match outcome {
+            ClauseOutcome::Incomplete(incomplete) => Err(exhausted(
+                ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
+            )),
+            original => Ok(PredicateReading::Refused(std::sync::Arc::new(original))),
+        }
+    })
+}
+
+fn timed_reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, TimedStop> {
+    predicate_verdict(evaluation, |original| {
+        Err(match original {
+            ClauseOutcome::Incomplete(original) => TimedStop::PredicateAccounting(original),
+            ClauseOutcome::Allocation {
+                requested,
+                location,
+            } => TimedStop::PredicateAllocation {
+                requested,
+                location,
+            },
+            semantic => TimedStop::PredicateReadingRefused(std::sync::Arc::new(semantic)),
+        })
+    })
+}
+
+fn predicate_verdict<E>(
+    evaluation: filament_eval::Evaluation,
+    refused: impl FnOnce(ClauseOutcome) -> Result<PredicateReading, E>,
+) -> Result<PredicateReading, E> {
+    match verdict(evaluation.outcome, evaluation.location.as_ref()) {
+        ClauseEvaluationVerdict::True => Ok(PredicateReading::True),
+        ClauseEvaluationVerdict::False => Ok(PredicateReading::False),
+        ClauseEvaluationVerdict::Undecided(outcome) => match outcome.undefined_cause() {
+            Some(cause) => Ok(PredicateReading::Undefined {
+                cause,
+                location: evaluation.location,
+            }),
+            None => refused(outcome),
         },
-    )
+    }
 }
 
 /// Copy only evaluator-owned argument payloads, using the existing copy owner.

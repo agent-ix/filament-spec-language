@@ -55,6 +55,14 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
         RuleStop::NativePolicy(original) => native_failure(PlanSearchError::NativePolicy(original)),
+        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::MaxClocks { max_clocks }) => {
+            let limit = fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxClocks;
+            PlanStopCause::LimitReached {
+                limit: limit.as_str(),
+                value: max_clocks,
+                setting: limit.setting().to_owned(),
+            }
+        }
         RuleStop::NativeTimed(original) => native_failure(PlanSearchError::NativeTimed(original)),
         RuleStop::NativeCopy(original) => native_failure(PlanSearchError::NativeCopy(original)),
         RuleStop::NativeEvaluation(original) => {

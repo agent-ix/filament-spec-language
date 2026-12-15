@@ -51,6 +51,16 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     ) -> Result<Option<Self::Step>, Self::Stop> {
         PlanRules::prepare_step(rules, &native_view(prefix), step, post)
     }
+    fn prepare_replayed_step(
+        &self,
+        rules: &mut R,
+        prefix: PlanPrefix<'_, PlanStep>,
+        step: &PlanStep,
+        post: &ModelSimState,
+        recorded: &PlanStep,
+    ) -> Result<Option<PlanStep>, RuleStop> {
+        PlanRules::prepare_replayed_step(rules, &native_view(prefix), step, post, recorded.delay())
+    }
     fn objective_bound(
         &self,
         rules: &R,
@@ -1938,6 +1948,84 @@ fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
 /// A genuine authored native model, retaining its declared operation order.
 fn native_plan_world(model: &str, contracts: &str, start: &[(&str, serde_json::Value)]) -> World {
     native_plan_world_with_clauses(model, contracts, &[], start)
+}
+
+/// The authentic timed guard permits a delay beyond its canonical minimum.
+#[test]
+#[trace("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+fn timed_replay_checks_a_recorded_delay_against_the_native_guard() {
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+
+    let world = World::with_profiles(
+        Domain {
+            package: "example/plan-timed-go",
+            object: "Machine",
+            population: "machines",
+            document: filament_specification::published_file(
+                "proposals/planning-v1/fixtures/timed-go/model.semantic-ir.json",
+            )
+            .expect("FSpec publishes the native timed model")
+            .to_vec(),
+        },
+        "dimension Time; unit s : Time = rational(1,1); time M dense unit s;\n\
+         pre CanGo using p on M::Machine::go { self.x >= 2 s and not self.done }\n\
+         post Go using p on M::Machine::go { self.done }\n\
+         type Lengths = Int[1,1];\n\
+         synthesis Reach using planProfile grammar M::Machine domain Lengths satisfies { Reach.final.done };\n",
+        "filament.temporal.timed/v1",
+        "profile p = \"filament.model.complete/v1\";\nprofile planProfile = \"filament.temporal.complete/v1\";",
+        "model-time",
+        &[],
+        &[("c", json!({"done":{"boolean":false}}))],
+    );
+    let system = world_system(&world);
+    let synthesis = &world.package.checker_record().syntheses()[0];
+    let mut rules =
+        CheckedPlanReader::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
+    let lengths = PlanLengths::new(1, 1).unwrap();
+    let result = search_source_with(
+        &world,
+        &system,
+        &mut rules,
+        vec![],
+        UNLIMITED,
+        PlanSearchRequest {
+            lengths,
+            limits: PlanSearchLimits::default(),
+            cancel: &Cancel::new(),
+            fault: None,
+        },
+    )
+    .unwrap();
+    let mut plan = result.plan.expect("one invocation reaches the goal");
+    assert_eq!(plan.steps[0].delay(), &integer(2));
+    let kind = rules.objective_kind();
+
+    plan.steps[0] = plan.steps[0].clone().with_delay(integer(3));
+    assert_eq!(
+        fsl_engine_plan::plan_search::replay::replay(
+            &system,
+            &NativePlanOperations,
+            &mut rules,
+            &plan,
+            lengths,
+            kind,
+        )
+        .unwrap(),
+        integer(1),
+    );
+    plan.steps[0] = plan.steps[0].clone().with_delay(integer(1));
+    assert!(matches!(
+        fsl_engine_plan::plan_search::replay::replay(
+            &system,
+            &NativePlanOperations,
+            &mut rules,
+            &plan,
+            lengths,
+            kind,
+        ),
+        Err(PlanSearchError::ReplayFailed { step: 0, .. })
+    ));
 }
 
 /// Original published timed model, with an empty plan and an authored policy.

@@ -541,6 +541,17 @@ pub enum TimedSite {
 pub enum TimedStop {
     /// The model state could not be expanded or observed.
     Expansion(ExpansionStop),
+    /// A native timed predicate could not pay its next evaluation charge.
+    PredicateAccounting(filament_exact::Incomplete),
+    /// The exact native timed predicate allocation and available source point.
+    PredicateAllocation {
+        /// Bytes requested by the native allocator.
+        requested: usize,
+        /// Original expression point, when the predicate reader retained one.
+        location: Option<ExpressionLocation>,
+    },
+    /// Original semantic refusal of a timed predicate or successor relation.
+    PredicateReadingRefused(std::sync::Arc<super::ClauseOutcome>),
     /// A timed member's predicate had no truth value, or the successor
     /// relation was refused, at the state.
     Undecided(Box<UndecidedReading>),
@@ -760,6 +771,7 @@ pub struct TimedSystem<'s, 'a> {
     /// The checked source operations that release task jobs.
     task_releases: Vec<TaskReleaseBinding>,
     task_guarded: Option<guarded_memo::GuardedMemo>,
+    retain_plan_predicate_stops: bool,
 }
 
 impl<'s, 'a> TimedSystem<'s, 'a> {
@@ -1052,6 +1064,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             task_timing_rows: Vec::new(),
             task_releases: Vec::new(),
             task_guarded: None,
+            retain_plan_predicate_stops: false,
         })
     }
 
@@ -1112,7 +1125,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             task_timing_rows: Vec::new(),
             task_releases: Vec::new(),
             task_guarded: None,
+            retain_plan_predicate_stops: false,
         })
+    }
+
+    /// Preserve native predicate refusals for plan evaluation and replay.
+    #[must_use]
+    pub fn retaining_plan_predicate_stops(mut self) -> Self {
+        self.retain_plan_predicate_stops = true;
+        self
     }
 
     /// The bound on the live clocks of a state.
@@ -2122,6 +2143,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The truth of `reading` for `object`, or the stop an undecided one is.
     #[implements("FR-204-AC-45")]
     fn truth(
+        &self,
         reading: PredicateReading,
         object: Option<&ObjectReference>,
         site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
@@ -2143,6 +2165,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     location,
                 ))
             }
+            PredicateReading::Refused(original) if self.retain_plan_predicate_stops => {
+                Err(TimedStop::PredicateReadingRefused(original))
+            }
             PredicateReading::Refused(_) => {
                 if let Some(object) = object {
                     super::key_budget::admit_reference_clone(object, policy)?;
@@ -2150,6 +2175,26 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 local_admission::admit(policy, size_of::<UndecidedReading>())?;
                 Err(TimedStop::undecided(site()?, object.cloned(), None))
             }
+        }
+    }
+
+    fn read_predicates(
+        &self,
+        state: &ModelSimState,
+        bound: &[(&CheckedTimedPredicate, Option<&ObjectReference>, Vec<Value>)],
+        policy: Option<&dyn KeyPolicy>,
+        inspect: impl Fn(
+            PredicateReading,
+            Option<&ObjectReference>,
+        ) -> Result<PredicateReading, TimedStop>,
+    ) -> Result<Vec<PredicateReading>, TimedStop> {
+        let presence = self.place_presences_in(state.state(), policy)?;
+        if self.retain_plan_predicate_stops {
+            self.system
+                .plan_predicates_with_in(state, bound, presence, policy, inspect)
+        } else {
+            self.system
+                .state_predicates_with_in(state, bound, presence, policy)
         }
     }
 
@@ -2180,18 +2225,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             visit(policy, 1)?;
             bound.push((predicate, Some(object), Vec::new()));
         }
-        let readings = self.system.state_predicates_with_in(
-            state,
-            &bound,
-            self.place_presences_in(state.state(), policy)?,
-            policy,
-        )?;
+        let readings =
+            self.read_predicates(state, &bound, policy, |reading, object| match reading {
+                PredicateReading::Undefined { ref cause, .. } if !absent(cause) => self
+                    .truth(reading, object, site, policy)
+                    .map(|_| PredicateReading::False),
+                other => Ok(other),
+            })?;
         let mut result = Vec::new();
         reserve(policy, &mut result, present.len())?;
         for (object, reading) in present.into_iter().zip(readings) {
             visit(policy, 1)?;
             // Preserve predicate refusal precedence over the retained result copy.
-            let holds = Self::truth(reading, Some(object), site, policy)?;
+            let holds = self.truth(reading, Some(object), site, policy)?;
             super::key_budget::admit_reference_clone(object, policy)?;
             result.push((object.clone(), holds));
         }
@@ -2207,14 +2253,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<bool, TimedStop> {
-        let readings = self.system.state_predicates_with_in(
+        let readings = self.read_predicates(
             state,
             &[(predicate, None, Vec::new())],
-            self.place_presences_in(state.state(), policy)?,
             policy,
+            |reading, _| Ok(reading),
         )?;
         let [reading] = <[PredicateReading; 1]>::try_from(readings).map_err(|_| stop(BROKEN))?;
-        Self::truth(reading, None, site, policy)
+        self.truth(reading, None, site, policy)
     }
 
     /// The upper bounds of every time invariant that applies at `state`,
@@ -2918,6 +2964,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The undecided stop for a refused expansion finding (ADR-018 V-6).
     #[must_use]
     pub fn refused_stop(&self, finding: super::ModelFinding) -> TimedStop {
+        if let Some(original) = self
+            .retain_plan_predicate_stops
+            .then(|| finding.retained_refused_evaluation())
+            .flatten()
+        {
+            return TimedStop::PredicateReadingRefused(original);
+        }
         let clause = match &finding {
             super::ModelFinding::ContractUndetermined { clause, .. } => clause.clone(),
             super::ModelFinding::ProtocolExpressionUndetermined { node, .. } => node.clone(),
@@ -4227,12 +4280,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         policy: Option<&dyn KeyPolicy>,
         site: impl Fn() -> TimedSite,
     ) -> Result<bool, TimedStop> {
-        let [reading] = &self.system.state_predicates_with_in(
+        let readings = self.read_predicates(
             state,
             &[(predicate, Some(object), values)],
-            self.place_presences_in(state.state(), policy)?,
             policy,
-        )?[..] else {
+            |reading, _| Ok(reading),
+        )?;
+        let Ok([reading]) = <[PredicateReading; 1]>::try_from(readings) else {
             return Err(TimedStop::undecided(site(), Some(object.clone()), None));
         };
         match reading {
@@ -4241,9 +4295,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             PredicateReading::Undefined { cause, location } => Err(TimedStop::undecided_at(
                 site(),
                 Some(object.clone()),
-                cause.clone(),
-                location.clone(),
+                cause,
+                location,
             )),
+            PredicateReading::Refused(original) if self.retain_plan_predicate_stops => {
+                Err(TimedStop::PredicateReadingRefused(original))
+            }
             PredicateReading::Refused(_) => {
                 Err(TimedStop::undecided(site(), Some(object.clone()), None))
             }

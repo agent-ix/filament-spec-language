@@ -290,12 +290,13 @@ pub fn select_plan_policies<'a>(
                 format!("the clause `{name}` is not over an object of the plan grammar's model"),
             ));
         }
-        if lengths.max() > 0 && !CheckedPlanReader::supports_positive_policy(node) {
+        let time_source = synthesis.plan_facts().and_then(|facts| facts.time_source());
+        if lengths.max() > 0 && !CheckedPlanReader::supports_positive_policy(node, time_source) {
             return Err(refuse(
                 fsl_foundation::Code::UnsupportedConstruct,
                 "not-yet-implemented",
                 format!(
-                    "positive-length policy `{name}` is outside the supported model-steps adapter"
+                    "positive-length policy `{name}` requires a supported clock and plan profile"
                 ),
             ));
         }

@@ -2444,6 +2444,51 @@ fn timed_objectives_admit_only_supported_continuous_extrema() {
     names(&outcome["objective"]["value"], "\"unit\":\"min\"");
 }
 
+/// The tick period advances timed policy positions even when the native
+/// invocation's delay is zero. Independent closure must read that same clock.
+#[test]
+#[trace("FR-1012-AC-16", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
+fn positive_length_tick_policies_use_the_original_tick_stamps() {
+    for (deadline, expected_exit, expected_status) in [(30, 0, "optimal"), (25, 10, "infeasible")] {
+        let (exit, value) = fixture(
+            "timed-tick",
+            &|unit| {
+                let unit = unit.replacen(
+                    "model M",
+                    "profile policy_clock = \"filament.temporal.timed/v1\";\nmodel M",
+                    1,
+                );
+                format!(
+                    "{unit}\ntemporal OnSchedule using policy_clock over (c: M::Line) clock \"model-time\" on origin {{\n\
+                     always[0 min, 20 min] holds(c.ticks < 3) and eventually[{deadline} min, {deadline} min] holds(c.ticks = 3)\n}}"
+                )
+            },
+            json!({"policy":["OnSchedule"]}),
+        );
+        let outcome = &value["synthesis"];
+        assert_eq!(exit, expected_exit, "{value}");
+        assert_eq!(outcome["status"], expected_status, "{value}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+        if deadline == 30 {
+            assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+            assert_eq!(
+                operations(outcome)
+                    .iter()
+                    .filter(|op| op.as_str() == "tick")
+                    .count(),
+                3
+            );
+            assert!(outcome["plan"]["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|step| step["delay"]["numerator"] == "0"));
+        } else {
+            assert!(outcome["plan"].is_null());
+        }
+    }
+}
+
 /// FR-1012-AC-5, FSpec FR-809-AC-1/2: probabilistic plans compute exact
 /// probabilities.
 #[test]
