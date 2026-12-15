@@ -2207,10 +2207,12 @@ fn replay_instance(
         )))
     })?;
     data.check(
-        &selected,
-        None,
-        claim,
-        Some(reading),
+        fsl_replay::GraphReplaySelection {
+            selected: &selected,
+            instance: None,
+            claim,
+            reading: Some(reading),
+        },
         read.form.limits,
         cancel,
         output_owner,
