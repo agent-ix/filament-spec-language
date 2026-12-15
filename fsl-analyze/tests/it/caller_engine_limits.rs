@@ -50,8 +50,8 @@ fn negotiated_forms(request: &Path, settings: &[(Setting, u64)]) -> Vec<Option<I
     recording.0.into_inner()
 }
 
-/// FR-255-AC-49 (TC-721): each of the ten `model_check.*` bounds the caller
-/// sets is the bound the temporal item runs under.
+/// The ten `model_check.*` bounds carried by the negotiated temporal form.
+/// The spill ceiling travels separately with the search options.
 #[trace("TC-721", "FR-255-AC-49")]
 #[test]
 fn caller_model_check_bounds_reach_the_temporal_item() {
@@ -106,6 +106,68 @@ fn a_caller_model_check_state_bound_stops_the_item() {
         "{record}"
     );
     assert_eq!(run.exit, 22, "{}", run.document());
+}
+
+#[trace("TC-3245", "FR-255-AC-49", "FR-255-AC-12", "FR-621-AC-37")]
+#[test]
+fn caller_spill_ceiling_reaches_en1_and_names_the_denied_bound() {
+    let ws = Workspace::new("caller-spill-ceiling");
+    let request = counter_request(&ws, &bounded(), json!([{"claim": "Bounded"}]));
+    let setting = Setting::ModelCheckSpillMemoryCeilingBytes;
+    let control = analyze_under(&request, &[]);
+    assert_eq!(control.exit, 0, "{}", control.document());
+    let item = control.item(0);
+    assert_eq!(label(&item), "proved");
+    assert!(item["accounting"]
+        .get("spill_memory_ceiling_bytes")
+        .is_none());
+
+    for bound in [1024, (1_u64 << 53) - 1] {
+        let run = analyze_under(&request, &[(setting, bound)]);
+        assert_eq!(run.exit, 0, "{}", run.document());
+        let item = run.item(0);
+        assert_eq!(label(&item), "proved");
+        assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], bound);
+    }
+
+    // Neither ceiling can hold even one resident state. Distinct values
+    // distinguish the caller's bound from a fixed minimum or default.
+    for bound in [1, 37] {
+        let run = analyze_under(&request, &[(setting, bound)]);
+        assert_eq!(run.exit, 22, "{}", run.document());
+        let item = run.item(0);
+        assert_eq!(label(&item), "incomplete");
+        assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], bound);
+        assert_eq!(
+            item["record"]["cause"],
+            json!({"kind":"limit-reached","limit":"spill_memory_bytes",
+                "value":bound,"setting":"model_check.spill_memory_ceiling_bytes"}),
+            "{item}"
+        );
+        fsl_replay::read_outcome_document(&run.stdout).expect("strict spill-stop read");
+    }
+}
+
+#[trace("FR-255-AC-49")]
+#[test]
+fn caller_spill_ceiling_refuses_values_outside_positive_count() {
+    let ws = Workspace::new("caller-spill-domain");
+    let request = counter_request(&ws, &bounded(), json!([{"claim": "Bounded"}]));
+    let setting = Setting::ModelCheckSpillMemoryCeilingBytes;
+    for bound in [0, 1_u64 << 53, u64::MAX] {
+        let run = analyze_under(&request, &[(setting, bound)]);
+        let document = run.document();
+        assert_eq!(run.exit, 20, "{document}");
+        let diagnostic = &document["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "invalid-request", "{document}");
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains(setting.name()),
+            "{document}"
+        );
+    }
 }
 
 /// FR-255-AC-49 (TC-721): a bound the item and the caller both state refuses

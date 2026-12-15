@@ -440,6 +440,7 @@ pub(super) fn protocol_clause_item<'a>(
                 ) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
+                let search = limits.effective_model_check_search();
                 super::items::settle_protocol_item_with_diagnostics(
                     index,
                     Capability::TemporalSatisfaction,
@@ -447,10 +448,8 @@ pub(super) fn protocol_clause_item<'a>(
                     actual_claim,
                     ProtocolItem {
                         request: ProtocolCheckRequest {
-                            fingerprint: limits.model_check_search.fingerprint,
-                            spill_memory_ceiling_bytes: limits
-                                .model_check_search
-                                .spill_memory_ceiling_bytes,
+                            fingerprint: search.fingerprint,
+                            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &[],
                             subject: run_subject,

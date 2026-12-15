@@ -257,9 +257,10 @@ fn run_with_accounting(
         .limits
         .engines
         .item_budget(read.limits.subject.meter, cancel);
+    let search = read.limits.effective_model_check_search();
     let request = StateGraphRequest {
-        fingerprint: read.limits.model_check_search.fingerprint,
-        spill_memory_ceiling_bytes: read.limits.model_check_search.spill_memory_ceiling_bytes,
+        fingerprint: search.fingerprint,
+        spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         subject: ModelSubject {
             simulation: read.simulation(),
             proof_bounds: form.proof_bounds.clone(),

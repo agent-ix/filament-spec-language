@@ -146,7 +146,9 @@ impl ModelCheckLimit {
             Self::MaxStates => "model_check.max_states",
             Self::MaxTransitions => "model_check.max_transitions",
             Self::MaxAutomatonStates => "model_check.max_automaton_states",
-            Self::SpillMemoryBytes => "model_check.spill_memory_ceiling_bytes",
+            Self::SpillMemoryBytes => {
+                fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name()
+            }
             Self::ExactProbMaxStates => "exact_prob.max_states",
             Self::ExactProbMaxTransitions => "exact_prob.max_transitions",
             Self::ExactProbMaxAutomatonStates => "exact_prob.max_automaton_states",

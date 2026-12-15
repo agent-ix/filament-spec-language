@@ -301,15 +301,13 @@ impl<'a> ClauseSubject<'a> {
                 )
                 .map(Some);
                 let certificate_claim = fsl_replay::node_occurrence(subject.node);
+                let search = subject.limits.effective_model_check_search();
                 let report = settle_model_item(
                     index,
                     ModelItem {
                         request: ModelCheckRequest {
-                            fingerprint: subject.limits.model_check_search.fingerprint,
-                            spill_memory_ceiling_bytes: subject
-                                .limits
-                                .model_check_search
-                                .spill_memory_ceiling_bytes,
+                            fingerprint: search.fingerprint,
+                            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &subject.selections,
                             subject: subject.model_subject(),
@@ -1587,15 +1585,13 @@ impl<'a> PackageClauseSubject<'a> {
                 };
                 certificate_subject.binding.universe_selectors =
                     subject.binding.universe_selectors.clone();
+                let search = subject.limits.effective_model_check_search();
                 let report = settle_model_item(
                     index,
                     ModelItem {
                         request: ModelCheckRequest {
-                            fingerprint: subject.limits.model_check_search.fingerprint,
-                            spill_memory_ceiling_bytes: subject
-                                .limits
-                                .model_check_search
-                                .spill_memory_ceiling_bytes,
+                            fingerprint: search.fingerprint,
+                            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &[],
                             subject: subject.model_subject(),
@@ -2113,12 +2109,10 @@ impl<'a> PackageProtocolWork<'a> {
                 };
                 let run_subject = make_subject();
                 let certificate_subject = make_subject();
+                let search = self.limits.effective_model_check_search();
                 let request = ProtocolCheckRequest {
-                    fingerprint: self.limits.model_check_search.fingerprint,
-                    spill_memory_ceiling_bytes: self
-                        .limits
-                        .model_check_search
-                        .spill_memory_ceiling_bytes,
+                    fingerprint: search.fingerprint,
+                    spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                     workers: 1,
                     temporal_clock_selections: &[],
                     subject: run_subject,

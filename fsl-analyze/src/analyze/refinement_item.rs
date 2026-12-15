@@ -162,7 +162,7 @@ fn run(
         claim,
         binding,
     } = target;
-    let search = limits.model_check_search;
+    let search = limits.effective_model_check_search();
     let retained = limits.engines.item_budget(limits.subject.meter, cancel);
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     super::accounting::update(&mut accounting, |core| {
