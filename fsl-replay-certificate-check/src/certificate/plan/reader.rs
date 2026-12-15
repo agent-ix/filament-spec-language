@@ -1377,6 +1377,7 @@ impl<'a> CheckedPlanReader<'a> {
             .map_err(|error| self.policy_stop(error))
     }
 
+    #[implements("FSpec-FR-802-AC-7")]
     fn step_cost_value(
         &mut self,
         plan: &PlanView<'_>,
@@ -1950,6 +1951,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         }
     }
 
+    #[implements("FSpec-FR-802-AC-7")]
     fn objective_offset(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
         self.poll_cancellation()?;
         let Some(body) = self.synthesis.objective() else {
