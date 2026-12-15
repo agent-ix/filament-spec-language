@@ -192,12 +192,12 @@ impl<'a> ResolvedPlan<'a> {
                 PlanPackage::Source(package) => std::iter::once(*package).chain(package.dependencies().values().map(std::sync::Arc::as_ref))
                     .filter(|declaring| declaring.checked().package_name() == node.domain.package)
                     .flat_map(|declaring| declaring.checker_record().semantic_graph().nodes())
-                    .any(|candidate| matches!(candidate.node_tag(), fsl_semantics::check::NodeTag::ScalarType | fsl_semantics::check::NodeTag::CompositeType)
+                    .any(|candidate| matches!(candidate.node_tag(), fsl_semantics::check::NodeTag::ScalarType | fsl_semantics::check::NodeTag::CompositeType | fsl_semantics::check::NodeTag::BoundedDomain)
                         && candidate.declaration().is_some_and(|names| names.iter().map(|name| name.as_str()).collect::<Vec<_>>().join("::") == node.domain.node)),
                 PlanPackage::Package(package) => std::iter::once(package.model.package()).chain(package.model.package().dependency_views())
                     .filter(|declaring| declaring.package().name() == node.domain.package)
                     .flat_map(|declaring| &declaring.package().resolved_graph().nodes)
-                    .any(|candidate| matches!(candidate.node_tag.as_ref(), "scalar_type" | "composite_type")
+                    .any(|candidate| matches!(candidate.node_tag.as_ref(), "scalar_type" | "composite_type" | "bounded_domain")
                         && candidate.declaration.as_ref().is_some_and(|declaration| declaration.qualified_name.iter().map(AsRef::as_ref).collect::<Vec<&str>>().join("::") == node.domain.node)),
             };
             if !model_domain && !value_domain {

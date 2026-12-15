@@ -40,7 +40,7 @@ fn two_steps_share_the_original_measured_native_allowance() {
     let combined_spend = minimum_complete(root, &both);
     let single = first_spend.max(second_spend);
     assert!(combined_spend > single, "single thresholds {first_spend}/{second_spend}, combined {combined_spend}");
-    let allowance = single + (combined_spend - single) / 2;
+    let allowance = combined_spend - 1;
     assert_eq!(selected(root, &first, allowance).0, 0);
     assert_eq!(selected(root, &second, allowance).0, 0);
     let result = selected(root, &both, allowance);
