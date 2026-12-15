@@ -9,8 +9,42 @@ use fsl_eval::simulation::model::{
     operation_identity_text, ModelSystem, RowReading, StateObservation,
 };
 use fsl_eval::simulation::ExpansionStop;
+use fsl_semantics::source::SourceRefinement;
 
 use crate::refinement::package::vocabulary::{PackageHistory, PackageHistoryUpdate};
+
+/// A refinement's original history rows in canonical evaluation order.
+pub struct HistoryRows<'a>(Rows<'a>);
+
+enum Rows<'a> {
+    Source(SourceRefinement<'a>, usize),
+    Package(std::slice::Iter<'a, PackageHistory<'a>>),
+}
+
+impl<'a> HistoryRows<'a> {
+    pub(super) fn source(refinement: SourceRefinement<'a>) -> Self {
+        Self(Rows::Source(refinement, 0))
+    }
+
+    pub(super) fn package(rows: &'a [PackageHistory<'a>]) -> Self {
+        Self(Rows::Package(rows.iter()))
+    }
+}
+
+impl<'a> Iterator for HistoryRows<'a> {
+    type Item = HistoryRow<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.0 {
+            Rows::Source(refinement, position) => {
+                let row = refinement.history_at_in_read_order(*position)?;
+                *position += 1;
+                Some(HistoryRow::Source(row))
+            }
+            Rows::Package(rows) => rows.next().map(HistoryRow::Package),
+        }
+    }
+}
 
 /// One history row of a refinement, in its original representation.
 #[derive(Clone, Copy)]

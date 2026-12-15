@@ -173,14 +173,14 @@ impl<'a> SourceRefinement<'a> {
         self.facts
     }
 
-    /// Original history rows in the canonical evaluation order (FR-138).
-    pub fn history_in_read_order(
+    /// The original history row at `position` in canonical evaluation order (FR-138).
+    pub fn history_at_in_read_order(
         &self,
-    ) -> impl Iterator<Item = &'a filament_checked::model::refinement::CheckedHistoryRow> + '_ {
-        self.facts
-            .history_order
-            .iter()
-            .filter_map(|&index| self.refinement.history().get(index))
+        position: usize,
+    ) -> Option<&'a filament_checked::model::refinement::CheckedHistoryRow> {
+        self.refinement
+            .history()
+            .get(*self.facts.history_order.get(position)?)
     }
 }
 

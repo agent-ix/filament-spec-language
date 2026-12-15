@@ -139,8 +139,8 @@ impl RefinementRead for PackageRefinement<'_> {
                 .then_some(("generated", occurrence.ordinal))
         }))
     }
-    fn history_rows(&self) -> Box<dyn Iterator<Item = HistoryRow<'_>> + '_> {
-        Box::new(self.histories.iter().map(HistoryRow::Package))
+    fn history_rows(&self) -> HistoryRows<'_> {
+        HistoryRows::package(&self.histories)
     }
     fn abstract_internal(&self) -> &[AbstractStepClass] {
         &[]

@@ -170,8 +170,8 @@ impl RefinementRead for SourceRefinement<'_> {
             (origin.role().as_str(), origin.ordinal())
         }))
     }
-    fn history_rows(&self) -> Box<dyn Iterator<Item = HistoryRow<'_>> + '_> {
-        Box::new(self.history_in_read_order().map(HistoryRow::Source))
+    fn history_rows(&self) -> HistoryRows<'_> {
+        HistoryRows::source(*self)
     }
     fn abstract_internal(&self) -> &[AbstractStepClass] {
         self.facts().abstract_internal()

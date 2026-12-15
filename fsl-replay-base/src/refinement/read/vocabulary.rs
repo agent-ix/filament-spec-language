@@ -24,7 +24,7 @@ mod history;
 mod package;
 mod source;
 
-pub use history::{HistoryRow, HistoryUpdate};
+pub use history::{HistoryRow, HistoryRows, HistoryUpdate};
 
 mod sealed {
     pub trait Sealed {}
@@ -147,7 +147,7 @@ pub trait RefinementRead: sealed::Sealed {
     /// Actual generated step-simulation occurrences in their stored order.
     fn step_simulation_occurrences(&self) -> Box<dyn Iterator<Item = (&str, u64)> + '_>;
     /// Original history rows in the canonical evaluation order.
-    fn history_rows(&self) -> Box<dyn Iterator<Item = HistoryRow<'_>> + '_>;
+    fn history_rows(&self) -> HistoryRows<'_>;
     /// The original abstract internal classes.
     fn abstract_internal(&self) -> &[AbstractStepClass];
     /// Original internal class names from the selected native representation.
