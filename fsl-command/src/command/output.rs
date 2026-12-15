@@ -296,6 +296,7 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 
 // The command envelope keeps the source path and span alongside the E4
 // catalog fields. The outcome document carries its locus separately.
+#[implements("FR-255-AC-1", "FR-255-AC-50")]
 fn emission_fields(
     refusal: &fsl_replay::spine::CompileRefusal,
 ) -> Option<serde_json::Map<String, Value>> {
@@ -321,6 +322,7 @@ fn emission_fields(
 #[ix_trace_rs::string_edge]
 #[implements("FR-286-AC-21", "FR-286-AC-43", "FR-286-AC-45")]
 #[implements("FR-255-AC-68")]
+#[implements("FR-255-AC-1", "FR-255-AC-50")]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     // Reuse the operation owner's diagnostic for both command representations.
     let admission = match &error.cause {
@@ -1014,6 +1016,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     "FR-267-AC-37"
 )]
 #[ix_trace_rs::string_edge]
+#[implements("FR-255-AC-1", "FR-255-AC-50")]
 fn replay_failure_details(
     failure: &super::replay::ReplayFailure,
 ) -> (types::Stage, types::Details<'_>) {

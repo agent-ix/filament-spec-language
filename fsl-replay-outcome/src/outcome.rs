@@ -6700,6 +6700,7 @@ impl OutcomeDocument {
     #[implements("FR-286-AC-43")]
     #[implements("FR-255-AC-1")]
     #[implements("FR-255-AC-68")]
+    #[implements("FR-255-AC-50")]
     pub fn from_replay_refusal_with_context(
         refusal: &ReplayRefusal,
         request_path: Option<&str>,

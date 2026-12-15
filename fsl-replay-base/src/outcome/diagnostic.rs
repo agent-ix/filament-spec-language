@@ -414,6 +414,7 @@ impl OutcomeDiagnostic {
 
     /// The diagnostic of a spine compile refusal: its catalog code, cause,
     /// region and message.
+    #[implements("FR-255-AC-1", "FR-255-AC-50")]
     pub fn from_compile_refusal(refusal: &CompileRefusal) -> Self {
         if let CompileRefusal::Source(diagnostic) = refusal {
             return Self::project_source_diagnostic(diagnostic);

@@ -7,6 +7,7 @@ use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
 use fsl_foundation::{Code, Setting, SyntaxLimit};
 use fsl_package_read::ImportViewRefusal;
 use fsl_semantics::check::{AssemblyCause, CheckCause, RefinementCause};
+use ix_trace_rs::implements;
 
 use super::{CompileRefusal, ImportRefusal};
 
@@ -89,6 +90,7 @@ impl CompileRefusal {
     /// refusal's inner refusal, and the one cause of every other variant. A
     /// vector that is empty against its invariant yields one
     /// `runtime_invariant` cause, as [`Self::code`] does.
+    #[implements("FR-255-AC-1")]
     pub fn causes(&self) -> Vec<RefusalCause> {
         match self {
             Self::CheckerRefusalCustody { .. } => vec![RefusalCause::new(self.code(), None)],

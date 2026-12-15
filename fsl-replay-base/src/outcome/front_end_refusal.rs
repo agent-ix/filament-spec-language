@@ -343,6 +343,7 @@ impl CompileRefusal {
     /// The limit this refusal reports, directly or through the library
     /// dependency chain whose innermost refusal it is.
     #[implements("FR-356-AC-14")]
+    #[implements("FR-255-AC-1", "FR-255-AC-50")]
     pub fn limit(&self) -> Option<&LimitExceeded> {
         match self.dependency_leaf() {
             Self::Limit(limit) => Some(limit),
@@ -419,6 +420,7 @@ impl CompileRefusal {
     /// The catalog cause tag under [`Self::code`], where the stage cause
     /// names one.
     #[implements("FR-356-AC-14")]
+    #[implements("FR-255-AC-1")]
     pub fn cause(&self) -> Option<&'static str> {
         match self.dependency_leaf() {
             Self::CheckerRefusalCustody { .. } => None,
@@ -491,6 +493,7 @@ impl CompileRefusal {
     /// `limit`, `actual` and retained charge (FR-255 Behavior 1). `None`
     /// for a refusal that is no limit.
     #[implements("FR-356-AC-14")]
+    #[implements("FR-255-AC-1", "FR-255-AC-50")]
     pub fn fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         match self.dependency_leaf() {
             leaf @ (Self::Limit(_) | Self::Link(_) | Self::Emit(..)) => {
