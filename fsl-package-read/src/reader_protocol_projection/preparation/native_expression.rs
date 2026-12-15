@@ -65,6 +65,7 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
         };
         result.map_err(|original| self.fail_native(original))
     }
+    #[implements("FR-940-AC-67")]
     fn fail_native(&self, original: InputPreparationFailure) -> AdmissionStopped {
         let mut failure = self.native_failure.borrow_mut();
         if failure.is_none() {
@@ -73,6 +74,7 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
         AdmissionStopped
     }
 
+    #[implements("FR-940-AC-67")]
     pub(crate) fn take_native_failure(&self) -> Option<InputPreparationFailure> {
         self.native_failure
             .borrow_mut()
