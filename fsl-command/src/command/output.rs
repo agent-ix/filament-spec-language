@@ -354,6 +354,13 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 }
             },
         ),
+        RunCause::PlanStorageCapacity { requested } => (
+            types::Stage::Native(fsl_foundation::Phase::Evaluate),
+            types::Details::Object(serde_json::Map::from_iter([(
+                "requested".to_owned(),
+                Value::String(requested.to_string()),
+            )])),
+        ),
         RunCause::NativeConstruction {
             requested,
             location,
@@ -824,6 +831,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 }
                 fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => "invalid-value",
             }),
+            RunCause::PlanStorageCapacity { .. } => Some("reservation-size-overflow"),
             RunCause::NativeJoinLimit { limit, .. } => Some(limit.kind().catalog_cause()),
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),

@@ -650,6 +650,13 @@ fn source_failure(
 fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
     let error = match error {
         PlanSearchError::Encoding(original) => return RunCause::PlanEncoding(original),
+        PlanSearchError::NativeKeyStorage(original) => return storage_failure(original),
+        PlanSearchError::RuleStopped(stop) if matches!(stop.as_ref(), RuleStop::NativeCopy(_)) => {
+            let RuleStop::NativeCopy(original) = *stop else {
+                unreachable!("the owned rule stop matches the preceding guard");
+            };
+            return storage_failure(original);
+        }
         PlanSearchError::RuleStopped(stop)
             if matches!(
                 stop.as_ref(),
@@ -713,6 +720,21 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
             _ => "search-failed",
         },
         reason: error.to_string(),
+    }
+}
+
+fn storage_failure(
+    original: filament_exact::IdentityCopyError<std::convert::Infallible>,
+) -> RunCause {
+    use filament_exact::IdentityCopyError;
+    match original {
+        IdentityCopyError::Capacity { requested } => RunCause::PlanStorageCapacity { requested },
+        IdentityCopyError::Allocation { requested } => {
+            RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested,
+            })
+        }
+        IdentityCopyError::Policy(never) => match never {},
     }
 }
 
@@ -970,6 +992,37 @@ mod tests {
                     assert_eq!(rendered["details"], json!({}));
                 }
             }
+        }
+    }
+
+    /// Supplied native records exercise the transport boundary, not an allocator fixture.
+    #[test]
+    #[trace("FR-286-AC-43", "FR-1012-AC-19")]
+    fn plan_storage_capacity_keeps_the_requested_bytes_in_both_codecs() {
+        use filament_exact::IdentityCopyError;
+
+        for original in [
+            PlanSearchError::NativeKeyStorage(IdentityCopyError::Capacity { requested: 4096 }),
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(
+                IdentityCopyError::Capacity { requested: 4096 },
+            ))),
+        ] {
+            let error = super::super::RunError::new(
+                fsl_replay::Operation::Analyze,
+                plan_failure(original),
+                crate::Sources::default(),
+            );
+            let document =
+                crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+            let diagnostic = &document["diagnostics"][0];
+            assert_eq!(diagnostic["code"], "resource_exhausted");
+            assert_eq!(diagnostic["cause"], "reservation-size-overflow");
+            assert_eq!(diagnostic["details"], json!({"requested": "4096"}));
+            let legacy = super::super::output::error(&error, false).unwrap();
+            assert_eq!(legacy["stage"], "evaluate");
+            assert_eq!(legacy["code"], diagnostic["code"]);
+            assert_eq!(legacy["cause"], diagnostic["cause"]);
+            assert_eq!(legacy["details"], diagnostic["details"]);
         }
     }
 

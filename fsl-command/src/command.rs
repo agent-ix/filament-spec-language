@@ -875,6 +875,12 @@ pub enum RunCause {
     /// The original state or policy identity encoder stopped during planning.
     #[error(transparent)]
     PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal),
+    /// A native plan buffer's requested layout is not representable.
+    #[error("resource_exhausted/reservation-size-overflow: {requested} bytes")]
+    PlanStorageCapacity {
+        /// The native requested size, or the saturated size on overflow.
+        requested: usize,
+    },
     /// Local file could not be opened, read or written.
     #[error("cannot access {path}: {error}")]
     Io {
@@ -1564,7 +1570,9 @@ impl RunCause {
                     Code::InvalidRuntimeInput
                 }
             },
-            Self::NativeConstruction { .. } => Code::ResourceExhausted,
+            Self::NativeConstruction { .. } | Self::PlanStorageCapacity { .. } => {
+                Code::ResourceExhausted
+            }
             Self::NativeConstructionShared(source) => match source.as_ref() {
                 fsl_eval::simulation::model::ClauseOutcome::Allocation { .. } => {
                     Code::ResourceExhausted
@@ -2143,6 +2151,20 @@ impl RunError {
             RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested,
             }) => OutcomeDocument::native_allocation(operation, *requested, None),
+            RunCause::PlanStorageCapacity { requested } => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some("reservation-size-overflow"),
+                        Code::ResourceExhausted.as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(serde_json::Map::from_iter([(
+                        "requested".to_owned(),
+                        serde_json::Value::String(requested.to_string()),
+                    )]))),
+                ])
+            }
             RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_)) => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(

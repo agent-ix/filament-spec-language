@@ -329,16 +329,33 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
         states.push(representative);
         scenarios = reached;
     }
-    if states.len() != plan.states.len()
-        || states.iter().zip(&plan.states).any(|(actual, recorded)| {
-            state_key::<O::Stop>(system, actual).ok() != state_key::<O::Stop>(system, recorded).ok()
-        })
-        || distribution::key(system, &scenarios, u64::MAX).ok()
-            != distribution::key(system, &plan.scenarios, u64::MAX).ok()
-    {
-        return Err(PlanSearchError::ReplayRejected(
+    let different_support = || {
+        PlanSearchError::ReplayRejected(
             "the recorded probabilistic support differs from native replay",
-        ));
+        )
+    };
+    if states.len() != plan.states.len() {
+        return Err(different_support());
+    }
+    for (actual, recorded) in states.iter().zip(&plan.states) {
+        if state_key(system, actual)? != state_key(system, recorded)? {
+            return Err(different_support());
+        }
+    }
+    let support_key = |support: &[super::PlanScenario]| {
+        use distribution::DistributionKeyError;
+        distribution::key(system, support, None).map_err(|error| match error {
+            DistributionKeyError::Encoding(original) => PlanSearchError::Encoding(original),
+            DistributionKeyError::Capacity { requested } => {
+                PlanSearchError::NativeKeyStorage(filament_exact::IdentityCopyError::Capacity {
+                    requested,
+                })
+            }
+            DistributionKeyError::Limit => unreachable!("replay has no support-key envelope"),
+        })
+    };
+    if support_key(&scenarios)? != support_key(&plan.scenarios)? {
+        return Err(different_support());
     }
     if !u64::try_from(steps.len()).is_ok_and(|length| lengths.contains(length)) {
         return Err(PlanSearchError::ReplayRejected(

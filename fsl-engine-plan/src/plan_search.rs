@@ -666,7 +666,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         scenarios: &[PlanScenario],
     ) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
         let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
-        distribution::key(self.system, scenarios, bound).map_err(|error| match error {
+        distribution::key(self.system, scenarios, Some(bound)).map_err(|error| match error {
             distribution::DistributionKeyError::Encoding(original) => {
                 Stop::Error(PlanSearchError::Encoding(original))
             }

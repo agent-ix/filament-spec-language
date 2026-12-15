@@ -429,20 +429,20 @@ pub(crate) fn canonicalize_scenario<T>(
 pub(crate) fn key(
     system: &ModelSystem<'_>,
     scenarios: &[PlanScenario],
-    bound: u64,
+    bound: Option<u64>,
 ) -> Result<Vec<u8>, DistributionKeyError> {
     use fsl_foundation::native_allocation::try_grow_vec;
 
-    fn append(output: &mut Vec<u8>, bytes: &[u8], bound: u64) -> Result<(), DistributionKeyError> {
+    fn append(
+        output: &mut Vec<u8>,
+        bytes: &[u8],
+        bound: Option<u64>,
+    ) -> Result<(), DistributionKeyError> {
         let length = u64::try_from(bytes.len()).map_err(|_| DistributionKeyError::Capacity {
             requested: bytes.len(),
         })?;
-        let needed = u64::try_from(output.len())
-            .ok()
-            .and_then(|used| used.checked_add(8))
-            .and_then(|used| used.checked_add(length))
-            .ok_or(DistributionKeyError::Limit)?;
-        if needed > bound {
+        let needed = output.len() as u128 + 8 + u128::from(length);
+        if bound.is_some_and(|bound| needed > u128::from(bound)) {
             return Err(DistributionKeyError::Limit);
         }
         let additional = bytes

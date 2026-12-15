@@ -1037,6 +1037,97 @@ fn search_and_replay_keep_the_original_identity_byte_allowance() {
     }
 }
 
+/// Actual probabilistic replay distinguishes the supplied state's encoder
+/// refusal from a successfully encoded support that differs.
+#[test]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FSpec-FR-809-AC-1")]
+fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_engine_plan::plan_search::{PlanOutcome, PlanScenario, ReportedPlan};
+    use fsl_foundation::diagnostic::EncodingRefusal;
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+
+    let world = |key| {
+        World::with_profiles(
+            Domain {
+                package: "example/plan-probabilistic-try",
+                object: "Device",
+                population: "devices",
+                document: filament_specification::published_file(
+                    "proposals/planning-v1/fixtures/probabilistic-try/model.semantic-ir.json",
+                )
+                .expect("the published random model")
+                .to_vec(),
+            },
+            "random M::Device::try(ok) ~ { true: 1, false: 1 };\n\
+             post Try using p on M::Device::try { self.done = (pre(self.done) or ok) }\n\
+             post Retry using p on M::Device::retry { self.done }\n\
+             type Lengths = Int[0,0]; synthesis Reach using p grammar M::Device domain Lengths satisfies { true };\n",
+            "filament.temporal.infinite-trace/v1",
+            "profile p = \"filament.model.complete/v1\";",
+            "model-steps",
+            &[],
+            &[(key, json!({"done":{"boolean":false},"broken":{"boolean":false}}))],
+        )
+    };
+    let original = world("c");
+    let alternate_key = "device-with-a-longer-original-object-identity";
+    let alternate = world(alternate_key);
+    let actual_system = world_system(&original);
+    let alternate_system =
+        ModelSystem::new(alternate.subject(&[alternate_key], UNLIMITED).simulation).unwrap();
+    let initial = actual_system.try_initial().unwrap().remove(0);
+    let wrong = alternate_system.try_initial().unwrap().remove(0);
+    let wide = IdentityLimits {
+        input_bytes: u64::MAX,
+    };
+    let bound = u64::try_from(actual_system.state_key(&initial, wide).unwrap().0.len()).unwrap();
+    let wrong_key = actual_system.state_key(&wrong, wide).unwrap().0;
+    assert!(u64::try_from(wrong_key.len()).unwrap() > bound);
+    let system = actual_system.with_identity_limits(IdentityLimits { input_bytes: bound });
+    let synthesis = &original.package.checker_record().syntheses()[0];
+    let mut rules =
+        CheckedPlanReader::new(&original.package, synthesis, &system, vec![], UNLIMITED).unwrap();
+    assert!(rules.probabilistic());
+    let plan = ReportedPlan {
+        states: vec![initial.clone()],
+        scenarios: vec![PlanScenario {
+            outcomes: vec![PlanOutcome {
+                state: initial,
+                probability: integer(1),
+                monitors: Vec::new(),
+            }],
+        }],
+        steps: Vec::new(),
+    };
+    let mut replay = |plan: &ReportedPlan<PlanStep>| {
+        fsl_engine_plan::plan_search::replay::replay(
+            &system,
+            &NativePlanOperations,
+            &mut rules,
+            plan,
+            PlanLengths::new(0, 0).unwrap(),
+            ObjectiveKind::StepSum,
+        )
+    };
+    assert_eq!(replay(&plan).unwrap(), integer(0));
+    for replace_support in [false, true] {
+        let mut altered = plan.clone();
+        if replace_support {
+            altered.scenarios[0].outcomes[0].state = wrong.clone();
+        } else {
+            altered.states[0] = wrong.clone();
+        }
+        let received = replay(&altered);
+        let Err(PlanSearchError::Encoding(EncodingRefusal::Limit(limit))) = received else {
+            panic!("the recorded state or support preserves the original refusal: {received:?}");
+        };
+        assert_eq!(limit.setting().name(), "identity.input_bytes");
+        assert_eq!(limit.configured_bound(), bound);
+        assert!(limit.actual() > u128::from(bound));
+    }
+}
+
 /// FSpec FR-801-AC-8 and FR-1012-AC-6: the canonical exploration pins the
 /// counts of a stopped search, with no plan.
 #[test]
