@@ -458,4 +458,38 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
         ),
         "a program row must not replace its missing dependency clock row"
     );
+
+    wire.package = ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap();
+    wire.dependencies[0].refinement_internals =
+        Some(vec![filament_contract_model::CheckedRefinementInternal {
+            refinement: "Absent".into(),
+            internal: vec![],
+        }]);
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error,
+            ReplayRefusal::RefinementInternals { ref pointer, .. } if pointer.starts_with("/dependencies/0/refinement_internals"))),
+        "the dependency's original native refinement-list refusal must not disappear"
+    );
+
+    wire.dependencies[0].refinement_internals = None;
+    let mut wrong_mode: serde_json::Value = serde_json::from_slice(&site.package).unwrap();
+    let function = wrong_mode["semantic_graph"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["node_tag"] == "function")
+        .expect("the temporal/state package emits functions");
+    function["check_mode"] = serde_json::json!("invalid-mode");
+    wire.package = ReplayPackage::read(
+        &serde_json::to_vec(&wrong_mode).unwrap(),
+        ReplayLimits::default().input_bytes,
+    )
+    .unwrap();
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error,
+            ReplayRefusal::Request(ReplayRequestRefusal::PackageMember { cause: PackageMemberCause::CheckModeMismatch, .. }))),
+        "original recorded function modes must still be checked"
+    );
 }
