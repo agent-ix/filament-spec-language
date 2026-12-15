@@ -618,7 +618,7 @@ pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
 pub use outcome::{
     read_protocol_step, read_protocol_step_owned, read_protocol_step_owned_with_budget,
-    ProtocolWireStep,
+    ProtocolStepReadContext, ProtocolWireStep,
 };
 pub use reference_codec::admit_native_value_bytes;
 pub use reference_codec::clone_recording_json_with_budget;
@@ -1299,7 +1299,7 @@ pub use model_check::identity::{
 };
 pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
-    ModelCheckItem, OwnedCheckItem, Translation,
+    ModelCheckInstanceContext, ModelCheckItem, OwnedCheckItem, Translation,
 };
 pub use model_check::limits::{meter_bound, DEFAULT_WITNESS_SEED};
 pub use model_check::outcome::{

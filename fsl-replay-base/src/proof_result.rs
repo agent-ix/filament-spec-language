@@ -3398,6 +3398,7 @@ impl<A> TerminalStorage<A> {
         self.value
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// Move the terminal value through an in-crate settlement while retaining
     /// every other record field, including original replay and diagnostic owners.
@@ -3431,6 +3432,7 @@ impl<A> TerminalStorage<A> {
         self.warnings.copy_bytes().saturating_add(cross_check_bytes)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// Retain the warnings established by the model-check settlement.
     #[implements("FR-226-AC-6")]
@@ -3440,6 +3442,7 @@ impl<A> TerminalStorage<A> {
     }
     );
 
+    #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// Forward the original admitted load-buffering warning source.
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
@@ -3455,6 +3458,7 @@ impl<A> TerminalStorage<A> {
         self.warnings.retained_len()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// Move the admitted stream into this native settlement without cloning pairs.
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
@@ -3473,6 +3477,7 @@ impl<A> TerminalStorage<A> {
         self.verdict_cancellation
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// Preserve actual native phase authority independently of stream status.
     #[implements("FR-226-AC-13")]

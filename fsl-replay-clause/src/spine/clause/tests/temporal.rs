@@ -4273,10 +4273,12 @@ fn item_path_reemits_in(library: &str) {
     let cancel = filament_exact::Cancel::new();
     let with = item.instances_for(
         fsl_package::provide_package,
-        &subject,
-        &system,
-        &selections,
-        &cancel,
+        fsl_replay_base::model_check::item::ModelCheckInstanceContext {
+            subject: &subject,
+            system: &system,
+            temporal_clock_selections: &selections,
+            cancel: &cancel,
+        },
         SubjectKind::Ordinary,
         64,
     );
@@ -4287,10 +4289,12 @@ fn item_path_reemits_in(library: &str) {
     );
     let without = item.instances_for(
         fsl_package::provide_package,
-        &subject,
-        &system,
-        &[],
-        &cancel,
+        fsl_replay_base::model_check::item::ModelCheckInstanceContext {
+            subject: &subject,
+            system: &system,
+            temporal_clock_selections: &[],
+            cancel: &cancel,
+        },
         SubjectKind::Ordinary,
         64,
     );
