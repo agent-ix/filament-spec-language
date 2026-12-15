@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Context-bound analyze persistence through the existing native result readers.
 
+mod induction;
 #[cfg(test)]
 mod recording_failure_tests;
 
@@ -1453,6 +1454,15 @@ impl<'a> AnalyzeReadContext<'a> {
             ) {
                 return Err(AnalyzeReadError::Unsupported("/items/certified-proof"));
             }
+            if provider.supports_induction()
+                && kind == "value-validity"
+                && matches!(record.value(), TerminalValue::Proved { .. })
+            {
+                let target = self.value_target(&read, expected)?;
+                if target.induction().is_some() && !target.check_induction_proof() {
+                    return Err(AnalyzeReadError::Context("/items/record/result"));
+                }
+            }
             if let TerminalValue::Refuted = record.value() {
                 if kind != "value-validity"
                     || read
@@ -1554,7 +1564,40 @@ impl<'a> AnalyzeReadContext<'a> {
     }
 
     #[ix_trace_rs::string_edge]
-    #[implements("FR-621-AC-34")]
+    #[implements("FSpec-FR-833-AC-11")]
+    fn value_target(
+        &self,
+        item: &ReadItem,
+        expected: &Value,
+    ) -> Result<fsl_replay::value_check::ValueTarget<'_>, AnalyzeReadError> {
+        let request = fsl_replay::planner::read_premise_item(expected)?;
+        let name = item
+            .claim_name
+            .as_deref()
+            .ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
+        Ok(match &self.inputs.package {
+            Package::Source(package) => {
+                fsl_replay::value_check::ValueTarget::select(package, name, &request.key.claim)
+                    .map_err(|error| AnalyzeReadError::SourceTarget(Box::new(error)))?
+            }
+            Package::Admitted(_, _, _, native) => {
+                let function = fsl_package::AnalysisView::value_function(*native, name)
+                    .ok_or(AnalyzeReadError::Context("/items/replay/target"))?;
+                fsl_replay::value_check::ValueTarget::select_package(
+                    native,
+                    &function,
+                    &request.key.claim,
+                )
+                .map_err(|error| AnalyzeReadError::PackageTarget(Box::new(error)))?
+            }
+        }
+        .with_limits(fsl_replay::AccountingLimits(
+            self.inputs.limits.subject.meter,
+        )))
+    }
+
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-621-AC-34", "FSpec-FR-833-AC-11")]
     fn replay_assignment(
         &self,
         item: &ReadItem,
@@ -1574,33 +1617,11 @@ impl<'a> AnalyzeReadContext<'a> {
         if replay.len() != 2
             || target.len() != 1
             || target.get("function").and_then(Value::as_str) != item.claim_name.as_deref()
+            || replay.get("reproduced").and_then(Value::as_bool) != Some(true)
         {
             return Err(AnalyzeReadError::Context("/items/replay/target"));
         }
-        let request = fsl_replay::planner::read_premise_item(expected)?;
-        let name = item
-            .claim_name
-            .as_deref()
-            .ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
-        let target = match &self.inputs.package {
-            Package::Source(package) => {
-                fsl_replay::value_check::ValueTarget::select(package, name, &request.key.claim)
-                    .map_err(|error| AnalyzeReadError::SourceTarget(Box::new(error)))?
-            }
-            Package::Admitted(_, _, _, native) => {
-                let function = fsl_package::AnalysisView::value_function(*native, name)
-                    .ok_or(AnalyzeReadError::Context("/items/replay/target"))?;
-                fsl_replay::value_check::ValueTarget::select_package(
-                    native,
-                    &function,
-                    &request.key.claim,
-                )
-                .map_err(|error| AnalyzeReadError::PackageTarget(Box::new(error)))?
-            }
-        }
-        .with_limits(fsl_replay::AccountingLimits(
-            self.inputs.limits.subject.meter,
-        ));
+        let target = self.value_target(item, expected)?;
         let found = item
             .counterexample
             .as_ref()
@@ -1609,6 +1630,9 @@ impl<'a> AnalyzeReadContext<'a> {
             .structural_value(found)
             .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?;
         let assignments = fsl_replay::read_assignment_counterexample(&structural)?;
+        if let Some(obligation) = target.induction() {
+            return induction::replay(&target, obligation, assignments, self.cancel, remaining);
+        }
         if assignments.len() != target.parameters().len() {
             return Err(AnalyzeReadError::Context("/items/counterexample/values"));
         }
@@ -1617,16 +1641,7 @@ impl<'a> AnalyzeReadContext<'a> {
             if assignment.parameter != parameter.node() {
                 return Err(AnalyzeReadError::Context("/items/counterexample/parameter"));
             }
-            values.push(match &assignment.value {
-                fsl_replay::WitnessValue::Boolean(value) => filament_exact::Value::Boolean(*value),
-                fsl_replay::WitnessValue::Integer(value) => {
-                    filament_exact::Value::Integer((*value).into())
-                }
-                fsl_replay::WitnessValue::ExactInteger(value) => {
-                    filament_exact::Value::Integer(value.clone())
-                }
-                _ => return Err(AnalyzeReadError::Unsupported("/items/counterexample/value")),
-            });
+            values.push(assignment_value(&assignment.value)?);
         }
         let (verdict, cases) = target
             .evaluate_with_case_budget(&values, self.cancel, *remaining)
@@ -1652,18 +1667,9 @@ impl<'a> AnalyzeReadContext<'a> {
         if exhausted {
             return Err(AnalyzeReadError::ReplayLimit);
         }
-        if reproduced.is_none()
-            || item
-                .replay
-                .as_ref()
-                .and_then(|replay| replay["reproduced"].as_bool())
-                != Some(true)
-        {
-            return Err(AnalyzeReadError::Context("/items/replay"));
-        }
         let reproduced = reproduced.ok_or(AnalyzeReadError::Context("/items/replay"))?;
         Ok(fsl_analyze::value_check::ValueCounterexample {
-            claim: request.key.claim,
+            claim: target.claim().clone(),
             parameters: target
                 .parameters()
                 .iter()
@@ -1671,6 +1677,21 @@ impl<'a> AnalyzeReadContext<'a> {
                 .collect(),
             reproduced,
         })
+    }
+}
+
+fn assignment_value(
+    value: &fsl_replay::WitnessValue,
+) -> Result<filament_exact::Value, AnalyzeReadError> {
+    match value {
+        fsl_replay::WitnessValue::Boolean(value) => Ok(filament_exact::Value::Boolean(*value)),
+        fsl_replay::WitnessValue::Integer(value) => {
+            Ok(filament_exact::Value::Integer((*value).into()))
+        }
+        fsl_replay::WitnessValue::ExactInteger(value) => {
+            Ok(filament_exact::Value::Integer(value.clone()))
+        }
+        _ => Err(AnalyzeReadError::Unsupported("/items/counterexample/value")),
     }
 }
 
