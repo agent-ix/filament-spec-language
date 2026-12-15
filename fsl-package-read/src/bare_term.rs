@@ -2021,6 +2021,7 @@ pub(crate) fn declaration_index(
 /// # Errors
 /// The first original native comparison/work refusal or count overflow.
 #[implements("FR-226-AC-13")]
+#[implements("FR-940-AC-67")]
 pub(crate) fn declaration_index_with(
     package: &filament_contract_model::CheckedPackageV2,
     node: &CheckedNodeId,
@@ -2031,6 +2032,7 @@ pub(crate) fn declaration_index_with(
 }
 
 #[implements("FR-226-AC-13")]
+#[implements("FR-940-AC-67")]
 fn declaration_index_using(
     package: &filament_contract_model::CheckedPackageV2,
     node: &CheckedNodeId,
