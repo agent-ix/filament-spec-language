@@ -145,4 +145,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         "P-11",
         "fsl_replay_certificate_check::hybrid_replay::class::polynomial_class_gap",
     ),
+    call(
+        "P-12",
+        "fsl_replay_certificate_check::certificate::subject::subject_simulation",
+    ),
 ];
