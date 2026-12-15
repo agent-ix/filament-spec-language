@@ -294,7 +294,7 @@ fn settle_model_item_inner(
                 } else {
                     fsl_replay::settle_model_check(outcome, settlement, owner)
                 };
-                let mut record = match record {
+                let record = match record {
                     Ok(record) => record,
                     Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
                 };
@@ -614,7 +614,7 @@ where
                         outcome, settlement, owner,
                     )
                 };
-                let mut record = match record {
+                let record = match record {
                     Ok(record) => record,
                     Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
                 };

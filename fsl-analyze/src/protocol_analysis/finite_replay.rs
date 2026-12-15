@@ -547,8 +547,7 @@ fn refute_package<'a>(
     }
     let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
     let wire = record
-        .counterexample
-        .as_deref()
+        .counterexample()
         .and_then(|_| over_reference(run.simulation(), &trace.protocol, &trace.over))
         .map(|over| ProtocolWire {
             protocol: trace.protocol,
