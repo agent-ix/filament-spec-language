@@ -31,6 +31,18 @@ impl Drop for Reservation<'_> {
 }
 
 impl Resident {
+    /// A nested discovery index uses its own directory and cursor while the
+    /// outer files are idle. It reuses the transfer area and transient paths.
+    #[implements("FR-126-AC-35")]
+    pub fn nested_index_bytes() -> u64 {
+        (size_of::<SeenSet>()
+            + size_of::<Option<Scratch>>()
+            + size_of::<usize>()
+            + size_of::<Reservation<'_>>()
+            + std::env::temp_dir().capacity()
+            + super::DIRECTORY_BYTES) as u64
+    }
+
     /// Fixed resident bytes of a bounded store pair, including its resize file,
     /// state-key spool, file cursors, and the largest pair of live scratch paths.
     /// Both container capacities remain zero for the entire bounded run.
@@ -78,7 +90,7 @@ impl Resident {
     pub fn try_reserve(&self, bytes: u64) -> Option<Reservation<'_>> {
         let before = self
             .held
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 used.checked_add(bytes)
                     .filter(|total| self.ceiling.is_none_or(|limit| *total <= limit))
             })

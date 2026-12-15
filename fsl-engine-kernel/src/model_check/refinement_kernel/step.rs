@@ -14,6 +14,10 @@
 //! mapped post-state may take, and the set after it is the union of the
 //! accepted ones.
 
+mod closure;
+use crate::model_check::refusal::ModelCheckRefusal;
+pub use closure::ClosureSearch;
+use closure::{protocol_closure_traces, ClosureError};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_exact::{ObjectReference, Value};
@@ -23,7 +27,7 @@ use fsl_eval::simulation::model::{
     operation_identity_text, AbstractApplication, Judgement, ModelFinding, ModelSimState,
     ModelSystem, Rejection, ResolvedStep, RowReading,
 };
-use fsl_eval::simulation::protocol::{ProtocolRefusal, StepKind};
+use fsl_eval::simulation::protocol::StepKind;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
@@ -380,7 +384,8 @@ pub fn check_protocol_initial_with_transition_limit(
     max_transitions: u64,
     already_consumed: u64,
     retained: Option<&Budget>,
-) -> Result<StepResult, ProtocolRefusal> {
+    search: ClosureSearch<'_>,
+) -> Result<StepResult, ModelCheckRefusal> {
     let verdict = check_initial(
         refinement,
         concrete_system,
@@ -406,7 +411,7 @@ pub fn check_protocol_initial_with_transition_limit(
         };
     let mut roots = Vec::new();
     for candidate in protocol.initial() {
-        let candidate = candidate?;
+        let candidate = candidate.map_err(ModelCheckRefusal::Protocol)?;
         let Some(state) = protocol.model_state(&candidate) else {
             return Ok(StepResult {
                 verdict: fault("candidate-belongs-to-admitted-system"),
@@ -431,11 +436,13 @@ pub fn check_protocol_initial_with_transition_limit(
         max_transitions.saturating_sub(already_consumed),
         max_transitions,
         retained,
+        search,
     ) {
         Ok(closure) => closure,
-        Err(verdict) => {
+        Err(ClosureError::Storage(error)) => return Err(error.into()),
+        Err(ClosureError::Verdict(verdict)) => {
             return Ok(StepResult {
-                verdict,
+                verdict: *verdict,
                 abstract_successors: 0,
             })
         }
@@ -482,7 +489,8 @@ pub fn check_protocol_step_with_transition_limit(
     max_transitions: u64,
     already_consumed: u64,
     retained: Option<&Budget>,
-) -> StepResult {
+    search: ClosureSearch<'_>,
+) -> Result<StepResult, ModelCheckRefusal> {
     let row = step
         .transition
         .and_then(|transition| step_row(refinement, transition));
@@ -505,14 +513,14 @@ pub fn check_protocol_step_with_transition_limit(
             StepVerdict::Fails(failure)
                 if matches!(failure.as_ref(), RefinementFailure::AbstractStepRejected { .. })
         ) {
-            return StepResult {
+            return Ok(StepResult {
                 verdict: fails(RefinementFailure::NoAbstractMatch {
                     position: step.position,
                 }),
                 abstract_successors: model_result.abstract_successors,
-            };
+            });
         }
-        return model_result;
+        return Ok(model_result);
     };
     let row = step
         .transition
@@ -530,6 +538,7 @@ pub fn check_protocol_step_with_transition_limit(
             max_transitions,
             already_consumed,
             retained,
+            search,
         );
     }
     if protocol_node {
@@ -545,6 +554,7 @@ pub fn check_protocol_step_with_transition_limit(
             max_transitions,
             already_consumed,
             retained,
+            search,
         );
     }
     // In a protocol refinement, each protocol candidate already identifies
@@ -558,10 +568,10 @@ pub fn check_protocol_step_with_transition_limit(
         )
     {
         post.abstract_protocol_states = pre.abstract_protocol_states.clone();
-        return StepResult {
+        return Ok(StepResult {
             verdict: passes(*post, Taken::Stutter),
             abstract_successors: model_result.abstract_successors,
-        };
+        });
     }
     let accepted = match *taken {
         Taken::Abstract(accepted) => accepted,
@@ -570,20 +580,20 @@ pub fn check_protocol_step_with_transition_limit(
             .filter_map(|step| step.transition)
             .collect(),
         _ => {
-            return StepResult {
+            return Ok(StepResult {
                 verdict: fault("a-model-operation-row-yields-model-transitions"),
                 abstract_successors: model_result.abstract_successors,
-            };
+            });
         }
     };
     let visible_key =
         match abstract_system.state_key_of(&visible_part(refinement, &post.abstract_states[0])) {
             Ok((key, _)) => key,
             Err(_) => {
-                return StepResult {
+                return Ok(StepResult {
                     verdict: fault("mapped-state-encodes"),
                     abstract_successors: model_result.abstract_successors,
-                };
+                });
             }
         };
     let mut matching = Vec::new();
@@ -592,10 +602,10 @@ pub fn check_protocol_step_with_transition_limit(
         let expansion = match protocol.successors(before) {
             Ok(expansion) => expansion,
             Err(_) => {
-                return StepResult {
+                return Ok(StepResult {
                     verdict: fault("protocol-expansion"),
                     abstract_successors: count,
-                };
+                });
             }
         };
         count = count.saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
@@ -608,18 +618,18 @@ pub fn check_protocol_step_with_transition_limit(
                 continue;
             }
             let Some(state) = protocol.model_state(&candidate) else {
-                return StepResult {
+                return Ok(StepResult {
                     verdict: fault("candidate-belongs-to-admitted-system"),
                     abstract_successors: count,
-                };
+                });
             };
             let Ok((key, _)) =
                 abstract_system.state_key_of(&visible_part(refinement, state.state()))
             else {
-                return StepResult {
+                return Ok(StepResult {
                     verdict: fault("protocol-model-state-encodes"),
                     abstract_successors: count,
-                };
+                });
             };
             if key == visible_key {
                 match make_protocol_trace(
@@ -630,10 +640,10 @@ pub fn check_protocol_step_with_transition_limit(
                 ) {
                     Ok(trace) => matching.push(trace),
                     Err(verdict) => {
-                        return StepResult {
+                        return Ok(StepResult {
                             verdict: *verdict,
                             abstract_successors: count,
-                        };
+                        });
                     }
                 }
             }
@@ -649,13 +659,15 @@ pub fn check_protocol_step_with_transition_limit(
         remaining_transitions,
         max_transitions,
         retained,
+        search,
     ) {
         Ok(closure) => closure,
-        Err(verdict) => {
-            return StepResult {
+        Err(ClosureError::Storage(error)) => return Err(error.into()),
+        Err(ClosureError::Verdict(verdict)) => {
+            return Ok(StepResult {
                 verdict: *verdict,
                 abstract_successors: count,
-            };
+            });
         }
     };
     count = count.saturating_add(closure_count);
@@ -669,29 +681,29 @@ pub fn check_protocol_step_with_transition_limit(
             == protocol.state_key(earlier).ok().map(|(key, _)| key)
     });
     if candidates.is_empty() {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fails(RefinementFailure::NoAbstractMatch {
                 position: step.position,
             }),
             abstract_successors: count,
-        };
+        });
     }
     let mut model_states = Vec::with_capacity(candidates.len());
     for candidate in &candidates {
         let Some(state) = protocol.model_state(candidate) else {
-            return StepResult {
+            return Ok(StepResult {
                 verdict: fault("candidate-belongs-to-admitted-system"),
                 abstract_successors: count,
-            };
+            });
         };
         model_states.push(state.state().clone());
     }
     post.abstract_states = model_states;
     post.abstract_protocol_states = candidates;
-    StepResult {
+    Ok(StepResult {
         verdict: passes(*post, Taken::ProtocolPathRefs(paths)),
         abstract_successors: count,
-    }
+    })
 }
 
 #[allow(
@@ -710,22 +722,23 @@ fn check_protocol_any_step(
     max_transitions: u64,
     already_consumed: u64,
     retained: Option<&Budget>,
-) -> StepResult {
+    search: ClosureSearch<'_>,
+) -> Result<StepResult, ModelCheckRefusal> {
     let mapped = match post.abstract_states.first() {
         Some(state) => state,
         None => {
-            return StepResult {
+            return Ok(StepResult {
                 verdict: fault("a-mapped-post-state-exists"),
                 abstract_successors: count,
-            };
+            });
         }
     };
     let visible = visible_part(refinement, mapped);
     let Ok((visible_key, _)) = abstract_system.state_key_of(&visible) else {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fault("mapped-state-encodes"),
             abstract_successors: count,
-        };
+        });
     };
     let pre_visible = pre
         .abstract_states
@@ -740,10 +753,10 @@ fn check_protocol_any_step(
             match make_protocol_trace(protocol, state.clone(), Vec::new(), Vec::new()) {
                 Ok(trace) => traces.push(trace),
                 Err(verdict) => {
-                    return StepResult {
+                    return Ok(StepResult {
                         verdict: *verdict,
                         abstract_successors: count,
-                    };
+                    });
                 }
             }
         }
@@ -754,10 +767,10 @@ fn check_protocol_any_step(
     match taken {
         Taken::Abstract(_) | Taken::CandidateSteps(_) | Taken::Stutter | Taken::Failing => {}
         Taken::Protocol(_) | Taken::ProtocolTraces(_) | Taken::ProtocolPathRefs(_) => {
-            return StepResult {
+            return Ok(StepResult {
                 verdict: fault("any-row-is-decided-before-protocol-matching"),
                 abstract_successors: count,
-            };
+            });
         }
     }
     let internal: std::collections::BTreeSet<&str> =
@@ -766,10 +779,10 @@ fn check_protocol_any_step(
         let expansion = match protocol.successors(before) {
             Ok(expansion) => expansion,
             Err(_) => {
-                return StepResult {
+                return Ok(StepResult {
                     verdict: fault("protocol-expansion"),
                     abstract_successors: count,
-                };
+                });
             }
         };
         count = count.saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
@@ -781,18 +794,18 @@ fn check_protocol_any_step(
                 continue;
             }
             let Some(state) = protocol.model_state(&candidate) else {
-                return StepResult {
+                return Ok(StepResult {
                     verdict: fault("candidate-belongs-to-admitted-system"),
                     abstract_successors: count,
-                };
+                });
             };
             let Ok((key, _)) =
                 abstract_system.state_key_of(&visible_part(refinement, state.state()))
             else {
-                return StepResult {
+                return Ok(StepResult {
                     verdict: fault("protocol-model-state-encodes"),
                     abstract_successors: count,
-                };
+                });
             };
             if key == visible_key {
                 match make_protocol_trace(
@@ -803,10 +816,10 @@ fn check_protocol_any_step(
                 ) {
                     Ok(trace) => seeds.push(trace),
                     Err(verdict) => {
-                        return StepResult {
+                        return Ok(StepResult {
                             verdict: *verdict,
                             abstract_successors: count,
-                        };
+                        });
                     }
                 }
             }
@@ -822,13 +835,15 @@ fn check_protocol_any_step(
         remaining_transitions,
         max_transitions,
         retained,
+        search,
     ) {
         Ok(closure) => closure,
-        Err(verdict) => {
-            return StepResult {
+        Err(ClosureError::Storage(error)) => return Err(error.into()),
+        Err(ClosureError::Verdict(verdict)) => {
+            return Ok(StepResult {
                 verdict: *verdict,
                 abstract_successors: count,
-            };
+            });
         }
     };
     count = count.saturating_add(closure_count);
@@ -842,20 +857,20 @@ fn check_protocol_any_step(
             == protocol.state_key(earlier).ok().map(|(key, _)| key)
     });
     if candidates.is_empty() {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fails(RefinementFailure::NoAbstractMatch {
                 position: step.position,
             }),
             abstract_successors: count,
-        };
+        });
     }
     let mut model_states = Vec::with_capacity(candidates.len());
     for candidate in &candidates {
         let Some(state) = protocol.model_state(candidate) else {
-            return StepResult {
+            return Ok(StepResult {
                 verdict: fault("candidate-belongs-to-admitted-system"),
                 abstract_successors: count,
-            };
+            });
         };
         model_states.push(state.state().clone());
     }
@@ -866,15 +881,15 @@ fn check_protocol_any_step(
         .filter(|path| !path.seed.transitions.is_empty() || path.tail.is_some())
         .collect();
     if stuttered && traces.is_empty() {
-        return StepResult {
+        return Ok(StepResult {
             verdict: passes(post, Taken::Stutter),
             abstract_successors: count,
-        };
+        });
     }
-    StepResult {
+    Ok(StepResult {
         verdict: passes(post, Taken::ProtocolPathRefs(traces)),
         abstract_successors: count,
-    }
+    })
 }
 
 #[allow(
@@ -893,18 +908,19 @@ fn check_protocol_node_step(
     max_transitions: u64,
     already_consumed: u64,
     retained: Option<&Budget>,
-) -> StepResult {
+    search: ClosureSearch<'_>,
+) -> Result<StepResult, ModelCheckRefusal> {
     let Some(transition) = step.transition else {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fault("a-protocol-node-row-has-a-concrete-transition"),
             abstract_successors: count,
-        };
+        });
     };
     let Some(row) = step_row(refinement, transition) else {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fault("a-protocol-node-row-has-a-concrete-transition"),
             abstract_successors: count,
-        };
+        });
     };
     let StepTarget::Node {
         protocol: target_protocol,
@@ -912,29 +928,29 @@ fn check_protocol_node_step(
         arguments: _,
     } = super::read::step_target(row)
     else {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fault("a-protocol-node-row-names-a-node"),
             abstract_successors: count,
-        };
+        });
     };
     if target_protocol.rsplit("::").next() != Some(protocol.protocol_name()) {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fault("a-node-row-names-the-selected-protocol"),
             abstract_successors: count,
-        };
+        });
     }
     let Some(application) = transition.applied_application() else {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fault("protocol-node-arguments-require-an-applied-operation"),
             abstract_successors: count,
-        };
+        });
     };
     let Ok(Some(resolved)) = concrete_system.resolve_step(&pre.concrete, application, step.post)
     else {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fault("a-protocol-node-row-resolves-its-concrete-step"),
             abstract_successors: count,
-        };
+        });
     };
     let (evaluated, soft) = match evaluate_node_arguments(
         refinement,
@@ -947,49 +963,49 @@ fn check_protocol_node_step(
     ) {
         Ok(result) => result,
         Err(verdict) => {
-            return StepResult {
+            return Ok(StepResult {
                 verdict,
                 abstract_successors: count,
-            };
+            });
         }
     };
     if let Some(verdict) = soft.first() {
-        return StepResult {
+        return Ok(StepResult {
             verdict,
             abstract_successors: count,
-        };
+        });
     }
     let Some(evaluated) = evaluated else {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fault("a-protocol-node-row-arguments-resolve"),
             abstract_successors: count,
-        };
+        });
     };
     let visible = post
         .abstract_states
         .first()
         .map(|state| visible_part(refinement, state));
     let Some(visible) = visible else {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fault("a-mapped-post-state-exists"),
             abstract_successors: count,
-        };
+        });
     };
     let Ok((visible_key, _)) = abstract_system.state_key_of(&visible) else {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fault("mapped-state-encodes"),
             abstract_successors: count,
-        };
+        });
     };
     let mut matching = Vec::new();
     for before in &pre.abstract_protocol_states {
         let expansion = match protocol.successors(before) {
             Ok(expansion) => expansion,
             Err(_) => {
-                return StepResult {
+                return Ok(StepResult {
                     verdict: fault("protocol-expansion"),
                     abstract_successors: count,
-                };
+                });
             }
         };
         count = count.saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
@@ -1005,18 +1021,18 @@ fn check_protocol_node_step(
                 continue;
             }
             let Some(state) = protocol.model_state(&candidate) else {
-                return StepResult {
+                return Ok(StepResult {
                     verdict: fault("candidate-belongs-to-admitted-system"),
                     abstract_successors: count,
-                };
+                });
             };
             let Ok((key, _)) =
                 abstract_system.state_key_of(&visible_part(refinement, state.state()))
             else {
-                return StepResult {
+                return Ok(StepResult {
                     verdict: fault("protocol-model-state-encodes"),
                     abstract_successors: count,
-                };
+                });
             };
             if key == visible_key {
                 match make_protocol_trace(
@@ -1027,10 +1043,10 @@ fn check_protocol_node_step(
                 ) {
                     Ok(trace) => matching.push(trace),
                     Err(verdict) => {
-                        return StepResult {
+                        return Ok(StepResult {
                             verdict: *verdict,
                             abstract_successors: count,
-                        };
+                        });
                     }
                 }
             }
@@ -1046,13 +1062,15 @@ fn check_protocol_node_step(
         remaining_transitions,
         max_transitions,
         retained,
+        search,
     ) {
         Ok(closure) => closure,
-        Err(verdict) => {
-            return StepResult {
+        Err(ClosureError::Storage(error)) => return Err(error.into()),
+        Err(ClosureError::Verdict(verdict)) => {
+            return Ok(StepResult {
                 verdict: *verdict,
                 abstract_successors: count,
-            };
+            });
         }
     };
     count = count.saturating_add(closure_count);
@@ -1066,29 +1084,29 @@ fn check_protocol_node_step(
             == protocol.state_key(earlier).ok().map(|(key, _)| key)
     });
     if candidates.is_empty() {
-        return StepResult {
+        return Ok(StepResult {
             verdict: fails(RefinementFailure::NoAbstractMatch {
                 position: step.position,
             }),
             abstract_successors: count,
-        };
+        });
     }
     let mut model_states = Vec::with_capacity(candidates.len());
     for candidate in &candidates {
         let Some(state) = protocol.model_state(candidate) else {
-            return StepResult {
+            return Ok(StepResult {
                 verdict: fault("candidate-belongs-to-admitted-system"),
                 abstract_successors: count,
-            };
+            });
         };
         model_states.push(state.state().clone());
     }
     post.abstract_states = model_states;
     post.abstract_protocol_states = candidates;
-    StepResult {
+    Ok(StepResult {
         verdict: passes(post, Taken::ProtocolPathRefs(paths)),
         abstract_successors: count,
-    }
+    })
 }
 
 fn protocol_node_arguments_match(
@@ -1155,12 +1173,12 @@ fn protocol_closure(
     remaining_transitions: u64,
     transition_limit: u64,
     retained: Option<&Budget>,
-) -> Result<(Vec<ProtocolCandidate>, u64), StepVerdict> {
+    search: ClosureSearch<'_>,
+) -> Result<(Vec<ProtocolCandidate>, u64), ClosureError> {
     let traces = seeds
         .into_iter()
         .map(|start| make_protocol_trace(system, start, Vec::new(), Vec::new()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|verdict| *verdict)?;
+        .collect::<Result<Vec<_>, _>>()?;
     let (traces, expanded) = protocol_closure_traces(
         refinement,
         system,
@@ -1168,14 +1186,14 @@ fn protocol_closure(
         remaining_transitions,
         transition_limit,
         retained,
-    )
-    .map_err(|verdict| *verdict)?;
+        search,
+    )?;
     let mut keyed = Vec::new();
     for trace in traces {
         let candidate = trace.endpoint().clone();
         let (key, _) = system
             .state_key(&candidate)
-            .map_err(|_| fault("protocol-state-encodes"))?;
+            .map_err(|_| Box::new(fault("protocol-state-encodes")))?;
         keyed.push((key, candidate));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -1261,214 +1279,6 @@ fn charge_closure_path(
             Err(Box::new(fault("a-byte-charge-is-no-kernel-charge")))
         }
     }
-}
-
-#[implements("FR-148-AC-15")]
-#[implements("FR-148-AC-8")]
-fn protocol_closure_traces(
-    refinement: &dyn RefinementRead,
-    system: &AbstractProtocolSystem<'_>,
-    seeds: Vec<ProtocolTrace>,
-    remaining_transitions: u64,
-    transition_limit: u64,
-    retained: Option<&Budget>,
-) -> Result<
-    (
-        Vec<fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef>,
-        u64,
-    ),
-    Box<StepVerdict>,
-> {
-    let internal: std::collections::BTreeSet<&str> =
-        super::read::abstract_internal_names(refinement).collect();
-    let mut expanded = 0_u64;
-    let mut paths = Vec::new();
-    let mut expansions = std::collections::BTreeMap::<
-        Vec<u8>,
-        Vec<(
-            Vec<u8>,
-            std::sync::Arc<fsl_eval::simulation::protocol::ProtocolTransition>,
-            std::sync::Arc<ProtocolCandidate>,
-        )>,
-    >::new();
-    let mut findings = std::collections::BTreeMap::<Vec<u8>, Option<_>>::new();
-    let mut closure_states =
-        std::collections::BTreeMap::<Vec<u8>, std::sync::Arc<ProtocolCandidate>>::new();
-    let mut closure_transitions = std::collections::BTreeMap::new();
-    for seed in seeds.into_iter().map(std::sync::Arc::new) {
-        let mut known = std::collections::BTreeMap::<
-            Vec<u8>,
-            Option<
-                std::sync::Arc<
-                    fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathNode,
-                >,
-            >,
-        >::new();
-        let mut queue = std::collections::VecDeque::new();
-        let mut closure_edges = std::collections::BTreeSet::new();
-        let mut closure_paths = Vec::new();
-        let seed_candidate = seed.candidates.last().unwrap_or(&seed.start);
-        let seed_key = system
-            .state_key(seed_candidate)
-            .map_err(|_| Box::new(fault("protocol-state-encodes")))?
-            .0;
-        closure_states
-            .entry(seed_key.clone())
-            .or_insert_with(|| std::sync::Arc::new(seed_candidate.clone()));
-        known.insert(seed_key.clone(), None);
-        queue.push_back(seed_key.clone());
-        while let Some(key) = queue.pop_front() {
-            if !known.contains_key(&key) {
-                return Err(Box::new(fault("protocol-closure-queue-has-candidate")));
-            }
-            let state = known
-                .get(&key)
-                .and_then(Option::as_ref)
-                .map(|predecessor| &predecessor.candidate)
-                .or_else(|| closure_states.get(&key))
-                .ok_or_else(|| Box::new(fault("protocol-closure-queue-has-candidate")))?
-                .clone();
-            if !expansions.contains_key(&key) {
-                let expansion = system
-                    .successors(state.as_ref())
-                    .map_err(|stop| Box::new(stop_verdict(system.model(), stop)))?;
-                expanded = expanded
-                    .saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
-                if expanded > remaining_transitions {
-                    return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-                        limit: ModelCheckLimit::MaxTransitions,
-                        value: transition_limit,
-                    })));
-                }
-                let finding = expansion.findings.iter().find_map(|finding| {
-                    let ModelFinding::ContractUndetermined {
-                        transition, clause, ..
-                    } = finding
-                    else {
-                        return None;
-                    };
-                    Some((transition.clone(), clause.clone()))
-                });
-                let mut closure_successors = Vec::new();
-                for (transition, post) in expansion.successors {
-                    let Some(class) = protocol_class(system, &transition) else {
-                        continue;
-                    };
-                    if !internal.contains(class.as_str()) {
-                        continue;
-                    }
-                    let (post_key, _) = system
-                        .state_key(&post)
-                        .map_err(|_| Box::new(fault("protocol-state-encodes")))?;
-                    let transition_key = system
-                        .transition_key(&transition)
-                        .map_err(|_| Box::new(fault("protocol-transition-encodes")))?;
-                    let edge_key = (key.clone(), transition_key.clone(), post_key.clone());
-                    let shared_transition = closure_transitions
-                        .entry(edge_key)
-                        .or_insert_with(|| std::sync::Arc::new(transition))
-                        .clone();
-                    let shared_candidate = closure_states
-                        .entry(post_key.clone())
-                        .or_insert_with(|| std::sync::Arc::new(post))
-                        .clone();
-                    if u64::try_from(closure_states.len()).unwrap_or(u64::MAX)
-                        > system.model().max_candidates()
-                    {
-                        return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-                            limit: ModelCheckLimit::MaxCandidates,
-                            value: system.model().max_candidates(),
-                        })));
-                    }
-                    closure_successors.push((transition_key, shared_transition, shared_candidate));
-                }
-                findings.insert(key.clone(), finding);
-                expansions.insert(key.clone(), closure_successors);
-            }
-            let closure_finding = findings
-                .get(&key)
-                .ok_or_else(|| Box::new(fault("protocol-closure-finding-is-cached")))?;
-            if let Some((transition, clause)) = closure_finding {
-                let transition = transition.clone();
-                let clause = clause.clone();
-                let path = fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef {
-                    seed: seed.clone(),
-                    tail: known.get(&key).and_then(Clone::clone),
-                };
-                let trace = super::path::materialize_protocol_path(&path);
-                return Err(Box::new(StepVerdict::ProtocolContractUndetermined {
-                    candidate: Box::new(state.as_ref().clone()),
-                    transition,
-                    clause,
-                    trace: Box::new(trace),
-                }));
-            }
-            let closure_successors = expansions
-                .get(&key)
-                .ok_or_else(|| Box::new(fault("protocol-closure-expansion-is-cached")))?;
-            for (transition_key, transition, post_candidate) in closure_successors {
-                let post_key = system
-                    .state_key(post_candidate.as_ref())
-                    .map_err(|_| Box::new(fault("protocol-state-encodes")))?
-                    .0;
-                if known.contains_key(&post_key) {
-                    if !closure_edges.insert((
-                        key.clone(),
-                        transition_key.clone(),
-                        post_key.clone(),
-                    )) {
-                        continue;
-                    }
-                    closure_paths.push((key.clone(), transition.clone(), post_key));
-                    continue;
-                }
-                let previous = known.get(&key).and_then(Clone::clone);
-                charge_closure_path(retained, &post_key)?;
-                known.insert(
-                    post_key.clone(),
-                    Some(std::sync::Arc::new(
-                        fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathNode {
-                            previous,
-                            transition: transition.clone(),
-                            candidate: post_candidate.clone(),
-                            candidate_key: post_key.clone(),
-                        },
-                    )),
-                );
-                queue.push_back(post_key);
-            }
-        }
-        for tail in known.values() {
-            paths.push(
-                fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef {
-                    seed: seed.clone(),
-                    tail: tail.clone(),
-                },
-            );
-        }
-        for (key, transition, post_key) in closure_paths {
-            let candidate = closure_states
-                .get(&post_key)
-                .ok_or_else(|| Box::new(fault("protocol-closure-target-has-candidate")))?;
-            let previous = known.get(&key).and_then(Clone::clone);
-            charge_closure_path(retained, &post_key)?;
-            paths.push(
-                fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef {
-                    seed: seed.clone(),
-                    tail: Some(std::sync::Arc::new(
-                        fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathNode {
-                            previous,
-                            transition,
-                            candidate: candidate.clone(),
-                            candidate_key: post_key,
-                        },
-                    )),
-                },
-            );
-        }
-    }
-    paths.sort_by(|left, right| left.endpoint_key().cmp(right.endpoint_key()));
-    Ok((paths, expanded))
 }
 
 pub(crate) fn protocol_class(

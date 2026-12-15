@@ -38,11 +38,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+mod abstract_search;
+
 use super::refinement_kernel::{
     abstract_classes, candidate_lasso_has_fair_run, check_initial,
     check_protocol_initial_with_transition_limit, check_protocol_state_relations,
     check_protocol_step_with_transition_limit, check_step_for_model, with_bound_systems,
-    AbstractClass, AbstractProtocolSystem, RefinementSystems,
+    AbstractClass, AbstractProtocolSystem, ClosureSearch, RefinementSystems,
 };
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
@@ -106,7 +108,7 @@ use super::fair_walk::{fairness_constraints, FairModel};
 use super::fingerprint::fingerprint;
 use super::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use super::initial::{admit_initial, Refused};
-use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
+use super::spill::{Frontier, Resident, Scratch, SeenSet, SpillStorageError};
 use super::{refusal::fault, FingerprintOptions, ModelCheckRefusal};
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::Budget;
@@ -471,6 +473,7 @@ fn check_opened(
             .unwrap_or_else(|| published_item_budget(simulation.limits.meter, cancel)),
         nodes: Vec::new(),
         known: SeenSet::new(),
+        resident: Resident::new(request.spill_memory_ceiling_bytes),
         queue: Frontier::new(request.spill_memory_ceiling_bytes),
         scratch: None,
         initial_positions: Vec::new(),
@@ -499,13 +502,11 @@ fn check_opened(
             stats: run.stats(),
         }
     } else {
-        let explored = match super::graph::admit_spill(
-            request.spill_memory_ceiling_bytes,
-            request.fingerprint,
-            None,
-        ) {
-            Ok(_) => run.explore(initial),
-            Err(bytes) => Err(Run::stopped(ModelCheckLimit::SpillMemoryBytes, bytes)),
+        let explored = match request.spill_memory_ceiling_bytes {
+            Some(bytes) if !run.resident.fits(0) => {
+                Err(Run::stopped(ModelCheckLimit::SpillMemoryBytes, bytes))
+            }
+            _ => run.explore(initial),
         };
         let cleanup = run.close_spill();
         if !matches!(
@@ -724,6 +725,7 @@ struct Run<'r, 'a> {
     /// bytes, its history values' key and its candidates' sorted state
     /// keys.
     known: SeenSet,
+    resident: Resident,
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
     fingerprint_key_inputs: u64,
@@ -2421,39 +2423,7 @@ impl Run<'_, '_> {
         })?;
         for (key, index, state) in initial {
             let (state, candidate) = state.split();
-            let verdict = match self.abstract_protocol {
-                Some(protocol) => {
-                    let checked = check_protocol_initial_with_transition_limit(
-                        self.refinement,
-                        self.concrete,
-                        self.abstract_system,
-                        protocol,
-                        index,
-                        state.state(),
-                        widen(self.limits.limits.max_transitions),
-                        widen(self.transitions),
-                        Some(&self.retained),
-                    )
-                    .map_err(ModelCheckRefusal::Protocol)?;
-                    self.transitions = self.transitions.saturating_add(
-                        usize::try_from(checked.abstract_successors).unwrap_or(usize::MAX),
-                    );
-                    if self.transitions > self.limits.limits.max_transitions {
-                        return Err(Self::stopped(
-                            ModelCheckLimit::MaxTransitions,
-                            widen(self.limits.limits.max_transitions),
-                        ));
-                    }
-                    checked.verdict
-                }
-                None => check_initial(
-                    self.refinement,
-                    self.concrete,
-                    self.abstract_system,
-                    index,
-                    state.state(),
-                ),
-            };
+            let verdict = self.abstract_initial(index, &state)?;
             let (mut position, _) = self.judge(verdict, None, None, index, &key)?;
             position.concrete_protocol = candidate;
             let at = self.create(key.clone(), state.clone(), position, 0, None, index)?;
@@ -2683,34 +2653,14 @@ impl Run<'_, '_> {
             let StepResult {
                 verdict,
                 abstract_successors,
-            } = match self.abstract_protocol {
-                Some(protocol) => check_protocol_step_with_transition_limit(
-                    self.refinement,
-                    self.concrete,
-                    self.abstract_system,
-                    protocol,
-                    &self.nodes[at].position,
-                    &ConcreteStep {
-                        position: widen(depth.saturating_add(1)),
-                        transition: transition.as_ref(),
-                        post: &state,
-                    },
-                    widen(self.limits.limits.max_transitions),
-                    widen(self.transitions),
-                    Some(&self.retained),
-                ),
-                None => check_step_for_model(
-                    self.refinement,
-                    self.concrete,
-                    self.abstract_system,
-                    &self.nodes[at].position,
-                    &ConcreteStep {
-                        position: widen(depth.saturating_add(1)),
-                        transition: transition.as_ref(),
-                        post: &state,
-                    },
-                ),
-            };
+            } = self.abstract_step(
+                at,
+                &ConcreteStep {
+                    position: widen(depth.saturating_add(1)),
+                    transition: transition.as_ref(),
+                    post: &state,
+                },
+            )?;
             if let StepVerdict::ProtocolContractUndetermined {
                 candidate,
                 transition: protocol_transition,
