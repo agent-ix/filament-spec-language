@@ -85,7 +85,7 @@ fn analyze_protocol_limits() {
 
 #[test]
 #[trace("FR-285-AC-3")]
-#[trace("FR-255-AC-1", "FR-255-AC-50")]
+#[trace("FR-255-AC-1", "FR-255-AC-50", "FR-255-AC-69")]
 fn monitor_limits() {
     use fsl_analyze::analyze::ENGINE_SETTINGS;
     use fsl_foundation::{Setting, SettingName};
@@ -219,6 +219,13 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                 assert!(
                     !matches!(
                         routed_limit,
+                        Some((Setting::ModelCheckSpillMemoryCeilingBytes, _))
+                    ),
+                    "value-validity alone cannot use a spill ceiling: {value}"
+                );
+                assert!(
+                    !matches!(
+                        routed_limit,
                         Some((
                             Setting::EmitUseLocationWorkUnits | Setting::EmitUseLocationStorage,
                             _
@@ -254,6 +261,25 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                 assert!(events.is_empty(), "{events:?}");
                 let outcome = Outcome::error(&error);
                 if let Some((name, bound)) = routed_limit {
+                    // The finite stream is observed, and Even is the only
+                    // routed item. Neither runs a state-key search.
+                    if name == Setting::ModelCheckSpillMemoryCeilingBytes {
+                        let value = &outcome.value;
+                        assert_eq!(bound, 1);
+                        assert_eq!(outcome.exit, 20, "{value}");
+                        assert_eq!(value["stage"], "request", "{value}");
+                        assert_eq!(value["code"], "invalid-request", "{value}");
+                        assert!(
+                            value["message"]
+                                .as_str()
+                                .is_some_and(|message| message.contains(&format!(
+                                    "`--limit {}` requires a state search",
+                                    name.name()
+                                ))),
+                            "{value}"
+                        );
+                        return outcome;
+                    }
                     assert_eq!(outcome.exit, 22, "{phase:?}: {}", outcome.value);
                     assert_eq!(
                         outcome.value["code"], "stage_limit_exceeded",
