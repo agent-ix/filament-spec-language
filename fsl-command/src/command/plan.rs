@@ -626,6 +626,7 @@ fn non_plan_declaration_form(
 pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
     let refusal = match failure {
         StageFailure::Fault(original) => return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
+        StageFailure::Cancelled(original) => return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(original))),
         StageFailure::Refused(refusal) => refusal,
         _ => return RunCause::AnalyzeFault,
     };
@@ -790,5 +791,27 @@ mod tests {
                 }
             )
         ));
+    }
+
+    #[trace("FR-753-AC-11")]
+    #[test]
+    fn source_plan_admission_cancellation_keeps_its_original_command_cause() {
+        for original in [
+            filament_exact::CancelCause::Requested,
+            filament_exact::CancelCause::Deadline,
+        ] {
+            let cause = super::plan_refusal(
+                fsl_foundation::diagnostic::StageFailure::Cancelled(original),
+            );
+            assert_eq!(cause.code(), Code::Cancelled);
+            let RunCause::SpineRun(failure) = cause else {
+                panic!("the original cancellation retains the existing spine owner");
+            };
+            assert_eq!(failure.category().exit_code(), 22);
+            assert!(matches!(
+                *failure,
+                fsl_replay::spine::RunRefusal::Cancelled(actual) if actual == original
+            ));
+        }
     }
 }

@@ -1114,6 +1114,8 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
         node.claim.occurrence.ordinal = claim.origin().ordinal();
         node.method.kind = "probabilistic-satisfaction".into();
         node.method.evidence_kind = vec![evidence.into()];
+        node.domain.package = "test/service".into();
+        node.domain.node = "ix://test/service/Server".into();
     }
     let inputs = PlanInputs {
         backend: None,
@@ -1215,6 +1217,8 @@ fn release_dispatches_tested_to_the_model_based_test_entry_and_negotiates_safe_o
     plan.nodes[0].bound = Some("20".into());
     plan.nodes[1].bound = Some("500".into());
     plan.nodes[2].bound = None;
+    plan.nodes[2].method =
+        fsl_package::VerificationPlanMethod::named("model_check", false).unwrap();
     select_invariant(&world, &mut plan.nodes[1]);
     let mut inputs = inputs(&world, &plan);
     inputs.max_trace_length = Some(8);
@@ -1282,6 +1286,8 @@ fn an_unbounded_model_based_test_step_runs_no_case() {
     let world = holding_world();
     let mut plan = plan(&world, &[("tested", "model_based_test")], &[]);
     plan.nodes[0].bound = None;
+    plan.nodes[0].method =
+        fsl_package::VerificationPlanMethod::named("model_based_test", false).unwrap();
     let mut inputs = inputs(&world, &plan);
     inputs.max_trace_length = Some(8);
     let outcome = execute_plan(
@@ -1406,14 +1412,17 @@ fn a_cancelled_run_settles_the_model_based_test_step_incomplete() {
     let mut inputs = inputs(&world, &plan);
     inputs.max_trace_length = Some(8);
     let cancel = Cancel::new();
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let resolved = ResolvedPlan::admit(
+        PlanPackage::Source(&world.package), &plan, &limits, &cancel,
+    ).expect("the healthy plan is admitted before the selected step is cancelled");
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let outcome = execute_plan(
-        &world.package,
-        &plan,
+    let outcome = execute_resolved_plan(
+        &resolved,
         &inputs,
         &Engines::default(),
         &Recording::default(),
-        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &limits,
         &cancel,
     )
     .expect("the plan runs")
@@ -1428,4 +1437,23 @@ fn a_cancelled_run_settles_the_model_based_test_step_incomplete() {
             ..
         })
     ));
+}
+
+#[trace("FR-753-AC-11")]
+#[test]
+fn a_cancelled_source_plan_admission_retains_its_original_cause() {
+    let world = holding_world();
+    let document = plan(&world, &[("tested", "model_based_test")], &[]);
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    for original in [
+        filament_exact::CancelCause::Requested,
+        filament_exact::CancelCause::Deadline,
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(original);
+        let result = ResolvedPlan::admit(
+            PlanPackage::Source(&world.package), &document, &limits, &cancel,
+        );
+        assert!(matches!(result, Err(StageFailure::Cancelled(actual)) if actual == original));
+    }
 }

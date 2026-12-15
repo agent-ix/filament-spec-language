@@ -171,7 +171,7 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
     let outcome = execute_resolved_plan(
         &resolved,
         &inputs(&world, &document),
-        &Engines::default(),
+        &Engines::fsl().expect("the actual value-validity engine is registered"),
         &negotiate,
         &limits,
         &cancel,
@@ -229,7 +229,11 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
         })
     );
     assert_eq!(outcome.dispositions[3].0, "independent");
-    assert_ne!(outcome.dispositions[3].1.status, PlanStatus::Blocked);
+    assert_eq!(outcome.dispositions[3].1.status, PlanStatus::Passed);
+    assert!(matches!(
+        outcome.dispositions[3].1.result,
+        Some(PlanResult::Analysis(_))
+    ));
     let dependent = &outcome.dispositions[4];
     assert_eq!(dependent.1.status, PlanStatus::Blocked);
     assert_eq!(dependent.1.blocked_by.as_deref(), Some("broken"));

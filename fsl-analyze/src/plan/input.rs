@@ -88,8 +88,10 @@ impl<'a> ResolvedPlan<'a> {
         let mut nodes = Vec::with_capacity(document.nodes.len());
         let mut unavailable_domain = None;
         for (index, node) in document.nodes.iter().enumerate() {
-            if cancel.cause().is_some() && matches!(&owner, PlanPackage::Source(_)) {
-                return Err(plan_fault("plan-admission-cancelled"));
+            if matches!(&owner, PlanPackage::Source(_)) {
+                if let Some(cause) = cancel.cause() {
+                    return Err(StageFailure::Cancelled(cause));
+                }
             }
             let pointer = format!("/nodes/{index}");
             let expected = fsl_package::verification_plan::VerificationPlanMethod::named(
