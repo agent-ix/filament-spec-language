@@ -6,6 +6,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{Arc, OnceLock},
 };
 
@@ -182,11 +183,11 @@ impl SourceEntry {
 pub struct SourceIndex {
     root: PathBuf,
     files: Vec<PathBuf>,
-    entries: HashMap<PathBuf, Arc<SourceEntry>>,
+    entries: HashMap<PathBuf, Rc<SourceEntry>>,
 }
 
 impl SourceIndex {
-    fn new(workspace_root: &Path) -> Result<Arc<Self>> {
+    fn new(workspace_root: &Path) -> Result<Rc<Self>> {
         let root = absolute(workspace_root).map_err(|error| Error::io(workspace_root, error))?;
         let files = crate::walk::rs_files(&root, |path, kind| match kind {
             crate::walk::Kind::Dir => !path.file_name().is_some_and(|name| {
@@ -203,7 +204,7 @@ impl SourceIndex {
             .map(|path| {
                 (
                     path.clone(),
-                    Arc::new(SourceEntry {
+                    Rc::new(SourceEntry {
                         text: OnceLock::new(),
                         syntax: OnceLock::new(),
                         path,
@@ -211,14 +212,14 @@ impl SourceIndex {
                 )
             })
             .collect();
-        Ok(Arc::new(Self {
+        Ok(Rc::new(Self {
             root,
             files,
             entries,
         }))
     }
 
-    fn entry(&self, path: &str) -> Option<&Arc<SourceEntry>> {
+    fn entry(&self, path: &str) -> Option<&Rc<SourceEntry>> {
         self.entries.get(&absolute(&self.root.join(path)).ok()?)
     }
 
@@ -233,7 +234,7 @@ impl SourceIndex {
 }
 
 thread_local! {
-    static ACTIVE_INDEX: RefCell<Option<Arc<SourceIndex>>> = const { RefCell::new(None) };
+    static ACTIVE_INDEX: RefCell<Option<Rc<SourceIndex>>> = const { RefCell::new(None) };
 }
 
 /// One repository-wide Rust-file walk shared by every source guard in a
@@ -241,24 +242,24 @@ thread_local! {
 /// given file is read and parsed at most once in that invocation.
 pub fn with_shared_walk<T>(
     workspace_root: &Path,
-    f: impl FnOnce(Arc<SourceIndex>) -> T,
+    f: impl FnOnce(Rc<SourceIndex>) -> T,
 ) -> Result<T> {
     let index = build_index(workspace_root)?;
     Ok(ACTIVE_INDEX.with(|active| {
-        let prior = active.replace(Some(Arc::clone(&index)));
-        let result = f(Arc::clone(&index));
+        let prior = active.replace(Some(Rc::clone(&index)));
+        let result = f(Rc::clone(&index));
         active.replace(prior);
         result
     }))
 }
 
 /// Build the shared Rust source walk for one consolidated invocation.
-pub fn build_index(workspace_root: &Path) -> Result<Arc<SourceIndex>> {
+pub fn build_index(workspace_root: &Path) -> Result<Rc<SourceIndex>> {
     SourceIndex::new(workspace_root)
 }
 
-/// Install an already-built shared source walk on the current worker thread.
-pub fn with_index<T>(index: Arc<SourceIndex>, f: impl FnOnce() -> T) -> T {
+/// Install an already-built shared source walk on the current thread.
+pub fn with_index<T>(index: Rc<SourceIndex>, f: impl FnOnce() -> T) -> T {
     ACTIVE_INDEX.with(|active| {
         let prior = active.replace(Some(index));
         let result = f();
@@ -335,7 +336,7 @@ pub fn shared_syntax(workspace_root: &Path, relative: &str) -> Option<Result<Arc
     })
 }
 
-fn active_index(workspace_root: &Path) -> Option<Arc<SourceIndex>> {
+fn active_index(workspace_root: &Path) -> Option<Rc<SourceIndex>> {
     let requested = absolute(workspace_root).ok()?;
     ACTIVE_INDEX.with(|active| {
         active

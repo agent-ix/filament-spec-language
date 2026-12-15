@@ -232,7 +232,7 @@ fn walk_from(root_file: &Path, root_dir: &Path, collect_top: bool) -> Result<Wal
         let parsed = syn::parse_file(&source)
             .map_err(|error| format!("source-parse: {error} ({})", file.display()))?;
         let mut declared = Vec::new();
-        collect_mods(&parsed.items, &child_dir, &mut Vec::new(), &mut declared);
+        collect_mods(&parsed.items, &mut Vec::new(), &mut declared);
         sources.push(source);
         paths.push(file.clone());
         for module in declared {
@@ -333,12 +333,7 @@ struct Declared {
     depth: usize,
 }
 
-fn collect_mods(
-    items: &[syn::Item],
-    dir: &Path,
-    inline: &mut Vec<Inline>,
-    out: &mut Vec<Declared>,
-) {
+fn collect_mods(items: &[syn::Item], inline: &mut Vec<Inline>, out: &mut Vec<Declared>) {
     for item in items {
         let syn::Item::Mod(module) = item else {
             continue;
@@ -349,7 +344,7 @@ fn collect_mods(
                     Some(path) => Inline::Path(path),
                     None => Inline::Name(module.ident.to_string()),
                 });
-                collect_mods(nested, dir, inline, out);
+                collect_mods(nested, inline, out);
                 inline.pop();
             }
             None => out.push(Declared {

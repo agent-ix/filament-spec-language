@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg(test)]
 //! Deliberate raw package mutations shared by genuine admission controls.
 
 use fsl_replay_base::request::ReplayPackage;
 
 /// Deliberately mutate an unadmitted input document for decoder/admission controls.
+#[cfg(test)]
 pub(crate) fn mutate_raw_package(
     package: &ReplayPackage,
     mutate: impl FnOnce(&mut serde_json::Value),
