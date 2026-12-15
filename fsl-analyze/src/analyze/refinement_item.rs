@@ -295,7 +295,7 @@ fn run(
                                 replay_request.subject.concrete_protocol_binding.as_ref(),
                                 replay_request.subject.abstract_protocol_binding.as_ref(),
                             ),
-                            form.limits.limits.max_states, visit,
+                            (form.limits.limits.max_states, None), visit,
                         ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))?
                     },
                 ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))

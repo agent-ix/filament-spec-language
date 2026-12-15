@@ -93,6 +93,8 @@
 //! from its `Enabled` finding, and a run that completes to its horizon
 //! settles `ReductionHorizon`.
 
+mod roots;
+
 use filament_checked::model::temporal::CheckedTemporalClause;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
@@ -2445,27 +2447,71 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 
     /// The initial product states: each initial model state paired with each
     /// property state its letter reads into.
-    #[implements("FR-101-AC-9")]
+    #[implements("FR-101-AC-9", "FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn start_states(
         &mut self,
         group: &SymmetryGroup,
         max_states: usize,
-    ) -> Result<(), ExpansionStop> {
-        let mut initial = BTreeMap::new();
+        ceiling: Option<u64>,
+    ) -> Result<u64, ExpansionStop> {
+        let mut initial = roots::Roots::new(ceiling);
+        let limited = match self.collect_roots(group, max_states, ceiling, &mut initial) {
+            Ok(limited) => limited,
+            Err(stop) => {
+                // Keep the original storage refusal when cleanup also fails.
+                if let Err(error) = initial.close() {
+                    if !matches!(
+                        *self.halt.borrow(),
+                        Some(Halt::Refusal(ModelCheckRefusal::SpillStorage(_)))
+                    ) {
+                        *self.halt.borrow_mut() =
+                            Some(Halt::Refusal(ModelCheckRefusal::SpillStorage(error)));
+                    }
+                }
+                return Err(stop);
+            }
+        };
+        let repeats = initial.repeats;
+        let admitted = initial
+            .finish(self.dead.get_mut())
+            .map_err(|error| self.record(Halt::Refusal(ModelCheckRefusal::SpillStorage(error))))?;
+        self.initial = admitted;
+        if limited {
+            self.record(Halt::InitialStates);
+        }
+        Ok(repeats)
+    }
+
+    #[implements("FR-126-AC-26", "FR-126-AC-33", "FR-126-AC-34")]
+    fn collect_roots(
+        &self,
+        group: &SymmetryGroup,
+        max_states: usize,
+        ceiling: Option<u64>,
+        initial: &mut roots::Roots<S::State>,
+    ) -> Result<bool, ExpansionStop> {
         let identity = self.identity;
-        'models: for model in
+        let distinct = Cell::new(0);
+        let mut memory = ceiling.is_none().then(|| {
             self.system
-                .initial_for_check_with_identity(max_states, group, self.identity)
-        {
+                .initial_for_check_with_identity(max_states, group, identity)
+        });
+        let mut bounded = ceiling.map(|_| {
+            self.system
+                .bounded_initials(max_states, group, identity, &distinct, roots::Root::model)
+        });
+        while let Some(model) = match &mut bounded {
+            Some(next) => next(&initial.payloads),
+            None => memory.as_mut().and_then(Iterator::next),
+        } {
             let model = match model {
                 Ok(model) => model,
                 Err(InitialStateRefusal::OverBudget(_)) => {
                     // Keep the roots already admitted. The product explorer
                     // must account for those states before this initial-set
                     // limit becomes the result.
-                    self.record(Halt::InitialStates);
-                    break 'models;
+                    return Ok(true);
                 }
                 Err(InitialStateRefusal::Encoding(refusal)) => {
                     return Err(self.record(Halt::Refusal(ModelCheckRefusal::Encoding(refusal))));
@@ -2478,13 +2524,13 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 }
             };
             let (model_key, reading) = self.reading_at(&model, true, true)?;
+            if ceiling.is_some() && self.new_orbit(&model, &model_key, group, &initial.payloads)? {
+                distinct.set(distinct.get() + 1);
+            }
             let properties = self.step(Before::Start, &reading)?;
             if properties.is_empty() {
-                self.dead.borrow_mut().push(DeadRoot {
-                    via: None,
-                    model: model.clone(),
-                    depth: 0,
-                });
+                initial.payloads.push((0, roots::Root::Dead(model)));
+                continue;
             }
             for property in properties {
                 let state = LState {
@@ -2507,15 +2553,14 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                         EncodingRefusal::of(&error, identity),
                     )))
                 })?;
-                if !initial.contains_key(&key) && initial.len() >= max_states {
-                    self.record(Halt::InitialStates);
-                    break 'models;
+                if !initial.admit(key, state, max_states).map_err(|error| {
+                    self.record(Halt::Refusal(ModelCheckRefusal::SpillStorage(error)))
+                })? {
+                    return Ok(true);
                 }
-                initial.entry(key).or_insert(state);
             }
         }
-        self.initial = initial.into_values().collect();
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -3051,6 +3096,7 @@ enum Ending {
 
 /// One explored binding.
 struct Explored<'r, S: LiveSubject> {
+    repeated_roots: u64,
     product: LassoSystem<'r, S>,
     graph: Retained<S>,
     binding: &'r Binding,
@@ -3837,7 +3883,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         if let Some(options) = self.request.fingerprint {
             let fingerprint_key_inputs = explored.iter().fold(0_u64, |total, run| {
-                total.saturating_add(run.graph.fingerprint_key_inputs())
+                total
+                    .saturating_add(run.graph.fingerprint_key_inputs())
+                    .saturating_add(run.repeated_roots)
             });
             return Ok(ModelCheckOutcome::FingerprintComplete {
                 fingerprint_bits: options.bits.get(),
@@ -3909,7 +3957,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         &self,
         binding: &'r Binding,
         totals: &mut Totals,
-        accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
         let evaluator_clause = self.clause;
         let max_automaton_states = self.request.limits.max_automaton_states;
@@ -3974,8 +4022,24 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         // The budgets are the run's, shared by every binding.
         let spent = self.request.limits.limits;
         let (max_states, max_transitions) = totals.remaining(spent);
-        if product.start_states(&binding.group, max_states).is_err() {
+        let Ok(repeated_roots) = product.start_states(
+            &binding.group,
+            max_states,
+            self.request.spill_memory_ceiling_bytes,
+        ) else {
             return self.halted(&product, totals).map(Err);
+        };
+        // The retained graph sees each distinct product once. Include only
+        // the repeated inputs coalesced before crossing that boundary here.
+        if let (Some(options), Some(record)) = (self.request.fingerprint, accounting.as_deref_mut())
+        {
+            fsl_engine_kernel::analyze::accounting::update(record, |record| {
+                record.add_fingerprint_key_inputs(
+                    options.bits.get(),
+                    &options.seed.bytes(),
+                    repeated_roots,
+                )
+            });
         }
         let remaining = ExplorationLimits {
             max_states,
@@ -4036,6 +4100,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             }
         };
         Ok(Ok(Explored {
+            repeated_roots,
             product,
             graph: exploration.graph,
             binding,

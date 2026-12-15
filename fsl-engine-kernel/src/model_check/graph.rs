@@ -951,6 +951,7 @@ where
 
 /// Retain a product while preserving its actual fingerprint input events across errors.
 #[implements("FR-621-AC-37")]
+#[implements("FR-126-AC-34")]
 pub fn retain_reduced_with_key_with_accounting<S, Prefetch, Poll, Key, Admit>(
     system: &S,
     group: &SymmetryGroup,
@@ -1030,7 +1031,11 @@ where
         }
     };
     graph.fingerprint_key_inputs = fingerprint_key_inputs;
-    initial = deduplicate_initial_states(initial, spill_memory_ceiling_bytes)?;
+    order_initial_states(
+        &mut initial,
+        spill_memory_ceiling_bytes,
+        fingerprint_options.is_some(),
+    )?;
     let mut scratch = None;
     let mut known = SeenSet::new();
     let mut queue = Frontier::new(spill_memory_ceiling_bytes);
@@ -1040,10 +1045,10 @@ where
             let state = state
                 .take()
                 .expect("each canonical initial state is admitted once");
-            if let Err(cause) = admit(&state, key.len()) {
+            if let Err(cause) = admit(&state, key.as_ref().expect("unadmitted key").len()) {
                 let outcome = Outcome::Stopped {
                     stats: graph.stats(0),
-                    frontier: initial_frontier(initial),
+                    frontier: initial_frontier(initial, &graph),
                     cause,
                 };
                 return Ok(GraphExploration {
@@ -1053,11 +1058,11 @@ where
                 });
             }
             let reconstruction = system.reconstruction_with_identity(&state, identity_limits)?;
-            let identity = std::mem::take(identity);
-            let (stored_key, stored_identity) = if fingerprint_options.is_some() {
-                (None, Some(identity))
+            let stored_identity = identity.take();
+            let stored_key = if stored_identity.is_some() {
+                None
             } else {
-                (Some(identity), None)
+                key.take()
             };
             let id = graph.insert(state, reconstruction, stored_key, stored_identity, 0, None);
             known.insert(
@@ -1071,7 +1076,7 @@ where
         if too_many_initial {
             let outcome = Outcome::Bounded {
                 stats: graph.stats(0),
-                frontier: initial_frontier(initial),
+                frontier: initial_frontier(initial, &graph),
                 limit: Limit::States(limits.max_states),
             };
             return Ok(GraphExploration {
@@ -1260,21 +1265,32 @@ type CanonicalSuccessor<S> = (
     Permutation,
 );
 
-type InitialStateRecord<State> = (Vec<u8>, Vec<u8>, Option<State>);
+type InitialStateRecord<State> = (Option<Vec<u8>>, Option<Vec<u8>>, Option<State>);
 
-// Only a stopped result needs these keys. Move them from the canonical
-// input records without keeping a second frontier during exploration.
-fn initial_frontier<State>(initial: Vec<InitialStateRecord<State>>) -> Vec<StateKey> {
+// Exact admitted keys already belong to the retained graph. Only a stopped
+// result needs an additional owned copy for its frontier evidence.
+#[implements("FR-126-AC-34")]
+fn initial_frontier<State, T, F, R>(
+    initial: Vec<InitialStateRecord<State>>,
+    graph: &RetainedGraph<State, T, F, R>,
+) -> Vec<StateKey> {
     initial
         .into_iter()
-        .map(|(key, _, _)| StateKey::from_canonical_bytes(key))
+        .enumerate()
+        .map(|(ordinal, (key, _, _))| {
+            StateKey::from_canonical_bytes(key.unwrap_or_else(|| {
+                graph
+                    .identity(graph.initial[ordinal])
+                    .expect("an exact admitted key")
+                    .to_vec()
+            }))
+        })
         .collect()
 }
 type CanonicalSuccessorResult<S> =
     Result<Result<Vec<CanonicalSuccessor<S>>, CatalogCode>, RetainError>;
 type CanonicalInitialStateResult<S> =
     Result<Result<(Vec<InitialStateRecord<S>>, u64), (CatalogCode, u64)>, RetainError>;
-type DeduplicatedInitialStates<State> = Result<Vec<InitialStateRecord<State>>, SpillStorageError>;
 
 #[allow(
     clippy::too_many_arguments,
@@ -1359,6 +1375,7 @@ fn apply_ample_choice<S: RetainedTransitionSystem>(
     }
 }
 
+#[implements("FR-126-AC-33", "FR-126-AC-34")]
 fn canonical_initial_states<S, Key>(
     system: &S,
     group: &SymmetryGroup,
@@ -1383,10 +1400,7 @@ where
             }
         };
         let state_key = key(&state)?;
-        let identity = fingerprint_options.map_or_else(
-            || state_key.clone(),
-            |options| fingerprint(options, &state_key),
-        );
+        let identity = fingerprint_options.map(|options| fingerprint(options, &state_key));
         if let Some(options) = fingerprint_options {
             fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
             if let Some(accounting) = accounting.as_deref_mut() {
@@ -1395,37 +1409,56 @@ where
                 });
             }
         }
-        initial.push((state_key, identity, Some(state)));
+        initial.push((Some(state_key), identity, Some(state)));
     }
     Ok(Ok((initial, fingerprint_key_inputs)))
 }
 
-fn deduplicate_initial_states<State>(
-    mut initial: Vec<InitialStateRecord<State>>,
+/// Exact coalescing keeps the first declaration, so an in-place sort of
+/// distinct canonical keys is stable without a temporary sort buffer.
+/// Fingerprint collisions then keep the first key in canonical order.
+#[implements("FR-126-AC-26", "FR-126-AC-34")]
+fn order_initial_states<State>(
+    initial: &mut Vec<InitialStateRecord<State>>,
     spill_memory_ceiling: Option<u64>,
-) -> DeduplicatedInitialStates<State> {
-    initial.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+    fingerprinted: bool,
+) -> Result<(), SpillStorageError> {
+    deduplicate_initial_states(initial, spill_memory_ceiling, |item| {
+        item.0.as_deref().expect("root key")
+    })?;
+    initial.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    if fingerprinted {
+        deduplicate_initial_states(initial, spill_memory_ceiling, |item| {
+            item.1.as_deref().expect("root fingerprint")
+        })?;
+    }
+    Ok(())
+}
+
+#[implements("FR-126-AC-34", "FR-126-AC-35")]
+fn deduplicate_initial_states<State>(
+    initial: &mut Vec<InitialStateRecord<State>>,
+    spill_memory_ceiling: Option<u64>,
+    identity: impl Fn(&InitialStateRecord<State>) -> &[u8],
+) -> Result<(), SpillStorageError> {
     let mut scratch = None;
     let mut seen = SeenSet::new();
-    let mut deduplicated = Vec::with_capacity(initial.len());
     let written = (|| {
-        for item in initial {
-            if seen.get(&item.1)?.is_none() {
-                seen.insert(
-                    &item.1,
-                    deduplicated.len(),
-                    spill_memory_ceiling,
-                    &mut scratch,
-                )?;
-                deduplicated.push(item);
+        let mut distinct = 0;
+        for candidate in 0..initial.len() {
+            let bytes = identity(&initial[candidate]);
+            if seen.get(bytes)?.is_none() {
+                seen.insert(bytes, distinct, spill_memory_ceiling, &mut scratch)?;
+                initial.swap(distinct, candidate);
+                distinct += 1;
             }
         }
+        initial.truncate(distinct);
         Ok::<_, SpillStorageError>(())
     })();
     written
         .and(seen.close())
-        .and(scratch.as_mut().map_or(Ok(()), Scratch::remove))?;
-    Ok(deduplicated)
+        .and(scratch.as_mut().map_or(Ok(()), Scratch::remove))
 }
 
 fn prefetch_frontier<S, Prefetch>(
@@ -1503,6 +1536,47 @@ mod worker_capacity_tests {
     use ix_trace_rs::trace;
 
     struct OneState;
+
+    #[test]
+    #[trace("TC-3245", "FR-126-AC-26", "FR-126-AC-34")]
+    fn root_order_keeps_the_first_declaration_and_the_stopped_frontier() {
+        for ceiling in [None, Some(Resident::minimum()), Some(1024)] {
+            let mut roots: Vec<_> = [3u8, 2, 1, 2, 3]
+                .into_iter()
+                .enumerate()
+                .map(|(index, byte)| (Some(vec![byte]), None, Some(index)))
+                .collect();
+            order_initial_states(&mut roots, ceiling, false).unwrap();
+            assert_eq!(
+                roots.iter().map(|item| item.2).collect::<Vec<_>>(),
+                [Some(2), Some(1), Some(0)]
+            );
+            let mut graph = RetainedGraph::<usize, (), (), ()>::store();
+            let first = graph.insert(2, (), roots[0].0.take(), None, 0, None);
+            graph.initial.push(first);
+            let frontier = initial_frontier(roots, &graph);
+            assert_eq!(
+                frontier
+                    .iter()
+                    .map(|key| key.as_bytes()[0])
+                    .collect::<Vec<_>>(),
+                [1, 2, 3]
+            );
+            // The two different canonical keys with the same fingerprint
+            // coalesce only after ordering, independent of declaration order.
+            let mut collided = vec![
+                (Some(vec![3]), Some(vec![1]), Some(0)),
+                (Some(vec![2]), Some(vec![0]), Some(1)),
+                (Some(vec![1]), Some(vec![1]), Some(2)),
+                (Some(vec![1]), Some(vec![1]), Some(3)),
+            ];
+            order_initial_states(&mut collided, ceiling, true).unwrap();
+            assert_eq!(
+                collided.iter().map(|item| item.2).collect::<Vec<_>>(),
+                [Some(2), Some(1)]
+            );
+        }
+    }
 
     impl TransitionSystem for OneState {
         type State = u8;

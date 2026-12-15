@@ -173,7 +173,7 @@ use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
 use super::fingerprint::{fingerprint, FingerprintOptions};
 use super::graph::{drive_fifo, CandidateAdmission, RetainedTransitionSystem};
-use super::initial::{admit_initial, Refused};
+use super::initial::{admit_bounded_initial, admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::model_check::spill::{Frontier, Resident, Scratch, SeenSet, StateKeyStore};
@@ -4176,29 +4176,40 @@ where
         } else if let Some(state) = self.nodes[root].state.as_ref() {
             state.as_ref().clone()
         } else {
-            let initial = self
-                .system
-                .initial_for_check_with_identity(
-                    self.limits.limits.max_states,
+            // The ordinal names a root already admitted, so reconstruction
+            // needs no distinct-root check or fresh seen index.
+            let observed = std::cell::Cell::new(0);
+            let max_states = self.limits.limits.max_states;
+            let index = self.nodes[root].initial_index;
+            let initial = if self.spill_memory_ceiling_bytes.is_some() {
+                let mut next = self.system.bounded_initials(
+                    max_states,
                     &self.group,
                     self.limits.identity,
-                )
-                .nth(self.nodes[root].initial_index)
-                .ok_or_else(|| fault("a-root-index-names-an-initial-state"))?
-                .map_err(|error| -> Halt {
-                    match error {
-                        InitialStateRefusal::OverBudget(limit) => {
-                            Self::stopped(ModelCheckLimit::MaxStates, widen(limit)).into()
-                        }
-                        InitialStateRefusal::Construction(refusal) => {
-                            ModelCheckRefusal::Protocol(refusal).into()
-                        }
-                        InitialStateRefusal::Encoding(refusal) => {
-                            ModelCheckRefusal::Encoding(refusal).into()
-                        }
-                        InitialStateRefusal::Expansion(stop) => self.expansion_stop(stop),
+                    &observed,
+                    |state: &S::State| state,
+                );
+                std::iter::from_fn(|| next(&[])).nth(index)
+            } else {
+                self.system
+                    .initial_for_check_with_identity(max_states, &self.group, self.limits.identity)
+                    .nth(index)
+            }
+            .ok_or_else(|| fault("a-root-index-names-an-initial-state"))?
+            .map_err(|error| -> Halt {
+                match error {
+                    InitialStateRefusal::OverBudget(limit) => {
+                        Self::stopped(ModelCheckLimit::MaxStates, widen(limit)).into()
                     }
-                })?;
+                    InitialStateRefusal::Construction(refusal) => {
+                        ModelCheckRefusal::Protocol(refusal).into()
+                    }
+                    InitialStateRefusal::Encoding(refusal) => {
+                        ModelCheckRefusal::Encoding(refusal).into()
+                    }
+                    InitialStateRefusal::Expansion(stop) => self.expansion_stop(stop),
+                }
+            })?;
             self.canonical(initial)?.0
         };
         while root != index {
@@ -4972,29 +4983,48 @@ where
         // the budget refuses before the remaining states are constructed.
         let mut capture = self.accounting.take();
         let mut attempts = self.fingerprint_key_inputs;
-        let initial = admit_initial(
-            self.system.initial_for_check_with_identity(
-                self.limits.limits.max_states,
+        let distinct = std::cell::Cell::new(0);
+        let max_states = self.limits.limits.max_states;
+        let key = |_: usize, state: S::State| {
+            let (state, permutation) = self.canonical(state)?;
+            let key = self
+                .system
+                .visited_state_key(&state, self.limits.identity)?;
+            if let Some(options) = self.fingerprint {
+                Self::count_attempt(options, &mut attempts, capture.as_deref_mut())?;
+                #[cfg(feature = "engine-probe")]
+                if let Some(probe) = self.probe {
+                    probe.fingerprint_key_input();
+                }
+            }
+            Ok::<_, Halt>((key, (state, permutation)))
+        };
+        let initial = if let Some(ceiling) = self.spill_memory_ceiling_bytes {
+            let next = self.system.bounded_initials(
+                max_states,
                 &self.group,
                 self.limits.identity,
-            ),
-            self.limits.limits.max_states,
-            |_, state| {
-                let (state, permutation) = self.canonical(state)?;
-                let key = product::Original(
-                    self.system
-                        .visited_state_key(&state, self.limits.identity)?,
-                );
-                if let Some(options) = self.fingerprint {
-                    Self::count_attempt(options, &mut attempts, capture.as_deref_mut())?;
-                    #[cfg(feature = "engine-probe")]
-                    if let Some(probe) = self.probe {
-                        probe.fingerprint_key_input();
-                    }
+                &distinct,
+                |(state, _): &(S::State, Permutation)| state,
+            );
+            admit_bounded_initial(max_states, ceiling, next, key, |index, first| {
+                if index == first {
+                    distinct.set(distinct.get() + 1);
                 }
-                Ok::<_, Halt>((key, (state, permutation)))
-            },
-        );
+            })
+        } else {
+            admit_initial(
+                self.system.initial_for_check_with_identity(
+                    max_states,
+                    &self.group,
+                    self.limits.identity,
+                ),
+                max_states,
+                None,
+                key,
+                |_, _| {},
+            )
+        };
         // Include even the root that crossed the limit, before any recovery
         // calls the initial iterator again to rebuild an expanded node.
         #[cfg(feature = "test-support")]
@@ -5019,12 +5049,20 @@ where
                 self.expansion_stop(stop)
             }
             Refused::Keying(halt) => halt,
+            Refused::SpillLimit(bytes) => {
+                Self::stopped(ModelCheckLimit::SpillMemoryBytes, bytes).into()
+            }
+            Refused::Storage(error) => ModelCheckRefusal::SpillStorage(error).into(),
         })?;
         let before = vec![start; self.item.instance_count()];
-        for (key, index, (state, permutation)) in initial {
+        for (index, (state, permutation)) in initial {
             if self.first_bad.is_some() && !self.has_unresolved_local_access() {
                 break;
             }
+            let key = product::Original(
+                self.system
+                    .visited_state_key(&state, self.limits.identity)?,
+            );
             let node = Node {
                 state: Some(Box::new(state)),
                 identity: NodeIdentity::Memory(Vec::new()),

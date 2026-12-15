@@ -16,6 +16,7 @@ use fsl_eval::simulation::StateKey;
 
 mod journal;
 mod resident;
+mod roots;
 #[cfg(test)]
 mod tests;
 pub use journal::Journal;
@@ -554,6 +555,14 @@ impl Scratch {
             .map_err(|error| failure(store, "create", error, Some(segment)))?;
         let len = cursor.position() as usize;
         path.push(std::str::from_utf8(&name[..len]).expect("store name and hexadecimal segment"));
+        #[cfg(feature = "test-support")]
+        roots::observe(
+            std::mem::size_of_val(&path)
+                + path.capacity()
+                + std::mem::size_of_val(&name)
+                + size_of::<io::Cursor<&mut [u8]>>()
+                + size_of::<File>(),
+        );
         OpenOptions::new()
             .read(true)
             .write(true)
@@ -843,6 +852,8 @@ fn place_seen_index(
     record[24..32].copy_from_slice(&len.to_le_bytes());
     for _ in 0..slots {
         let existing = read_seen_slot(index, slot, segment)?;
+        #[cfg(feature = "test-support")]
+        roots::observe(std::mem::size_of_val(&record) + std::mem::size_of_val(&existing));
         if u64::from_le_bytes(existing[..8].try_into().expect("8 bytes")) == 0 {
             inject("seen-set", "write", Some(segment))?;
             index

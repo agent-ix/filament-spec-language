@@ -315,6 +315,7 @@ fn check_with(
 }
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
+#[implements("FR-126-AC-34")]
 fn check_with_world(
     request: &RefinementCheckRequest<'_>,
     abstract_world: &dyn RefinementWorld,
@@ -333,7 +334,7 @@ fn check_with_world(
             request.concrete_protocol_binding.as_ref(),
             request.abstract_protocol_binding.as_ref(),
         ),
-        max_states,
+        (max_states, request.spill_memory_ceiling_bytes),
         |systems| check_opened(request, systems, cancel, classes_of, accounting),
     );
     match opened {
@@ -409,6 +410,7 @@ fn check_with_world(
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
 #[implements("FR-137-AC-3", "FR-136-AC-15")]
+#[implements("FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
 fn check_opened(
     request: &RefinementCheckRequest<'_>,
     systems: RefinementSystems<'_>,
@@ -483,6 +485,7 @@ fn check_opened(
         horizon_cut: false,
         classes_of,
     };
+    let distinct = std::cell::Cell::new(0);
     let states: Box<dyn Iterator<Item = Result<ConcreteState, InitialStateRefusal>> + '_> =
         match run.concrete_protocol {
             Some(system) => Box::new(system.initial().map(|candidate| {
@@ -492,7 +495,12 @@ fn check_opened(
             })),
             None => Box::new(
                 concrete
-                    .initial_for_check(request.limits.limits.max_states)
+                    .initial_for_search(
+                        request.limits.limits.max_states,
+                        None,
+                        None,
+                        request.spill_memory_ceiling_bytes.map(|_| &distinct),
+                    )
                     .map(|state| state.map(ConcreteState::Model)),
             ),
         };
@@ -507,7 +515,7 @@ fn check_opened(
             Some(bytes) if !Resident::fits(&run.resident, 0) => {
                 Err(Run::stopped(ModelCheckLimit::SpillMemoryBytes, bytes))
             }
-            _ => run.explore(initial),
+            _ => run.explore(initial, &distinct),
         };
         let cleanup = run.close_spill();
         if !matches!(
@@ -2389,21 +2397,34 @@ impl Run<'_, '_> {
 
     /// The breadth-first safety phase.
     #[implements("FR-148-AC-8", "FR-126-AC-26")]
+    #[implements("FR-126-AC-34", "FR-126-AC-35")]
     #[implements("FR-141-AC-18", "FR-144-AC-11")]
     fn explore(
         &mut self,
         states: impl Iterator<Item = Result<ConcreteState, InitialStateRefusal>>,
+        distinct: &std::cell::Cell<usize>,
     ) -> Result<(), End> {
         self.poll()?;
-        let mut keys: Vec<Vec<u8>> = Vec::new();
-        let mut at_key = BTreeMap::new();
+        let mut positions = Vec::new();
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are keyed.
-        let initial = admit_initial(states, self.limits.limits.max_states, |_, state| {
-            let key = self.concrete_key(&state)?;
-            keys.push(key.clone());
-            Ok::<_, End>((key, state))
-        })
+        let initial = admit_initial(
+            states,
+            self.limits.limits.max_states,
+            self.spill_memory_ceiling_bytes,
+            |_, state| {
+                let key = self.concrete_key(&state)?;
+                Ok::<_, End>((key, state))
+            },
+            |index, first| {
+                // Chain equal declarations in the final certificate slots.
+                positions.push(index);
+                positions.swap(index, first);
+                if first == index {
+                    distinct.set(distinct.get() + 1);
+                }
+            },
+        )
         .map_err(|refused| match refused {
             Refused::OverBudget | Refused::Construction(InitialStateRefusal::OverBudget(_)) => {
                 Self::stopped(
@@ -2421,24 +2442,25 @@ impl Run<'_, '_> {
                 End::Refusal(ModelCheckRefusal::Protocol(refusal))
             }
             Refused::Keying(end) => end,
+            Refused::SpillLimit(bytes) => Self::stopped(ModelCheckLimit::SpillMemoryBytes, bytes),
+            Refused::Storage(error) => End::Refusal(ModelCheckRefusal::SpillStorage(error)),
         })?;
-        for (key, index, state) in initial {
+        for (index, state) in initial {
+            let key = self.concrete_key(&state)?;
             let (state, candidate) = state.split();
             let verdict = self.abstract_initial(index, &state)?;
             let (mut position, _) = self.judge(verdict, None, None, index, &key)?;
             position.concrete_protocol = candidate;
-            let at = self.create(key.clone(), state.clone(), position, 0, None, index)?;
-            at_key.insert(key, at);
+            let at = self.create(key, state, position, 0, None, index)?;
+            let mut cursor = index;
+            loop {
+                cursor = std::mem::replace(&mut positions[cursor], at);
+                if cursor == index {
+                    break;
+                }
+            }
         }
-        for key in keys {
-            let Some(&at) = at_key.get(&key) else {
-                return Err(End::Fault(InternalFault::new(
-                    "refinement-check",
-                    "every-initial-state-has-a-position",
-                )));
-            };
-            self.initial_positions.push(at);
-        }
+        self.initial_positions = positions;
         drive_fifo(|| -> Result<bool, End> {
             let Some(at) = self
                 .queue

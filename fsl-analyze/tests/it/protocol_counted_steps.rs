@@ -1913,6 +1913,84 @@ fn protocol_tp4_liveness_product_spill_preserves_certificate() {
     ));
 }
 
+#[test]
+#[trace(
+    "TC-3244",
+    "TC-3245",
+    "FR-126-AC-26",
+    "FR-126-AC-33",
+    "FR-126-AC-34",
+    "FR-621-AC-37"
+)]
+fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    use fsl_engine_explicit::model_check::check_protocol_with_accounting;
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
+    let letters = CellV(|value| value == 1);
+    let check = |duplicate, spill_memory_ceiling_bytes| {
+        let mut case = lossy_claim("", &clause);
+        if duplicate {
+            case.initial
+                .push(case.documents.start("duplicate", &[("c", 0)]));
+        }
+        let mut ledger = ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            AccountingSettlement::Result,
+        );
+        let outcome = check_protocol_with_accounting(
+            ProtocolCheckRequest {
+                fingerprint: Some(FingerprintOptions {
+                    bits: FingerprintBits::Bits64,
+                    seed: FingerprintSeed::from_hex(&"ac".repeat(32)).unwrap(),
+                }),
+                spill_memory_ceiling_bytes,
+                workers: 1,
+                temporal_clock_selections: &case.temporal_clock_selections,
+                subject: case.subject("P"),
+                item: ModelCheckItem::Clause {
+                    clause: case.clause(),
+                    letters: &letters,
+                },
+                constraint: None,
+                max_depth: None,
+                max_store_buffer: None,
+                max_messages: None,
+                max_live_instances: None,
+                limits: ModelCheckLimits::default(),
+                ignore_memory_constraints: false,
+            },
+            &Cancel::new(),
+            &mut ledger,
+        )
+        .expect("the protocol product completes");
+        let ModelCheckOutcome::FingerprintComplete {
+            fingerprint_key_inputs,
+            stats,
+            ..
+        } = outcome
+        else {
+            panic!("the fair product is clean");
+        };
+        assert_eq!(
+            ledger.unwrap().fingerprint().unwrap().key_inputs(),
+            fingerprint_key_inputs
+        );
+        assert_eq!(stats.constructed_protocol_initial_states, 1);
+        (
+            fingerprint_key_inputs,
+            stats.product_states,
+            stats.product_edges,
+        )
+    };
+    // The negation of eventually has one initial property state on this letter.
+    let (inputs, states, edges) = check(false, None);
+    for ceiling in [None, Some(1024)] {
+        assert_eq!(check(true, ceiling), (inputs + 1, states, edges));
+    }
+}
+
 /// A protocol `P` over `k` whose `run` is `run`, with `members` before it
 /// and the claim `eventually[0,2] holds(k.v = 1)`.
 fn counted_case(members: &str, run: &str) -> Case {
