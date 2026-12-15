@@ -525,3 +525,49 @@ fn unavailable_timed_source_does_not_suppress_unrelated_unsupported_root() {
         assert_eq!(node, imported.metadata.node_id);
     });
 }
+
+#[test]
+#[trace("FR-940-AC-67", "FR-940-AC-77")]
+fn timed_native_failure_conversion_keeps_the_original_source_input_and_stopped_payloads() {
+    for source_input in [false, true] {
+        let cancel = Cancel::new();
+        let mut original = NativeJoinBudget::new(7, u64::MAX);
+        let stop = {
+            let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus());
+            preparation.work(7).unwrap();
+            preparation.storage(3, 0).unwrap();
+            preparation.work(1).unwrap_err()
+        };
+        let failure = if source_input {
+            fsl_package_read::BareTimedModelFailure::SourceInput(Box::new(
+                fsl_package_read::input_preparation::InputPreparationFailure::from(stop).into(),
+            ))
+        } else {
+            fsl_package_read::BareTimedModelFailure::Stopped(stop)
+        };
+        let PendingPackageForm::Preparation(retained) = pending_timed_model(failure) else {
+            panic!("native failure must not become source unavailability or a model-form refusal")
+        };
+        assert_eq!(retained.stop(), Some(stop));
+        let InputPreparationStop::Native(
+            filament_contract_model::CheckedTraversalBudgetError::Exhausted {
+                paid,
+                locus: at,
+                bound,
+                denied,
+            },
+        ) = stop
+        else {
+            panic!("the exact original work stop")
+        };
+        assert_eq!(paid, original.consumed());
+        assert_eq!(paid.work, 7);
+        assert_eq!(paid.storage, 3);
+        assert_eq!(at, locus());
+        assert_eq!(bound, 7);
+        assert_eq!(denied.amount, 1);
+        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+        assert_eq!(original.first_unpaid(), Some(denied));
+        assert_eq!(original.first_unpaid_locus(), Some(at));
+    }
+}
