@@ -42,6 +42,8 @@ mod mbt_generate;
 mod mbt_shrink;
 #[path = "model_simulation/model_based_run.rs"]
 mod model_based_run;
+#[path = "model_simulation/model_based_preparation.rs"]
+mod model_based_preparation;
 #[path = "model_simulation/reference_literals.rs"]
 mod reference_literals;
 

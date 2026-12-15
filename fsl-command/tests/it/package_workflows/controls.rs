@@ -157,6 +157,7 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         assert_eq!(package_item.backend, source_item.backend);
         assert_eq!(package_item.kind, source_item.kind);
         assert_eq!(package_item.extent, source_item.extent);
-        assert_eq!(package_item.options, source_item.options);
+        assert_eq!((package_item.options.required, package_item.options.max_cases, &package_item.options.backend_options),
+            (source_item.options.required, source_item.options.max_cases, &source_item.options.backend_options));
     }
 }
