@@ -476,7 +476,14 @@ fn controlled_witness_requests_refuse_malformed_and_substituted_sources() {
         malformed["request"]["source"]["transcript"] = json!(transcript);
         std::fs::write(&path, serde_json::to_vec(&malformed).unwrap()).unwrap();
         let output = run_file(&path);
-        assert_names(&output, "source/transcript");
+        assert_eq!(output.status.code(), Some(20));
+        let refused = refusal(&output);
+        assert_eq!(refused["stage"], "request", "{refused}");
+        assert_eq!(refused["code"], "invalid-request", "{refused}");
+        assert!(
+            refused.to_string().contains("/source/transcript"),
+            "{refused}"
+        );
     }
     let mut substituted = request.clone();
     substituted["request"]["source"]["invocation"]["revision"] = json!("different-revision");
