@@ -569,7 +569,10 @@ fn single_target(
 /// than its authored maximum; otherwise `cardinality_out_of_bound`/
 /// `above-maximum` naming the maximum and the count, as an unbounded
 /// reading of a population with a declared maximum refuses (FR-084).
-fn check_authored_bound(objects: &ObjectEnvironment, (key, maximum): (&DeclarationKey,u64)) -> Result<(), Halt> {
+fn check_authored_bound(
+    objects: &ObjectEnvironment,
+    (key, maximum): (&DeclarationKey, u64),
+) -> Result<(), Halt> {
     match population_bound_refusal(objects,key,maximum).map_err(Halt::Fault)? {
         Some(refusal) => Err(Halt::Stop(Stop::Refused(refusal))),
         None => Ok(()),
