@@ -258,6 +258,35 @@ fn source_protocol(
     )))
 }
 
+fn read_populations(
+    view: RefinementView<'_>,
+    package: &BarePackage<'_>,
+) -> Result<Vec<Population>, PackageRefinementRefusal> {
+    let unsupported = PackageRefinementRefusal::Unsupported;
+    let mut populations = Vec::new();
+    for row in view.populations() {
+        let (abstract_owner, abstract_node) = selected(package, &row.r#abstract)?;
+        let abstract_key = abstract_owner
+            .node_key(abstract_node)
+            .ok_or_else(|| unsupported("abstract population identity"))?;
+        let concrete_key = package
+            .node_key(&row.concrete)
+            .ok_or_else(|| unsupported("concrete population identity"))?;
+        let (abstract_population, _) = abstract_owner
+            .population_types(&abstract_key)
+            .ok_or_else(|| unsupported("abstract population identity"))?;
+        let (concrete_population, _) = package
+            .population_types(&concrete_key)
+            .ok_or_else(|| unsupported("concrete population identity"))?;
+        populations.push(Population {
+            abstract_population: abstract_population.clone(),
+            concrete_population: concrete_population.clone(),
+            order_key: abstract_key,
+        });
+    }
+    Ok(populations)
+}
+
 /// Read original mapping rows, retaining actual model keys and byte expressions.
 ///
 /// # Errors
@@ -282,27 +311,7 @@ pub fn read_package_refinement<'a>(
     } = prepare_package_history(view, package, input)?;
     let mut prepared_fields = fields.into_iter();
     let mut prepared_steps = prepared_steps.into_iter();
-    let mut populations = Vec::new();
-    for row in view.populations() {
-        let (abstract_owner, abstract_node) = selected(package, &row.r#abstract)?;
-        let abstract_key = abstract_owner
-            .node_key(abstract_node)
-            .ok_or_else(|| unsupported("abstract population identity"))?;
-        let concrete_key = package
-            .node_key(&row.concrete)
-            .ok_or_else(|| unsupported("concrete population identity"))?;
-        let (abstract_population, _) = abstract_owner
-            .population_types(&abstract_key)
-            .ok_or_else(|| unsupported("abstract population identity"))?;
-        let (concrete_population, _) = package
-            .population_types(&concrete_key)
-            .ok_or_else(|| unsupported("concrete population identity"))?;
-        populations.push(Population {
-            abstract_population: abstract_population.clone(),
-            concrete_population: concrete_population.clone(),
-            order_key: abstract_key,
-        });
-    }
+    let populations = read_populations(view, package)?;
     let mut objects = Vec::new();
     for row in view.objects() {
         let (abstract_owner, abstract_node) = selected(package, &row.abstract_type)?;
