@@ -882,6 +882,7 @@ where
             >,
         >,
     ) -> Result<super::AnalyzeRecord, AnalyzeRefusal> {
+        self.accounting_handed_off = accounting.is_some();
         let report = self
             .finish
             .take()
@@ -1045,7 +1046,6 @@ where
             >,
         >,
     ) -> Self::Output {
-        self.accounting_handed_off = accounting.is_some();
         let over = system.selected_over_reference();
         let record = self.main_record(result, over, accounting)?;
         Ok(super::diagnostics::consume_protocol_system(

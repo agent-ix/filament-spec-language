@@ -10,6 +10,149 @@ use serde_json::json;
 
 use super::*;
 
+#[trace("FR-226-AC-13", "FR-621-AC-37")]
+#[test]
+fn native_main_record_returns_seeded_accounting_for_each_early_entry() {
+    use fsl_foundation::budget::{DiagnosticBudget, DiagnosticGrant, OutputAdmissionLimits};
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let engine = crate::analyze::Engine::model_check().expect("registered model-check engine");
+    let cancel = filament_exact::Cancel::new();
+    let grant = DiagnosticGrant {
+        retained_bytes: 1_000_000,
+        scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
+        max_candidates: 1_000_000,
+    };
+    let diagnostic_budget = DiagnosticBudget::new(1_000_000, grant.scalar_limits, &cancel);
+    let diagnostics =
+        fsl_eval::simulation::protocol::LoadBufferingDiagnostics::new(&diagnostic_budget, &grant);
+    let identity = filament_semantic_value::identity_limits::IdentityLimits {
+        input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
+    };
+    let mut output = fsl_foundation::budget::OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+
+    // Each early callback funnels through `main_record`: the no-construction
+    // result and refusal, then the model-only and recovered-construction
+    // exits. Drive both result and refusal settlements through that common
+    // accounting handoff boundary.
+    let cases = [
+        (
+            "unprepared Ok",
+            Ok(fsl_replay::ModelCheckOutcome::BoundReached {
+                depth: 1,
+                stats: fsl_replay::RunStats::default(),
+            }),
+            true,
+        ),
+        (
+            "unprepared refusal",
+            Err(ModelCheckRefusal::ProtocolRefinement),
+            false,
+        ),
+        (
+            "model-prepared",
+            Ok(fsl_replay::ModelCheckOutcome::BoundReached {
+                depth: 1,
+                stats: fsl_replay::RunStats::default(),
+            }),
+            true,
+        ),
+        (
+            "construction-prepared",
+            Ok(fsl_replay::ModelCheckOutcome::BoundReached {
+                depth: 1,
+                stats: fsl_replay::RunStats::default(),
+            }),
+            true,
+        ),
+    ];
+
+    for (offset, (entry, result, result_record)) in cases.into_iter().enumerate() {
+        let index = RequestIndex::new(offset);
+        let report = if result_record {
+            EngineReport::FiniteHyper(Box::new(crate::analyze::FiniteHyperReport {
+                terminal: fsl_replay::TerminalRecord::incomplete(
+                    index,
+                    engine.id().clone(),
+                    IncompleteCause::CertificateUnchecked,
+                ),
+                counterexample: None,
+            }))
+        } else {
+            EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
+                "unsupported_construct",
+                "test-finalizer-refusal",
+            )))
+        };
+        let mut reports = Some(report);
+        let mut finalizer = NativeProtocolSettlement {
+            finish: Some(
+                move |_: Result<
+                    fsl_replay::ModelCheckOutcome<ProtocolTransition>,
+                    ModelCheckRefusal,
+                >,
+                      _: Option<filament_exact::ObjectReference>,
+                      _: &mut fsl_foundation::budget::OutputAdmission|
+                      -> Result<EngineReport, AnalyzeRefusal> {
+                    Ok(reports.take().expect("one report"))
+                },
+            ),
+            transform: Some(|report: EngineReport| report),
+            owner: &mut output,
+            backend: Some(engine.id().clone()),
+            index,
+            kind: Capability::TemporalSatisfaction,
+            engine: &engine,
+            claim: None,
+            cancel: &cancel,
+            diagnostics: &diagnostics,
+            identity,
+            session: fsl_eval::simulation::model::native_protocol_session_policy(),
+            applicable: false,
+            accounting_handed_off: false,
+        };
+        let mut accounting = Ok(ItemAccounting::new(index, AccountingSettlement::Result)
+            .expect("valid request index and result settlement"));
+        accounting
+            .as_mut()
+            .expect("seeded accounting")
+            .set_spill_memory_ceiling(4096)
+            .expect("valid spill ceiling");
+        let mut record = finalizer
+            .main_record(result, None, Some(&mut accounting))
+            .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"));
+
+        assert!(
+            finalizer.accounting_handed_off,
+            "{entry} reports the borrow"
+        );
+        *record.accounting = accounting;
+        let retained = record
+            .accounting
+            .as_ref()
+            .as_ref()
+            .expect("restored accounting");
+        assert_eq!(retained.request_index(), index.get() as u64, "{entry}");
+        assert_eq!(
+            retained.settled_by(),
+            if result_record {
+                AccountingSettlement::Result
+            } else {
+                AccountingSettlement::Disposition
+            },
+            "the entry keeps its result or identity-only disposition"
+        );
+        assert_eq!(
+            retained.spill_memory_ceiling_bytes(),
+            result_record.then_some(4096),
+            "{entry} retains producer spill for results and keeps dispositions identity-only"
+        );
+    }
+}
+
 #[test]
 #[trace("FR-630-AC-13")]
 fn refinement_dependency_native_denial_keeps_original_stage_budget() {
