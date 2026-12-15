@@ -42,7 +42,7 @@ filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev 
 # so the lock holds one quire-rs and one agent-ix-semantic-schema.
 quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "222970fb32c7aaed30296240b0d907293953272e", default-features = false }
 # IR-owned staged identity, operation-member, and model-enum witness joins.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "9becf9a191f1268437d58fde2c44d42ccc09cad1" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "ee947e3a85663936d5bc8b27ac2210e2443b9a30" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99" }
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
