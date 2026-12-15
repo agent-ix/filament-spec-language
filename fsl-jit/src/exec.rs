@@ -617,7 +617,7 @@ mod exit_tests {
                         std::ptr::eq(cause.as_ref(), original_pointer),
                         "the same box reaches the result"
                     );
-                    assert_eq!(cause.index(), 3);
+                    assert_eq!(cause.occurrence_index(), Some(3));
                     let path = cause.value_path().expect("original source path retained");
                     assert_eq!(path.observation, observation);
                     assert!(matches!(&path.subject, ValuePathSubject::Invocation {
