@@ -162,7 +162,7 @@ impl PopulationEnumerator<DeclarationKey> for Orders {
 }
 
 #[test]
-#[trace("FR-940-AC-86", "FR-390-AC-11", "FR-390-AC-15")]
+#[trace("FR-940-AC-86", "FR-390-AC-11")]
 fn relationship_direction_and_field_cycles_use_different_edges() {
     with_model(
         "relationship-navigation",
@@ -262,7 +262,7 @@ invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
 }
 
 #[test]
-#[trace("FR-940-AC-86", "FR-390-AC-11", "FR-390-AC-15")]
+#[trace("FR-940-AC-86", "FR-390-AC-11")]
 fn upcast_keeps_the_let_bound_child_reference() {
     with_model("reference-upcast", str::to_owned, |checked, bare| {
         let key = checked.checked().state_clause("Invoke").unwrap().identity();

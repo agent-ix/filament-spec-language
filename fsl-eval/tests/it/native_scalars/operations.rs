@@ -49,7 +49,7 @@ fn decimal(coefficient: i64) -> impl Fn(&Value) -> bool {
     }
 }
 
-#[trace("TC-3311", "FR-940-AC-86", "FR-390-AC-11", "FR-390-AC-15")]
+#[trace("TC-3311", "FR-940-AC-86", "FR-390-AC-11")]
 #[test]
 fn scalar_parsing_preserves_profile_target_and_rounding() {
     let mut functions = String::from(
@@ -125,7 +125,7 @@ fn scalar_parsing_preserves_profile_target_and_rounding() {
     });
 }
 
-#[trace("TC-3311", "FR-940-AC-86", "FR-390-AC-11", "FR-390-AC-15")]
+#[trace("TC-3311", "FR-940-AC-86", "FR-390-AC-11")]
 #[test]
 fn scalar_narrowing_and_quantity_operations_preserve_direction() {
     with_routes(
@@ -163,7 +163,7 @@ fn scalar_narrowing_and_quantity_operations_preserve_direction() {
     );
 }
 
-#[trace("TC-3311", "FR-940-AC-86", "FR-390-AC-11", "FR-390-AC-15")]
+#[trace("TC-3311", "FR-940-AC-86", "FR-390-AC-11")]
 #[test]
 fn scalar_fma_rounds_once_at_each_width_and_converts_to_rational() {
     with_routes(
