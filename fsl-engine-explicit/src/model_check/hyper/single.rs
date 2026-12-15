@@ -831,7 +831,7 @@ impl<'a> Run<'_, 'a, '_> {
                 ))
             }
             Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
-                return Ok(Explored::Halted(self.cancelled_end()?))
+                return Ok(Explored::Halted(self.cancelled_end(None)?))
             }
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };
@@ -846,7 +846,14 @@ impl<'a> Run<'_, 'a, '_> {
             self.request.max_depth,
             self.request.fingerprint,
             self.request.spill_memory_ceiling_bytes,
-            || self.cancel.poll() && self.cancel.cause().is_some(),
+            || {
+                #[cfg(feature = "test-support")]
+                {
+                    use crate::model_check::cancellation_probe::{visit, Event};
+                    visit(Event::Frontier);
+                }
+                self.cancel.poll() && self.cancel.cause().is_some()
+            },
         )
         .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
         let transitions = match &exploration.outcome {
@@ -888,7 +895,7 @@ impl<'a> Run<'_, 'a, '_> {
                     false,
                 )
             }
-            Outcome::Cancelled { .. } => (self.cancelled_end()?, false),
+            Outcome::Cancelled { .. } => (self.cancelled_end(None)?, false),
             Outcome::Stopped { .. } => (self.halt_end(&product)?, false),
         };
         let end = end
@@ -910,14 +917,24 @@ impl<'a> Run<'_, 'a, '_> {
         ))
     }
 
-    fn cancelled_end(&self) -> Result<RunEnd, ModelCheckRefusal> {
-        match self.cancel.cause() {
-            Some(source) => Ok(RunEnd::Stopped {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
-            }),
-            None => Err(fault("a-cancelled-run-has-a-cause")),
+    /// Fairness can observe the graph's cancellation again. Reuse that
+    /// admitted cause only if the caller and retained end agree.
+    fn cancelled_end(&self, prior: Option<&RunEnd>) -> Result<RunEnd, ModelCheckRefusal> {
+        let source = self
+            .cancel
+            .cause()
+            .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?;
+        if let Some(end @ RunEnd::StoppedShared { cause, limit: None }) = prior {
+            if matches!(cause.as_ref(), IncompleteCause::Cancelled { source: held } if *held == source)
+            {
+                return retained_end(end);
+            }
         }
+        Halt {
+            cause: IncompleteCause::Cancelled { source },
+            limit: None,
+        }
+        .into_end(&mut self.output_owner.borrow_mut())
     }
 
     /// The end a product's recorded halt settles.
@@ -1324,9 +1341,14 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
             })
             .filter_map(|(index, _)| vertices.get(index).copied())
             .collect();
+        #[cfg(feature = "test-support")]
+        {
+            use crate::model_check::cancellation_probe::{visit, Event};
+            visit(Event::Fairness);
+        }
         match analyze(&fair.graph, &within, &fair.constraints, self.run.cancel) {
             Ok(analyses) => Ok(Ok(analyses)),
-            Err(FairnessError::Cancelled) => Ok(Err(self.run.cancelled_end()?)),
+            Err(FairnessError::Cancelled) => Ok(Err(self.run.cancelled_end(Some(self.end))?)),
             Err(FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop) => {
                 Err(fault("the-fairness-graph-is-built-from-retained-states"))
             }
