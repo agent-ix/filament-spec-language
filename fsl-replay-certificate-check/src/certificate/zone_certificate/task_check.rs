@@ -784,7 +784,6 @@ impl Explorer<'_, '_, '_, '_> {
 /// [`QuotientStop`] when the work limit or a cancel stops it, a constant is
 /// not exact at `scale`, the set cannot be certified, or a lowering step is
 /// refused.
-
 fn explore(
     automaton: &TaskKernel<'_, '_, '_>,
     scale: &Integer,
