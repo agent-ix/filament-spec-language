@@ -1822,7 +1822,7 @@ impl<'p> PackageModelInput<'p> {
                 &operations,
                 selected_tasks,
                 &timed_keys,
-                native_budget,
+                native_budget.as_deref_mut(),
                 cancel,
             )
             .map_err(|failure| match failure {
