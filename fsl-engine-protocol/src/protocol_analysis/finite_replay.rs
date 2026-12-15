@@ -1302,6 +1302,13 @@ pub enum FiniteReplayReport<R> {
     },
 }
 
+/// Why the native finite-replay evaluation could not be projected.
+#[derive(Debug)]
+pub enum FiniteReplayEvaluationError {
+    /// The native evaluator refused without returning a protocol trace end.
+    NativeReplayRefused,
+}
+
 type FiniteReplayTemporalResult = Result<
     (
         Result<TemporalOutcome, TemporalRefusal>,
@@ -1338,9 +1345,10 @@ pub trait FiniteReplayEvaluator {
     ) -> Result<Self::Evaluation, PolicyStateError>;
 
     /// Project native evaluation only after the consuming letters' use check.
+    /// A native replay refusal returns [`FiniteReplayEvaluationError::NativeReplayRefused`].
     fn finish_evaluation(
         evaluated: Self::Evaluation,
-    ) -> Result<FiniteReplayTemporalResult, ()>;
+    ) -> Result<FiniteReplayTemporalResult, FiniteReplayEvaluationError>;
 }
 
 /// Admitted package facts and replay supply retained by a finite-replay item.

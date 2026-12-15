@@ -131,7 +131,7 @@ impl engine::FiniteReplayEvaluator for NativeEvaluation {
             ),
             fsl_eval::simulation::ExpansionStop,
         >,
-        (),
+        engine::FiniteReplayEvaluationError,
     > {
         super::item::finite_replay_evaluation(evaluated)
     }

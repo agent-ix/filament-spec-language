@@ -9,6 +9,7 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_contract_model::CheckedPackageV2;
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_engine_protocol::protocol_analysis::finite_replay::FiniteReplayEvaluationError;
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_foundation::{BackendId, Code, RequestIndex};
 use fsl_replay::protocol_analysis::SettleProtocolAnalysis as _;
@@ -376,9 +377,9 @@ pub(super) fn finite_replay_evaluation(
         ),
         fsl_eval::simulation::ExpansionStop,
     >,
-    (),
+    FiniteReplayEvaluationError,
 > {
-    match evaluated.map_err(|_| ())? {
+    match evaluated.map_err(|_| FiniteReplayEvaluationError::NativeReplayRefused)? {
         fsl_replay::ProtocolTraceEnd::Evaluated(run) => Ok(Ok((run.outcome, run.undefined))),
         fsl_replay::ProtocolTraceEnd::Stopped(stop) => Ok(Err(stop)),
     }
