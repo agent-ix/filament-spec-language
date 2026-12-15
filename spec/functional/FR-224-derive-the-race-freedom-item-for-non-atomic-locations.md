@@ -34,7 +34,8 @@ Under a weak model, `Tso` and `Ra` SHALL explore a non-atomic access and
 carry its race summary as FSpec FR-438 states (ADR-025 DR-1, DR-3). The
 request writer SHALL add one derived **race-freedom item**,
 `always holds(not raced)`, for each distinct subject among a request's
-items whose resolved model is weak and that has a non-atomic shared access
+items whose resolved model is weak and whose potential footprints include
+a candidate non-atomic shared load or store
 (ADR-025 DR-4). EN-1 SHALL decide it and report a violation as a
 counterexample of kind `Race{location, earlier, later}` (ADR-025 DR-5).
 
@@ -48,17 +49,18 @@ accesses that race, while every other claim keeps its own verdict.
 
 ## Inputs
 
-- The classified accesses (FR-220) and the `Tso` or `Ra` component (FR-221,
+- The enabled accesses at each state (FR-220) and the `Tso` or `Ra` component (FR-221,
   FR-222).
-- For the request writer: the request's temporal items over protocol
-  subjects with their resolved models (FR-219).
+- The request writer uses the request's temporal items over protocol
+  subjects, their resolved models (FR-219) and the potential footprints
+  defined by [FR-220](FR-220-check-access-orderings-fences-and-access-classification.md).
 
 ## Outputs
 
 - The race summary in the memory component: per location, the thread of its
   last write and whether it was atomic, per thread whether its last read was
   atomic, and per happens-before carrier the Booleans DR-3 names.
-- A `RaceFreedom` request item per subject, with property form
+- A `RaceFreedom` request item per qualifying subject, with property form
   `ReachableInvariant`, requirement (`temporal-satisfaction`, `Unbounded`)
   and an obligation identity of the subject, the resolved models and the
   kind `race-freedom`.
@@ -100,14 +102,23 @@ accesses that race, while every other claim keeps its own verdict.
 
 ### The item
 
-- The request writer SHALL add one `RaceFreedom` item per distinct subject
-  whose resolved model is weak and that has a non-atomic shared access, and
-  none for any other subject.
-- The request writer SHALL determine whether a subject has an enabled
-  non-atomic shared access in any reachable protocol state (FR-220).
-- When any reachable state has an enabled non-atomic shared access, the
-  request writer SHALL add one `RaceFreedom` item for that subject, even when
-  the access is not enabled in the initial state.
+- On both the source and admitted package routes, the request writer SHALL
+  add exactly one `RaceFreedom` item per distinct subject with a candidate
+  non-atomic shared load or store in a `parallel` resolved to `tso` or `ra`.
+  The request writer SHALL add none for any other subject, including an
+  all-atomic subject or one resolved entirely to `sc`.
+- The request writer SHALL select candidates from potential footprints over
+  the subject's universes and argument domains, independently of protocol
+  state, operation preconditions and attempt constraints. A candidate is an
+  access without an ordering that can be a load or store at a location
+  touched by another branch of the same weak `parallel`, with at least one
+  branch writing that location. Other potential locations in the same
+  footprint do not exclude a possible single-location load or store.
+  An access that can only be an RMW does not qualify by itself.
+- The item therefore exists even when the access is not enabled in the
+  initial state or never becomes enabled. EN-1 SHALL use only enabled
+  accesses at each reachable state to decide sharing and update the race
+  summary (FR-220).
 - The item SHALL be routed, negotiated, checked and settled as a
   `ReachableInvariant` item (FR-126): V-1 with no race, V-4 with a race
   counterexample, and V-5, V-6 (including `MemoryBoundReached`) and V-7 as
@@ -132,6 +143,7 @@ accesses that race, while every other claim keeps its own verdict.
 | FR-224-AC-5 | In the AC-1 shape under `ra`, the state after the writer's `data := 1` holds the race-summary entry for `data` with value `{"last_write":{"thread":<writer>,"atomic":false},"last_reads":{}}`, and every view's `race` member maps `data` to `{"write":true,"reads":{}}` in the writer's `cur` and `acq` views and to `{"write":false,"reads":{}}` in every other view. The flag message the writer then stores has a view whose `race` member maps `data` to `"write":true` with a `release` store and `"write":false` with a `relaxed` one. An `acquire` load of that `release` message leaves the reader's `cur` mapping `data` to `"write":true`. With the flag passed instead by a `send` and `receive`, the queue entry's `view` member is the writer's `cur` view with `data` at `"write":true`, and the item settles `proved`. `SB`, whose accesses are all atomic, has no race-summary entry and no view `race` member. Each value equals FSpec FR-438-AC-6's. | Test (TC-669) |
 | FR-224-AC-6 | In the AC-1 shape under `tso`, the state after the writer's `data := 1` holds the `data` race-summary entry of FR-224-AC-5, the writer's `race-summaries` entry mapping `data` to `"write":true` in `cur` and `acq` and `"write":false` in `rel` for `flag`, and the buffered `data` element's `race` member mapping it to `"write":false`. The buffered `flag` element, and after `flush` the `race-memory` entry for `flag`, map `data` to `"write":true` with a `release` store and `"write":false` with a `relaxed` one. The `RaceFreedom` item settles `proved` with the `release` store and `acquire` load, and with the flag passed by a `send` and `receive`, and `refuted` with the `relaxed` flag (FR-224-AC-2's `tso` half). Each value equals FSpec FR-438-AC-7's. | Test (TC-669) |
 | FR-224-AC-7 | A protocol whose thread `a` loads `x` non-atomically and then stores `x := 1` with `release`, and whose thread `b` runs `fetch_add(1)` on `x` with `ordering acquire` and the precondition `x.v = 1`, so that it is enabled only when it reads `a`'s store, carries one `RaceFreedom` item even though the RMW is not enabled initially, and settles that item `proved` under `ra` and under `tso`; with the RMW `ordering relaxed` and the same precondition it carries one item and settles it `refuted`, the RMW against `a`'s load being its only race, with `Race{location: x, earlier, later}`, `earlier` `a`'s load and `later` the RMW. Each verdict equals FSpec FR-438-AC-8's. | Test (TC-669) |
+| FR-224-AC-8 | Two branches each attempt a store to the same `x` without an ordering. Both operations have true preconditions, but the second attempt has the constant constraint `false`. This is the subject's only potential conflict. On both source and admitted package routes, the request carries exactly one `RaceFreedom` item under each of `ra` and `tso`. The item settles `proved` because the conflicting store can never execute. | Test |
 
 ## Dependencies
 
