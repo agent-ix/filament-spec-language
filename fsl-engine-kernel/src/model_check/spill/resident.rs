@@ -100,7 +100,8 @@ impl Resident {
     }
 
     /// The largest simultaneous admitted working set.
-    pub fn peak(&self) -> u64 {
+    #[cfg(test)]
+    pub(super) fn peak(&self) -> u64 {
         self.peak.load(Ordering::Relaxed)
     }
 }

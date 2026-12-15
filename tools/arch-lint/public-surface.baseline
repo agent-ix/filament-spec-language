@@ -6644,7 +6644,6 @@ baseline	fsl-engine-kernel	method	model_check::spill::Frontier::new
 baseline	fsl-engine-kernel	method	model_check::spill::Frontier::peek_front
 baseline	fsl-engine-kernel	method	model_check::spill::Frontier::pop_front
 baseline	fsl-engine-kernel	method	model_check::spill::Frontier::push_back
-baseline	fsl-engine-kernel	method	model_check::spill::Frontier::resident_bytes
 baseline	fsl-engine-kernel	method	model_check::spill::Scratch::create
 baseline	fsl-engine-kernel	method	model_check::spill::Scratch::create_state_key_store
 baseline	fsl-engine-kernel	method	model_check::spill::Scratch::remove
@@ -6652,7 +6651,6 @@ baseline	fsl-engine-kernel	method	model_check::spill::SeenSet::close
 baseline	fsl-engine-kernel	method	model_check::spill::SeenSet::get
 baseline	fsl-engine-kernel	method	model_check::spill::SeenSet::insert
 baseline	fsl-engine-kernel	method	model_check::spill::SeenSet::new
-baseline	fsl-engine-kernel	method	model_check::spill::SeenSet::resident_bytes
 baseline	fsl-engine-kernel	method	model_check::spill::StateKeyStore::append
 baseline	fsl-engine-kernel	method	model_check::spill::StateKeyStore::read
 baseline	fsl-engine-kernel	method	model_check::spill::StateKeyStore::reference
