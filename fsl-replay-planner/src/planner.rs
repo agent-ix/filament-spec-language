@@ -51,6 +51,7 @@ use request::{read_declared, read_declared_with_budget};
 use settle::settle_declared;
 
 #[cfg(test)]
+#[path = "../../fsl-package/tests/support/composition_input.rs"]
 mod admitted_fixture;
 #[cfg(test)]
 mod composition_tests;
