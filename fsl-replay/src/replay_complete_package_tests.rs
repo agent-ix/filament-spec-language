@@ -400,11 +400,16 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
         fsl_foundation::BackendId::new(wire.backend.clone()),
         Vec::new(),
     )));
-    let identity = request_limits(&wire.stage_limits, wire.accounting_limits, limits)
-        .expect("the original wire selects its native limits")
-        .engines
-        .model_check
-        .identity;
+    let original_request = decoder::decode(wire.clone(), limits).expect("original typed request");
+    let identity = request_limits(
+        original_request.stage_limits(),
+        original_request.accounting_limits(),
+        limits,
+    )
+    .expect("the original wire selects its native limits")
+    .engines
+    .model_check
+    .identity;
     let admitted = preflight_graph(
         wire.clone(),
         &packages,

@@ -2488,7 +2488,8 @@ protocol Flow using p over (input: M::Widget) on origin {
             ),
             &unavailable,
         )
-        .expect_err("a ten byte output limit refuses the package emission");
+        .err()
+        .expect("a ten byte output limit refuses the package emission");
         assert!(matches!(fault, ReplayRefusal::Fault(_)));
         let kept = unavailable
             .take()
