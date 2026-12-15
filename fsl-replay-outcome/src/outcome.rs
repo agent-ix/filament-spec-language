@@ -6775,6 +6775,17 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
+            ReplayRefusal::Recompile { refusal, .. }
+            | ReplayRefusal::RecompileWithProtocolResults { refusal, .. }
+            | ReplayRefusal::RefinementInternals { refusal, .. }
+                if refusal
+                    .limit()
+                    .is_some_and(|limit| limit.setting().is_emission_limit()) =>
+            {
+                OutcomeDiagnostic::from_compile_refusal(refusal)
+                    .details()
+                    .cloned()
+            }
             ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
                 fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal::Identity(
                     fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),

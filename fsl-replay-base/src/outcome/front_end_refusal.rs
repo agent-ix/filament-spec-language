@@ -346,6 +346,10 @@ impl CompileRefusal {
     pub fn limit(&self) -> Option<&LimitExceeded> {
         match self.dependency_leaf() {
             Self::Limit(limit) => Some(limit),
+            Self::Link(LinkRefusal::SourceCapture(refusal)) => refusal.limit(),
+            Self::Link(LinkRefusal::DependencyEmission { refusal, .. }) => {
+                refusal.as_deref()?.limit()
+            }
             Self::Emit(refusal, _) => refusal.limit(),
             _ => None,
         }
@@ -438,7 +442,9 @@ impl CompileRefusal {
             Self::DependencyInput(refusal) => refusal.cause(),
             Self::Import { refusal, .. } => refusal.cause(),
             Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
-            Self::Link(refusal) => refusal.cause(),
+            Self::Link(refusal) => refusal
+                .cause()
+                .or_else(|| self.limit().map(|limit| limit.kind().catalog_cause())),
             Self::Emit(refusal, _) => refusal.cause(),
             Self::CanonicalIdentity(_) => Some("canonical-identity-encoding-failed"),
             Self::Limit(limit) => Some(limit.kind().catalog_cause()),
@@ -487,7 +493,9 @@ impl CompileRefusal {
     #[implements("FR-356-AC-14")]
     pub fn fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         match self.dependency_leaf() {
-            Self::Limit(limit) => limit.catalog_fields(),
+            leaf @ (Self::Limit(_) | Self::Link(_) | Self::Emit(..)) => {
+                leaf.limit()?.catalog_fields()
+            }
             Self::Intake { refusal, .. } => {
                 refusal.cause.denial().map(|denial| denial.catalog_fields())
             }

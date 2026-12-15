@@ -182,8 +182,8 @@ impl CompileRefusal {
                 ]
             }
             Self::Dependency { refusal, .. } => refusal.causes(),
-            Self::Link(refusal) => vec![RefusalCause::new(refusal.code(), refusal.cause())],
-            Self::Emit(refusal, _) => vec![RefusalCause::new(refusal.code(), refusal.cause())],
+            Self::Link(_) | Self::Emit(..) => vec![RefusalCause::new(self.code(), self.cause())
+                .reaching(self.limit().map(ReachedLimit::of))],
             Self::CanonicalIdentity(_) => vec![RefusalCause::new(
                 Code::RuntimeInvariant,
                 Some("canonical-identity-encoding-failed"),

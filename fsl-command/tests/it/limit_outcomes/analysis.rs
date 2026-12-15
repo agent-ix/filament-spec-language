@@ -66,6 +66,7 @@ fn analyze_protocol_limits() {
 
 #[test]
 #[trace("FR-285-AC-3")]
+#[trace("FR-255-AC-1", "FR-255-AC-50")]
 fn monitor_limits() {
     use fsl_analyze::analyze::ENGINE_SETTINGS;
     use fsl_foundation::{Setting, SettingName};
@@ -196,6 +197,16 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
         match result {
             Ok(summary) => {
                 let value = summary.as_value();
+                assert!(
+                    !matches!(
+                        routed_limit,
+                        Some((
+                            Setting::EmitUseLocationWorkUnits | Setting::EmitUseLocationStorage,
+                            _
+                        ))
+                    ),
+                    "expected E4 source capture to stop: {value}"
+                );
                 if routed_limit.is_some() {
                     assert!(
                         value["items"]
@@ -250,9 +261,41 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                         };
                         assert_eq!(limit.setting(), name);
                         assert_eq!(limit.configured_bound(), bound);
-                        assert!(limit.actual() > u128::from(bound));
+                        let (cause, actual) = if name == Setting::EmitUseLocationWorkUnits {
+                            ("work-budget-exceeded", 1)
+                        } else {
+                            ("logical-storage-exceeded", 2)
+                        };
+                        assert_eq!(bound, 0);
+                        assert_eq!(limit.actual(), actual);
                         assert_eq!(value["stage"], "emit", "{value}");
-                        assert_eq!(value["cause"], name.kind().catalog_cause(), "{value}");
+                        assert_eq!(value["cause"], cause, "{value}");
+                        let fields = json!({"kind": cause, "bound": "0", "actual": actual.to_string(), "setting": name.name()});
+                        let mut expected = fields.clone();
+                        expected["source"] =
+                            json!({"authority":"monitor-contracts","identity":"load"});
+                        expected["path"] = json!("load.fsl");
+                        expected["span"] = Value::Null;
+                        assert_eq!(value["details"], expected, "{value}");
+                        let bytes = fsl_foundation::canonical_json::encode(value).unwrap();
+                        assert!(
+                            matches!(
+                                fsl_replay::spine::read_native_run_result(&bytes),
+                                Ok(fsl_replay::spine::NativeRunResult::CommandError(_))
+                            ),
+                            "{value}"
+                        );
+                        let bytes = fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(),
+                        )
+                        .unwrap();
+                        let read = fsl_replay::read_outcome_document(&bytes)
+                            .expect("monitor E4 diagnostic");
+                        assert_eq!(read.operation(), fsl_replay::Operation::Monitor);
+                        let diagnostic = &read.diagnostics()[0];
+                        assert_eq!(diagnostic["code"], "stage_limit_exceeded");
+                        assert_eq!(diagnostic["cause"], cause);
+                        assert_eq!(diagnostic["details"], fields);
                     } else {
                         let details = &value["details"];
                         assert_eq!(details["setting"], name.name(), "{value}");
