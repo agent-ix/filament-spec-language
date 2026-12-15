@@ -6,7 +6,7 @@
 )]
 
 #[path = "ring_queue.rs"]
-pub(super) mod ring_queue;
+mod ring_queue;
 
 #[allow(
     unused_imports,
@@ -118,23 +118,11 @@ pub(crate) fn checked_optional() -> ring_queue::Checked {
     })
 }
 
-/// The original native input document identity.
-pub(crate) fn identity() -> fsl_semantics::model::observation::DocumentRef {
-    fsl_semantics::model::observation::DocumentRef {
-        authority: "test".to_owned(),
-        identity: "ordinary-native-clock".to_owned(),
-    }
-}
+include!("native_clock_snapshots.rs");
 
 /// A complete original snapshot with only the clock fields.
 pub(crate) fn snapshots() -> fsl_semantics::model::observation::DocumentProvision {
     snapshot(false, false, None)
-}
-
-/// The required heap Integer observation used by the copy-failure control.
-pub(crate) fn snapshots_with_required_heap() -> fsl_semantics::model::observation::DocumentProvision
-{
-    snapshot(true, false, None)
 }
 
 /// The required heap Integer together with a present optional heap Integer.
@@ -150,35 +138,6 @@ pub(crate) fn snapshots_with_optional_heap(
     optional_heap: Option<serde_json::Value>,
 ) -> fsl_semantics::model::observation::DocumentProvision {
     snapshot(true, true, optional_heap)
-}
-
-fn snapshot(
-    include_heap: bool,
-    include_optional_heap: bool,
-    optional_heap: Option<serde_json::Value>,
-) -> fsl_semantics::model::observation::DocumentProvision {
-    use serde_json::json;
-    let mut fields = json!({"n":{"integer":"1"},"d":{"integer":"0"}});
-    if include_heap {
-        fields["heap"] = json!({"integer":"340282366920938463463374607431768211457"});
-    }
-    if include_optional_heap {
-        fields["optionalHeap"] = optional_heap.unwrap_or_else(|| json!({"absent": {}}));
-    }
-    std::collections::BTreeMap::from([(
-        identity(),
-        serde_json::to_vec(&json!({
-            "format":"filament.state.snapshot/v1",
-            "identity":{"authority":"test","identity":"ordinary-native-clock"},
-            "observation":"current","model":{"identity":CLOCKS},
-            "anchor":{"kind":"initialization","name":"start"},
-            "populations":[{
-                "population":node(CLOCKS,"calls"),"complete":true,
-                "objects":[{"key":"c1","type":node(CLOCKS,"Call"),"fields":fields}]
-            }]
-        }))
-        .expect("the native snapshot encodes"),
-    )])
 }
 
 /// Permit the real reservation, then fail its original allocator request.

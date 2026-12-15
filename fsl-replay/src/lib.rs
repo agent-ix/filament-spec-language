@@ -556,9 +556,6 @@ pub use fsl_replay_base::test_support;
 #[cfg(test)]
 extern crate self as fsl_replay;
 
-#[cfg(test)]
-#[path = "../../fsl-analyze/tests/support/timed_world.rs"]
-mod timed_world;
 
 // ADR-020 §8 CasRefinesCounter fixture, compiled once for every unit test
 // module that reads it.
@@ -876,8 +873,6 @@ pub mod spine {
     #[cfg(test)]
     #[path = "../../../fsl-replay-spine/src/spine/spine_model.rs"]
     pub(crate) mod spine_model;
-    #[cfg(test)]
-    use fsl_package::ReferenceCatalog;
     #[cfg(test)]
     pub(crate) use crate::composition_fixture::{compose, ComposedUnit};
 }

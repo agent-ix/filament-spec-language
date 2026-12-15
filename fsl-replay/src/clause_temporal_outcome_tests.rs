@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole temporal monitor assertions above clause and outcome owners.
-use super::*;
 use crate::temporal_input_fixture::{
     assert_undecided, assert_temporal_metadata, finite, ghost, lasso, outcome, report, timestamped, Unit,
 };

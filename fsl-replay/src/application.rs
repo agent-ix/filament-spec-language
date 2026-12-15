@@ -980,7 +980,7 @@ mod tests {
         .expect("model function compiles");
         let handle = acquired.handle();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "h"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "h"))
             .expect("h");
         let mut registry = handle.registry();
         let begun = Arc::new(AtomicUsize::new(0));
