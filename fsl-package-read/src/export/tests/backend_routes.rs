@@ -123,3 +123,63 @@ fn config_version_export_order_duplicates_and_unknown_items_preserve_results() {
     assert_eq!(mixed[3], baseline[0]);
     assert!(export_bindings(&package, &[]).is_empty());
 }
+
+fn updated_package(fully_bound: bool) -> CheckedPackage {
+    let extra = if fully_bound {
+        r#"population M::configs to "store::history";
+           operation M::ConfigVersion::attemptUpdate to "store::Version::update"
+           receiver "store" (n to "count", m to "limit");"#
+    } else {
+        ""
+    };
+    package(&format!(
+        r#"post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}
+           abstraction A using v {{
+             type M::ConfigVersion to "store::Version" {{ version to "number"; }};
+             {extra}
+           }}"#
+    ))
+}
+
+#[test]
+#[trace("FR-307-AC-2", "FR-307-AC-5")]
+fn updated_export_retains_all_missing_elements_and_complete_frame_binding() {
+    let partial = updated_package(false);
+    let full = updated_package(true);
+    let item = clause_item(&partial, "Updated");
+    assert_eq!(clause_item(&full, "Updated"), item);
+    let partial_results = export_bindings(&partial, std::slice::from_ref(&item));
+    let [Err(refusal)] = partial_results.as_slice() else {
+        panic!("Updated must refuse its two missing elements: {partial_results:?}");
+    };
+    assert_eq!(refusal.code(), Code::MissingDeclaration);
+    assert_eq!(
+        unbound_keys(refusal),
+        [
+            (&population_key(), fixture::PACKAGE),
+            (&operation_key(), fixture::PACKAGE)
+        ]
+    );
+    let full_results = export_bindings(&full, std::slice::from_ref(&item));
+    let [Ok(bound)] = full_results.as_slice() else {
+        panic!("the complete Updated binding exports: {full_results:?}");
+    };
+    assert_eq!(bound.item, item);
+    assert_eq!(bound.bindings.len(), 2);
+    assert_eq!(bound.bindings[0].0, population_key());
+    let (AbstractionKey::Frame(key), CheckedBinding::Frame(frame)) = &bound.bindings[1] else {
+        panic!("the second binding retains the full frame");
+    };
+    assert_eq!(key.declaring, declaration("ConfigVersion"));
+    assert_eq!(key.operation.as_str(), "attemptUpdate");
+    let binding = frame.binding();
+    assert_eq!(binding.function.as_str(), "store::Version::update");
+    assert_eq!(
+        binding.receiver,
+        RustReceiver::Parameter(RustParameter::new("store"))
+    );
+    assert_eq!(binding.parameters.len(), 2);
+    assert_eq!(binding.parameters[&name("n")].as_str(), "count");
+    assert_eq!(binding.parameters[&name("m")].as_str(), "limit");
+    assert!(frame.frame_nodes().is_some());
+}
