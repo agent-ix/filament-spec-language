@@ -627,6 +627,7 @@ pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
     let refusal = match failure {
         StageFailure::Fault(original) => return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
         StageFailure::Refused(refusal) => refusal,
+        _ => return RunCause::AnalyzeFault,
     };
     match refusal {
         PlanRefusal::UnavailableDomainDeclaration { pointer, package, name } => refuse(
