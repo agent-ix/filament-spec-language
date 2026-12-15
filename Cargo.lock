@@ -1323,6 +1323,7 @@ dependencies = [
  "fsl-model-intake",
  "fsl-package",
  "fsl-package-base",
+ "fsl-package-read",
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",

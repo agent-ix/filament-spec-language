@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 fn read_parameters(
     input: &PackageModelInput<'_>,
     cancel: &Cancel,
-) -> Result<(), fsl_package::CallableSignatureReadFailure> {
+) -> Result<(), fsl_package_read::bare_slot::CallableSignatureReadFailure> {
     let (function, declaration) = callable(input);
     let world = input
         .value_world_for(input.package())
@@ -49,7 +49,7 @@ fn the_last_parameter_read_charge_retains_its_original_denial_after_world_acquis
     with_input(&world, complete - 1, &cancel, |input, original| {
         let error = read_parameters(&input, &cancel)
             .expect_err("the final native parameter charge is unpaid");
-        let fsl_package::CallableSignatureReadFailure::Preparation(failure) = error else {
+        let fsl_package_read::bare_slot::CallableSignatureReadFailure::Preparation(failure) = error else {
             panic!("original preparation owner: {error:?}")
         };
         let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
@@ -132,7 +132,7 @@ fn a_parameter_read_after_world_acquisition_retains_the_original_deadline() {
             .value_function_parameters_in_world(&function, &declaration, &owner, &mut preparation)
             .err()
             .expect("the original parameter read is cancelled");
-        let fsl_package::CallableSignatureReadFailure::Preparation(failure) = failure else {
+        let fsl_package_read::bare_slot::CallableSignatureReadFailure::Preparation(failure) = failure else {
             panic!("original preparation owner: {failure:?}")
         };
         let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {

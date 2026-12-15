@@ -48,6 +48,7 @@ impl<'a> ValueTarget<'a> {
     pub(super) fn prepare_package(
         input: &super::super::PackageModelInput<'_>,
         identity: &NodeKey,
+        max_value_bits: Option<u64>,
     ) -> Result<Option<Self>, ModelBasedTestError> {
         for bare in std::iter::once(input.package()).chain(input.package().dependency_views()) {
             let Some(node) = bare
@@ -74,6 +75,13 @@ impl<'a> ValueTarget<'a> {
             else {
                 return Ok(None);
             };
+            let declaration = OccurrenceKey::new(identity.clone(), filament_exact::Origin::new(
+                filament_exact::Role::new(function.declaration.role.as_wire()), function.declaration.ordinal));
+            let parameters = input.value_parameters_for(bare, &function, &declaration)
+                .map_err(|failure| ModelBasedTestError::PackageValueInput { node: identity.clone(), failure: Box::new(failure) })?
+                .ok_or(ModelBasedTestError::Unspelled)?;
+            super::validate_value_bound(parameters.iter().map(|parameter| &parameter.value_type), max_value_bits)
+                .map_err(|error| ModelBasedTestError::RequestRefused(Box::new(super::refusal_of(error))))?;
             let world = input.value_world_for(bare).map_err(|failure| ModelBasedTestError::PackageValueInput {
                 node: identity.clone(), failure: Box::new(failure),
             })?;

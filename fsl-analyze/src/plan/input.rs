@@ -169,7 +169,10 @@ impl<'a> ResolvedPlan<'a> {
                             }) || (node.method.name == "model_based_test" && declaring.package().node_kind(&candidate.node_id) == Some(
                                 filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame)));
                     let (clause, value_bits) = package_callable(package, declaring, &found, node)?;
-                    let eligible = state_subject || clause != *found.node()
+                    let callable = matches!(declaring.package().node_kind(&candidate.node_id), Some(
+                        filament_contract_model::CheckedNodeKind::Function(
+                            filament_contract_model::FunctionForm::PureFunction | filament_contract_model::FunctionForm::Predicate)));
+                    let eligible = state_subject || callable || clause != *found.node()
                         || declaring.package().requirement_items().iter().any(|item| item.claim == candidate.node_id && item.occurrence == node.claim.occurrence);
                     if !eligible {
                         return Err(malformed(&format!("{pointer}/claim/occurrence/ordinal"), "the selected occurrence is not an eligible claim"));

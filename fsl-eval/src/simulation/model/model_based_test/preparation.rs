@@ -122,9 +122,15 @@ impl super::super::PackageModelInput<'_> {
             }
         }
         let target = match previous {
-            Some(entry) => entry.target,
+            Some(entry) => {
+                if let PreparedTarget::Value(target) = &entry.target {
+                    validate_value_bound(target.parameters().iter().map(|(_, ty)| ty), request.max_value_bits)
+                        .map_err(|error| request_error(refusal_of(error)))?;
+                }
+                entry.target
+            },
             None => match selected {
-                Selection::Value { .. } => PreparedTarget::Value(std::sync::Arc::new(ValueTarget::prepare_package(self, key.node())?
+                Selection::Value { .. } => PreparedTarget::Value(std::sync::Arc::new(ValueTarget::prepare_package(self, key.node(), request.max_value_bits)?
                     .ok_or(ModelBasedTestError::Unspelled)?)),
                 Selection::Temporal { .. } => PreparedTarget::Temporal(TemporalTarget::prepare_package(self, key.node(), request.position_limit)?
                     .ok_or(ModelBasedTestError::Unspelled)?),

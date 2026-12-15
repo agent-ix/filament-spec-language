@@ -2,6 +2,8 @@
 //! Declaring-world, signature and key caches belong to the original invocation.
 
 use super::*;
+#[path = "declaring_context/parameter_read.rs"]
+mod parameter_read;
 use filament_contract_model::{NativeJoinCharge, NativeJoinDeniedCharge};
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;

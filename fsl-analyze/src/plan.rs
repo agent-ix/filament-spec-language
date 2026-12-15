@@ -794,6 +794,7 @@ impl Execution<'_> {
                     declaring, declaration,
                     index: RequestIndex::new(index), backend: inputs.backend.clone(),
                     backend_options: inputs.backend_options.clone(), certification: inputs.certification,
+                    seed: inputs.seed,
                 }, engines, registry, negotiate, *limits, cancel, output_owner,
             );
             return Ok(match record {

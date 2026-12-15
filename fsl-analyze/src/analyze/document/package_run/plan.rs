@@ -16,6 +16,7 @@ pub(crate) struct PlanStep<'a> {
     pub backend: Option<BackendId>,
     pub backend_options: BTreeMap<String, String>,
     pub certification: fsl_replay::CertificationPolicy,
+    pub seed: Option<u64>,
 }
 
 pub(crate) fn settle_plan_step(
@@ -40,6 +41,7 @@ pub(crate) fn settle_plan_step(
         backend,
         backend_options,
         certification,
+        seed,
     } = step;
     let bound = node
         .bound
@@ -68,6 +70,17 @@ pub(crate) fn settle_plan_step(
         selection.temporal = Some(super::super::TemporalSelection {
             max_depth: bound.map(|value| super::super::RequestCount { value: Some(value) }),
             ..super::super::TemporalSelection::default()
+        });
+    }
+    if matches!(node.method.name.as_str(), "probabilistic_exact" | "probabilistic_statistical") {
+        let statistical = node.method.name == "probabilistic_statistical";
+        selection.probabilistic_input = Some(super::super::ProbabilisticSelectionInput {
+            selection: Ok(super::super::ProbabilisticSelection {
+                evidence: Some(if statistical { "statistical" } else { "exact" }.to_owned()),
+                seed: statistical.then(|| seed.unwrap_or(0).to_string()),
+                ..super::super::ProbabilisticSelection::default()
+            }),
+            stated_limits: Vec::new(),
         });
     }
     let reads = ClaimReads {
@@ -103,6 +116,16 @@ pub(crate) fn settle_plan_step(
     };
     resolved.item.options.max_cases = bound.and_then(std::num::NonZeroU64::new);
     resolved.item.options.required = true;
+    if node.method.name == "hybrid_solver" {
+        let fairness = match &resolved.item.form {
+            Some(ItemForm::Temporal(form)) => form.fairness.iter().map(|constraint| constraint.kind()).collect(),
+            _ => Vec::new(),
+        };
+        resolved.item.form = Some(ItemForm::Hybrid(super::super::super::HybridItem::default()));
+        resolved.candidates = registry.candidates_for_temporal_dynamics(
+            resolved.item.kind, resolved.item.backend.as_ref(), &fairness, &Default::default(), true);
+        resolved.item.candidates = candidate_list(&resolved.candidates);
+    }
     let (disposition, diagnostic) = negotiate.negotiate(&resolved.item, &resolved.candidates);
     let negotiated = NegotiatedItem {
         item: resolved.item,

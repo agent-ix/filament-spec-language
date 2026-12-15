@@ -1964,6 +1964,18 @@ fn model_size_bounded_roots(
     roots
 }
 
+fn validate_value_bound<'a>(
+    parameters: impl Iterator<Item = &'a ValueType>, max_value_bits: Option<u64>,
+) -> Result<(), ModelBasedTestError> {
+    let requires = parameters.into_iter().any(|ty| matches!(ty, ValueType::Integer));
+    match (requires, max_value_bits) {
+        (true, None) => Err(ModelBasedTestError::MissingValueBits),
+        (false, Some(_)) => Err(ModelBasedTestError::UnknownValueBits),
+        (_, Some(bits)) if !(1..=64).contains(&bits) => Err(ModelBasedTestError::InvalidLimit { member: "max_value_bits" }),
+        _ => Ok(()),
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "these are the model-based request inputs"
@@ -1985,20 +1997,7 @@ fn run_model_based_value_function_entry(
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     validate_case_limit(max_cases)?;
     let name = function.name().to_owned();
-    let requires_value_bits = function
-        .parameters()
-        .iter()
-        .any(|(_, value_type)| matches!(value_type, ValueType::Integer));
-    match (requires_value_bits, max_value_bits) {
-        (true, None) => return Err(ModelBasedTestError::MissingValueBits),
-        (false, Some(_)) => return Err(ModelBasedTestError::UnknownValueBits),
-        (_, Some(bits)) if !(1..=64).contains(&bits) => {
-            return Err(ModelBasedTestError::InvalidLimit {
-                member: "max_value_bits",
-            });
-        }
-        _ => {}
-    }
+    validate_value_bound(function.parameters().iter().map(|(_, ty)| ty), max_value_bits)?;
     let limits = ModelBasedRunLimits {
         accounting,
         expansion,

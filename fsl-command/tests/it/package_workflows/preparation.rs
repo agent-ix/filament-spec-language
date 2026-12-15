@@ -2,6 +2,8 @@
 //! Direct users of the single tester must retain selected preparation authority.
 
 use super::*;
+#[path = "preparation/declaring_indices.rs"]
+mod declaring_indices;
 use fsl_eval::simulation::model::{ModelBasedTestInput, ModelBasedTestRequest, PackageModelInput};
 
 fn with_input<T>(root: &Path, run: impl FnOnce(&PackageModelInput<'_>, &fsl_analyze::analyze::AnalyzeLimits) -> T) -> T {
@@ -109,6 +111,6 @@ fn imported_callable_facts_keep_the_declaring_document_and_exact_occurrence() {
         let mut preparation = fsl_package::input_preparation::InputPreparation::new(Some(&mut budget), &cancel,
             filament_contract_model::NativeJoinLocus { source: filament_contract_model::NativeJoinLocusSource::Package, form: "foreign-signature-control" });
         assert!(matches!(library.value_function_parameters_in_world(&function, &occurrence, &foreign, &mut preparation),
-            Err(fsl_package::CallableSignatureReadFailure::InvalidBinding)));
+            Err(fsl_package_read::bare_slot::CallableSignatureReadFailure::InvalidBinding)));
     });
 }
