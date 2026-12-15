@@ -12,7 +12,7 @@ use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, UnionMemberDeclaration,
 };
 use fsl_replay::{
-    compile_admitted, AdmittedCompositeForm, AdmittedContext, DependencyInput, Identifier, NodeKey,
+    compile_admitted, AdmittedCompositeForm, AdmittedContext, DependencyInput, NodeKey,
     ReplayLimits, SourceIdentity, StageLimits,
 };
 use ix_trace_rs::trace;
@@ -45,10 +45,9 @@ fn context() -> AdmittedContext {
 /// The wire node id of the one admitted composite named `name`, as a
 /// consumer reads it from the emitted package or a Contract IR document.
 fn wire_id_of(context: &AdmittedContext, name: &str) -> NodeKey {
-    let name = Identifier::new(name).expect("an identifier");
     let found = context
         .composites()
-        .find(|composite| composite.qualified_name().last() == Some(&name))
+        .find(|composite| composite.qualified_name().last().map(String::as_str) == Some(name))
         .expect("the declaration is admitted");
     found.node().clone()
 }

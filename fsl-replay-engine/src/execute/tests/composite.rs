@@ -1102,9 +1102,7 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
         admitted
             .context()
             .composites()
-            .find(|composite| {
-                composite.qualified_name().last().map(Identifier::as_str) == Some(name)
-            })
+            .find(|composite| composite.qualified_name().last().map(String::as_str) == Some(name))
             .cloned()
             .expect("an admitted composite")
     };
@@ -1156,9 +1154,7 @@ fn admitted_union_node_is_what_replay_converts_a_union_witness_against() {
     let shape = admitted
         .context()
         .composites()
-        .find(|composite| {
-            composite.qualified_name().last().map(Identifier::as_str) == Some("Shape")
-        })
+        .find(|composite| composite.qualified_name().last().map(String::as_str) == Some("Shape"))
         .cloned()
         .expect("the admitted union");
     let member = shape.union_members().expect("members")[1]
