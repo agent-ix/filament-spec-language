@@ -69,7 +69,6 @@ fn run_over(
     keys: &[&str],
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -197,7 +196,6 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
     let baseline = run(&world, &claim, None);
 
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -1123,7 +1121,6 @@ mod simulation {
 
     fn run(world: &Cas, claim: &OccurrenceKey) -> AnalyzeRecord {
         let request = select_contract(world.package(), claim).map(|selected| ContractRequest {
-            subject_builder: fsl_replay::checked_subject,
             package: Some(world.package()),
             input: None,
             claim: selected,
@@ -1195,7 +1192,6 @@ mod simulation {
         );
         let claim = item(&world, None);
         let request = ContractRequest {
-            subject_builder: fsl_replay::checked_subject,
             package: Some(world.package()),
             input: None,
             claim: select_contract(world.package(), &claim).expect("selects the initial rule"),
@@ -1397,7 +1393,6 @@ mod simulation {
             .expect("the clause Cross is checked");
         let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
         let request = select_contract(world.package(), &claim).map(|selected| ContractRequest {
-            subject_builder: fsl_replay::checked_subject,
             package: Some(world.package()),
             input: None,
             claim: selected,
@@ -1758,7 +1753,6 @@ fn assert_no_per_step_reading(
     for ordinal in [0, 1] {
         let claim = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), ordinal));
         let request = select_contract(package, &claim).map(|selected| ContractRequest {
-            subject_builder: fsl_replay::checked_subject,
             package: Some(package),
             input: None,
             claim: selected,
@@ -1984,7 +1978,6 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         keys: vec!["l".to_owned()],
     });
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -2090,7 +2083,6 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
         ..world.subject(&["a"], UNLIMITED).simulation
     };
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -2226,7 +2218,6 @@ fn source_populations_record(
         keys: vec![(*key).to_owned()],
     }));
     let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,

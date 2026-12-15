@@ -541,7 +541,6 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         .expect("the clause Wrong is checked");
     let claim = fsl_replay::OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let request = select_contract(&package, &claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&package),
         input: None,
         claim: selected,

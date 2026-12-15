@@ -1888,7 +1888,6 @@ fn work<'a>(
                         ))
                     .then_some(crate::contract_check::ContractInput::NotStepSimulatable);
                     crate::contract_check::ContractRequest {
-                        subject_builder: fsl_replay::checked_subject,
                         package: Some(package),
                         input: contract_input,
                         claim,
@@ -1928,7 +1927,6 @@ fn work<'a>(
                         ))
                     .then_some(crate::contract_check::ContractInput::NotStepSimulatable);
                     crate::contract_check::ContractRequest {
-                        subject_builder: fsl_replay::checked_subject,
                         package: Some(package),
                         input: contract_input,
                         claim,

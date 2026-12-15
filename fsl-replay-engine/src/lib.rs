@@ -7,6 +7,7 @@ mod certificate;
 pub mod application;
 pub mod compile_entry;
 pub mod composite;
+pub mod contract_execution;
 pub mod execute;
 pub mod instance_records;
 pub mod model_check;

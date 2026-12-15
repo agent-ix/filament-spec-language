@@ -124,7 +124,6 @@ fn result_with_replay<'a>(
         input: None,
         claim: selection,
         subject,
-        subject_builder: fsl_replay::checked_subject,
         abstract_subject: None,
         max_cases: None,
     };
@@ -391,7 +390,6 @@ fn authored_requests_authenticate_the_full_selection_before_check_and_received_r
                         input: None,
                         claim: claim.clone(),
                         subject,
-                        subject_builder: fsl_replay::checked_subject,
                         abstract_subject: None,
                         max_cases: None,
                     }
@@ -639,7 +637,6 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
                 input: None,
                 claim: claim.clone(),
                 subject,
-                subject_builder: fsl_replay::checked_subject,
                 abstract_subject: None,
                 max_cases: None,
             };
@@ -665,7 +662,6 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
                             .then_some(ContractInput::SourcePackage(&foreign.package)),
                         claim: claim.clone(),
                         subject,
-                        subject_builder: fsl_replay::checked_subject,
                         abstract_subject: None,
                         max_cases: None,
                     }

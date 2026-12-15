@@ -25,6 +25,10 @@ use crate::certificate::subject::CheckedSubject;
 use crate::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
 use crate::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 
+/// The operation-contract descriptor's existing `check.limits.max_cases` default.
+pub const CONTRACT_DEFAULT_MAX_CASES: std::num::NonZeroU64 =
+    std::num::NonZeroU64::new(65_536).unwrap();
+
 /// Route facts used by the shared operation-contract checker for a simulation.
 ///
 /// The route supplies authenticated rows and the already admitted model inputs;
