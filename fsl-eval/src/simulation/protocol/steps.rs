@@ -86,6 +86,9 @@ pub(super) type Keyed<M> =
 /// What one expansion gathers: its candidate budget, its successors and its
 /// findings.
 pub(super) struct Gathered<M: MemoryModel> {
+    /// Diagnostic replay alone records where each rejected binding's
+    /// successors begin, paired with its first failing clause index.
+    pub(super) rejected: Option<Vec<(usize, usize)>>,
     pub(super) identity: IdentityLimits,
     pub(super) budget: CandidateCount,
     pub(super) successors: Vec<Successor<M>>,
@@ -103,6 +106,7 @@ pub(super) struct Reader<'r> {
 }
 
 include!("steps_identity_helpers.rs");
+mod related_replay;
 
 /// Whether `policy` holds over `completed` of the joined labels (FSpec
 /// FR-171): `all`, every one; `any`, one; `quorum(n)`, `n`.
@@ -291,6 +295,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .cloned()
             .map(|location| ModelFinding::WeakAccessShared { location });
         let mut gathered = Gathered {
+            rejected: None,
             identity,
             budget,
             successors: Vec::new(),
@@ -973,13 +978,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         slot: Option<usize>,
         record: Option<&Value>,
         observed: &ModelSimState,
-        findings: &mut Vec<ModelFinding>,
+        gathered: &mut Gathered<M>,
     ) -> Result<bool, ExpansionStop> {
         let Some(clauses) = self.program.related.get(&node) else {
             return Ok(true);
         };
         let text = self.program.text(node)?;
-        for clause in clauses {
+        for (index, clause) in clauses.iter().enumerate() {
             let mut frame = self.frame(instance, path, node);
             if let (Some(slot), Some(record)) = (slot, record) {
                 if let Some(entry) = frame.get_mut(slot) {
@@ -991,7 +996,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Ok(Value::Reference(reference)) => reference,
                 Ok(_) => return Ok(false),
                 Err(outcome) => {
-                    findings.push(undetermined(text, outcome));
+                    gathered.findings.push(undetermined(text, outcome));
                     return Ok(false);
                 }
             };
@@ -999,7 +1004,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Ok(Value::Reference(reference)) => reference,
                 Ok(_) => return Ok(false),
                 Err(outcome) => {
-                    findings.push(undetermined(text, outcome));
+                    gathered.findings.push(undetermined(text, outcome));
                     return Ok(false);
                 }
             };
@@ -1011,10 +1016,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .any(|instance| instance.source == source && instance.target == target)
             });
             if !holds {
+                if let Some(rejected) = &mut gathered.rejected {
+                    rejected.push((gathered.successors.len(), index));
+                    return Ok(true);
+                }
                 return Ok(false);
             }
         }
-        Ok(true)
+        Ok(gathered.rejected.is_none())
     }
 
     /// The first relationship premise that rejects `transition` at `state`.
@@ -1294,7 +1303,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     Some(record.slot),
                     Some(&value),
                     &observed,
-                    &mut gathered.findings,
+                    gathered,
                 )? {
                     continue;
                 }
@@ -1787,13 +1796,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             }
         }
         if !self.related_admits(
-            instance,
-            step.path,
-            step.node,
-            None,
-            None,
-            &observed,
-            &mut gathered.findings,
+            instance, step.path, step.node, None, None, &observed, gathered,
         )? {
             return Ok(());
         }
@@ -2077,7 +2080,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 self.program.binder_of.get(&node).copied(),
                 bound.as_ref().and_then(|bound| bound.value.as_ref()),
                 observed.state(),
-                &mut gathered.findings,
+                gathered,
             )? {
                 continue;
             }

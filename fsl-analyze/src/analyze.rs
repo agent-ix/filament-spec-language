@@ -6734,6 +6734,7 @@ fn settle(
                     cause,
                     position,
                     path,
+                    related,
                 } => {
                     let declined = TerminalRecord::declined_with(
                         index,
@@ -6742,11 +6743,15 @@ fn settle(
                         DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
                         CatalogCode::new("invalid_runtime_input", cause),
                     );
-                    let detail: serde_json::Map<String, serde_json::Value> = position
+                    let mut detail: serde_json::Map<String, serde_json::Value> = position
                         .map(|position| ("position".to_owned(), serde_json::json!(position)))
                         .into_iter()
                         .chain(path.map(|path| ("path".to_owned(), serde_json::json!(path))))
                         .collect();
+                    if let Some((node, relationship)) = related {
+                        detail.insert("node".into(), node.into());
+                        detail.insert("relationship".into(), relationship.into());
+                    }
                     if detail.is_empty() {
                         declined
                     } else {

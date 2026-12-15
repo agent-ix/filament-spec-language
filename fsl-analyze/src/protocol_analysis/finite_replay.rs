@@ -333,14 +333,15 @@ impl Run<'_, '_> {
 }
 
 fn replay_declined<R>(
-    cause: &'static str,
     position: Option<usize>,
     path: Option<String>,
+    related: Option<(String, String)>,
 ) -> FiniteReplayReport<R> {
     FiniteReplayReport::Declined {
-        cause,
+        cause: "invalid-value",
         position,
         path,
+        related,
     }
 }
 
@@ -361,11 +362,11 @@ pub(crate) fn replay_trace(
         ReplayVerdict::Replayed(steps) => {
             FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))
         }
-        ReplayVerdict::StaleStep(position) => {
-            replay_declined("invalid-value", Some(position), None)
+        ReplayVerdict::StaleStep { position, related } => {
+            replay_declined(Some(position), None, related)
         }
         ReplayVerdict::NoInitialState => {
-            replay_declined("invalid-value", None, Some("/initial_state".to_owned()))
+            replay_declined(None, Some("/initial_state".to_owned()), None)
         }
         ReplayVerdict::Undefined(step) => {
             let UndefinedStep {
@@ -615,11 +616,11 @@ pub(crate) fn package_replay_trace<'a>(
         ReplayVerdict::Replayed(steps) => {
             FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))
         }
-        ReplayVerdict::StaleStep(position) => {
-            replay_declined("invalid-value", Some(position), None)
+        ReplayVerdict::StaleStep { position, related } => {
+            replay_declined(Some(position), None, related)
         }
         ReplayVerdict::NoInitialState => {
-            replay_declined("invalid-value", None, Some("/initial_state".to_owned()))
+            replay_declined(None, Some("/initial_state".to_owned()), None)
         }
         ReplayVerdict::Undefined(step) => {
             let at = undefined_where(&step.counterexample).ok_or(ReplayFault::Broken)?;

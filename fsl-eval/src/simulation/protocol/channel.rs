@@ -315,7 +315,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Some(message.record.slot),
                 Some(&payload),
                 &state.model,
-                &mut gathered.findings,
+                gathered,
             )? {
                 return Ok(());
             }
@@ -387,7 +387,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Some(message.record.slot),
                 Some(&payload),
                 &state.model,
-                &mut gathered.findings,
+                gathered,
             )? {
                 continue;
             }
@@ -760,7 +760,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Some(message.record.slot),
                 Some(&entry.payload),
                 &state.model,
-                &mut gathered.findings,
+                gathered,
             )? {
                 continue;
             }

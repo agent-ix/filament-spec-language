@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Recover a rejected observation without offering it to exploration.
+
+use super::{
+    default_expansion_stop, Cursor, Cut, ExpansionStop, Gathered, MemoryModel, ObservedIdentities,
+    ProtocolState, ProtocolSystem, ProtocolThreadDisposition, ProtocolTransition, Rest, ThreadStep,
+};
+
+impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    /// Explain a disabled event only if a binding rejected by a relationship
+    /// would otherwise reproduce the supplied transition and its post-state.
+    /// The observer checks the wire identity, including the send record and key.
+    /// Neither the binding nor its post-state enters the enabled expansion.
+    ///
+    /// # Errors
+    /// Propagates the evaluator's expansion stop or the observer's error.
+    pub fn rejected_relationship<E>(
+        &self,
+        state: &ProtocolState<M>,
+        requested: &str,
+        mut begin: impl FnMut() -> Result<(), E>,
+        mut matches: impl FnMut(&ProtocolTransition, &ProtocolState<M>) -> Result<bool, E>,
+        stopped: impl Fn(ExpansionStop) -> E,
+        denied: impl Fn(filament_exact::Incomplete) -> E,
+    ) -> Result<Option<(&str, &str)>, E> {
+        for (ordinal, instance) in &state.instances {
+            for (path, thread) in &instance.threads {
+                let Rest::Node(node) = thread.rest else {
+                    continue;
+                };
+                let Some(clauses) = self.program.related.get(&node) else {
+                    continue;
+                };
+                if thread.disposition != ProtocolThreadDisposition::Running {
+                    continue;
+                }
+                let text = self
+                    .program
+                    .text(node)
+                    .map_err(ExpansionStop::from)
+                    .map_err(&stopped)?;
+                if text != requested {
+                    continue;
+                }
+                begin()?;
+                let mut budget = self.model.budget();
+                let identities = ObservedIdentities::new(&state.model);
+                let accesses = self
+                    .state_accesses_observing(state, &mut budget, &identities)
+                    .map_err(&stopped)?;
+                let mut gathered = Gathered {
+                    rejected: Some(Vec::new()),
+                    identity: super::super::identity_limits(),
+                    budget,
+                    successors: Vec::new(),
+                    findings: Vec::new(),
+                    cut: Cut::default(),
+                };
+                self.by_owner_with_identity(
+                    instance,
+                    self.program.acting.get(&node).copied(),
+                    None,
+                    &mut gathered,
+                    |gathered| {
+                        self.event_node(
+                            state,
+                            ThreadStep {
+                                ordinal: *ordinal,
+                                path,
+                                node,
+                            },
+                            Cursor::Exit(node),
+                            &accesses,
+                            &identities,
+                            gathered,
+                        )
+                    },
+                )
+                .map_err(default_expansion_stop)
+                .map_err(&stopped)?;
+                if let Some(stop) =
+                    crate::simulation::model::ModelSystem::finite_replay_denial(&gathered.findings)
+                {
+                    return Err(denied(stop));
+                }
+                // One binding can generate zero, one or many delivery/actor
+                // variants. Equal starts discard bindings with no successor.
+                let rejected = gathered.rejected.as_deref().unwrap_or_default();
+                for (offset, (transition, post)) in gathered.successors.iter().enumerate() {
+                    let end = rejected.partition_point(|(start, _)| *start <= offset);
+                    if let Some((_, clause)) = rejected[..end].last() {
+                        if transition.node() == Some(text) && matches(transition, post)? {
+                            return Ok(Some((text, clauses[*clause].alias)));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+}
