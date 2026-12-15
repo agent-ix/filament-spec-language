@@ -1814,7 +1814,7 @@ mod config_version_fixture;
 #[path = "../../tests/support/replay_frame_fixture.rs"]
 mod frame_fixture;
 #[cfg(test)]
-#[path = "../../tests/support/replay_history_fixture.rs"]
+#[path = "../../tests/support/replay_history_outcome_fixture.rs"]
 mod history_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_nodes_fixture.rs"]
@@ -1823,7 +1823,7 @@ mod nodes_fixture;
 #[path = "../../fsl-replay-clause/src/temporal_fixture.rs"]
 mod temporal_fixture;
 #[cfg(test)]
-#[path = "../../tests/support/replay_temporal_inputs.rs"]
+#[path = "../../tests/support/replay_temporal_outcome_inputs.rs"]
 mod temporal_input_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_witness_fixture.rs"]

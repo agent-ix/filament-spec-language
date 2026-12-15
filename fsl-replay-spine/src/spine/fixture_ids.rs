@@ -2,7 +2,7 @@
 //! Structural identity fixtures for the spine tests: distinct, well-formed
 //! ids for tests that need an id value and no particular declaration.
 
-use filament_exact::{EffectiveId, NodeKey, OriginalDeclarationKey, PathSegment, PopulationId};
+use filament_exact::{EffectiveId, NodeKey, OriginalDeclarationKey, PathSegment};
 use filament_exact::UniverseId;
 
 /// A distinct fixture node under the package `fixture`.
@@ -22,9 +22,4 @@ pub(crate) fn effective(seed: u8) -> EffectiveId {
         None,
         OriginalDeclarationKey::new("fixture".to_owned(), format!("e{seed}")),
     )
-}
-
-/// A distinct fixture population.
-pub(crate) fn population(seed: u8) -> PopulationId {
-    PopulationId::new(node(seed))
 }

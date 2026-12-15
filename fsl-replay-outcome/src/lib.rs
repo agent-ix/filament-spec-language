@@ -17,5 +17,5 @@ mod retention_fixtures;
 #[path = "../../tests/support/replay_execution_composition.rs"]
 mod composition_fixture;
 #[cfg(test)]
-#[path = "../../tests/support/replay_execution.rs"]
+#[path = "../../tests/support/replay_execution_core.rs"]
 mod replay_execution;
