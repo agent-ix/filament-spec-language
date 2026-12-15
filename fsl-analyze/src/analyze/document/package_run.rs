@@ -255,6 +255,9 @@ impl PendingFamily {
 /// Why a `package` request settled no document.
 #[derive(Debug, thiserror::Error)]
 pub enum PackageRunError {
+    /// An admitted claim representation is intentionally excluded by package policy.
+    #[error(transparent)]
+    Policy(fsl_package::ProbabilityPolicyRefusal),
     /// An item, or the package, names a family with no package form yet.
     #[error("unsupported_construct/not-yet-implemented{}", .0.detail())]
     Pending(PendingPackageFamily),

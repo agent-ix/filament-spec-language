@@ -78,7 +78,8 @@ pub(super) fn probability_claim_forms(
             Ok(form) => claim_forms.push(form),
             Err(fsl_package_read::ProbabilityReadFailure::Form(
                 fsl_package_read::BareClauseRefusal::Pending { .. },
-            )) => {}
+            ))
+            | Err(fsl_package_read::ProbabilityReadFailure::Policy(_)) => {}
             Err(fsl_package_read::ProbabilityReadFailure::Form(
                 fsl_package_read::BareClauseRefusal::Selection(failure),
             )) => {

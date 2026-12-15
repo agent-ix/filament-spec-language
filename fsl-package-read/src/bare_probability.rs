@@ -23,7 +23,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::{
     package_probabilistic_predicate, package_temporal_formula, PackageFormulaNode,
-    PackageProbabilityClaimBody, PackageProbabilityClaimForm,
+    PackageProbabilityClaimBody, PackageProbabilityClaimForm, TimedConstruct,
 };
 use std::collections::BTreeMap;
 
@@ -38,9 +38,24 @@ use ix_trace_rs::{implements, string_edge};
 mod clock;
 mod projection;
 
+/// An admitted representation whose analysis is excluded by package policy.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("the package policy excludes {construct:?}: {fact} at {node:?}")]
+pub struct ProbabilityPolicyRefusal {
+    /// The existing closed construct classification.
+    pub construct: TimedConstruct,
+    /// Diagnostic metadata, never the policy discriminator.
+    pub fact: &'static str,
+    /// The authenticated claim node held by the package.
+    pub node: CheckedNodeId,
+}
+
 /// A carried form refusal or its original preparation failure.
 #[derive(Debug, thiserror::Error)]
 pub enum ProbabilityReadFailure {
+    /// A represented claim is excluded by an explicit package policy.
+    #[error(transparent)]
+    Policy(#[from] ProbabilityPolicyRefusal),
     /// The admitted form keeps its existing selection or pending boundary.
     #[error("probability form refused: {0:?}")]
     Form(BareClauseRefusal),
@@ -152,6 +167,9 @@ impl BarePackage<'_> {
         let [leaf] = leaves.as_slice() else {
             return Err(pending("probabilistic-bounded-formula"));
         };
+        if self.reads_a_clock_predicate(claim, std::iter::once(leaf), context)? {
+            return Err(self.clock_policy_refusal(&row.declaration, context)?.into());
+        }
         let predicate = context.key(leaf)?;
         let declaration_index = self.probability_declaration_index_in(claim, Some(context))?;
         let projected =
@@ -317,6 +335,27 @@ impl BarePackage<'_> {
         self.read_probability_claim_form(claim, &context)
     }
 
+    /// Classify the selected claim's policy without normalizing its form.
+    ///
+    /// # Errors
+    /// Preserves authenticated selection, package policy and original native stops.
+    pub fn probability_claim_policy(
+        &self,
+        claim: &OccurrenceKey,
+        timed: &[TimedModelNodes],
+        keys: &fsl_package_base::wire_id::WireGraph,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+    ) -> Result<(), ProbabilityReadFailure> {
+        let context = TimedReadContext {
+            roots: timed,
+            keys,
+            preparation: std::cell::RefCell::new(preparation),
+        };
+        context.work(1)?;
+        let (_, read, _) = self.probability_claim_read_in(claim, Some(&context))?;
+        self.probability_policy(claim, read, &context)
+    }
+
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn read_probability_claim_form(
         &self,
@@ -328,6 +367,7 @@ impl BarePackage<'_> {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
         let (node, read, row) = self.probability_claim_read_in(claim, Some(context))?;
+        self.probability_policy(claim, read, context)?;
         if let Some(projected) = self.additional_probability_form(claim, read, row, context)? {
             return self.complete_probability_form(claim, read, row, projected, context);
         }
@@ -377,16 +417,6 @@ impl BarePackage<'_> {
             }
         };
         let predicate = context.key(predicate)?;
-        // No package route reads a `clock_predicate` yet (FSpec TC-353
-        // PF-34), so a claim holding one stays typed pending, whatever else
-        // it states.
-        let mut predicates = vec![predicate.clone()];
-        if let Some((_, from, _)) = &elapsed_quantile {
-            predicates.push(context.key(from)?);
-        }
-        if self.reads_a_clock_predicate(claim, &predicates, context)? {
-            return Err(pending("probabilistic-clock-predicate"));
-        }
         // `on each` is read only for the eventuality form the exact consumers settle.
         let each_admitted = elapsed_quantile.is_none() && !mean_time && bounded_formula.is_none();
         if (!matches!(read.activation, ProbabilisticActivation::Origin) && !each_admitted)
@@ -669,25 +699,95 @@ impl BarePackage<'_> {
     /// Whether one of `predicates` of `claim` is a `clock_predicate`
     /// expression (FSpec FR-322 "Clock-reading predicate expression").
     #[implements("FR-254-AC-16", "FR-940-AC-67")]
-    fn reads_a_clock_predicate(
+    fn reads_a_clock_predicate<'a>(
         &self,
         claim: &OccurrenceKey,
-        predicates: &[NodeKey],
+        predicates: impl IntoIterator<Item = &'a CheckedNodeId>,
         context: &TimedReadContext<'_, '_>,
     ) -> Result<bool, ProbabilityReadFailure> {
         for predicate in predicates {
-            let node = context.node(self, predicate)?.ok_or_else(|| {
+            let key = context.key(predicate)?;
+            let (_, kind) = context.node_and_kind(self, &key)?.ok_or_else(|| {
                 BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(
                     claim.node().clone(),
                 ))
             })?;
-            if self.package().node_kind(&node.node_id)
-                == Some(CheckedNodeKind::Expression(ExpressionForm::ClockPredicate))
-            {
+            if kind == CheckedNodeKind::Expression(ExpressionForm::ClockPredicate) {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    fn probability_policy(
+        &self,
+        claim: &OccurrenceKey,
+        read: &filament_contract_model::CheckedProbabilisticClaimNode,
+        context: &TimedReadContext<'_, '_>,
+    ) -> Result<(), ProbabilityReadFailure> {
+        let (first, second) = match &read.form {
+            ProbabilisticClaimForm::Reach { target, .. } => match target {
+                ProbabilisticReachTarget::Eventually(id) | ProbabilisticReachTarget::Always(id) => {
+                    (Some(id), None)
+                }
+                ProbabilisticReachTarget::Until(left, right) => (Some(left), Some(right)),
+            },
+            ProbabilisticClaimForm::ExpectedReward { until, .. }
+            | ProbabilisticClaimForm::ExpectedElapsed { until, .. } => (Some(until), None),
+            ProbabilisticClaimForm::LongRunFraction { predicate, .. } => (Some(predicate), None),
+            ProbabilisticClaimForm::Probability {
+                event: ProbabilisticEvent::Compare { measure, .. },
+                ..
+            }
+            | ProbabilisticClaimForm::Quantile { measure, .. }
+            | ProbabilisticClaimForm::MeanOfFraction { measure, .. } => match measure {
+                ProbabilisticMeasure::Steps { from, until, .. }
+                | ProbabilisticMeasure::Accumulate { from, until, .. }
+                | ProbabilisticMeasure::Elapsed { from, until, .. } => (Some(from), Some(until)),
+                ProbabilisticMeasure::Fraction { predicate, .. } => (Some(predicate), None),
+            },
+            ProbabilisticClaimForm::Probability {
+                event: ProbabilisticEvent::Formula(_),
+                ..
+            } => (None, None),
+        };
+        let guard = match &read.activation {
+            ProbabilisticActivation::Origin => None,
+            ProbabilisticActivation::Each { guard, .. } => Some(guard),
+        };
+        if self.reads_a_clock_predicate(
+            claim,
+            [first, second, guard].into_iter().flatten(),
+            context,
+        )? {
+            return Err(self.clock_policy_refusal(&read.node, context)?.into());
+        }
+        Ok(())
+    }
+
+    fn clock_policy_refusal(
+        &self,
+        node: &CheckedNodeId,
+        context: &TimedReadContext<'_, '_>,
+    ) -> Result<ProbabilityPolicyRefusal, ProbabilityReadFailure> {
+        let locus = filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "probability-claim-input",
+        };
+        fsl_package_base::internal::native_row::node(
+            &mut **context.preparation.borrow_mut(),
+            locus,
+            node,
+        )
+        .map_err(crate::input_preparation::InputPreparationFailure::from)?;
+        context.work(0)?;
+        let node = node.clone();
+        context.work(0)?;
+        Ok(ProbabilityPolicyRefusal {
+            construct: TimedConstruct::ClockReadingPredicate,
+            fact: "probabilistic-clock-predicate",
+            node,
+        })
     }
 
     /// Convert an admitted quantity threshold to the timed subject's unit.

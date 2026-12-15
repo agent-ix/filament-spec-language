@@ -718,6 +718,12 @@ fn run_package_with<R>(
 #[implements("FR-940-AC-83")]
 pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
+        PackageRunError::Policy(policy) => RunCause::AnalyzeNotYetImplemented {
+            member: "package",
+            detail: format!(": {policy}"),
+            locus: None,
+            item: None,
+        },
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
         PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
         PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
@@ -2518,7 +2524,7 @@ fn admitted_universal_hyper(hyper: &filament_checked::model::hyper::CheckedHyper
 /// outcome and is never retried over the source.
 fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
     match failure {
-        PackageRunError::Pending(_) => true,
+        PackageRunError::Pending(_) | PackageRunError::Policy(_) => true,
         PackageRunError::Input(form) => !matches!(
             form,
             fsl_eval::simulation::model::PendingPackageForm::World(
