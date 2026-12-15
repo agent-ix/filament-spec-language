@@ -14,7 +14,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_replay::{
     read_model_counterexample_wire, replay_model_wire, CheckedItemSource, DisagreementCause,
-    ModelTraceSettlement, ModelTraceSubject, OperationIdentities, ReplayRefusal,
+    ModelTraceObservation, ModelTraceSubject, OperationIdentities, ReplayRefusal,
 };
 use fsl_route::request::ItemKind;
 use ix_trace_rs::implements;
@@ -147,25 +147,25 @@ pub(super) fn recheck_model(
     // `consuming-use-source-projection` refusal.
     let replayed = replay_model_wire(&source, &subject, &wire, key, &Cancel::new());
     match replayed {
-        Ok(result) => match result.settlement {
-            ModelTraceSettlement::Reproduced { .. } => Recheck::ReproducedWithEvaluatedWitness,
+        Ok(result) => match result.into_observations().0 {
+            ModelTraceObservation::Reproduced { .. } => Recheck::ReproducedWithEvaluatedWitness,
             // An expansion that stopped while replaying completed no value:
             // a limit, not a disagreement with the backend.
-            ModelTraceSettlement::Inconclusive(DisagreementCause::NoValue { .. }) => {
+            ModelTraceObservation::Inconclusive(DisagreementCause::NoValue { .. }) => {
                 Recheck::Refused {
                     code: "resource_exhausted".to_owned(),
                     cause: "replay-expansion-stopped".to_owned(),
                 }
             }
-            ModelTraceSettlement::Inconclusive(_) => Recheck::Inconclusive,
-            ModelTraceSettlement::FamilyIncomplete(incomplete) => Recheck::Refused {
+            ModelTraceObservation::Inconclusive(_) => Recheck::Inconclusive,
+            ModelTraceObservation::FamilyIncomplete(incomplete) => Recheck::Refused {
                 code: incomplete.code,
                 cause: incomplete.cause,
             },
-            ModelTraceSettlement::FamilyIncompleteShared(incomplete) => {
+            ModelTraceObservation::FamilyIncompleteShared(incomplete) => {
                 refused(&incomplete.code, &incomplete.cause)
             }
-            ModelTraceSettlement::Stopped { reached, .. } => Recheck::Refused {
+            ModelTraceObservation::Stopped { reached, .. } => Recheck::Refused {
                 code: "resource_exhausted".to_owned(),
                 cause: reached.limit.setting().to_owned(),
             },

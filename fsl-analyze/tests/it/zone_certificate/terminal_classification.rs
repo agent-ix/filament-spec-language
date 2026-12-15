@@ -75,7 +75,7 @@ fn run_derived(
             subject: &timed,
             item,
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind,
                 reductions: Default::default(),
             },
@@ -91,9 +91,9 @@ fn check_over(
     world: &World,
     simulation: ModelSimulationRequest<'_>,
     certificate: &Certificate,
-) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<serde_json::Value>>> {
     let expected = ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::DeadlockFreedom,
         reductions: Default::default(),
     };
@@ -118,14 +118,15 @@ fn check_derived(
     simulation: &ModelSimulationRequest<'_>,
     model: &str,
     item: CertifiedItem<'static>,
-    expected: &ItemObligation<&'static str>,
+    expected: &ItemObligation<serde_json::Value>,
     certificate: &Certificate,
-) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<serde_json::Value>>> {
     let provision = simulation
         .source_package()
         .map(|_| crate::timed_world::package_provision(&world.package, simulation.limits.emit));
     fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(simulation, Vec::new()).expect("original subject"),
             package_provision: Ok(provision),
             model,
@@ -213,13 +214,14 @@ fn settled(world: &World, outcome: &Outcome) -> fsl_replay::settle::zone_check::
     let mut owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
     settle_zone_check(
         ZoneItem::Outcome(outcome),
+        crate::zone_replay::settlement_request(
+            world,
+            fsl_replay::CertifiedItem::DeadlockFreedom,
+            CertificateCheckLimits::default(),
+            Default::default(),
+            &Cancel::new(),
+        ),
         &mut owner,
-        &Cancel::new(),
-        || Err(ZoneCertificateRefusal::UnsupportedItem),
-        |counterexample, _| {
-            crate::zone_replay::replay_on(world, counterexample, true, &Default::default())
-                .map(crate::zone_replay::replayed)
-        },
     )
     .expect("the native settlement retains its evidence")
 }
@@ -243,12 +245,12 @@ fn both_routes_verify_derived_identities_and_time_lock_divergence() {
             ObligationKind::TimeLockFreedom,
         ));
         let expected_deadlock = ItemObligation {
-            subject: SUBJECT,
+            subject: serde_json::Value::String(SUBJECT.to_owned()),
             kind: ObligationKind::DeadlockFreedom,
             reductions: Default::default(),
         };
         let expected_time_lock = ItemObligation {
-            subject: SUBJECT,
+            subject: serde_json::Value::String(SUBJECT.to_owned()),
             kind: ObligationKind::TimeLockFreedom,
             reductions: Default::default(),
         };
@@ -288,7 +290,7 @@ fn both_routes_verify_derived_identities_and_time_lock_divergence() {
                 "{mismatch:?}"
             );
             let foreign = ItemObligation {
-                subject: "foreign",
+                subject: serde_json::Value::String("foreign".to_owned()),
                 ..expected.clone()
             };
             let mismatch =

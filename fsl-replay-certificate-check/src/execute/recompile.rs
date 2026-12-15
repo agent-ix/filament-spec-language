@@ -381,6 +381,7 @@ pub(crate) fn recompile_with_temporal_selections<W: SourceWriter>(
         limits,
         temporal_selections,
         &mut NoopParseCallCounter,
+        &Cancel::new(),
     )
 }
 
@@ -394,7 +395,9 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
     limits: &CallerLimits,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     parse_calls: &mut C,
+    cancel: &Cancel,
 ) -> Result<Recompiled, ReplayRefusal> {
+    crate::model_check::replay::poll_cancel(cancel)?;
     request.validate_execution(limits.replay, false).map_err(ReplayRefusal::Request)?;
     let admitted = request_limits(request.stage_limits(), request.accounting_limits(), limits.replay)?;
     if *limits != admitted {
@@ -523,6 +526,7 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
             check_mode: request.package().check_mode(),
             function_modes: &request.package().function_modes(),
             external_package_bytes: &request.external_package_allowance(),
+            cancel,
         },
         parse_calls,
     )
@@ -807,6 +811,7 @@ enum RecompileClocks<'a> {
 }
 
 struct SpineUnitRun<'a> {
+    cancel: &'a Cancel,
     units: &'a [(SourceIdentity, String, &'a [u8])],
     package: &'a LibraryName,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
@@ -861,6 +866,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
     parse_calls: &mut C,
 ) -> Result<(Recompiled, filament_contract_model::CheckedPackageEvidence), ReplayRefusal> {
     let SpineUnitRun {
+        cancel,
         units,
         package,
         packages,
@@ -874,7 +880,6 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
     } = input;
     #[cfg(any(test, feature = "test-support"))]
     SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
-    let cancel = Cancel::new();
     let refusal = |failure: spine::FrontEndFailure| match failure {
         fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(refusal, protocol_results)
             if !protocol_results.protocol_results.is_empty() =>

@@ -482,18 +482,19 @@ fn settled_non_zeno(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Option<fsl_replay::NonZeno> {
     let outcome = decide(world);
+    let cancel = Cancel::new();
     let record = fsl_replay::settle::zone_check::settle_zone_check(
         fsl_replay::settle::zone_check::ZoneItem::Outcome(&outcome),
+        crate::zone_replay::settlement_request(
+            world,
+            fsl_replay::CertifiedItem::Clause {
+                claim: crate::zone_search::claim_occurrence(world),
+            },
+            fsl_replay::CertificateCheckLimits::default(),
+            fsl_eval::simulation::ExplorationLimits::default(),
+            &cancel,
+        ),
         output_admission,
-        &Cancel::new(),
-        || crate::zone_search::proof_inputs(world, fsl_replay::CertificateCheckLimits::default()),
-        |payload, _output_owner| {
-            replay(world, payload).map(|settlement| fsl_replay::ModelTraceReplayResult {
-                settlement,
-                hints: Vec::new(),
-                terminals: Default::default(),
-            })
-        },
     )
     .expect("the fixture native construction succeeds");
     record.non_zeno()

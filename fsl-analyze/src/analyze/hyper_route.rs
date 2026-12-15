@@ -232,32 +232,29 @@ pub(super) fn hyper_item<'a>(
                         },
                         meter: limits.subject.meter,
                     };
+                    let selected_instance = match &outcome {
+                        fsl_replay::HyperOutcome::Violated { counterexample, .. } => {
+                            counterexample.instance.clone()
+                        }
+                        _ => Vec::new(),
+                    };
                     let settled = settle_hyper_check(
                         outcome,
-                        &form.limits,
-                        &form.requested_limits,
-                        Some(&certificate),
-                        output_admission,
-                        cancel,
-                        |payload, _output_loan| {
-                            replay_hyper_trace_tuple(
-                                &HyperReplayRequest {
-                                    subject: fsl_replay::CheckedProductSubject {
-                                        subjects: checked_hyper_subjects(&subjects)?,
-                                        claim: replay_claim.clone(),
-                                        position_limit: crate::plan::MODEL_BASED_POSITIONS,
-                                    },
-                                    instance: payload.instance.clone(),
-                                    meter: limits.subject.meter,
-                                    max_witness_set: form.limits.max_witness_set,
-                                    identity: form.limits.identity,
-                                    max_states: u64::try_from(form.limits.limits.max_states)
-                                        .unwrap_or(u64::MAX),
-                                    cancel,
-                                },
-                                payload,
-                            )
+                        &fsl_replay::HyperSettlementRequest {
+                            limits: form.limits,
+                            requested: &form.requested_limits,
+                            replay: HyperReplayRequest {
+                                subject: certificate.subject,
+                                instance: selected_instance,
+                                meter: limits.subject.meter,
+                                max_witness_set: form.limits.max_witness_set,
+                                identity: form.limits.identity,
+                                max_states: u64::try_from(form.limits.limits.max_states)
+                                    .unwrap_or(u64::MAX),
+                                cancel,
+                            },
                         },
+                        output_admission,
                     );
                     Ok(match settled {
                         Ok(record) => {
@@ -892,30 +889,20 @@ fn run_relation(
         };
         let settled = fsl_replay::settle_model_relation_check(
             outcome,
-            &form.limits,
-            &form.requested_limits,
-            &certificate,
-            output_admission,
-            cancel,
-            |payload, _output_loan| {
-                fsl_replay::replay_model_relation_tuple(
-                    &HyperReplayRequest {
-                        subject: fsl_replay::CheckedProductSubject {
-                            subjects: checked_hyper_subjects(&subjects)?,
-                            claim: relation.occurrence().clone(),
-                            position_limit: crate::plan::MODEL_BASED_POSITIONS,
-                        },
-                        instance: Vec::new(),
-                        meter: limits.subject.meter,
-                        max_witness_set: form.limits.max_witness_set,
-                        identity: form.limits.identity,
-                        max_states: u64::try_from(form.limits.limits.max_states)
-                            .unwrap_or(u64::MAX),
-                        cancel,
-                    },
-                    payload,
-                )
+            &fsl_replay::HyperSettlementRequest {
+                limits: form.limits,
+                requested: &form.requested_limits,
+                replay: HyperReplayRequest {
+                    subject: certificate.subject,
+                    instance: Vec::new(),
+                    meter: limits.subject.meter,
+                    max_witness_set: form.limits.max_witness_set,
+                    identity: form.limits.identity,
+                    max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),
+                    cancel,
+                },
             },
+            output_admission,
         );
         Ok(match settled {
             Ok(record) => {
@@ -1168,13 +1155,17 @@ impl ReplayEnvelope<'_, '_> {
             },
             stutter_closure: false,
         };
-        match fsl_replay::replay_model_graph_with_temporal_selections(
+        match fsl_replay::replay_model_graph_with_cancel_and_temporal_selections(
             wire,
             self.binding.packages,
             &subject,
             &selections,
             &package_provision,
+            None,
+            super::clause_item::replay_budget(&self.simulation.input),
+            self.form.limits.identity,
             self.limits.replay,
+            self.cancel,
         )
         .inspect_err(|error| capture_replay_stop(accounting, error))
         .map_err(Box::new)?

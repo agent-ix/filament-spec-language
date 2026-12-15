@@ -16,9 +16,12 @@ use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+mod snapshot_tests;
+
 /// Why a decoded TLC trace does not replay as the native violation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ReplayMismatch {
+pub(crate) enum ReplayMismatch {
     /// The source export has no admitted initial observation.
     #[error("the source export has no admitted initial observation")]
     NoInitialObservation,
@@ -285,10 +288,7 @@ pub(crate) fn reproduces(
                 system.identity_limits(),
                 &assembled.replay.cancel,
             ),
-            Ok(fsl_replay::ModelTraceReplayResult {
-                settlement: fsl_replay::ModelTraceSettlement::Reproduced { .. },
-                ..
-            })
+            Ok(ref result) if matches!(result.settlement(), fsl_replay::ModelTraceObservation::Reproduced { .. })
         ) {
             return Ok(Ok(()));
         }
@@ -378,7 +378,8 @@ fn trace_snapshot(
 
 /// Decode a TLC value according to the checked source value type and export
 /// name map, preserving optional and bounded-field admission.
-pub fn snapshot_value(
+#[implements("FR-1022-AC-18")]
+fn snapshot_value(
     raw: &Value,
     value_type: &ValueType,
     optional: bool,

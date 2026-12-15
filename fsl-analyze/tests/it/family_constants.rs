@@ -10,7 +10,7 @@ use filament_exact::Rational;
 use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{
-    CounterexampleKind, Lasso, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
+    CounterexampleKind, Lasso, ModelTraceObservation, ModelTraceRefusal, ModelTraceValue,
     ReplayRefusal, TemporalCounterexample,
 };
 use ix_trace_rs::trace;
@@ -72,7 +72,7 @@ fn a_loop_below_a_quantifier_family_constant_does_not_close() {
     );
     let above = replay(&free, &pinging(&free, whole(6))).expect("replays");
     assert!(
-        matches!(above, ModelTraceSettlement::Reproduced { .. }),
+        matches!(&above, ModelTraceObservation::Reproduced { .. }),
         "{above:?}"
     );
     let fair = retrying_family("fair weak M::Call::work;");
@@ -128,8 +128,8 @@ fn a_time_lock_past_a_quantifier_family_constant_reproduces() {
     )
     .expect("replays");
     assert!(matches!(
-        result.settlement,
-        ModelTraceSettlement::Reproduced {
+        result.settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None,
         }

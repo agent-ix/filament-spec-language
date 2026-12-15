@@ -14,7 +14,7 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::{CaptureReading, UndefinedCause};
 use fsl_replay::{
     check_closure, CertificateRule, CounterexampleKind, DisagreementCause, ModelCheckItem,
-    ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue,
+    ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation, ModelTraceSubject, ModelTraceValue,
     ReplayLimits, SmtEncodingLimits, TemporalCertificateCheck, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus,
 };
@@ -582,11 +582,12 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
             &filament_exact::Cancel::new(),
         )
         .expect("replays")
-        .settlement
+        .into_observations()
+        .0
     };
 
     let reproduced = replay(counterexample.as_ref().clone());
-    let ModelTraceSettlement::Reproduced {
+    let ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Undefined(found),
         trace_position,
     } = reproduced
@@ -609,7 +610,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
         assert!(
             matches!(
                 replay(payload),
-                ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+                ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
             ),
             "a payload that misplaces the undefined capture is a `ReplayParity` disagreement"
         );
@@ -965,9 +966,9 @@ fn capture_vector_values_preserve_the_identity_byte_limit() {
             filament_semantic_value::identity_limits::IdentityLimits { input_bytes: 3 },
         )
         .expect("tiny identity allowance is admitted");
-    let fsl_eval::model_subject::AtomStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
-        limit,
-    )) = tiny
+    let fsl_eval::model_subject::AtomStop::Encoding(
+        fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+    ) = tiny
         .capture_vector_values(&values, false)
         .expect_err("capture encoding exceeds three bytes")
     else {

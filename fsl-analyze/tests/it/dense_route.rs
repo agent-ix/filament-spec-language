@@ -181,6 +181,7 @@ fn analyzed(
     let letters = system.clause_letters(node).expect("letters");
     let reductions = Reductions::default();
     let item = TimedItem {
+        exploration: fsl_eval::simulation::ExplorationLimits::default(),
         request: ZoneCheckRequest {
             subject: &timed,
             item: ZoneCheckItem::Clause {
@@ -188,7 +189,7 @@ fn analyzed(
                 letters: &letters,
             },
             obligation: ItemObligation {
-                subject: "c",
+                subject: serde_json::Value::String("c".to_owned()),
                 kind: ObligationKind::Authored(node_occurrence(node)),
                 reductions: ObligationReductions::default(),
             },
@@ -196,6 +197,7 @@ fn analyzed(
             reductions: &reductions,
         },
         certificate: fsl_replay::ZoneCertificateRequest {
+            identity: system.identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -209,26 +211,13 @@ fn analyzed(
             },
         },
         certificate_limits: CertificateCheckLimits::default(),
-        replay: Box::new(|payload, cancel, _output_owner| {
-            let request = world.request();
-            let subject = fsl_replay::checked_subject(&request, Vec::new())
-                .expect("the native timed subject");
-            fsl_replay::replay_timed_counterexample(
-                &subject,
-                &fsl_replay::TimedReplay {
-                    model: "M".to_owned(),
-                    exploration: fsl_eval::simulation::ExplorationLimits::default(),
-                    max_clocks: DEFAULT_MAX_CLOCKS,
-                    digital: false,
-                },
-                &crate::model_settle_support::envelope_at(
-                    payload.clone(),
-                    node.identity().clone(),
-                    node_occurrence(node),
-                ),
-                cancel,
-            )
-        }),
+        replay: Ok(crate::model_settle_support::source_trace_data(
+            &world.package,
+            &world.extra.unit,
+            node.identity().clone(),
+            node_occurrence(node),
+            &[],
+        )),
     };
     let mut records = {
         analyze_items(

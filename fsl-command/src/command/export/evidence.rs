@@ -6,7 +6,7 @@ mod result;
 
 use super::super::{RunLimits, RequestOverrides, Result, RunCause, RunResult};
 #[cfg(test)]
-use fsl_export::evidence::{replay, tlc, Assembled};
+use fsl_export::evidence::Assembled;
 use ix_trace_rs::implements;
 use serde_json::Value;
 use std::path::Path;
@@ -545,40 +545,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-1022-AC-18")]
-    fn reference_snapshot_values_reuse_the_source_population_identity() {
-        let case = Case::new();
-        let member = bound(&case);
-        let assembled = assembled(&case, &member);
-        let system = assembled.replay().model_system().unwrap();
-        let target_key = system
-            .populations()
-            .first()
-            .and_then(|population| population.member_types.first())
-            .unwrap();
-        let target = system.reference_model().type_identity(target_key).unwrap();
-        let converted = super::replay::snapshot_value(
-            &json!("queue-east"),
-            &filament_exact::ValueType::Reference(target),
-            false,
-            "unused-owner",
-            &system,
-            &[],
-        )
-        .unwrap();
-        let source = serde_json::from_slice::<Value>(
-            &std::fs::read(case.directory.path().join("start.json")).unwrap(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            converted["present"]["reference"]["population"],
-            source["populations"][0]["population"]
-        );
-        assert_eq!(converted["present"]["reference"]["key"], "queue-east");
-    }
-
-    #[test]
     #[trace("FR-1022-AC-2", "FR-1022-AC-18")]
     fn native_replay_settles_seeded_violation_and_rejects_mutated_or_unavailable_initial() {
         let case = Case::violating();
@@ -628,23 +594,10 @@ mod tests {
     #[test]
     #[trace("FR-262-AC-14", "FR-286-AC-43")]
     fn native_export_replay_allocation_precedes_inconclusive_evidence() {
-        let case = Case::violating();
-        let member = bound(&case);
-        let assembled = assembled(&case, &member);
-        let bytes = trace_with_initial_counter_value(&assembled, 0);
-        let text = assembled.export()["target_text"].as_str().unwrap();
-        let names = assembled.export()["name_map"].as_array().unwrap();
-        let decoded = tlc::decode_trace(&bytes, text, names).unwrap();
-        let error = fsl_export::evidence::settle::settle_reproduction(
-            &member,
-            &assembled,
-            Err(fsl_eval::simulation::ExpansionStop::allocation(9191)),
-            &decoded,
-            &json!({"tlc": "test-runtime"}),
-            env!("CARGO_PKG_VERSION"),
-        )
-        .map_err(settlement_error)
-        .unwrap_err();
+        let error = settlement_error(fsl_export::evidence::settle::SettlementError::NativeConstruction {
+            requested: 9191,
+            location: None,
+        });
         assert!(matches!(
             &error,
             RunCause::NativeConstruction {

@@ -89,11 +89,20 @@ fn settle_without_replay(
     SettledModelCheckForTest(
         fsl_replay::settle_model_check_with_source(
             outcome,
-            limits,
-            request,
+            fsl_replay::ModelSettlementRequest {
+                certificate: request,
+                limits,
+                cancel,
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                reading: None,
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "fixture",
+                        "proof-does-not-demand-replay",
+                    ),
+                )),
+            },
             output_owner,
-            cancel,
-            |_, _output_owner| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds"),
     )
@@ -336,19 +345,12 @@ impl World {
 
 impl Invariant {
     /// The EN-1 item `analyze` runs for this clause under `limits`
-    /// (FR-281): the run, its closure checker's request, and `replay` for a
-    /// counterexample.
+    /// (FR-281): the run and its closure checker's request. These fixtures
+    /// exercise holding or cancelled outcomes, so replay is not demanded.
     pub(crate) fn model_item<'w>(
         &'w self,
         world: &'w World,
         limits: ModelCheckLimits,
-        replay: impl FnOnce(
-                &fsl_replay::TemporalCounterexample,
-                &Cancel,
-                &mut fsl_foundation::budget::OutputAdmission,
-            )
-                -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>
-            + 'w,
     ) -> fsl_analyze::analyze::ModelItem<'w> {
         fsl_analyze::analyze::ModelItem {
             request: ModelCheckRequest {
@@ -371,9 +373,15 @@ impl Invariant {
                 reductions: Default::default(),
             },
             stutter_closure: false,
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             certificate: self.request(world, UNLIMITED),
             engines: Default::default(),
-            replay: Box::new(replay),
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
         }
     }
 
@@ -1049,11 +1057,20 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
     let record = settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut fixture_output_admission(),
-        &Cancel::new(),
-        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(record.value.native_value(), TerminalValue::Failed));
@@ -1354,14 +1371,28 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
     let cancel = Cancel::new();
     for kind in [SubjectKind::Ordinary, SubjectKind::Protocol] {
         let instances = item
-            .instances_for(fsl_package::provide_package, &model_subject, &system, &[], &cancel, kind, 64)
+            .instances_for(
+                fsl_package::provide_package,
+                &model_subject,
+                &system,
+                &[],
+                &cancel,
+                kind,
+                64,
+            )
             .expect("a stated subject kind translates");
         assert!(
             matches!(instances[0].translation, Translation::Monitored(_)),
             "{kind:?}"
         );
     }
-    let refused = item.instances(fsl_package::provide_package, &model_subject, &system, &[], &cancel);
+    let refused = item.instances(
+        fsl_package::provide_package,
+        &model_subject,
+        &system,
+        &[],
+        &cancel,
+    );
     assert!(
         matches!(
             refused,
@@ -1824,11 +1855,20 @@ fn a_stopped_check_names_what_stopped_it() {
 
     let record = settle_model_check(
         outcome,
-        &states,
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &states,
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut fixture_output_admission(),
-        &Cancel::new(),
-        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1896,11 +1936,20 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
     let request = invariant.request(&world, UNLIMITED);
     let record = settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut fixture_output_admission(),
-        &Cancel::new(),
-        |_, _output_owner| panic!("no instance replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1938,11 +1987,20 @@ fn a_subject_with_no_initial_state_is_never_certified() {
             certificate: ProofCertificate::Closure(empty),
             stats: fsl_replay::RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut fixture_output_admission(),
-        &Cancel::new(),
-        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -2084,11 +2142,20 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
                 certificate: ProofCertificate::Closure(certificate),
                 stats: outcome.stats(),
             },
-            &ModelCheckLimits::default(),
-            &request,
+            fsl_replay::ModelSettlementRequest {
+                certificate: &request,
+                limits: &ModelCheckLimits::default(),
+                cancel: &Cancel::new(),
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                reading: None,
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "proof-replay-not-demanded",
+                    ),
+                )),
+            },
             &mut output_owner,
-            &Cancel::new(),
-            |_, _output_owner| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds");
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -2548,12 +2615,20 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     .expect("one reduced product certificate");
     let settled_forged = settle_hyper_check_with_source(
         outcome,
-        &limits,
-        &[],
-        Some(&request),
+        &fsl_replay::HyperSettlementRequest {
+            replay: {
+                let mut replay = world.replay_request(&cancel);
+                replay.subject = request.subject.clone();
+                replay.meter = request.meter;
+                replay.identity = limits.identity;
+                replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
+                replay.max_witness_set = limits.max_witness_set;
+                replay
+            },
+            limits: limits.clone(),
+            requested: &[],
+        },
         &mut output_owner,
-        &cancel,
-        |_, _output_owner| panic!("a holding outcome has no counterexample to replay"),
     )
     .expect("settled core check");
     let record = settled_forged.record();
@@ -2582,12 +2657,20 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     };
     let settled_tight = settle_hyper_check_with_source(
         outcome,
-        &tight,
-        &[],
-        Some(&request),
+        &fsl_replay::HyperSettlementRequest {
+            replay: {
+                let mut replay = world.replay_request(&cancel);
+                replay.subject = request.subject.clone();
+                replay.meter = request.meter;
+                replay.identity = tight.identity;
+                replay.max_states = u64::try_from(tight.limits.max_states).unwrap();
+                replay.max_witness_set = tight.max_witness_set;
+                replay
+            },
+            limits: tight.clone(),
+            requested: &[],
+        },
         &mut output_owner,
-        &cancel,
-        |_, _output_owner| panic!("a holding outcome has no counterexample to replay"),
     )
     .expect("settled core check");
     let record = settled_tight.record();

@@ -24,14 +24,18 @@ fn prepare_model_graph<'a>(
     subject: &'a ModelTraceSubject,
     temporal_clock_selections: &'a [fsl_package_base::TemporalClockSelection],
     provision: &'a PackageProvision,
+    expected: Option<&'a fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
     cancel: &'a Cancel,
 ) -> Result<SourceRequest<'a, GraphInput<'a>>, ReplayRefusal> {
     let subject =
-        graph_replay::preflight_graph(wire, packages, subject, provision, replay_limits, cancel)?;
+        graph_replay::preflight_graph(wire, packages, subject, provision, expected, reference_budget, identity, replay_limits, cancel)?;
     Ok(SourceRequest {
         packages,
         selections: temporal_clock_selections,
+        cancel,
         subject,
     })
 }
@@ -53,6 +57,9 @@ pub type GraphReplay<'a> = SourcePhase<
         &'a ModelTraceSubject,
         &'a [fsl_package_base::TemporalClockSelection],
         &'a PackageProvision,
+        Option<&'a fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+        Option<fsl_eval::simulation::model::ReferenceBudget>,
+        filament_semantic_value::identity_limits::IdentityLimits,
         ReplayLimits,
         &'a Cancel,
     ),
@@ -76,9 +83,9 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
     step: GraphReplay<'a>,
 ) -> GraphVerdict<'a> {
     match step {
-        SourcePhase::Input((wire, packages, subject, selections, provision, limits, cancel)) => {
+        SourcePhase::Input((wire, packages, subject, selections, provision, expected, reference_budget, identity, limits, cancel)) => {
             prepare_model_graph(
-                wire, packages, subject, selections, provision, limits, cancel,
+                wire, packages, subject, selections, provision, expected, reference_budget, identity, limits, cancel,
             )
             .map(ControlFlow::Continue)
         }

@@ -108,6 +108,14 @@ pub(crate) struct RaceBools {
 }
 
 impl RaceBools {
+    pub(super) fn write(&self) -> bool {
+        self.write
+    }
+
+    pub(super) fn reads(&self) -> &BTreeSet<ThreadPath> {
+        &self.reads
+    }
+
     #[implements("FR-255-AC-42")]
     pub(crate) fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>().saturating_add(self.reads.len().saturating_mul(
@@ -213,6 +221,14 @@ pub(crate) struct RaceSummary {
 }
 
 impl RaceSummary {
+    pub(super) fn last_write(&self) -> &Option<(ThreadPath, bool)> {
+        &self.last_write
+    }
+
+    pub(super) fn last_reads(&self) -> &BTreeMap<ThreadPath, bool> {
+        &self.last_reads
+    }
+
     #[implements("FR-255-AC-42")]
     pub(crate) fn retained_bytes(&self) -> usize {
         let write = self.last_write.as_ref().map_or(0, |(thread, _)| {

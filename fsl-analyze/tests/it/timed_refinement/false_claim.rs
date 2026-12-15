@@ -40,7 +40,7 @@ fn guarded(abstract_guard: &str) -> Refining {
 
 /// The counterexample of the violated half of `world`, which must record an
 /// abstract clock guard failure.
-fn guard_counterexample(outcome: TimedSafetyOutcome<&'static str>) -> TemporalCounterexample {
+fn guard_counterexample(outcome: TimedSafetyOutcome<serde_json::Value>) -> TemporalCounterexample {
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the abstract clock guard refutes the refinement");
     };
@@ -119,7 +119,7 @@ fn r60_a_guard_failure_forged_for_a_true_free_delay_refinement_is_not_reproduced
 }
 
 /// EN-6's free-delay safety half of `world`'s one refinement.
-fn safety_free(world: &Refining) -> TimedSafetyOutcome<&'static str> {
+fn safety_free(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
     fsl_analyze::zone_check::check_free_delay_refinement(
         super::safety_request(world),
         &filament_exact::Cancel::new(),

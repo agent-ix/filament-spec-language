@@ -528,6 +528,7 @@ pub(crate) fn accounted_verdict(
 > {
     fsl_replay::check_zone_certificate_accounted(
         ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&world.request(), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -556,6 +557,7 @@ fn verdict_with(
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>> {
     check_zone_certificate(
         ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(

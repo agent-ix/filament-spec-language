@@ -230,7 +230,7 @@ pub type ZoneCertificate<O, Z = Zone> = vocabulary::ZoneCertificate<O, Z>;
 ///
 /// [`ZoneError::MatrixShape`] when a node's matrix is not its dimension
 /// squared, which [`StoredZone::new`] never builds.
-pub fn read_stored_certificate<O: Clone>(
+pub fn read_stored_certificate<O: Clone + ZoneObligation>(
     certificate: &StoredZoneCertificate<O>,
 ) -> Result<ZoneCertificate<O>, ZoneError> {
     let nodes = certificate
@@ -270,6 +270,8 @@ pub fn read_stored_certificate<O: Clone>(
 /// by the checker itself, the model whose timed reading the proof is over,
 /// and the item.
 pub struct ZoneCertificateRequest<'a> {
+    /// The original native run's state identity ceiling.
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// The package, binding and limits from which the checker reads its subject.
     pub subject: CheckedSubject<'a>,
     /// Producer-supplied bytes and dependency closure for the source route.
@@ -360,31 +362,40 @@ mod obligation_identity {
         fn identity(&self) -> ItemIdentity;
     }
 
-    impl<S> Read for ItemObligation<S> {
-        #[implements("FR-245-AC-1", "FR-1051-AC-4")]
-        fn identity(&self) -> ItemIdentity {
-            match &self.kind {
-                ObligationKind::Authored(claim) => ItemIdentity::Clause(claim.clone()),
-                ObligationKind::StateGraphAuthored(claim) => {
-                    ItemIdentity::StateGraph(claim.clone())
-                }
-                ObligationKind::DeadlockFreedom => ItemIdentity::DeadlockFreedom,
-                ObligationKind::TimeLockFreedom => ItemIdentity::TimeLockFreedom,
-                ObligationKind::Refinement {
-                    occurrence,
-                    abstract_initial,
-                } => ItemIdentity::Refinement {
-                    occurrence: occurrence.clone(),
-                    abstract_initial: abstract_initial.clone(),
-                },
-                ObligationKind::ProtocolAuthored { .. }
-                | ObligationKind::ProtocolDeadlockFreedom { .. }
-                | ObligationKind::RaceFreedom { .. }
-                | ObligationKind::ProtocolLoopInvariant { .. }
-                | ObligationKind::ProtocolLoopTermination { .. } => ItemIdentity::Other,
-            }
+    fn item_identity<S>(obligation: &ItemObligation<S>) -> ItemIdentity {
+        match &obligation.kind {
+            ObligationKind::Authored(claim) => ItemIdentity::Clause(claim.clone()),
+            ObligationKind::StateGraphAuthored(claim) => ItemIdentity::StateGraph(claim.clone()),
+            ObligationKind::DeadlockFreedom => ItemIdentity::DeadlockFreedom,
+            ObligationKind::TimeLockFreedom => ItemIdentity::TimeLockFreedom,
+            ObligationKind::Refinement {
+                occurrence,
+                abstract_initial,
+            } => ItemIdentity::Refinement {
+                occurrence: occurrence.clone(),
+                abstract_initial: abstract_initial.clone(),
+            },
+            ObligationKind::ProtocolAuthored { .. }
+            | ObligationKind::ProtocolDeadlockFreedom { .. }
+            | ObligationKind::RaceFreedom { .. }
+            | ObligationKind::ProtocolLoopInvariant { .. }
+            | ObligationKind::ProtocolLoopTermination { .. } => ItemIdentity::Other,
         }
     }
+
+    macro_rules! data_obligation {
+        ($scope:ty) => {
+            impl Read for ItemObligation<$scope> {
+                fn identity(&self) -> ItemIdentity {
+                    item_identity(self)
+                }
+            }
+        };
+    }
+    data_obligation!(serde_json::Value);
+    data_obligation!(());
+    data_obligation!(&str);
+    data_obligation!(fsl_replay_base::model_check::subject_identity::SubjectIdentity);
 
     impl Read for OccurrenceKey {
         #[implements("FR-245-AC-1", "FR-1051-AC-4")]
@@ -397,9 +408,66 @@ mod obligation_identity {
 /// A supported zone-certificate obligation: the shared request obligation,
 /// or a schedulability claim occurrence. Its identity is read by the checker;
 /// callers cannot supply an interpretation of the obligation.
+///
+/// Direct stored reads also require one of the closed data obligations.
+///
+/// ```compile_fail,E0277
+/// use fsl_route::deadlock::ItemObligation;
+/// use fsl_replay_certificate_check::certificate::zone_certificate::{read_stored_certificate, StoredZoneCertificate};
+/// use ix_trace_rs::trace;
+/// struct Scope { callback: fn() }
+/// impl Clone for Scope {
+///     fn clone(&self) -> Self { (self.callback)(); Self { callback: self.callback } }
+/// }
+/// impl PartialEq for Scope {
+///     fn eq(&self, _: &Self) -> bool { (self.callback)(); true }
+/// }
+/// impl Eq for Scope {}
+/// #[trace("FR-1051-AC-42")]
+/// fn read(stored: &StoredZoneCertificate<ItemObligation<Scope>>) {
+///     let _ = read_stored_certificate(stored);
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// use filament_exact::Cancel;
+/// use fsl_route::deadlock::ItemObligation;
+/// use fsl_replay_certificate_check::certificate::zone_certificate::{check_zone_certificate, ZoneCertificate, ZoneCertificateRequest};
+/// use fsl_replay_base::limits::CertificateCheckLimits;
+/// use ix_trace_rs::trace;
+/// struct Scope { callback: fn() }
+/// impl Clone for Scope {
+///     fn clone(&self) -> Self { (self.callback)(); Self { callback: self.callback } }
+/// }
+/// impl PartialEq for Scope {
+///     fn eq(&self, _: &Self) -> bool { (self.callback)(); true }
+/// }
+/// impl Eq for Scope {}
+/// #[trace("FR-1051-AC-42")]
+/// fn check(request: ZoneCertificateRequest<'_>, item: &ItemObligation<Scope>, certificate: &ZoneCertificate<ItemObligation<Scope>>, cancel: &Cancel) {
+///     let _ = check_zone_certificate(request, item, certificate, CertificateCheckLimits::default(), cancel);
+/// }
+/// ```
+///
+/// External implementations cannot extend the sealed data vocabulary.
+///
+/// ```compile_fail,E0277
+/// use fsl_replay_certificate_check::certificate::zone_certificate::ZoneObligation;
+/// use ix_trace_rs::trace;
+/// struct Foreign;
+/// impl ZoneObligation for Foreign {}
+/// #[trace("FR-1051-AC-42")]
+/// fn external_implementation() {}
+/// ```
 pub trait ZoneObligation: obligation_identity::Read {}
 
-impl<S> ZoneObligation for ItemObligation<S> {}
+impl ZoneObligation for ItemObligation<serde_json::Value> {}
+impl ZoneObligation for ItemObligation<()> {}
+impl ZoneObligation for ItemObligation<&str> {}
+impl ZoneObligation
+    for ItemObligation<fsl_replay_base::model_check::subject_identity::SubjectIdentity>
+{
+}
 impl ZoneObligation for OccurrenceKey {}
 
 /// What [`check_zone_certificate`] returns.
@@ -1164,8 +1232,16 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             // The identities above establish that both roles name this same
             // package. Reuse the checker-owned source declarations for both.
             // A byte projection can omit the untimed side of a mixed model.
-            opened = open_systems(&refinement, &simulation, source, abstract_initial.to_vec())
-                .map_err(subject_refusal)?;
+            let mut systems =
+                open_systems(&refinement, &simulation, source, abstract_initial.to_vec())
+                    .map_err(subject_refusal)?;
+            systems.concrete = systems.concrete.with_identity_limits(request.identity);
+            systems.abstract_system = systems
+                .abstract_system
+                .with_identity_limits(request.identity);
+            systems.concrete.cancel_plan_with(cancel);
+            systems.abstract_system.cancel_plan_with(cancel);
+            opened = systems;
             (
                 &opened.concrete,
                 Some(Refined {
@@ -1176,8 +1252,10 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             )
         }
         _ => {
-            system = ModelSystem::new(simulation)
-                .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?;
+            system = ModelSystem::new_with_cancel(simulation, cancel)
+                .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?
+                .with_identity_limits(request.identity);
+            system.cancel_plan_with(cancel);
             (&system, None)
         }
     };

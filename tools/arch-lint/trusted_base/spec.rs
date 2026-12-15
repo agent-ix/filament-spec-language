@@ -255,7 +255,26 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
             differences,
             &format!("base row {id} exceptions"),
             &excepted,
-            &owned(data.except),
+            &data
+                .except
+                .iter()
+                .filter(|item| item.starts_with("S-"))
+                .map(|item| (*item).to_owned())
+                .collect(),
+        );
+        compare(
+            differences,
+            &format!("base row {id} producer files"),
+            &names(extent)
+                .into_iter()
+                .filter(|item| item.contains('/'))
+                .collect(),
+            &data
+                .except
+                .iter()
+                .filter(|item| item.contains('/'))
+                .map(|item| (*item).to_owned())
+                .collect(),
         );
     }
     for row in policy.base {
@@ -293,6 +312,35 @@ fn selects(name: &str, selector: &str) -> bool {
 }
 
 fn exception_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) {
+    let premise_paths = rows(section(
+        text,
+        "#### Retained earlier-settlement premise findings (O-10)",
+    ))
+    .into_iter()
+    .filter_map(|row| {
+        let [entry, taken, path] = row.as_slice() else {
+            return None;
+        };
+        Some(format!(
+            "{} {} through {}",
+            entry.trim_matches('`'),
+            taken.trim_matches('`'),
+            path.trim_matches('`')
+        ))
+    })
+    .collect();
+    let recorded_paths = policy
+        .entries
+        .iter()
+        .filter(|entry| entry.row == "O-10")
+        .map(|entry| format!("{} {}", entry.item, entry.takes))
+        .collect();
+    compare(
+        differences,
+        "O-10 retained premise paths",
+        &premise_paths,
+        &recorded_paths,
+    );
     let mut seen = BTreeSet::new();
     for row in rows(section(text, "### Recorded exceptions")) {
         let [id, rule, concerns, ..] = row.as_slice() else {
@@ -355,10 +403,26 @@ pub(super) fn settlement_entry_differences(text: &str, policy: &Policy) -> Vec<S
 }
 
 /// Every difference between FR-1051's text and `policy`.
+pub(super) fn replay_decision_type_differences(text: &str, policy: &Policy) -> Vec<String> {
+    let mut differences = Vec::new();
+    compare(
+        &mut differences,
+        "replay decision type",
+        &names(section(
+            text,
+            "### Replay decisions excluded from settlement inputs",
+        )),
+        &owned(policy.replay_decision_types),
+    );
+    differences
+}
+
+/// Every difference between FR-1051's text and `policy`.
 #[implements("FR-1051-AC-9", "FR-1051-AC-20", "FR-1051-AC-22")]
 pub(super) fn differences(text: &str, policy: &Policy) -> Vec<String> {
     let mut differences = Vec::new();
     differences.extend(settlement_entry_differences(text, policy));
+    differences.extend(replay_decision_type_differences(text, policy));
     class_differences(&mut differences, text, policy);
     base_differences(&mut differences, text, policy);
     exception_differences(&mut differences, text, policy);

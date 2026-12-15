@@ -29,8 +29,8 @@ use ix_trace_rs::implements;
 pub use fsl_eval::simulation::model::SubjectRunLimits;
 use fsl_replay_base::certificate::subject::vocabulary;
 pub use vocabulary::{
-    CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject, SubjectBinding,
-    SubjectPackage, TimedReplay,
+    CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject,
+    SettlementClockSelection, SubjectBinding, SubjectPackage, TimedReplay,
 };
 
 use fsl_replay_base::model_check::identity::{node_occurrence, ClauseRootRefusal};

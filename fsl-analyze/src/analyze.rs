@@ -111,8 +111,8 @@ use crate::engine_kernel::admission_refusal::admission_refusal;
 pub use crate::engine_kernel::claim_identity::claim_identity;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
-    read_package, replay_protocol_over, request_and_envelope, request_and_envelope_model_subject,
-    ProtocolReplayInputs, ReplayShape, WireParts,
+    acquire_clock_selections, clock_selections, read_package, request_and_envelope,
+    request_and_envelope_model_subject, trace_replay_data, ReplayShape, WireParts,
 };
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
@@ -155,7 +155,7 @@ pub use items::settle_protocol_item_retaining_native;
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
-    ModelItem, ProtocolItem, ProtocolReplayFn, RefinementReplayFn, TimedItem, TimedRefinementItem,
+    ModelItem, ProtocolItem, TimedItem, TimedRefinementItem,
 };
 pub use operation_contract_item::contract_item;
 pub(crate) use operation_contract_item::{
@@ -3725,6 +3725,8 @@ impl EngineReport {
 
 /// The FR-281 "Engine refusals" table's rows.
 pub(crate) enum Refusal {
+    /// The original item-local replay acquisition allocation record.
+    NativeReplayAllocation(Box<fsl_semantics::model::observation::AdmissionRecord>),
     /// Original independent task replay failure, retained through readmission.
     TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
     /// Original typed task counterexample wire refusal.
@@ -4444,7 +4446,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     /// EN-1's full record, carrying the counterexample of a `refuted` item.
     pub model_check: Option<Box<ModelCheckRecord<ModelTransition, ProtocolDiagnosticSource>>>,
     /// The concrete transition and fairness evidence retained by refinement replay.
-    pub refinement_check:
+    pub(crate) refinement_check:
         Option<Box<ModelCheckRecord<fsl_replay::ConcreteTransition, ProtocolDiagnosticSource>>>,
     /// EN-1's full record over a protocol subject, carrying the
     /// counterexample of a `refuted` item.
@@ -5131,7 +5133,7 @@ impl AnalyzeRecord {
 
     /// The recorded model or protocol trace of a replayed refinement.
     #[implements("FR-630-AC-14")]
-    pub fn refinement_counterexample(
+    pub(crate) fn refinement_counterexample(
         &self,
     ) -> Option<&TemporalCounterexample<fsl_replay::ConcreteTransition>> {
         self.refinement_check
@@ -6944,9 +6946,10 @@ fn settle(
                     output_admission,
                 )?,
                 Refusal::NativeGraphAllocation {
-                    original: _original,
+                    original: _,
                     record: allocation,
-                } => {
+                }
+                | Refusal::NativeReplayAllocation(allocation) => {
                     let refusal = document::effect_decision::allocation_refusal(&allocation);
                     settle(
                         index,

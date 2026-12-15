@@ -33,7 +33,7 @@ fn a_legal_fractional_trace_without_a_violation_does_not_reproduce_the_claim() {
     assert_eq!(delays(&witness), [whole(0), exact(3, 2)]);
     let settlement = replay(&world, &witness).expect("the fractional trace is executable");
     assert!(
-        matches!(settlement, ModelTraceSettlement::Inconclusive(_)),
+        matches!(&settlement, ModelTraceObservation::Inconclusive(_)),
         "reply before timeout leaves late false, so this is not a refutation: {settlement:?}"
     );
 }
@@ -69,8 +69,8 @@ fn timed_replay_rederives_the_native_claim_over_a_genuine_late_reply() {
         if refuted {
             assert!(
                 matches!(
-                    replayed,
-                    ModelTraceSettlement::Reproduced {
+                    &replayed,
+                    ModelTraceObservation::Reproduced {
                         value: ModelTraceValue::Truth(false),
                         ..
                     }
@@ -80,8 +80,8 @@ fn timed_replay_rederives_the_native_claim_over_a_genuine_late_reply() {
         } else {
             assert!(
                 matches!(
-                    replayed,
-                    ModelTraceSettlement::Inconclusive(
+                    &replayed,
+                    ModelTraceObservation::Inconclusive(
                         fsl_replay::DisagreementCause::Verdicts { .. }
                     )
                 ),

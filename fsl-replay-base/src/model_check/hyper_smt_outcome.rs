@@ -44,6 +44,27 @@ pub struct HyperQueryRequest<'a> {
     pub encoding: SmtEncodingLimits,
 }
 
+/// The product member whose checked binding differs from an SMT candidate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProductMember {
+    /// The clause occurrence.
+    Clause,
+    /// The ordered subject identities.
+    Subjects,
+    /// The exact object-parameter instance.
+    Instance,
+}
+
+impl std::fmt::Display for ProductMember {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Clause => "clause",
+            Self::Subjects => "subjects",
+            Self::Instance => "instance",
+        })
+    }
+}
+
 /// FSL's identity of the HP-2 product and instance a hyper query encodes.
 ///
 /// It is made of existing canonical identities only, has no digest of its

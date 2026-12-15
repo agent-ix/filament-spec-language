@@ -45,7 +45,7 @@ fn run(world: &World, index: usize, kind: ObligationKind) -> Outcome {
                 letters: &letters,
             },
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind,
                 reductions: ObligationReductions::default(),
             },
@@ -82,6 +82,7 @@ fn f2_obligation_named_for_another_clause_is_rejected() {
     let check_as_b = |certificate: &Certificate| {
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
+                identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                     .expect("the zone subject names its package"),
                 package_provision: Ok(Some(crate::timed_world::package_provision(

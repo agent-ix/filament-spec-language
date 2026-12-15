@@ -12,7 +12,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay::outcome::ProtocolWire;
 use fsl_replay::{
     read_protocol_counterexample, replay_protocol_wire, CheckedItemSource, CounterexampleKind,
-    ModelTraceSettlement, ModelTraceSubject, ProtocolTraceSubject, ReplayRefusal,
+    ModelTraceObservation, ModelTraceSubject, ProtocolTraceSubject, ReplayRefusal,
     TemporalCounterexample,
 };
 use fsl_route::request::ItemKind;
@@ -229,17 +229,17 @@ pub(super) fn recheck_protocol(
     // `consuming-use-source-projection` refusal.
     let replayed = replay_protocol_wire(&source, &trace_subject, &wire, key);
     match replayed {
-        Ok(result) => match result.settlement {
-            ModelTraceSettlement::Reproduced { .. } => Recheck::ReproducedWithEvaluatedWitness,
-            ModelTraceSettlement::Inconclusive(_) => Recheck::Inconclusive,
-            ModelTraceSettlement::FamilyIncomplete(incomplete) => Recheck::Refused {
+        Ok(result) => match result.into_observations().0 {
+            ModelTraceObservation::Reproduced { .. } => Recheck::ReproducedWithEvaluatedWitness,
+            ModelTraceObservation::Inconclusive(_) => Recheck::Inconclusive,
+            ModelTraceObservation::FamilyIncomplete(incomplete) => Recheck::Refused {
                 code: incomplete.code,
                 cause: incomplete.cause,
             },
-            ModelTraceSettlement::FamilyIncompleteShared(incomplete) => {
+            ModelTraceObservation::FamilyIncompleteShared(incomplete) => {
                 refused(&incomplete.code, &incomplete.cause)
             }
-            ModelTraceSettlement::Stopped { reached, .. } => Recheck::Refused {
+            ModelTraceObservation::Stopped { reached, .. } => Recheck::Refused {
                 code: "resource_exhausted".to_owned(),
                 cause: reached.limit.setting().to_owned(),
             },

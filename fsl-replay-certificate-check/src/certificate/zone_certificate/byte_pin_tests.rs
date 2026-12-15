@@ -10,13 +10,13 @@ use ix_trace_rs::trace;
 use super::vocabulary::{StoredCertNode, StoredZone, StoredZoneCertificate};
 use super::{
     certificate_bytes, read_stored_certificate, CertEdge, LuBounds, ZoneCertificate,
-    ZoneCertificateWire,
+    ZoneCertificateWire, ZoneObligation,
 };
 use crate::model_check::state_graph::GraphEvidenceEnvelope;
 
 /// Two nodes over a strict, a non-strict, an infinite and a many-limb bound,
 /// and one edge.
-fn certificate<O: Clone>(obligation: O) -> ZoneCertificate<O> {
+fn certificate<O: Clone + ZoneObligation>(obligation: O) -> ZoneCertificate<O> {
     read_stored_certificate(&stored(obligation)).expect("four bounds")
 }
 
@@ -116,7 +116,7 @@ fn unit_obligation() -> ItemObligation<()> {
 #[trace("FSpec-FR-418-AC-11")]
 #[test]
 fn the_wire_spells_each_stored_bound() {
-    let mut certificate = certificate(());
+    let mut certificate = certificate(unit_obligation());
     certificate.edges.clear();
     let wire = certificate.to_wire(serde_json::json!({})).expect("a wire");
     assert_eq!(
@@ -128,7 +128,47 @@ fn the_wire_spells_each_stored_bound() {
 #[trace("FR-244-AC-8")]
 #[test]
 fn the_certificate_byte_charge_counts_each_node_cell_and_edge() {
-    assert_eq!(certificate_bytes(&certificate(())), 151);
+    assert_eq!(certificate_bytes(&certificate(unit_obligation())), 151);
+}
+
+#[trace("FR-1051-AC-42", "FR-1051-AC-43", "FSpec-FR-418-AC-11")]
+#[test]
+fn concrete_scope_data_keeps_unit_and_name_certificate_wire() {
+    let mut original = certificate(unit_obligation());
+    original.edges.clear();
+    let mut concrete = certificate(ItemObligation {
+        subject: serde_json::Value::Null,
+        kind: ObligationKind::DeadlockFreedom,
+        reductions: ObligationReductions::default(),
+    });
+    concrete.edges.clear();
+    let original_identity = serde_json::to_value(()).unwrap();
+    assert_eq!(original_identity, serde_json::Value::Null);
+    assert_eq!(
+        original.to_wire(original_identity).unwrap(),
+        concrete.to_wire(serde_json::Value::Null).unwrap()
+    );
+    let mut named = certificate(ItemObligation {
+        subject: "c",
+        kind: ObligationKind::DeadlockFreedom,
+        reductions: ObligationReductions::default(),
+    });
+    named.edges.clear();
+    let mut concrete = certificate(ItemObligation {
+        subject: serde_json::Value::String("c".to_owned()),
+        kind: ObligationKind::DeadlockFreedom,
+        reductions: ObligationReductions::default(),
+    });
+    concrete.edges.clear();
+    let identity = serde_json::to_value("c").unwrap();
+    assert_eq!(identity, serde_json::Value::String("c".to_owned()));
+    assert_eq!(
+        named.to_wire(identity).unwrap(),
+        concrete
+            .to_wire(serde_json::Value::String("c".to_owned()))
+            .unwrap()
+    );
+    assert_eq!(certificate_bytes(&original), certificate_bytes(&concrete));
 }
 
 #[trace("FR-170-AC-11")]
@@ -139,5 +179,8 @@ fn an_envelope_retains_its_certificate_at_its_node_and_edge_sizes() {
     let retaining = envelope().with_zone_certificate(stored(unit_obligation()));
 
     assert_eq!(std::mem::size_of::<GraphEvidenceEnvelope>(), 456);
-    assert_eq!(retaining.fixture_measured_bytes() - plain.fixture_measured_bytes(), 528);
+    assert_eq!(
+        retaining.fixture_measured_bytes() - plain.fixture_measured_bytes(),
+        528
+    );
 }

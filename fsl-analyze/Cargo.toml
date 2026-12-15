@@ -109,6 +109,8 @@ fsl-analyze = { path = ".", features = ["test-support"] }
 # FR-237's timed replay core (`replay_timed_counterexample`), driven by the
 # zone replay tests until S4 writes timed members (QSL-580).
 fsl-replay = { path = "../fsl-replay", features = ["test-support"] }
+# Independent clock preflight controls call the owning checker directly.
+fsl-replay-certificate-check = { path = "../fsl-replay-certificate-check" }
 # The model-check tests compile a modelled unit through S1 to S4 and check
 # its temporal clauses with `fsl-semantics`' test-only `check_clauses`.
 fsl-cst = { path = "../fsl-cst" }

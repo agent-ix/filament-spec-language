@@ -38,7 +38,7 @@ use fsl_replay::{
     CertificateRejection, CertificateRule, Certification, ClauseIdentity, ClosureCertificate,
     IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ModelCheckRecord, ModelTraceSubject, ProductStateRef, ProofBasis, ProofCertificate,
-    ProtocolTraceSubject, ReplayLimits, ResultLabel, TemporalCertificateCheck,
+    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCertificateCheck,
     TemporalCounterexample, TerminalValue,
 };
 
@@ -220,61 +220,37 @@ impl Case {
         let node = &self.checked.checked().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
-        let replay = |payload: &TemporalCounterexample<ProtocolTransition>,
-                      _owner: &mut fsl_foundation::budget::OutputAdmission| {
-            let subject = self.subject(protocol);
-            crate::model_intake_support::replay_protocol_trace_with_temporal_selections(
-                request(
-                    &self.checked,
-                    &self.temporal_clock_selections,
-                    &document(),
-                    self.documents.snapshots.iter(),
-                    &unit,
-                ),
-                &ProtocolTraceSubject {
-                    model: ModelTraceSubject {
-                        timed: None,
-                        initial: self.initial.clone(),
-                        universes: universe(&["c"]),
-                        expansion: ExpansionLimits {
-                            max_candidates: 1_000_000,
-                        },
-                        stutter_closure: false,
-                    },
-                    protocol: protocol.to_owned(),
-                    over: instance("c"),
-                    roles: subject.roles,
-                    capacities: Vec::new(),
-                    memory: subject.memory,
-                    max_store_buffer: None,
-                    max_messages: None,
-                    max_live_instances: None,
-                },
-                &envelope_at(payload.clone(), clause_node.clone(), occurrence.clone()),
-                None,
-                &self.temporal_clock_selections,
-                ReplayLimits::default(),
-            )
-        };
+        let replay = crate::model_settle_support::source_trace_data(
+            &self.checked,
+            &unit,
+            clause_node,
+            occurrence,
+            &self.temporal_clock_selections,
+        );
         settle_protocol_check(
             outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::protocol_certificate_request(
-                self.subject(protocol),
-                &self.temporal_clock_selections,
-                ModelCheckItem::Clause {
-                    clause: self.clause(),
-                    letters,
-                },
-                None,
-                None,
-                None,
-                None,
-            )
-            .expect("the protocol item names its package"),
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &fsl_analyze::model_check::protocol_certificate_request(
+                    self.subject(protocol),
+                    &self.temporal_clock_selections,
+                    ModelCheckItem::Clause {
+                        clause: self.clause(),
+                        letters,
+                    },
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the protocol item names its package"),
+                clocks: fsl_replay::SettlementClockSelection::Configured(
+                    self.temporal_clock_selections.clone(),
+                ),
+                replay: Ok(replay),
+                cancel: &Cancel::new(),
+            },
             output_owner,
-            &Cancel::new(),
-            replay,
         )
         .expect("the fixture native construction succeeds")
     }
@@ -489,6 +465,9 @@ impl Case {
             letters,
         };
         ProtocolItem {
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                self.temporal_clock_selections.clone(),
+            ),
             request: ProtocolCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
@@ -515,7 +494,12 @@ impl Case {
             )
             .expect("the protocol item names its package"),
             engines: Default::default(),
-            replay: Box::new(|_, _owner| panic!("a claim that holds has no counterexample")),
+            replay: Err(ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
         }
     }
 }
@@ -533,41 +517,13 @@ impl Case {
         let node = &self.checked.checked().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
-        item.replay = Box::new(move |payload, _owner| {
-            let subject = self.subject(protocol);
-            crate::model_intake_support::replay_protocol_trace_with_temporal_selections(
-                request(
-                    &self.checked,
-                    &self.temporal_clock_selections,
-                    &document(),
-                    self.documents.snapshots.iter(),
-                    &unit,
-                ),
-                &ProtocolTraceSubject {
-                    model: ModelTraceSubject {
-                        timed: None,
-                        initial: self.initial.clone(),
-                        universes: universe(&["c"]),
-                        expansion: ExpansionLimits {
-                            max_candidates: 1_000_000,
-                        },
-                        stutter_closure: false,
-                    },
-                    protocol: protocol.to_owned(),
-                    over: instance("c"),
-                    roles: subject.roles,
-                    capacities: Vec::new(),
-                    memory: subject.memory,
-                    max_store_buffer: None,
-                    max_messages: None,
-                    max_live_instances: None,
-                },
-                &envelope_at(payload.clone(), clause_node.clone(), occurrence.clone()),
-                None,
-                &self.temporal_clock_selections,
-                ReplayLimits::default(),
-            )
-        });
+        item.replay = Ok(crate::model_settle_support::source_trace_data(
+            &self.checked,
+            &unit,
+            clause_node,
+            occurrence,
+            &self.temporal_clock_selections,
+        ));
         item
     }
 }
@@ -771,13 +727,24 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
             "the counted prefix executes real steps"
         );
         let item = case.replaying_protocol_item("Fill", &letters);
-        let replayed = (item.replay)(&counterexample, &mut protocol_owner)
+        let cancel = Cancel::new();
+        let replayed = item
+            .replay
+            .expect("the original replay acquisition is available")
+            .protocol(
+                &item.certificate,
+                &item.request.limits,
+                &item.clocks,
+                &counterexample,
+                &mut protocol_owner,
+                &cancel,
+            )
             .expect("the native protocol witness replays");
         if refuted {
             assert!(
                 matches!(
-                    replayed.settlement,
-                    fsl_replay::ModelTraceSettlement::Reproduced {
+                    replayed.settlement(),
+                    fsl_replay::ModelTraceObservation::Reproduced {
                         value: fsl_replay::ModelTraceValue::Truth(false),
                         ..
                     }
@@ -787,8 +754,8 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
         } else {
             assert!(
                 matches!(
-                    replayed.settlement,
-                    fsl_replay::ModelTraceSettlement::Inconclusive(
+                    replayed.settlement(),
+                    fsl_replay::ModelTraceObservation::Inconclusive(
                         fsl_replay::DisagreementCause::Verdicts { .. }
                     )
                 ),
