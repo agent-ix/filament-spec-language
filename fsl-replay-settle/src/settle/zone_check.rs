@@ -29,9 +29,7 @@ use fsl_replay_certificate_check::certificate::zone_certificate::{
     NonZeno, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateVerdict,
 };
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
-use fsl_replay_certificate_check::model_check::replay::{
-    ModelTraceObservation, ModelTraceReplayResult,
-};
+use fsl_replay_certificate_check::model_check::replay::ModelTraceObservation;
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;

@@ -633,7 +633,7 @@ fn decisive_row(
         let replayed = match (certification.selection, certification.cancel, replay_initial) {
             (Some(request), Some(cancel), Some(candidate))
                 if candidate.record == 0 && matches!(candidate.query, QueryPart::Base)
-                    && records.first().is_some() => {
+                    && !records.is_empty() => {
                 fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(request, candidate.initial, candidate.payload, cancel, &mut certification.output_owner)
             }
             _ => Ok(RefinementTraceSettlement::Inconclusive(

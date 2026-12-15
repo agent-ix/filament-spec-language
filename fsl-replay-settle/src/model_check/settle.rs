@@ -34,7 +34,7 @@ use fsl_replay_base::model_check::settle::vocabulary;
 use ix_trace_rs::implements;
 pub(super) use vocabulary::Row;
 
-use filament_exact::{Cancel, Value, ValueType};
+use filament_exact::Cancel;
 
 use crate::settling::attach_warnings;
 use crate::settling::{
@@ -42,11 +42,8 @@ use crate::settling::{
 };
 use crate::TerminalRecord;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
-    PackageProtocolProgram, ProtocolRefusal, ProtocolTransition, SubjectMemory, WeakAccessShape,
+    live_instance_bound, ProtocolTransition, SubjectMemory, WeakAccessShape,
 };
 use fsl_eval::simulation::{ExpansionStop, SubjectTransition};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -57,11 +54,13 @@ use fsl_replay_base::model_check::outcome::{
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
-    RecordWarning, SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound,
+    SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound,
     StatedMemoryBound, TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
     WeakAccessFailure,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+#[cfg(test)]
+use fsl_replay_base::proof_result::RecordWarning;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
@@ -1141,18 +1140,20 @@ pub struct SmtProofSettlement {
     cross_check: Option<fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun>,
 }
 
+type SmtProofParts = (
+    TerminalValue,
+    Option<CertificateChecker>,
+    Option<Vec<[u8; 32]>>,
+    Option<fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun>,
+);
+
 impl SmtProofSettlement {
     /// Consume the settlement into its terminal result and retained proof evidence.
     #[implements("FR-290-AC-16", "FR-290-AC-17")]
     #[must_use]
     pub fn into_parts(
         self,
-    ) -> (
-        TerminalValue,
-        Option<CertificateChecker>,
-        Option<Vec<[u8; 32]>>,
-        Option<fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun>,
-    ) {
+    ) -> SmtProofParts {
         (
             self.value,
             self.checker,
@@ -1695,6 +1696,8 @@ fn settle<T: SubjectTransition>(
         .map(SettlementProduct::into_record)
 }
 
+type NativeSettlementResult<R, O> = Result<R, Box<(O, ModelCheckSettlementError)>>;
+
 fn settle_with_source<T: SubjectTransition>(
     outcome: ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
@@ -1707,9 +1710,9 @@ fn settle_with_source<T: SubjectTransition>(
         &TemporalCounterexample<T>,
         &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> Result<
+) -> NativeSettlementResult<
     SettlementProduct<T, fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>,
-    Box<(ModelCheckOutcome<T>, ModelCheckSettlementError)>,
+    ModelCheckOutcome<T>,
 > {
     let stats = outcome.stats();
     let has_exploration = !matches!(
