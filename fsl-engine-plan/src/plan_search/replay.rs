@@ -55,12 +55,9 @@ pub fn replay<R, O: PlanOperations<R>>(
     };
     let key = |state: &ModelSimState| {
         system
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+            .state_key(state, system.identity_limits())
             .map(|(key, _)| key)
-            .map_err(|_| PlanSearchError::StateKey)
+            .map_err(PlanSearchError::Encoding)
     };
     if plan.states.first().map(key).transpose()? != Some(key(&start)?)
         || plan.states.len() != plan.steps.len() + 1
@@ -243,7 +240,9 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                     PlanSearchError::rule_stopped(ops.retained_rule_stop(source))
                 }
                 distribution::AdvanceError::Undecided => rejected(),
-                distribution::AdvanceError::StateKey => PlanSearchError::StateKey,
+                distribution::AdvanceError::StateKey(original) => {
+                    PlanSearchError::Encoding(original)
+                }
             })?;
         let action = actions
             .into_iter()
@@ -266,7 +265,9 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                         PlanSearchError::rule_stopped(ops.retained_rule_stop(source))
                     }
                     distribution::AdvanceError::Undecided => rejected(),
-                    distribution::AdvanceError::StateKey => PlanSearchError::StateKey,
+                    distribution::AdvanceError::StateKey(original) => {
+                        PlanSearchError::Encoding(original)
+                    }
                 })?
         else {
             return Err(PlanSearchError::ReplayFailed {
@@ -356,12 +357,9 @@ fn state_key<E: std::fmt::Debug>(
     state: &ModelSimState,
 ) -> Result<Vec<u8>, PlanSearchError<E>> {
     system
-        .state_key(
-            state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
+        .state_key(state, system.identity_limits())
         .map(|(key, _)| key)
-        .map_err(|_| PlanSearchError::StateKey)
+        .map_err(PlanSearchError::Encoding)
 }
 
 /// FR-755's plan substitution seam: build the plan `operations` names, each

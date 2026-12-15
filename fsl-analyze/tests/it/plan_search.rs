@@ -964,6 +964,68 @@ fn plans_are_held_to_their_policies() {
     assert!(certified);
 }
 
+/// Search bookkeeping and native replay retain the model operation's exact
+/// key allowance instead of silently replacing it with the published default.
+#[test]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-1012-AC-19")]
+fn search_and_replay_keep_the_original_identity_byte_allowance() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_foundation::diagnostic::EncodingRefusal;
+    let world = counter_world();
+    let wide = world_system(&world);
+    let initial = wide.try_initial().unwrap().remove(0);
+    let exact = u64::try_from(
+        wide.state_key(
+            &initial,
+            IdentityLimits {
+                input_bytes: u64::MAX,
+            },
+        )
+        .unwrap()
+        .0
+        .len(),
+    )
+    .unwrap();
+    let mut rules = Counter::new(&world, &wide, 1);
+    let plan = run(&mut rules, &wide, (0, 0), PlanSearchLimits::default(), None)
+        .unwrap()
+        .plan
+        .expect("the initial state already reaches the goal");
+    for bound in [0, exact - 1, exact, u64::MAX] {
+        let system =
+            world_system(&world).with_identity_limits(IdentityLimits { input_bytes: bound });
+        let mut rules = Counter::new(&world, &system, 1);
+        let searched = run(
+            &mut rules,
+            &system,
+            (0, 0),
+            PlanSearchLimits::default(),
+            None,
+        );
+        let replayed = fsl_engine_plan::plan_search::replay::replay(
+            &system,
+            &NativePlanOperations,
+            &mut rules,
+            &plan,
+            PlanLengths::new(0, 0).unwrap(),
+            ObjectiveKind::StepSum,
+        );
+        if bound >= exact {
+            assert!(searched.unwrap().plan.is_some());
+            assert_eq!(replayed.unwrap(), integer(0));
+        } else {
+            for stopped in [searched.map(|_| ()), replayed.map(|_| ())] {
+                let Err(PlanSearchError::Encoding(EncodingRefusal::Limit(limit))) = stopped else {
+                    panic!("the original encoder refusal is required: {stopped:?}");
+                };
+                assert_eq!(limit.configured_bound(), bound);
+                assert!(limit.actual() > u128::from(bound));
+                assert_eq!(limit.setting().name(), "identity.input_bytes");
+            }
+        }
+    }
+}
+
 /// FSpec FR-801-AC-8 and FR-1012-AC-6: the canonical exploration pins the
 /// counts of a stopped search, with no plan.
 #[test]

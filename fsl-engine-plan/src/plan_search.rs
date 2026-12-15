@@ -300,6 +300,9 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
     /// A canonical state key could not be encoded.
     #[error("a state key could not be encoded")]
     StateKey,
+    /// The original canonical encoder stopped under this operation's allowance.
+    #[error(transparent)]
+    Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     /// A transition key could not be encoded.
     #[error("a transition key could not be encoded")]
     TransitionKey,
@@ -638,11 +641,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     fn state_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
         let (key, _) = self
             .system
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| Stop::Error(PlanSearchError::StateKey))?;
+            .state_key(state, self.system.identity_limits())
+            .map_err(|original| Stop::Error(PlanSearchError::Encoding(original)))?;
         let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
         if u64::try_from(key.len()).map_or(true, |length| length > bound) {
             return Err(Stop::Cause(limit_reached(
@@ -662,6 +662,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     ) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
         let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
         distribution::key(self.system, scenarios, bound).map_err(|error| match error {
+            distribution::DistributionKeyError::Encoding(original) => {
+                Stop::Error(PlanSearchError::Encoding(original))
+            }
             distribution::DistributionKeyError::State => Stop::Error(PlanSearchError::StateKey),
             distribution::DistributionKeyError::Limit => {
                 Stop::Cause(limit_reached(PlanLimit::MaxStateKeyBytes, bound))

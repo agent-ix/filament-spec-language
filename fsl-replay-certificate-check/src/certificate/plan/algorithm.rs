@@ -22,6 +22,35 @@ fn zero() -> Rational {
     Rational::from_integer(filament_exact::Integer::from(0_i64))
 }
 
+fn state_key(system: &ModelSystem<'_>, state: &ModelSimState) -> Result<Vec<u8>, PlanStopCause> {
+    system
+        .state_key(state, system.identity_limits())
+        .map(|(key, _)| key)
+        .map_err(|original| {
+            native_failure(PlanSearchError::Temporal(
+                fsl_eval::temporal::TemporalRefusal::Encoding(original),
+            ))
+        })
+}
+
+fn distribution_key(
+    system: &ModelSystem<'_>,
+    scenarios: &[PlanScenario],
+    limits: PlanSearchLimits,
+) -> Result<Option<Vec<u8>>, PlanStopCause> {
+    let bound = limits.get(PlanLimit::MaxStateKeyBytes);
+    match super::distribution::key(system, scenarios, bound) {
+        Ok(key) => Ok(Some(key)),
+        Err(super::distribution::DistributionKeyError::Encoding(original)) => Err(native_failure(
+            PlanSearchError::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original)),
+        )),
+        Err(super::distribution::DistributionKeyError::Limit) => {
+            Err(limit_reached(PlanLimit::MaxStateKeyBytes, bound))
+        }
+        Err(super::distribution::DistributionKeyError::State) => Ok(None),
+    }
+}
+
 struct CheckMeter<'c> {
     budget: Budget,
     _cancel: &'c Cancel,
@@ -134,22 +163,13 @@ pub(crate) fn check<R: PlanRules>(
     let Some(first) = entries.first() else {
         return reject(CertificateRule::Initial, 0);
     };
-    let start_key_matches = if rules.probabilistic() {
+    let start_key = if rules.probabilistic() {
         let scenario = super::distribution::initial(start.clone(), monitors.clone());
-        super::distribution::key(
-            system,
-            std::slice::from_ref(&scenario),
-            limits.get(PlanLimit::MaxStateKeyBytes),
-        )
-        .is_ok_and(|key| key == first.key.state)
+        distribution_key(system, std::slice::from_ref(&scenario), limits)?
     } else {
-        system
-            .state_key(
-                &start,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .is_ok_and(|(key, _)| key == first.key.state)
+        Some(state_key(system, &start)?)
     };
+    let start_key_matches = start_key.as_ref() == Some(&first.key.state);
     if !start_key_matches
         || rules
             .compare_policy_states(&monitors, &first.monitors)
@@ -166,42 +186,23 @@ pub(crate) fn check<R: PlanRules>(
         // entry 0) its parent record names an earlier entry that records
         // the step into it.
         if rules.probabilistic() {
-            let matches = super::distribution::key(
-                system,
-                &entry.scenarios,
-                limits.get(PlanLimit::MaxStateKeyBytes),
-            )
-            .is_ok_and(|key| key == entry.key.state)
-                && entry
-                    .scenarios
-                    .first()
-                    .and_then(|scenario| scenario.outcomes.first())
-                    .is_some_and(|outcome| {
-                        system
-                            .state_key(
-                                &outcome.state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
-                            .is_ok_and(|(key, _)| {
-                                system
-                                    .state_key(
-                                        &entry.state,
-                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                    )
-                                    .is_ok_and(|(representative, _)| key == representative)
-                            })
-                    });
-            if !matches {
+            let key_matches = distribution_key(system, &entry.scenarios, limits)?
+                .is_some_and(|key| key == entry.key.state);
+            let representative_matches = match entry
+                .scenarios
+                .first()
+                .and_then(|scenario| scenario.outcomes.first())
+            {
+                Some(outcome) => {
+                    state_key(system, &outcome.state)? == state_key(system, &entry.state)?
+                }
+                None => false,
+            };
+            if !key_matches || !representative_matches {
                 return reject(CertificateRule::Closure, index);
             }
-        } else {
-            match system.state_key(
-                &entry.state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            ) {
-                Ok((key, _)) if key == entry.key.state => {}
-                _ => return reject(CertificateRule::Closure, index),
-            }
+        } else if state_key(system, &entry.state)? != entry.key.state {
+            return reject(CertificateRule::Closure, index);
         }
         if index > 0 && !parent_records(entries, index) {
             return reject(CertificateRule::Closure, index);
@@ -552,12 +553,7 @@ fn check_deterministic_successors<R: PlanRules>(
         let Some(successor) = entries.get(*target) else {
             return Ok(Some(CertificateRule::Closure));
         };
-        let Ok((state_key, _)) = system.state_key(
-            &state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        ) else {
-            return Ok(Some(CertificateRule::Closure));
-        };
+        let state_key = state_key(system, &state)?;
         // With no cost dominance the node keeps its accumulated value,
         // which the re-derived step must reproduce.
         let accumulated = entry.key.accumulated.as_ref().and(accumulated);
@@ -656,7 +652,11 @@ fn check_probabilistic_successors<R: PlanRules>(
             }
             return Ok(false);
         }
-        Err(super::distribution::AdvanceError::StateKey) => return Ok(false),
+        Err(super::distribution::AdvanceError::StateKey(original)) => {
+            return Err(native_failure(PlanSearchError::Temporal(
+                fsl_eval::temporal::TemporalRefusal::Encoding(original),
+            )));
+        }
     };
     let prefix_total = if certificate.objective == ObjectiveKind::StepSum {
         let Some(total) = step_total(rules, states, steps)? else {
@@ -706,7 +706,11 @@ fn check_probabilistic_successors<R: PlanRules>(
                 }
                 return Ok(false);
             }
-            Err(super::distribution::AdvanceError::StateKey) => return Ok(false),
+            Err(super::distribution::AdvanceError::StateKey(original)) => {
+                return Err(native_failure(PlanSearchError::Temporal(
+                    fsl_eval::temporal::TemporalRefusal::Encoding(original),
+                )));
+            }
         };
         let representative = scenarios
             .first()
@@ -804,9 +808,7 @@ fn check_probabilistic_successors<R: PlanRules>(
         let Some(successor) = entries.get(*target) else {
             return Ok(false);
         };
-        let state_key =
-            super::distribution::key(system, &scenarios, limits.get(PlanLimit::MaxStateKeyBytes));
-        let Ok(state_key) = state_key else {
+        let Some(state_key) = distribution_key(system, &scenarios, limits)? else {
             return Ok(false);
         };
         let next_monitors = scenarios
@@ -856,13 +858,7 @@ fn invariants_hold(
         Ok(Admission::Admitted) => Ok(Some(true)),
         Ok(Admission::Violated) => Ok(Some(false)),
         Ok(Admission::Undetermined(invariant)) => {
-            let key = system
-                .state_key(
-                    state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .map(|(key, _)| key)
-                .unwrap_or_default();
+            let key = state_key(system, state)?;
             Err(PlanStopCause::InvariantUndetermined {
                 invariant,
                 state: key,

@@ -13,8 +13,9 @@ use ix_trace_rs::implements;
 use super::{PlanOutcome, PlanScenario};
 use crate::plan_source::PlanOperations;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum DistributionKeyError {
+    Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     State,
     Limit,
 }
@@ -25,7 +26,7 @@ pub(crate) enum AdvanceError<T> {
     RetainedNativeEvaluation(SharedClauseOutcome),
     RetainedFamilyIncomplete(T),
     Undecided,
-    StateKey,
+    StateKey(fsl_foundation::diagnostic::EncodingRefusal),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -375,12 +376,9 @@ pub(crate) fn canonicalize_scenario<T>(
         .drain(..)
         .map(|outcome| {
             system
-                .state_key(
-                    &outcome.state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
+                .state_key(&outcome.state, system.identity_limits())
                 .map(|(key, _)| (key, outcome))
-                .map_err(|_| AdvanceError::StateKey)
+                .map_err(AdvanceError::StateKey)
         })
         .collect::<Result<Vec<_>, _>>()?;
     keyed.sort_by(|(left_key, left), (right_key, right)| {
@@ -391,11 +389,8 @@ pub(crate) fn canonicalize_scenario<T>(
     for (state_key, outcome) in keyed {
         if let Some(previous) = scenario.outcomes.last_mut() {
             let (previous_key, _) = system
-                .state_key(
-                    &previous.state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .map_err(|_| AdvanceError::StateKey)?;
+                .state_key(&previous.state, system.identity_limits())
+                .map_err(AdvanceError::StateKey)?;
             if merge_equal_probability(
                 &previous_key,
                 &state_key,
@@ -442,11 +437,8 @@ pub(crate) fn key(
         let mut encoded_outcomes = Vec::with_capacity(scenario.outcomes.len());
         for outcome in &scenario.outcomes {
             let (state, _) = system
-                .state_key(
-                    &outcome.state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .map_err(|_| DistributionKeyError::State)?;
+                .state_key(&outcome.state, system.identity_limits())
+                .map_err(DistributionKeyError::Encoding)?;
             let probability = rational_text(&outcome.probability);
             let mut encoded = Vec::new();
             append(&mut encoded, &state, bound)?;

@@ -764,6 +764,76 @@ mod tests {
         transport(entries)
     }
 
+    /// A key denial is an original native stop, not a false initial/closure
+    /// comparison; the exact boundary still checks the ordinary certificate.
+    #[test]
+    #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-755-AC-2", "FR-1012-AC-19")]
+    fn independent_checker_keeps_the_original_state_key_refusal() {
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        use fsl_foundation::diagnostic::EncodingRefusal;
+        let mut exact = None;
+        with_system("", |system, initial| {
+            exact = Some(
+                u64::try_from(
+                    system
+                        .state_key(
+                            &initial,
+                            IdentityLimits {
+                                input_bytes: u64::MAX,
+                            },
+                        )
+                        .unwrap()
+                        .0
+                        .len(),
+                )
+                .unwrap(),
+            );
+        });
+        let exact = exact.unwrap();
+        for bound in [0, exact - 1, exact, u64::MAX] {
+            with_system_identity(
+                "",
+                IdentityLimits { input_bytes: bound },
+                "",
+                |system, initial| {
+                    let mut input = transport(vec![entry(system, initial, 0, None)]);
+                    input.config.max_length = 0;
+                    let limits = default_checker_limits();
+                    let cancel = Cancel::new();
+                    let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
+                    let mut rules = make_rules(system);
+                    let checked = check_with_rules(
+                        system,
+                        &mut rules,
+                        PlanLengths::new(0, 0).unwrap(),
+                        input,
+                        budget,
+                        &cancel,
+                        None,
+                    );
+                    if bound >= exact {
+                        assert_eq!(checked.unwrap(), PlanCertificateOutcome::Accepted);
+                    } else {
+                        let Err(PlanCertificateCheckStop::NativeFailure(original)) = checked else {
+                            panic!("the original encoder stop, not a rejected certificate: {checked:?}");
+                        };
+                        let PlanCertificateCheckFailure::Temporal(
+                            fsl_eval::temporal::TemporalRefusal::Encoding(EncodingRefusal::Limit(
+                                limit,
+                            )),
+                        ) = *original
+                        else {
+                            panic!("the original encoder limit is retained: {original:?}");
+                        };
+                        assert_eq!(limit.configured_bound(), bound);
+                        assert!(limit.actual() > u128::from(bound));
+                        assert_eq!(limit.setting().name(), "identity.input_bytes");
+                    }
+                },
+            );
+        }
+    }
+
     /// The independent reader preserves native observation stops before it
     /// can decide a compact policy or issue a certificate verdict.
     #[test]
