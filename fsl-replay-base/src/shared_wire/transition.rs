@@ -1004,6 +1004,7 @@ mod typed {
         }
     }
 
+    #[implements("FR-941-AC-10")]
     fn node_path<'a>(value: &'a Value, pointer: &str) -> Result<&'a [Value], WireDefect> {
         let map = object(value, pointer, &["ordinal", "package", "path"], &[])?;
         count(member(map, "ordinal"), &child(pointer, "ordinal"))?;
@@ -1011,6 +1012,7 @@ mod typed {
         array(member(map, "path"), &child(pointer, "path"))
     }
 
+    #[implements("FR-941-AC-10")]
     fn node_id(value: &Value, pointer: &str, domain: Domain) -> Result<(), WireDefect> {
         let path = node_path(value, pointer)?;
         if domain == Domain::Protocol {
