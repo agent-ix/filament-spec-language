@@ -403,6 +403,92 @@ fn requirements_assess_equally_on_the_source_and_the_package_route() {
 }
 
 #[test]
+#[trace("FR-895-AC-67", "FR-515-AC-7")]
+fn required_temporal_shared_node_preserves_the_authored_occurrence() {
+    use fsl_package::AnalysisView;
+
+    let case = requirement_case_of(
+        "requires temporal NeverRefused;\nrequires temporal Refused;\n",
+        "temporal Unselected using ev over (a: Ack) clock \"events\" \
+         on each (trigger: Ack) when (not trigger.ok) { always[0,0] holds(a.ok) }\n\
+         temporal NeverRefused using ev over (a: Ack) clock \"events\" \
+         on each (trigger: Ack) when (not trigger.ok) { always[0,0] holds(a.ok) }\n\
+         temporal Refused using ev over (a: Ack) clock \"events\" \
+         on each (trigger: Ack) { always[0,0] holds(not a.ok) }\n",
+        "",
+    );
+    with_package_input(&case, "Flow", |input, _| {
+        let owner = input.package_owner().expect("package owner");
+        let protocol = input.evaluator.package_protocol("Flow").expect("Flow");
+        let requirements = protocol.protocol.requirements();
+        assert_eq!(requirements.len(), 2);
+        let shared = requirements
+            .iter()
+            .map(|node| {
+                owner
+                    .package()
+                    .temporal_subject(node)
+                    .expect("required node")
+            })
+            .find(|subject| subject.occurrences().len() == 2)
+            .expect("the required clause shares an admitted node");
+        assert!(shared.name_row().is_none());
+        let mut names = shared
+            .occurrences()
+            .iter()
+            .map(|occurrence| shared.name_of(occurrence).expect("occurrence name"))
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        assert_eq!(names, ["NeverRefused", "Unselected"]);
+
+        let results = [
+            ("closed", RecordingVerdict::Satisfied),
+            ("open", RecordingVerdict::Pending),
+        ]
+        .map(|(closure, verdict)| {
+            let bytes = recording(complete_observations(), local_order(), closure).to_string();
+            let source = fsl_analyze::protocol_analysis::recording::assess_recording(
+                &case.checked,
+                bytes.as_bytes(),
+                Some(&workflow_key()),
+                None,
+            )
+            .expect("the source route assesses the authored requirements");
+            let rows = requirement_verdicts(&source);
+            assert!(
+                rows.contains(&(Some("temporal:1".to_owned()), verdict)),
+                "{closure}: {rows:?}"
+            );
+            assert_eq!(rows.len(), 2, "{closure}: {rows:?}");
+            assert!(
+                rows.contains(&(Some("temporal:2".to_owned()), RecordingVerdict::Violated)),
+                "{closure}: {rows:?}"
+            );
+            let package = recording_assessment_package(
+                input,
+                "Flow",
+                bytes.as_bytes(),
+                Some(&workflow_key()),
+                None,
+                &Default::default(),
+            );
+            eprintln!(
+                "{closure}: source {rows:?}; package {:?}",
+                package.as_ref().map(requirement_verdicts)
+            );
+            (source, package)
+        });
+        for (source, package) in results {
+            let package = package.expect("an admitted required node keeps its authored occurrence");
+            assert_eq!(
+                serde_json::to_value(package.obligations).expect("package rows"),
+                serde_json::to_value(source.obligations).expect("source rows")
+            );
+        }
+    });
+}
+
+#[test]
 #[trace("FR-895-AC-66", "FR-895-AC-71", "FSpec-FR-059-AC-16")]
 fn duplicate_effect_stream_replaces_evidence_after_late_independent_first() {
     assert_duplicate_stream(
