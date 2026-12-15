@@ -1319,6 +1319,9 @@ pub enum RunCause {
     /// Original recording-result admission failure under its retained analyze owner.
     #[error("{0}")]
     RecordingResultRead(#[source] AnalyzeReadError),
+    /// The current analyze operation's outcome reader refused its own record.
+    #[error("analyze outcome could not be read: {0}")]
+    AnalyzeOutcomeRead(#[source] AnalyzeReadError),
     /// FR-644: the monitor session refused the request, with FR-643's record.
     #[error("{0:?}")]
     MonitorRefused(Box<fsl_analyze::monitor::MonitorRefusal>),
@@ -1624,6 +1627,7 @@ impl RunCause {
                 fsl_analyze::analyze::document::UniverseRefusal::Incomplete { .. },
             ) => Code::IncompletePopulation,
             Self::RecordingResultRead(error) => recording_read_code(error),
+            Self::AnalyzeOutcomeRead(error) => recording_read_code(error),
             Self::AnalyzeRefused(refusal) => refusal
                 .document()
                 .diagnostics()
@@ -2152,6 +2156,17 @@ impl RunError {
             RunCause::SpineRun(refusal) => OutcomeDocument::from_run_refusal(operation, refusal),
             RunCause::AnalyzeRefused(refusal) => refusal.document_for(operation),
             RunCause::RecordingResultRead(error) => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        recording_read_cause(error),
+                        self.cause.code().as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(recording_read_details(error))),
+                ])
+            }
+            RunCause::AnalyzeOutcomeRead(error) => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         recording_read_cause(error),

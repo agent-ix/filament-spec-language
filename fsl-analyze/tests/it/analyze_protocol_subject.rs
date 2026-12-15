@@ -6,7 +6,10 @@
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{analyze, label, litmus_request, request_over, Workspace};
+use crate::analyze_cli_support::{
+    analyze, label, litmus_request, native_with_search_controls,
+    native_with_search_controls_cancel, request_over, Workspace,
+};
 use crate::litmus::{sb_run, sb_unit};
 
 fn binding() -> Value {
@@ -253,6 +256,7 @@ fn three_cell_request(ws: &Workspace, body: &str, extra: Value) -> std::path::Pa
 /// bound as reached; without `Zero` they settle `MemoryBoundReached`.
 #[trace("TC-2959", "FR-1033-AC-6")]
 #[trace("TC-670", "FR-225-AC-4")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn a_constrained_store_buffer_run_settles_constraint_reached() {
     use crate::litmus::attempt;
@@ -281,11 +285,11 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
         item
     };
     let ws = Workspace::new("protocol-constraint-reached");
-    let run_with = analyze(&three_cell_request(
-        &ws,
-        &body,
-        json!({"subject": sb_subject(), "memory": memory, "items": [item(true)]}),
-    ));
+    let mut request = json!({"subject": sb_subject(), "memory": memory, "items": [item(true)]});
+    request["diagnostics"] =
+        json!({"load_buffering": crate::analyze_cli_support::zero_diagnostic_grant()});
+    let path = three_cell_request(&ws, &body, request);
+    let run_with = analyze(&path);
     let record = &run_with.item(0)["record"];
     assert_eq!(
         label(&run_with.item(0)),
@@ -315,6 +319,103 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
         run_with.document()
     );
     assert_eq!(record["cause"]["boundary_states"], 8, "{record}");
+    let native_workspace = |name: &str| {
+        let control_ws = Workspace::new(name);
+        for file in [
+            "analyze.json",
+            "program.fsl",
+            "model.json",
+            "snapshot-0.json",
+            "source-invocation.json",
+            "source-pre.json",
+        ] {
+            let source = ws.path(file);
+            if source.is_file() {
+                std::fs::copy(&source, control_ws.path(file)).expect("native control input copy");
+            }
+        }
+        let control_path = control_ws.path("analyze.json");
+        (control_ws, control_path)
+    };
+    let (controlled_ws, controlled_path) = native_workspace("protocol-constraint-controls");
+    let controlled =
+        native_with_search_controls(&controlled_ws, &controlled_path, None, Some(1024));
+    let accounting = &controlled["items"][0]["accounting"];
+    assert!(accounting.get("constraint").is_some(), "{accounting}");
+    assert_eq!(
+        accounting["spill_memory_ceiling_bytes"], 1024,
+        "{accounting}"
+    );
+    assert_eq!(accounting["limits"]["max_store_buffer"], 2, "{accounting}");
+    let cancellation_slot =
+        std::sync::Arc::new(std::sync::Mutex::new(None::<filament_exact::Cancel>));
+    let cancellation_polls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observer_slot = cancellation_slot.clone();
+    let observed_polls = cancellation_polls.clone();
+    let cancelled = filament_exact::Cancel::observing(move || {
+        if observed_polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 16 {
+            if let Some(cancel) = observer_slot
+                .lock()
+                .expect("cancellation slot lock")
+                .as_ref()
+            {
+                cancel.cancel(filament_exact::CancelCause::Requested);
+            }
+        }
+    });
+    *cancellation_slot.lock().expect("cancellation slot lock") = Some(cancelled.clone());
+    let (cancelled_ws, cancelled_path) = native_workspace("protocol-constraint-cancelled");
+    let mut cancelled_request: Value = serde_json::from_slice(
+        &std::fs::read(&cancelled_path).expect("copied native cancellation request"),
+    )
+    .expect("native cancellation request JSON");
+    cancelled_request["request"]["memory"][0]["model"] = json!("ra");
+    cancelled_request["request"]["source_observation"] =
+        json!({"authority": "test", "identity": "s0"});
+    cancelled_request["request"]["diagnostics"] = json!({
+        "load_buffering": crate::analyze_cli_support::zero_diagnostic_grant()
+    });
+    std::fs::write(
+        &cancelled_path,
+        serde_json::to_vec(&cancelled_request).expect("RA cancellation request bytes"),
+    )
+    .expect("write the native diagnostic cancellation route");
+    let cancelled_document = native_with_search_controls_cancel(
+        &cancelled_ws,
+        &cancelled_path,
+        None,
+        Some(1024),
+        &cancelled,
+    );
+    assert!(cancellation_polls.load(std::sync::atomic::Ordering::Relaxed) > 16);
+    let cancelled_item = &cancelled_document["items"][0];
+    assert_eq!(
+        cancelled_item["record"]["result"], "incomplete",
+        "{cancelled_item}"
+    );
+    assert_eq!(cancelled_item["record"]["cause"]["kind"], "cancelled");
+    assert_eq!(cancelled_item["record"]["cause"]["source"], "requested");
+    let cancelled_accounting = &cancelled_item["accounting"];
+    assert!(
+        cancelled_accounting.get("constraint").is_some(),
+        "{cancelled_accounting}"
+    );
+    assert_eq!(cancelled_accounting["spill_memory_ceiling_bytes"], 1024);
+    assert_eq!(cancelled_accounting["limits"]["max_states"], 10_000_000);
+    assert_eq!(
+        cancelled_accounting["limits"]["max_transitions"],
+        100_000_000
+    );
+    assert_eq!(cancelled_accounting["limits"]["max_candidates"], 1_000_000);
+    assert_eq!(cancelled_accounting["limits"]["max_messages"], 4);
+    assert_eq!(
+        cancelled_item["load_buffering_diagnostics"]["cause"]["type"], "cancelled",
+        "diagnostic cancellation retains the verdict cancellation authority: {cancelled_item}"
+    );
+    assert_eq!(
+        cancelled_item["load_buffering_diagnostics"]["warnings"],
+        json!([])
+    );
     let ws = Workspace::new("protocol-memory-bound-reached");
     let run_without = analyze(&three_cell_request(
         &ws,

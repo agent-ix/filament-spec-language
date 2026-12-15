@@ -1618,6 +1618,11 @@ pub struct AnalyzeExecution<'a> {
 
 pub(super) mod deadline;
 mod execution;
+
+#[cfg(test)]
+pub(crate) fn actual_missing_stream_prove_run() -> SettledRun {
+    execution::outcome_read_tests::actual_missing_stream_run()
+}
 pub(super) mod persisted;
 pub use execution::AnalyzeMeaningError;
 pub use persisted::{
@@ -3694,6 +3699,9 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(refusal),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
+        AnalyzeDocumentError::OutcomeRead(error) => {
+            RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Outcome(error))
+        }
         AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(*outcome),
         AnalyzeDocumentError::NativeConstructionShared(outcome) => {
             native_construction_shared_cause(outcome)

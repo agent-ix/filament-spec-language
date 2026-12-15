@@ -7,7 +7,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::budget::{
     BudgetStop, DiagnosticBudget, DiagnosticCause, DiagnosticGrant, DiagnosticProjectionError,
-    DiagnosticUsage, DiagnosticWarningStream, DiagnosticWireError,
+    DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream, DiagnosticWireError,
 };
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, LoadBufferingWarning};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
@@ -331,6 +331,39 @@ fn project_native_cause<Where>(
         }),
         native::Stop::Evaluation(original) => project_stopped_evaluation(*original, point, grant)
             .map_err(|(original, point, error)| (native::Stop::evaluation(original), point, error)),
+        native::Stop::Observation(
+            fsl_semantics::model::observation::ObservationPreparationError::Native(original),
+        ) => {
+            use fsl_semantics::model::observation::AdmissionFailure;
+            let stop = match original {
+                AdmissionFailure::Refused(record) => DiagnosticStop::AdmissionRefused(record),
+                AdmissionFailure::Incomplete(record) => DiagnosticStop::AdmissionIncomplete(record),
+                AdmissionFailure::Fault(original) => DiagnosticStop::Fault(original),
+            };
+            DiagnosticCause::from_native_preserving(stop, point, grant).map_err(
+                |(error, stop, point)| {
+                    let original = match stop {
+                        DiagnosticStop::AdmissionRefused(record) => {
+                            AdmissionFailure::Refused(record)
+                        }
+                        DiagnosticStop::AdmissionIncomplete(record) => {
+                            AdmissionFailure::Incomplete(record)
+                        }
+                        DiagnosticStop::Fault(original) => AdmissionFailure::Fault(original),
+                        _ => unreachable!("observation codec restores its admission owner"),
+                    };
+                    (
+                        native::Stop::Observation(
+                            fsl_semantics::model::observation::ObservationPreparationError::Native(
+                                original,
+                            ),
+                        ),
+                        point,
+                        Some(error),
+                    )
+                },
+            )
+        }
         original => Err((original, point, None)),
     }
 }

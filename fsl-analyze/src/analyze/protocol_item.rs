@@ -38,7 +38,7 @@ use super::clause_item::{
     WireParts, CLAUSE_TRANSCRIPT,
 };
 use super::derived_item::NoLetters;
-use super::items::{admission, settle_protocol_item, ProtocolItem, BROKEN};
+use super::items::{admission, ProtocolItem, BROKEN};
 use super::request::ProtocolBinding;
 use super::{
     AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SourceProvision, SubjectBinding,
@@ -306,7 +306,7 @@ pub(super) fn protocol_clause_item<'a>(
             family,
             Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            move |cancel, engine, actual_claim, diagnostic, output_owner| {
                 let Some((population, key)) = protocol.over.clone() else {
                     let mut detail = serde_json::Map::new();
                     detail.insert("member".to_owned(), serde_json::json!("over"));
@@ -440,8 +440,11 @@ pub(super) fn protocol_clause_item<'a>(
                 ) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                settle_protocol_item(
+                super::items::settle_protocol_item_with_diagnostics(
                     index,
+                    Capability::TemporalSatisfaction,
+                    engine,
+                    actual_claim,
                     ProtocolItem {
                         request: ProtocolCheckRequest {
                             fingerprint: limits.model_check_search.fingerprint,
@@ -468,11 +471,12 @@ pub(super) fn protocol_clause_item<'a>(
                     &form.reductions,
                     output_owner,
                     cancel,
-                )
-                .map(|report| match unavailable.take() {
+                    diagnostic,
+                    |report| match unavailable.take() {
                     Some(refusal) => EngineReport::Refused(Refusal::UnavailableEmission(refusal)),
                     None => report,
-                })
+                    },
+                )
             },
         )
         .claimed(anchored)
