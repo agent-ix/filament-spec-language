@@ -441,10 +441,7 @@ fn controlled_witness_requests_keep_agreement_and_disagreement_distinct() {
         assert_eq!(row["arm"], "witness", "{row}");
         assert_eq!(row["settlement"], settlement, "{row}");
         assert_eq!(row["value"], value, "{row}");
-        assert_eq!(
-            row["category"],
-            if value { "success" } else { "violation" }
-        );
+        assert_eq!(row["category"], if value { "success" } else { "violation" });
         assert!(
             row["record"].is_null(),
             "a function result has no decisive record: {row}"
@@ -523,6 +520,107 @@ fn controlled_witness_requests_refuse_malformed_and_substituted_sources() {
         refused.to_string().contains("/replay/observation"),
         "{refused}"
     );
+}
+
+/// The closed request wire admits a real frame target, but generic replay
+/// reads functions. A frame's separate typed family envelope is not inferred.
+#[test]
+#[trace("FR-071-AC-14", "FSpec-FR-323-AC-18")]
+fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
+    #[path = "../../../examples/config-version/spine_unit.rs"]
+    mod config_version;
+    let directory = tempfile::tempdir().unwrap();
+    let unit = config_version::unit_text();
+    let identity = SourceIdentity::new("agent-ix", "test:frame-command-boundary");
+    let models =
+        fsl_model_intake::package_input([config_version::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+    let name = |text| filament_exact::Identifier::new(text).unwrap();
+    let site = call_site(
+        &fsl_cst::ParserContext::new(),
+        identity.clone(),
+        fsl_replay::CallSiteUnit::new(
+            "frame-command-boundary".to_owned(),
+            "unit.native",
+            unit.as_bytes(),
+        ),
+        &models,
+        &DependencyInput::default(),
+        &fsl_replay::RequestClocks::default(),
+        &fsl_replay::OperationName {
+            model: name("Config"),
+            object: name("ConfigVersion"),
+            operation: name("attemptUpdate"),
+        },
+    )
+    .expect("the real source and domain independently admit the selected operation frame");
+    let package: Value = serde_json::from_slice(&site.package).unwrap();
+    let graph = fsl_replay::WireGraph::of_package_value(&package).unwrap();
+    let obligation = site.site.obligation_identity();
+    std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+    std::fs::write(
+        directory.path().join("model.json"),
+        config_version::DOMAIN_PACKAGE,
+    )
+    .unwrap();
+    let request = json!({
+        "profile_selections":[], "package":package, "dependencies":[],
+        "replay_target":{"members":{"frame_operation":{
+            "object":site.site.frame_operation.object.render_dotted(),
+            "operation":site.site.frame_operation.operation.as_str()
+        }},"arguments":false,"occurrence_key":null,"over":null},
+        "source":{"kind":"witness","transcript":"<<<assertion|frame|controlled-boundary|>>>"},
+        "obligation_identity":{"node_id":graph.wire_value(obligation.node()).unwrap(),
+            "model":obligation.model().map(|model| model.as_str()),"ordinal":obligation.ordinal()},
+        "backend":"controlled-frame-boundary", "state_environment":[], "accounting_limits":{},
+        "stage_limits":{}, "supplied_limits":null,"object_environment":null,"declared_domains":[],
+        "byte_provision":[
+            {"authority":identity.authority(),"identity":identity.identity(),"bytes_path":"unit.native"},
+            {"authority":"model","identity":config_version::PACKAGE_IDENTITY,"bytes_path":"model.json"}
+        ]
+    });
+    let wire = fsl_command::replay_request::read::<fsl_command::command::RunCause>(
+        &serde_json::to_vec(&request).unwrap(),
+        ReplayLimits::default().input_bytes,
+        |path, _| Ok(std::fs::read(directory.path().join(path)).unwrap()),
+        Vec::new(),
+    )
+    .expect("the closed frame request mapping decodes");
+    let decoded = fsl_replay::decode_replay_request(wire, ReplayLimits::default())
+        .expect("frame target and complete source provision admit independently");
+    assert_eq!(
+        decoded.replay_target().unwrap().member().unwrap(),
+        fsl_replay::TargetMember::FrameOperation
+    );
+    let path = write(
+        directory.path(),
+        "frame.json",
+        &json!({"format":"native-replay/1","request":request}),
+    );
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .err()
+    .expect("generic replay cannot invent the frame-family envelope");
+    let fsl_command::command::RunCause::Replay(failure) = &error.cause else {
+        panic!("the frame mapping must reach the owning replay entry: {error:?}");
+    };
+    let fsl_replay::ReplayRefusal::WrongReplayTarget {
+        target,
+        entry,
+        member,
+    } = &failure.refusal
+    else {
+        panic!("the exact missing entry handoff is retained: {failure:?}");
+    };
+    assert_eq!(
+        target.member().unwrap(),
+        fsl_replay::TargetMember::FrameOperation
+    );
+    assert_eq!(*entry, fsl_replay::ReplayEntry::Replay);
+    assert_eq!(*member, fsl_replay::TargetMember::Function);
+    assert_eq!(failure.refusal.code().as_str(), "invalid_runtime_input");
+    assert_eq!(failure.refusal.cause(), Some("unknown-member"));
 }
 
 /// FR-862-AC-2: FR-640-AC-11's replay of `entry`, read from a request file,
