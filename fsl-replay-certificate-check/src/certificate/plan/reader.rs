@@ -1143,6 +1143,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         }
     }
 
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn policy_charge(&self, charge: filament_exact::Charge) -> Result<(), RuleStop> {
         let mut meter = self.system.evaluation_meter();
         if let Some(cause) = meter.cancel().and_then(filament_exact::Cancel::cause) {

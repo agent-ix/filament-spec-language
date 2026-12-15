@@ -269,6 +269,7 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
 /// The `incomplete` cause of a stopped rule evaluation.
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub(crate) fn stop_cause(
     stop: RuleStop,
 ) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
