@@ -414,7 +414,6 @@ baseline	fsl-analyze	method	provider::ProviderRequest::items
 baseline	fsl-analyze	method	provider::ProviderRequest::limits
 baseline	fsl-analyze	method	provider::ProviderRequest::manifest
 baseline	fsl-analyze	method	provider::ProviderRequest::package
-baseline	fsl-analyze	method	provider::ProviderRequest::scalar_query_selection
 baseline	fsl-analyze	method	provider::ProviderRequest::targets
 baseline	fsl-analyze	method	provider::ProviderResults::document
 baseline	fsl-analyze	method	provider::ScalarQuerySelection::item
@@ -4276,7 +4275,6 @@ baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::from_parse
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::has_result
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::with_empty_analyze_members
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::with_empty_lifecycle_members
-baseline	fsl-replay-outcome	method	outcome::OutcomeDocumentRead::accounting
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocumentRead::prove
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::accounting
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::axes
@@ -8235,7 +8233,6 @@ baseline	fsl-eval-kernel	method	key::IdentityMap::keys
 baseline	fsl-eval-kernel	method	key::IdentitySet::is_empty
 baseline	fsl-eval-kernel	method	key::IdentitySet::iter
 baseline	fsl-eval-kernel	method	key::IdentitySet::len
-baseline	fsl-eval-kernel	method	key::StateKey::storage_layout
 baseline	fsl-eval-kernel	method	policy_budget::Budget::bridge
 baseline	fsl-eval-kernel	method	policy_budget::Budget::pay
 baseline	fsl-eval-kernel	reexport	DeclarationRecord::of_node_with_work
@@ -8252,7 +8249,6 @@ baseline	fsl-eval-kernel	reexport	IdentityMap::keys
 baseline	fsl-eval-kernel	reexport	IdentitySet::is_empty
 baseline	fsl-eval-kernel	reexport	IdentitySet::iter
 baseline	fsl-eval-kernel	reexport	IdentitySet::len
-baseline	fsl-eval-kernel	reexport	StateKey::storage_layout
 baseline	fsl-eval-kernel	struct	automaton::timed_window::WindowState
 baseline	fsl-eval-kernel	variant	automaton::timed_window::WindowAtomStop::Instance
 baseline	fsl-eval-kernel	variant	automaton::timed_window::WindowAtomStop::Letter
@@ -9167,8 +9163,6 @@ baseline	fsl-package-read	field	checked_views::subject::ClauseBody::profile
 baseline	fsl-package-read	field	checked_views::subject::ClauseOccurrence::role
 baseline	fsl-package-read	field	checked_views::subject::OperatorUse::interval
 baseline	fsl-package-read	field	checked_views::subject::OperatorUse::operation
-baseline	fsl-package-read	field	export::BoundItem::bindings
-baseline	fsl-package-read	field	export::BoundItem::item
 baseline	fsl-package-read	field	export::UnboundElement::key
 baseline	fsl-package-read	field	export::UnboundElement::package
 baseline	fsl-package-read	field	model_relation_form::ModelRelationRead::execution
@@ -12216,7 +12210,6 @@ baseline	fsl-semantics-check	method	check::induction::CheckedInduction::property
 baseline	fsl-semantics-check	method	check::induction::CheckedInduction::span
 baseline	fsl-semantics-check	method	check::induction::CheckedInduction::step
 baseline	fsl-semantics-check	method	check::induction::InductionRefusal::span
-baseline	fsl-semantics-check	method	check::induction::SourceCheckedGraph::inductions
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::compared_operands
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::enum_members
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::unit_type_facts
@@ -13097,4 +13090,3 @@ baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::FiniteRep
 # QSL-4555; coordinator c632b2c7/31b5c602; fsl-export/src/evidence/replay.rs:291
 baseline	fsl-replay-certificate-check	method	model_check::replay::observations::ModelTraceReplayResult::settlement
 # QSL-4555; coordinator c632b2c7/31b5c602; fsl-replay-certificate-check/src/model_check/replay/global_conformance.rs:265
-baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::has_pending_exactly_once_delivery
