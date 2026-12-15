@@ -349,15 +349,42 @@ pub trait AnalysisView: sealed::Sealed {
         own_claim_row(self.claim_names(), name)
     }
 
-    /// FR-940 "Claim names": the pure function a request name selects, with
-    /// its `declaration` occurrence. The name is matched by the rule
+    /// Parameter declarations and their domain nodes in signature order.
+    /// This reads admitted references directly, without an evaluator supply.
+    #[implements("FSpec-FR-347-AC-2")]
+    fn value_parameter_nodes(
+        &self,
+        function: &ValueFunction,
+    ) -> Option<Vec<(filament_exact::NodeKey, filament_exact::NodeKey)>> {
+        let package = self.package();
+        let graph = &package.resolved_graph().nodes;
+        let node = graph.iter().find(|node| node.node_id == function.node)?;
+        let (parameters, _) = crate::reader_protocol_projection::function_parts(&node.body)?;
+        let wire = crate::read::wire_graph(package).ok()?;
+        parameters
+            .iter()
+            .map(|term| {
+                let filament_contract_model::CheckedTerm::Reference { target } = term else {
+                    return None;
+                };
+                let parameter = graph.iter().find(|node| node.node_id == *target)?;
+                Some((
+                    wire.key(target).ok()?,
+                    wire.key(&parameter.semantic_type).ok()?,
+                ))
+            })
+            .collect()
+    }
+
+    /// FR-940 "Claim names": the pure function or checked induction predicate
+    /// a request name selects, with its `declaration` occurrence. The name is matched by the rule
     /// `claim_name` applies ([`qualified_name_matches`]): whole, or by a bare
     /// last segment. `None` for a name no pure function carries, one that
     /// names two, a FR-094 clause function (a source model's `pre` or `post`
     /// body, which carries a `clause` binding and is no request's function),
     /// or a function without exactly one `declaration` occurrence. A name a clause or claim table carries names no function
     /// node, so it returns `None` here; `claim_name` is asked first.
-    #[implements("FR-940-AC-71")]
+    #[implements("FR-940-AC-71", "FSpec-FR-347-AC-1")]
     fn value_function(&self, name: &str) -> Option<ValueFunction> {
         use filament_contract_model::CheckedOccurrenceRole;
         let mut found = self.package().resolved_graph().nodes.iter().filter(|node| {
@@ -366,8 +393,7 @@ pub trait AnalysisView: sealed::Sealed {
                 let qualified: Vec<&str> =
                     declared.qualified_name.iter().map(AsRef::as_ref).collect();
                 qualified_name_matches(&qualified, name)
-            }) && self.package().node_kind(&node.node_id)
-                == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
+            }) && selectable_function(self.package(), &node.node_id)
                 && !is_clause_function(node)
         });
         let node = found.next()?;
@@ -390,12 +416,12 @@ pub trait AnalysisView: sealed::Sealed {
         })
     }
 
-    /// The clause a pure function's body is: the body root node, its
-    /// semantic type (`None` when the node is self-typed) and every
-    /// occurrence the package records at it, in the package's order. Read
-    /// from the checked graph alone, so it needs no identity supply.
-    #[implements("FR-940-AC-71")]
+    /// The function's body node, semantic type and occurrences. When a package
+    /// declares induction and several declarations share a Boolean expression,
+    /// retain the clause roles anchored at this declaration in the source map.
+    #[implements("FR-940-AC-71", "FSpec-FR-347-AC-2")]
     fn value_function_clause(&self, function: &ValueFunction) -> Option<crate::ReaderFunctionBody> {
+        use filament_contract_model::CheckedOccurrenceRole::{Claim, Declaration};
         let package = self.package();
         let graph = &package.resolved_graph().nodes;
         let node = graph.iter().find(|node| node.node_id == function.node)?;
@@ -411,9 +437,46 @@ pub trait AnalysisView: sealed::Sealed {
         } else {
             Some(wire.key(&body_node.semantic_type).ok()?)
         };
+        let shared = body_node
+            .occurrences
+            .iter()
+            .filter(|occurrence| occurrence.role == Declaration)
+            .nth(1)
+            .is_some();
+        let owned = if shared
+            && graph
+                .iter()
+                .any(|node| node.semantic_form.as_ref() == "induction")
+        {
+            let declaration = package.source_map().iter().find(|row| {
+                row.node_id == function.node
+                    && row.role == Declaration
+                    && row.ordinal == function.declaration.ordinal
+            })?;
+            let roles: BTreeSet<_> = package
+                .source_map()
+                .iter()
+                .filter(|row| {
+                    row.node_id == *target
+                        && matches!(row.role, Claim | Declaration)
+                        && !row.regions.is_empty()
+                        && row.regions == declaration.regions
+                })
+                .map(|row| (row.role.as_wire(), row.ordinal))
+                .collect();
+            Some(roles)
+        } else {
+            None
+        };
         let occurrences = body_node
             .occurrences
             .iter()
+            .filter(|occurrence| {
+                !matches!(occurrence.role, Claim | Declaration)
+                    || owned.as_ref().is_none_or(|roles| {
+                        roles.contains(&(occurrence.role.as_wire(), occurrence.ordinal))
+                    })
+            })
             .map(|occurrence| {
                 filament_semantic_value::provenance::OccurrenceKey::new(
                     key.clone(),
@@ -492,7 +555,24 @@ pub trait AnalysisView: sealed::Sealed {
     }
 }
 
-/// The pure function a request name selects (FR-940 "Claim names").
+/// The checked induction roles are also needed when replay calls the base
+/// and step predicates by name. No unrelated predicate enters that route.
+#[implements("FSpec-FR-347-AC-1")]
+pub(crate) fn selectable_function(package: &CheckedPackageV2, id: &CheckedNodeId) -> bool {
+    match package.node_kind(id) {
+        Some(CheckedNodeKind::Function(FunctionForm::PureFunction)) => true,
+        Some(CheckedNodeKind::Function(FunctionForm::Predicate)) => package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .filter(|node| node.semantic_form.as_ref() == "induction")
+            .filter_map(|node| package.induction_body(&node.node_id))
+            .any(|body| [body.property(), body.base(), body.step()].contains(&id)),
+        _ => false,
+    }
+}
+
+/// The pure function or checked induction predicate a request name selects (FR-940 "Claim names").
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValueFunction {
     /// The function node.

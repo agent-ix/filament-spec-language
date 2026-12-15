@@ -49,6 +49,8 @@ use crate::hyper_world::{
     high, input_of, instance, low, non_interference, Seams, Vault, World, STARTS,
 };
 
+mod cancellation;
+
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 10_000_000,
@@ -1665,19 +1667,33 @@ fn ue6_an_undefined_guard_refutes_the_hyper_instance_as_undefined() {
 /// trace indices overflow stops before the first walk naming
 /// `witness_samples`, a cancelled run is stopped as `Cancelled`, and
 /// `max_automaton_states` 1 stops the exploration naming that limit.
-#[trace("TC-616")]
+#[trace("TC-616", "FR-181-AC-16")]
 #[test]
-#[ignore = "QSL-4351: post-alpha hyperproperty exploration and limit qualification remains deferred"]
 fn the_limits_and_cancellation_stop_the_run() {
+    fn limit(end: &RunEnd, expected: ModelCheckLimit, value: u64) {
+        let RunEnd::StoppedShared {
+            cause,
+            limit: Some(reached),
+        } = end
+        else {
+            panic!("expected a retained limit, got {end:?}");
+        };
+        assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
+        assert_eq!(reached.limit, expected);
+        assert_eq!(reached.value, value);
+    }
+
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     let limits = ModelCheckLimits {
         witness_samples: u64::MAX,
         ..ModelCheckLimits::default()
     };
     let result = single(&world, limits);
-    assert!(
-        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(ReachedLimit { limit: ModelCheckLimit::WitnessSamples, value: u64::MAX }) }, open } if open.is_empty())
-    );
+    let ExistentialOutcome::NoDecision { end, open } = &result.outcome else {
+        panic!("expected NoDecision, got {:?}", result.outcome);
+    };
+    limit(end, ModelCheckLimit::WitnessSamples, u64::MAX);
+    assert!(open.is_empty());
 
     let mut limits = unsampled();
     limits.max_automaton_states = 1;
@@ -1685,25 +1701,27 @@ fn the_limits_and_cancellation_stop_the_run() {
     let ExistentialOutcome::NoDecision { end, .. } = &result.outcome else {
         panic!("expected NoDecision, got {:?}", result.outcome);
     };
-    assert!(matches!(
-        end,
-        RunEnd::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxAutomatonStates,
-                value: 1
-            })
-        }
-    ));
+    limit(end, ModelCheckLimit::MaxAutomatonStates, 1);
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let run = world
         .run_single(unsampled(), None, &cancel)
         .expect("not refused");
-    assert!(
-        matches!(&run.instances[0].outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::Cancelled { source: CancelCause::Requested }, limit: None }, open } if open.is_empty())
-    );
+    let ExistentialOutcome::NoDecision {
+        end: RunEnd::StoppedShared { cause, limit: None },
+        open,
+    } = &run.instances[0].outcome
+    else {
+        panic!("expected shared cancellation, got {:?}", run.instances);
+    };
+    assert!(matches!(
+        cause.as_ref(),
+        IncompleteCause::Cancelled {
+            source: CancelCause::Requested
+        }
+    ));
+    assert!(open.is_empty());
 }
 
 /// The walks `max_walk_steps` stopped are counted (FR-166): with one step per

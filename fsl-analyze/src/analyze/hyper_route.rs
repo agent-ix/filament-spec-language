@@ -52,6 +52,7 @@ pub(super) fn search_parameters(
 /// object parameter names its own model's population.
 #[implements("FR-621-AC-37")]
 #[implements("FR-255-AC-1")]
+#[implements("FR-255-AC-49")]
 pub(super) fn hyper_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -173,12 +174,11 @@ pub(super) fn hyper_item<'a>(
                         form.reductions.constraint.as_deref(),
                     );
                     let used_reductions = std::cell::Cell::new(false);
+                    let search = limits.effective_model_check_search();
                     let outcome = match check_hyper_capturing_reductions(
                         HyperCheckRequest {
-                            fingerprint: limits.model_check_search.fingerprint,
-                            spill_memory_ceiling_bytes: limits
-                                .model_check_search
-                                .spill_memory_ceiling_bytes,
+                            fingerprint: search.fingerprint,
+                            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             clause,
                             evaluator_clause,
                             subjects: clause
@@ -332,6 +332,7 @@ struct SingleControl<'a, 'capture> {
 #[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12", "FR-621-AC-25")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-255-AC-1")]
+#[implements("FR-255-AC-49")]
 fn single(
     package: &fsl_package::CheckedPackage,
     (clause, evaluator_clause): (
@@ -362,10 +363,11 @@ fn single(
         proof_bounds: form.proof_bounds.clone(),
     };
     search_parameters(accounting, &simulation, None);
+    let search = limits.effective_model_check_search();
     let run = match crate::model_check::check_single_existential_capturing(
         crate::model_check::SingleExistentialRequest {
-            fingerprint: limits.model_check_search.fingerprint,
-            spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
+            fingerprint: search.fingerprint,
+            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             clause,
             evaluator_clause,
             subject,
@@ -377,12 +379,7 @@ fn single(
         },
         output_owner,
         cancel,
-        &mut |seed, samples, max_walk_steps| {
-            super::accounting::update(accounting, |core| {
-                core.set_sampling(seed, Some(samples))?;
-                core.set_limit("max_walk_steps", max_walk_steps)
-            });
-        },
+        Some(accounting),
     ) {
         Ok(run) => run,
         Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
@@ -686,6 +683,7 @@ pub(super) fn relation_item<'a>(
 #[implements("FR-125-AC-4")]
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
 #[implements("FR-255-AC-1")]
+#[implements("FR-255-AC-49")]
 fn run_relation(
     index: RequestIndex,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
@@ -735,12 +733,11 @@ fn run_relation(
                 stats: RunStats::default(),
             }
         } else {
+            let search = limits.effective_model_check_search();
             let outcome = match crate::model_check::check_model_relation_input_with_accounting(
                 crate::model_check::ModelRelationInput {
-                    fingerprint: limits.model_check_search.fingerprint,
-                    spill_memory_ceiling_bytes: limits
-                        .model_check_search
-                        .spill_memory_ceiling_bytes,
+                    fingerprint: search.fingerprint,
+                    spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                     relation,
                     evaluator: input.evaluator,
                     subjects: subjects

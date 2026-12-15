@@ -2114,7 +2114,7 @@ impl ValueInvariantsBatchFailure {
     fn from_model_input(refusal: fsl_eval::simulation::model::PendingPackageForm) -> Self {
         use fsl_eval::simulation::model::PendingPackageForm as Pending;
         let refusal = match refusal {
-            Pending::Preparation(original) => return Self::Preparation(original),
+            Pending::Preparation(original) => return Self::Preparation(*original),
             Pending::TimedProjection(original) => return Self::TimedProjection(original),
             other => other,
         };

@@ -113,6 +113,7 @@ pub(super) fn deadlock_item<'a>(
 #[implements("FR-1051-AC-4")]
 #[implements("FR-128-AC-20")]
 #[implements("FR-1051-AC-4", "FR-071-AC-34")]
+#[implements("FR-255-AC-49")]
 pub fn deadlock_model_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -144,9 +145,10 @@ pub fn deadlock_model_item<'a>(
         proof_bounds: form.proof_bounds.clone(),
     };
     let (binding, form, claim) = (binding.clone(), form.clone(), claim.clone());
+    let search = limits.effective_model_check_search();
     let request = ModelCheckRequest {
-        fingerprint: limits.model_check_search.fingerprint,
-        spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
+        fingerprint: search.fingerprint,
+        spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         workers: 1,
         temporal_clock_selections: &[],
         subject: subject(&binding),
@@ -330,14 +332,16 @@ impl<'a> PackageDeadlockSubject<'a> {
     /// `max_depth`, since a derived item is an exhaustive search (FSpec
     /// FR-368-AC-20).
     #[implements("FR-1051-AC-4")]
+    #[implements("FR-255-AC-49")]
     pub fn model_item(self) -> ModelItem<'a> {
         let subject = || ModelSubject {
             simulation: self.simulation(),
             proof_bounds: self.form.proof_bounds.clone(),
         };
+        let search = self.limits.effective_model_check_search();
         let request = ModelCheckRequest {
-            fingerprint: self.limits.model_check_search.fingerprint,
-            spill_memory_ceiling_bytes: self.limits.model_check_search.spill_memory_ceiling_bytes,
+            fingerprint: search.fingerprint,
+            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(),

@@ -21,6 +21,8 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
     )
     .expect("the compensating protocol opens");
     let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
+    let resident = Resident::new(None);
+    let mut inputs = 0;
     let state = systems
         .concrete
         .initial_states()
@@ -36,6 +38,7 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         u64::MAX,
         0,
         None,
+        ClosureSearch::new(&resident, None, None, &mut inputs, None),
     )
     .expect("initial states settle")
     .verdict
@@ -64,7 +67,9 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         u64::MAX,
         0,
         None,
+        ClosureSearch::new(&resident, None, None, &mut inputs, None),
     )
+    .expect("the step uses no scratch storage")
     .verdict
     else {
         panic!("bump passes");
@@ -100,6 +105,7 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         retained: published_item_budget(UNLIMITED, &cancel),
         nodes: Vec::new(),
         known: SeenSet::new(),
+        resident,
         fingerprint: None,
         spill_memory_ceiling_bytes: None,
         fingerprint_key_inputs: 0,

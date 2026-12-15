@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Context-bound analyze persistence through the existing native result readers.
 
+mod induction;
 #[cfg(test)]
 mod recording_failure_tests;
 
@@ -663,6 +664,78 @@ pub enum AnalyzeFinishError {
     Operation(Box<RunError>),
 }
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-34", "FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
+fn validate_search_accounting(
+    options: fsl_analyze::analyze::ModelCheckSearchOptions,
+    search: bool,
+    terminal: &TerminalValue,
+    wire: &Value,
+    accounting: Option<&fsl_replay::outcome::accounting::ItemAccounting>,
+) -> Result<(), AnalyzeReadError> {
+    let spill = accounting.and_then(|record| record.spill_memory_ceiling_bytes());
+    let fingerprint = accounting.and_then(|record| record.fingerprint());
+    let stopped = matches!(
+        terminal,
+        TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+                ..
+            })
+    );
+    let collision = match terminal {
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        }) => Some((
+            *fingerprint_bits,
+            *fingerprint_seed,
+            *fingerprint_key_inputs,
+        )),
+        _ => None,
+    };
+    if !search {
+        return if stopped || collision.is_some() || spill.is_some() || fingerprint.is_some() {
+            Err(AnalyzeReadError::Context("/items/request"))
+        } else {
+            Ok(())
+        };
+    }
+    if (spill.is_some() || stopped || collision.is_some())
+        && (spill != options.spill_memory_ceiling_bytes || (stopped && spill.is_none()))
+    {
+        return Err(AnalyzeReadError::Context(
+            "/items/accounting/spill_memory_ceiling_bytes",
+        ));
+    }
+    let mismatch = AnalyzeReadError::Context("/items/accounting/fingerprint");
+    if options.fingerprint.is_some() && matches!(terminal, TerminalValue::Proved { .. }) {
+        return Err(mismatch);
+    }
+    match (options.fingerprint, fingerprint) {
+        (Some(requested), Some(actual)) => {
+            if wire["fingerprint"]["bits"] != requested.bits.get()
+                || wire["fingerprint"]["seed"] != requested.seed.to_hex()
+                || collision.is_some_and(|reported| {
+                    reported
+                        != (
+                            requested.bits.get(),
+                            requested.seed.bytes(),
+                            actual.key_inputs(),
+                        )
+                })
+            {
+                return Err(mismatch);
+            }
+        }
+        (None, None) if collision.is_none() => {}
+        (Some(_), None) if collision.is_none() && !stopped => {}
+        _ => return Err(mismatch),
+    }
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredAnalyze {
@@ -1247,6 +1320,7 @@ impl<'a> AnalyzeReadContext<'a> {
     #[implements("FR-621-AC-34")]
     #[implements("FR-621-AC-33", "FR-621-AC-36")]
     #[implements("FR-621-AC-38")]
+    #[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
     fn validate(
         &self,
         bytes: &[u8],
@@ -1354,11 +1428,20 @@ impl<'a> AnalyzeReadContext<'a> {
                 party,
                 read.counterexample.is_some(),
             )?;
+            let search =
+                AnalyzeSelection::is_state_search(self.selection(), entry.record.request_index());
             if let Some(reached) = &entry.limit_reached {
                 self.inputs
-                    .validate_reached_limit(expected, reached, provider)?;
+                    .validate_reached_limit(expected, reached, provider, search)?;
             }
             let record = entry.record;
+            validate_search_accounting(
+                self.inputs.limits.effective_model_check_search(),
+                search,
+                record.value(),
+                &item["accounting"],
+                document.accounting(position),
+            )?;
             if record.value().category().as_str() != read.category {
                 return Err(AnalyzeReadError::Context("/items/category"));
             }
@@ -1370,6 +1453,15 @@ impl<'a> AnalyzeReadContext<'a> {
                 }
             ) {
                 return Err(AnalyzeReadError::Unsupported("/items/certified-proof"));
+            }
+            if provider.supports_induction()
+                && kind == "value-validity"
+                && matches!(record.value(), TerminalValue::Proved { .. })
+            {
+                let target = self.value_target(&read, expected)?;
+                if target.induction().is_some() && !target.check_induction_proof() {
+                    return Err(AnalyzeReadError::Context("/items/record/result"));
+                }
             }
             if let TerminalValue::Refuted = record.value() {
                 if kind != "value-validity"
@@ -1472,7 +1564,40 @@ impl<'a> AnalyzeReadContext<'a> {
     }
 
     #[ix_trace_rs::string_edge]
-    #[implements("FR-621-AC-34")]
+    #[implements("FSpec-FR-833-AC-11")]
+    fn value_target(
+        &self,
+        item: &ReadItem,
+        expected: &Value,
+    ) -> Result<fsl_replay::value_check::ValueTarget<'_>, AnalyzeReadError> {
+        let request = fsl_replay::planner::read_premise_item(expected)?;
+        let name = item
+            .claim_name
+            .as_deref()
+            .ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
+        Ok(match &self.inputs.package {
+            Package::Source(package) => {
+                fsl_replay::value_check::ValueTarget::select(package, name, &request.key.claim)
+                    .map_err(|error| AnalyzeReadError::SourceTarget(Box::new(error)))?
+            }
+            Package::Admitted(_, _, _, native) => {
+                let function = fsl_package::AnalysisView::value_function(*native, name)
+                    .ok_or(AnalyzeReadError::Context("/items/replay/target"))?;
+                fsl_replay::value_check::ValueTarget::select_package(
+                    native,
+                    &function,
+                    &request.key.claim,
+                )
+                .map_err(|error| AnalyzeReadError::PackageTarget(Box::new(error)))?
+            }
+        }
+        .with_limits(fsl_replay::AccountingLimits(
+            self.inputs.limits.subject.meter,
+        )))
+    }
+
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-621-AC-34", "FSpec-FR-833-AC-11")]
     fn replay_assignment(
         &self,
         item: &ReadItem,
@@ -1492,40 +1617,21 @@ impl<'a> AnalyzeReadContext<'a> {
         if replay.len() != 2
             || target.len() != 1
             || target.get("function").and_then(Value::as_str) != item.claim_name.as_deref()
+            || replay.get("reproduced").and_then(Value::as_bool) != Some(true)
         {
             return Err(AnalyzeReadError::Context("/items/replay/target"));
         }
-        let request = fsl_replay::planner::read_premise_item(expected)?;
-        let name = item
-            .claim_name
-            .as_deref()
-            .ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
-        let target = match &self.inputs.package {
-            Package::Source(package) => {
-                fsl_replay::value_check::ValueTarget::select(package, name, &request.key.claim)
-                    .map_err(|error| AnalyzeReadError::SourceTarget(Box::new(error)))?
-            }
-            Package::Admitted(_, _, _, native) => {
-                let function = fsl_package::AnalysisView::value_function(*native, name)
-                    .ok_or(AnalyzeReadError::Context("/items/replay/target"))?;
-                fsl_replay::value_check::ValueTarget::select_package(
-                    native,
-                    &function,
-                    &request.key.claim,
-                )
-                .map_err(|error| AnalyzeReadError::PackageTarget(Box::new(error)))?
-            }
-        }
-        .with_limits(fsl_replay::AccountingLimits(
-            self.inputs.limits.subject.meter,
-        ));
+        let target = self.value_target(item, expected)?;
         let found = item
             .counterexample
             .as_ref()
             .ok_or(AnalyzeReadError::Context("/items/counterexample"))?;
-        let structural = graph
+        let mut structural = graph
             .structural_value(found)
             .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?;
+        if let Some(obligation) = target.induction() {
+            return induction::replay(&target, obligation, &mut structural, self.cancel, remaining);
+        }
         let assignments = fsl_replay::read_assignment_counterexample(&structural)?;
         if assignments.len() != target.parameters().len() {
             return Err(AnalyzeReadError::Context("/items/counterexample/values"));
@@ -1535,16 +1641,7 @@ impl<'a> AnalyzeReadContext<'a> {
             if assignment.parameter != parameter.node() {
                 return Err(AnalyzeReadError::Context("/items/counterexample/parameter"));
             }
-            values.push(match &assignment.value {
-                fsl_replay::WitnessValue::Boolean(value) => filament_exact::Value::Boolean(*value),
-                fsl_replay::WitnessValue::Integer(value) => {
-                    filament_exact::Value::Integer((*value).into())
-                }
-                fsl_replay::WitnessValue::ExactInteger(value) => {
-                    filament_exact::Value::Integer(value.clone())
-                }
-                _ => return Err(AnalyzeReadError::Unsupported("/items/counterexample/value")),
-            });
+            values.push(assignment_value(&assignment.value)?);
         }
         let (verdict, cases) = target
             .evaluate_with_case_budget(&values, self.cancel, *remaining)
@@ -1570,18 +1667,9 @@ impl<'a> AnalyzeReadContext<'a> {
         if exhausted {
             return Err(AnalyzeReadError::ReplayLimit);
         }
-        if reproduced.is_none()
-            || item
-                .replay
-                .as_ref()
-                .and_then(|replay| replay["reproduced"].as_bool())
-                != Some(true)
-        {
-            return Err(AnalyzeReadError::Context("/items/replay"));
-        }
         let reproduced = reproduced.ok_or(AnalyzeReadError::Context("/items/replay"))?;
         Ok(fsl_analyze::value_check::ValueCounterexample {
-            claim: request.key.claim,
+            claim: target.claim().clone(),
             parameters: target
                 .parameters()
                 .iter()
@@ -1589,6 +1677,21 @@ impl<'a> AnalyzeReadContext<'a> {
                 .collect(),
             reproduced,
         })
+    }
+}
+
+fn assignment_value(
+    value: &fsl_replay::WitnessValue,
+) -> Result<filament_exact::Value, AnalyzeReadError> {
+    match value {
+        fsl_replay::WitnessValue::Boolean(value) => Ok(filament_exact::Value::Boolean(*value)),
+        fsl_replay::WitnessValue::Integer(value) => {
+            Ok(filament_exact::Value::Integer((*value).into()))
+        }
+        fsl_replay::WitnessValue::ExactInteger(value) => {
+            Ok(filament_exact::Value::Integer(value.clone()))
+        }
+        _ => Err(AnalyzeReadError::Unsupported("/items/counterexample/value")),
     }
 }
 
@@ -1602,4 +1705,68 @@ struct ExpectedGap {
 struct ExpectedAggregate {
     status: &'static str,
     gaps: Vec<ExpectedGap>,
+}
+
+#[cfg(test)]
+mod search_accounting_tests {
+    use super::*;
+    use fsl_analyze::analyze::ModelCheckSearchOptions;
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-34", "FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
+    fn search_accounting_checks_original_route_parameters_and_counts() {
+        let fingerprint = FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"ab".repeat(32)).unwrap(),
+        };
+        let search = ModelCheckSearchOptions {
+            fingerprint: Some(fingerprint),
+            spill_memory_ceiling_bytes: Some(37),
+        };
+        let mut accounting = ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            AccountingSettlement::Result,
+        )
+        .unwrap();
+        accounting.set_spill_memory_ceiling(37).unwrap();
+        accounting
+            .set_fingerprint(64, &fingerprint.seed.bytes(), 5)
+            .unwrap();
+        let wire = serde_json::to_value(&accounting).unwrap();
+        let collision = |count| {
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits: 64,
+                fingerprint_seed: fingerprint.seed.bytes(),
+                fingerprint_key_inputs: count,
+            })
+        };
+        let storage = TerminalValue::SpillStorageFailed(fsl_replay::SpillStorageFailure {
+            store: "seen-set",
+            operation: "write",
+            category: "no-space",
+            segment: Some(1),
+        });
+        let check = |options, admitted, value: &TerminalValue| {
+            validate_search_accounting(options, admitted, value, &wire, Some(&accounting))
+        };
+        for cause in [collision(5), storage] {
+            check(search, true, &cause).unwrap();
+            assert!(check(search, false, &cause).is_err());
+            assert!(check(ModelCheckSearchOptions::default(), true, &cause).is_err());
+            let mut stale = search;
+            stale.spill_memory_ceiling_bytes = Some(36);
+            assert!(check(stale, true, &cause).is_err());
+            stale = search;
+            stale.fingerprint.as_mut().unwrap().bits = FingerprintBits::Bits128;
+            assert!(check(stale, true, &cause).is_err());
+            stale = search;
+            stale.fingerprint.as_mut().unwrap().seed =
+                FingerprintSeed::from_hex(&"cd".repeat(32)).unwrap();
+            assert!(check(stale, true, &cause).is_err());
+        }
+        assert!(check(search, true, &collision(6)).is_err());
+    }
 }

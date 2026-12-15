@@ -221,7 +221,10 @@ fn identities(
                         .to_owned(),
                 ),
                 pointer: None,
-                message: format!("{file}: {denial:?}"),
+                message: identity_join_denied_message(
+                    file,
+                    fsl_package_base::internal::native_join_limit_error_limit(&denial).to_string(),
+                ),
             };
         }
         let cause = match &error {
@@ -235,6 +238,13 @@ fn identities(
         };
         refusal(file, cause, None, error)
     })
+}
+
+fn identity_join_denied_message(file: &str, setting: impl std::fmt::Display) -> String {
+    format!(
+        "{}: native identity join exceeded {setting} during admission",
+        fsl_foundation::message_text::quoted(file)
+    )
 }
 
 struct Pending {
@@ -628,6 +638,24 @@ pub(super) fn admit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[trace("FR-636-AC-10")]
+    #[test]
+    fn identity_join_denial_quotes_the_file_and_omits_debug_variants() {
+        let message = identity_join_denied_message(
+            "nested/checked-package.json",
+            fsl_foundation::Setting::I2WorkUnits,
+        );
+        assert!(
+            message.starts_with("\"nested/checked-package.json\":"),
+            "{message}"
+        );
+        assert!(!message.contains("NativeJoinFailure"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+    }
     use crate::{checked_handoff, package_inputs};
     use filament_contract_model::{
         CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,

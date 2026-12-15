@@ -56,6 +56,7 @@ use super::{
 pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 
 mod admitted;
+pub(crate) mod induction;
 mod resolve_item;
 use self::resolve_item::{
     resolve_one_at_occurrence, resolve_one_at_occurrence_with_protocol_ordinals,
@@ -1773,8 +1774,7 @@ pub enum ResolvedItem {
     SelectionStopped(fsl_eval::simulation::ExpansionStop, Option<u64>),
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
-    /// A resolved claim whose unavailable input settles before negotiation,
-    /// retaining its ordinary request echo and required/optional aggregation.
+    /// A claim settled before negotiation, retaining its request and required flag.
     SettledClaim {
         /// The independently resolved request item.
         claim: Box<ResolvedClaim>,
@@ -2087,6 +2087,7 @@ fn declared_name(package: &CheckedPackage, node: &filament_exact::NodeKey) -> Op
 /// occurrence of its requirement record; for a `Boolean` function, the
 /// Boolean value clause its body is (FSpec FR-290, FR-484 "Forms"), at its
 /// `claim` or `declaration` occurrence; else its first checked occurrence.
+#[implements("FSpec-FR-347-AC-2")]
 fn claim_occurrence(
     package: &CheckedPackage,
     records: &[fsl_route::request::RequirementItem],
@@ -2152,21 +2153,8 @@ fn claim_occurrence(
     {
         return clause.occurrence().cloned();
     }
-    let body = graph
-        .semantic_graph()
-        .node(node.clone())
-        .and_then(|declaration| declaration.function_body());
-    if let Some(body) = body {
-        let clause = graph
-            .occurrences()
-            .filter(|(key, origin, _)| {
-                *key == body && matches!(origin.role().as_str(), "claim" | "declaration")
-            })
-            .map(|(key, origin, _)| OccurrenceKey::new(key, origin))
-            .find(|clause| crate::claim_family::boolean_expression(graph, clause));
-        if clause.is_some() {
-            return clause;
-        }
+    if let Some(clause) = induction::value_clause_occurrence(package, node) {
+        return Some(clause);
     }
     graph
         .occurrences()
@@ -2270,11 +2258,16 @@ fn value_clause_claim_extent(
 /// declared function whose body it is (FSpec FR-290, FR-484 "Forms");
 /// `None` when no declared function's body is `claim`'s node or its
 /// parameter types do not classify.
+#[implements("FSpec-FR-347-AC-2")]
 pub(crate) fn boolean_value_clause_extent(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
 ) -> Option<fsl_semantics::family::ClaimExtent> {
     let graph = package.checker_record();
+    if let Some(owner) = induction::clause_owner(package, claim) {
+        let function = graph.checked().functions().callable(owner)?;
+        return value_clause_claim_extent(package, owner, function.identity(), claim);
+    }
     declarations(package).into_iter().find_map(|(name, node)| {
         let body = graph
             .semantic_graph()
@@ -5169,6 +5162,7 @@ pub fn with_admitted_analyze<'a, R>(
 #[implements("FR-620-AC-22")]
 #[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-290-AC-16")]
+#[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
@@ -5176,7 +5170,7 @@ fn with_settlement<'a, R>(
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(
-        Vec<(RequestIndex, BackendId)>,
+        Vec<(RequestIndex, BackendId, bool)>,
         Vec<Value>,
         Vec<String>,
         BTreeMap<RequestIndex, super::ItemRoute>,
@@ -5357,23 +5351,9 @@ fn with_settlement<'a, R>(
             }
         }
     }
-    let selected = negotiated
-        .iter()
-        .filter_map(|item| {
-            item.disposition
-                .target()
-                .map(|target| (item.item.request_index, target.id().clone()))
-        })
-        .collect();
-    let requests = echoes.values().map(|echo| echo.request.clone()).collect();
-    let required = echoes
-        .iter()
-        .map(|(index, echo)| (*index, echo.required))
-        .collect();
-    let claim_names = echoes
-        .values()
-        .map(|echo| echo.claim_name.clone())
-        .collect();
+    let facts = admitted::selection_facts(&negotiated, &echoes, |claim| {
+        !binding.initial.is_empty() && super::EngineBounds::source_invariant(package, claim)
+    });
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
     // FR-1044: each component item runs over the checked package of its
     // component, a dependency of the request's package.
@@ -5769,11 +5749,11 @@ fn with_settlement<'a, R>(
                 )
             });
             visit(
-                selected,
-                requests,
-                claim_names,
+                facts.selected,
+                facts.requests,
+                facts.claim_names,
                 admitted_routes,
-                required,
+                facts.required,
                 emission,
                 reference_budget,
                 execute,

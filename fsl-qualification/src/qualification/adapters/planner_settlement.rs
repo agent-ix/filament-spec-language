@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{Execution, Failure, InputKind, Inputs, Partition};
+use crate::qualify::NativeCompositionRequest;
 
 #[derive(Serialize)]
 struct Projection<'a> {
@@ -107,16 +108,16 @@ pub(super) fn execute(
     let host = analysis.ok_or_else(|| Failure::decode("", "analysis host was not preflighted"))?;
     // The resolver assigns this sole explicit root before its derived items.
     // The operation revalidates that index as its own effective composition.
-    let result = host.settle_composition(
-        &directory.path().join(&file.path),
-        RunLimits::default(),
-        &caller,
-        &cancel,
-        0,
+    let result = host.settle_composition(NativeCompositionRequest {
+        path: &directory.path().join(&file.path),
+        limits: RunLimits::default(),
+        caller: &caller,
+        cancel: &cancel,
+        request_index: 0,
         settlement,
-        &read_limits,
-        Budget::default(),
-    );
+        read_limits: &read_limits,
+        budget: Budget::default(),
+    });
     match result {
         Ok(result) => project(&result, read_limits.input_bytes),
         Err(error) => match &error.cause {

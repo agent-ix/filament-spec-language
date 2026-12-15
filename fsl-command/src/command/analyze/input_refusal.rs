@@ -14,21 +14,15 @@ pub(in crate::command) fn package_input_refusal(
     use fsl_eval::simulation::model::PendingPackageForm;
     let message = refusal.to_string();
     match refusal {
-        PendingPackageForm::Preparation(failure) => preparation_cause(failure),
-        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Preparation(failure)) => {
-            preparation_cause(failure.into())
-        }
-        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Graph(failure)) => {
-            preparation_cause(failure.into())
-        }
-        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Codec(failure)) => {
-            preparation_cause(failure.into())
-        }
-        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Native(failure)) => {
-            native_join_cause(failure)
-        }
-        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Cancelled(cause)) => {
-            RunCause::AnalyzePackage {
+        PendingPackageForm::Preparation(failure) => preparation_cause(*failure),
+        PendingPackageForm::Task(failure) => match *failure {
+            fsl_package::TaskInputRefusal::Preparation(failure) => {
+                preparation_cause(failure.into())
+            }
+            fsl_package::TaskInputRefusal::Graph(failure) => preparation_cause(failure.into()),
+            fsl_package::TaskInputRefusal::Codec(failure) => preparation_cause(failure.into()),
+            fsl_package::TaskInputRefusal::Native(failure) => native_join_cause(failure),
+            fsl_package::TaskInputRefusal::Cancelled(cause) => RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::Cancelled,
                 cause: Some(
                     match cause {
@@ -39,19 +33,19 @@ pub(in crate::command) fn package_input_refusal(
                 ),
                 pointer: None,
                 message,
-            }
-        }
-        PendingPackageForm::Task(failure) => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::InvalidRuntimeInput,
-            cause: Some("invalid-value".to_owned()),
-            pointer: None,
-            message: failure.to_string(),
+            },
+            failure => RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::InvalidRuntimeInput,
+                cause: Some("invalid-value".to_owned()),
+                pointer: None,
+                message: failure.to_string(),
+            },
         },
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),
         PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
-            let failure = match failure {
+            let failure = match *failure {
                 fsl_package::BareSelectionFailure::NativeJoin(failure) => {
                     return native_join_cause(failure);
                 }
@@ -100,13 +94,10 @@ pub(in crate::command) fn package_input_refusal(
                 message,
             }
         }
-        PendingPackageForm::Form { form, node } => RunCause::AnalyzeNotYetImplemented {
+        PendingPackageForm::Form { form, node: _ } => RunCause::AnalyzeNotYetImplemented {
             member: "package",
             item: None,
-            detail: format!(
-                ": the {} form at {node:?} has no package form yet",
-                form.name()
-            ),
+            detail: format!(": the {} form has no package form yet", form.name()),
             locus: None,
         },
         PendingPackageForm::MultipleTimedPreconditions { node, count } => {

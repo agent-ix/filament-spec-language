@@ -38,8 +38,10 @@ Parse, build and check one or more units per row.
 | 10 | Two well-formed `induction I` declarations in one package | `conflicting_declaration`/`duplicate-declaration` at the second `I` |
 | 11 | `step S(a: Text[0, 8; nfc], b: Integer)` for property `P(x: Integer)` | `malformed-declaration`, step shape at `S` |
 | 12 | `P`, `B`, `S` and `O` in unit A; induction declaration in unit B | admitted; names resolve package-wide |
+| 13 | Valid inductions `I` and `J` of `P` in one unit, then in separate units | `conflicting_declaration`/`duplicate-declaration` at `J`, naming `I` and `J` |
+| 14 | An induction missing its step followed by a valid induction of the same property | Only the missing step is refused |
 
 ## Expected Results
 
 Rows 1 and 12 are admitted and the checked graph holds one induction. Rows 2
-through 11 are refused with the code, cause and member each row names.
+through 11 and 13 through 14 retain the refusals each row names.

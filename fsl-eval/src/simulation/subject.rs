@@ -184,6 +184,49 @@ pub trait SubjectSystem:
         self.initial_for_check_with_symmetry(max_states, symmetry)
     }
 
+    /// Generate initial roots under the search's symmetry and identity policy.
+    /// A bounded caller reports the number of distinct roots already admitted
+    /// by its spill index before asking for each next recipe. An unbounded
+    /// caller passes None and lets the generator maintain a resident index.
+    #[implements("FR-126-AC-26", "FR-126-AC-34")]
+    fn initial_for_search<'a>(
+        &'a self,
+        max_states: usize,
+        symmetry: Option<&'a crate::simulation::SymmetryGroup>,
+        identity: Option<IdentityLimits>,
+        _observed_distinct: Option<&'a std::cell::Cell<usize>>,
+    ) -> Box<dyn Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a> {
+        match (symmetry, identity) {
+            (Some(group), Some(identity)) => {
+                Box::new(self.initial_for_check_with_identity(max_states, group, identity))
+            }
+            (Some(group), None) => {
+                Box::new(self.initial_for_check_with_symmetry(max_states, group))
+            }
+            (None, _) => Box::new(self.initial_for_check(max_states)),
+        }
+    }
+
+    /// Pull one root with access to the original admitted payloads. Protocols
+    /// use them to reuse a settled root before executing start a second time.
+    #[implements("FR-126-AC-26", "FR-126-AC-34")]
+    fn bounded_initials<'a, P: 'a>(
+        &'a self,
+        max_states: usize,
+        group: &'a crate::simulation::SymmetryGroup,
+        identity: IdentityLimits,
+        observed_distinct: &'a std::cell::Cell<usize>,
+        _state_of: impl Fn(&P) -> &Self::State + 'a,
+    ) -> impl FnMut(&[(usize, P)]) -> Option<Result<Self::State, InitialStateRefusal>> + 'a {
+        let mut roots = self.initial_for_search(
+            max_states,
+            Some(group),
+            Some(identity),
+            Some(observed_distinct),
+        );
+        move |_: &[(usize, P)]| roots.next()
+    }
+
     /// A target-specific loop-proof violation encoded in `state`, if this
     /// subject is an FR-730 proof-product run.
     fn loop_proof_violation<'s>(
@@ -426,6 +469,22 @@ impl SubjectSystem for ModelSystem<'_> {
         identity: IdentityLimits,
     ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
         self.generated_initial_for_check_with_identity(max_states, Some(symmetry), identity)
+    }
+
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
+    fn initial_for_search<'a>(
+        &'a self,
+        max_states: usize,
+        symmetry: Option<&'a crate::simulation::SymmetryGroup>,
+        identity: Option<IdentityLimits>,
+        observed_distinct: Option<&'a std::cell::Cell<usize>>,
+    ) -> Box<dyn Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a> {
+        self.generated_initial_for_search(
+            max_states,
+            symmetry,
+            identity.unwrap_or_default(),
+            observed_distinct,
+        )
     }
 
     fn state_key(

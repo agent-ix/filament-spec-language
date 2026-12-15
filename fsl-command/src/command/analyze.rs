@@ -122,13 +122,46 @@ mod dependency_join_cause_tests {
             setting: Setting::I2WorkUnits,
         };
         let control = dependency_join_cause(denial.into());
-        assert!(matches!(
-            control,
-            RunCause::AnalyzePackage {
-                code: Code::StageLimitExceeded,
-                ..
-            }
-        ));
+        let RunCause::AnalyzePackage {
+            code: Code::StageLimitExceeded,
+            message,
+            ..
+        } = control
+        else {
+            panic!("a native join denial is a stage limit");
+        };
+        assert!(message.contains("i2.work_units"), "{message}");
+        assert!(!message.contains("NativeJoinFailure"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+    }
+
+    #[trace("FR-940-AC-76")]
+    #[test]
+    fn pending_package_form_message_omits_the_internal_node_identity() {
+        let cause = package_input_refusal(
+            fsl_eval::simulation::model::PendingPackageForm::Form {
+                form: fsl_package::UnreadModelForm::TimedGuardFamilies,
+                node: fsl_package::CheckedNodeId {
+                    package: "internal-package-id".into(),
+                    path: Vec::new(),
+                    ordinal: 91,
+                },
+            },
+            "package",
+        );
+        let message = cause.to_string();
+        assert!(
+            message.contains("timed-guard-families form has no package form yet"),
+            "{message}"
+        );
+        assert!(!message.contains("internal-package-id"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
     }
 }
 
@@ -482,13 +515,17 @@ fn native_join_cause(failure: fsl_package_base::NativeJoinFailure) -> RunCause {
     let setting = failure
         .setting()
         .map_or_else(|| "i2.work_units".to_owned(), |setting| setting.to_string());
+    let detail = failure
+        .limit()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "native join limit refused".to_owned());
     RunCause::AnalyzePackage {
         code: fsl_foundation::Code::StageLimitExceeded,
         cause: failure
             .limit()
             .map(|limit| limit.kind().catalog_cause().to_owned()),
         pointer: None,
-        message: format!("stage_limit_exceeded: {setting}: {failure:?}"),
+        message: format!("stage_limit_exceeded: {setting}: {detail}"),
     }
 }
 
@@ -512,7 +549,7 @@ pub(super) fn dependency_join_cause(refusal: fsl_package_base::DependencyJoinRef
 /// native charge names its `i2.*` setting (FR-531); any other refusal of an
 /// admitted package's own rows is an internal fault.
 fn package_composition_cause(
-    node: &fsl_package::CheckedNodeId,
+    _node: &fsl_package::CheckedNodeId,
     refusal: &fsl_replay::planner::PackageCompositionRefusal,
 ) -> RunCause {
     let fsl_replay::planner::PackageCompositionRefusal::Native { denied, .. } = refusal else {
@@ -528,7 +565,9 @@ fn package_composition_cause(
         code: fsl_foundation::Code::StageLimitExceeded,
         cause: None,
         pointer: None,
-        message: format!("stage_limit_exceeded: {setting}: composition at {node:?}: {refusal}"),
+        message: format!(
+            "stage_limit_exceeded: {setting}: composition projection exceeded its native join budget"
+        ),
     }
 }
 
@@ -680,7 +719,7 @@ fn run_package_with<R>(
 pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
-        PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
+        PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, *refusal),
         PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
             cause: refusal.operation_effect_cause().map(str::to_owned),
@@ -693,7 +732,7 @@ pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunC
             locus: pending.locus(),
             item: pending.item.map(Box::new),
         },
-        PackageRunError::Document(error) => document_cause(error),
+        PackageRunError::Document(error) => document_cause(*error),
         PackageRunError::Composition { node, refusal } => {
             package_composition_cause(&node, &refusal)
         }
@@ -750,6 +789,7 @@ mod package_intake_tests {
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::setting::Setting;
     use fsl_foundation::Span;
+    use fsl_package::{BareSelectionFailure, SlotSelectionFailure::Fault};
     use fsl_semantics::check::{
         AssemblyCause, AssemblyError, AssemblyRefusal, PackageClauseRefusal,
     };
@@ -769,9 +809,8 @@ mod package_intake_tests {
                 limit: LimitExceeded::new(Setting::I2WorkUnits, 0, 1),
             },
         ));
-        let original = format!("{failure:?}");
         let cause = package_input_refusal(
-            PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure)),
+            PendingPackageForm::World(BareSelectionFailure::NativeJoin(failure).into()),
             "test",
         );
 
@@ -782,18 +821,18 @@ mod package_intake_tests {
         };
         assert_eq!(cause.as_deref(), Some("work-budget-exceeded"));
         assert!(message.contains("i2.work_units"), "{message}");
-        assert!(message.contains(&original), "{message}");
+        assert!(!message.contains("NativeJoinFailure"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
     }
 
     /// Input admission retains its own class rather than becoming an unnamed fault.
     #[trace("FR-850-AC-3", "FR-940-AC-6")]
     #[test]
     fn package_input_failures_preserve_the_typed_form() {
-        let slot = || {
-            fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(
-                InternalFault::new("test", "world-invariant"),
-            ))
-        };
+        let slot = || Box::new(Fault(InternalFault::new("test", "world-invariant")).into());
         let record = || AdmissionRecord {
             catalog: CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
             fields: Default::default(),
@@ -881,9 +920,18 @@ mod package_intake_tests {
             precondition.code(),
             fsl_foundation::Code::UnsupportedConstruct
         );
-        assert!(precondition
-            .to_string()
-            .starts_with("unsupported_construct/ambiguous-timed-precondition:"));
+        let precondition_text = precondition.to_string();
+        assert!(
+            precondition_text.starts_with("unsupported_construct/ambiguous-timed-precondition:")
+        );
+        assert!(
+            !precondition_text.contains('{') && !precondition_text.contains('}'),
+            "{precondition_text}"
+        );
+        assert!(
+            !precondition_text.contains("CheckedNodeId"),
+            "{precondition_text}"
+        );
 
         let postcondition = package_input_refusal(
             PendingPackageForm::MultipleTimedPostconditions {
@@ -900,9 +948,18 @@ mod package_intake_tests {
             postcondition.code(),
             fsl_foundation::Code::UnsupportedConstruct
         );
-        assert!(postcondition
-            .to_string()
-            .starts_with("unsupported_construct/ambiguous-timed-postcondition:"));
+        let postcondition_text = postcondition.to_string();
+        assert!(
+            postcondition_text.starts_with("unsupported_construct/ambiguous-timed-postcondition:")
+        );
+        assert!(
+            !postcondition_text.contains('{') && !postcondition_text.contains('}'),
+            "{postcondition_text}"
+        );
+        assert!(
+            !postcondition_text.contains("CheckedNodeId"),
+            "{postcondition_text}"
+        );
     }
 
     /// A real builder domain limit retains its configured bound and limit class.
@@ -1010,6 +1067,12 @@ mod package_intake_tests {
                 panic!("a typed limit refusal");
             };
             assert!(message.contains(&setting.to_string()), "{message}");
+            assert!(!message.contains("CheckedNodeId"), "{message}");
+            assert!(!message.contains("NativeJoinDeniedCharge"), "{message}");
+            assert!(
+                !message.contains('{') && !message.contains('}'),
+                "{message}"
+            );
         }
         assert!(matches!(
             package_composition_cause(&node, &PackageCompositionRefusal::Member),
@@ -2455,9 +2518,8 @@ fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
         PackageRunError::Pending(_) => true,
         PackageRunError::Input(form) => !matches!(
             form,
-            fsl_eval::simulation::model::PendingPackageForm::World(
-                fsl_package::BareSelectionFailure::NativeJoin(_)
-            )
+            fsl_eval::simulation::model::PendingPackageForm::World(failure)
+                if matches!(failure.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(_))
         ),
         _ => false,
     }
@@ -3290,6 +3352,7 @@ pub(super) fn refuse_engine_conflict(
 /// A run refusal as the command writes it: a caller limit one item also
 /// states, or one no item can carry, is `invalid-request`.
 #[implements("FR-255-AC-49")]
+#[implements("FR-255-AC-71")]
 fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
     use fsl_analyze::analyze::AnalyzeRefusal;
     match refusal {
@@ -3297,6 +3360,10 @@ fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
             engine_conflict((position, setting))
         }
         AnalyzeRefusal::CallerBound { setting, .. } => invalid(setting.name(), refusal.to_string()),
+        AnalyzeRefusal::UnsupportedSpill => invalid(
+            fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+            refusal.to_string(),
+        ),
         other => RunCause::AnalyzeRefused(Box::new(other)),
     }
 }
@@ -3852,8 +3919,9 @@ fn package_loop_proofs_unreadable(
                     match loop_proof_projection_requires_fallback(failure) {
                         Ok(()) => unreadable = true,
                         Err(failure) => {
-                            let refusal =
-                                fsl_eval::simulation::model::PendingPackageForm::World(failure);
+                            let refusal = fsl_eval::simulation::model::PendingPackageForm::World(
+                                Box::new(failure),
+                            );
                             return Err(package_input_refusal(refusal, bare.package().name()));
                         }
                     }

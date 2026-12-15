@@ -22,6 +22,8 @@ use fsl_package_base::ObligationIdentity;
 use fsl_replay_base::proof_result::child;
 use ix_trace_rs::implements;
 
+mod global_search;
+
 /// The FSpec FR-331 spelling used by planner item and result documents.
 #[implements("FR-529-AC-1", "FR-529-AC-13")]
 pub(super) const fn extent_class_spelling(extent: ExtentClass) -> &'static str {
@@ -521,6 +523,7 @@ fn read_premises(value: &Value, pointer: &str) -> Result<Vec<PremiseKey>, Fault>
 #[ix_trace_rs::string_edge]
 #[implements("FR-1044-AC-15", "FR-530-AC-10")]
 #[implements("FSpec-FR-492-AC-18")]
+#[implements("FSpec-FR-331-AC-75", "FR-529-AC-13")]
 pub(crate) fn read_item_key(item: &Map<String, Value>, pointer: &str) -> Result<ItemKey, Fault> {
     let kind_pointer = child(pointer, "kind");
     let kind = require(item, "kind", pointer)?;
@@ -555,7 +558,32 @@ pub(crate) fn read_item_key(item: &Map<String, Value>, pointer: &str) -> Result<
     let temporal_pointer = child(pointer, "temporal");
     let temporal = match (kind, item.get("temporal")) {
         (ClaimKind::TemporalSatisfaction, Some(temporal)) => {
+            if temporal["subject"].get("protocol").is_some() {
+                return Err(Fault::invalid(child(&temporal_pointer, "subject/protocol")));
+            }
             Some(read_temporal(temporal, &temporal_pointer)?)
+        }
+        (ClaimKind::GlobalConformance, Some(temporal)) => {
+            let fields = object(temporal, &temporal_pointer)?;
+            if fields.len() == 1 && fields.contains_key("limits") {
+                // Compensation limits do not participate in a premise slot key.
+                None
+            } else {
+                global_search::validate(fields, &temporal_pointer)?;
+                let key = read_temporal(temporal, &temporal_pointer)?;
+                if !matches!(
+                    key.item_kind,
+                    TemporalItemKind::Formula | TemporalItemKind::DeadlockFreedom
+                ) || !key.fairness.is_empty()
+                    || item
+                        .get("options")
+                        .is_some_and(|options| options.get("recording").is_some())
+                    || item.contains_key("recording")
+                {
+                    return Err(Fault::invalid(temporal_pointer));
+                }
+                Some(key)
+            }
         }
         (ClaimKind::TemporalSatisfaction, None) => return Err(Fault::missing(temporal_pointer)),
         (_, None) => None,

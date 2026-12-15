@@ -80,6 +80,7 @@ mod por_world;
 #[path = "../support/protocol_conformance_fixtures.rs"]
 mod protocol_conformance;
 mod provider_schema_support;
+mod provider_state_search;
 #[allow(
     dead_code,
     reason = "shared fixture support spans split integration test binaries"

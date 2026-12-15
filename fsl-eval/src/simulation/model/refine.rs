@@ -31,6 +31,28 @@ use crate::simulation::key;
 use crate::simulation::subject::InitialStateRefusal;
 use crate::temporal::UndefinedCause;
 
+struct Factor {
+    stage: usize,
+    population: DeclarationKey,
+    object: String,
+    cardinality: u128,
+}
+
+enum InitialRecipe<'s> {
+    Domain(super::initial_domain::Recipe),
+    Staged {
+        base: &'s ModelSimState,
+        factors: std::rc::Rc<Vec<Factor>>,
+        values: Vec<Value>,
+    },
+}
+
+enum RootIndex<'s> {
+    Resident(std::collections::BTreeSet<Vec<u8>>),
+    Search(&'s std::cell::Cell<usize>),
+    Mapping(usize),
+}
+
 /// What one row evaluation gave (ADR-020 RE-4, RE-5).
 #[derive(Debug)]
 pub enum RowReading {
@@ -375,63 +397,161 @@ impl ModelSystem<'_> {
         symmetry: Option<&'s crate::simulation::SymmetryGroup>,
         identity: IdentityLimits,
     ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
-        if self.initial_domain {
-            let mut recipes = super::initial_domain::recipes(self);
-            let mut admitted = std::collections::BTreeSet::new();
-            let mut done = false;
-            return Box::new(std::iter::from_fn(move || {
-                if done {
-                    return None;
+        self.generated_initial_for_search(max_states, symmetry, identity, None)
+    }
+
+    /// Before capacity, any projected recipe fits. At capacity only a
+    /// duplicate fits. Re-project the prefix up to the first full index,
+    /// never materializing a prior state or retaining a second key index.
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
+    pub(crate) fn generated_initial_for_search<'s>(
+        &'s self,
+        max_states: usize,
+        symmetry: Option<&'s crate::simulation::SymmetryGroup>,
+        identity: IdentityLimits,
+        observed_distinct: Option<&'s std::cell::Cell<usize>>,
+    ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
+        let roots = match observed_distinct {
+            Some(count) => RootIndex::Search(count),
+            None => RootIndex::Resident(std::collections::BTreeSet::new()),
+        };
+        self.admitted_initials(max_states, symmetry, identity, roots)
+    }
+
+    /// Map each concrete root once, in input order. This pass precedes the
+    /// spill index and cannot open storage. Compare prior recipe projections
+    /// without replaying their materialization or charging extra candidates.
+    #[implements("FR-126-AC-26")]
+    pub fn initial_distinct_for_mapping(
+        &self,
+        max_states: usize,
+    ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + '_> {
+        self.admitted_initials(max_states, None, identity_limits(), RootIndex::Mapping(0))
+    }
+
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
+    fn admitted_initials<'s>(
+        &'s self,
+        max_states: usize,
+        symmetry: Option<&'s crate::simulation::SymmetryGroup>,
+        identity: IdentityLimits,
+        mut roots: RootIndex<'s>,
+    ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
+        let mut full_prefix = None;
+        let mut done = false;
+        let mut initial = self.initial_projections(symmetry, identity).enumerate();
+        Box::new(std::iter::from_fn(move || loop {
+            if done {
+                return None;
+            }
+            let (index, projection) = initial.next()?;
+            let admitted = projection.and_then(|(key, recipe)| {
+                let full = match &roots {
+                    RootIndex::Resident(keys) => keys.len() >= max_states,
+                    RootIndex::Search(count) => count.get() >= max_states,
+                    RootIndex::Mapping(count) => *count >= max_states,
+                };
+                let mut repeated = false;
+                if let RootIndex::Resident(keys) = &roots {
+                    repeated = full && keys.contains(&key);
+                } else if full || matches!(roots, RootIndex::Mapping(_)) {
+                    let prefix = if full {
+                        *full_prefix.get_or_insert(index)
+                    } else {
+                        index
+                    };
+                    for previous in self.initial_projections(symmetry, identity).take(prefix) {
+                        if previous?.0 == key {
+                            repeated = true;
+                            break;
+                        }
+                    }
                 }
-                let recipe = match recipes.next()? {
-                    Ok(recipe) => recipe,
-                    Err(stop) => {
-                        done = true;
-                        return Some(Err(InitialStateRefusal::Expansion(stop)));
+                if full && !repeated {
+                    return Err(InitialStateRefusal::OverBudget(max_states));
+                }
+                let state = match recipe {
+                    InitialRecipe::Domain(recipe) => recipe
+                        .materialize()
+                        .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))?,
+                    InitialRecipe::Staged {
+                        base,
+                        factors,
+                        values,
+                    } => {
+                        let mut generated = base.clone_without_effect();
+                        for (factor, value) in factors.iter().zip(values) {
+                            generated.write_field(
+                                &factor.population,
+                                &factor.object,
+                                &self.initial_stages[factor.stage].field,
+                                Some(value),
+                            );
+                        }
+                        if cfg!(debug_assertions) {
+                            let comparison = match symmetry.filter(|group| !group.is_trivial()) {
+                                Some(group) => self
+                                    .canonicalise_with_identity(&generated, group, identity)
+                                    .ok()
+                                    .and_then(|(canonical, _)| {
+                                        self.state_key(&canonical, identity).ok()
+                                    }),
+                                _ => self.state_key(&generated, identity).ok(),
+                            };
+                            debug_assert_eq!(
+                                comparison.as_ref().map(|(bytes, _)| bytes),
+                                Some(&key),
+                                "recipe projection key agrees"
+                            );
+                        }
+                        generated
                     }
                 };
-                let projected = recipe
+                #[cfg(feature = "test-support")]
+                let _ = self.generated_initial.try_update(
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                    |count| Some(count.saturating_add(1)),
+                );
+                match &mut roots {
+                    RootIndex::Resident(keys) => {
+                        keys.insert(key);
+                    }
+                    RootIndex::Mapping(_) if repeated => return Ok(None),
+                    RootIndex::Mapping(count) => *count += 1,
+                    RootIndex::Search(_) => {}
+                }
+                Ok(Some(state))
+            });
+            done = admitted.is_err();
+            if let Some(item) = admitted.transpose() {
+                return Some(item);
+            }
+        }))
+    }
+
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
+    fn initial_projections<'s>(
+        &'s self,
+        symmetry: Option<&'s crate::simulation::SymmetryGroup>,
+        identity: IdentityLimits,
+    ) -> Box<dyn Iterator<Item = Result<(Vec<u8>, InitialRecipe<'s>), InitialStateRefusal>> + 's>
+    {
+        if self.initial_domain {
+            return Box::new(super::initial_domain::recipes(self).map(move |recipe| {
+                let recipe = recipe.map_err(InitialStateRefusal::Expansion)?;
+                let key = recipe
                     .overrides()
                     .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))
                     .and_then(|overrides| {
                         self.initial_projection_key(&recipe.base, &overrides, symmetry, identity)
-                    });
-                let key = match projected {
-                    Ok(key) => key,
-                    Err(refusal) => {
-                        done = true;
-                        return Some(Err(refusal));
-                    }
-                };
-                if !admitted.contains(&key) && admitted.len() >= max_states {
-                    done = true;
-                    return Some(Err(InitialStateRefusal::OverBudget(max_states)));
-                }
-                admitted.insert(key);
-                let Some(state) = recipe.materialize() else {
-                    done = true;
-                    return Some(Err(InitialStateRefusal::Expansion(stop(BROKEN))));
-                };
-                #[cfg(feature = "test-support")]
-                {
-                    let _ = self.generated_initial.try_update(
-                        std::sync::atomic::Ordering::Relaxed,
-                        std::sync::atomic::Ordering::Relaxed,
-                        |count| Some(count.saturating_add(1)),
-                    );
-                }
-                Some(Ok(state))
+                    })?;
+                Ok((key, InitialRecipe::Domain(recipe)))
             }));
-        }
-        struct Factor {
-            stage: usize,
-            population: DeclarationKey,
-            object: String,
-            cardinality: u128,
         }
         struct Plan {
             base_index: usize,
-            factors: Vec<Factor>,
+            factors: std::rc::Rc<Vec<Factor>>,
             strides: Vec<u128>,
             combinations: u128,
         }
@@ -478,7 +598,7 @@ impl ModelSystem<'_> {
                 }
                 Ok(Some(Plan {
                     base_index,
-                    factors,
+                    factors: std::rc::Rc::new(factors),
                     strides,
                     combinations,
                 }))
@@ -488,7 +608,6 @@ impl ModelSystem<'_> {
         };
         let mut base_index = 0;
         let mut current: Option<(Plan, u128)> = None;
-        let mut admitted = std::collections::BTreeSet::<Vec<u8>>::new();
         let mut done = false;
         Box::new(std::iter::from_fn(move || {
             if done {
@@ -558,49 +677,14 @@ impl ModelSystem<'_> {
                     return Some(Err(refusal));
                 }
             };
-            if !admitted.contains(&key) {
-                if admitted.len() >= max_states {
-                    done = true;
-                    return Some(Err(InitialStateRefusal::OverBudget(max_states)));
-                }
-                admitted.insert(key.clone());
-            }
-            let mut generated = base.clone_without_effect();
-            for (factor, value) in plan.factors.iter().zip(values) {
-                generated.write_field(
-                    &factor.population,
-                    &factor.object,
-                    &self.initial_stages[factor.stage].field,
-                    Some(value),
-                );
-            }
-            if cfg!(debug_assertions) {
-                let comparison = match symmetry.filter(|group| !group.is_trivial()) {
-                    Some(group) => self
-                        .canonicalise_with_identity(&generated, group, identity)
-                        .ok()
-                        .and_then(|(canonical, _)| self.state_key(&canonical, identity).ok())
-                        .map(|(bytes, _)| bytes),
-                    _ => self
-                        .state_key(&generated, identity)
-                        .ok()
-                        .map(|(bytes, _)| bytes),
-                };
-                debug_assert_eq!(
-                    comparison.as_ref(),
-                    Some(&key),
-                    "recipe projection key agrees"
-                );
-            }
-            #[cfg(feature = "test-support")]
-            {
-                let _ = self.generated_initial.try_update(
-                    std::sync::atomic::Ordering::Relaxed,
-                    std::sync::atomic::Ordering::Relaxed,
-                    |count| Some(count.saturating_add(1)),
-                );
-            }
-            Some(Ok(generated))
+            Some(Ok((
+                key,
+                InitialRecipe::Staged {
+                    base,
+                    factors: std::rc::Rc::clone(&plan.factors),
+                    values,
+                },
+            )))
         }))
     }
 

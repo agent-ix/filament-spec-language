@@ -80,6 +80,8 @@ pub(super) type Successor<M> = (ProtocolTransition, ProtocolState<M>);
 /// One protocol state's expansion.
 pub(super) type ProtocolExpansion<M> =
     Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>;
+pub(super) type Keyed<M> =
+    crate::simulation::Bounded<(Vec<u8>, ProtocolTransition), ProtocolState<M>>;
 
 /// What one expansion gathers: its candidate budget, its successors and its
 /// findings.
@@ -274,12 +276,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .map_err(default_expansion_stop)
     }
 
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub(super) fn expand_bounded_with_identity(
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-101-AC-1")]
+    pub(super) fn expand_keyed(
         &self,
         state: &ProtocolState<M>,
         identity: IdentityLimits,
-    ) -> Result<(ProtocolExpansion<M>, Cut), ModelKeyExpansionError> {
+    ) -> Result<Keyed<M>, ModelKeyExpansionError> {
         let mut budget = self.model.budget();
         let identities = ObservedIdentities::new(&state.model);
         let accesses = self.state_accesses_observing(state, &mut budget, &identities)?;
@@ -419,15 +421,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         let mut keyed = Vec::with_capacity(gathered.successors.len());
         for (transition, next) in gathered.successors {
-            keyed.push((jcs_with_identity(&transition, identity)?, transition, next));
+            let bytes = jcs_with_identity(&transition, identity)?;
+            keyed.push(((bytes, transition), next));
         }
-        keyed.sort_by(|left, right| left.0.cmp(&right.0));
+        keyed.sort_by(|((left, _), _), ((right, _), _)| left.cmp(right));
         Ok((
             Expansion {
-                successors: keyed
-                    .into_iter()
-                    .map(|(_, transition, next)| (transition, next))
-                    .collect(),
+                successors: keyed,
                 findings: gathered.findings,
             },
             gathered.cut,
@@ -1576,6 +1576,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-7's enabledness: the join policy holds over the dispositions of
     /// the labels it awaits, a branch counting once `completed`.
     #[implements("FR-206-AC-11", "FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn join_enabled(
         &self,
         instance: &Instance,
@@ -1607,7 +1608,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .evaluator
                 .evaluate_join_predicate(function, arguments, &mut meter)
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
-            return match super::evaluation_verdict(evaluation)? {
+            return match super::evaluation_verdict(&self.model, evaluation)? {
                 ClauseEvaluationVerdict::True => Ok(true),
                 ClauseEvaluationVerdict::False => Ok(false),
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {

@@ -308,6 +308,18 @@ fn a_release_acquire_flag_proves_race_freedom_under_ra() {
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
 }
 
+#[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-34", "FR-224-AC-1")]
+#[test]
+fn spill_search_parity_for_race_freedom() {
+    let case = unit(&message_passing("", "release", "acquire"), &MP);
+    let selection = ra();
+    crate::model_settle_support::search::assert_protocol(
+        || case.subject(&selection),
+        case.temporal_clock_selections(),
+        ModelCheckItem::RaceFreedom,
+    );
+}
+
 /// FR-224-AC-2 (TC-669), the `ra` half, and FR-227-AC-3 (TC-672), its first
 /// sentence: with a `relaxed` flag the item settles `refuted` under `ra`
 /// with kind `Race{location: data, earlier, later}`, `earlier` the position
