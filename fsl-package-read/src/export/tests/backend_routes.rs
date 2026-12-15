@@ -55,7 +55,19 @@ fn config_version_package(population_bound: bool) -> CheckedPackage {
 }
 
 fn selected(package: &CheckedPackage) -> [OccurrenceKey; 2] {
-    [function_item(package), clause_item(package, "ParentOrder")]
+    let mut bump_items = package
+        .checker_record()
+        .requirements()
+        .iter()
+        .filter(|(_, record)| {
+            record.owner() == Some("bump")
+                && record.requirements().kind() == Capability::ValueValidity
+        })
+        .map(|(key, _)| key.clone());
+    let (Some(bump), None) = (bump_items.next(), bump_items.next()) else {
+        panic!("the selected bump function has exactly one value-validity occurrence");
+    };
+    [bump, clause_item(package, "ParentOrder")]
 }
 
 fn original_population() -> AbstractionKey {
