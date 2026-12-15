@@ -233,6 +233,35 @@ fn genuine_native_rows_and_invariant_keep_their_own_certificate_standing() {
 }
 
 #[test]
+#[trace("TC-551", "FR-289-AC-3", "FR-146-AC-7", "FR-146-AC-8")]
+fn genuine_native_rows_without_hypotheses_keep_the_certified_aggregate_control() {
+    let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
+    with_request(&world, |request| {
+        let mut output = owner();
+        let (records, labels) = rows(request, &mut output);
+        assert!(labels.iter().all(|label| *label == ItemLabel::Proved));
+        let settled = settle(
+            request,
+            records,
+            Some(certificate(request, 7)),
+            Vec::new(),
+            output,
+        )
+        .unwrap();
+        assert_eq!(settled.records().len(), 8);
+        for (index, record) in settled.records().iter().enumerate() {
+            assert_proved(record.value(), Certification::Certified);
+            assert_eq!(record.request_index(), RequestIndex::new(index));
+            assert_eq!(
+                record.native().unwrap().backend(),
+                Some(&BackendId::new("contract-checker"))
+            );
+        }
+        assert_proved(settled.safety().value, Certification::Certified);
+    });
+}
+
+#[test]
 #[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
 fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_permutations() {
     let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
