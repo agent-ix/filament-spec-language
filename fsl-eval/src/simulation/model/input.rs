@@ -19,6 +19,8 @@ mod dense_data;
 mod dense_limits_tests;
 mod imported;
 mod package_preparation;
+#[cfg(test)]
+mod policy_tests;
 mod prepared_facts;
 mod source_models;
 mod task_selection;
@@ -1265,6 +1267,42 @@ impl<'p> PackageModelInput<'p> {
         fsl_semantics::check::PackageProbabilityClaimForm,
         fsl_package_read::ProbabilityReadFailure,
     > {
+        self.with_probability_preparation(|preparation| {
+            self.package.probability_claim_form(
+                claim,
+                self.unavailable_sources.timed_model_nodes(),
+                &self.timed_keys,
+                preparation,
+            )
+        })
+    }
+
+    /// Classify package policy on the original input without rebuilding a form.
+    ///
+    /// # Errors
+    /// Preserves the original native stop, authenticated selection and policy.
+    #[implements("FR-254-AC-16", "FR-254-AC-17", "FR-940-AC-67")]
+    pub fn probability_claim_policy(
+        &self,
+        claim: &OccurrenceKey,
+    ) -> Result<(), fsl_package_read::ProbabilityReadFailure> {
+        self.with_probability_preparation(|preparation| {
+            self.package.probability_claim_policy(
+                claim,
+                self.unavailable_sources.timed_model_nodes(),
+                &self.timed_keys,
+                preparation,
+            )
+        })
+    }
+
+    #[implements("FR-940-AC-67")]
+    fn with_probability_preparation<R>(
+        &self,
+        read: impl FnOnce(
+            &mut fsl_package_read::input_preparation::InputPreparation<'_>,
+        ) -> Result<R, fsl_package_read::ProbabilityReadFailure>,
+    ) -> Result<R, fsl_package_read::ProbabilityReadFailure> {
         if self.native_preparation_required && self.reference_budget.is_none() {
             return Err(fsl_package_read::BareClauseRefusal::Selection(
                 fsl_package_read::BareSelectionFailure::Slot(
@@ -1285,12 +1323,7 @@ impl<'p> PackageModelInput<'p> {
                     form: "timed-model-input",
                 },
             );
-            self.package.probability_claim_form(
-                claim,
-                self.unavailable_sources.timed_model_nodes(),
-                &self.timed_keys,
-                &mut preparation,
-            )
+            read(&mut preparation)
         };
         match &self.reference_budget {
             Some((original, _)) => {

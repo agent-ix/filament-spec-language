@@ -374,6 +374,33 @@ impl<B: CheckedTraversalBudget + ?Sized> RowProvision for Native<'_, B> {
 }
 
 impl WireGraph {
+    /// Prepare the native graph and retain the admission that owns its row order.
+    ///
+    /// # Errors
+    /// Preserves the original caller stop and structural or allocation failure.
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    pub fn try_of_admitted_package_native<B: CheckedTraversalBudget + ?Sized>(
+        package: &filament_contract_model::CheckedPackageV2,
+        budget: &mut B,
+    ) -> Result<Self, NativeWireGraphError<B::Error>> {
+        let graph = package.resolved_graph();
+        let mut keys = Self::try_with_operand_rows_native(
+            graph.nodes.iter().map(|node| &node.node_id),
+            &graph.operand_rows,
+            budget,
+        )?;
+        keys.admission = Some(package.admission_binding());
+        Ok(keys)
+    }
+
+    /// Whether this graph was prepared from the package's original admission.
+    #[implements("FR-940-AC-67")]
+    pub fn belongs_to(&self, package: &filament_contract_model::CheckedPackageV2) -> bool {
+        self.admission
+            .as_ref()
+            .is_some_and(|binding| package.retains(binding))
+    }
+
     /// Prepare the canonical borrowed graph using original native events.
     ///
     /// # Errors
