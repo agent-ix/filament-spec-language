@@ -149,11 +149,13 @@ impl ScalarOperand {
         }
     }
 
+    /// Return the exact integer represented by this operand.
     #[implements("FR-357-AC-7")]
     pub fn exact(&self) -> Integer {
         Integer::from(self.value)
     }
 
+    /// Whether the exact operand lies within its admitted interval.
     #[implements("FR-357-AC-9")]
     pub fn admitted(&self) -> bool {
         self.range.contains(&self.exact())

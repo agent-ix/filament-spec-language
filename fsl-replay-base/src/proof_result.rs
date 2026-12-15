@@ -41,7 +41,7 @@ use filament_exact::{CancelCause, Integer, NodeKey, ObjectReference, Rational};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::value_path::RuntimeValuePath;
-use fsl_eval::simulation::{Permutation, SymmetryClass};
+use fsl_eval::simulation::Permutation;
 use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::budget::DiagnosticReadContext;
 use fsl_foundation::diagnostic::Code;

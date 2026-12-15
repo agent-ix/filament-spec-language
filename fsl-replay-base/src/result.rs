@@ -1921,7 +1921,6 @@ pub trait ReplayResultExt: Sized {
 }
 
 impl ReplayResultExt for ReplayResult {
-    #[must_use]
     fn with_function_parameter_paths(self, paths: Vec<RuntimeValuePath>) -> Self {
         match self {
             Self::Witness(result) => Self::Witness(result.with_function_parameter_paths(paths)),

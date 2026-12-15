@@ -63,7 +63,6 @@ pub(crate) use diagnostic_measure::{
     measure_node as measure_diagnostic_node, Admission as DiagnosticNodeAdmission,
 };
 pub use located_reason::LocatedReason;
-pub(crate) use locus::WireOccurrence;
 pub use locus::{WireLocus, WireNode, WireNodeExt};
 pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};
