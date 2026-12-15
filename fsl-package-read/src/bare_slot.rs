@@ -602,6 +602,9 @@ fn expression_term<'n>(
 /// A funded callable signature read preserves native stops separately from absence.
 #[derive(Debug, thiserror::Error)]
 pub enum CallableSignatureReadFailure {
+    /// The world or exact declaration occurrence belongs to another selection.
+    #[error("the callable signature does not retain the selected declaration binding")]
+    InvalidBinding,
     /// The original native reader stopped.
     #[error(transparent)]
     Preparation(#[from] crate::input_preparation::InputPreparationFailure),
@@ -1578,8 +1581,7 @@ impl<'p> BarePackage<'p> {
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
     ) -> Result<Option<Vec<crate::ReaderProtocolParameter>>, CallableSignatureReadFailure> {
         use crate::input_preparation::InputPreparationFailure;
-        let invalid = || CallableSignatureReadFailure::Selection(BareSelectionFailure::Slot(
-            fault("callable-signature-belongs-to-selected-declaration")));
+        let invalid = || CallableSignatureReadFailure::InvalidBinding;
         if !world.belongs_to(self) { return Err(invalid()) }
         preparation.work(1).map_err(InputPreparationFailure::from)?;
         let graph = self.package().resolved_graph();

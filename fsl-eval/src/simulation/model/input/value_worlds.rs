@@ -43,6 +43,7 @@ impl PackageModelInput<'_> {
         }
         let parameters = declaring.value_function_parameters_in_world(
             function, declaration, &world, &mut preparation).map_err(|original| match original {
+                fsl_package_read::CallableSignatureReadFailure::InvalidBinding => PendingPackageForm::InvalidBinding,
                 fsl_package_read::CallableSignatureReadFailure::Preparation(original) => PendingPackageForm::Preparation(original),
                 fsl_package_read::CallableSignatureReadFailure::Selection(original) => PendingPackageForm::World(original),
             })?;

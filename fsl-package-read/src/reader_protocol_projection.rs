@@ -2134,7 +2134,7 @@ impl<'wire> BareWalker<'wire> {
             active: None, suspended: Vec::new(), ordinal: 0, preparation: None,
         };
         let result = (|| {
-            let Some(node) = builder.lookup_node(function)? else { return Ok(None) };
+            let Some(node) = builder.lookup_node(function)? else { return Ok(Ok(None)) };
             let mut admitted = false;
             for occurrence in &node.occurrences {
                 builder.work(1)?;
@@ -2142,14 +2142,14 @@ impl<'wire> BareWalker<'wire> {
                     && occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration;
             }
             if !admitted {
-                return Err(fault("callable-signature-occurrence-is-admitted").into());
+                return Ok(Err(Failure::InvalidBinding));
             }
             if !matches!(builder.node_kind(function)?,
                 Some(CheckedNodeKind::Function(FunctionForm::PureFunction | FunctionForm::Predicate))) {
-                return Ok(None);
+                return Ok(Ok(None));
             }
-            let Some((parameters, _)) = function_parts(&node.body) else { return Ok(None) };
-            builder.read_parameters(parameters).map(Some)
+            let Some((parameters, _)) = function_parts(&node.body) else { return Ok(Ok(None)) };
+            builder.read_parameters(parameters).map(|parameters| Ok(Some(parameters)))
         })();
         if let Some(original) = self.index.native.and_then(|native| native.take_failure()) {
             return Err(Failure::Preparation(original));
@@ -2165,7 +2165,7 @@ impl<'wire> BareWalker<'wire> {
             },
             BuildError::Preparation | BuildError::Suspended => crate::SlotSelectionFailure::Fault(
                 fault("callable-signature-read-retains-original-stop")).into(),
-        }))
+        }))?
     }
 
     /// Read named population operands from the already admitted catalog.

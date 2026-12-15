@@ -158,6 +158,7 @@ fn refinement_package_catalog(
     use fsl_package_read::bare_slot::BareSelectionFailure as Selection;
     use fsl_package_read::protocol_selection::SlotSelectionFailure as Slot;
     match refusal {
+        Input::InvalidBinding => (Code::InvalidModelBinding, Some("malformed-declaration")),
         Input::Preparation(failure) => failure.catalog(),
         Input::Task(fsl_package_read::TaskInputRefusal::Preparation(stop))
         | Input::Task(fsl_package_read::TaskInputRefusal::Graph(
