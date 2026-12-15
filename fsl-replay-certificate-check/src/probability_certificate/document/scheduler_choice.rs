@@ -4,7 +4,6 @@
 use super::timed::{charge_work, reserve_storage};
 use super::*;
 use crate::ProbabilisticSchedulerChoice;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 
 #[derive(Deserialize, Serialize)]

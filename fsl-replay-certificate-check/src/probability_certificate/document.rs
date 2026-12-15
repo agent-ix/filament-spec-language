@@ -57,8 +57,6 @@ mod fairness;
 pub(super) mod instances;
 #[cfg(feature = "test-support")]
 pub use fairness::BoundedFairProbabilityPhase;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use fairness::BoundedFairProbabilityPhase;
 pub use fairness::Record as FairnessRecord;
 pub(in crate::probability_certificate) use instances::{
     on_each_outcome, on_each_outcome_with_work_scope,
@@ -86,8 +84,6 @@ pub use self::scheduler_choice::write_scheduler_choice;
 pub(super) use mdp::read_probability_proof_document_in_scope;
 #[cfg(feature = "test-support")]
 pub use mdp::CyclicMdpProbabilityPhase;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use mdp::CyclicMdpProbabilityPhase;
 pub use mdp::{
     assemble_probability_proof_document, read_probability_proof_document,
     write_probability_proof_document, write_probability_proof_document_with_work_scope,
@@ -1160,11 +1156,7 @@ fn read_document_profile_in_role(
             charged: 0,
             refused: None,
         };
-        let parsed = match filament_canonical::read_with_reservation(
-            bytes,
-            limits.bytes,
-            &mut reservation,
-        ) {
+        match filament_canonical::read_with_reservation(bytes, limits.bytes, &mut reservation) {
             Ok(parsed) => parsed,
             Err(filament_canonical::ReadError::ReservationDenied { .. }) => {
                 if let Some(cause) = cancel.cause() {
@@ -1177,8 +1169,7 @@ fn read_document_profile_in_role(
                 ));
             }
             Err(_) => return Err(ProbabilityDocumentError::Malformed),
-        };
-        parsed
+        }
     };
     // Catch cancellation requested after the reader's final growth charge
     // and before any decoded document member can be accepted or exposed.
@@ -1590,13 +1581,14 @@ fn read_document_profile_in_role(
         for pair in values.windows(2) {
             let mut admission =
                 ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-            let scope = ModelKeyScope::new(
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                cancel,
-            );
-            let order = scope.compare(pair[0].state.as_bytes(), pair[1].state.as_bytes());
-            drop(scope);
+            let order = {
+                let scope = ModelKeyScope::new(
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    cancel,
+                );
+                scope.compare(pair[0].state.as_bytes(), pair[1].state.as_bytes())
+            };
             if !order.map_err(|error| admission.refusal(error))?.is_lt() {
                 return Err(ProbabilityDocumentError::MalformedMember("values"));
             }

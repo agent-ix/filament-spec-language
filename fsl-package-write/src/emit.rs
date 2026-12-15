@@ -61,7 +61,7 @@ use fsl_package_base::internal::checked_package as checked_data;
 use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
+    AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
     FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
     LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Owner,
     SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
@@ -75,11 +75,11 @@ use fsl_semantics::value::{
 use ix_trace_rs::string_edge;
 
 pub(crate) use super::TemporalClockSelection;
-use super::{CheckedPackage, EmittedPackage};
+use super::CheckedPackage;
 use crate::checked::Import;
 use crate::operation_rows::{operation_body_rows, operation_effect_rows};
 use crate::read::{
-    AdmittedPackages, CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart,
+    AdmittedPackages, CheckedConstraintTarget, CheckedGuardPart,
     CheckedResetTarget, ClockComparison, ClockConstraintNode, ClockGuardNode, ClockResetNode,
     ImportViewRefusal, TimeInvariantNode, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
 };
@@ -90,7 +90,6 @@ use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
 use crate::{LinkRefusal, ResolvedDependency};
 use crate::{SourceObjectMemberFacts, SourceObjectOperationFacts};
-use fsl_package_base::DependencyPath;
 use fsl_package_base::EmitLimits;
 use fsl_package_base::V2ReadLimits;
 use fsl_package_read::source_operation::{
@@ -577,24 +576,6 @@ fn locate_output_limit(refusal: EmitRefusal, graph: &SourceCheckedGraph) -> Emit
     fsl_package_base::EmitRefusal::OutputLimit(limit.at(locus))
 }
 
-/// One source-owned record's FSL-stage declaration witness (FR-092 "Source
-/// record identity rows"). The checking stage identifies a source record's
-/// fields by declared name and issues them no member identity, so this row
-
-/// One collection type node the package carries, paired with the checker's
-/// collection type (FR-092 "Source collection rows"). A collection is
-
-/// One declaration of a checked temporal clause as the emitter wrote it
-/// (FR-337): the id the emitted bytes assign its node, its claim occurrence
-/// ordinal, and the position of the clause in the checked graph's temporal
-/// clauses. The pair `declaration`, `occurrence` equals a
-/// `temporal_clause_names` row of the emitted bytes; no other derivation of
-
-/// The `temporal_bindings` rows (FR-050, FR-515) an emission wrote for the
-/// checked graph's temporal clauses and hyper clauses. Rows are keyed by the
-/// clause's [`NodeKey`], claim occurrence and optional quantified trace, so a
-/// reader finds a declaration's row without wire node identities (FR-522
-
 pub use fsl_package_base::internal::source::{ProtocolEmissionAggregate, ProtocolEmissionResult};
 
 /// Per-protocol results and the aggregate emission decision.
@@ -644,10 +625,6 @@ impl ProtocolEmission<'_> {
         .unwrap_or_else(|| Category::Success.exit_code())
     }
 }
-
-/// A producer-side equality fact paired with its exact structural key and
-
-/// One equality's FSL producer identities joined to its emitted checked node
 
 /// IR's closed node family for `tag`. Exhaustive: a new FSL node tag does
 /// not compile until it has a v2 arm (ADR-013 C-03).
@@ -3666,11 +3643,11 @@ fn checked_equality_term_data(
                 &graph_nodes,
                 emitted_node_ids,
                 selected_model_members,
-                &row.application(),
+                row.application(),
                 compared_type_keys
                     .first()
                     .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?,
-                &row.producer_identity(),
+                row.producer_identity(),
             )?
         } else {
             Vec::new()
@@ -3681,9 +3658,9 @@ fn checked_equality_term_data(
             equality_units(
                 &graph_nodes,
                 emitted_node_ids,
-                &row.application(),
-                &row.producer_data(),
-                &row.producer_identity(),
+                row.application(),
+                row.producer_data(),
+                row.producer_identity(),
                 quantity_type_keys,
             )?
         } else {
@@ -5767,13 +5744,13 @@ fn schedulability_claim_body(
     ]))
 }
 
+type ClaimsByNode<'a> = BTreeMap<NodeKey, Vec<(usize, &'a CheckedScheduleClaim)>>;
+
 /// The checked claims grouped by the node their normalized body keys. A
 /// checked claim without a node key would be silently unemitted, so it is
 /// refused as a broken invariant of the checker.
-fn claims_by_node(
-    claims: &[CheckedScheduleClaim],
-) -> Result<BTreeMap<NodeKey, Vec<(usize, &CheckedScheduleClaim)>>, EmitRefusal> {
-    let mut by_node: BTreeMap<NodeKey, Vec<(usize, &CheckedScheduleClaim)>> = BTreeMap::new();
+fn claims_by_node(claims: &[CheckedScheduleClaim]) -> Result<ClaimsByNode<'_>, EmitRefusal> {
+    let mut by_node = ClaimsByNode::new();
     for (index, claim) in claims.iter().enumerate() {
         let id = claim
             .node()
@@ -7566,7 +7543,7 @@ pub fn emit_timed_models(
         .collect::<BTreeSet<_>>();
     let mut timed = BTreeMap::new();
     for model in models {
-        let written = timed_model::write_nodes(&model).map_err(|error| {
+        let written = timed_model::write_nodes(model).map_err(|error| {
             fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
         })?;
         for node in written {
@@ -12626,10 +12603,6 @@ pub(crate) fn document_nodes(
     Ok(graph.nodes)
 }
 
-/// What an [`Emission`] keeps of its typed nodes once their bytes are
-/// written. The typed nodes themselves are not kept: each is several times
-/// its encoded size, and they would stay resident for as long as the
-
 /// What is retained of `graph`, whose nodes hold operand-slot segments:
 /// the form [`write_operand_slots`] leaves and the bytes are encoded from.
 pub(crate) fn retained_nodes(graph: &CheckedSemanticGraphV2) -> RetainedNodes {
@@ -13607,7 +13580,7 @@ pub use fsl_package_base::{
 pub(crate) use fsl_package_base::internal::{IdentityRowSelection, RetainedNodes};
 pub(crate) use fsl_package_base::{
     Emission, EqualityFactWitness, EqualityFactWitnessRow, EqualityOperandTypeRole,
-    EqualityProducerEmissionRow, EqualityUnitRole, SelectedModelEnumShapeCaseRow,
+    EqualityProducerEmissionRow, EqualityUnitRole,
     SelectedModelEnumShapeRow, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
     SelectedSourceRecordRow, TemporalBindingRows, TemporalClauseRef, TemporalRows,
 };

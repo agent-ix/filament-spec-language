@@ -12,7 +12,6 @@ use fsl_eval::probabilistic::{
     Accumulator, MeasureComparison, MeasurePayoff, MeasurePlan, MonitorState,
 };
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, PredicateReading};
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -475,7 +474,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
     accumulator: &Accumulator,
     pending: Option<&[u8]>,
     reward: Option<&ProbabilityRewardObjective>,
-    limits: ProbabilityDocumentLimits,
+    _limits: ProbabilityDocumentLimits,
     admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(admission.cancel())?;
@@ -549,7 +548,9 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
             )
             .map(ProbabilityProductKey::from_canonical_bytes)
             .map_err(|error| {
-                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity))
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::of(
+                    &error, identity,
+                ))
             })
         })()
     };
@@ -3086,7 +3087,9 @@ fn key_parse_error(
     match error {
         filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
         filament_canonical::ReadError::Allocation { requested } => {
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested,
+            })
         }
         filament_canonical::ReadError::Limit(limit) => {
             ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(

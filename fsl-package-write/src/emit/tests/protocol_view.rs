@@ -237,7 +237,7 @@ fn emitted_name(
     protocol: &CheckedProtocol,
     control: &filament_checked::model::protocol::CheckedControl,
 ) -> Vec<String> {
-    let mut out = path(&[&protocol.name(), "run"]);
+    let mut out = path(&[protocol.name(), "run"]);
     for (depth, segment) in control.path().iter().enumerate() {
         let prefix = &control.path()[..=depth];
         let held = protocol
@@ -468,7 +468,7 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
     let clause_node = clause(package);
     let view = protocol_view(package, &clause_node.node_id).unwrap();
     let protocol = &fixture.protocol;
-    let prefix = |kind: &str, last: &str| path(&[&protocol.name(), kind, last]);
+    let prefix = |kind: &str, last: &str| path(&[protocol.name(), kind, last]);
 
     assert_eq!(view.clause(), &clause_node.node_id);
     let names = |ids: &[&CheckedNodeId]| -> Vec<Vec<String>> {
@@ -484,7 +484,7 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
             protocol
                 .roles()
                 .iter()
-                .map(|role| prefix("role", &role.name()))
+                .map(|role| prefix("role", role.name()))
                 .collect()
         )
     );
@@ -494,7 +494,7 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
             protocol
                 .channels()
                 .iter()
-                .map(|channel| prefix("channel", &channel.name()))
+                .map(|channel| prefix("channel", channel.name()))
                 .collect()
         )
     );
@@ -514,7 +514,7 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
                 .obligations()
                 .compensations()
                 .iter()
-                .map(|template| prefix("compensate", &template.name()))
+                .map(|template| prefix("compensate", template.name()))
                 .collect()
         )
     );
@@ -524,16 +524,16 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
     assert_eq!(&*node(package, required).semantic_form, "temporal_clause");
     assert_eq!(
         view.terminal().map(|id| name(package, id)),
-        Some(path(&[&protocol.name(), "terminal"]))
+        Some(path(&[protocol.name(), "terminal"]))
     );
     assert_eq!(view.scheduling(), Some(Scheduling::Adversarial));
     assert_eq!(
         name(package, view.finish()),
-        path(&[&protocol.name(), "finish", "Closed"])
+        path(&[protocol.name(), "finish", "Closed"])
     );
     assert_eq!(
         name(package, view.run()),
-        path(&[&protocol.name(), "run", "Main"])
+        path(&[protocol.name(), "run", "Main"])
     );
 
     // Layout order: a sequence in execution order, the branches and cases in
@@ -2045,7 +2045,7 @@ fn a_channels_ends_and_message_type_are_the_nodes_it_references() {
     let package = &*fixture.admitted;
     assert!(!fixture.protocol.channels().is_empty());
     for held in fixture.protocol.channels() {
-        let channel = by_name(package, &held.name());
+        let channel = by_name(package, held.name());
         let ends = channel_endpoints(channel).unwrap();
         assert_eq!(channel_connection(channel).unwrap(), None);
         assert_eq!(

@@ -2400,7 +2400,7 @@ pub(super) fn fairness_premises_hold(
             .saturating_mul(std::mem::size_of::<super::fair_elapsed::Root>()),
     )?;
     let mut roots = Vec::with_capacity(index.len());
-    for (_, node) in &graph.nodes {
+    for node in graph.nodes.values() {
         cx.work(1)?;
         if node.stage != Stage::Reset {
             continue;
@@ -2461,10 +2461,6 @@ pub(super) fn fairness_premises_hold(
         cx.work(u64::try_from(count).unwrap_or(u64::MAX))
     })
 }
-fn malformed(member: &'static str) -> ProbabilityDocumentError {
-    ProbabilityDocumentError::MalformedMember(member)
-}
-
 fn failed(state: &ProbabilityProductKey) -> Option<ProbabilityCertificateRejection> {
     Some(ProbabilityCertificateRejection {
         rule: ProbabilityCertificateRule::InequalityFails,

@@ -29,13 +29,16 @@ pub enum MemberSlot {
 /// One node of a flat alias tree. Child indices keep deep trees off the native stack.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AliasNode {
+    /// The alias written at this type position, when retained.
     pub alias: Option<String>,
+    /// Indices of child positions in the enclosing alias tree.
     pub children: Vec<usize>,
 }
 
 /// The aliases written at each position of one checked member type.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AliasTree {
+    /// The flat nodes of this type's alias tree.
     pub nodes: Vec<AliasNode>,
 }
 
@@ -74,11 +77,13 @@ impl SourceSpellings {
     pub fn name_unit(&mut self, key: NodeKey, name: String) {
         self.units.insert(key, name);
     }
+    /// Retain the tree for `slot` when at least one node names an alias.
     pub fn aliases(&mut self, slot: MemberSlot, tree: AliasTree) {
         if tree.nodes.iter().any(|node| node.alias.is_some()) {
             self.aliases.insert(slot, tree);
         }
     }
+    /// Name composite or enum owners, or the object type of a reference.
     pub fn name_type(&mut self, value_type: &ValueType, name: &str) {
         match value_type {
             ValueType::Composite(key) => self.name_node(key.clone(), name.to_owned()),
@@ -115,13 +120,17 @@ pub(crate) fn identity_spelling(value_type: &ValueType) -> String {
     format!("resolved:{}", render(value_type, None, None))
 }
 
+/// A borrowed value type or quantity carrier used by spelling traversal.
 #[derive(Clone, Copy)]
 pub enum TypeView<'a> {
+    /// A semantic value type.
     Value(&'a ValueType),
+    /// The carrier of a carried quantity.
     Carrier(&'a QuantityCarrier),
 }
 
 impl<'a> TypeView<'a> {
+    /// Return the direct child views traversed when spelling this shape.
     pub fn children(self) -> Vec<Self> {
         match self {
             Self::Value(ValueType::Option(inner)) => vec![Self::Value(inner)],

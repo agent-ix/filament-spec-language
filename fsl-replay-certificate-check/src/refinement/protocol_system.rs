@@ -4,13 +4,11 @@
 //! so candidate protocol states keep the selected memory component and
 //! canonical protocol identity during refinement exploration and replay.
 
-use filament_checked::model::protocol::CheckedProtocol;
-use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    MemoryModel, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
+    MemoryModel, ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc,
+    SubjectMemory,
 };
 use fsl_eval::simulation::{Cut, Expansion, ExpansionStop, SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -22,7 +20,7 @@ use self::vocabulary::AbstractProtocolSystem;
 pub(crate) use self::vocabulary::{ProtocolSystemKind, ReplayStop};
 pub(crate) use fsl_replay_base::refinement::protocol_system::vocabulary;
 
-use super::vocabulary::{ProtocolAssumptionFairness, RequiredTemporalFairness};
+use super::vocabulary::RequiredTemporalFairness;
 use super::ProtocolCandidate;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
@@ -62,10 +60,6 @@ pub(crate) fn protocol_new_package<'a>(
 /// Open the selected protocol system using the model and bindings already
 /// admitted for the refinement's abstract subject.
 #[implements("FR-148-AC-6", "FR-148-AC-8")]
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(unreachable_pub, reason = "exported only through test-support facade")
-)]
 pub fn protocol_new<'a>(
     model: ModelSystem<'a>,
     subject: &ProtocolSubject<'a>,
@@ -159,10 +153,6 @@ pub(crate) fn protocol_share_replay_retained(
 /// (`analysis.retained_bytes`), counting from none used. Call after
 /// [`protocol_bound_replay_transitions`], which restores the default.
 #[implements("FR-255-AC-47")]
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(unreachable_pub, reason = "exported only through test-support facade")
-)]
 pub fn protocol_bound_replay_retained(owner: &AbstractProtocolSystem<'_>, bytes: u64) {
     *owner.replay_transitions.retained.borrow_mut() =
         fsl_replay_spine::spine::protocol_replay::fresh_replay_retained(Some(bytes));
@@ -171,10 +161,6 @@ pub fn protocol_bound_replay_retained(owner: &AbstractProtocolSystem<'_>, bytes:
 /// The `analysis.retained_bytes` allowance the closure paths of this
 /// replay are charged to. Clones share its total.
 #[must_use]
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(unreachable_pub, reason = "exported only through test-support facade")
-)]
 pub fn protocol_replay_retained(owner: &AbstractProtocolSystem<'_>) -> Budget {
     owner.replay_transitions.retained.borrow().clone()
 }
@@ -215,10 +201,6 @@ pub(crate) fn protocol_charge_replay(
 
 /// The total transition allowance of the replay and what it has used.
 #[must_use]
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(unreachable_pub, reason = "exported only through test-support facade")
-)]
 pub fn protocol_replay_transitions(owner: &AbstractProtocolSystem<'_>) -> (u64, u64) {
     (
         owner.replay_transitions.max.get(),
@@ -247,10 +229,6 @@ pub(crate) fn protocol_model<'a, 's>(owner: &'s AbstractProtocolSystem<'a>) -> &
 
 /// Initial states of the abstract protocol, settled one at a time.
 #[implements("FR-148-AC-1")]
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(unreachable_pub, reason = "exported only through test-support facade")
-)]
 pub fn protocol_initial<'a, 's>(
     owner: &'s AbstractProtocolSystem<'a>,
 ) -> Box<dyn Iterator<Item = Result<ProtocolCandidate, ProtocolRefusal>> + 's> {
@@ -283,17 +261,6 @@ pub(crate) fn protocol_model_state<'s>(
         (ProtocolSystemKind::Tso(_), ProtocolCandidate::Tso(state)) => Some(state.model()),
         (ProtocolSystemKind::Ra(_), ProtocolCandidate::Ra(state)) => Some(state.model()),
         _ => None,
-    }
-}
-
-/// The checked clause whose node and binder identities define labels.
-pub(crate) fn protocol_protocol<'a, 's>(
-    owner: &'s AbstractProtocolSystem<'a>,
-) -> &'s CheckedProtocol {
-    match &owner.inner {
-        ProtocolSystemKind::Sc(system) => system.protocol(),
-        ProtocolSystemKind::Tso(system) => system.protocol(),
-        ProtocolSystemKind::Ra(system) => system.protocol(),
     }
 }
 
@@ -394,10 +361,6 @@ fn protocol_successors_cut_and_terminal(
 
 /// The protocol transition's complete binder record as FR-181's typed
 /// canonical bytes; `None` for a transition with no record binder.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(unreachable_pub, reason = "exported only through test-support facade")
-)]
 pub fn protocol_binder_record_bytes(
     owner: &AbstractProtocolSystem<'_>,
     transition: &ProtocolTransition,
@@ -424,10 +387,6 @@ pub(crate) fn protocol_binder_record_json(
 
 /// The full canonical key of one state, including protocol control and
 /// memory-model components.
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(unreachable_pub, reason = "exported only through test-support facade")
-)]
 pub fn protocol_state_key(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
@@ -457,10 +416,6 @@ pub(crate) fn protocol_transition_key(
 /// Expand one candidate, preserving the transition IDs supplied by the
 /// admitted system.
 #[implements("FR-148-AC-1")]
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(unreachable_pub, reason = "exported only through test-support facade")
-)]
 pub fn protocol_successors(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,

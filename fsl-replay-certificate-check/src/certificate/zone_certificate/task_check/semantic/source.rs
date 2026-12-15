@@ -224,16 +224,6 @@ impl TaskKernel<'_, '_, '_> {
         Ok(())
     }
 
-    #[implements("FR-249-AC-1")]
-    pub(in super::super) fn location_info(&self, at: &TaskLocation) -> Checked<LocationInfo> {
-        let mut info = self.clock_info(at)?;
-        if !at.control().missed {
-            let scheduler = self.scheduler_edges(at)?;
-            self.finish_info(at, &mut info, &scheduler)?;
-        }
-        Ok(info)
-    }
-
     /// Derive the immutable scheduler once for urgency and successor storage.
     /// Source invariants, scheduler admission, source urgency and source steps
     /// keep the same evaluation order as the separate operations.
@@ -252,15 +242,6 @@ impl TaskKernel<'_, '_, '_> {
         funding::reserve(self.funding, &mut next.edges, scheduler.len())?;
         next.edges.extend(scheduler);
         Ok((info, Some(next)))
-    }
-
-    #[implements("FR-249-AC-1")]
-    pub(in super::super) fn successors(&self, at: &TaskLocation) -> Checked<Successors> {
-        let mut next = self.source_successors(at)?;
-        let scheduler = self.scheduler_edges(at)?;
-        funding::reserve(self.funding, &mut next.edges, scheduler.len())?;
-        next.edges.extend(scheduler);
-        Ok(next)
     }
 
     #[implements("FR-249-AC-1")]

@@ -14,7 +14,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::temporal_clause::{emit_selected, node_with, target};
 use super::*;
-use crate::emit::{EmitRefusal, TemporalClockSelection};
+use crate::emit::EmitRefusal;
 use crate::read::{read_checked_package_v2, V2ReadRefusal};
 
 const TIMED: &str = "filament.temporal.timed/v1";
@@ -147,7 +147,7 @@ fn a_timed_clause_emits_without_a_temporal_binding_row() {
     };
     assert_eq!(name["name"], "Bound");
     assert_eq!(name["occurrence"], 0);
-    let [reference] = &emission.temporal_rows().clauses()[..] else {
+    let [reference] = emission.temporal_rows().clauses() else {
         panic!("one clause reference");
     };
     assert_eq!(

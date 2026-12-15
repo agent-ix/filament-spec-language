@@ -6,7 +6,7 @@ pub use fsl_replay_certificate_check::refinement::{
     candidate_edge_target_ordinal, candidate_stutter_target_ordinal, check_initial,
     check_protocol_initial, check_protocol_initial_with_transition_limit,
     check_protocol_state_relations, check_protocol_step, check_protocol_step_with_transition_limit,
-    check_step, check_step_for_model, data, initial_history, loop_segments, map_state,
+    check_step, check_step_for_model, data, initial_history, map_state,
     open_protocol_systems, open_protocol_systems_with_initial_limit, open_systems,
     open_systems_with_initial_limit, protocol_observation_label, protocol_transition_class,
     read_package_refinement, row_clock_step, step_history,

@@ -396,7 +396,7 @@ fn write_document(
     let parsed = filament_canonical::read(&json, u64::MAX)?;
     let canonical =
         filament_canonical::to_vec(&parsed.root(), filament_canonical::Limits::new(u64::MAX))?;
-    if let Some(owner) = output_owner.as_deref_mut() {
+    if let Some(owner) = output_owner {
         owner
             .admit_output_bytes(canonical.len())
             .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)

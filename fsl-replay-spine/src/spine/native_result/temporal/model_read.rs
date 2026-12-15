@@ -2,15 +2,13 @@
 //! Structural model-arm members of FR-267's temporal result reader.
 
 use fsl_replay_base::result::wire::fairness::EffectiveIdReadExt as _;
-pub(crate) use crate::shared_wire::model_step::{ModelStepRead, ModelTransitionRead, StepTag};
+#[cfg(test)]
+use crate::shared_wire::model_step::ModelTransitionRead;
 use filament_exact::{ObjectId, ObjectReference, UniverseId};
-use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
-use serde::ser::SerializeStruct;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer};
 
 use super::EffectiveIdRead;
-use crate::shared_wire::{StateLocus, TransitionIdentity};
 
 /// The existing canonical typed reference bound to a model clause's `over`.
 #[derive(Debug, Deserialize)]

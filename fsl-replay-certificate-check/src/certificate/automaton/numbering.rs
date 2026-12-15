@@ -75,9 +75,4 @@ impl<K: Ord + Clone> Numbering<K> {
     pub(super) fn len(&self) -> usize {
         self.keys.len()
     }
-
-    /// Whether no key is numbered.
-    pub(super) fn is_empty(&self) -> bool {
-        self.keys.is_empty()
-    }
 }

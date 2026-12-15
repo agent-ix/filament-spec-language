@@ -6,11 +6,17 @@ pub use fsl_engine_protocol::protocol_analysis::recording::*;
 use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use fsl_engine_protocol::protocol_analysis::recording as producer;
 use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPackage;
-use fsl_engine_protocol::protocol_analysis::recording_request::{
-    ActivatedRolePopulation, RecordingCompensationLimits,
-};
+use fsl_engine_protocol::protocol_analysis::recording_request::ActivatedRolePopulation;
+#[cfg(feature = "test-support")]
+use fsl_engine_protocol::protocol_analysis::recording_request::RecordingCompensationLimits;
 use ix_trace_rs::implements;
 use std::sync::Arc;
+
+type AssessedPrefixes = (
+    Arc<RecordingAssessment>,
+    Option<Vec<Arc<RecordingAssessment>>>,
+);
+type RetainedCounterexample = (Vec<u8>, serde_json::Value, Vec<usize>, Option<usize>);
 
 /// Assess through the original engine and genuine temporal monitor binding.
 ///
@@ -495,10 +501,12 @@ pub fn assess_selected_recording_native<
     producer::assess_selected_recording_native(
         &native_recording_operations(),
         input,
-        selected_protocol,
-        bytes,
-        selection,
-        original_indices,
+        producer::SelectedRecording {
+            selected_protocol,
+            bytes,
+            selection,
+            original_indices,
+        },
         native,
         before_prefix,
     )
@@ -525,13 +533,7 @@ pub fn assess_selected_recording_native_prefixes<
         Arc<fsl_replay::outcome::RecordingConformanceOutput>,
         RecordingRefusal,
     >,
-) -> Result<
-    (
-        Arc<RecordingAssessment>,
-        Option<Vec<Arc<RecordingAssessment>>>,
-    ),
-    RecordingRefusal,
-> {
+) -> Result<AssessedPrefixes, RecordingRefusal> {
     producer::assess_selected_recording_native_prefixes(
         &native_recording_operations(),
         input,
@@ -553,7 +555,7 @@ pub fn recording_counterexample_retained_funded<M: fsl_eval::simulation::protoco
     deciding_key: Option<&filament_exact::NodeKey>,
     native: NativeSubject<'_, '_, M>,
     at_least: usize,
-) -> Result<(Vec<u8>, serde_json::Value, Vec<usize>, Option<usize>), RecordingRefusal> {
+) -> Result<RetainedCounterexample, RecordingRefusal> {
     producer::recording_counterexample_retained_funded(
         &native_recording_operations(),
         assessment,

@@ -13,7 +13,7 @@ use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{AccountingSetting, SettingLimits};
 use fsl_replay::spine;
 use fsl_replay::{Cancel, OutcomeDocument};
-use fsl_semantics::model::{intake, observation};
+use fsl_semantics::model::observation;
 use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::{json, Value};

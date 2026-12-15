@@ -300,7 +300,7 @@ fn probabilistic(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
     }
     for claim in model.claims() {
         if matches!(claim.form(), ProbForm::Quantile { .. }) {
-            validate_quantile_scheduler(&scheduler_quantifier(&claim.scheduler()))?;
+            validate_quantile_scheduler(&scheduler_quantifier(claim.scheduler()))?;
         }
         if !claim.fairness().is_empty() {
             return Err(refuse("fairness constraint on a probabilistic claim"));
@@ -322,7 +322,7 @@ fn probabilistic(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
                 Event::Compare { measure, .. } => measured(measure, &mut predicates),
             },
             ProbForm::Quantile { measure, .. } => measured(measure, &mut predicates),
-            ProbForm::MeanOfFraction { fraction, .. } => predicates.push(&fraction.predicate()),
+            ProbForm::MeanOfFraction { fraction, .. } => predicates.push(fraction.predicate()),
             ProbForm::LongRunFraction { predicate, .. } => predicates.push(predicate),
             ProbForm::Reach { target, .. } => match target {
                 ReachTarget::Eventually(one) | ReachTarget::Always(one) => predicates.push(one),
@@ -353,7 +353,7 @@ fn measured<'a>(
         | BoundedMeasure::Elapsed { from, until, .. } => {
             predicates.extend([from.as_ref(), until.as_ref()]);
         }
-        BoundedMeasure::Fraction(fraction) => predicates.push(&fraction.predicate()),
+        BoundedMeasure::Fraction(fraction) => predicates.push(fraction.predicate()),
     }
 }
 
@@ -362,7 +362,7 @@ fn formula(formula: &CheckedFormula) -> Result<(), ReferenceRefusal> {
     for node in formula.nodes() {
         match node {
             FormulaNode::Constant(_)
-            | FormulaNode::Holds { .. }
+            | FormulaNode::Holds
             | FormulaNode::Not(_)
             | FormulaNode::And(..)
             | FormulaNode::Or(..)
@@ -375,7 +375,7 @@ fn formula(formula: &CheckedFormula) -> Result<(), ReferenceRefusal> {
                 operator: BinaryTemporal::Until,
                 ..
             } => {}
-            FormulaNode::Aggregate { .. } => return Err(refuse("window aggregate")),
+            FormulaNode::Aggregate => return Err(refuse("window aggregate")),
             FormulaNode::Unary { .. } => return Err(refuse("past temporal operator")),
             FormulaNode::Binary { .. } => {
                 return Err(refuse("temporal operator outside the fragment"));

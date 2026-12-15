@@ -5,9 +5,13 @@
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnosticExt as _;
 use filament_exact::CancelCause;
 use filament_semantic_value::catalog::{Category, InternalFault};
-use fsl_foundation::diagnostic::{Code, StageFailure, Staged};
+use fsl_foundation::diagnostic::{Code, StageFailure};
+#[cfg(feature = "filament-extraction")]
+use fsl_foundation::diagnostic::Staged;
 
-use super::{CheckedUnit, CompileRefusal, FrontEndFailure};
+#[cfg(feature = "filament-extraction")]
+use super::CheckedUnit;
+use super::{CompileRefusal, FrontEndFailure};
 use crate::outcome::diagnostic::OutcomeDiagnostic;
 use crate::outcome::label::Operation;
 use crate::outcome::spine_stage::SpineStage;
@@ -25,6 +29,7 @@ pub struct FrontEndReport {
 }
 
 /// The report of a `check` result: success carries no diagnostic.
+#[cfg(feature = "filament-extraction")]
 pub(crate) fn check_category_and_diagnostics(
     result: &Result<Staged<CheckedUnit>, FrontEndFailure>,
 ) -> (Category, Vec<OutcomeDiagnostic>) {

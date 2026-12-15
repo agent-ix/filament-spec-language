@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The generalized Büchi automaton over letters (ADR-018 SM-6).
 
-use super::letter::CheckerGuard;
 use std::collections::BTreeSet;
 
 use crate::certificate::automaton::error::AutomatonError;
-use crate::certificate::automaton::letter::{Guard, Letter};
+use crate::certificate::automaton::letter::Guard;
 use crate::certificate::automaton::state::StateId;
 
 /// One transition: the guard on the letter and the state it leads to.
@@ -36,11 +35,6 @@ impl Gba {
     /// The initial state, read before position 0's letter.
     pub(crate) const INITIAL: StateId = StateId(0);
 
-    /// The number of states.
-    pub(crate) fn state_count(&self) -> usize {
-        self.rows.len()
-    }
-
     /// The transitions out of `state`, in canonical order.
     ///
     /// # Errors
@@ -54,49 +48,21 @@ impl Gba {
             .ok_or(AutomatonError::UnknownState { state })
     }
 
-    /// The states reached from `from` on `letter`, ascending and without
-    /// repeats.
-    ///
-    /// # Errors
-    ///
-    /// [`AutomatonError::UnknownState`] when the automaton has no such
-    /// state.
-    pub(crate) fn successors(
-        &self,
-        from: StateId,
-        letter: Letter,
-    ) -> Result<Vec<StateId>, AutomatonError> {
-        let mut targets: Vec<StateId> = self
-            .transitions(from)?
-            .iter()
-            .filter(|transition| transition.guard.checker_admits(letter))
-            .map(|transition| transition.target)
-            .collect();
-        targets.sort_unstable();
-        targets.dedup();
-        Ok(targets)
-    }
-
     /// The acceptance sets, in the order they were added.
     pub(crate) fn acceptance_sets(&self) -> &[BTreeSet<StateId>] {
         &self.acceptance
-    }
-
-    /// Whether `state` belongs to acceptance set `set`.
-    pub(crate) fn is_accepting_in(&self, set: usize, state: StateId) -> bool {
-        self.acceptance
-            .get(set)
-            .is_some_and(|members| members.contains(&state))
     }
 }
 
 /// Builds a [`Gba`]. A new builder holds the initial state alone.
 #[derive(Clone, Debug)]
+#[cfg(test)]
 pub(super) struct GbaBuilder {
     rows: Vec<Vec<Transition>>,
     acceptance: Vec<BTreeSet<StateId>>,
 }
 
+#[cfg(test)]
 impl Default for GbaBuilder {
     fn default() -> Self {
         Self {
@@ -106,6 +72,7 @@ impl Default for GbaBuilder {
     }
 }
 
+#[cfg(test)]
 impl GbaBuilder {
     /// A builder holding the initial state alone.
     pub(super) fn new() -> Self {
@@ -136,23 +103,6 @@ impl GbaBuilder {
         if let Some(row) = self.rows.get_mut(from.0) {
             row.push(Transition { guard, target: to });
         }
-        Ok(())
-    }
-
-    /// Add an acceptance set.
-    ///
-    /// # Errors
-    ///
-    /// [`AutomatonError::UnknownState`] when a member has not been added.
-    pub(super) fn add_acceptance_set(
-        &mut self,
-        members: impl IntoIterator<Item = StateId>,
-    ) -> Result<(), AutomatonError> {
-        let set: BTreeSet<StateId> = members.into_iter().collect();
-        for state in &set {
-            self.require_state(*state)?;
-        }
-        self.acceptance.push(set);
         Ok(())
     }
 

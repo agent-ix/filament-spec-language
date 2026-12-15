@@ -710,11 +710,6 @@ impl Script {
         self.push(&format!("(assert {printed})\n"));
     }
 
-    /// The number of constants declared so far.
-    pub(super) const fn declared(&self) -> usize {
-        self.declared
-    }
-
     /// Whether a command would have passed [`MAX_SCRIPT_BYTES`].
     pub(super) const fn exceeded(&self) -> bool {
         self.exceeded
@@ -727,12 +722,6 @@ impl Script {
             || u64::try_from(self.text.len().saturating_add("(check-sat)\n".len()))
                 .unwrap_or(u64::MAX)
                 > self.max_bytes
-    }
-
-    /// The exact number of bytes `render` will retain, including its final
-    /// check command and line feed.
-    pub(super) fn rendered_len(&self) -> usize {
-        self.text.len().saturating_add("(check-sat)\n".len())
     }
 
     /// The canonical printing: `(set-logic QF_LIA)`, the declarations in the

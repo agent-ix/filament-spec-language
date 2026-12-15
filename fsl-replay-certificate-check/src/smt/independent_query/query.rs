@@ -191,10 +191,6 @@ pub(super) fn script_bytes(value: u64, limit: u64) -> SmtEncodingRefusal {
     too_large(Measure::ScriptBytes, value, limit)
 }
 
-pub(super) fn monitor_constant(position: u64) -> Term {
-    Term::constant(format!("m{position}"))
-}
-
 fn ended_constant(position: u64) -> Term {
     Term::constant(format!("h{position}"))
 }

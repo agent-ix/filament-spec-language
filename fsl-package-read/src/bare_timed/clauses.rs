@@ -20,6 +20,8 @@ type OperationSite = (
     filament_exact::NodeKey,
 );
 
+type TimedUrgencyRows = (Vec<(CheckedUrgency, UrgencyFacts)>, Vec<CheckedNodeId>);
+
 pub(super) struct TimedClauses<'a, 'p> {
     pub(super) package: &'a BarePackage<'p>,
     pub(super) root: &'a TimedModelNodes,
@@ -459,8 +461,7 @@ impl TimedClauses<'_, '_> {
     pub(super) fn urgencies(
         &self,
         invariant_context: &filament_exact::EffectiveId,
-    ) -> Result<(Vec<(CheckedUrgency, UrgencyFacts)>, Vec<CheckedNodeId>), BareTimedModelFailure>
-    {
+    ) -> Result<TimedUrgencyRows, BareTimedModelFailure> {
         let state = self.state;
         let package = self.package;
         let root = self.root;
@@ -489,7 +490,7 @@ impl TimedClauses<'_, '_> {
             let projected = match urgency {
                 crate::UrgencyNode::When { predicate, .. } => {
                     let data = package
-                        .timed_self_predicate(predicate, &invariant_context)
+                        .timed_self_predicate(predicate, invariant_context)
                         .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
                     fsl_semantics::source::package_urgency_when(
                         "urgent when".to_owned(),

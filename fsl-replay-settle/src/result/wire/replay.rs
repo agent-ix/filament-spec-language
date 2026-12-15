@@ -115,7 +115,7 @@ pub fn replay_result_function_json(
         supplied: result.pre_call_limit().map(SuppliedWire::from),
     };
     let encoded = serde_json::to_string(&wire)?;
-    admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+    admit_replay_output(owner, encoded.len())?;
     Ok(encoded)
 }
 

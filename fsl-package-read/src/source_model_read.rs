@@ -24,9 +24,11 @@ use filament_contract_model::{
 };
 use filament_exact::{EffectiveId, Integer, IntegerInterval, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+#[cfg(test)]
+use fsl_semantics::check::package_of_source_rows;
 use fsl_semantics::check::{
-    package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
-    SourceRowOperation, SourceRowParameter,
+    source_identity, source_type_node_key, SourceRowField, SourceRowObject, SourceRowOperation,
+    SourceRowParameter,
 };
 use fsl_semantics::model::domain_package::{DomainPackage, ValueTypeRef};
 use ix_trace_rs::implements;
@@ -416,23 +418,20 @@ impl BarePackage<'_> {
                 supertypes.push(input_text(native, name)?);
             }
             input_work(native, 1)?;
-            if !by_unit.contains_key(&position) {
+            if let std::collections::btree_map::Entry::Vacant(entry) = by_unit.entry(position) {
                 let source_document = input_text(native, identity)?;
                 if let Some(native) = native {
                     native
                         .storage(1, std::mem::size_of::<UnitRows>())
                         .map_err(|_| SourceReadFailure::Stopped)?;
                 }
-                by_unit.insert(
-                    position,
-                    UnitRows {
-                        identity: String::new(),
-                        source_document,
-                        objects: Vec::new(),
-                        rows: Vec::new(),
-                        nodes: Vec::new(),
-                    },
-                );
+                entry.insert(UnitRows {
+                    identity: String::new(),
+                    source_document,
+                    objects: Vec::new(),
+                    rows: Vec::new(),
+                    nodes: Vec::new(),
+                });
             }
             let unit = by_unit
                 .get_mut(&position)
@@ -786,7 +785,7 @@ impl BarePackage<'_> {
             let node = &row.structural_node;
             let mut fields = Vec::new();
             for (name, value_type, presence) in direct_fields_in(
-                &types,
+                types,
                 &unit.identity,
                 &object.name,
                 row,
@@ -849,7 +848,7 @@ impl BarePackage<'_> {
                             break;
                         }
                     }
-                    let read = row_parameter_in(&types, parameter, clock, node, native)?;
+                    let read = row_parameter_in(types, parameter, clock, node, native)?;
                     match read {
                         Some(read) => {
                             input_room(native, &mut parameters)?;
@@ -889,7 +888,7 @@ impl BarePackage<'_> {
                         node,
                         &operation.identity,
                         name,
-                        &source_type_keys,
+                        source_type_keys,
                         native,
                     )?;
                     input_room(native, &mut object.operations)?;
@@ -1063,6 +1062,7 @@ fn source_object_declaration_keys_in(
 /// Read the unique FR-496 row for a source operation and rebuild its checked
 /// effect using the same declaration keys as the source model.
 #[implements("FR-940-AC-39")]
+#[cfg(test)]
 fn source_operation_effect(
     rows: Option<&[CheckedOperationEffectRow]>,
     document: &str,

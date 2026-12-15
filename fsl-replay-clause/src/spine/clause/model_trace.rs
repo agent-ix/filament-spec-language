@@ -585,7 +585,7 @@ pub fn run_package_behaviours(
                 max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
             },
             meter: accounting,
-            emit: emit,
+            emit,
         },
     })
     .map_err(|failure| Box::new(ClauseDisposition::Admit(failure)))?;

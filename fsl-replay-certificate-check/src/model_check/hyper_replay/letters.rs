@@ -16,7 +16,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::CallFailure;
-use filament_exact::{Cancel, EffectiveId, Meter, ObjectReference, Value};
+use filament_exact::{EffectiveId, Meter, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::hyper::{HyperSlot, ParameterBinding};
 use fsl_eval::model_subject::{AtomStop, ModelInstance};
@@ -54,7 +54,6 @@ pub(crate) enum LettersRefusal {
 pub(crate) struct ReplayLetters<'r, 'p, 's> {
     package: &'r SubjectPackage<'p>,
     clause: &'r CheckedHyperClause,
-    cancel: &'r Cancel,
     /// One system per trace variable, in quantifier order.
     systems: Vec<&'r ModelSystem<'s>>,
     /// Each component's subject bindings extended with the clause's literals.
@@ -82,7 +81,6 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
         evaluator: &dyn ModelEvaluator,
         clause: &'r CheckedHyperClause,
         systems: Vec<&'r ModelSystem<'s>>,
-        cancel: &'r Cancel,
     ) -> Result<Self, LettersRefusal> {
         if systems.len() != clause.quantifiers().len() {
             return Err(LettersRefusal::ComponentsMismatch);
@@ -154,7 +152,6 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
         Ok(Self {
             package,
             clause,
-            cancel,
             systems,
             bindings,
             overlapping,
@@ -324,7 +321,7 @@ mod tests {
     use super::*;
     use crate::certificate::subject::subject_input;
     use crate::spine::{self, ComposedUnit};
-    use filament_exact::{LimitKind, ValueType};
+    use filament_exact::{Cancel, LimitKind, ValueType};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
     };
@@ -515,9 +512,8 @@ mod tests {
         };
         let cancel = Cancel::new();
         let evaluator = subject_input(&package).evaluator;
-        let letters =
-            ReplayLetters::new(&package, evaluator, clause, vec![&first, &second], &cancel)
-                .expect("the letters admit");
+        let letters = ReplayLetters::new(&package, evaluator, clause, vec![&first, &second])
+            .expect("the letters admit");
         let bound = [instance(&first, clause, "a")];
         let initial = |system: &ModelSystem<'_>| {
             system.initial_states().expect("the initial state")[0].clone()
@@ -559,7 +555,6 @@ mod tests {
             subject_input(&package).evaluator,
             clause,
             vec![&only, &only],
-            &cancel,
         )
         .expect("the letters admit");
         let state = only.initial_states().expect("the initial state")[0].clone();
@@ -595,7 +590,6 @@ mod tests {
             subject_input(&package).evaluator,
             clause,
             vec![&own, &own],
-            &cancel,
         )
         .expect("the letters admit");
         let foreign = other.initial_states().expect("the initial state")[0].clone();
@@ -628,7 +622,6 @@ mod tests {
             subject_input(&package).evaluator,
             clause,
             vec![&only, &only],
-            &cancel,
         )
         .expect("the letters admit");
         let state = only.initial_states().expect("the initial state")[0].clone();
@@ -664,14 +657,12 @@ mod tests {
             package: &unit.package,
             read: None,
         };
-        let cancel = Cancel::new();
         let evaluator = subject_input(&package).evaluator;
         let refusal = ReplayLetters::new(
             &package,
             evaluator,
             clause,
             vec![&fixed_system, &created_system],
-            &cancel,
         )
         .err();
         assert!(
@@ -689,7 +680,6 @@ mod tests {
             evaluator,
             clause,
             vec![&fixed_system, &fixed_system],
-            &cancel,
         )
         .is_ok());
     }

@@ -39,7 +39,6 @@ pub(crate) use fsl_replay_base::certificate::simulation::vocabulary;
 use fsl_replay_base::proof_result::failed_step::UndeterminedStepExt as _;
 pub use vocabulary::{CertifiedEdge, CertifiedPosition, SimulationCertificate};
 
-use filament_checked::model::refinement::CheckedRefinement;
 use filament_exact::{Cancel, LimitKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::PackageModelInput;
@@ -62,7 +61,7 @@ use crate::certificate::closure::{
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
-use crate::refinement::failure::{StepVerdict, Taken, Undetermined};
+use crate::refinement::failure::{StepVerdict, Undetermined};
 use crate::refinement::map::EvalFailure;
 use crate::refinement::package::{read_package_refinement, PackageRefinement};
 use crate::refinement::protocol_system::{

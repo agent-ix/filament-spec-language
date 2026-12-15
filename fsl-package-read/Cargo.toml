@@ -52,6 +52,8 @@ tempfile = "3.27.0"
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+# FR-063's seam probe supplies this cfg through RUSTFLAGS to exercise NodeKind.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)"] }
 
 [lints.clippy]
 all = "deny"

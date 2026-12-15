@@ -82,24 +82,6 @@ pub(super) fn admit_objects(
 /// The locus member an object-environment entry refusal names.
 const OBJECT_ENVIRONMENT: &str = "object-environment";
 
-/// The record of `failure` when it is `admit_objects`'s refusal of the
-/// object environment -- caller input, refused before any charge, that a
-/// caller maps to its own typed input refusal -- and `None` for any other
-/// call admission failure. The refusal's locus names its member by string, so
-/// this reader is the one place that string is matched.
-#[ix_trace_rs::string_edge]
-pub(super) fn object_environment_refusal(
-    failure: &CallAdmissionFailure,
-) -> Option<&AdmissionRecord> {
-    match failure {
-        CallAdmissionFailure::Refused(CallAdmissionRecord {
-            record,
-            locus: CallAdmissionLocus::Member { name, index: None },
-        }) if name == OBJECT_ENVIRONMENT => Some(record),
-        CallAdmissionFailure::Refused(_) | CallAdmissionFailure::Incomplete(_) => None,
-    }
-}
-
 fn refused(reference: &ObjectReference, field: Option<&str>) -> CallFailure {
     let mut fields = BTreeMap::from([("object", reference.object().as_str().to_owned())]);
     if let Some(field) = field {

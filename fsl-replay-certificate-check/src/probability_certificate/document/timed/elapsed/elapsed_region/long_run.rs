@@ -249,6 +249,7 @@ impl Frame {
     /// Retain an independently reached physical Ready without replacing its
     /// clock tuple by a region representative. The corner is only geometry.
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[cfg(test)]
     fn at_point(
         timed: &TimedSystem<'_, '_>,
         actual: &TimedState,
@@ -1199,10 +1200,7 @@ impl SourceGraph {
         let urgent = budget.urgent(timed, &node.frame.state)?;
         let invariants = budget.invariants(timed, &node.frame.state)?;
         budget.work(invariants.len())?;
-        if !urgent && invariants.is_empty() {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(urgent || !invariants.is_empty())
     }
 
     /// Check source-complete Bellman bounds and a proper selected routing
@@ -2467,6 +2465,7 @@ fn potential_physical_choices_at_point(
     "FSpec-FR-725-AC-18",
     "FSpec-FR-725-AC-20"
 )]
+#[cfg(test)]
 fn current_physical_choices_at_point(
     point: &TimedState,
     templates: &[PhysicalChoice],
@@ -2752,7 +2751,7 @@ fn physical_templates_with<'steps, Post>(
                             )
                         {
                             budget.reserve_vector(&mut posts, 1)?;
-                            posts.push(copy_post(*step, budget)?);
+                            posts.push(copy_post(step, budget)?);
                         }
                     }
                 }

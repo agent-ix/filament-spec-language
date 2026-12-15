@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A closed source operation. Only the producer selects the package binding.
 
+#[cfg(any(test, feature = "fsl-package"))]
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 

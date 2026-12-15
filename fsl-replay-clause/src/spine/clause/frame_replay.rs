@@ -210,7 +210,7 @@ pub(crate) fn replay_frame(
     sources.extend(compiled.checked.libraries().iter().cloned());
     let run = CompiledRun {
         consequent_limits: None,
-        packages: packages,
+        packages,
         model_limits: limits.spine.model,
         provisions: Provisions {
             snapshots: &documents,

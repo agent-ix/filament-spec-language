@@ -87,21 +87,6 @@ impl Frame {
         Ok(held.replace(value))
     }
 
-    /// Restore the exact slot saved by a let/query/case continuation.
-    pub(super) fn restore(
-        &mut self,
-        slot: usize,
-        value: Option<Value>,
-    ) -> Result<(), InternalFault> {
-        let held = self
-            .locals
-            .get_mut(slot)
-            .ok_or_else(|| fault("evaluation-local-slot-unresolved"))?;
-        *held = value;
-        self.provenance[slot] = false;
-        Ok(())
-    }
-
     /// The absent-parameter provenance of a native local value.
     pub(super) fn is_absent(&self, slot: usize) -> Result<bool, InternalFault> {
         self.provenance

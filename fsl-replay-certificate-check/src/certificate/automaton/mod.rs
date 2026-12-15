@@ -21,7 +21,7 @@ pub(crate) mod error {
     pub(crate) use fsl_eval::automaton::AutomatonError;
 }
 pub(crate) use error::AutomatonError;
-pub(crate) use fsl_eval::automaton::{BoundedKind, BoundedState};
+pub(crate) use fsl_eval::automaton::BoundedKind;
 pub(crate) use fsl_eval::automaton::{Letter, StateId};
 pub(crate) use monitor::Monitor;
 pub(crate) use translate::{

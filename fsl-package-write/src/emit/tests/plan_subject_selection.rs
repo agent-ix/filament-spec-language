@@ -8,7 +8,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::*;
 use crate::emit::monitor_plan::carry_rows;
-use crate::emit::{emit_monitor_plan_over, MonitorPlanWire, TemporalBindingRows};
+use crate::emit::{emit_monitor_plan_over, MonitorPlanWire};
 
 /// The id the writer renames `id` to in these tests: a different package.
 fn renamed(id: &CheckedNodeId) -> CheckedNodeId {
@@ -78,7 +78,7 @@ fn rooted(selected: usize) -> Rooted {
     let rate = filament_exact::Rational::new(1_i64.into(), 500_i64.into()).unwrap();
     let zero = filament_exact::Rational::new(0_i64.into(), 1_i64.into()).unwrap();
     let wire_plan = MonitorPlanWire {
-        clause: &key,
+        clause: key,
         formula: &formula,
         counter: "counter",
         counter_width_bits: 12,
