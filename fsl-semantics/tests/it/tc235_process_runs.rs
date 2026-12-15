@@ -394,8 +394,8 @@ fn tc235_m10_field_and_supertype_references_name_object_or_value_types_only() {
 /// M10 runs 7 and 8: a relationship whose target end names a namespace, and
 /// a relationship owned by a state machine, refuse at their typed loci.
 ///
-/// Mutation used (derived by reading the relationship arm of
-/// `model/normalize.rs`, not executed): dropping the target-meaning check
+/// Mutation used (derived by reading the reader's relationship meaning
+/// checks, not executed): dropping the target-meaning check
 /// admits run 7; dropping the owner-meaning check admits run 8.
 #[trace("FSpec-TC-235", "FSpec-FR-208-AC-9")]
 #[trace("FR-056-AC-33")]

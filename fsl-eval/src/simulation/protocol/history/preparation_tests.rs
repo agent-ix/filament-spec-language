@@ -790,7 +790,7 @@ fn paid_unit_equality_copy_preserves_native_affine_and_compound_tables_at_bounds
         assert_eq!((nodes.len(), paths, copied_nodes), (39, 225, 0));
         // All held IDs are rebuilt before graph index insertion. Each rebuild
         // owes one setup plus five bounded steps per direct segment. The new
-        // work for direct Node copies is zero for this original fixture.
+        // work for direct Node copies is zero for this fixture.
         let added = u64::try_from(nodes.len() + 5 * paths + copied_nodes).unwrap();
         assert_eq!(added, 1_164);
 
@@ -824,7 +824,7 @@ fn paid_unit_equality_copy_preserves_native_affine_and_compound_tables_at_bounds
         }
         assert_eq!((heads, segments, text), (29, 104, 1093));
         // One head visit and one terminal visit per expanded node, plus each
-        // path segment, give162 visits. Native comparison bounds use twice
+        // path segment, give 162 visits. Native comparison bounds use twice
         // that structure count and the original UTF8 text bytes per entry.
         let structure = 2 * (2 * heads + segments);
         let next = u64::try_from(preceding.len() * structure * (structure + text)).unwrap();
@@ -926,9 +926,8 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                         // Inspect original fixture facts only AFTER the paid
                         // call: setup/cache warming cannot alter its ledger.
                         let (added, next) = required_graph_work(bare);
-                        // The original paid receipt predates held-ID funding;
-                        // preserve its exact base and add only the required
-                        // graph rebuild work derived above.
+                        // The fixed native/equality work and the independently
+                        // derived held-ID rebuild work make up this paid prefix.
                         assert_eq!(cause.consumed, 5_372_691 + added);
                         assert_eq!(cause.next_charge, filament_exact::Integer::from(next));
                         assert_eq!(

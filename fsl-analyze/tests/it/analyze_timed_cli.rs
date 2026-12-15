@@ -932,7 +932,7 @@ fn certified_delayed_send(item: &Value) -> &Value {
         .expect("an integer");
     let delay = Rational::new(numerator, denominator).expect("an exact delay");
     assert!(
-        delay >= Rational::from_integer(Integer::from(1)),
+        delay >= Rational::from_integer(Integer::from(1_i64)),
         "the send guard requires at least 1 ms: {item}"
     );
     step

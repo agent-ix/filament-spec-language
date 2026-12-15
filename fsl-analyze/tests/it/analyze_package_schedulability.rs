@@ -221,6 +221,17 @@ fn package_release_backing_admits_task_product_candidates() {
     );
     let request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
+    let mut source_request = request.clone();
+    source_request["request"]["items"] = json!([{"claim": "PairFp", "backend": "en-6"}]);
+    source_request["request"]
+        .as_object_mut()
+        .expect("source request members")
+        .remove("invocation");
+    let source = analyze(&ws.write(
+        "analyze-release-source.json",
+        source_request.to_string().as_bytes(),
+    ));
+    let source_document = source.document();
     let (_, bytes) = package_selection(&ws, &request["request"]);
     let package: Value = serde_json::from_slice(&bytes).expect("checked package JSON");
     let rows = package["schedulability_claims"]
@@ -385,6 +396,37 @@ fn package_release_backing_admits_task_product_candidates() {
         Ok(run) => format!("settled exit={} items={:?}", run.exit_code, run.items),
         Err(error) => format!("refused {error:?}"),
     };
+    assert_eq!(
+        *capture.candidates.borrow(),
+        ["en-6"],
+        "release_bindings={release_bindings:?}; package_run={settled}; captured claim {:?}, backend {:?}",
+        capture.claim.borrow(),
+        capture.backend.borrow()
+    );
+    let source_item = &source_document["items"][0];
+    eprintln!(
+        "RELEASE_SOURCE exit={} record={} exploration={} certificate_present={} task_search_present={} diagnostics={}",
+        source.exit,
+        source_item["record"],
+        source_item["exploration"],
+        source_item.get("certificate").is_some(),
+        source_item["record"].get("task_search").is_some(),
+        source_document["diagnostics"]
+    );
+    if let Ok(run) = &result {
+        if let Some(item) = run.items.first() {
+            eprintln!(
+                "RELEASE_PACKAGE exit={} record={} exploration={} certificate_present={} task_search_present={}",
+                run.exit_code,
+                item["record"],
+                item["exploration"],
+                item.get("certificate").is_some(),
+                item["record"].get("task_search").is_some()
+            );
+        } else {
+            eprintln!("RELEASE_PACKAGE exit={} item_count=0", run.exit_code);
+        }
+    }
     assert!(
         matches!(
             &result,
@@ -392,14 +434,9 @@ fn package_release_backing_admits_task_product_candidates() {
                 if pending.family
                     == fsl_analyze::analyze::document::PendingFamily::TaskProduct
         ),
-        "the named EN-6 item reaches the later task-product refusal: {settled}"
-    );
-    assert_eq!(
-        *capture.candidates.borrow(),
-        ["en-6"],
-        "release_bindings={release_bindings:?}; package_run={settled}; captured claim {:?}, backend {:?}",
-        capture.claim.borrow(),
-        capture.backend.borrow()
+        "the named EN-6 item reaches the later task-product refusal: {settled}; source_exit={}; source_record={}",
+        source.exit,
+        source_item["record"]
     );
 }
 
