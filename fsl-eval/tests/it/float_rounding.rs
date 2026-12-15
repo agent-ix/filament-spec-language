@@ -2,9 +2,7 @@
 //! FR-091-OQ-4, FR-148: a `Float64[mode]` type carries its rounding
 //! mode and the evaluator rounds `+` by it.
 
-#[macro_use]
-#[path = "support/cause_assertions.rs"]
-mod cause_assertions;
+use crate::cause_assertions;
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{

@@ -105,7 +105,7 @@ fn a_correction_derives_truth_from_its_own_evidence_and_leaves_the_corrected_res
     // The leaf at position 0 is false; the formula is true.
     assert_eq!(r1.truth, Some(Truth::True));
 
-    let r2 = run(&env, &correcting(&env, p, Valuation::False, &r1)).expect("a result");
+    let r2 = run(&env, &correcting(&env, p, Valuation::False, r1)).expect("a result");
     let r2 = r2.result();
     assert_eq!(r2.truth, Some(Truth::False));
     assert_eq!(r2.lineage, 1);
@@ -246,7 +246,7 @@ fn only_a_direct_changed_correction_of_the_latest_result_is_accepted() {
     let (env, p) = reach();
     let r1 = run(&env, &over(&env, p, Valuation::True)).expect("a result");
     let r1 = r1.result();
-    let r2 = run(&env, &correcting(&env, p, Valuation::False, &r1)).expect("a result");
+    let r2 = run(&env, &correcting(&env, p, Valuation::False, r1)).expect("a result");
     let r2 = r2.result();
     assert_eq!(r2.lineage, 1);
     assert_eq!(
@@ -258,31 +258,31 @@ fn only_a_direct_changed_correction_of_the_latest_result_is_accepted() {
         refused(&env, asked, cause, member, &[]);
     };
     // `r1` again, once `r2` is held.
-    let mut again = correcting(&env, p, Valuation::Missing, &r1);
+    let mut again = correcting(&env, p, Valuation::Missing, r1);
     again.ledger = Some(r2.ledger.clone());
     cause(&again, "predecessor-not-latest", "relation");
     // Another clause of the package.
     let other = reach().0.moved("recipe", "Other");
-    let mut elsewhere = correcting(&other, p, Valuation::False, &r1);
+    let mut elsewhere = correcting(&other, p, Valuation::False, r1);
     elsewhere.ledger = Some(r1.ledger.clone());
     refused(&other, &elsewhere, "predecessor-unknown", "relation", &[]);
     // Another trigger's identity: the ledger holds nothing under it.
-    let mut foreign = correcting(&env, p, Valuation::False, &r1);
+    let mut foreign = correcting(&env, p, Valuation::False, r1);
     foreign.origins = vec![origin("O2", "payload")];
     foreign.trigger = Some(id("O2"));
     cause(&foreign, "predecessor-unknown", "relation");
     // `r2`'s own evidence, unchanged.
-    let mut same = correcting(&env, p, Valuation::False, &r2);
+    let mut same = correcting(&env, p, Valuation::False, r2);
     same.ledger = Some(r2.ledger.clone());
     cause(&same, "unchanged-input", "relation");
     // No ledger.
-    let mut bare = correcting(&env, p, Valuation::Missing, &r2);
+    let mut bare = correcting(&env, p, Valuation::Missing, r2);
     bare.ledger = None;
     cause(&bare, "no-ledger", "ledger");
 
     // The refusals changed no held result: `r2` is still the latest, so a
     // correction of `r2` is lineage 2 and `r1`, `r2` read as they did.
-    let r3 = run(&env, &correcting(&env, p, Valuation::Missing, &r2)).expect("a result");
+    let r3 = run(&env, &correcting(&env, p, Valuation::Missing, r2)).expect("a result");
     let r3 = r3.result();
     assert_eq!(r3.lineage, 2);
     assert_eq!(

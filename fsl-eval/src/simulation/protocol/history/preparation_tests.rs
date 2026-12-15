@@ -88,13 +88,13 @@ fn with_bare_owners(
     )
     .expect("the actual checked source emits and strictly reads");
     let identities = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("original strict native identity rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )

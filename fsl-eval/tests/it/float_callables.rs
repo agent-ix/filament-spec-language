@@ -3,9 +3,7 @@
 //! `totalOrder` and `bitIdentical` calls and the float ordering operators,
 //! evaluated from source through the checked package.
 
-#[macro_use]
-#[path = "support/cause_assertions.rs"]
-mod cause_assertions;
+use crate::cause_assertions;
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{

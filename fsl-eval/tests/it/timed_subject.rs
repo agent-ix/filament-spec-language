@@ -397,7 +397,7 @@ fn model_request<'w>(
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits { max_candidates },
-            meter: meter,
+            meter,
             emit: fsl_package::EmitLimits::fixture(),
         },
     }
@@ -1980,7 +1980,7 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
     let at = |position: u64| {
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
         evaluate_timed_at(
-            &clause,
+            clause,
             &trace,
             TemporalPosition::new(position),
             &mut letters,
@@ -2076,7 +2076,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
             panic!("an untimed reading");
         };
         evaluate_at(
-            &evaluator_clause,
+            evaluator_clause,
             trace,
             TemporalPosition::new(position),
             &mut letters,
@@ -2257,7 +2257,7 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
                         loop_len: 1,
                     };
                     evaluate_at(
-                        &evaluator_clause,
+                        evaluator_clause,
                         untimed,
                         position,
                         &mut letters,
@@ -2265,7 +2265,7 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
                     )
                 } else {
                     evaluate_timed_at(
-                        &evaluator_clause,
+                        evaluator_clause,
                         &stamped,
                         position,
                         &mut letters,

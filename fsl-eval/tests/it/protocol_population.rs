@@ -476,7 +476,7 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
         .expect("missing lookup capture checked");
     let evaluation = fsl_eval::value::evaluate_protocol_slot(
         &package,
-        &capture.initializer(),
+        capture.initializer(),
         vec![Some(Value::Reference(reference))],
         observation.environment(),
         &mut filament_exact::Meter::new(METER),

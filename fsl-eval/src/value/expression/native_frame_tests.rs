@@ -152,13 +152,13 @@ pub(super) fn with_fixture(
     )
     .expect("strictly read this source package's actual emission");
     let identities = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("the actual joined identity rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
