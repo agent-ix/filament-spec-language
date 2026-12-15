@@ -1351,6 +1351,8 @@ fn check_safety<'a>(
         let mut run = Run {
             accounting,
             system: &system,
+            #[cfg(feature = "test-support")]
+            initial_counts: None,
             fairness: item.fairness(),
             reducer: Some(&system),
             item: &item,
@@ -2530,6 +2532,8 @@ impl ProtocolRun<'_> {
         let mut run = Run {
             accounting,
             system,
+            #[cfg(feature = "test-support")]
+            initial_counts: None,
             fairness: &fairness,
             reducer: (self.constraint.is_some() || self.partial_order)
                 .then_some(system as &dyn Reducer<ProtocolState<M>>),
@@ -2847,6 +2851,8 @@ fn check_reduced<'a>(
             let mut run = Run {
                 accounting: accounting.as_deref_mut(),
                 system: &system,
+                #[cfg(feature = "test-support")]
+                initial_counts: None,
                 fairness: item.fairness(),
                 reducer: Some(&system),
                 item: &item,
@@ -3944,6 +3950,9 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
 struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     system: &'r S,
+    /// Initial admission only. Physical reconstruction remains visible on the subject.
+    #[cfg(feature = "test-support")]
+    initial_counts: Option<(u64, u64)>,
     /// The item's fairness set over the subject, which every counterexample
     /// carries: empty for the deadlock-freedom item (FR-123, FR-212).
     fairness: &'r [<S::TransitionId as SubjectTransition>::Fairness],
@@ -4287,17 +4296,28 @@ where
             && self.instance_limited.is_empty()
     }
 
+    #[cfg(feature = "test-support")]
+    fn initial_counts(&self) -> (u64, u64) {
+        (
+            self.system.generated_model_initial_states(),
+            self.system.constructed_protocol_initial_states(),
+        )
+    }
+
     #[implements("FR-126-AC-26")]
     #[allow(
         clippy::needless_update,
         reason = "fsl-replay may be built with its test-support counts while this crate is not"
     )]
     fn stats(&self) -> RunStats {
+        #[cfg(feature = "test-support")]
+        let (generated_model_initial_states, constructed_protocol_initial_states) =
+            self.initial_counts.unwrap_or_else(|| self.initial_counts());
         RunStats {
             #[cfg(feature = "test-support")]
-            generated_model_initial_states: self.system.generated_model_initial_states(),
+            generated_model_initial_states,
             #[cfg(feature = "test-support")]
-            constructed_protocol_initial_states: self.system.constructed_protocol_initial_states(),
+            constructed_protocol_initial_states,
             product_states: widen(self.nodes.len()),
             product_edges: widen(self.edges),
             stutter_edges: widen(self.stutter_edges),
@@ -4978,6 +4998,12 @@ where
                 Ok::<_, Halt>((key, (state, permutation)))
             },
         );
+        // Include even the root that crossed the limit, before any recovery
+        // calls the initial iterator again to rebuild an expanded node.
+        #[cfg(feature = "test-support")]
+        {
+            self.initial_counts = Some(self.initial_counts());
+        }
         self.accounting = capture;
         self.fingerprint_key_inputs = attempts;
         let initial = initial.map_err(|refused| match refused {
