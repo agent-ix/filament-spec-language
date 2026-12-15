@@ -256,18 +256,22 @@ fn lowering_mixed_modes_and_unlisted_cross_evaluation_never_execute_host() {
         )
         .is_err());
     }
-    let (_, unlisted) = lower_fixture(
-        json!({"clause":"Low","cross_evaluate":{"initial":"unlisted.json","max_steps":1}}),
-    );
-    contents[1] = unlisted[1].clone();
-    assert!(super::specialized_run::execute(
-        &inputs(&files, &contents),
-        &files[1],
-        &contents[1],
-        &[],
-        Some(&host)
-    )
-    .is_err());
+    for path in ["unlisted.json", "../outside.json", "/outside.json"] {
+        let (_, unlisted) =
+            lower_fixture(json!({"clause":"Low","cross_evaluate":{"initial":path,"max_steps":1}}));
+        contents[1] = unlisted[1].clone();
+        assert!(
+            super::specialized_run::execute(
+                &inputs(&files, &contents),
+                &files[1],
+                &contents[1],
+                &[],
+                Some(&host)
+            )
+            .is_err(),
+            "{path}"
+        );
+    }
     assert_eq!(host.0.get(), 0);
 }
 
@@ -368,8 +372,8 @@ fn original_lowering_and_state_plan_captures_compare_complete_values() {
         (
             "run021",
             "run021.native",
-            "/synthesis/plan/steps/2/operation",
-            json!("inc"),
+            "/synthesis/plan/states/3/populations/0/objects/0/fields/value/value",
+            json!("5"),
         ),
         (
             "run021-refusal",
