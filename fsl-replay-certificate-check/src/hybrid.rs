@@ -679,7 +679,7 @@ impl HybridSettlement {
 
     /// Apply the existing registered-provider trust phase before retention.
     /// A shared uncertified proof returns the SAME result unchanged.
-    #[implements("FR-290-AC-18", "FR-290-AC-22")]
+    #[implements("FR-290-AC-22")]
     pub fn for_provider_party(mut self, party: fsl_route::ProviderParty) -> Result<Self, Self> {
         if party == fsl_route::ProviderParty::ThirdParty {
             if matches!(&self.value, TerminalValue::Shared(_))

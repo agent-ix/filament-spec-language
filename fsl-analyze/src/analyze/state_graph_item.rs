@@ -1307,6 +1307,7 @@ fn graph_method(read: &Run<'_, '_>) -> fsl_replay::StateGraphMethod {
     }
 }
 
+#[implements("FR-1051-AC-43")]
 fn graph_run_request<'r, 'p>(
     read: &'r Run<'_, 'p>,
     method: &'r fsl_replay::StateGraphMethod,

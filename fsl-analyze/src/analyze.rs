@@ -6434,6 +6434,7 @@ enum Overlay {
 #[implements("FR-237-AC-16")]
 #[implements("FR-144-AC-12")]
 #[implements("FR-255-AC-1")]
+#[implements("FR-289-AC-3")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
