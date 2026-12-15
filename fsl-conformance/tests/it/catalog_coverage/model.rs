@@ -82,15 +82,13 @@ fn reference(package: &CheckedPackage, clause: &str, name: &str, key: &str) -> O
     )
 }
 
-fn decide(
+fn observations(
     checked: &CheckedPackage,
-    bare: &BarePackage<'_>,
     name: &str,
     object: &ObjectReference,
     environment: &ObjectEnvironment,
-    expected: bool,
-) {
-    let facts = AdmittedObservations {
+) -> AdmittedObservations {
+    AdmittedObservations {
         usage: AdmissionUsage::default(),
         clause: checked
             .checked()
@@ -120,7 +118,18 @@ fn decide(
         result: None,
         created: Vec::new(),
         deleted: Vec::new(),
-    };
+    }
+}
+
+fn decide(
+    checked: &CheckedPackage,
+    bare: &BarePackage<'_>,
+    name: &str,
+    object: &ObjectReference,
+    environment: &ObjectEnvironment,
+    expected: bool,
+) {
+    let facts = observations(checked, name, object, environment);
     let clause = QualifiedName::unqualified(name).unwrap();
     let mut source_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
     let mut package_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
@@ -161,14 +170,22 @@ impl PopulationEnumerator<DeclarationKey> for Orders {
     }
 }
 
-#[test]
-#[trace("FR-940-AC-86", "FR-390-AC-11")]
-fn relationship_direction_and_field_cycles_use_different_edges() {
+fn with_orders(
+    declarations: &str,
+    run: impl FnOnce(
+        &CheckedPackage,
+        &BarePackage<'_>,
+        &ObjectReference,
+        &ObjectReference,
+        &ObjectEnvironment,
+    ),
+) {
     with_model(
         "relationship-navigation",
         |source| {
             format!(
                 "{source}
+{declarations}
 invariant Next using v on M::Order at current {{ present(self.outgoing) }}
 invariant Previous using v on M::Order at current {{ present(self.incoming) }}
 invariant Litter using v on M::Order at current {{ size(self.litter) = 0 }}
@@ -223,38 +240,119 @@ invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
                 RelationshipExtents::admit(types, navigation, extents, &mut populations, 1)
                     .unwrap();
             let environment = ObjectEnvironment::new(closure).with_extents(extents);
-            for (name, side, unique) in [
-                ("Next", EndSide::Source, true),
-                ("Previous", EndSide::Target, true),
-                ("Litter", EndSide::Source, false),
-            ] {
-                let key = checked.checked().state_clause(name).unwrap().identity();
-                let clause = bare.project_state_clause(key, name).unwrap();
-                let projection = clause.projection();
-                assert!(
-                    (0..projection.nodes.len()).any(|index| matches!(
-                        projection.kind(index),
-                        Some(NodeKind::Navigate { near, unique: flag, .. })
-                            if *near == side && *flag == unique
-                    )),
-                    "{name} near end and destination uniqueness"
-                );
-            }
-            let key = checked.checked().state_clause("NoLoop").unwrap().identity();
-            let clause = bare.project_state_clause(key, "NoLoop").unwrap();
+            run(checked, bare, &a, &b, &environment);
+        },
+    );
+}
+
+#[test]
+#[trace("FR-940-AC-86", "FR-390-AC-11")]
+fn relationship_direction_and_field_cycles_use_different_edges() {
+    with_orders("", |checked, bare, a, b, environment| {
+        for (name, side, unique) in [
+            ("Next", EndSide::Source, true),
+            ("Previous", EndSide::Target, true),
+            ("Litter", EndSide::Source, false),
+        ] {
+            let key = checked.checked().state_clause(name).unwrap().identity();
+            let clause = bare.project_state_clause(key, name).unwrap();
             let projection = clause.projection();
-            assert!((0..projection.nodes.len()).any(|index| matches!(
-                projection.kind(index),
-                Some(NodeKind::ReachesEnd { near: EndSide::Source, role, .. }) if role == "next"
-            )));
-            for (object, first) in [(&a, true), (&b, false)] {
-                for (clause, answer) in [
-                    ("Next", first),
-                    ("Previous", !first),
-                    ("Trail", first),
-                    ("NoLoop", first),
-                ] {
-                    decide(checked, bare, clause, object, &environment, answer);
+            assert!(
+                (0..projection.nodes.len()).any(|index| matches!(
+                    projection.kind(index),
+                    Some(NodeKind::Navigate { near, unique: flag, .. })
+                        if *near == side && *flag == unique
+                )),
+                "{name} near end and destination uniqueness"
+            );
+        }
+        let key = checked.checked().state_clause("NoLoop").unwrap().identity();
+        let clause = bare.project_state_clause(key, "NoLoop").unwrap();
+        let projection = clause.projection();
+        assert!((0..projection.nodes.len()).any(|index| matches!(
+            projection.kind(index),
+            Some(NodeKind::ReachesEnd { near: EndSide::Source, role, .. }) if role == "next"
+        )));
+        assert!((0..projection.nodes.len()).all(|i| projection.population_bound(i).is_none()));
+        for (object, first) in [(a, true), (b, false)] {
+            for (clause, answer) in [
+                ("Next", first),
+                ("Previous", !first),
+                ("Trail", first),
+                ("NoLoop", first),
+            ] {
+                decide(checked, bare, clause, object, environment, answer);
+            }
+        }
+    });
+}
+
+#[test]
+#[trace("FR-380-AC-7", "FR-940-AC-86", "TC-1054")]
+fn bounded_walks_refuse_before_the_first_charge_even_if_skipped() {
+    with_orders(
+        "bound OrdersBound on M::orders [2]
+invariant SkipEnd using v on M::Order at current { true or reaches(self, self, next) }
+invariant SkipField using v on M::Order at current { true or reaches(self, self, trail) }",
+        |checked, bare, a, _, environment| {
+            let orders = model_key("orders");
+            let observed = |count| {
+                environment.clone().with_population_sizes(BTreeMap::from([(
+                    fsl_semantics::model::key::PopulationKey::from_declaration(&orders),
+                    count,
+                )]))
+            };
+            for name in ["NoLoop", "Trail", "SkipEnd", "SkipField"] {
+                let key = checked.checked().state_clause(name).unwrap().identity();
+                let term = bare.project_state_clause(key, name).unwrap();
+                let projection = term.projection();
+                assert_eq!(
+                    (0..projection.nodes.len())
+                        .filter_map(|i| projection.population_bound(i))
+                        .collect::<Vec<_>>(),
+                    [(&orders, 2)],
+                    "{name}"
+                );
+                decide(checked, bare, name, a, &observed(2), true);
+                for (instant, expected) in [("current", 3), ("pre", 4), ("post", 5)] {
+                    let mut facts = observations(
+                        checked,
+                        name,
+                        a,
+                        &observed(if instant == "current" { 3 } else { 2 }),
+                    );
+                    let mut other = facts.current.clone().unwrap();
+                    other.environment = observed(if instant == "post" { 2 } else { 4 });
+                    facts.pre = Some(other.clone());
+                    other.environment = observed(5);
+                    facts.post = Some(other);
+                    let clause = QualifiedName::unqualified(name).unwrap();
+                    let mut source_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+                    let mut package_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+                    let source = checked
+                        .evaluate_clause(&clause, &facts, &mut source_meter)
+                        .unwrap();
+                    let package = bare
+                        .evaluate_clause(&clause, &facts, &mut package_meter)
+                        .unwrap();
+                    for (answer, meter) in [(source, source_meter), (package, package_meter)] {
+                        let FamilyOutcome::Evaluated(Outcome::Refused(refusal)) =
+                            answer.evaluation.outcome
+                        else {
+                            panic!("{name} {instant}: {:?}", answer.evaluation.outcome);
+                        };
+                        assert_eq!(
+                            refusal,
+                            filament_exact::Refusal::CardinalityOutOfBound {
+                                violation: filament_exact::BoundViolation::AboveMaximum,
+                                kind: filament_exact::CollectionKind::Set,
+                                bound: filament_exact::CardinalityBound::new(0, 2).unwrap(),
+                                count: expected,
+                            },
+                            "{name} {instant}"
+                        );
+                        assert!(meter.admitted_charges().is_empty(), "{name} {instant}");
+                    }
                 }
             }
         },
