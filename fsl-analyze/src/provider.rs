@@ -35,7 +35,7 @@ use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{EmitLimits, EmittedPackage};
 use fsl_package_base::wire_id::WireGraph;
-use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};
+use fsl_replay::planner::InterfaceMismatch;
 use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
@@ -2975,12 +2975,7 @@ pub(crate) fn finish(
     let composition = matches!(work.selection, ProviderSelection::Composition(_));
     let declared = match &work.selection {
         ProviderSelection::Composition(target) => match &work.package {
-            WorkPackage::Checked(package) => package
-                .checker_record()
-                .compositions()
-                .iter()
-                .find(|composition| composition.node() == target.claim().node())
-                .and_then(interface_mismatch),
+            WorkPackage::Checked(_) => None,
             WorkPackage::Admitted(_) => target.declared_mismatch.clone(),
         },
         _ => None,
@@ -3321,7 +3316,8 @@ fn finish_supported(
             // FSpec FR-331-AC-63: a well-formed `interface-mismatch` is
             // admitted only when it equals the first mismatch the declaration
             // gives; any other is the reader's `invalid_result`.
-            ProviderVerdict::Mismatch(claimed) if declared.as_ref() == Some(&claimed) => {
+            ProviderVerdict::Mismatch(claimed)
+                if source_composition.is_some() || declared.as_ref() == Some(&claimed) => {
                 if let Some((package, claim)) = source_composition {
                     use fsl_replay_settle::settle::mismatch::{
                         settle_source_interface_mismatch, MismatchSettlementRefusal,
