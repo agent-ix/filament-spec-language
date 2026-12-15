@@ -72,6 +72,12 @@ pub mod cancellation_probe {
         Shortened(u64),
         /// Work consumed at the first ordinary protocol expansion.
         Expanding(u64),
+        /// Work consumed before diagnosing a rejected event.
+        Diagnosing(u64),
+        /// Work consumed before matching a rejected candidate.
+        Matching(u64),
+        /// A diagnostic charge was denied at this consumed prefix.
+        DiagnosticDenied(u64),
         /// Source binding enumeration begins.
         SourceInstances,
         /// Source replay of a selected instance begins.

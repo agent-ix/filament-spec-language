@@ -8,6 +8,14 @@ use super::{
 use fsl_eval::simulation::{protocol::ProtocolState, SubjectSystem};
 use ix_trace_rs::implements;
 
+#[cfg(feature = "test-support")]
+fn diagnostic_event(ledger: &super::PlanLedger, event: fn(u64) -> super::Event) {
+    let used = ledger
+        .meter()
+        .consumed(filament_exact::LimitKind::WorkUnits);
+    super::visit(event(used));
+}
+
 impl SuppliedStep {
     #[implements("FR-731-AC-3", "FR-941-AC-3")]
     pub(super) fn matches_transition(&self, transition: &ProtocolTransition) -> bool {
@@ -33,9 +41,13 @@ pub(super) fn stale_step<S, M: MemoryModel>(
             node,
             || {
                 attempted = true;
+                #[cfg(feature = "test-support")]
+                diagnostic_event(formula.ledger, super::Event::Diagnosing);
                 pay(formula.ledger, 1, 0)
             },
             |candidate, post| {
+                #[cfg(feature = "test-support")]
+                diagnostic_event(formula.ledger, super::Event::Matching);
                 pay(formula.ledger, 1, 0)?;
                 if !step.matches_transition(candidate) {
                     return Ok(false);
@@ -48,13 +60,21 @@ pub(super) fn stale_step<S, M: MemoryModel>(
             |stop| ReplayFault::expansion(stop, formula),
             ReplayFault::Accounting,
         );
+        // The evaluator retains the original denial before lowering it to
+        // an expansion stop. Neither that denial nor a failed observer charge
+        // may be displaced by cancellation at the next poll.
+        if let Some(stop) = system.model().finite_replay_stop() {
+            return Err(ReplayFault::Accounting(stop.clone()));
+        }
+        #[cfg(feature = "test-support")]
+        if matches!(&failure, Err(ReplayFault::Accounting(_))) {
+            diagnostic_event(formula.ledger, super::Event::DiagnosticDenied);
+        }
+        let failure = failure?;
         if attempted {
             poll(formula.ledger)?;
-            if let Some(stop) = system.model().finite_replay_stop() {
-                return Err(ReplayFault::Accounting(stop.clone()));
-            }
         }
-        if let Some((name, clause)) = failure? {
+        if let Some((name, clause)) = failure {
             pay(formula.ledger, 2, name.len().saturating_add(clause.len()))?;
             related = Some((name.to_owned(), clause.to_owned()));
         }

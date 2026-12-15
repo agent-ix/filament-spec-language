@@ -27,15 +27,24 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ) -> Result<Option<(&str, &str)>, E> {
         for (ordinal, instance) in &state.instances {
             for (path, thread) in &instance.threads {
-                let Rest::Node(node) = thread.rest else {
+                if thread.disposition != ProtocolThreadDisposition::Running {
                     continue;
+                }
+                let (node, after) = match thread.rest {
+                    Rest::Node(node) => (node, Cursor::Exit(node)),
+                    Rest::Await(wait) => {
+                        let awaited = self
+                            .program
+                            .awaited(wait)
+                            .map_err(ExpansionStop::from)
+                            .map_err(&stopped)?;
+                        (awaited.event, Cursor::Enter(awaited.then))
+                    }
+                    _ => continue,
                 };
                 let Some(clauses) = self.program.related.get(&node) else {
                     continue;
                 };
-                if thread.disposition != ProtocolThreadDisposition::Running {
-                    continue;
-                }
                 let text = self
                     .program
                     .text(node)
@@ -71,7 +80,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 path,
                                 node,
                             },
-                            Cursor::Exit(node),
+                            after,
                             &accesses,
                             &identities,
                             gathered,

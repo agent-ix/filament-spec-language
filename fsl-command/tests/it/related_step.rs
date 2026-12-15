@@ -5,40 +5,11 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::Path;
 
+#[path = "../support/related_fixture.rs"]
+mod fixture;
+
 fn compare_package(dir: &Path, expected: &Value, exit: u8) {
-    let mut request: Value =
-        serde_json::from_slice(&std::fs::read(dir.join("positive.json")).unwrap()).unwrap();
-    let handoff = tempfile::tempdir_in(dir).unwrap();
-    let directory = handoff
-        .path()
-        .file_name()
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_owned()
-        + "/compiled";
-    let selection = json!({"directory":directory});
-    let mut compile = json!({
-        "models":request["request"]["models"], "program":request["request"]["program"],
-        "handoff":{"directory":directory,"package_name":request["request"]["program"]["source"]["identity"],
-            "native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}}
-    });
-    if let Some(clocks) = request["request"].get("clocks") {
-        compile["clocks"] = clocks.clone();
-    }
-    let path = dir.join("compile.json");
-    std::fs::write(
-        &path,
-        serde_json::to_vec(&json!({"format":"native-compile/1","request":compile})).unwrap(),
-    )
-    .unwrap();
-    command::compile(&command::CompileRequest::new(&path)).expect("checked package");
-    let selection_members = request["request"].as_object_mut().unwrap();
-    selection_members.remove("program");
-    selection_members.remove("clocks");
-    request["request"]["package"] = selection;
-    let path = dir.join("package.json");
-    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let (_handoff, path) = fixture::compile(dir);
     let replay = command::analyze(&path, &crate::negotiation::Fr290, &Cancel::new())
         .expect("package replay");
     assert_eq!(replay.exit_code, exit, "{}", replay.value.as_value());
@@ -54,116 +25,46 @@ fn compare_package(dir: &Path, expected: &Value, exit: u8) {
 #[test]
 #[trace("FSpec-FR-051-AC-9")]
 fn prot_007_observed_send_requires_the_declared_relationship() {
-    let file = |name: &str| {
-        filament_specification::published_file(&format!(
-            "proposals/conformance-corpus-v1/fixtures/inputs/prot-025/{name}"
-        ))
-        .unwrap_or_else(|| panic!("missing {name}"))
-    };
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("positive.json"), file("positive.json")).unwrap();
-    let source = std::str::from_utf8(file("order.native")).unwrap();
-    let with_relationship = source
-        .replace("as (got: Ack) { true }", "as (got: Ack) { false }")
-        .replace(
-            "channel Order",
-            "relationship Owns = M::owns;\n channel Order",
-        );
-    let guarded = with_relationship.replace(
-        "as (placed: Ack) { placed.ok }",
-        "as (placed: Ack) related by Owns (k, k) { placed.ok }",
-    );
-    assert_ne!(source, with_relationship);
-    assert_ne!(with_relationship, guarded);
-
-    let mut model: Value = serde_json::from_slice(file("run-012-model.json")).unwrap();
-    let cell = model["types"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|ty| ty["identity"] == "ix://test/fill/Cell")
-        .unwrap();
-    let many = json!({"lower":0,"upper":2,"ordered":false,"unique":true});
-    let relationship = "ix://test/fill/relationship/Cell-owns-Cell";
-    cell["relationships"] = json!([{
-        "identity":relationship,"category":"structural","composite":false,"direction":"source-to-target",
-        "origin":{"source":{"sourceIdentity":"ix://test/fill/spec","path":"model.fspec","startLine":1,"startColumn":1}},
-        "sourceEnd":{"type":"ix://test/fill/Cell","role":"owner","multiplicity":many},
-        "targetEnd":{"type":"ix://test/fill/Cell","role":"owned","multiplicity":many}
-    }]);
-    std::fs::write(
-        dir.path().join("run-012-model.json"),
-        serde_json::to_vec(&model).unwrap(),
-    )
-    .unwrap();
-    let point = json!({"population":"ix://test/fill/cells","key":"c"});
-    for (program, related, admitted) in [
-        (&guarded, true, true),
-        (&with_relationship, false, true),
-        (&guarded, false, false),
-    ] {
-        std::fs::write(dir.path().join("order.native"), program).unwrap();
-        let mut start: Value = serde_json::from_slice(file("run-012-start.json")).unwrap();
-        let instances = if related {
-            vec![json!({"source":point,"target":point})]
+    for related in [true, false] {
+        let (dir, plain, guarded) = fixture::prepare(related, &crate::negotiation::Fr290);
+        for program in if related {
+            vec![&guarded]
         } else {
-            Vec::new()
-        };
-        start["relationships"] =
-            json!([{"relationship":relationship,"complete":true,"instances":instances}]);
-        std::fs::write(
-            dir.path().join("run-012-start.json"),
-            serde_json::to_vec(&start).unwrap(),
-        )
-        .unwrap();
-        if admitted {
-            let mut search: Value = serde_json::from_slice(file("positive.json")).unwrap();
-            search["request"]["documents"] = json!([{"file":"run-012-start.json"}]);
-            search["request"]["items"] = json!([{"claim":"Flow","kind":"temporal-satisfaction","temporal":{"item_kind":"deadlock-freedom"}}]);
-            let path = dir.path().join("search.json");
-            std::fs::write(&path, serde_json::to_vec(&search).unwrap()).unwrap();
-            let run = command::analyze(&path, &crate::negotiation::Fr290, &Cancel::new())
-                .expect("public send witness");
-            let witness = &run.value.as_value()["items"][0];
-            assert_eq!(run.exit_code, 10, "{witness}");
-            let prefix = &witness["counterexample"]["prefix"];
-            assert_eq!(prefix[0]["transition"]["node"], "Main/Placed", "{witness}");
-            let mut trace: Value = serde_json::from_slice(file("trace.json")).unwrap();
-            trace["prefix"] = json!([prefix[0]]);
-            std::fs::write(
-                dir.path().join("trace.json"),
-                serde_json::to_vec(&trace).unwrap(),
+            vec![&plain, &guarded]
+        } {
+            let admitted = related || program == &plain;
+            std::fs::write(dir.path().join("order.native"), program).unwrap();
+            let result = command::analyze(
+                &dir.path().join("positive.json"),
+                &crate::negotiation::Fr290,
+                &Cancel::new(),
             )
-            .unwrap();
+            .expect("the supplied trace reaches replay");
+            let item = &result.value.as_value()["items"][0];
+            let record = &item["record"];
+            if admitted {
+                assert_eq!(result.exit_code, 0, "related={related} {item}");
+                assert_eq!(record["result"], "proved", "{item}");
+                assert_eq!(record["steps"], 1, "{item}");
+            } else {
+                assert_eq!(result.exit_code, 20, "{item}");
+                assert_eq!(record["result"], "declined", "{item}");
+                assert_eq!(record["cause"]["kind"], "invalid-input", "{item}");
+                let diagnostic = &record["diagnostic"];
+                assert_eq!(diagnostic["code"], "invalid_runtime_input", "{item}");
+                assert_eq!(diagnostic["cause"], "invalid-value", "{item}");
+                assert_eq!(
+                    diagnostic["detail"],
+                    json!({"position":0,"node":"Main/Placed","relationship":"Owns"}),
+                    "{item}"
+                );
+            }
+            compare_package(dir.path(), record, result.exit_code);
         }
-        let result = command::analyze(
-            &dir.path().join("positive.json"),
-            &crate::negotiation::Fr290,
-            &Cancel::new(),
-        )
-        .expect("the supplied trace reaches replay");
-        let item = &result.value.as_value()["items"][0];
-        let record = &item["record"];
-        if admitted {
-            assert_eq!(result.exit_code, 0, "related={related} {item}");
-            assert_eq!(record["result"], "proved", "{item}");
-            assert_eq!(record["steps"], 1, "{item}");
-        } else {
-            assert_eq!(result.exit_code, 20, "{item}");
-            assert_eq!(record["result"], "declined", "{item}");
-            assert_eq!(record["cause"]["kind"], "invalid-input", "{item}");
-            let diagnostic = &record["diagnostic"];
-            assert_eq!(diagnostic["code"], "invalid_runtime_input", "{item}");
-            assert_eq!(diagnostic["cause"], "invalid-value", "{item}");
-            assert_eq!(
-                diagnostic["detail"],
-                json!({"position":0,"node":"Main/Placed","relationship":"Owns"}),
-                "{item}"
-            );
+        if !related {
+            stale_and_order_controls(dir.path(), &guarded);
         }
-        compare_package(dir.path(), record, result.exit_code);
     }
-    stale_and_order_controls(dir.path(), &guarded);
 }
 
 fn stale_and_order_controls(dir: &Path, guarded: &str) {
@@ -213,4 +114,91 @@ fn stale_and_order_controls(dir: &Path, guarded: &str) {
             json!({"position":0,"node":"Main/Placed","relationship":first}),
         );
     }
+}
+
+#[test]
+#[trace("FSpec-FR-051-AC-9")]
+fn awaited_receive_uses_the_matched_node_and_excludes_timeout() {
+    let (dir, plain, _) = fixture::prepare(false, &crate::negotiation::Fr290);
+    let dir = dir.path();
+    let prefix = plain.split_once("  receive Got").unwrap().0.replace(
+        "model M =",
+        "profile t1 = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =",
+    );
+    for name in ["search.json", "positive.json"] {
+        let path = dir.join(name);
+        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        request["request"]["clocks"] =
+            json!({"line-clock":{"kind":"event_position","sequence_authority":"caller-events"}});
+        std::fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
+    }
+    let source = format!(
+        r#"{prefix}  await Wait after Placed using t1 clock "line-clock" within [0,1]
+       match receive Got via Order of Placed as (got: Ack) {{ true }};
+       then sequence Accepted {{ event Block by Seller as (stuck: Boolean) {{ false }}; }}
+       timeout sequence Late {{ }}
+ }}
+ finish Done as (zz: Boolean) {{ true }};
+}}
+"#
+    );
+    let guarded = source.replace("as (got: Ack)", "as (got: Ack) related by Owns (k, k)");
+    let witness = |program: &str, step: &str| {
+        std::fs::write(dir.join("order.native"), program).unwrap();
+        let run = command::analyze(
+            &dir.join("search.json"),
+            &crate::negotiation::Fr290,
+            &Cancel::new(),
+        )
+        .expect("await witness");
+        let item = &run.value.as_value()["items"][0];
+        assert_eq!(run.exit_code, 10, "{item}");
+        let prefix = &item["counterexample"]["prefix"];
+        assert_eq!(prefix[1]["transition"]["step"], step, "{item}");
+        let mut trace: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("trace.json")).unwrap()).unwrap();
+        trace["prefix"] = json!([prefix[0], prefix[1]]);
+        trace
+    };
+    let replay = |program: &str, trace: &Value, refusal: Option<Value>| {
+        std::fs::write(dir.join("order.native"), program).unwrap();
+        std::fs::write(dir.join("trace.json"), serde_json::to_vec(trace).unwrap()).unwrap();
+        let run = command::analyze(
+            &dir.join("positive.json"),
+            &crate::negotiation::Fr290,
+            &Cancel::new(),
+        )
+        .expect("await replay");
+        let record = &run.value.as_value()["items"][0]["record"];
+        if let Some(detail) = refusal {
+            assert_eq!(run.exit_code, 20, "{record}");
+            assert_eq!(
+                record["diagnostic"],
+                json!({"code":"invalid_runtime_input","cause":"invalid-value","detail":detail}),
+                "{record}"
+            );
+        } else {
+            assert_eq!(run.exit_code, 0, "{record}");
+            assert_eq!(record["steps"], 2, "{record}");
+            assert_eq!(record["result"], "proved", "{record}");
+        }
+        compare_package(dir, record, run.exit_code);
+    };
+    let mut matched = witness(&source, "receive");
+    let node = &matched["prefix"][1]["transition"]["node"];
+    assert!(node.as_str().unwrap().ends_with("/Got"), "{node}");
+    replay(&source, &matched, None);
+    replay(
+        &guarded,
+        &matched,
+        Some(json!({"position":1,"node":node,"relationship":"Owns"})),
+    );
+    matched["prefix"][1]["post_state"]["key"] = json!("AA");
+    replay(&guarded, &matched, Some(json!({"position":1})));
+    let late = guarded.replace(
+        "sequence Late { }",
+        "sequence Late { receive Never via Order of Placed as (late: Ack) { false }; }",
+    );
+    let timeout = witness(&late, "timeout");
+    replay(&late, &timeout, None);
 }
