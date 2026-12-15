@@ -12,7 +12,7 @@ use super::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PendingPackageItem {
     /// The original index of the selected occurrence.
-    pub index: RequestIndex,
+    pub(super) index: RequestIndex,
     claim_name: Option<String>,
     scoped: bool,
 }
