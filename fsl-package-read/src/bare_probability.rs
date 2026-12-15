@@ -703,14 +703,7 @@ impl BarePackage<'_> {
         let ProbabilisticExact::Quantity { unit, magnitude } = &bound.value else {
             return Ok(None);
         };
-        let mut selected = None;
-        for root in context.roots {
-            context.work(1)?;
-            if context.equal(&root.model, subject)? && selected.replace(root).is_some() {
-                return Ok(None);
-            }
-        }
-        let Some(root) = selected else {
+        let Some(root) = self.probability_timed_root(subject, context)? else {
             return Ok(None);
         };
         let time_unit = context.key(&root.source.unit)?;

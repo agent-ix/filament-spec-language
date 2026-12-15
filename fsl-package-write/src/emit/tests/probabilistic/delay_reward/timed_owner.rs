@@ -1,0 +1,565 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Admitted timed probability owners, without a rebuilt source model.
+
+use super::*;
+use filament_checked::model::probabilistic::{Bound, BoundedMeasure, Event, ProbForm};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Cancel, Integer, Rational};
+use fsl_package_base::wire_id::WireGraph;
+use fsl_package_read::input_preparation::InputPreparation;
+use fsl_package_read::{ProbabilityReadFailure, TimedModelNodes};
+
+fn number(value: u64) -> Rational {
+    Rational::from_integer(Integer::from(value))
+}
+
+fn emitted(claims: &[&str], clocks: bool) -> (Arc<CheckedPackageV2>, Emission) {
+    let (document, unit) = timed_claims_source_in("time Config dense unit ms;", claims);
+    emitted_models(&unit, &[clock_document(&document, clocks)])
+}
+
+fn clock_document(document: &[u8], clocks: bool) -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(document).unwrap();
+    if clocks {
+        let clocked = crate::emit::tests::clock_places::clocked_document_with(false);
+        let clocked: Value = serde_json::from_slice(&clocked).unwrap();
+        let template = clocked["types"][1]["fields"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap();
+        for name in ["zebra", "alpha"] {
+            let mut field = template.clone();
+            let identity = format!("ix://example/config-version/ConfigVersion/{name}");
+            field["identity"] = json!(identity);
+            field["name"] = json!(name);
+            field["origin"]["generated"]["generatorIdentity"] = json!(identity);
+            field["origin"]["generated"]["inputIdentities"] = json!([identity]);
+            document["types"][1]["fields"]
+                .as_array_mut()
+                .unwrap()
+                .push(field);
+        }
+    }
+    wire_bytes(&document).unwrap()
+}
+
+fn emitted_models(unit: &[u8], documents: &[Vec<u8>]) -> (Arc<CheckedPackageV2>, Emission) {
+    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let package = check_linked_prepared(assemble_with_models(unit, &packages).unwrap())
+        .unwrap_or_else(|refusals| panic!("the timed claims check: {refusals:?}"));
+    let emission = emit_checked(&package).unwrap();
+    let mut evidence = read_evidence(&emission);
+    for document in documents {
+        evidence
+            .insert_domain_package_document(package_identity(document), document.as_slice())
+            .unwrap();
+    }
+    (admitted_of(read_with(&emission, &evidence)).0, emission)
+}
+
+fn two_models() -> (Arc<CheckedPackageV2>, Emission, Vec<Vec<u8>>) {
+    let first = clock_document(
+        &crate::emit::tests::timed_source::package_units_document(),
+        true,
+    );
+    // Distinct authored domain documents, with the same type/field/unit display names.
+    let second = String::from_utf8(first.clone())
+        .unwrap()
+        .replace("example/config-version", "example/other-config")
+        .into_bytes();
+    let documents = vec![first, second];
+    let unit = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile tm = \"filament.temporal.timed/v1\";\n\
+         profile t = \"filament.temporal.complete/v1\";\n\
+         model Left = {:?}; model Right = {:?};\n\
+         dimension Time; unit ms : Time = rational(1, 1);\n\
+         unit s : Time = rational(1000, 1) * ms;\n\
+         time Left dense unit ms; time Right dense unit s;\n\
+         probabilistic LeftHorizon using tm on Left under every scheduler on origin {{ probability >= 0.5 [ steps from holds(true) until holds(true) within 5 ms <= 2 ] }}\n\
+         probabilistic RightHorizon using tm on Right under every scheduler on origin {{ probability >= 0.5 [ steps from holds(true) until holds(true) within 5 s <= 2 ] }}\n\
+         probabilistic LeftClock using tm on Left over (c: Left::ConfigVersion) under every scheduler on origin {{ expected elapsed until holds(c.alpha >= 3 ms) <= 5 ms }}\n\
+         probabilistic RightClock using tm on Right over (c: Right::ConfigVersion) under every scheduler on origin {{ expected elapsed until holds(c.alpha >= 3 s) <= 5 s }}\n",
+        package_identity(&documents[0]), package_identity(&documents[1]),
+    );
+    let (admitted, emission) = emitted_models(unit.as_bytes(), &documents);
+    (admitted, emission, documents)
+}
+
+fn model_root<'a>(
+    bare: &crate::BarePackage<'_>,
+    roots: &'a [TimedModelNodes],
+    keys: &WireGraph,
+    identity: &str,
+) -> &'a TimedModelNodes {
+    let mut matching = roots.iter().filter(|root| {
+        bare.package().resolved_graph().nodes.iter().any(|node| {
+            keys.key(&node.node_id).unwrap() == keys.key(&root.model).unwrap()
+                && matches!(&node.owner, Some(filament_contract_model::CheckedNodeOwner::Model { identity: owner, .. }) if owner.as_ref() == identity)
+        })
+    });
+    let root = matching.next().expect("the declared timed model");
+    assert!(matching.next().is_none());
+    root
+}
+
+fn assert_pending(failure: ProbabilityReadFailure, expected: &str) {
+    let ProbabilityReadFailure::Form(fsl_package_read::BareClauseRefusal::Pending { fact, .. }) =
+        failure
+    else {
+        panic!("the exact pending form: {failure:?}");
+    };
+    assert_eq!(fact, expected);
+}
+
+#[trace("FR-940-AC-6", "FR-940-AC-39", "FR-230-AC-38")]
+#[test]
+fn timed_probability_horizons_do_not_borrow_a_foreign_or_ambiguous_time_source() {
+    let (admitted, emission, documents) = two_models();
+    prepared(&admitted, &emission, |bare, timed, keys, preparation| {
+        assert_eq!(timed.len(), 2);
+        let left = model_root(bare, timed, keys, &package_identity(&documents[0]));
+        let right = model_root(bare, timed, keys, &package_identity(&documents[1]));
+        assert_ne!(
+            keys.key(&left.model).unwrap(),
+            keys.key(&right.model).unwrap()
+        );
+        assert_ne!(
+            keys.key(&left.source.unit).unwrap(),
+            keys.key(&right.source.unit).unwrap()
+        );
+        let mut reversed = timed.to_vec();
+        reversed.reverse();
+        for roots in [timed, reversed.as_slice()] {
+            for (name, expected) in [("LeftHorizon", left), ("RightHorizon", right)] {
+                let occurrence = occurrence(bare, name);
+                let form = bare
+                    .probability_claim_form(&occurrence, roots, keys, preparation)
+                    .unwrap();
+                assert_eq!(
+                    form.time_unit,
+                    Some(keys.key(&expected.source.unit).unwrap())
+                );
+                let (claim, _) = fsl_semantics::check::package_claim(form);
+                let ProbForm::Probability {
+                    event:
+                        Event::Compare {
+                            measure:
+                                BoundedMeasure::Steps {
+                                    within,
+                                    timed_within,
+                                    ..
+                                },
+                            bound,
+                        },
+                    ..
+                } = claim.form()
+                else {
+                    panic!("a steps measure")
+                };
+                assert_eq!(*within, 0);
+                assert_eq!(timed_within.as_ref(), Some(&number(5)));
+                assert_eq!(bound, &Bound::AtMost(number(2)));
+            }
+        }
+        let occurrence = occurrence(bare, "LeftHorizon");
+        let duplicate = [left.clone(), left.clone()];
+        for roots in [std::slice::from_ref(right), duplicate.as_slice(), &[]] {
+            assert_pending(
+                bare.probability_claim_form(&occurrence, roots, keys, preparation)
+                    .unwrap_err(),
+                "probabilistic-measure-horizon",
+            );
+        }
+    });
+}
+
+#[trace("FR-940-AC-6", "FR-940-AC-39", "FR-230-AC-32", "FR-230-AC-38")]
+#[test]
+fn a_package_root_clock_predicate_does_not_borrow_a_foreign_place() {
+    let (admitted, emission, documents) = two_models();
+    prepared(&admitted, &emission, |bare, timed, keys, preparation| {
+        let left = model_root(bare, timed, keys, &package_identity(&documents[0]));
+        let right = model_root(bare, timed, keys, &package_identity(&documents[1]));
+        for name in ["LeftClock", "RightClock"] {
+            let occurrence = occurrence(bare, name);
+            let form = bare
+                .probability_claim_form(&occurrence, timed, keys, preparation)
+                .unwrap();
+            let (claim, _) = fsl_semantics::check::package_claim(form);
+            let ProbForm::MeanTime { until, .. } = claim.form() else {
+                panic!("an elapsed target")
+            };
+            let [part] = until.clock_parts().unwrap() else {
+                panic!("one convex part")
+            };
+            assert_eq!(part.clocks().len(), 1);
+            assert_eq!(part.clocks()[0].bound(), &number(3));
+            assert_eq!(part.data().unwrap().package_claim(), Some(&occurrence));
+        }
+        // Deliberately altered offered projections are NOT called admitted wires.
+        let mut crossed = timed.to_vec();
+        let selected = crossed
+            .iter_mut()
+            .find(|root| root.model == left.model)
+            .unwrap();
+        for place in &mut selected.clock_places {
+            place.model = right.model.clone();
+        }
+        let occurrence = occurrence(bare, "LeftClock");
+        assert_pending(
+            bare.probability_claim_form(&occurrence, &crossed, keys, preparation)
+                .unwrap_err(),
+            "probabilistic-clock-predicate",
+        );
+
+        // In the actual wire, make the left root list one genuine right-model place.
+        let mut value = wire(&emission);
+        let position = |id: &CheckedNodeId| {
+            let expected = keys.key(id).unwrap();
+            keys.keys().iter().position(|key| key == &expected).unwrap()
+        };
+        let root_index = position(&left.metadata.node_id);
+        let foreign_index = position(&right.clock_places[0].metadata.node_id);
+        let nodes = value["semantic_graph"]["nodes"].as_array_mut().unwrap();
+        let order: Vec<_> = nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| (node["node_id"].clone(), &keys.keys()[index]))
+            .collect();
+        let foreign_place = nodes[foreign_index]["node_id"].clone();
+        let root = &mut nodes[root_index];
+        let places = root["body"]["members"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|member| member["name"] == "clock_places")
+            .unwrap();
+        let old_place = places["value"]["members"][0]["target"].clone();
+        places["value"]["members"][0]["target"] = foreign_place.clone();
+        let dependency = root["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|dependency| **dependency == old_place)
+            .unwrap();
+        *dependency = foreign_place;
+        // Keep the emitter's canonical dependency order before the timed-owner gate.
+        root["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .sort_by(|left, right| {
+                let key = |id: &Value| order.iter().find(|(node, _)| node == id).unwrap().1;
+                key(left).cmp(key(right))
+            });
+        let mut ordered: Vec<filament_contract_model::CheckedSemanticNodeV2> =
+            serde_json::from_value(Value::Array(nodes.clone())).unwrap();
+        crate::emit::timed_order::order_timed_aggregates(&mut ordered, bare.package().source_map())
+            .unwrap();
+        assert_eq!(
+            crate::emit::timed_order::first_out_of_order(&ordered, bare.package().source_map()),
+            Ok(None)
+        );
+        // A declared root retains its identity when its aggregate is reordered.
+        assert!(ordered[root_index].declaration.is_some());
+        assert_eq!(
+            crate::emit::timed_model_node_id(
+                &crate::emit::StructuralIds::default(),
+                &mut crate::wire_id::StructuralKeys::default(),
+                &ordered[root_index],
+            )
+            .unwrap(),
+            ordered[root_index].node_id
+        );
+        value["semantic_graph"]["nodes"] = serde_json::to_value(ordered).unwrap();
+        let mut evidence = read_evidence(&emission);
+        for document in &documents {
+            evidence
+                .insert_domain_package_document(package_identity(document), document.as_slice())
+                .unwrap();
+        }
+        let refused = refusal_summary(read_v2(
+            &wire_bytes(&value).unwrap(),
+            library(),
+            V2ReadLimits::fixture(),
+            &evidence,
+        ));
+        assert_eq!(
+            refused,
+            (
+                "InvalidPackage".to_owned(),
+                "Some(TimedNodeReference)".to_owned(),
+                format!("/semantic_graph/nodes/{foreign_index}/body/members/0")
+            )
+        );
+    });
+}
+
+fn prepared<R>(
+    admitted: &CheckedPackageV2,
+    emission: &Emission,
+    check: impl FnOnce(
+        &crate::BarePackage<'_>,
+        &[TimedModelNodes],
+        &WireGraph,
+        &mut InputPreparation<'_>,
+    ) -> R,
+) -> R {
+    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let identities =
+        crate::emit::identity_rows::identity_rows(emission, admitted, &mut budget).unwrap();
+    let witness = crate::emit::equality_reader::equality_witness(emission, admitted, &mut budget)
+        .expect("the original admitted unit witness");
+    let equality = crate::ReadEqualityRows::read(&witness.to_bytes(admitted).unwrap(), admitted)
+        .expect("strictly read equality and source-unit rows");
+    let bare = crate::BarePackage::new(admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let cancel = Cancel::new();
+    let mut preparation = InputPreparation::new(
+        Some(&mut budget),
+        &cancel,
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "timed-model-input",
+        },
+    );
+    let graph = admitted.resolved_graph();
+    let keys = WireGraph::try_with_operand_rows_native(
+        graph.nodes.iter().map(|node| &node.node_id),
+        &graph.operand_rows,
+        &mut preparation,
+    )
+    .unwrap();
+    let timed = TimedModelNodes::from_admitted_funded(admitted, &mut preparation).unwrap();
+    check(&bare, &timed, &keys, &mut preparation)
+}
+
+fn occurrence(bare: &crate::BarePackage<'_>, name: &str) -> OccurrenceKey {
+    let selected = crate::AnalysisView::claim_name(bare, name).expect("the admitted claim");
+    OccurrenceKey::new(
+        bare.node_key(&selected.declaration).unwrap(),
+        filament_exact::Origin::new(
+            filament_exact::Role::new("claim"),
+            selected.occurrence.ordinal,
+        ),
+    )
+}
+
+#[trace("FR-940-AC-39", "FR-186-AC-12", "FR-186-AC-16", "FR-230-AC-38")]
+#[test]
+fn timed_probability_horizons_select_the_admitted_model_owner() {
+    let (admitted, emission) = emitted(&[
+        "unit s : Time = rational(1000, 1) * ms;",
+        "reward cost on ConfigVersion::attemptUpdate = 1;",
+        "probabilistic Steps using tm on Config under Steady on origin { probability >= 0.5 [ steps from holds(true) until holds(true) within 5 ms <= 2 ] }",
+        "probabilistic Seconds using tm on Config under Steady on origin { probability >= 0.5 [ steps from holds(true) until holds(true) within 0.005 s <= 2 ] }",
+        "probabilistic Elapsed using tm on Config under Steady on origin { probability >= 0.5 [ elapsed from holds(true) until holds(true) within 5 ms <= 3 ms ] }",
+        "probabilistic Accumulate using tm on Config under Steady on origin { probability >= 0.5 [ accumulate cost from holds(true) until holds(true) within 5 ms <= 2 ] }",
+        "probabilistic Fraction using tm on Config under Steady on origin { mean of (fraction holds(true) over [0, 5 ms]) >= 0.1 }",
+        "probabilistic MeanTime using tm on Config under Steady on origin { expected elapsed until holds(true) <= 3 ms }",
+        "probabilistic QuantileElapsed using tm on Config under Steady on origin { quantile 0.5 of (elapsed from holds(true) until holds(true) within 5 ms) <= 3 ms }",
+    ], false);
+    prepared(&admitted, &emission, |bare, timed, keys, preparation| {
+        let [root] = timed else {
+            panic!("one timed owner")
+        };
+        let unit = bare.node_key(&root.source.unit).unwrap();
+        for name in [
+            "Steps",
+            "Seconds",
+            "Elapsed",
+            "Accumulate",
+            "Fraction",
+            "MeanTime",
+            "QuantileElapsed",
+        ] {
+            let occurrence = occurrence(bare, name);
+            let form = bare
+                .probability_claim_form(&occurrence, timed, keys, preparation)
+                .unwrap();
+            assert_eq!(form.occurrence, occurrence);
+            assert_eq!(form.time_unit.as_ref(), Some(&unit));
+            let (claim, _) = fsl_semantics::check::package_claim(form);
+            assert_eq!(
+                claim.subject().package.identity,
+                config_version_unit::PACKAGE_IDENTITY
+            );
+            match (name, claim.form()) {
+                (
+                    "Steps" | "Seconds",
+                    ProbForm::Probability {
+                        event:
+                            Event::Compare {
+                                measure:
+                                    BoundedMeasure::Steps {
+                                        within,
+                                        timed_within,
+                                        ..
+                                    },
+                                bound,
+                            },
+                        ..
+                    },
+                ) => {
+                    assert_eq!(*within, 0);
+                    assert_eq!(timed_within.as_ref(), Some(&number(5)));
+                    assert_eq!(bound, &Bound::AtMost(number(2)));
+                }
+                (
+                    "Elapsed",
+                    ProbForm::Probability {
+                        event:
+                            Event::Compare {
+                                measure: BoundedMeasure::Elapsed { within, .. },
+                                bound,
+                            },
+                        ..
+                    },
+                ) => {
+                    assert_eq!(within, &number(5));
+                    assert_eq!(bound, &Bound::AtMost(number(3)));
+                }
+                (
+                    "Accumulate",
+                    ProbForm::Probability {
+                        event:
+                            Event::Compare {
+                                measure:
+                                    BoundedMeasure::Accumulate {
+                                        reward,
+                                        within,
+                                        timed_within,
+                                        ..
+                                    },
+                                bound,
+                            },
+                        ..
+                    },
+                ) => {
+                    assert_eq!(reward.as_str(), "cost");
+                    assert_eq!(*within, 0);
+                    assert_eq!(timed_within.as_ref(), Some(&number(5)));
+                    assert_eq!(bound, &Bound::AtMost(number(2)));
+                }
+                ("Fraction", ProbForm::MeanOfFraction { fraction, .. }) => {
+                    assert_eq!(fraction.window(), 0);
+                    assert_eq!(fraction.timed_window(), Some(&number(5)));
+                }
+                ("MeanTime", ProbForm::MeanTime { bound, .. }) => {
+                    assert_eq!(bound, &Bound::AtMost(number(3)));
+                }
+                (
+                    "QuantileElapsed",
+                    ProbForm::Quantile {
+                        q,
+                        measure: BoundedMeasure::Elapsed { within, .. },
+                        threshold,
+                    },
+                ) => {
+                    assert_eq!(
+                        q,
+                        &Rational::new(Integer::from(1_u64), Integer::from(2_u64)).unwrap()
+                    );
+                    assert_eq!(within, &number(5));
+                    assert_eq!(threshold, &Bound::AtMost(number(3)));
+                }
+                _ => panic!("the exact timed form for {name}: {:?}", claim.form()),
+            }
+        }
+    });
+}
+
+#[trace("FR-940-AC-39", "FR-940-AC-67", "FR-230-AC-32")]
+#[test]
+fn a_package_root_clock_predicate_reads_the_selected_timed_place() {
+    let (admitted, emission) = emitted(&[
+        "probabilistic Zebra using tm on Config over (c: Config::ConfigVersion) under Steady on origin { expected elapsed until holds(c.zebra >= 3 ms) <= 5 ms }",
+        "probabilistic Alpha using tm on Config over (c: Config::ConfigVersion) under Steady on origin { expected elapsed until holds(c.alpha >= 3 ms) <= 5 ms }",
+    ], true);
+    prepared(&admitted, &emission, |bare, timed, keys, preparation| {
+        let [root] = timed else {
+            panic!("one timed owner")
+        };
+        assert_eq!(root.clock_places.len(), 2);
+        let mut actual_clocks = Vec::new();
+        for (name, field) in [("Zebra", "zebra"), ("Alpha", "alpha")] {
+            let occurrence = occurrence(bare, name);
+            let form = bare
+                .probability_claim_form(&occurrence, timed, keys, preparation)
+                .unwrap();
+            assert!(form.over_node.is_some());
+            assert_eq!(
+                form.time_unit,
+                Some(bare.node_key(&root.source.unit).unwrap())
+            );
+            let (claim, _) = fsl_semantics::check::package_claim(form);
+            let ProbForm::MeanTime { bound, until } = claim.form() else {
+                panic!("a timed mean")
+            };
+            assert_eq!(bound, &Bound::AtMost(number(5)));
+            let [part] = until.clock_parts().expect("a package clock predicate") else {
+                panic!("one convex part")
+            };
+            let data = part.data().expect("the actual data predicate");
+            assert!(data.body().is_none());
+            assert_eq!(data.package_claim(), Some(&occurrence));
+            assert!(data.package_node().is_some());
+            let [constraint] = part.clocks() else {
+                panic!("one actual clock constraint")
+            };
+            let index = root.clock_places.iter().position(|place| {
+                matches!(place.path.as_slice(), [fsl_package_read::ClockPathStep::Field(name)] if name == field)
+            }).expect("the original declared field");
+            assert_eq!(
+                constraint.clock(),
+                filament_checked::model::timed::ClockId::from_index(index)
+            );
+            assert_eq!(
+                constraint.op(),
+                filament_checked::model::task::ClockOp::GreaterOrEqual
+            );
+            assert_eq!(constraint.bound(), &number(3));
+            assert!(constraint.via().is_empty());
+            assert!(constraint.slots().is_empty());
+            assert_eq!(constraint.parameter(), None);
+            assert!(constraint.binding().is_none());
+            actual_clocks.push(constraint.clock());
+        }
+        assert_ne!(actual_clocks[0], actual_clocks[1]);
+        assert!(actual_clocks.contains(&filament_checked::model::timed::ClockId::from_index(1)));
+    });
+}
+
+#[trace("FR-940-AC-6", "FR-940-AC-39", "FR-940-AC-67")]
+#[test]
+fn a_package_root_clock_predicate_requires_its_joined_identity_witness() {
+    let (admitted, emission) = emitted(&[
+        "probabilistic Clock using tm on Config over (c: Config::ConfigVersion) under Steady on origin { expected elapsed until holds(c.alpha >= 3 ms) <= 5 ms }",
+    ], true);
+    prepared(&admitted, &emission, |bare, timed, keys, preparation| {
+        let occurrence = occurrence(bare, "Clock");
+        let form = bare
+            .probability_claim_form(&occurrence, timed, keys, preparation)
+            .unwrap();
+        assert_eq!(form.occurrence, occurrence);
+        let without = crate::BarePackage::new(&admitted);
+        assert!(matches!(
+            without.probability_claim_form(&occurrence, timed, keys, preparation),
+            Err(ProbabilityReadFailure::Form(
+                fsl_package_read::BareClauseRefusal::Selection(
+                    fsl_package_read::BareSelectionFailure::Identity(
+                        fsl_package_read::IdentityWitnessRefusal::Missing
+                    )
+                )
+            ))
+        ));
+    });
+}
