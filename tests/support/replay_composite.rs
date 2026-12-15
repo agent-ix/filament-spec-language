@@ -4,7 +4,7 @@
 
 use crate::composition_fixture::{compose, ComposedUnit};
 use crate::replay_execution::{
-    declaration_key, name, parameter, request, spine, typed_input, AUTHORITY, IDENTITY,
+    name, parameter, request, spine, typed_input, AUTHORITY, IDENTITY,
     MODEL_PROFILE, PROFILE,
 };
 use crate::replay_jobs::replay;

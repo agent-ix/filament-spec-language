@@ -83,8 +83,6 @@ pub(crate) mod composite_site;
 pub(crate) mod operator_parity;
 pub(crate) mod parity_identity;
 pub(crate) use fsl_replay_certificate_check::execute::recompile;
-#[cfg(test)]
-pub(crate) use recompile::{spine_run_count, run_spine_with_temporal_selections_and_execution_points, SpineUnit};
 pub(crate) use fsl_replay_certificate_check::execute::recompile::{
     recompile, request_limits, Declaring, Recompiled,
 };

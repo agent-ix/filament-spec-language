@@ -20,7 +20,7 @@ pub(crate) fn replay(
 }
 
 pub(crate) fn test_output_owner(
-    wire: &ReplayRequestWire,
+    _wire: &ReplayRequestWire,
 ) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         // Output preparation is funded independently of the replay's kernel

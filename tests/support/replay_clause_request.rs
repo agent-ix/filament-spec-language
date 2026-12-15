@@ -10,15 +10,13 @@ pub(crate) use crate::temporal_fixture::{
     document_ref_and_bytes, source,
 };
 use fsl_replay_spine::spine::{
-    default_accounting, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput,
-    SpineLimits,
+    ClauseRunRequest, ClauseRunSelection,
 };
 use fsl_semantics::model::observation::{
-    ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits, SelectedAnchor,
+    ClauseSelection, ClauseSelectionInput, DocumentRef, SelectedAnchor,
     SelectedObject,
 };
 use serde_json::json;
-use std::collections::BTreeMap;
 
 pub(crate) fn config_version_request(selection: ClauseRunSelection) -> ClauseRunRequest {
     let (unit, packages) = config_version_unit_and_packages();

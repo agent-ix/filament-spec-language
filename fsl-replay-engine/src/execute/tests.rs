@@ -13,7 +13,6 @@ use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity};
-use fsl_model_intake::package_input;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 use crate::replay_execution::{
@@ -22,13 +21,12 @@ use crate::replay_execution::{
 };
 
 use super::recompile::{
-    check_recorded_modes, locate_refinement_internals, noop_parse_call_count,
+    check_recorded_modes, noop_parse_call_count,
     reset_noop_parse_calls,
 };
 use super::*;
 use fsl_replay_base::limits::spine_limits::LimitAboveReader;
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::request::StateEnvironment;
 use fsl_replay_base::result::{InputSettlement, WitnessSettlement};
 use crate::scalar::{ScalarOutcome, ValueIdentity};

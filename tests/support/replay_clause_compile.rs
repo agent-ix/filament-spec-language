@@ -4,7 +4,7 @@
 use crate::clause_request_fixture::source;
 use crate::composition_fixture::ComposedUnit;
 use crate::nodes_fixture::unit_and_packages;
-use fsl_replay_spine::spine::{CompileRefusal, DependencyInput, SpineLimits};
+use fsl_replay_spine::spine::{DependencyInput, SpineLimits};
 // Keep the oracle where the private fixture's actual package input is owned.
 // Original refusals remain typed refusals; only a successful public S4 emission
 // reaches the strict formatted-package comparison.
