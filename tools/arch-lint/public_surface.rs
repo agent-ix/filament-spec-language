@@ -769,9 +769,6 @@ fn write_refrozen_inventory(
     workspace_root: &Path,
     observed: &Unused,
 ) -> Result<RefreezeSummary, String> {
-    if observed.len() > CORRECTED_UNUSED_LIMIT {
-        return Err(format!("public-surface: corrected unused total {} exceeds authorized limit {CORRECTED_UNUSED_LIMIT}; metadata was not written", observed.len()));
-    }
     let test_only = observed
         .values()
         .filter(|reason| **reason == TEST_ONLY_REASON)
@@ -806,8 +803,19 @@ fn write_refrozen_inventory(
     if frozen.active != frozen.origin
         || additions != authorized
         || !frozen.active.is_subset(&observed_keys)
+        || observed.len() > CORRECTED_UNUSED_LIMIT
     {
-        return Err("public-surface: unattributed inventory change outside the authorized 27 glob overcounts; metadata was not written".into());
+        let mut message = format!("public-surface: unattributed inventory change outside the authorized 27 glob overcounts; unused={} cap={CORRECTED_UNUSED_LIMIT}; metadata was not written\n", observed.len());
+        for key in &additions {
+            writeln!(message, "NEW\t{key}\t{}", observed[key]).expect("String write");
+        }
+        for key in frozen.active.difference(&observed_keys) {
+            writeln!(message, "REMOVED\t{key}").expect("String write");
+        }
+        for key in authorized.difference(&additions) {
+            writeln!(message, "MISSING_AUTHORIZED\t{key}").expect("String write");
+        }
+        return Err(message);
     }
     let mut baseline = String::from(SNAPSHOT_HEADER);
     baseline.push_str(CORRECTED_INVENTORY);
