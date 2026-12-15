@@ -633,6 +633,7 @@ pub fn read_analyze_record(
             ModelCheckLimit::MaxStates,
             ModelCheckLimit::MaxTransitions,
             ModelCheckLimit::MaxAutomatonStates,
+            ModelCheckLimit::SpillMemoryBytes,
         ]
         .into_iter()
         .find(|limit| limit.as_str() == reached.limit && limit.setting() == reached.setting)
@@ -644,6 +645,11 @@ pub fn read_analyze_record(
                 },
             )
         })?;
+        // FR-126: an absent ceiling selects in-memory search. Zero cannot
+        // be the configured ceiling of an admitted EN-1 spill stop.
+        if limit == ModelCheckLimit::SpillMemoryBytes && reached.value == 0 {
+            return Err(fault("/cause/value", EntryCause::InvalidValue));
+        }
         result.record = TerminalRecord::incomplete(
             fsl_foundation::RequestIndex::new(index),
             result.backend.clone(),
@@ -1779,6 +1785,112 @@ fn assemble(
         limit_reached,
         task_search: rest.task_search,
     })
+}
+
+#[cfg(test)]
+mod analyze_spill {
+    use super::*;
+    use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn record() -> Value {
+        json!({
+            "settled_by": "result", "backend": "en-1", "result": "incomplete",
+            "cause": {
+                "kind": "limit-reached", "limit": "spill_memory_bytes",
+                "setting": "model_check.spill_memory_ceiling_bytes", "value": 1024
+            }
+        })
+    }
+
+    fn read(value: &Value) -> Result<ResultEntry, ResultEntryRefusal> {
+        read_analyze_record(
+            value,
+            7,
+            "temporal-satisfaction",
+            ProviderParty::FirstParty,
+            false,
+        )
+    }
+
+    #[test]
+    #[trace("FR-255-AC-12")]
+    fn restores_the_native_spill_limit_and_original_byte_ceiling() {
+        let entry = read(&record()).expect("admitted EN-1 spill stop");
+        let facts = entry.limit_reached.unwrap();
+        assert_eq!(facts.limit, "spill_memory_bytes");
+        assert_eq!(facts.setting, "model_check.spill_memory_ceiling_bytes");
+        assert_eq!(facts.value, 1024);
+        assert_eq!(facts.required, None);
+        assert_eq!(entry.record.value().category().as_str(), "incomplete");
+        assert_eq!(entry.record.value().category().exit_code(), 22);
+        assert!(matches!(
+            entry.record.value(),
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::SpillMemoryBytes,
+                value: 1024,
+                required: None
+            })
+        ));
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34")]
+    fn refuses_mismatched_spill_pairs_and_malformed_cause_members() {
+        for (member, value, pointer, cause) in [
+            (
+                "setting",
+                json!("model_check.max_states"),
+                "/cause/limit",
+                EntryCause::UnsupportedFeature {
+                    feature: "model_check.max_states".to_owned(),
+                },
+            ),
+            (
+                "limit",
+                json!("max_states"),
+                "/cause/limit",
+                EntryCause::UnsupportedFeature {
+                    feature: "model_check.spill_memory_ceiling_bytes".to_owned(),
+                },
+            ),
+            ("value", json!(0), "/cause/value", EntryCause::InvalidValue),
+            (
+                "value",
+                json!(MAX_COUNT + 1),
+                "/cause/value",
+                EntryCause::InvalidValue,
+            ),
+            (
+                "value",
+                json!("1024"),
+                "/cause/value",
+                EntryCause::WrongValueKind,
+            ),
+            (
+                "extra",
+                json!(true),
+                "/cause/extra",
+                EntryCause::UnknownMember,
+            ),
+            (
+                "required",
+                json!("1"),
+                "/cause/required",
+                EntryCause::UnsupportedFeature {
+                    feature: "statistical prerequisite limits".to_owned(),
+                },
+            ),
+        ] {
+            let mut malformed = record();
+            malformed["cause"][member] = value;
+            let refusal = read(&malformed).unwrap_err();
+            assert_eq!(refusal.item_index, 7);
+            assert_eq!(refusal.pointer, pointer, "{malformed}");
+            assert_eq!(refusal.cause, cause, "{malformed}");
+        }
+    }
 }
 
 #[cfg(test)]
