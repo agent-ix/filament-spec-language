@@ -153,7 +153,7 @@ impl TaskProductTraceReplayRefusal {
 
 /// A release alias need not be the name under which time was declared.
 /// Resolve one checked declaration without consulting the producer's plan.
-#[implements("FR-249-AC-18")]
+#[implements("FR-249-AC-18", "FR-237-AC-16")]
 fn timed_release_model<'a>(
     declarations: impl ExactSizeIterator<Item = (&'a str, &'a str)> + Clone,
     model: &'a str,
