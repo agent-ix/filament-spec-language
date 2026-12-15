@@ -2509,22 +2509,6 @@ fn admitted_universal_hyper(hyper: &filament_checked::model::hyper::CheckedHyper
     )
 }
 
-/// A package-route refusal that only says the admitted forms do not cover the
-/// request yet: the source settlement keeps its capability there. A denied
-/// native charge, a typed refusal or an internal fault is the request's own
-/// outcome and is never retried over the source.
-fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
-    match failure {
-        PackageRunError::Pending(_) => true,
-        PackageRunError::Input(form) => !matches!(
-            form,
-            fsl_eval::simulation::model::PendingPackageForm::World(failure)
-                if matches!(failure.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(_))
-        ),
-        _ => false,
-    }
-}
-
 /// The outcome of [`over_admitted_package`].
 pub(super) enum AdmittedAttempt<R> {
     /// The package settlement ran to its outcome.
@@ -2586,7 +2570,7 @@ fn settle_over_admitted_package<R>(
                 });
             match settled {
                 Ok(value) => AdmittedAttempt::Settled(Ok(value)),
-                Err(failure) if admitted_forms_do_not_cover(&failure) => {
+                Err(failure) if input_refusal::admitted_forms_do_not_cover(&failure) => {
                     AdmittedAttempt::Fallback(protocol_ordinals)
                 }
                 Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),

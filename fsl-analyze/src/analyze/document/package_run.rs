@@ -4734,6 +4734,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
 
 /// The typed refusal of a package whose model-check input meets a form the
 /// package route does not read.
+#[implements("FR-531-AC-69")]
 fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
     match refusal {
         PendingPackageForm::Form { form, node } => PackageRunError::Pending(Box::new(PendingPackageFamily {
@@ -4745,7 +4746,7 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
         PendingPackageForm::SourceModel(fault) if fault.operation_effect_cause().is_some() => {
             PackageRunError::SourceOperationEffect(fault)
         }
-        refusal @ (PendingPackageForm::World(_)
+        refusal @ (PendingPackageForm::World(_) | PendingPackageForm::ImportedUse(_)
         | PendingPackageForm::Task(_)
         | PendingPackageForm::Preparation(_)
         | PendingPackageForm::Model(_)

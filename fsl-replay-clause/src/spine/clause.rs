@@ -2062,6 +2062,8 @@ pub enum ValueInvariantsBatchFailure {
     /// The admitted package holds a model form the package route does not
     /// read yet.
     ModelInput(Box<ReplayPendingPackageForm>),
+    /// An imported operation clause could not resolve its consuming use.
+    ImportedUse(Box<fsl_package::UseSourceRefusal>),
     /// The original native input owner stopped before semantic preparation.
     Preparation(fsl_package::input_preparation::InputPreparationFailure),
     /// The original timed reader's declared-shape failure.
@@ -2110,16 +2112,17 @@ pub struct ReplayPendingPackageForm {
 }
 
 impl ValueInvariantsBatchFailure {
-    #[implements("FR-100-AC-8", "FR-940-AC-76", "FR-940-AC-67")]
+    #[implements("FR-100-AC-8", "FR-940-AC-76", "FR-940-AC-67", "FR-531-AC-69")]
     fn from_model_input(refusal: fsl_eval::simulation::model::PendingPackageForm) -> Self {
         use fsl_eval::simulation::model::PendingPackageForm as Pending;
         let refusal = match refusal {
+            Pending::ImportedUse(original) => return Self::ImportedUse(original),
             Pending::Preparation(original) => return Self::Preparation(*original),
             Pending::TimedProjection(original) => return Self::TimedProjection(original),
             other => other,
         };
         let kind = match &refusal {
-            Pending::Preparation(_) | Pending::TimedProjection(_) => {
+            Pending::ImportedUse(_) | Pending::Preparation(_) | Pending::TimedProjection(_) => {
                 unreachable!("the original reader failure returns directly")
             }
             Pending::Task(_) => ReplayPendingPackageFormKind::Task,
