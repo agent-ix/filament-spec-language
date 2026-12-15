@@ -395,6 +395,7 @@ pub(super) fn input_error(error: RunCause, pointer: &str) -> RunCause {
 /// Decode and validate the request-level selection before admitting sources.
 #[implements("FR-480-AC-2", "FR-1038-AC-2", "FR-1052-AC-17", "FSpec-FR-824-AC-2")]
 #[implements("FR-621-AC-31")]
+#[implements("FR-255-AC-59")]
 fn validated_plan_request(
     bytes: &[u8],
     overrides: &RequestOverrides<'_>,
