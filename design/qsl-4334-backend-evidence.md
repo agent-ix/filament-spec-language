@@ -27,8 +27,10 @@ existing corpus intake refusals. The selection file is an array, not a new
 native command request format.
 
 The adapter uses the public spine parse/select/check/package sequence
-already used by the runtime corpus adapter, with the caller's original
-stage limits and cancellation. It decodes the shared occurrence wires and
+already used by the runtime corpus adapter, with the original effective
+`CallerLimits`. One operation-local `Cancel` is created and borrowed across
+those stages, as in the existing runtime adapter; qualification supplies no
+caller cancellation token. It decodes the shared occurrence wires and
 calls the production exporter once for the complete ordered selection.
 It does not route a backend, evaluate a claim or generate implementation
 code. Source/check/emission failures retain their existing typed outcome.
@@ -57,6 +59,27 @@ selectors preserves corresponding ordered results; an unknown occurrence
 does not change siblings. A pure item with no referenced model element
 remains bound with an empty set. Full-output expected mutations must fail
 qualification even when the outer row status remains unchanged.
+
+A separate source-checked `Updated` postcondition fixture uses the existing
+exporter's ConfigVersion model with operation parameters `n` and `m`.
+Its object-only relation yields exactly two missing elements, population
+then operation frame, each retaining its owning model identity, with no
+partial binding array. Independently authored expectations check both;
+dropping either entry or reversing them must fail comparison. The fully
+bound companion retains the frame's declaring package/type, operation
+name, lexical function path, receiver and both parameter mappings. Mutating
+the function, receiver or one parameter's lexical value without changing
+`status: bound` must also fail comparison. These cases call the same
+production exporter as the bump/ParentOrder pair.
+
+The new pair is registered in the existing shared subject table and its
+executable-pair coverage. Controls select it through ordinary vector
+applicability and scope, then inspect both vector and capability settlement.
+Correct complete expected values pass; each independently authored wrong
+binding/refusal/occurrence value fails both settlements. An isolated direct
+adapter invocation does not establish this selection path. The existing
+`language/export` TLA+ route and Driver-owned `tool/generate` boundary stay
+distinct from this library binding-export operation.
 
 Replay controls reuse the existing request-file fixture and Witness reader,
 checking malformed transcript, verdict disagreement and substituted
