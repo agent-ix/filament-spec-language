@@ -64,7 +64,9 @@ fn check(
     });
 }
 
-#[trace("FR-940-AC-86", "FR-953-AC-2", "TC-2663")]
+/// TC-3311 exercises the admitted selector set of a presence quantifier.
+/// Standalone clock collection size has a separate admission boundary (QSL-4833).
+#[trace("FR-940-AC-86", "FR-953-AC-2", "TC-2663", "TC-3311")]
 #[test]
 fn checked_slot_quantifiers_test_actual_presence_on_both_routes() {
     check(

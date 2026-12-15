@@ -36,7 +36,8 @@ expectations below and compare ordered charges for scalar calls.
    Apply both presence quantifiers to the empty clock sequence and to
    two elements with only the first present, as in TC-2663. Inspect
    the admitted selector set's original place, owner and element type.
-   Separately check a standalone read of the clock selector set.
+   This case covers `filament.op.option.slots` as the domain of
+   `forall` and `exists`. QSL-4833 covers standalone clock collection size.
 5. Read a relationship in both directions, follow a field edge, upcast
    an object reference and call the overridden and base operations on
    their respective receivers. Include a dispatch whose foreign model
@@ -63,12 +64,14 @@ expectations below and compare ordered charges for scalar calls.
 4. The sole phase equals 0 and differs from 1. Forall and exists yield
    true and false on the empty sequence, false and true on the mixed one.
    The checked quantifier uses the original place, its receiver and
-   `Set<Integer>[0, 2]`. Checking rejects a standalone use at its operand
-   before package emission.
+   `Set<Integer>[0, 2]`.
 5. Navigation and reachability follow the declared end and field.
    Upcasting retains the bound reference. The override returns 7 and the
-   base operation returns 1. Unavailable foreign model locations yield
-   a typed dispatch refusal. History projects the selected concrete
+   base operation returns 1. A literal foreign body remains callable.
+   When foreign terms require missing locations, package projection returns
+   `Unsupported` at the linked function with `MissingOperationProjection`
+   naming `filament.op.model.dispatch_call` (QSL-4832).
+   History projects the selected concrete
    object type and field `last`. Enclosing execution refuses the history
    form (QSL-4826).
 6. Conversions retain their declared targets. Rounding −1.35 to one
