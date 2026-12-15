@@ -78,6 +78,24 @@ fn comparison(vector: &Vector, result: Execution) -> (VectorOutcome, CapabilityO
     )
 }
 
+fn schemas() -> (tempfile::TempDir, super::Schemas) {
+    let root = crate::test_support::tempdir();
+    let directory = root.path().join("proposals/checked-package-v2");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("schema.json"),
+        filament_specification::published_file("proposals/checked-package-v2/schema.json").unwrap(),
+    )
+    .unwrap();
+    let corpus = serde_json::from_slice(
+        filament_specification::published_file("proposals/conformance-corpus-v1/schema.json")
+            .unwrap(),
+    )
+    .unwrap();
+    let schemas = super::Schemas::new(root.path(), &corpus).unwrap();
+    (root, schemas)
+}
+
 fn lower_fixture(member: Value) -> (Vec<InputFile>, Vec<Vec<u8>>) {
     let source = br#"language "ix:native" edition "1-draft";
 profile t = "filament.temporal.event-position.false-extension/v1";
@@ -256,6 +274,7 @@ fn lowering_mixed_modes_and_unlisted_cross_evaluation_never_execute_host() {
 #[test]
 #[trace("FR-350-AC-32", "FR-350-AC-33", "FR-350-AC-35")]
 fn original_fixed_command_batch_preserves_refused_record_and_complete_summary() {
+    let (_fspec, schemas) = schemas();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus_subjects/monitor");
     let names = [
         ("run-011.native", InputKind::Source),
@@ -280,7 +299,20 @@ fn original_fixed_command_batch_preserves_refused_record_and_complete_summary() 
     let inputs = Inputs::read(&test_vector, &root).unwrap();
     let (file, bytes) = super::native_monitor::request(&inputs).unwrap().unwrap();
     let host = Host::default();
-    let run = || super::native_monitor::execute(&inputs, file, bytes, &[], Some(&host)).unwrap();
+    assert_eq!(file.path, "run-011-refusal-monitor.json");
+    assert!(!bytes.is_empty());
+    let run = || {
+        super::execute(
+            &test_vector,
+            &root,
+            &fsl_replay::CallerLimits::default(),
+            &[],
+            &schemas,
+            Some(&host),
+            &inputs,
+        )
+        .unwrap()
+    };
     let actual = run();
     assert_eq!(
         &*actual.actual, &expected,
@@ -316,6 +348,7 @@ fn original_fixed_command_batch_preserves_refused_record_and_complete_summary() 
 #[test]
 #[trace("FR-350-AC-77", "FR-350-AC-78", "FR-350-AC-79", "FR-350-AC-80")]
 fn original_lowering_and_state_plan_captures_compare_complete_values() {
+    let (_fspec, schemas) = schemas();
     let root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus_subjects/cohort-c");
     let host = Host::default();
@@ -389,21 +422,23 @@ fn original_lowering_and_state_plan_captures_compare_complete_values() {
             .map(|(_, _, bytes)| bytes)
             .collect::<Vec<_>>();
         let inputs = inputs(&files, &contents);
-        let index = files.len() - 1;
-        let run = || {
-            super::specialized_run::execute(
-                &inputs,
-                &files[index],
-                &contents[index],
-                &[],
-                Some(&host),
-            )
-            .unwrap()
-        };
         let expected: Value = serde_json::from_slice(
             &std::fs::read(root.join("stdout").join(format!("qsl4331-{name}.out"))).unwrap(),
         )
         .unwrap();
+        let test_vector = vector(vec![], expected.clone());
+        let run = || {
+            super::execute(
+                &test_vector,
+                &root,
+                &fsl_replay::CallerLimits::default(),
+                &[],
+                &schemas,
+                Some(&host),
+                &inputs,
+            )
+            .unwrap()
+        };
         let result = run();
         assert_eq!(
             &*result.actual, &expected,
@@ -431,6 +466,7 @@ fn original_lowering_and_state_plan_captures_compare_complete_values() {
 #[test]
 #[trace("FR-350-AC-80")]
 fn genuine_hybrid_producer_retains_the_shared_plan_wrapper_and_changed_byte_fails() {
+    let (_fspec, schemas) = schemas();
     let source=br#"language "ix:native" edition "1-draft";
 profile p = "filament.temporal.infinite-trace/v1";
 hybrid Tank using p {
@@ -458,8 +494,18 @@ synthesis Reach using p grammar Tank domain Lengths satisfies { Reach.final.mode
     let contents = [source.to_vec(), serde_json::to_vec(&request).unwrap()];
     let inputs = inputs(&files, &contents);
     let host = Host::default();
+    let test_vector = vector(vec![], Value::Null);
     let run = || {
-        super::specialized_run::execute(&inputs, &files[1], &contents[1], &[], Some(&host)).unwrap()
+        super::execute(
+            &test_vector,
+            Path::new("."),
+            &fsl_replay::CallerLimits::default(),
+            &[],
+            &schemas,
+            Some(&host),
+            &inputs,
+        )
+        .unwrap()
     };
     // No hybrid validator is registered in this host. Its genuine typed plan
     // output remains unsupported, rather than being confused with value synthesis.
