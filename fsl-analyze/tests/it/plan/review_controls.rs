@@ -210,7 +210,7 @@ fn certification_changes_both_plan_routes_and_blocks_only_the_dependent() {
                 assert_eq!(outcome.dispositions[0].1.evidence.as_deref(), Some("proof"));
                 assert_eq!(
                     record.value().certification(),
-                    Some(fsl_replay::proof_result::Certification::Trusted)
+                    Some(fsl_replay::Certification::Trusted)
                 );
                 assert!(record.value().inconclusive_cause().is_none());
             } else {
@@ -219,7 +219,7 @@ fn certification_changes_both_plan_routes_and_blocks_only_the_dependent() {
                     record.value().inconclusive_cause().unwrap().as_str(),
                     "proof-not-certified"
                 );
-                use fsl_replay::proof_result::{
+                use fsl_replay::{
                     Certification, InconclusiveCause, ReportedInconclusiveCause,
                 };
                 match record.value().inconclusive_cause().unwrap() {
