@@ -183,6 +183,33 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
             owner.unavailable_sources.timed_model_nodes()[1].model
         );
         let roots = owner.unavailable_sources.timed_model_nodes();
+        let source_object = &bare.supply().unwrap().identities.source_objects()[0].structural_node;
+        let imported = roots
+            .iter()
+            .find(|root| &root.model != source_object)
+            .unwrap();
+        let [published] = owner.time_sources.as_slice() else {
+            panic!("exactly the independent imported time source is published");
+        };
+        let mut identity_preparation = InputPreparation::new(Some(&mut budget), &cancel, locus());
+        for (actual, original) in [
+            (published.model_node(), &imported.model),
+            (published.unit_node(), &imported.source.unit),
+            (published.time_dimension(), &imported.time_dimension),
+        ] {
+            assert_eq!(
+                actual,
+                &owner
+                    .timed_keys
+                    .try_key_native(original, &mut identity_preparation)
+                    .unwrap()
+            );
+        }
+        assert_eq!(published.unit(), "s");
+        assert!(matches!(
+            published.source(),
+            filament_checked::model::temporal::TimeSourceKind::Dense
+        ));
         assert_eq!(
             roots[0]
                 .metadata
