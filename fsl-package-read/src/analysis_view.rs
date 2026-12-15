@@ -416,9 +416,9 @@ pub trait AnalysisView: sealed::Sealed {
         })
     }
 
-    /// The function's body node, semantic type and occurrences. When several
-    /// declarations share a Boolean expression, retain only the clause roles
-    /// anchored at this declaration in the admitted source map.
+    /// The function's body node, semantic type and occurrences. When a package
+    /// declares induction and several declarations share a Boolean expression,
+    /// retain the clause roles anchored at this declaration in the source map.
     #[implements("FR-940-AC-71", "FSpec-FR-347-AC-2")]
     fn value_function_clause(&self, function: &ValueFunction) -> Option<crate::ReaderFunctionBody> {
         use filament_contract_model::CheckedOccurrenceRole::{Claim, Declaration};
@@ -443,7 +443,11 @@ pub trait AnalysisView: sealed::Sealed {
             .filter(|occurrence| occurrence.role == Declaration)
             .nth(1)
             .is_some();
-        let owned = if shared {
+        let owned = if shared
+            && graph
+                .iter()
+                .any(|node| node.semantic_form.as_ref() == "induction")
+        {
             let declaration = package.source_map().iter().find(|row| {
                 row.node_id == function.node
                     && row.role == Declaration
