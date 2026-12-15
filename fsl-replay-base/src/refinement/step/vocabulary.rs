@@ -3,12 +3,11 @@
 //! checks that read and build them stay at the certificate rank.
 
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::ExpansionStop;
 use fsl_semantics::model::state::ModelState;
 
-use crate::certificate::simulation::vocabulary::ProtocolCandidate;
+use crate::certificate::simulation::vocabulary::{ConcreteTransition, ProtocolCandidate};
 use crate::model_check::counterexample::RefinementFailure;
 use crate::refinement::history::vocabulary::HistoryValues;
 
@@ -20,6 +19,8 @@ use crate::refinement::history::vocabulary::HistoryValues;
 pub struct RefinementPosition {
     /// The concrete state.
     pub concrete: ModelState,
+    /// Full protocol configuration, when the concrete model is a protocol projection.
+    pub concrete_protocol: Option<ProtocolCandidate>,
     /// The refinement's history values at it (FR-138).
     pub history: HistoryValues,
     /// The abstract states, sorted by state key.
@@ -83,7 +84,7 @@ pub struct ConcreteStep<'s> {
     /// The transition identity; `None` is the concrete terminal stutter step
     /// (ADR-018 SM-4), which is a `stutter` step whatever rows the
     /// refinement has (RS-6).
-    pub transition: Option<&'s ModelTransition>,
+    pub transition: Option<&'s ConcreteTransition>,
     /// The post-state, with the effect of the step that reached it.
     pub post: &'s ModelSimState,
 }

@@ -5,6 +5,7 @@ use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -59,6 +60,21 @@ pub enum StepArgument {
     /// The abstract parameter at this zero-based position; a `_` argument
     /// has no expression.
     Parameter(usize),
+}
+
+impl MappingRowRef {
+    #[implements("FR-072-AC-5")]
+    pub(crate) fn retained_bytes(&self) -> usize {
+        let size = |key: &DeclarationKey| key.package.len().saturating_add(key.node.len());
+        match self {
+            Self::Object { concrete_type } => size(concrete_type),
+            Self::Argument { operation, .. } => size(operation),
+            Self::Field { object_type, field } => size(object_type).saturating_add(size(field)),
+            Self::History { object_type, field, operation } => size(object_type)
+                .saturating_add(field.len())
+                .saturating_add(size(operation)),
+        }
+    }
 }
 
 /// The first check that rejected an abstract transition identity (RS-4).
@@ -187,6 +203,7 @@ pub enum RefinementFailure {
 
 /// FR-379's full observation label for protocol refinement refusal checks.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ObservationLabel {
     /// The alias-free FR-432 spelling of the protocol step class.
     pub step: String,
@@ -196,6 +213,7 @@ pub struct ObservationLabel {
 
 /// One field/value entry in an [`ObservationLabel`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ObservationField {
     /// The checked field name.
     pub field: String,

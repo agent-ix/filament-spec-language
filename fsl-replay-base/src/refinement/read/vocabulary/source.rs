@@ -77,8 +77,8 @@ impl StepMapping for CheckedStepRow {
     fn member_view(&self) -> StepMappingView<'_> {
         StepMappingView::Source(self)
     }
-    fn class(&self) -> &CheckedStepClass {
-        self.class()
+    fn class(&self) -> Option<&CheckedStepClass> {
+        Some(self.class())
     }
     fn target(&self) -> MappingTarget<'_> {
         match &self.target() {

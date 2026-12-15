@@ -6,7 +6,6 @@ use crate::refinement::protocol_system::{
 };
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::budget::Budget;
-use fsl_semantics::check::AbstractSide;
 use ix_trace_rs::implements;
 
 use crate::certificate::simulation::{find_declared, Declared, SimulationCertificateRequest};
@@ -14,10 +13,7 @@ use crate::execute::refusal::ReplayRefusal;
 use crate::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
-use crate::refinement::{
-    open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,
-    AbstractProtocolBinding, ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal,
-};
+use crate::refinement::{ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal};
 use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 
 /// The native claim and bindings from which refinement replay opens both
@@ -28,9 +24,6 @@ pub struct RefinementReplayRequest<'p, 'r> {
     pub cancel: &'r filament_exact::Cancel,
     /// The checked concrete package, refinement name and initial bindings.
     pub subject: SimulationCertificateRequest<'p>,
-    /// The native over-object and capacity bindings for a protocol abstract
-    /// side. The checker reads the protocol itself from its checked owner.
-    pub abstract_protocol_binding: Option<AbstractProtocolBinding>,
     /// The original replay's expansion and model-check ceilings.
     pub limits: ModelCheckLimits,
     /// The original item's retained-byte allowance. A borrowed allowance
@@ -123,33 +116,14 @@ fn with_world_accounted<R: ReplayCompletion>(
     stopped: impl FnOnce(ReachedLimit) -> R,
     read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
 ) -> Result<(R, Option<(u64, u64)>), ReplayRefusal> {
-    let opened = match refinement.abstract_side() {
-        AbstractSide::Model => open_systems_with_initial_limit(
-            refinement,
-            concrete,
-            abstract_world,
-            request.subject.abstract_initial.clone(),
-            request.limits.limits.max_states,
-        )
-        .map(|systems| read_opened(request, refinement, systems, read))
-        .map_err(ProtocolSystemsRefusal::Subject),
-        AbstractSide::Protocol { .. } => {
-            let binding = request.abstract_protocol_binding.as_ref().ok_or_else(|| {
-                ReplayRefusal::RefinementSubject(Box::new(ProtocolSystemsRefusal::Subject(
-                    SubjectRefusal::ProtocolAbstractSide,
-                )))
-            })?;
-            with_protocol_systems_with_initial_limit(
-                refinement,
-                concrete,
-                abstract_world,
-                request.subject.abstract_initial.clone(),
-                binding,
-                Some(request.limits.limits.max_states),
-                |systems| read_opened(request, refinement, systems, read),
-            )
-        }
-    };
+    let opened = crate::refinement::subject::with_bound_systems(
+        refinement,
+        concrete,
+        abstract_world,
+        &request.subject,
+        Some(request.limits.limits.max_states),
+        |systems| read_opened(request, refinement, systems, read),
+    );
     match opened {
         Ok(result) => return result,
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => {
@@ -206,9 +180,32 @@ fn read_opened<R: ReplayCompletion>(
     systems.abstract_system = systems
         .abstract_system
         .with_proof_bounds(&request.subject.concrete.proof_bounds);
+    if let Some(binding) = &request.subject.concrete_protocol_binding {
+        use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
+        use crate::model_check::replay::{refused, ModelTraceRefusal};
+        admit_capacity_rule(
+            &systems.concrete,
+            systems.concrete.input(),
+            &binding.protocol,
+            &binding.capacities,
+            &binding.memory,
+        )
+        .map_err(|refusal| {
+            refused(match refusal {
+                CapacityAdmissionRefusal::Protocol(error) => ModelTraceRefusal::Protocol(error),
+                CapacityAdmissionRefusal::NotSimulated(error) => {
+                    ModelTraceRefusal::NotSimulated(Box::new(error))
+                }
+            })
+        })?;
+    }
     systems.concrete.cancel_plan_with(request.cancel);
     systems.abstract_system.cancel_plan_with(request.cancel);
-    if let Some(protocol) = systems.abstract_protocol.as_ref() {
+    for protocol in systems
+        .abstract_protocol
+        .iter()
+        .chain(&systems.concrete_protocol)
+    {
         protocol_bound_replay_transitions(
             protocol,
             crate::certificate::timed_explore::widen(request.limits.limits.max_transitions),
@@ -235,8 +232,10 @@ fn read_opened<R: ReplayCompletion>(
     };
     let transitions = systems
         .abstract_protocol
-        .as_ref()
-        .map(|protocol| protocol_replay_transitions(protocol));
+        .iter()
+        .chain(&systems.concrete_protocol)
+        .map(protocol_replay_transitions)
+        .reduce(|(max, used), (_, additional)| (max, used.saturating_add(additional)));
     Ok((result, transitions))
 }
 
@@ -274,8 +273,9 @@ mod cancellation_tests {
                 abstract_initial: crate::refinement::AbstractInitial::Snapshots(vec![
                     world.abstract_initial()
                 ]),
+                concrete_protocol_binding: None,
+                abstract_protocol_binding: None,
             },
-            abstract_protocol_binding: None,
             limits: ModelCheckLimits::default(),
             retained: None,
         }

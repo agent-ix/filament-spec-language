@@ -101,8 +101,8 @@ pub enum AssumptionSelectedMember {
 /// One edge of a paired implementation/protocol path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PairedAssumptionStep {
-    /// The concrete model transition, or `None` for its terminal stutter.
-    pub concrete: Option<ModelTransition>,
+    /// The concrete model or protocol transition, or `None` for its terminal stutter.
+    pub concrete: Option<crate::certificate::simulation::vocabulary::ConcreteTransition>,
     /// The concrete post-state's canonical key.
     pub concrete_post: fsl_eval::simulation::StateKey,
     /// The protocol transition's canonical identity, or `None` for an

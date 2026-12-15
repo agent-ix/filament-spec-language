@@ -29,6 +29,8 @@ fn run_with(
 ) -> SafetyOutcome {
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -38,7 +40,6 @@ fn run_with(
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth,
             limits,
             retained: None,
@@ -53,7 +54,7 @@ fn run(world: &World) -> SafetyOutcome {
     run_with(world, ModelCheckLimits::default(), None, &Cancel::new())
 }
 
-fn violated(outcome: SafetyOutcome) -> TemporalCounterexample {
+fn violated(outcome: SafetyOutcome) -> TemporalCounterexample<fsl_replay::ConcreteTransition> {
     let SafetyOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the refinement is violated: {outcome:?}");
     };
@@ -61,7 +62,9 @@ fn violated(outcome: SafetyOutcome) -> TemporalCounterexample {
 }
 
 /// The operations of `counterexample`'s prefix, by name.
-fn operations(counterexample: &TemporalCounterexample) -> Vec<String> {
+fn operations(
+    counterexample: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
+) -> Vec<String> {
     let names = [
         "beginA", "beginB", "commitA", "commitB", "retryA", "retryB", "peek",
     ];
@@ -72,8 +75,15 @@ fn operations(counterexample: &TemporalCounterexample) -> Vec<String> {
             names
                 .iter()
                 .find(|name| {
-                    operation_identity_text(&key(CAS, &format!("Counter/{name}")))
-                        .is_ok_and(|text| text == step.transition.operation())
+                    operation_identity_text(&key(CAS, &format!("Counter/{name}"))).is_ok_and(
+                        |text| {
+                            text == step
+                                .transition
+                                .application()
+                                .expect("model step")
+                                .operation()
+                        },
+                    )
                 })
                 .map(|name| (*name).to_owned())
                 .expect("a step of the concrete model")
@@ -243,6 +253,8 @@ fn the_same_request_gives_the_same_outcome() {
 fn run_ring(world: &RingWorld) -> SafetyOutcome {
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -252,7 +264,6 @@ fn run_ring(world: &RingWorld) -> SafetyOutcome {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,

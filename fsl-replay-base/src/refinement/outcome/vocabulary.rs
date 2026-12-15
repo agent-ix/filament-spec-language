@@ -4,7 +4,7 @@
 
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::certificate::simulation::vocabulary::SimulationCertificate;
+use crate::certificate::simulation::vocabulary::{ConcreteTransition, SimulationCertificate};
 use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::outcome::{ModelCheckOutcome, RunStats};
 use crate::proof_result::refinement_values::Undetermined;
@@ -63,7 +63,7 @@ pub enum SafetyOutcome {
     /// a failed initial state or step, or an undefined mapping.
     Violated {
         /// The counterexample, its `refinement` member set.
-        counterexample: Box<TemporalCounterexample>,
+        counterexample: Box<TemporalCounterexample<ConcreteTransition>>,
         /// The run's counts.
         stats: RunStats,
     },
@@ -109,7 +109,7 @@ pub enum LivenessHalf {
     /// satisfies `F_A`, with no certificate, since the core has no checker
     /// for it (ADR-020 CT-4). A violation is a lasso whose failure is
     /// `Divergence` or `AbstractUnfair`.
-    Checked(ModelCheckOutcome),
+    Checked(ModelCheckOutcome<ConcreteTransition>),
     /// The second phase did not run (ADR-020 AX-5).
     Unsupported(UnavailabilityCause),
 }

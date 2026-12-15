@@ -8,9 +8,9 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey};
 use filament_exact::NodeKey;
-use fsl_package_read::BareWorld;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
 use fsl_package_read::refinement_view::RefinementRowRefusal;
+use fsl_package_read::BareWorld;
 use fsl_semantics::check::AbstractSide;
 
 /// Why no package refinement execution definition could be published.
@@ -109,7 +109,7 @@ pub enum Target<'a> {
 /// A concrete step class and its declared abstract target.
 pub struct RefinementPackageStep<'a> {
     /// The declared concrete operation or protocol step class.
-    pub class: CheckedStepClass,
+    pub class: Option<CheckedStepClass>,
     /// The abstract target written by this step row.
     pub target: Target<'a>,
     /// The original admitted concrete class spelling.
@@ -125,6 +125,14 @@ pub struct PackageRefinement<'a> {
     pub name: &'a str,
     /// The admitted concrete model package identity.
     pub concrete_model: String,
+    /// The clause owning the selected concrete protocol step declarations.
+    pub concrete_protocol: Option<NodeKey>,
+    /// Protocol declaration selected by the concrete rows.
+    pub concrete_protocol_name: Option<String>,
+    /// Authored fairness assumptions on concrete operations.
+    pub concrete_fairness: Vec<filament_semantic_value::fairness::FairnessConstraint>,
+    /// Authored fairness requirements on abstract operations.
+    pub abstract_fairness: Vec<filament_semantic_value::fairness::FairnessConstraint>,
     /// The admitted abstract model package identity.
     pub abstract_model: String,
     /// The population mappings in stored declaration order.
