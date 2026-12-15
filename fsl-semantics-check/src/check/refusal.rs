@@ -658,6 +658,18 @@ pub enum ProtocolAnchorCause {
         /// The model name's span.
         span: Span,
     },
+    /// FR-218: a model relationship target names several distinct exports.
+    /// `ambiguous_declaration`/`ambiguous-name`, at the whole target.
+    AmbiguousRelationshipExport {
+        /// The protocol-local relationship name.
+        relationship: String,
+        /// The model target exactly as written.
+        name: String,
+        /// Every distinct canonical export key, in key order, before kind filtering.
+        candidates: Vec<filament_checked::key::DeclarationKey>,
+        /// The whole model target's span.
+        span: Span,
+    },
     /// FR-218 "Relationships": `M::R` names an export that is not a
     /// relationship. `invalid_model_binding`/`wrong-export`, at the name.
     RelationshipExport {
@@ -1178,6 +1190,7 @@ impl ProtocolAnchorCause {
 
     /// The refusal's own span (FR-096: read directly, not through a
     /// `Location`'s path).
+    #[implements("FR-056-AC-76")]
     pub fn span(&self) -> Span {
         match self {
             Self::ObserveOnlyAction { span, .. }
@@ -1229,6 +1242,7 @@ impl ProtocolAnchorCause {
             | Self::MissingTemporalProfile { span, .. }
             | Self::MissingRequirement { span, .. }
             | Self::MissingRelationship { span, .. }
+            | Self::AmbiguousRelationshipExport { span, .. }
             | Self::RoleMax { span, .. }
             | Self::MissingRolePopulation { span, .. }
             | Self::RolePopulationType { span, .. }
@@ -1247,6 +1261,7 @@ impl ProtocolAnchorCause {
     }
 
     /// This cause's catalog code.
+    #[implements("FR-056-AC-76")]
     pub fn code(&self) -> Code {
         match self {
             Self::ConnectionAdmission { code, .. } => *code,
@@ -1267,7 +1282,9 @@ impl ProtocolAnchorCause {
             Self::JoinFunctionMissing { .. } => Code::MissingDeclaration,
             Self::WrongProfileKind { .. } => Code::UnknownProfile,
             Self::RefusedDependency { .. } => Code::MissingDeclaration,
-            Self::Ambiguous { .. } | Self::Shadow { .. } => Code::AmbiguousDeclaration,
+            Self::Ambiguous { .. }
+            | Self::Shadow { .. }
+            | Self::AmbiguousRelationshipExport { .. } => Code::AmbiguousDeclaration,
             Self::ObserveOnlyAction { .. }
             | Self::WrongKind { .. }
             | Self::ChannelMismatch { .. }
@@ -1316,6 +1333,7 @@ impl ProtocolAnchorCause {
     /// This cause's catalog tag (FR-113: reuses the existing
     /// `missing-name`, `ambiguous-name` and `type-mismatch` tags; no
     /// protocol-specific catalog code exists).
+    #[implements("FR-056-AC-76")]
     pub fn tag(&self) -> &'static str {
         match self {
             Self::ConnectionAdmission { cause, .. } => cause,
@@ -1335,7 +1353,9 @@ impl ProtocolAnchorCause {
             Self::JoinFunctionMissing { .. } => "missing-name",
             Self::WrongProfileKind { .. } => "wrong-selection-role",
             Self::RefusedDependency { .. } => "missing-name",
-            Self::Ambiguous { .. } | Self::Shadow { .. } => "ambiguous-name",
+            Self::Ambiguous { .. }
+            | Self::Shadow { .. }
+            | Self::AmbiguousRelationshipExport { .. } => "ambiguous-name",
             Self::WrongKind { .. }
             | Self::ChannelMismatch { .. }
             | Self::CarriesMismatch { .. }

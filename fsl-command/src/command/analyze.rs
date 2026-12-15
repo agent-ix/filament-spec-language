@@ -18,6 +18,7 @@ use fsl_analyze::analyze::document::{
     PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
+use fsl_analyze::protocol_analysis::SuppliedTrace;
 use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use fsl_foundation::serde_object::Object;
@@ -3407,6 +3408,7 @@ type PopulationPaths = std::collections::BTreeMap<DocumentRef, std::sync::Arc<st
 /// its authority/identity key.
 #[implements("FR-620-AC-17", "FR-071-AC-33")]
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+#[implements("FR-941-AC-12")]
 pub(super) fn read_documents(
     intake: &mut super::Intake<'_>,
     selections: &[wire::DocumentFileSelection],
@@ -3479,30 +3481,21 @@ pub(super) fn read_documents(
                 .map(str::to_owned);
             let identity = parsed
                 .get("identity")
-                .map(|value| read_provisioned_document_identity(format.as_deref(), value))
-                .transpose()
-                .map_err(|error| {
-                    invalid(
-                        &format!("/documents/{position}/identity"),
-                        format!("document identity is malformed: {error}"),
-                    )
-                })?;
+                .map(|value| provisioned_identity(position, format.as_deref(), value, false))
+                .transpose()?;
             (format, identity)
         };
-        let stated_identity = match &document.identity {
-            Some(value) => Some(
-                serde_json::from_value::<fsl_analyze::analyze::document::DocumentSelection>(
-                    value.clone(),
-                )
-                .map_err(|error| {
-                    invalid(
-                        &format!("/documents/{position}/identity"),
-                        format!("document identity is malformed: {error}"),
-                    )
-                })?,
-            ),
-            None => None,
-        };
+        if format.as_deref() == Some(SuppliedTrace::FORMAT) && declared_identity.is_none() {
+            return Err(invalid(
+                &format!("/documents/{position}/identity"),
+                "a supplied protocol trace must declare its identity",
+            ));
+        }
+        let stated_identity = document
+            .identity
+            .as_ref()
+            .map(|value| provisioned_identity(position, format.as_deref(), value, true))
+            .transpose()?;
         if format.as_deref() == Some("filament.state.snapshot/v1") && document.identity.is_some() {
             return Err(invalid(
                 &format!("/documents/{position}/identity"),
@@ -3602,6 +3595,31 @@ enum DocumentIdentityError {
     Shape(#[from] serde_json::Error),
     #[error("invocation identity labels must be nonempty")]
     EmptyLabel,
+}
+
+#[implements("FR-941-AC-12")]
+fn provisioned_identity(
+    position: usize,
+    format: Option<&str>,
+    value: &serde_json::Value,
+    wrapper: bool,
+) -> std::result::Result<fsl_analyze::analyze::document::DocumentSelection, RunCause> {
+    if format == Some(SuppliedTrace::FORMAT) {
+        return SuppliedTrace::read_identity(value).map_err(|defect| {
+            invalid(
+                &format!("/documents/{position}{}", defect.path()),
+                format!("document identity is malformed: {}", defect.cause()),
+            )
+        });
+    }
+    read_provisioned_document_identity(if wrapper { None } else { format }, value).map_err(
+        |error| {
+            invalid(
+                &format!("/documents/{position}/identity"),
+                format!("document identity is malformed: {error}"),
+            )
+        },
+    )
 }
 
 fn read_provisioned_document_identity(

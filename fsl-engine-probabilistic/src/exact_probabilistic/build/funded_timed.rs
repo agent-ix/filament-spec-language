@@ -45,12 +45,6 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
         Err(TimedSubjectRefusal::NotSimulated(refusal)) => {
             return Err(ProductRefusal::NotSimulated(refusal).into());
         }
-        Err(TimedSubjectRefusal::ParameterizedGuard { .. }) => {
-            return Err(crate::exact_probabilistic::product_fault(
-                "timed-guard-reads-no-operation-parameter",
-            )
-            .into());
-        }
         Err(TimedSubjectRefusal::NestedUnboundedCollection { .. }) => {
             return Err(crate::exact_probabilistic::product_fault(
                 "timed-clocks-nest-no-unbounded-collections",
