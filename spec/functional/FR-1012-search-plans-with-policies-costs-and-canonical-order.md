@@ -43,13 +43,17 @@ FSL's plan search in `fsl-analyze` SHALL implement FSpec FR-800 to FR-804, FR-80
 - Before policy-name and `over` binding refusals, an initial population marked `complete:false` SHALL refuse `incomplete_population` / `incomplete-scope` at `/request/synthesis/initial`. After every policy name and `over` binding resolves, an omitted population required by a policy SHALL refuse `incomplete_population` / `missing-required-artifact` at that pointer. Both refusal rows exit `22`.
 - A state at which a model invariant is violated SHALL be inadmissible and never part of a plan. A state at which an invariant cannot be decided SHALL NOT be expanded; if the search excluded any state for that reason, it SHALL settle `incomplete` with cause `invariant-undetermined` naming the invariant, carrying the best plan found that does not pass through such a state, and SHALL NOT settle `optimal` or `infeasible` or write a certificate. A certificate check that re-derives such a state SHALL end with the same cause, not a certificate rejection, and a plan that passes through such a state is not admissible evidence at replay.
 
-The first positive-length source-policy increment covers capture-free,
-origin-activated infinite-trace `always holds(A)`, `eventually[0,k] holds(A)`
-and `always[0,k] holds(A)` through their canonical shared monitor states and
-terminal-stutter closure. Other checked positive-length shapes retain an
-explicit unsupported result until implemented. Captures, general liveness
-and FR-1012-AC-1 remain required subsequent increments; this staged boundary
-does not change their acceptance obligations.
+Positive-length source policies under infinite-trace and event-position
+false-extension with `model-steps` SHALL read the plan's final-state stutter
+forever, whether the final state is terminal in the model or an operation
+remains enabled there. The closed finite boundary of a model behaviour
+(FSpec FR-361) SHALL NOT apply to a plan. Captures, each-position activations
+and general liveness SHALL retain their checked meanings. Compact shared
+monitors and the full-prefix temporal reader SHALL implement the same policy
+meaning through search, native replay and independent certificate checking.
+Other profile/clock combinations retain an explicit unsupported result until
+their policy consumer is implemented; this boundary does not discharge timed
+policy obligations.
 
 - A contract conjunction of a reachable state's expansion that has no value, an undefined precondition guard or postcondition included, SHALL stop the search `incomplete` with the cause `contract-undefined` naming the conjunction's clause, and never `optimal`, `feasible` or `infeasible` (ADR-018 UE-6): it is not a disabled invocation. No plan is reported, whether or not it passes through the state, and none is certified: an undefined conjunction on the way means no plan is a claim (UE-6). When a search both prunes a state for an undetermined invariant and meets such a conjunction, `contract-undefined` SHALL be the cause, since the conjunction's refutation (UE-6) outranks an undecided invariant. The certificate check SHALL reject a certificate whose entry's expansion has such a conjunction with the same cause, on the expansion and native routes alike.
 
@@ -71,6 +75,7 @@ does not change their acceptance obligations.
 | FR-1012-AC-12 | A population marked `complete:false` refuses `incomplete_population` / `incomplete-scope` at `/request/synthesis/initial` before an unknown policy name is reported, exit `22`. | Test (TC-2860) |
 | FR-1012-AC-13 | An omitted population required by a policy refuses `incomplete_population` / `missing-required-artifact` at `/request/synthesis/initial` after all policy names and `over` bindings resolve, exit `22`. | Test (TC-2860) |
 | FR-1012-AC-14 | With two populations overlapping a requested policy's `over` type whose initial records hold the key `c` under two different types, plan synthesis refuses `invalid_runtime_input`/`conflicting-identity` naming `c` and both types, and reports no plan: the command at `/request/synthesis/initial`, exit `20`, and the library from `SourcePlan::new` and `ModelSystem::instances_with_meter`. Where only one of the two records stands in a population that overlaps `over`, both library calls admit the subject. | Test (TC-2860, TC-520) |
+| FR-1012-AC-15 | For both infinite-trace and event-position false-extension policies on `model-steps`, a one-step plan with `P` true in its initial and final states keeps `always[0,4] holds(P)`, and with `Q` false in both states does not keep `eventually[0,4] holds(Q)`. Both results hold at a model terminal state and a nonterminal plan cut. Source and strictly read package routes agree; every reported plan replays under the same policy and an `optimal` or `infeasible` result requires its independently accepted certificate. | Test |
 
 ## Dependencies
 
