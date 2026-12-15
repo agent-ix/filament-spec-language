@@ -2265,6 +2265,18 @@ impl RecordingObservationStorage {
     }
 }
 
+impl TerminalStorage<std::convert::Infallible> {
+    /// Store a decoded result as an observation. This storage cannot carry the
+    /// settlement owner's authority, even when the bytes describe a refutation.
+    pub fn decoded_observation(
+        request_index: RequestIndex,
+        backend: BackendId,
+        value: TerminalValue,
+    ) -> Self {
+        Self::with_backend(request_index, backend, value)
+    }
+}
+
 impl<A> TerminalStorage<A> {
     /// Retain the backend transition spelling of the original native cause.
     #[must_use]

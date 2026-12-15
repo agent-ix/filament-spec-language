@@ -418,11 +418,11 @@ pub fn settle_transfer(
         [
             (
                 facts.refinement_identity.clone(),
-                TransferPremiseValue::of(refinement_record.value()),
+                refinement_record.value,
             ),
             (
                 facts.abstract_claim_identity.clone(),
-                TransferPremiseValue::of(claim_record.value()),
+                claim_record.value,
             ),
         ],
     );
@@ -504,7 +504,7 @@ fn admit_record(
             if context.claim() != &key.claim {
                 return Err(TransferSettlementRefusal::Binding("checked obligation"));
             }
-            if !context.matches_value(record.value()) {
+            if !record.matches_original {
                 return Err(TransferSettlementRefusal::Binding(
                     "proof verdict and certification",
                 ));
@@ -573,7 +573,7 @@ fn admit_record(
             Ok((context.stutter_closure(), original_subject))
         }
         None if matches!(
-            TransferPremiseValue::of(record.value()),
+            record.value,
             TransferPremiseValue::Other(_)
         ) =>
         {
