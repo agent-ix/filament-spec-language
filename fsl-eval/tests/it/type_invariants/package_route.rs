@@ -516,7 +516,7 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
 /// exact native allowance restores the attributes; one unit short refuses as the
 /// world's native-join denial, whose first unpaid charge is the state-object
 /// type environment.
-#[trace("FR-056-AC-43", "FR-940-AC-67", "FR-1044-AC-16")]
+#[trace("FR-056-AC-43", "FR-940-AC-67")]
 #[test]
 fn the_state_object_types_pay_the_invocations_native_ledger() {
     use fsl_package::BareStateObjectFailure;
