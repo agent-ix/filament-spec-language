@@ -579,7 +579,7 @@ pub(crate) fn declare(
             probability,
             hybrid: false,
             operation_enum,
-            time_source: time_source.cloned(),
+            time_source: time_source.map(|source| source.checked_ref()),
             random_parameters: randoms,
             scope,
         },

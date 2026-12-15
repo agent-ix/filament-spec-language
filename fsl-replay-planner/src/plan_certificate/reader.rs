@@ -375,7 +375,7 @@ impl<'a> CheckedPlanReader<'a> {
 
         let timed = match facts.time_source() {
             Some(source) => Some(
-                fsl_eval::simulation::model::TimedSystem::new(system, &source.model).map_err(
+                fsl_eval::simulation::model::TimedSystem::new(system, source.model()).map_err(
                     |_| PlanReaderError::UnsupportedForm {
                         form: "the admitted timed model has no timed plan subject".to_owned(),
                         location: synthesis.satisfies().root().location().clone(),
@@ -422,7 +422,7 @@ impl<'a> CheckedPlanReader<'a> {
                     .checked()
                     .time_sources()
                     .iter()
-                    .find(|native| native.model_node() == &source.model_node)
+                    .find(|native| native.model_node() == source.model_node())
                     .ok_or_else(|| PlanReaderError::NotAPlan(synthesis.name().to_owned()))?,
             ),
             None => None,
