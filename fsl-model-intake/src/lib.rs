@@ -811,9 +811,11 @@ fn located_span(
             column: coordinate(column)?,
         })
     };
-    let span = point("startLine", "startColumn").map(|start| fsl_foundation::SourceCoordinates {
-        start,
-        end: point("endLine", "endColumn").unwrap_or(start),
+    let span = point("startLine", "startColumn").map(|start| {
+        fsl_foundation::SourceCoordinates {
+            start,
+            end: point("endLine", "endColumn").unwrap_or(start),
+        }
     });
     (artifact, span)
 }
@@ -873,20 +875,19 @@ fn fcd_refusal(
         && reference
             .as_deref()
             .is_some_and(|reference| model_member_exists(document, reference));
-    let unresolved_reference =
-        matches!(
-            diagnostic.code,
-            "agent-ix.semantic-ir.UNRESOLVED_DIMENSION_REF"
-                | "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF"
-                | "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
-                | agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF
-                | agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF
-                | agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
-        ) || (matches!(
-            diagnostic.code,
-            agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
-                | agent_ix_semantic_ir::rules::UNRESOLVED_RELATIONSHIP_TARGET
-        ) && package_type_is_absent(document, &package, reference.as_deref()));
+    let unresolved_reference = matches!(
+        diagnostic.code,
+        "agent-ix.semantic-ir.UNRESOLVED_DIMENSION_REF"
+            | "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF"
+            | "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
+            | agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF
+            | agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF
+            | agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
+    ) || (matches!(
+        diagnostic.code,
+        agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
+            | agent_ix_semantic_ir::rules::UNRESOLVED_RELATIONSHIP_TARGET
+    ) && package_type_is_absent(document, &package, reference.as_deref()));
     let unresolved_reference = unresolved_reference && !existing_redefinition;
 
     let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {
