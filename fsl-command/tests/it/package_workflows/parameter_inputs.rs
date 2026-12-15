@@ -72,8 +72,8 @@ population nodes: Node;
     let program = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 model M = "test/workflows";
-function Connected using v(x: Integer, a: M::Node, b: M::Node): Boolean pure {
- x >= 0 and reaches(deref(a), deref(b), next)
+function Connected using v(x: Integer, a: M::Node): Boolean pure {
+ let current = deref(a) in x >= 0 and current.rank >= 0
 }
 verify Release using v {
  check tested claim Connected method model_based_test domain M::Node bound 20;
@@ -115,8 +115,8 @@ population nodes: Node;
 profile v = "filament.model.complete/v1";
 model M = "test/workflows";
 predicate Good using v(q: Int[0,2]): Boolean { q >= 0 }
-function Connected using v(x: Integer, a: M::Node, b: M::Node): Boolean pure {
- x >= 0 and reaches(deref(a), deref(b), next)
+function Connected using v(x: Integer, a: M::Node): Boolean pure {
+ let current = deref(a) in x >= 0 and current.rank >= 0
 }
 verify Release using v {
  check ready_step claim Good method model_based_test domain M::Node bound 1;

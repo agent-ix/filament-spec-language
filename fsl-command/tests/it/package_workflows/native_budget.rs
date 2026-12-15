@@ -217,7 +217,11 @@ fn overflow_emitted_horizon(path: &Path) {
         .extension()
         .is_some_and(|extension| extension == "json")
     {
-        let mut document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let Ok(mut document) = serde_json::from_slice::<Value>(&std::fs::read(path).unwrap())
+        else {
+            // Model source provisions may have a .json path while holding native text.
+            return;
+        };
         replace(&mut document);
         std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
     }
