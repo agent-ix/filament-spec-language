@@ -376,6 +376,7 @@ impl CommandLimits {
     }
 
     #[implements("FR-255-AC-24", "FR-255-AC-59", "FR-255-AC-62")]
+    #[implements("FR-255-AC-49")]
     pub(super) fn operation_exposes(operation: LimitedOperation, setting: Setting) -> bool {
         COMMON.contains(&setting)
             || match operation {
@@ -447,6 +448,7 @@ impl CommandLimits {
 
     /// As [`Self::require_no_routed_only`], permitting activation capacity
     /// only when a monitor request carries `target`.
+    #[implements("FR-255-AC-49")]
     pub(super) fn require_no_routed_only_with_target(
         &self,
         has_target: bool,
@@ -511,6 +513,7 @@ impl CommandLimits {
 
     /// `limits` with each set setting it carries replaced.
     #[implements("FR-281-AC-26")]
+    #[implements("FR-255-AC-49")]
     pub(super) fn apply_to_analyze(&self, limits: &mut AnalyzeLimits) {
         let mut caller = CallerLimits {
             accounting: AccountingLimits(limits.subject.meter),
