@@ -43,7 +43,10 @@ pub(super) fn stale_step<S, M: MemoryModel>(
                 attempted = true;
                 #[cfg(feature = "test-support")]
                 diagnostic_event(formula.ledger, super::Event::Diagnosing);
-                pay(formula.ledger, 1, 0)
+                pay(formula.ledger, 1, 0)?;
+                #[cfg(feature = "test-support")]
+                super::visit(super::Event::Enumerating);
+                Ok(())
             },
             |candidate, post| {
                 #[cfg(feature = "test-support")]
@@ -57,7 +60,14 @@ pub(super) fn stale_step<S, M: MemoryModel>(
                     .map_err(ReplayFault::Identity)?;
                 Ok(step.post_state.key() == &key)
             },
-            |stop| ReplayFault::expansion(stop, formula),
+            |stop, cancelled| match cancelled {
+                Some(cause) => {
+                    #[cfg(feature = "test-support")]
+                    super::visit(super::Event::CandidateCancelled);
+                    ReplayFault::Cancelled(cause)
+                }
+                None => ReplayFault::expansion(stop, formula),
+            },
             ReplayFault::Accounting,
         );
         // The evaluator retains the original denial before lowering it to

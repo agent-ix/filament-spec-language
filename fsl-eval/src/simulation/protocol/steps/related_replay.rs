@@ -14,7 +14,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// Neither the binding nor its post-state enters the enabled expansion.
     ///
     /// # Errors
-    /// Propagates the evaluator's expansion stop or the observer's error.
+    /// Propagates the evaluator's expansion stop and any original candidate
+    /// cancellation recorded during that expansion, or the observer's error.
     #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
     pub fn rejected_relationship<E>(
         &self,
@@ -22,7 +23,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         requested: &str,
         mut begin: impl FnMut() -> Result<(), E>,
         mut matches: impl FnMut(&ProtocolTransition, &ProtocolState<M>) -> Result<bool, E>,
-        stopped: impl Fn(ExpansionStop) -> E,
+        stopped: impl Fn(ExpansionStop, Option<filament_exact::CancelCause>) -> E,
         denied: impl Fn(filament_exact::Incomplete) -> E,
     ) -> Result<Option<(&str, &str)>, E> {
         for (ordinal, instance) in &state.instances {
@@ -37,7 +38,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             .program
                             .awaited(wait)
                             .map_err(ExpansionStop::from)
-                            .map_err(&stopped)?;
+                            .map_err(|stop| stopped(stop, None))?;
                         (awaited.event, Cursor::Enter(awaited.then))
                     }
                     _ => continue,
@@ -49,7 +50,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .program
                     .text(node)
                     .map_err(ExpansionStop::from)
-                    .map_err(&stopped)?;
+                    .map_err(|stop| stopped(stop, None))?;
                 if text != requested {
                     continue;
                 }
@@ -58,7 +59,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let identities = ObservedIdentities::new(&state.model);
                 let accesses = self
                     .state_accesses_observing(state, &mut budget, &identities)
-                    .map_err(&stopped)?;
+                    .map_err(|stop| stopped(stop, budget.cancelled))?;
                 let mut gathered = Gathered {
                     rejected: Some(Vec::new()),
                     identity: super::super::identity_limits(),
@@ -88,7 +89,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     },
                 )
                 .map_err(default_expansion_stop)
-                .map_err(&stopped)?;
+                .map_err(|stop| stopped(stop, gathered.budget.cancelled))?;
                 if let Some(stop) =
                     crate::simulation::model::ModelSystem::finite_replay_denial(&gathered.findings)
                 {

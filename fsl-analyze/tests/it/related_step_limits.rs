@@ -4,7 +4,7 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_command::command::{self, CommandLimits, RunLimits};
 use fsl_engine_protocol::protocol_analysis::finite_replay::cancellation_probe::{
     observe,
-    Event::{Diagnosing, DiagnosticDenied, Matching},
+    Event::{CandidateCancelled, Diagnosing, DiagnosticDenied, Enumerating, Matching},
 };
 use fsl_foundation::{AccountingSetting, SettingName};
 use ix_trace_rs::trace;
@@ -40,6 +40,34 @@ fn diagnostic_charges_preserve_the_first_stop() {
             control.item(0)["record"]["diagnostic"]["detail"]["relationship"],
             "Owns"
         );
+        // Arm cancellation only after the begin charge. The payload walk
+        // itself must observe it before the observer can match a candidate.
+        let index = events
+            .iter()
+            .position(|event| *event == Enumerating)
+            .unwrap();
+        let mut expected = events[..=index].to_vec();
+        expected.push(CandidateCancelled);
+        for (cause, source) in [
+            (CancelCause::Deadline, "deadline"),
+            (CancelCause::Requested, "requested"),
+        ] {
+            let cancel = Cancel::new();
+            let (result, observed) = observe(Enumerating, &cancel, cause, || {
+                command::analyze(&path, &Fr290, &cancel)
+            });
+            let result = Run::from_analyze_result(result);
+            assert_eq!(observed, expected, "{}", result.document());
+            assert_eq!(cancel.cause(), Some(cause));
+            assert_eq!(result.exit, 22, "{}", result.document());
+            let item = result.item(0);
+            assert_eq!(label(&item), "incomplete", "{item}");
+            assert_eq!(
+                item["record"]["cause"],
+                json!({"kind":"cancelled","source":source}),
+                "{item}"
+            );
+        }
         let boundaries = events
             .iter()
             .filter_map(|event| match *event {

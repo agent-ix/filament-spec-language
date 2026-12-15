@@ -74,6 +74,10 @@ pub mod cancellation_probe {
         Expanding(u64),
         /// Work consumed before diagnosing a rejected event.
         Diagnosing(u64),
+        /// The observer funded enumeration of a rejected candidate.
+        Enumerating,
+        /// Candidate enumeration stopped on the caller's cancellation.
+        CandidateCancelled,
         /// Work consumed before matching a rejected candidate.
         Matching(u64),
         /// A diagnostic charge was denied at this consumed prefix.
