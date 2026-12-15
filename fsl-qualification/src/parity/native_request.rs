@@ -98,9 +98,6 @@ pub(super) fn build(
     inputs: &mut CaseInputs,
     cancel: &Cancel,
 ) -> Result<NativeCase, UnbuildableCause> {
-    if let Some(case) = named_i11(root, files)? {
-        return Ok(case);
-    }
     let mut selected = None;
     let mut listed = BTreeSet::new();
     let mut has_call = false;
@@ -158,6 +155,9 @@ pub(super) fn build(
             return Err(UnbuildableCause::DuplicateFile);
         }
         selected = Some((path, document));
+    }
+    if let Some(case) = named_i11(root, files)? {
+        return Ok(case);
     }
     let Some((path, document)) = selected else {
         return Ok(NativeCase::Absent);

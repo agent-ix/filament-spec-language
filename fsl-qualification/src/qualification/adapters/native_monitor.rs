@@ -97,24 +97,26 @@ pub(super) fn request<'a>(
         }
     }
 
-    // A batch records file is also a listed `input`, but is JSON Lines rather
-    // than one JSON document. Exclude record and observation files named by a
-    // candidate request before treating malformed JSON as a malformed request.
-    let mut auxiliary = std::collections::BTreeSet::new();
-    for (file, _, document) in &candidates {
-        let Some(request) = document.get("request").and_then(Value::as_object) else {
-            continue;
-        };
-        let base = Path::new(&file.path).parent().unwrap_or(Path::new(""));
-        if let Some(records) = request.get("records").and_then(Value::as_str) {
-            auxiliary.insert(base.join(records).to_string_lossy().into_owned());
-        }
-        if let Some(observations) = request.get("observations").and_then(Value::as_object) {
-            for value in observations.values().filter_map(Value::as_str) {
-                auxiliary.insert(base.join(value).to_string_lossy().into_owned());
-            }
-        }
+    // Only the unique owner can name auxiliaries. A candidate cannot remove
+    // itself from ambiguity checking by naming its own path as records.
+    let owners: Vec<_> = candidates
+        .iter()
+        .filter(|(file, _, _)| {
+            !candidates.iter().any(|(other, _, document)| {
+                other.path != file.path && auxiliary_paths(other, document).contains(&file.path)
+            })
+        })
+        .collect();
+    if !candidates.is_empty() && owners.len() != 1 {
+        return Err(Failure::decode(
+            "/input/files",
+            "more than one native request",
+        ));
     }
+    let auxiliary = owners
+        .first()
+        .map(|(file, _, document)| auxiliary_paths(file, document))
+        .unwrap_or_default();
     if let Some((file, message)) = malformed
         .into_iter()
         .find(|(file, _)| !auxiliary.contains(&file.path))
@@ -149,6 +151,17 @@ pub(super) fn request<'a>(
         ));
     }
     Ok(selected)
+}
+
+fn auxiliary_paths(file: &InputFile, document: &Value) -> std::collections::BTreeSet<String> {
+    let base = Path::new(&file.path).parent().unwrap_or(Path::new(""));
+    listed_references(document)
+        .into_iter()
+        .filter(|(_, pointer)| {
+            pointer == "/request/records" || pointer.starts_with("/request/observations/")
+        })
+        .map(|(path, _)| base.join(path).to_string_lossy().into_owned())
+        .collect()
 }
 
 #[implements("FR-287-AC-15")]

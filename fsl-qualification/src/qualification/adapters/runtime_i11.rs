@@ -20,6 +20,9 @@ fn request<'a>(inputs: &'a Inputs<'_>) -> Result<Option<(&'a InputFile, &'a [u8]
     }) {
         return Ok(None);
     }
+    if super::native_monitor::request(inputs)?.is_some() {
+        return Ok(None);
+    }
     if inputs
         .files
         .iter()
