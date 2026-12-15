@@ -648,6 +648,19 @@ fn write_refrozen_inventory(
         .map_err(|error| format!("io: {error} ({})", baseline_path.display()))?;
     let previous_origin = fs::read_to_string(&origin_path)
         .map_err(|error| format!("io: {error} ({})", origin_path.display()))?;
+    if previous_baseline
+        .lines()
+        .any(|line| line == CORRECTED_INVENTORY.trim_end())
+    {
+        let frozen = parse_baseline(&format!("{previous_origin}{previous_baseline}"))?;
+        let observed_keys: BTreeSet<_> = observed.keys().cloned().collect();
+        if frozen.active != observed_keys || frozen.origin != observed_keys {
+            return Err(
+                "public-surface: corrected inventory is frozen; changed inventory cannot be reset"
+                    .into(),
+            );
+        }
+    }
     let mut baseline = String::from(SNAPSHOT_HEADER);
     baseline.push_str(CORRECTED_INVENTORY);
     baseline.push_str(HISTORICAL_PROVENANCE);
@@ -947,12 +960,8 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             .transpose()?
             .unwrap_or_default();
         let mut local_sources = Vec::new();
-        for source in source_files(&workspace_root, &consumer.root.join("src"), false)? {
-            let canonical = fs::canonicalize(&source)
-                .map_err(|error| format!("io: {error} ({})", source.display()))?;
-            if !all_sources.contains(&canonical) {
-                continue;
-            }
+        for source in &all_sources {
+            let canonical = source;
             let mut syntax = syntax_file(&workspace_root, &source)?;
             let test_references = file_uses(
                 &syntax,
@@ -969,7 +978,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             {
                 mark_reference(&item_index, &items, &resolver, &reference, &mut test_uses);
             }
-            if !shipped.contains(&canonical) {
+            if !shipped.contains(canonical) {
                 continue;
             }
             ProductionSyntax.visit_file_mut(&mut syntax);
@@ -1382,7 +1391,8 @@ fn support_test_roots(workspace_root: &Path) -> Result<Vec<SupportTestRoot>, Str
         .and_then(|value| value.get("dependencies"))
         .and_then(toml::Value::as_table);
     let mut roots = Vec::new();
-    let mut members = crate::size_ratchet::workspace_members(workspace_root)?;
+    let workspace_members = crate::size_ratchet::workspace_members(workspace_root)?;
+    let mut members = workspace_members.clone();
     if let Some(excluded) = workspace
         .and_then(|value| value.get("exclude"))
         .and_then(toml::Value::as_array)
@@ -1414,7 +1424,10 @@ fn support_test_roots(workspace_root: &Path) -> Result<Vec<SupportTestRoot>, Str
             .and_then(toml::Value::as_bool)
             == Some(true);
         let relative = member.strip_prefix(workspace_root).unwrap_or(&member);
-        let tool = relative.starts_with("tools") || relative.starts_with("xtask");
+        let tool = workspace_members
+            .iter()
+            .any(|root| fs::canonicalize(root).is_ok_and(|root| root == member))
+            && (relative.starts_with("tools") || relative.starts_with("xtask"));
         if !fuzz && !tool {
             continue;
         }
@@ -1820,7 +1833,7 @@ impl Walk for ActiveSources<'_> {
                     Ok(syntax) => syntax,
                     Err(error) => return ControlFlow::Break(error),
                 };
-                if self.include_tests || !crate::walk::has_cfg_test(&syntax.attrs) {
+                if self.include_tests || !test_syntax(&syntax.attrs) {
                     children.push(ActiveSourceNode::Items {
                         location,
                         items: syntax.items,
@@ -1835,9 +1848,7 @@ impl Walk for ActiveSources<'_> {
                 }));
             }
             ActiveSourceNode::Item { location, item } => {
-                if !self.include_tests
-                    && item_attributes(&item).is_some_and(crate::walk::has_cfg_test)
-                {
+                if !self.include_tests && item_attributes(&item).is_some_and(test_syntax) {
                     return ControlFlow::Continue(None);
                 }
                 match *item {
@@ -3699,6 +3710,7 @@ fn locally_constructed_variants(
         resolver: &'a WorkspaceResolver<'r>,
         module: Vec<String>,
         owner: Option<Vec<String>>,
+        local_types: Vec<BTreeSet<String>>,
         units: BTreeSet<ApiKey>,
         constructed: BTreeSet<ApiKey>,
     }
@@ -3711,6 +3723,14 @@ fn locally_constructed_variants(
                 .map(|segment| segment.ident.to_string())
                 .collect();
             let mut candidates = Vec::new();
+            if segments.first().is_some_and(|first| {
+                self.local_types
+                    .iter()
+                    .rev()
+                    .any(|scope| scope.contains(first))
+            }) {
+                return;
+            }
             match segments.first().map(String::as_str) {
                 Some("Self") => {
                     if let Some(owner) = &self.owner {
@@ -3752,6 +3772,41 @@ fn locally_constructed_variants(
     }
     impl<'ast> Visit<'ast> for Constructors<'_, '_> {
         #[implements("FR-060-AC-11")]
+        fn visit_block(&mut self, block: &'ast syn::Block) {
+            let mut names = BTreeSet::new();
+            for statement in &block.stmts {
+                if let syn::Stmt::Item(item) = statement {
+                    match item {
+                        Item::Enum(item) => {
+                            names.insert(item.ident.to_string());
+                        }
+                        Item::Struct(item) => {
+                            names.insert(item.ident.to_string());
+                        }
+                        Item::Type(item) => {
+                            names.insert(item.ident.to_string());
+                        }
+                        Item::Union(item) => {
+                            names.insert(item.ident.to_string());
+                        }
+                        Item::Use(item) => {
+                            let mut leaves = Vec::new();
+                            flatten_use(&item.tree, Vec::new(), &mut leaves);
+                            for (path, rename, _) in leaves {
+                                if let Some(name) = rename.or_else(|| path.last().cloned()) {
+                                    names.insert(name);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            self.local_types.push(names);
+            syn::visit::visit_block(self, block);
+            self.local_types.pop();
+        }
+        #[implements("FR-060-AC-11")]
         fn visit_pat(&mut self, _pattern: &'ast syn::Pat) {}
 
         #[implements("FR-060-AC-11")]
@@ -3762,6 +3817,9 @@ fn locally_constructed_variants(
         }
         #[implements("FR-060-AC-11")]
         fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+            if !self.local_types.is_empty() {
+                return;
+            }
             for variant in &item.variants {
                 if matches!(variant.fields, syn::Fields::Unit)
                     && !crate::walk::has_cfg_test(&variant.attrs)
@@ -3817,6 +3875,7 @@ fn locally_constructed_variants(
         resolver,
         module: Vec::new(),
         owner: None,
+        local_types: Vec::new(),
         units: BTreeSet::new(),
         constructed: BTreeSet::new(),
     };
@@ -3836,10 +3895,19 @@ fn locally_constructed_variants(
 /// All collectors consume this same production-only syntax tree.
 struct ProductionSyntax;
 
+#[implements("FR-060-AC-10", "FR-060-AC-11")]
+fn test_syntax(attributes: &[Attribute]) -> bool {
+    crate::walk::has_cfg_test(attributes)
+        || has_test_support(attributes)
+        || attributes
+            .iter()
+            .any(|attribute| attribute.path().is_ident("test"))
+}
+
 impl VisitMut for ProductionSyntax {
     #[implements("FR-060-AC-10", "FR-060-AC-11")]
     fn visit_local_mut(&mut self, local: &mut syn::Local) {
-        if crate::walk::has_cfg_test(&local.attrs) {
+        if test_syntax(&local.attrs) {
             local.pat = syn::parse_quote!(_);
             local.init = None;
         } else {
@@ -3849,7 +3917,7 @@ impl VisitMut for ProductionSyntax {
 
     #[implements("FR-060-AC-10", "FR-060-AC-11")]
     fn visit_file_mut(&mut self, file: &mut syn::File) {
-        if crate::walk::has_cfg_test(&file.attrs) {
+        if test_syntax(&file.attrs) {
             file.items.clear();
         } else {
             syn::visit_mut::visit_file_mut(self, file);
@@ -3858,12 +3926,7 @@ impl VisitMut for ProductionSyntax {
 
     #[implements("FR-060-AC-10", "FR-060-AC-11")]
     fn visit_item_mut(&mut self, item: &mut Item) {
-        if item_attributes(item).is_some_and(|attributes| {
-            crate::walk::has_cfg_test(attributes)
-                || attributes
-                    .iter()
-                    .any(|attribute| attribute.path().is_ident("test"))
-        }) {
+        if item_attributes(item).is_some_and(test_syntax) {
             *item = Item::Verbatim(proc_macro2::TokenStream::new());
         } else {
             syn::visit_mut::visit_item_mut(self, item);
@@ -3879,7 +3942,7 @@ impl VisitMut for ProductionSyntax {
             syn::ImplItem::Macro(item) => &item.attrs,
             _ => return,
         };
-        if crate::walk::has_cfg_test(attrs) {
+        if test_syntax(attrs) {
             *item = syn::ImplItem::Verbatim(proc_macro2::TokenStream::new());
         } else {
             syn::visit_mut::visit_impl_item_mut(self, item);
@@ -3895,7 +3958,7 @@ impl VisitMut for ProductionSyntax {
             syn::TraitItem::Macro(item) => &item.attrs,
             _ => return,
         };
-        if crate::walk::has_cfg_test(attrs) {
+        if test_syntax(attrs) {
             *item = syn::TraitItem::Verbatim(proc_macro2::TokenStream::new());
         } else {
             syn::visit_mut::visit_trait_item_mut(self, item);
@@ -3904,7 +3967,7 @@ impl VisitMut for ProductionSyntax {
 
     #[implements("FR-060-AC-10", "FR-060-AC-11")]
     fn visit_field_mut(&mut self, field: &mut syn::Field) {
-        if crate::walk::has_cfg_test(&field.attrs) {
+        if test_syntax(&field.attrs) {
             field.ty = syn::parse_quote!(());
         } else {
             syn::visit_mut::visit_field_mut(self, field);
@@ -3913,7 +3976,7 @@ impl VisitMut for ProductionSyntax {
 
     #[implements("FR-060-AC-10", "FR-060-AC-11")]
     fn visit_variant_mut(&mut self, variant: &mut syn::Variant) {
-        if crate::walk::has_cfg_test(&variant.attrs) {
+        if test_syntax(&variant.attrs) {
             variant.fields = syn::Fields::Unit;
             variant.discriminant = None;
         } else {
@@ -3924,7 +3987,7 @@ impl VisitMut for ProductionSyntax {
     #[implements("FR-060-AC-10", "FR-060-AC-11")]
     fn visit_fn_arg_mut(&mut self, argument: &mut syn::FnArg) {
         if let syn::FnArg::Typed(argument) = argument {
-            if crate::walk::has_cfg_test(&argument.attrs) {
+            if test_syntax(&argument.attrs) {
                 *argument.ty = syn::parse_quote!(());
                 return;
             }
@@ -3976,11 +4039,17 @@ impl VisitMut for ProductionSyntax {
             syn::Expr::Yield(v) => &v.attrs,
             _ => &[],
         };
-        if crate::walk::has_cfg_test(attrs) {
+        if test_syntax(attrs) {
             *expression = syn::parse_quote!(());
         } else {
             syn::visit_mut::visit_expr_mut(self, expression);
         }
+    }
+
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
+    fn visit_expr_match_mut(&mut self, expression: &mut syn::ExprMatch) {
+        expression.arms.retain(|arm| !test_syntax(&arm.attrs));
+        syn::visit_mut::visit_expr_match_mut(self, expression);
     }
 }
 
@@ -4205,32 +4274,27 @@ impl TypeScope {
         Self { module, names }
     }
 
-    /// Records the name each `use` leaf binds and whether its path starts at
-    /// `std`/`core`/`alloc`.
+    /// Records only exact standard container bindings, never their namespace
+    /// alone: a standard slice iterator renamed Vec is not a vector.
+    #[implements("FR-060-AC-11")]
     fn bind_use(tree: &UseTree, first: Option<&str>, names: &mut BTreeMap<String, bool>) {
-        match tree {
-            UseTree::Path(path) => {
-                let ident = path.ident.to_string();
-                let next = first.unwrap_or(ident.as_str());
-                Self::bind_use(&path.tree, Some(next), names);
+        let mut leaves = Vec::new();
+        flatten_use(
+            tree,
+            first.into_iter().map(str::to_owned).collect(),
+            &mut leaves,
+        );
+        for (path, rename, glob) in leaves {
+            if glob {
+                continue;
             }
-            UseTree::Name(name) => {
-                names.insert(
-                    name.ident.to_string(),
-                    first.is_some_and(|first| matches!(first, "std" | "core" | "alloc")),
-                );
-            }
-            UseTree::Rename(rename) => {
-                names.insert(
-                    rename.rename.to_string(),
-                    first.is_some_and(|first| matches!(first, "std" | "core" | "alloc")),
-                );
-            }
-            UseTree::Glob(_) => {}
-            UseTree::Group(group) => {
-                for tree in &group.items {
-                    Self::bind_use(tree, first, names);
-                }
+            if let Some(bound) = rename.or_else(|| path.last().cloned()) {
+                let standard = matches!(path.as_slice(), [root, module, name]
+                if name == &bound && (
+                    (matches!(root.as_str(), "std" | "alloc") && module == "vec" && name == "Vec")
+                    || (matches!(root.as_str(), "std" | "core") && ((module == "option" && name == "Option") || (module == "result" && name == "Result")))
+                ));
+                names.insert(bound, standard);
             }
         }
     }
@@ -6477,16 +6541,42 @@ mod tests {
     #[trace("FR-060-AC-10", "FR-060-AC-11")]
     fn qsl4755_review_fnd001_support_and_arm_syntax_is_test_only() {
         let root = workspace_use_fixture("#[cfg(feature = \"test-support\")] fn support() { provider::inline_only(); } #[cfg(feature = \"test-support\")] mod support_file; fn run(n: usize) { match n { #[cfg(test)] 0 => provider::arm_only(), _ => provider::shipped() } } fn inspect(_: provider::Cause) {}", "");
-        fs::write(root.path().join("consumer/src/support_file.rs"), "fn call() { provider::file_only(); }").unwrap();
+        fs::write(
+            root.path().join("consumer/src/support_file.rs"),
+            "fn call() { provider::file_only(); }",
+        )
+        .unwrap();
         fs::write(root.path().join("provider/src/lib.rs"), "pub fn inline_only() {} pub fn file_only() {} pub fn arm_only() {} pub fn shipped() {} pub enum Cause { Dormant } #[cfg(feature = \"test-support\")] fn helper() -> Cause { Cause::Dormant }").unwrap();
         let scan = scan_public_surface(root.path()).unwrap();
         for path in ["inline_only", "file_only", "arm_only"] {
-            let key = ApiKey { package: "provider".into(), kind: "function".into(), path: path.into() };
-            assert!(scan.unused.contains_key(&key), "test-only {path} must remain reported");
-            assert_eq!(scan.unused[&key], super::TEST_ONLY_REASON, "test reference retained for {path}");
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "function".into(),
+                path: path.into(),
+            };
+            assert!(
+                scan.unused.contains_key(&key),
+                "test-only {path} must remain reported"
+            );
+            assert_eq!(
+                scan.unused[&key],
+                super::TEST_ONLY_REASON,
+                "test reference retained for {path}"
+            );
         }
-        assert!(scan.unused.contains_key(&ApiKey { package: "provider".into(), kind: "variant".into(), path: "Cause::Dormant".into() }), "support helper cannot construct a shipped variant");
-        assert!(!scan.unused.contains_key(&ApiKey { package: "provider".into(), kind: "function".into(), path: "shipped".into() }));
+        assert!(
+            scan.unused.contains_key(&ApiKey {
+                package: "provider".into(),
+                kind: "variant".into(),
+                path: "Cause::Dormant".into()
+            }),
+            "support helper cannot construct a shipped variant"
+        );
+        assert!(!scan.unused.contains_key(&ApiKey {
+            package: "provider".into(),
+            kind: "function".into(),
+            path: "shipped".into()
+        }));
     }
 
     #[test]
@@ -6495,13 +6585,35 @@ mod tests {
         for gated in [true, false] {
             let root = workspace_use_fixture("#[cfg(test)] mod tests;", "");
             fs::create_dir_all(root.path().join("consumer/src/tests")).unwrap();
-            fs::write(root.path().join("consumer/src/tests/mod.rs"), "fn call() { provider::fixture(); }").unwrap();
-            fs::write(root.path().join("consumer/src/tests/orphan.rs"), "fn call() { provider::orphan(); }").unwrap();
+            fs::write(
+                root.path().join("consumer/src/tests/mod.rs"),
+                "fn call() { provider::fixture(); }",
+            )
+            .unwrap();
+            fs::write(
+                root.path().join("consumer/src/tests/orphan.rs"),
+                "fn call() { provider::orphan(); }",
+            )
+            .unwrap();
             fs::write(root.path().join("provider/src/lib.rs"), format!("{} pub fn fixture() {{}} #[cfg(feature = \"test-support\")] pub fn orphan() {{}}", if gated { "#[cfg(feature = \"test-support\")]" } else { "" })).unwrap();
             let scan = scan_public_surface(root.path()).unwrap();
-            let key = ApiKey { package: "provider".into(), kind: "function".into(), path: "fixture".into() };
-            assert_eq!(scan.unused.contains_key(&key), !gated, "reachable src/tests use, gated={gated}");
-            assert!(scan.unused.contains_key(&ApiKey { path: "orphan".into(), ..key }), "unmounted sibling never qualifies");
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "function".into(),
+                path: "fixture".into(),
+            };
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                !gated,
+                "reachable src/tests use, gated={gated}"
+            );
+            assert!(
+                scan.unused.contains_key(&ApiKey {
+                    path: "orphan".into(),
+                    ..key
+                }),
+                "unmounted sibling never qualifies"
+            );
         }
     }
 
@@ -6512,18 +6624,48 @@ mod tests {
             let root = workspace_use_fixture("fn inspect(_: provider::Cause) {}", "");
             fs::write(root.path().join("provider/src/lib.rs"), format!("pub enum Cause {{ Dormant }} fn unrelated() {{ enum Cause {{ Dormant }} let _ = {construction}; }}")).unwrap();
             let scan = scan_public_surface(root.path()).unwrap();
-            assert_eq!(scan.unused.contains_key(&ApiKey { package: "provider".into(), kind: "variant".into(), path: "Cause::Dormant".into() }), !used, "local shadowing for {construction}");
+            assert_eq!(
+                scan.unused.contains_key(&ApiKey {
+                    package: "provider".into(),
+                    kind: "variant".into(),
+                    path: "Cause::Dormant".into()
+                }),
+                !used,
+                "local shadowing for {construction}"
+            );
         }
     }
 
     #[test]
     #[trace("FR-060-AC-11")]
     fn qsl4755_review_fnd004_std_rename_is_not_vector_identity() {
-        for (import, ty, used) in [("use std::slice::Chunks as Vec;", "Vec<'_, provider::Element>", false), ("use std::vec::Vec;", "Vec<provider::Element>", true)] {
-            let root = workspace_use_fixture(&format!("{import} fn scan(xs: {ty}) {{ for row in xs {{ let _ = row.len(); }} }}"), "");
-            fs::write(root.path().join("provider/src/lib.rs"), "pub struct Element; impl Element { pub fn len(&self) -> usize { 0 } }").unwrap();
+        for (import, ty, used) in [
+            (
+                "use std::slice::Chunks as Vec;",
+                "Vec<'_, provider::Element>",
+                false,
+            ),
+            ("use std::vec::Vec;", "Vec<provider::Element>", true),
+        ] {
+            let root = workspace_use_fixture(
+                &format!("{import} fn scan(xs: {ty}) {{ for row in xs {{ let _ = row.len(); }} }}"),
+                "",
+            );
+            fs::write(
+                root.path().join("provider/src/lib.rs"),
+                "pub struct Element; impl Element { pub fn len(&self) -> usize { 0 } }",
+            )
+            .unwrap();
             let scan = scan_public_surface(root.path()).unwrap();
-            assert_eq!(scan.unused.contains_key(&ApiKey { package: "provider".into(), kind: "method".into(), path: "Element::len".into() }), !used, "exact Vec identity for {import}");
+            assert_eq!(
+                scan.unused.contains_key(&ApiKey {
+                    package: "provider".into(),
+                    kind: "method".into(),
+                    path: "Element::len".into()
+                }),
+                !used,
+                "exact Vec identity for {import}"
+            );
         }
     }
 
@@ -6535,19 +6677,42 @@ mod tests {
             fs::write(root.path().join("Cargo.toml"), if included { "[workspace]\nmembers=[\"provider\",\"consumer\",\"tools/decoy\"]\nresolver=\"2\"\n" } else { "[workspace]\nmembers=[\"provider\",\"consumer\"]\nexclude=[\"tools/decoy\"]\nresolver=\"2\"\n" }).unwrap();
             fs::create_dir_all(root.path().join("tools/decoy/tests")).unwrap();
             fs::write(root.path().join("tools/decoy/Cargo.toml"), "[package]\nname=\"decoy\"\nversion=\"0.1.0\"\n[dev-dependencies]\nprovider={path=\"../../provider\",features=[\"test-support\"]}\n").unwrap();
-            fs::write(root.path().join("tools/decoy/tests/probe.rs"), "fn call() { provider::support(); }").unwrap();
-            fs::write(root.path().join("provider/src/lib.rs"), "#[cfg(feature=\"test-support\")] pub fn support() {}").unwrap();
+            fs::write(
+                root.path().join("tools/decoy/tests/probe.rs"),
+                "fn call() { provider::support(); }",
+            )
+            .unwrap();
+            fs::write(
+                root.path().join("provider/src/lib.rs"),
+                "#[cfg(feature=\"test-support\")] pub fn support() {}",
+            )
+            .unwrap();
             let scan = scan_public_surface(root.path()).unwrap();
-            assert_eq!(scan.unused.contains_key(&ApiKey { package: "provider".into(), kind: "function".into(), path: "support".into() }), !included, "workspace tool membership included={included}");
+            assert_eq!(
+                scan.unused.contains_key(&ApiKey {
+                    package: "provider".into(),
+                    kind: "function".into(),
+                    path: "support".into()
+                }),
+                !included,
+                "workspace tool membership included={included}"
+            );
         }
     }
 
     #[test]
     #[trace("FR-060-AC-11")]
     fn qsl4755_review_fnd006_frozen_inventory_refuses_growth_and_substitution() {
-        for replacement in ["pub struct Original; pub struct Fresh;", "pub struct Replacement;"] {
+        for replacement in [
+            "pub struct Original; pub struct Fresh;",
+            "pub struct Replacement;",
+        ] {
             let root = workspace_use_fixture("", "");
-            fs::write(root.path().join("provider/src/lib.rs"), "pub struct Original;").unwrap();
+            fs::write(
+                root.path().join("provider/src/lib.rs"),
+                "pub struct Original;",
+            )
+            .unwrap();
             let metadata = root.path().join("tools/arch-lint");
             fs::create_dir_all(&metadata).unwrap();
             fs::write(metadata.join("public-surface.baseline"), "").unwrap();
@@ -6556,9 +6721,18 @@ mod tests {
             let before = fs::read(metadata.join("public-surface.baseline")).unwrap();
             let origin = fs::read(metadata.join("public-surface.origin")).unwrap();
             fs::write(root.path().join("provider/src/lib.rs"), replacement).unwrap();
-            assert!(super::refreeze(root.path()).is_err(), "changed frozen inventory refused: {replacement}");
-            assert_eq!(fs::read(metadata.join("public-surface.baseline")).unwrap(), before);
-            assert_eq!(fs::read(metadata.join("public-surface.origin")).unwrap(), origin);
+            assert!(
+                super::refreeze(root.path()).is_err(),
+                "changed frozen inventory refused: {replacement}"
+            );
+            assert_eq!(
+                fs::read(metadata.join("public-surface.baseline")).unwrap(),
+                before
+            );
+            assert_eq!(
+                fs::read(metadata.join("public-surface.origin")).unwrap(),
+                origin
+            );
         }
     }
 
