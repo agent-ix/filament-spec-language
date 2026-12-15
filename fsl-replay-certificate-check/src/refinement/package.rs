@@ -4,6 +4,9 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
+use filament_semantic_value::fairness::{
+    FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
+};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package_read::bare::BarePackage;
 use fsl_package_read::refinement_view::RefinementView;
@@ -156,6 +159,104 @@ fn source_operation<'a>(
         .ok_or_else(unsupported)
 }
 
+/// Recover the operation and its declaring type under the package that
+/// owns the row, including declarations named across the abstract boundary.
+#[implements("FR-143-AC-5")]
+fn package_fairness(
+    package: &BarePackage<'_>,
+    node: &CheckedNodeId,
+    kind: &filament_contract_model::RefinementFairnessKind,
+    granularity: &filament_contract_model::RefinementGranularity,
+) -> Result<FairnessConstraint, PackageRefinementRefusal> {
+    use filament_contract_model::{
+        RefinementFairnessKind as Kind, RefinementGranularity as Granularity,
+    };
+    let (owner, operation) =
+        package
+            .operation_anchor(node)
+            .ok_or(PackageRefinementRefusal::Unsupported(
+                "fairness operation anchor",
+            ))?;
+    let key = object_key(package, owner)?;
+    let declaring = filament_exact::EffectiveId::new(
+        None,
+        filament_exact::OriginalDeclarationKey::new(key.package, key.node),
+    );
+    Ok(FairnessConstraint::new(
+        match kind {
+            Kind::Weak => FairnessKind::Weak,
+            Kind::Strong => FairnessKind::Strong,
+        },
+        FairnessOperation::new(declaring, operation.to_string()),
+        match granularity {
+            Granularity::Whole => FairnessGranularity::Whole,
+            Granularity::Each => FairnessGranularity::Each,
+        },
+    ))
+}
+
+/// A protocol class is admitted only under its own checked clause. The
+/// catalog links a spelling to the exact node, whose path identifies its
+/// enclosing declaration even when another protocol reuses the node name.
+#[implements("FR-149-AC-13", "FR-214-AC-8")]
+fn source_protocol(
+    view: RefinementView<'_>,
+    package: &BarePackage<'_>,
+    row: &filament_contract_model::RefinementStep,
+) -> Result<Option<(filament_exact::NodeKey, String)>, PackageRefinementRefusal> {
+    use filament_contract_model::{CheckedNodeKind, ProtocolForm};
+    let Some(id) = row.source_node.as_ref() else {
+        return Ok(None);
+    };
+    let nodes = &package.package().resolved_graph().nodes;
+    let kinds = package.package().node_kinds();
+    let unsupported = || PackageRefinementRefusal::Unsupported("concrete protocol declaration");
+    let (member, kind) = nodes
+        .iter()
+        .zip(kinds)
+        .find(|(node, _)| node.node_id == *id)
+        .ok_or_else(unsupported)?;
+    if !matches!(kind, CheckedNodeKind::Protocol(_)) {
+        return Ok(None);
+    }
+    if !view.class_catalog().is_some_and(|catalog| {
+        catalog.concrete.iter().any(|class| matches!(
+        class, filament_contract_model::RefinementConcreteClass::Declared { class, node, .. }
+            if class == &row.source_class && node == id
+    ))
+    }) {
+        return Err(unsupported());
+    }
+    let name = &member
+        .declaration
+        .as_ref()
+        .ok_or_else(unsupported)?
+        .qualified_name;
+    let (id, _) = nodes
+        .iter()
+        .zip(kinds)
+        .filter_map(|(node, kind)| {
+            if *kind != CheckedNodeKind::Protocol(ProtocolForm::ProtocolClause) {
+                return None;
+            }
+            let path = &node.declaration.as_ref()?.qualified_name;
+            name.starts_with(path)
+                .then_some((&node.node_id, path.len()))
+        })
+        .max_by_key(|(_, length)| *length)
+        .ok_or_else(unsupported)?;
+    let clause_name = nodes
+        .iter()
+        .find(|node| &node.node_id == id)
+        .and_then(|node| node.declaration.as_ref())
+        .and_then(|declaration| declaration.qualified_name.last())
+        .ok_or_else(unsupported)?;
+    Ok(Some((
+        package.node_key(id).ok_or_else(unsupported)?,
+        clause_name.to_string(),
+    )))
+}
+
 /// Read original mapping rows, retaining actual model keys and byte expressions.
 ///
 /// # Errors
@@ -242,9 +343,25 @@ pub fn read_package_refinement<'a>(
             hidden,
         });
     }
+    let mut concrete_protocol = None;
+    let mut concrete_protocol_name = None;
     let mut steps = Vec::new();
     for (ordinal, row) in view.steps().iter().enumerate() {
-        let concrete = source_operation(view, package, input, row)?;
+        let concrete = if let Some((protocol, name)) = source_protocol(view, package, row)? {
+            if concrete_protocol
+                .as_ref()
+                .is_some_and(|selected| selected != &protocol)
+            {
+                return Err(unsupported("mixed concrete protocol owners"));
+            }
+            concrete_protocol = Some(protocol);
+            concrete_protocol_name = Some(name);
+            None
+        } else if row.source_node.is_none() && row.source_class.starts_with("memory ") {
+            None
+        } else {
+            Some(source_operation(view, package, input, row)?)
+        };
         let step_region = view
             .step_region(ordinal)
             .ok_or_else(|| unsupported("authored step source"))?;
@@ -295,7 +412,8 @@ pub fn read_package_refinement<'a>(
                         projection: package.project_refinement_row(receiver, step_region, world)?,
                     },
                     arguments,
-                    binds_result: concrete.result.is_some() && abstract_operation.result.is_some(),
+                    binds_result: concrete.is_some_and(|operation| operation.result.is_some())
+                        && abstract_operation.result.is_some(),
                 }))
             }
             RefinementStepTarget::Stutter => Target::Stutter,
@@ -347,7 +465,7 @@ pub fn read_package_refinement<'a>(
             }
         };
         steps.push(RefinementPackageStep {
-            class: CheckedStepClass::Operation(concrete.key.clone()),
+            class: concrete.map(|operation| CheckedStepClass::Operation(operation.key.clone())),
             target,
             source_class: &row.source_class,
             source_node: row.source_node.as_ref(),
@@ -397,9 +515,26 @@ pub fn read_package_refinement<'a>(
             }
         }
     };
+    let concrete_fairness = view
+        .assume()
+        .iter()
+        .map(|row| package_fairness(package, &row.operation, &row.kind, &row.granularity))
+        .collect::<Result<Vec<_>, _>>()?;
+    let abstract_fairness = view
+        .ensure()
+        .iter()
+        .map(|row| {
+            let (owner, node) = selected(package, &row.operation)?;
+            package_fairness(owner, node, &row.kind, &row.granularity)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(PackageRefinement {
+        concrete_fairness,
+        abstract_fairness,
         name: view.name(),
         concrete_model,
+        concrete_protocol,
+        concrete_protocol_name,
         abstract_model,
         populations,
         objects,
@@ -454,7 +589,7 @@ step Impl::Counter::retryB -> stutter;
             serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
         );
         let emitted = fsl_replay_spine::spine::fixture_emission(world.package())
-        .expect("the checked protocol package emits");
+            .expect("the checked protocol package emits");
         let read = fsl_package_read::source_read::read_evaluation_emission(
             world.package(),
             &emitted,
@@ -468,10 +603,12 @@ step Impl::Counter::retryB -> stutter;
         .expect("the protocol package reads");
         let admitted = read.admitted();
         let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
-        let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, &mut budget)
-            .expect("original identities");
-        let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, &mut budget)
-            .expect("original equality");
+        let identities =
+            fsl_package_read::source_read::identity_rows(&emitted, admitted, &mut budget)
+                .expect("original identities");
+        let equality =
+            fsl_package_read::source_read::equality_witness(&emitted, admitted, &mut budget)
+                .expect("original equality");
         let bare = BarePackage::new(admitted)
             .with_supply(
                 fsl_package_read::bare::BareSupply {
@@ -498,8 +635,8 @@ step Impl::Counter::retryB -> stutter;
             .iter()
             .find(|node| node.semantic_form.as_ref() == "refinement")
             .expect("one refinement");
-        let view =
-            fsl_package_read::analysis_view::AnalysisView::refinement(&bare, &node.node_id).expect("protocol view");
+        let view = fsl_package_read::analysis_view::AnalysisView::refinement(&bare, &node.node_id)
+            .expect("protocol view");
         assert!(view.steps().iter().all(|row|
             row.source_node.as_ref() == view.objects().first().map(|object| &object.concrete_type)),
             "the compiler's catalogued operation rows retain their actual declaring model type, not a synthesized anchor");
@@ -523,8 +660,9 @@ step Impl::Counter::retryB -> stutter;
                 &mut budget,
             )
             .expect("the separate read joins its authentic witnesses");
-        let foreign_view = fsl_package_read::analysis_view::AnalysisView::refinement(&foreign_bare, &node.node_id)
-            .expect("same node ordinal and nominal refinement in the separate owner");
+        let foreign_view =
+            fsl_package_read::analysis_view::AnalysisView::refinement(&foreign_bare, &node.node_id)
+                .expect("same node ordinal and nominal refinement in the separate owner");
         let cancel = filament_exact::Cancel::new();
         for views in [&[][..], std::slice::from_ref(&foreign_view)] {
             assert!(
@@ -592,7 +730,13 @@ step Impl::Counter::retryB -> stutter;
             &concrete,
             &input,
             super::super::vocabulary::AbstractInitial::Snapshots(vec![world.abstract_initial()]),
-            &super::super::vocabulary::AbstractProtocolBinding {
+            &super::super::vocabulary::ProtocolBindingData {
+                protocol: "Twice".into(),
+                roles: vec![fsl_eval::model_subject::RoleBinding {
+                    role: "w".into(),
+                    model: SPEC.into(),
+                }],
+                memory: Default::default(),
                 over: fsl_eval::model_subject::ModelInstance {
                     population: key(SPEC, "counters"),
                     key: "c".to_owned(),

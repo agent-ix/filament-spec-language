@@ -103,7 +103,7 @@ pub use reduce::{
 };
 #[doc(hidden)]
 pub use refine::check_refinement_with_accounting;
-pub use refine::{check_refinement, AbstractProtocolBinding, RefinementCheckRequest};
+pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
 pub use refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 #[doc(hidden)]
 pub use relation::check_model_relation_input_with_accounting;

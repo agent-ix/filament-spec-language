@@ -16,8 +16,8 @@ use filament_checked::node::{AuthoredBound, EndSide};
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{
-    BoundedQuantityType, CarriedQuantityType, EffectiveId, Integer, NodeKey, QuantityCarrier,
-    UnitDomain, UnitId, ValueType,
+    BoundedQuantityType, CarriedQuantityType, EffectiveId, Identifier, Integer, NodeKey,
+    QuantityCarrier, UnitDomain, UnitId, ValueType,
 };
 
 use super::{
@@ -36,7 +36,8 @@ use crate::check::node_key::{
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::model::clock_reference::PlaceRow;
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, NativeValueType, PopulationRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, NativeValueType, PopulationRecord, RelationshipRecord,
+    ValueTypeRef,
 };
 use crate::model::key::{model_declaration_key, record_form, record_node_key};
 use crate::model::normalize::EffectiveView;
@@ -1539,22 +1540,54 @@ impl AdmittedModel {
         .flatten()
     }
 
-    /// The export whose artifact id is `artifact`: the record keyed
-    /// `ix://<package>/<artifact>`, or a relationship's canonical slot
-    /// `ix://<package>/relationship/<artifact>`, named by `M::<artifact>`.
+    /// The distinct exports named `name`, in canonical declaration-key order.
+    /// Inline relationships use their canonical declared name; root exports,
+    /// including systems connections, use their artifact identifier.
     #[ix_trace_rs::string_edge]
-    pub(crate) fn export(&self, artifact: &str) -> Option<&DomainPackageRecord> {
-        self.declarations.records.iter().find_map(|(key, record)| {
-            let name = crate::model::intake::type_identity_segment(&key.package, &key.node)
-                .or_else(|| match record {
-                    DomainPackageRecord::Relationship(_) => key
-                        .node
-                        .strip_prefix(&format!("ix://{}/relationship/", key.package))
-                        .filter(|name| !name.is_empty() && !name.contains('/')),
-                    _ => None,
-                });
-            (name == Some(artifact)).then_some(record)
-        })
+    #[implements("FR-056-AC-5", "FR-056-AC-76")]
+    pub(crate) fn export_candidates(&self, name: &str) -> Vec<&DomainPackageRecord> {
+        // The declaration map already deduplicates and orders canonical keys.
+        self.declarations
+            .records
+            .values()
+            .filter(|record| {
+                let written = match record {
+                    DomainPackageRecord::Relationship(relationship)
+                        if relationship.declared_at.is_some() =>
+                    {
+                        Self::relationship_export_name(relationship)
+                    }
+                    _ => {
+                        let key = record.key();
+                        crate::model::intake::type_identity_segment(&key.package, &key.node)
+                    }
+                };
+                written == Some(name)
+            })
+            .collect()
+    }
+
+    /// The source identifier between the complete known owner and target.
+    /// End roles are independent navigation names and are never export aliases.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-056-AC-76")]
+    fn relationship_export_name(relationship: &RelationshipRecord) -> Option<&str> {
+        let owner = &relationship.declared_at.as_ref()?.owner;
+        let owner = crate::model::intake::type_identity_segment(&owner.package, &owner.node)?;
+        let target = &relationship.target.type_identity;
+        let target = crate::model::intake::type_identity_segment(&target.package, &target.node)?;
+        let name = relationship
+            .key
+            .node
+            .strip_prefix("ix://")?
+            .strip_prefix(&relationship.key.package)?
+            .strip_prefix("/relationship/")?
+            .strip_prefix(owner)?
+            .strip_prefix('-')?
+            .strip_suffix(target)?
+            .strip_suffix('-')?;
+        Identifier::new(name).ok()?;
+        Some(name)
     }
 
     /// The declaration key of the type `id`, when this package declares it.

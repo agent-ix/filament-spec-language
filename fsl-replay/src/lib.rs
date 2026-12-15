@@ -1392,6 +1392,7 @@ pub use fsl_replay_base::model_check::counterexample::refinement::{
 pub use fsl_replay_base::model_check::counterexample::{
     MappingRowRef, ObjectKey, RefinementFailure, StepArgument, StepRejection,
 };
+pub use fsl_replay_base::certificate::simulation::vocabulary::{ConcreteFairness, ConcreteTransition};
 pub use fsl_replay_base::refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 pub use fsl_replay_base::refinement::read::vocabulary::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
@@ -1399,7 +1400,7 @@ pub use fsl_replay_base::refinement::read::vocabulary::{
 };
 pub use proof_result::refinement_values::RefinementTraceSettlement;
 pub use refinement::{
-    read_package_refinement, AbstractClass, AbstractInitial, AbstractProtocolBinding,
+    read_package_refinement, AbstractClass, AbstractInitial, ProtocolBindingData,
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
     CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot, HistoryValues,
@@ -1683,7 +1684,7 @@ pub use request::{
 
 pub use result::{
     incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,
-    CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, HybridReplayRecord,
+    CauseCodecError, DecidingElement, DisagreementCause, FailureEvidence, EvaluatedValue, HybridReplayRecord,
     HybridReplayResult, HybridReplaySettlement, HybridTraceDisagreement,
     IncompleteProjectionNativeFailure, InputArmResult, InputSettlement, ObservedTemporalParity,
     ObservedTemporalResult, ObservedTemporalSettlement, ReplayResult, ReplayResultVerdict,

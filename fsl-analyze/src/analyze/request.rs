@@ -362,7 +362,7 @@ pub struct TemporalItem {
     /// The original admitted native selection of the abstract protocol.
     pub abstract_protocol_selection: Option<super::document::ProtocolSelection>,
     /// The same declaration-owned binding used by checking and replay.
-    pub abstract_protocol_binding: Option<fsl_replay::AbstractProtocolBinding>,
+    pub abstract_protocol_binding: Option<fsl_replay::ProtocolBindingData>,
     /// A refinement item's abstract initial snapshots (FR-630); the
     /// concrete subject's when absent.
     pub abstract_initial: Option<Vec<fsl_semantics::model::observation::DocumentRef>>,

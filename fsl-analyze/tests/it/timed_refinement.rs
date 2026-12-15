@@ -88,12 +88,13 @@ pub(crate) fn replay_request<'w, 'r>(
     fsl_replay::RefinementReplayRequest {
         cancel,
         subject: fsl_replay::SimulationCertificateRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             concrete: fsl_replay::checked_subject(&world.concrete_request(), Vec::new())
                 .expect("the native concrete timed subject"),
             refinement: fsl_replay::RefinementRead::name(&the_refinement(world)).to_owned(),
             abstract_initial: abstract_initial.into(),
         },
-        abstract_protocol_binding: None,
         limits: fsl_replay::ModelCheckLimits::default(),
         retained: None,
     }

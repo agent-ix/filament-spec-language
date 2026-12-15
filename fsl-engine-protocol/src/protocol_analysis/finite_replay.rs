@@ -11,6 +11,7 @@ use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::ScalarLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_engine_kernel::engine_kernel::document_selection::DocumentSelection;
 use fsl_eval::model_subject::{
     ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
@@ -31,11 +32,13 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
 use fsl_replay_base::outcome::counterexample::ProtocolWire;
-use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
+use fsl_replay_base::shared_wire::{
+    join_pointer, protocol_send_record_wire, protocol_transition_wire, StateLocus, WireDefectKind,
+};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use fsl_replay_base::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
+mod shape;
 
 /// The engine-owned subset of caller limits consumed while replaying a
 /// supplied protocol trace. Callers select these fields before invoking the
@@ -71,9 +74,6 @@ struct SuppliedStep {
     recovery_summary: Option<String>,
 }
 
-/// The format word of a supplied protocol trace.
-const FORMAT: &str = "filament.protocol-trace/v1";
-
 /// The members of a trace document, in the order they are read.
 const DOCUMENT_MEMBERS: [&str; 4] = ["format", "identity", "initial_state", "prefix"];
 
@@ -88,6 +88,8 @@ const STEP_MEMBERS: [&str; 4] = [
 /// What a wire-shape defect of a supplied trace is (FR-941 "Read").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DefectKind {
+    /// An object contains two equal member names after JSON unescaping.
+    DuplicateMember,
     /// A required member is absent.
     MissingMember,
     /// A member the spelling does not have is present.
@@ -98,6 +100,18 @@ pub enum DefectKind {
     /// format word other than the trace format, or a document that is not
     /// JSON.
     InvalidValue,
+}
+
+impl From<WireDefectKind> for DefectKind {
+    #[implements("FR-941-AC-10", "FR-941-AC-9", "FR-941-AC-6")]
+    fn from(kind: WireDefectKind) -> Self {
+        match kind {
+            WireDefectKind::Missing => Self::MissingMember,
+            WireDefectKind::UnknownMember => Self::UnknownMember,
+            WireDefectKind::WrongKind => Self::WrongValueKind,
+            WireDefectKind::Invalid | WireDefectKind::UnknownVariant => Self::InvalidValue,
+        }
+    }
 }
 
 /// Why a supplied trace document is declined before any step replays
@@ -112,6 +126,25 @@ pub struct TraceDefect {
 }
 
 impl TraceDefect {
+    #[implements("FR-941-AC-11")]
+    fn parse(error: filament_canonical::ReadError) -> Self {
+        use filament_canonical::ReadError;
+        let (kind, path) = match error {
+            ReadError::DuplicateName { pointer, .. } => (DefectKind::DuplicateMember, pointer),
+            ReadError::NumberOutOfRange { pointer, .. } => (DefectKind::InvalidValue, pointer),
+            _ => return Self::unreadable(),
+        };
+        let position = path
+            .strip_prefix("/prefix/")
+            .and_then(|suffix| suffix.split('/').next())
+            .and_then(|index| index.parse().ok());
+        Self {
+            kind,
+            path,
+            position,
+        }
+    }
+
     /// A defect of `kind` at the document member `member`.
     fn at(kind: DefectKind, member: &str) -> Self {
         Self {
@@ -140,8 +173,10 @@ impl TraceDefect {
     }
 
     /// The `invalid_runtime_input` cause word of the decline.
+    #[implements("FR-941-AC-11")]
     pub fn cause(&self) -> &'static str {
         match self.kind {
+            DefectKind::DuplicateMember => "duplicate-member",
             DefectKind::MissingMember => "missing-member",
             DefectKind::UnknownMember => "unknown-member",
             DefectKind::WrongValueKind => "wrong-value-kind",
@@ -169,15 +204,61 @@ fn unknown<'o>(object: &'o serde_json::Map<String, Value>, known: &[&str]) -> Op
         .find(|member| !known.contains(member))
 }
 
+#[implements("FR-941-AC-13")]
+fn escape(member: &str) -> String {
+    join_pointer(&[], Some(member))
+}
+
 impl SuppliedTrace {
+    /// Format used by the command provisioner and the finite replay reader.
+    pub const FORMAT: &'static str = "filament.protocol-trace/v1";
+
+    /// Read the declared or provisioned document identity. Defect pointers
+    /// are relative to the trace document, including the identity member.
+    ///
+    /// # Errors
+    /// A missing, empty, extra or mistyped label in the closed pair.
+    #[implements("FR-941-AC-12")]
+    pub fn read_identity(value: &Value) -> Result<DocumentSelection, TraceDefect> {
+        use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
+        let object = value
+            .as_object()
+            .ok_or_else(|| TraceDefect::at(WrongValueKind, "identity"))?;
+        let label = |name: &str| {
+            let defect = |kind| TraceDefect::at(kind, &format!("identity/{name}"));
+            match object.get(name) {
+                None => Err(defect(MissingMember)),
+                Some(Value::String(label)) if label.is_empty() => Err(defect(InvalidValue)),
+                Some(Value::String(label)) => Ok(label.clone()),
+                Some(_) => Err(defect(WrongValueKind)),
+            }
+        };
+        let selection = DocumentSelection {
+            authority: label("authority")?,
+            identity: label("identity")?,
+        };
+        if let Some(member) = unknown(object, &["authority", "identity"]) {
+            return Err(TraceDefect::at(
+                UnknownMember,
+                &format!("identity/{}", escape(member)),
+            ));
+        }
+        Ok(selection)
+    }
+
     /// The trace `bytes` hold. The whole document is read before any step
     /// replays, so the answer never depends on how far a replay got: a
     /// missing, extra or mistyped member, and a `send` step without a
     /// `send_record` or another step with one, are each a wire-shape defect,
     /// and the first one is reported (FR-941 "Read", FSpec FR-433-AC-8).
     #[ix_trace_rs::string_edge]
+    #[implements("FR-941-AC-10", "FR-941-AC-11", "FR-941-AC-12", "FR-941-AC-13")]
     pub fn read(bytes: &[u8]) -> Result<Self, TraceDefect> {
         use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
+        // Check the original bytes before serde_json collapses duplicate names.
+        // Keep no second tree alive while materializing the replay values.
+        let size = u64::try_from(bytes.len()).map_err(|_| TraceDefect::unreadable())?;
+        filament_canonical::read(bytes, size).map_err(TraceDefect::parse)?;
         let document: Value =
             serde_json::from_slice(bytes).map_err(|_| TraceDefect::unreadable())?;
         let Value::Object(document) = document else {
@@ -189,15 +270,15 @@ impl SuppliedTrace {
         };
         match document.get("format") {
             None => return Err(TraceDefect::at(MissingMember, "format")),
-            Some(Value::String(format)) if format == FORMAT => {}
+            Some(Value::String(format)) if format == Self::FORMAT => {}
             Some(Value::String(_)) => return Err(TraceDefect::at(InvalidValue, "format")),
             Some(_) => return Err(TraceDefect::at(WrongValueKind, "format")),
         }
-        match document.get("identity") {
-            None => return Err(TraceDefect::at(MissingMember, "identity")),
-            Some(Value::Object(_)) => {}
-            Some(_) => return Err(TraceDefect::at(WrongValueKind, "identity")),
-        }
+        Self::read_identity(
+            document
+                .get("identity")
+                .ok_or_else(|| TraceDefect::at(MissingMember, "identity"))?,
+        )?;
         let initial_state = match document.get("initial_state") {
             None => 0,
             Some(value) => value
@@ -211,7 +292,7 @@ impl SuppliedTrace {
             Some(_) => return Err(TraceDefect::at(WrongValueKind, "prefix")),
         };
         if let Some(member) = unknown(&document, &DOCUMENT_MEMBERS) {
-            return Err(TraceDefect::at(UnknownMember, member));
+            return Err(TraceDefect::at(UnknownMember, &escape(member)));
         }
         let steps = prefix
             .iter()
@@ -228,8 +309,9 @@ impl SuppliedTrace {
 impl SuppliedStep {
     /// The step at `position` that `step` spells.
     #[implements("FR-941-AC-9")]
+    #[implements("FR-941-AC-10", "FR-941-AC-13")]
     fn read(position: usize, step: &Value) -> Result<Self, TraceDefect> {
-        use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
+        use DefectKind::{MissingMember, UnknownMember, WrongValueKind};
         let defect = |kind, member| TraceDefect::in_step(kind, position, member);
         let Value::Object(step) = step else {
             return Err(TraceDefect {
@@ -243,15 +325,11 @@ impl SuppliedStep {
             Some(transition @ Value::Object(_)) => transition.clone(),
             Some(_) => return Err(defect(WrongValueKind, "transition")),
         };
+        shape::transition(position, &transition)?;
         let post_state = match step.get("post_state") {
             None => return Err(defect(MissingMember, "post_state")),
             Some(post_state) => StateLocus::read(post_state).map_err(|found| {
-                let kind = match found.kind {
-                    WireDefectKind::Missing => MissingMember,
-                    WireDefectKind::UnknownMember => UnknownMember,
-                    WireDefectKind::WrongKind => WrongValueKind,
-                    WireDefectKind::Invalid | WireDefectKind::UnknownVariant => InvalidValue,
-                };
+                let kind = DefectKind::from(found.kind);
                 TraceDefect::in_step(kind, position, &format!("post_state{}", found.pointer))
             })?,
         };
@@ -259,29 +337,31 @@ impl SuppliedStep {
         let send_record = match (send, step.get("send_record")) {
             (true, None) => return Err(defect(MissingMember, "send_record")),
             (false, Some(_)) => return Err(defect(UnknownMember, "send_record")),
-            (true, Some(record @ Value::Object(_))) => Some(record.clone()),
+            (true, Some(record @ Value::Object(_))) => {
+                let interval = transition.get("count").is_some();
+                if !interval
+                    && record.get("outcome").is_none()
+                    && (record.get("entries").is_some() || record.get("pending").is_some())
+                {
+                    return Err(defect(MissingMember, "transition/count"));
+                }
+                if interval && record.get("outcome").is_some() && record.get("entries").is_none() {
+                    return Err(defect(UnknownMember, "transition/count"));
+                }
+                shape::send_record(position, record, interval)?;
+                Some(record.clone())
+            }
             (true, Some(_)) => return Err(defect(WrongValueKind, "send_record")),
             (false, None) => None,
         };
-        if transition.get("recovery_summary").is_some() {
-            return Err(defect(UnknownMember, "transition/recovery_summary"));
-        }
         let recovery_summary = fsl_replay_base::outcome::counterexample::finish_summary(
             &transition,
             step.get("recovery_summary"),
         )
-        .map_err(|kind| {
-            let kind = match kind {
-                WireDefectKind::Missing => MissingMember,
-                WireDefectKind::UnknownMember => UnknownMember,
-                WireDefectKind::WrongKind => WrongValueKind,
-                WireDefectKind::Invalid | WireDefectKind::UnknownVariant => InvalidValue,
-            };
-            defect(kind, "recovery_summary")
-        })?
+        .map_err(|kind| defect(DefectKind::from(kind), "recovery_summary"))?
         .map(str::to_owned);
         if let Some(member) = unknown(step, &STEP_MEMBERS) {
-            return Err(defect(UnknownMember, member));
+            return Err(defect(UnknownMember, &escape(member)));
         }
         Ok(Self {
             transition,

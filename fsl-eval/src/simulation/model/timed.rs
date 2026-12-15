@@ -42,6 +42,7 @@ use ix_trace_rs::implements;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedClockFamily;
+use filament_checked::model::timed::CheckedClockGuardPart;
 use filament_checked::model::timed::CheckedTimeSourceRef;
 use filament_checked::model::timed::CheckedTimedModel;
 use filament_checked::model::timed::CheckedTimedPredicate;
@@ -635,13 +636,6 @@ pub enum TimedSubjectRefusal {
         /// The model alias.
         model: String,
     },
-    /// A guard part's data predicate reads an operation parameter, which
-    /// this reading does not bind.
-    #[error("the guard of `{clause}` reads an operation parameter")]
-    ParameterizedGuard {
-        /// The precondition's name.
-        clause: String,
-    },
     /// A clock lies under two collections with no declared maximum, whose
     /// places cannot be listed within `max_clocks` for every state that
     /// keeps its live clocks within it.
@@ -841,9 +835,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     ///
-    /// [`TimedSubjectRefusal`] when the package has no such timed model, a
-    /// guard part reads an operation parameter, or a clock owner has no
-    /// universe.
+    /// [`TimedSubjectRefusal`] when the package has no such timed model or a
+    /// clock owner has no universe.
     pub fn new(system: &'s ModelSystem<'a>, model: &str) -> Result<Self, TimedSubjectRefusal> {
         Self::with_max_clocks(system, model, DEFAULT_MAX_CLOCKS)
     }
@@ -911,6 +904,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         Self::build(system, model, None, max_clocks)
     }
 
+    #[implements("FR-231-AC-5")]
     fn build(
         system: &'s ModelSystem<'a>,
         model: &str,
@@ -931,34 +925,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .iter()
             .find(|source| timed.is_timed_by(source))
             .ok_or_else(missing)?;
-        for guard in timed.guards() {
-            // `self` and the elements the part reads; an operation
-            // parameter is read by no guard here. A random parameter is read
-            // by no precondition (FR-185), so it is no read.
-            let random = |name: &str| {
-                input
-                    .probabilistic
-                    .random_parameters()
-                    .iter()
-                    .any(|random| {
-                        random.parameter() == name
-                            && random.operation().declaring() == guard.operation().declaring()
-                            && random.operation().name() == guard.operation().declaration().name()
-                    })
-            };
-            if guard.parts().iter().any(|part| {
-                part.data().is_some_and(|data| {
-                    data.parameters()
-                        .iter()
-                        .skip(1 + part.elements().len())
-                        .any(|(name, _)| !random(name))
-                })
-            }) {
-                return Err(TimedSubjectRefusal::ParameterizedGuard {
-                    clause: guard.clause().to_owned(),
-                });
-            }
-        }
         let mut objects = std::collections::BTreeMap::new();
         let mut held = std::collections::BTreeMap::new();
         let mut instances_of = |owner: EffectiveId, name: &str| {
@@ -3012,6 +2978,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// Rebuild one admitted native invocation's guard and reset metadata.
+    #[implements("FR-231-AC-5")]
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
     pub fn guarded_steps_for_candidate(
         &self,
@@ -3049,7 +3016,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let mut steps = Vec::new();
         for instance in self.instances(&vector, state) {
             if let Some(step) =
-                self.guarded_step_for_candidate(&vector, &instance, state, invocation, post)?
+                self.guarded_step_for_candidate(&vector, &instance, state, invocation, post, None)?
             {
                 steps.push(step);
             }
@@ -3059,6 +3026,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Derive one admitted transition's timed guard, reset, carry and task
     /// metadata. Both full expansions and candidate replay use this path.
+    #[implements("FR-231-AC-5")]
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
     fn guarded_step_for_candidate(
         &self,
@@ -3067,6 +3035,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         transition: &ModelTransition,
         post: &ModelSimState,
+        policy: Option<&dyn KeyPolicy>,
     ) -> Result<Option<GuardedStep>, TimedStop> {
         if !self.bits_follow(vector, instance, state, post) {
             return Ok(None);
@@ -3096,21 +3065,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 {
                     continue;
                 }
-                let data = match (
-                    part.data(),
-                    self.elements(state, &vector.receiver, part.elements(), None),
-                ) {
-                    (None, _) => true,
-                    (Some(_), None) => false,
-                    (Some(data), Some(elements)) => {
-                        self.about_one(state, data, &vector.receiver, elements, || {
-                            TimedSite::Guard {
-                                clause: guard.clause().to_owned(),
-                            }
-                        })?
-                    }
+                let site = || TimedSite::Guard {
+                    clause: guard.clause().to_owned(),
                 };
-                if data {
+                if self.guard_predicate(state, vector, part, None, &site, policy)? {
                     let Some(base) =
                         self.bound(state, &vector.receiver, part.clocks(), instance)?
                     else {
@@ -3118,12 +3076,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     };
                     clause_parts.extend(self.instantiated(
                         state,
-                        &vector.receiver,
+                        vector,
                         part.families(),
                         base,
-                        &|| TimedSite::Guard {
-                            clause: guard.clause().to_owned(),
-                        },
+                        &site,
+                        policy,
                     )?);
                 }
             }
@@ -3193,7 +3150,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let selected = match selection.predicate() {
                     None => true,
                     Some(predicate) => {
-                        self.about_one(post, predicate, &vector.receiver, vec![element], || {
+                        let mut values = Vec::new();
+                        reserve(policy, &mut values, 1)?;
+                        super::key_budget::admit_value_clone(element, policy)?;
+                        values.push(element.clone());
+                        self.about_one(post, predicate, &vector.receiver, values, policy, || {
                             TimedSite::Reset {
                                 clause: clause.to_owned(),
                             }
@@ -3235,7 +3196,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }))
     }
 
-    #[implements("FR-231-AC-1")]
+    #[implements("FR-231-AC-1", "FR-231-AC-5")]
     fn compute_guarded_expansion(
         &self,
         state: &ModelSimState,
@@ -3275,9 +3236,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 };
                 self.within_max_clocks(post)?;
                 for instance in &instances {
-                    if let Some(step) =
-                        self.guarded_step_for_candidate(&vector, instance, state, transition, post)?
-                    {
+                    if let Some(step) = self.guarded_step_for_candidate(
+                        &vector, instance, state, transition, post, key_policy,
+                    )? {
                         steps.push(step);
                     }
                 }
@@ -4012,14 +3973,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// `resource_exhausted`/`insufficient-next-charge` naming
     /// `max_candidates` when the alternatives, a product over the held
     /// slots, would exceed the expansion's `max_candidates`.
+    #[implements("FR-231-AC-5")]
     fn instantiated(
         &self,
         state: &ModelSimState,
-        receiver: &ObjectReference,
+        vector: &super::frames::EnabledVector,
         families: &[CheckedClockFamily],
         base: Vec<PlaceConstraint>,
         site: &dyn Fn() -> TimedSite,
+        policy: Option<&dyn KeyPolicy>,
     ) -> Result<Vec<Vec<PlaceConstraint>>, TimedStop> {
+        let receiver = &vector.receiver;
         let mut alternatives = vec![base];
         let mut budget = super::walk::CandidateCount::new(self.system.limits.max_candidates);
         for family in families {
@@ -4032,15 +3996,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     if !self.presences_hold(state, receiver, part.presences().iter().copied()) {
                         continue;
                     }
-                    let elements = self.elements(state, receiver, part.elements(), Some(slot));
-                    let data = match (part.data(), elements) {
-                        (None, _) => true,
-                        (Some(_), None) => false,
-                        (Some(data), Some(values)) => {
-                            self.about_one(state, data, receiver, values, site)?
-                        }
-                    };
-                    if data {
+                    if self.guard_predicate(state, vector, part, Some(slot), site, policy)? {
                         enabled.push(self.placed_at(state, receiver, part.clocks(), slot)?);
                     }
                 }
@@ -4107,42 +4063,78 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .collect()
     }
 
-    /// The element each of `elements` names of `object` at `state`: the
-    /// value its collection holds at its slot, a family's template slot read
-    /// at `family`; `None` when the collection does not hold one of the
-    /// slots, or a template slot is met with no `family`.
-    fn elements(
+    /// Source guards retain every data parameter. A package can project out
+    /// unused ones. Walk the invocation in declaration order to fill exactly
+    /// the retained slots, followed by this part's element bindings. Clock
+    /// arguments are resolved separately as places by `bound`.
+    #[implements("FR-231-AC-5")]
+    fn guard_predicate(
         &self,
         state: &ModelSimState,
-        object: &ObjectReference,
-        elements: &[ClockElementBinding],
+        vector: &super::frames::EnabledVector,
+        part: &CheckedClockGuardPart,
         family: Option<u64>,
-    ) -> Option<Vec<filament_exact::Value>> {
-        elements
-            .iter()
-            .map(|element| {
-                let slot = match element.slot() {
-                    ClockSlotRef::Held(slot) => slot,
-                    ClockSlotRef::Family => family?,
+        site: &dyn Fn() -> TimedSite,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<bool, TimedStop> {
+        let Some(predicate) = part.data() else {
+            return Ok(true);
+        };
+        let parameters = match predicate.parameters() {
+            [(name, _), rest @ ..] if name == "self" => rest,
+            parameters => parameters,
+        };
+        let data_count = parameters
+            .len()
+            .checked_sub(part.elements().len())
+            .ok_or_else(|| stop(BROKEN))?;
+        let mut values = Vec::new();
+        reserve(policy, &mut values, parameters.len())?;
+        let mut arguments = vector.args.iter();
+        for (name, _) in &parameters[..data_count] {
+            let value = loop {
+                let (argument, value) = arguments.next().ok_or_else(|| stop(BROKEN))?;
+                let matches = match policy {
+                    Some(policy) => policy
+                        .compare(argument.as_bytes(), name.as_bytes())?
+                        .is_eq(),
+                    None => argument == name,
                 };
-                self.element(state, object, element.path(), slot)
-            })
-            .collect()
+                if matches {
+                    break value;
+                }
+            };
+            super::key_budget::admit_value_clone(value, policy)?;
+            values.push(value.clone());
+        }
+        for element in part.elements() {
+            visit(policy, 1)?;
+            let slot = match element.slot() {
+                ClockSlotRef::Held(slot) => slot,
+                ClockSlotRef::Family => family.ok_or_else(|| stop(BROKEN))?,
+            };
+            let Some(value) = self.element(state, &vector.receiver, element.path(), slot) else {
+                return Ok(false);
+            };
+            super::key_budget::admit_value_clone(value, policy)?;
+            values.push(value.clone());
+        }
+        self.about_one(state, predicate, &vector.receiver, values, policy, site)
     }
 
     /// The value the collection of `object` at `path` holds at `slot` at
     /// `state`; `None` when it does not hold the slot.
-    fn element(
+    #[implements("FR-231-AC-5")]
+    fn element<'t>(
         &self,
-        state: &ModelSimState,
+        state: &'t ModelSimState,
         object: &ObjectReference,
         path: &[String],
         slot: u64,
-    ) -> Option<filament_exact::Value> {
+    ) -> Option<&'t Value> {
         self.collection(state, object, path)?
             .elements()
             .get(usize::try_from(slot).ok()?)
-            .cloned()
     }
 
     /// The collection `object` holds at `state` at the field path `path`:
@@ -4226,19 +4218,22 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// `predicate` at `state` with `self` bound to `object` and the slots
-    /// after it to `elements`.
+    /// after it to `values`.
+    #[implements("FR-231-AC-5")]
     fn about_one(
         &self,
         state: &ModelSimState,
         predicate: &CheckedTimedPredicate,
         object: &ObjectReference,
-        elements: Vec<filament_exact::Value>,
+        values: Vec<Value>,
+        policy: Option<&dyn KeyPolicy>,
         site: impl Fn() -> TimedSite,
     ) -> Result<bool, TimedStop> {
-        let [reading] = &self.system.state_predicates_with(
+        let [reading] = &self.system.state_predicates_with_in(
             state,
-            &[(predicate, Some(object), elements)],
-            self.place_presences(state.state()),
+            &[(predicate, Some(object), values)],
+            self.place_presences_in(state.state(), policy)?,
+            policy,
         )?[..] else {
             return Err(TimedStop::undecided(site(), Some(object.clone()), None));
         };

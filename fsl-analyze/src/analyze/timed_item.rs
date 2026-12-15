@@ -248,11 +248,12 @@ fn run(
 
 /// The refusal of a timed subject the request's binding cannot build: an
 /// unbounded root needs a bound (as zone search maps it), a clock owner with
-/// no universe is a defect of the binding, the forms EN-6 does not read yet are
-/// unsupported, and a walk of the model's root types that reaches its stage
+/// no universe is a defect of the binding, nested unbounded clock collections
+/// are unsupported, and a walk of the model's root types that reaches its stage
 /// limit is a resource stop (`incomplete`). Only the refusals the package and the
 /// checker rule out (a missing timed model, a broken extent check) stay an
 /// engine fault.
+#[implements("FR-239-AC-4")]
 pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
     if let TimedSubjectRefusal::NotSimulated(refusal) = refusal {
         if let Some(requested) = refusal.allocation_requested() {
@@ -265,8 +266,7 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
     match refusal {
         TimedSubjectRefusal::NotSimulated(NotSimulated::RequiresBound(_)) => Refusal::RequiresBound,
         TimedSubjectRefusal::Unbounded { .. } => Refusal::Failed(INVALID_VALUE),
-        TimedSubjectRefusal::ParameterizedGuard { .. }
-        | TimedSubjectRefusal::NestedUnboundedCollection { .. } => Refusal::Unsupported(NOT_YET),
+        TimedSubjectRefusal::NestedUnboundedCollection { .. } => Refusal::Unsupported(NOT_YET),
         TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
             match classify_extent_failure(failure) {
                 ExtentFailureDisposition::ResourceExhausted => {
@@ -621,10 +621,9 @@ mod tests {
     }
 
     /// A clock owner with no universe is a defect of the request's binding,
-    /// never an engine fault; the model-intrinsic forms EN-6 does not read are
-    /// unsupported; only a missing timed model, which the package rules out,
-    /// stays a fault.
-    #[trace("TC-694")]
+    /// nested unbounded clock collections remain unsupported and a missing
+    /// timed model, which the package rules out, stays a fault.
+    #[trace("TC-694", "FR-239-AC-4")]
     #[test]
     fn a_timed_subject_refusal_is_typed_by_what_causes_it() {
         let code = |refusal: Refusal| match refusal {
@@ -663,10 +662,6 @@ mod tests {
             clock: "x".to_owned(),
         });
         assert!(matches!(nested, Refusal::Unsupported(found) if found == NOT_YET));
-        let guard = subject_refusal(&TimedSubjectRefusal::ParameterizedGuard {
-            clause: "Reply".to_owned(),
-        });
-        assert!(matches!(guard, Refusal::Unsupported(found) if found == NOT_YET));
         let absent = subject_refusal(&TimedSubjectRefusal::NoTimedModel {
             model: "M".to_owned(),
         });

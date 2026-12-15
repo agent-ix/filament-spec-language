@@ -42,6 +42,7 @@ use crate::model_check::settle::{
     row_stale_refinement, row_stopped_run, row_stopped_shared_run, row_unsupported, Row,
     EXPLICIT_STATE,
 };
+use fsl_replay_base::certificate::simulation::vocabulary::{ConcreteFairness, ConcreteTransition};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, UndecidedCause};
@@ -78,6 +79,9 @@ enum RetainedRefinementTraceStorage {
 #[derive(Debug)]
 pub struct RetainedRefinementTraceSettlement {
     storage: RetainedRefinementTraceStorage,
+    /// Assumptions of a trace that did not reproduce. A reproduced trace
+    /// retains them in the counterexample itself.
+    pub fairness: Vec<ConcreteFairness>,
 }
 
 impl RetainedRefinementTraceSettlement {
@@ -98,10 +102,12 @@ impl RetainedRefinementTraceSettlement {
             }
             Ok(Self {
                 storage: RetainedRefinementTraceStorage::Shared(std::sync::Arc::new(original)),
+                fairness: Vec::new(),
             })
         } else {
             Ok(Self {
                 storage: RetainedRefinementTraceStorage::Inline(original),
+                fairness: Vec::new(),
             })
         }
     }
@@ -143,7 +149,7 @@ impl RetainedRefinementTraceSettlement {
 #[derive(Debug)]
 pub struct RefinementRecord {
     /// The item's record, with the counterexample a `refuted` item carries.
-    pub record: ModelCheckRecord,
+    pub record: ModelCheckRecord<ConcreteTransition>,
     /// The safety half's value; `None` when `check_refinement` refused and
     /// no half was decided.
     pub safety: Option<RefinementHalfValue>,
@@ -398,8 +404,8 @@ fn retain_transfer_context(
 
 #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
 fn refinement_record(
-    safety: ModelCheckRecord,
-    liveness: Option<ModelCheckRecord>,
+    safety: ModelCheckRecord<ConcreteTransition>,
+    liveness: Option<ModelCheckRecord<ConcreteTransition>>,
     replay_settlement: Option<RetainedRefinementTraceSettlement>,
 ) -> RefinementRecord {
     match liveness {
@@ -432,13 +438,19 @@ fn refinement_record(
 #[implements("FR-127-AC-20")]
 #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
 #[implements("FR-169-AC-8")]
+#[implements("FR-144-AC-12")]
 fn settle_liveness(
-    outcome: ModelCheckOutcome,
+    outcome: ModelCheckOutcome<ConcreteTransition>,
     limits: &ModelCheckLimits,
     output_owner: &mut OutputAdmission,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample<ConcreteTransition>,
+    ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
 ) -> Result<
-    (ModelCheckRecord, Option<RetainedRefinementTraceSettlement>),
+    (
+        ModelCheckRecord<ConcreteTransition>,
+        Option<RetainedRefinementTraceSettlement>,
+    ),
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
     let outcome = match outcome {
@@ -542,6 +554,12 @@ fn settle_liveness(
         ModelCheckOutcome::Violated { counterexample, .. } if counterexample_reproduced => {
             Some(counterexample)
         }
+        ModelCheckOutcome::Violated { counterexample, .. } => {
+            if let Some(replay) = &mut replay_settlement {
+                replay.fairness = counterexample.fairness;
+            }
+            None
+        }
         _ => None,
     };
     Ok((
@@ -556,8 +574,8 @@ fn record_of(
     row: Row,
     limits: &ModelCheckLimits,
     depth: Option<u64>,
-    counterexample: Option<Box<TemporalCounterexample>>,
-) -> ModelCheckRecord {
+    counterexample: Option<Box<TemporalCounterexample<ConcreteTransition>>>,
+) -> ModelCheckRecord<ConcreteTransition> {
     model_record_from_parts(
         row.canonical_refusal,
         row.value,
@@ -601,7 +619,7 @@ pub fn settle_refinement_safety(
     request: &RefinementReplayRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
 ) -> Result<
-    ModelCheckRecord,
+    ModelCheckRecord<ConcreteTransition>,
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
     let (record, _) = settle_refinement_safety_retaining(
@@ -616,15 +634,21 @@ pub fn settle_refinement_safety(
 }
 
 #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
+#[implements("FR-144-AC-12")]
 fn settle_refinement_safety_retaining(
     outcome: SafetyOutcome,
     limits: &ModelCheckLimits,
     certified: &SimulationCertificateRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample<ConcreteTransition>,
+    ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
 ) -> Result<
-    (ModelCheckRecord, Option<RetainedRefinementTraceSettlement>),
+    (
+        ModelCheckRecord<ConcreteTransition>,
+        Option<RetainedRefinementTraceSettlement>,
+    ),
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
     let outcome = match outcome {
@@ -731,6 +755,12 @@ fn settle_refinement_safety_retaining(
         SafetyOutcome::Violated { counterexample, .. } if counterexample_reproduced => {
             Some(counterexample)
         }
+        SafetyOutcome::Violated { counterexample, .. } => {
+            if let Some(replay) = &mut replay_settlement {
+                replay.fairness = counterexample.fairness;
+            }
+            None
+        }
         _ => None,
     };
     Ok((
@@ -755,7 +785,7 @@ pub fn settle_refinement_safety_with_assumption_replay(
     request: &RefinementReplayRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
 ) -> Result<
-    ModelCheckRecord,
+    ModelCheckRecord<ConcreteTransition>,
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
     let (record, _) = settle_refinement_safety_with_assumption_replay_retaining(
@@ -776,12 +806,17 @@ fn settle_refinement_safety_with_assumption_replay_retaining(
     certified: &SimulationCertificateRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample<ConcreteTransition>,
+    ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
     replay_assumption: impl FnOnce(
         &ProtocolAssumptionWitness,
     ) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal>,
 ) -> Result<
-    (ModelCheckRecord, Option<RetainedRefinementTraceSettlement>),
+    (
+        ModelCheckRecord<ConcreteTransition>,
+        Option<RetainedRefinementTraceSettlement>,
+    ),
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
     let witness = match outcome {

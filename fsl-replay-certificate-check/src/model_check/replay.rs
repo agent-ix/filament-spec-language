@@ -3022,7 +3022,7 @@ fn protocol_result(
 
 /// ADR-027 PX-1 and PX-2, before any step is replayed: every `send` step
 /// carries a send record and no other step does.
-fn send_records_in_place(
+pub(super) fn send_records_in_place(
     payload: &TemporalCounterexample<ProtocolTransition>,
 ) -> Result<(), ReplayRefusal> {
     for (step, recorded) in payload.prefix.iter().enumerate() {
@@ -3119,7 +3119,7 @@ pub(super) fn reexecute(
 /// What a subject's replay refuses of a step: one whose identity is not
 /// enabled, and one whose replayed result differs from the recorded one
 /// (ADR-027 PX-2's send record; a model step records no result).
-struct StepRules<T> {
+pub(super) struct StepRules<T> {
     same_identity: fn(&T, &T) -> bool,
     not_enabled: fn(usize, &T) -> ModelTraceRefusal,
     result: fn(usize, &T, &T) -> Option<ModelTraceRefusal>,
@@ -3133,7 +3133,7 @@ const MODEL_STEPS: StepRules<ModelTransition> = StepRules {
 };
 
 /// The rules of a protocol step.
-const PROTOCOL_STEPS: StepRules<ProtocolTransition> = StepRules {
+pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition> = StepRules {
     same_identity: |left, right| left == right,
     not_enabled: protocol_not_enabled,
     result: protocol_result,
@@ -3150,7 +3150,7 @@ type Replayed<S> = (
 /// identity must be enabled (else `rules.not_enabled` refuses), reach its
 /// recorded post-state key, and give the result it records (else
 /// `rules.result` refuses). `None` when an expansion stops.
-fn replay_prefix<S: SubjectSystem>(
+pub(super) fn replay_prefix<S: SubjectSystem>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
     rules: &StepRules<S::TransitionId>,
@@ -3827,7 +3827,7 @@ pub(super) fn unfair_constraint(
 /// FR-217: the first member of a protocol fairness set that the lasso's
 /// loop is unfair under, over FR-212's classes (ADR-027 PA-1, PA-2).
 #[implements("FR-217-AC-4", "FR-217-AC-7")]
-fn unfair_member<M: MemoryModel>(
+pub(super) fn unfair_member<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     states: &[LoopState<ProtocolTransition>],
     lasso: Lasso,

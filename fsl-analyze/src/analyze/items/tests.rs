@@ -388,9 +388,12 @@ fn model_refusals_are_unsupported_only_for_unsupported_codes() {
         let shown = format!("{fault:?}");
         assert_eq!(failed(fault), broken, "{shown}");
     }
+    assert_eq!(
+        failed(ModelCheckRefusal::ConcreteProtocolMismatch),
+        Some(super::INVALID_VALUE.to_string())
+    );
     // The forms the spec defines and EN-1 does not build stay unbuilt.
     for unbuilt in [
-        ModelCheckRefusal::ProtocolRefinement,
         ModelCheckRefusal::ProtocolAbstractSide,
         ModelCheckRefusal::FormNotDecided {
             form: Some(filament_semantic_value::fairness::PropertyForm::Liveness),

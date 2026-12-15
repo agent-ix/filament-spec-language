@@ -34,6 +34,8 @@ fn meter(work: u64) -> ScalarLimits {
 fn run(world: &RingWorld, work: u64) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -43,7 +45,6 @@ fn run(world: &RingWorld, work: u64) -> SafetyOutcome {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -88,6 +89,8 @@ fn budget() -> u64 {
 /// The certificate request of `world` under the work-unit budget `work`.
 fn certified(world: &RingWorld, work: u64) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
+        concrete_protocol_binding: None,
+        abstract_protocol_binding: None,
         concrete: fsl_analyze::analyze::checked_subject(
             &world.concrete_request(meter(work)),
             Vec::new(),
@@ -153,6 +156,7 @@ fn put(
         transition,
         reached,
         RefinementPosition {
+            concrete_protocol: None,
             concrete: pre,
             history: HistoryValues::default(),
             abstract_states: vec![mapped.visible],
@@ -179,7 +183,7 @@ fn an_abstract_contract_over_the_budget_stops_the_step_check() {
         &pre,
         &ConcreteStep {
             position: 1,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition)),
             post: &reached,
         },
     );
@@ -360,7 +364,7 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
     let payload = TemporalCounterexample {
         initial_state: 0,
         prefix: vec![ModelStep {
-            transition,
+            transition: fsl_replay::ConcreteTransition::Model(transition),
             post_state: state_key,
             delay: None,
         }],
@@ -376,7 +380,6 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
     let replay_request = fsl_replay::RefinementReplayRequest {
         cancel: &filament_exact::Cancel::new(),
         subject: certified(&world, b),
-        abstract_protocol_binding: None,
         limits: ModelCheckLimits::default(),
         retained: None,
     };
@@ -436,6 +439,8 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
         let before = fsl_analyze::model_check::keyed_initial_states();
         let outcome = check_refinement(
             RefinementCheckRequest {
+                concrete_protocol_binding: None,
+                abstract_protocol_binding: None,
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 refinement: &world.refinement(),
@@ -445,7 +450,6 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
                 },
                 abstract_package: world.package(),
                 abstract_initial: vec![world.abstract_initial()].into(),
-                abstract_protocol_binding: None,
                 max_depth: Some(0),
                 limits,
                 retained: None,

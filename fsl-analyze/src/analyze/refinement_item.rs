@@ -13,7 +13,6 @@
 
 use ix_trace_rs::implements;
 
-use crate::model_check::refinement_kernel::open_systems;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::catalog::InternalFault;
@@ -55,9 +54,8 @@ pub(super) fn refinement_at<'p>(
 }
 
 /// The EN-1 refinement item at `claim` over the binding, with the item's
-/// budgets, or `None` when the package holds no model-to-model refinement
-/// keyed there. A protocol abstract side is FR-147's arm, which this item
-/// does not build.
+/// budgets, or `None` when the package has no such refinement or a selected
+/// abstract protocol lacks its request binding.
 #[implements("FR-1030-AC-13")]
 pub(super) fn refinement_item<'a>(
     analysis: &super::RunInput<'a>,
@@ -97,7 +95,7 @@ pub(super) fn refinement_item<'a>(
     // gives the concrete initial states. The declaring package holds the abstract
     // model's selection (ADR-020 RM-1).
     let abstract_initial = AbstractInitial::from(form.abstract_initial.clone());
-    let universe_selectors = binding.universe_selectors.clone();
+    let binding = binding.clone();
     let form = form.clone();
     let output_claim = claim.clone();
     Some(
@@ -114,7 +112,7 @@ pub(super) fn refinement_item<'a>(
                         refinement: &refinement,
                         package,
                         claim: &output_claim,
-                        universe_selectors: &universe_selectors,
+                        binding: &binding,
                     },
                     &concrete,
                     abstract_initial,
@@ -135,7 +133,7 @@ struct RefinementTarget<'a> {
     refinement: &'a dyn fsl_replay::RefinementRead,
     package: &'a dyn fsl_replay::RefinementWorld,
     claim: &'a OccurrenceKey,
-    universe_selectors: &'a [fsl_semantics::model::observation::DocumentRef],
+    binding: &'a SubjectBinding<'a>,
 }
 
 /// FR-142/FR-143's run of `refinement` and FR-144's settlement of it.
@@ -144,6 +142,7 @@ struct RefinementTarget<'a> {
 #[implements("FR-621-AC-37")]
 #[implements("FR-630-AC-12", "FR-630-AC-14")]
 #[implements("FR-1030-AC-13")]
+#[implements("FR-136-AC-15", "FR-940-AC-81")]
 fn run(
     index: RequestIndex,
     target: RefinementTarget<'_>,
@@ -161,7 +160,7 @@ fn run(
         refinement,
         package,
         claim,
-        universe_selectors,
+        binding,
     } = target;
     let search = limits.model_check_search;
     let retained = limits.engines.item_budget(limits.subject.meter, cancel);
@@ -182,6 +181,33 @@ fn run(
         Ok(())
     });
     let report = (|| {
+        let concrete_protocol_binding = if let Some(selected) = &form.protocol {
+            let (Some(definition), Some(over)) = (
+                concrete.input.protocol_definition(&selected.protocol),
+                selected.over.as_ref(),
+            ) else {
+                return Ok(EngineReport::Refused(model_refusal(
+                    ModelCheckRefusal::ConcreteProtocolMismatch,
+                )));
+            };
+            let Ok(memory) = fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
+                &definition,
+                &selected.memory,
+            ) else {
+                return Ok(EngineReport::Refused(model_refusal(
+                    ModelCheckRefusal::ConcreteProtocolMismatch,
+                )));
+            };
+            Some(fsl_replay::ProtocolBindingData {
+                protocol: selected.protocol.clone(),
+                roles: selected.roles.clone(),
+                over: super::protocol_item::over_instance(binding, over),
+                capacities: selected.capacities.clone(),
+                memory,
+            })
+        } else {
+            None
+        };
         let checked = check_refinement_with_accounting(
             RefinementCheckRequest {
                 fingerprint: search.fingerprint,
@@ -193,6 +219,7 @@ fn run(
                 },
                 abstract_package: package,
                 abstract_initial: abstract_initial.clone(),
+                concrete_protocol_binding: concrete_protocol_binding.clone(),
                 abstract_protocol_binding: form.abstract_protocol_binding.clone(),
                 max_depth: form.max_depth,
                 limits: form.limits,
@@ -208,7 +235,7 @@ fn run(
                 super::accounting::update(&mut accounting, |core| {
                     super::settlement::accounting::model_parameters(core, &record, output_owner)
                 });
-                return Ok(EngineReport::Model(Box::new(record)));
+                return Ok(EngineReport::Refinement(Box::new(record), None, None, None));
             }
             Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
         };
@@ -218,15 +245,19 @@ fn run(
                 super::items::BROKEN,
             )));
         };
-        checked.binding.universe_selectors = universe_selectors.to_vec();
+        checked
+            .binding
+            .universe_selectors
+            .clone_from(&binding.universe_selectors);
         let replay_request = RefinementReplayRequest {
             cancel,
             subject: SimulationCertificateRequest {
                 concrete: checked,
                 refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
                 abstract_initial: abstract_initial.clone(),
+                concrete_protocol_binding,
+                abstract_protocol_binding: form.abstract_protocol_binding.clone(),
             },
-            abstract_protocol_binding: form.abstract_protocol_binding.clone(),
             limits: form.limits,
             retained: Some(&retained),
         };
@@ -243,7 +274,7 @@ fn run(
             settled.replay_settlement.as_ref(),
         ) {
             if let RefinementTraceSettlement::Reproduced { mapped, .. } = replayed.borrowed_settlement() {
-                let mut visit =
+                let visit =
                     |systems: crate::model_check::refinement_kernel::RefinementSystems<'_>| {
                         steps = Some(counterexample_steps(refinement, &systems, mapped)?);
                         output = super::reference_output::refinement(
@@ -257,16 +288,14 @@ fn run(
                     };
                 let reopened = crate::model_check::refinement_kernel::with_source_abstract_world(
                     refinement, concrete, package, |owner| {
-                        if let Some(binding) = &form.abstract_protocol_binding {
-                            crate::model_check::refinement_kernel::with_protocol_systems_with_initial_limit(
-                                refinement, concrete, owner, abstract_initial.clone(), binding.over.clone(),
-                                &binding.capacities, Some(form.limits.limits.max_states), visit,
-                            ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))?
-                        } else {
-                            let systems = open_systems(refinement, concrete, owner, abstract_initial.clone())
-                                .map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error.into())))?;
-                            visit(systems)
-                        }
+                        crate::model_check::refinement_kernel::with_bound_systems(
+                            refinement, concrete, owner, abstract_initial.clone(),
+                            (
+                                replay_request.subject.concrete_protocol_binding.as_ref(),
+                                replay_request.subject.abstract_protocol_binding.as_ref(),
+                            ),
+                            form.limits.limits.max_states, visit,
+                        ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))?
                     },
                 ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))
                     .and_then(|result| result);
@@ -368,6 +397,7 @@ impl AbstractMember {
 
 impl<'a> PackageRefinementSubject<'a> {
     #[implements("FR-630-AC-12", "FR-630-AC-14")]
+    #[implements("FR-630-AC-13")]
     pub(super) fn bind_abstract_protocol(
         &self,
         form: &mut TemporalItem,
@@ -439,7 +469,18 @@ impl<'a> PackageRefinementSubject<'a> {
         let capacities = selection
             .capacity_bindings()
             .map_err(|_| AbstractMember::ProtocolCapacities)?;
-        form.abstract_protocol_binding = Some(fsl_replay::AbstractProtocolBinding {
+        form.abstract_protocol_binding = Some(fsl_replay::ProtocolBindingData {
+            protocol: selection.protocol.clone(),
+            roles: selection
+                .roles
+                .iter()
+                .map(|(role, binding)| fsl_eval::model_subject::RoleBinding {
+                    role: role.clone(),
+                    model: binding.selection.clone(),
+                })
+                .collect(),
+            memory: fsl_eval::simulation::protocol::ResolvedMemory::resolve_package(&protocol, &[])
+                .map_err(|_| AbstractMember::Protocol)?,
             over: super::protocol_item::over_instance(
                 &self.binding,
                 &(
@@ -462,7 +503,7 @@ impl<'a> PackageRefinementSubject<'a> {
         use fsl_package::AnalysisView;
         let view = input
             .package()
-            .refinement(declaration)
+            .refinement_with_fairness(declaration)
             .map_err(|refusal| fsl_replay::PackageRefinementRefusal::Unsupported(refusal.fact))?;
         let refinement = crate::model_check::refinement_kernel::read_package_refinement(
             view,
@@ -517,7 +558,7 @@ impl<'a> PackageRefinementSubject<'a> {
                         refinement: &self.refinement,
                         package: self.input,
                         claim: &self.claim,
-                        universe_selectors: &self.binding.universe_selectors,
+                        binding: &self.binding,
                     },
                     &concrete,
                     AbstractInitial::from(self.form.abstract_initial.clone()),

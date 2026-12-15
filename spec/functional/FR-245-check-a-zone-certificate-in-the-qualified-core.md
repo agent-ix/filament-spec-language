@@ -106,8 +106,16 @@ member forms; the member `lu_bounds` is written `bounds`.
 
 ## Behavior
 
-- The checker SHALL recompile and check the package by FR-098's rules and
-  rebuild the subject's `ModelSystem`.
+- The checker SHALL recompile and check the source package by FR-098's rules
+  on the source route. The checker SHALL rebuild the subject's `ModelSystem`
+  from that checked package or, on the package route, from the admitted package.
+- **Derived items.** On both routes the checker SHALL compare the
+  certificate's full obligation with the independently supplied obligation.
+  It SHALL also compare the kind named by that obligation with the requested
+  item, `DeadlockFreedom` or `TimeLockFreedom`. These kinds need no authored
+  claim occurrence. The checker SHALL resolve the requested timed model in
+  its own subject and apply the same terminal and divergence rules on both
+  routes. A package subject requires no source provision for these checks.
 - **Refinement form.** For a certificate with `refinement` present
   (FR-244 "Refinement form") the checker SHALL recompile and check both
   packages by FR-098's rules, and replace the claim
@@ -233,8 +241,9 @@ member forms; the member `lu_bounds` is written `bounds`.
 | FR-245-AC-14 | A stored zone is canonical exactly when it is its own shortest-path closure: a hand-closed matrix is, the same matrix with an implied bound missing or loosened is not, and a matrix of the wrong cell count is not. A certificate whose last node zone is stored unclosed is `Rejected` `Malformed` at that node. Checked for another item's obligation it is refused as that item's stale obligation, and with `max_certificate_edges` 1 or `max_certificate_bytes` 1 it stops at that limit, not as malformed. | Test |
 | FR-245-AC-15 | An honest certificate checked with `max_certificate_edges` equal to exactly its edge count is `Accepted`. | Test |
 | FR-245-AC-16 | For a shared source refinement, the checker admits the byte provisions and checks the abstract identity and equality rows against the admitted tables before opening either model. A foreign, missing, duplicate or contradictory join, an unknown node or a mismatched occurrence refuses the request. The checker accepts a swap of two valid source-record keys that the bytes cannot distinguish. Both models use the checker’s own checked declarations, including the untimed side of a mixed timed and untimed package. | Test |
-| FR-245-AC-17 | On the source route, a deadlock-freedom certificate over FR-239-AC-17's reachable terminal state is rejected `BadState` when a terminal declaration is undefined and none intends the state; an unknown declaration with no true sibling refuses `Undecided`. A terminal-predicate evaluation stopped by its work meter returns its original `NativeConstruction` refusal with the evaluation-meter counter, never `Accepted`. The corresponding intended-terminal control is accepted. | Test |
+| FR-245-AC-17 | On both the source and admitted package routes, a deadlock-freedom certificate over FR-239-AC-17's reachable terminal state is rejected `BadState` when a terminal declaration is undefined and none intends the state. An unknown declaration with no true sibling refuses `Undecided`. A terminal-predicate evaluation stopped by its work meter returns its original `NativeConstruction` refusal with the evaluation-meter counter. The corresponding intended-terminal control is accepted. | Test |
 | FR-245-AC-18 | Before exploring any state-graph form, the checker applies FR-125's instance admission order to its own subject: RequiresBound, NoInitialState, conflicting identity, then NoInstance. A claim without an `over` parameter still refuses `Vacuous(NoInitialState)` for an empty initial list. An honest certificate cannot replace an empty request scope. State-graph certificates retain AC-11's exemption from divergence. | Test |
+| FR-245-AC-19 | On both routes, with no source provision on the package route, the checker accepts a time-lock-freedom certificate with valid divergence witnesses. Removing `divergence` rejects it as `Malformed` at that member. Keeping the certificate and expected obligation equal but requesting the other derived kind refuses `IdentityMismatch` naming both kinds. A different expected obligation refuses `ObligationMismatch`. Requesting an absent timed model refuses `TimedSubject(NoTimedModel)`. | Test |
 
 ## Dependencies
 

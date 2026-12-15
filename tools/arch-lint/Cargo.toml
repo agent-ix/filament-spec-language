@@ -6,6 +6,7 @@ edition = "2021"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 description = "FR-059/FR-060/FR-284 and ADR-013 §2 architecture-conformance checks over the FSL/IR/RT/CG ecosystem."
+default-run = "arch-lint"
 
 # A workspace member of its own, like `xtask`, so its `syn`/`proc-macro2`
 # dependencies stay out of the `filament-spec-language` library's dependency
@@ -20,6 +21,10 @@ path = "lib.rs"
 [[bin]]
 name = "arch-lint"
 path = "main.rs"
+
+[[bin]]
+name = "cargo-sentinel"
+path = "tests/support/cargo_sentinel.rs"
 
 [[test]]
 name = "it"

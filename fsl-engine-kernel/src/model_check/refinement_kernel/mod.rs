@@ -38,8 +38,8 @@ pub use step_view::step_view_over;
 #[cfg(feature = "test-support")]
 pub use subject::open_protocol_systems;
 pub use subject::{
-    open_systems, open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,
-    with_source_abstract_world, RefinementSystems,
+    open_systems, open_systems_with_initial_limit, with_bound_systems, with_source_abstract_world,
+    RefinementSystems,
 };
 
 /// Resolve a protocol transition to the operation class used by refinement checks.

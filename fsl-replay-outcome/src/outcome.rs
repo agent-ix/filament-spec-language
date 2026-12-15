@@ -5796,6 +5796,7 @@ pub fn read_outcome_document_owned(
 }
 
 #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
+#[implements("FR-630-AC-15")]
 fn read_outcome_document_owned_in_context(
     wire: serde_json::Value,
     context: Option<&DiagnosticReadContext<'_>>,
@@ -5905,6 +5906,20 @@ fn read_outcome_document_owned_in_context(
                 .find(|(candidate, _, _)| *candidate == index)
                 .map(|(_, stream, legacy)| (stream.as_ref(), *legacy))
         })?;
+    }
+    if let Some(rows) = wire.pointer("/result/results").and_then(serde_json::Value::as_array) {
+        for (index, row) in rows.iter().enumerate() {
+            refinement_replay::validate_row(row).map_err(|error| {
+                let pointer = match &error {
+                    CauseCodecError::Shape(pointer) if pointer.starts_with('/') => *pointer,
+                    _ => "/disagreement",
+                };
+                OutcomeReadError::Schema(LocatedReason::new(
+                    format!("/result/results/{index}{pointer}"),
+                    error.to_string(),
+                ))
+            })?;
+        }
     }
     if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
         for (index, item) in items.iter().enumerate() {

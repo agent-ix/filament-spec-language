@@ -6,9 +6,11 @@ use super::*;
 use filament_exact::LimitKind;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::zone_check::{check_timed_model, ZoneCheckItem, ZoneCheckRequest, ZoneUndecided};
-use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TerminalClass, TimedStop};
+use fsl_eval::simulation::model::{
+    ModelSimulationRequest, ModelSystem, TerminalClass, TimedStop, TimedSubjectRefusal,
+};
 use fsl_eval::simulation::{ExpansionLimit, TransitionSystem};
-use fsl_replay::{CounterexampleKind, UndefinedLocus};
+use fsl_replay::{CertifiedItem, CounterexampleKind, UndefinedLocus};
 use serde_json::json;
 
 const SAFE_CLAIM: &str = "temporal Safe using inf over (c: M::Call) clock \"model-steps\" on origin { always holds(true) }\n";
@@ -48,6 +50,18 @@ fn terminal_world(terminals: &str, phases: &[i64], bound: &str) -> World {
 }
 
 fn run(simulation: ModelSimulationRequest<'_>) -> Outcome {
+    run_derived(
+        simulation,
+        ZoneCheckItem::DeadlockFreedom,
+        ObligationKind::DeadlockFreedom,
+    )
+}
+
+fn run_derived(
+    simulation: ModelSimulationRequest<'_>,
+    item: ZoneCheckItem<'_>,
+    kind: ObligationKind,
+) -> Outcome {
     let model = simulation
         .input
         .timed_models
@@ -59,10 +73,10 @@ fn run(simulation: ModelSimulationRequest<'_>) -> Outcome {
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
-            item: ZoneCheckItem::DeadlockFreedom,
+            item,
             obligation: ItemObligation {
                 subject: serde_json::Value::String(SUBJECT.to_owned()),
-                kind: ObligationKind::DeadlockFreedom,
+                kind,
                 reductions: Default::default(),
             },
             limits: ZoneCheckLimits::default(),
@@ -77,40 +91,59 @@ fn check_over(
     world: &World,
     simulation: ModelSimulationRequest<'_>,
     certificate: &Certificate,
-    limits: CertificateCheckLimits,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<serde_json::Value>>> {
+    let expected = ItemObligation {
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
+        kind: ObligationKind::DeadlockFreedom,
+        reductions: Default::default(),
+    };
     let model = simulation
         .input
         .timed_models
         .first()
         .expect("one timed model")
         .model();
-    let result = fsl_replay::check_zone_certificate(
+    check_derived(
+        world,
+        &simulation,
+        model,
+        CertifiedItem::DeadlockFreedom,
+        &expected,
+        certificate,
+    )
+}
+
+fn check_derived(
+    world: &World,
+    simulation: &ModelSimulationRequest<'_>,
+    model: &str,
+    item: CertifiedItem<'static>,
+    expected: &ItemObligation<serde_json::Value>,
+    certificate: &Certificate,
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<serde_json::Value>>> {
+    let provision = simulation
+        .source_package()
+        .map(|_| crate::timed_world::package_provision(&world.package, simulation.limits.emit));
+    fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
             identity: world.system().identity_limits(),
-            subject: fsl_replay::checked_subject(&simulation, Vec::new())
-                .expect("original subject"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
-                &world.package,
-                simulation.limits.emit,
-            ))),
+            subject: fsl_replay::checked_subject(simulation, Vec::new()).expect("original subject"),
+            package_provision: Ok(provision),
             model,
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-            item: fsl_replay::CertifiedItem::DeadlockFreedom,
+            item,
         },
-        &certificate.obligation,
+        expected,
         &fsl_replay::read_stored_certificate(certificate).expect("matrix"),
-        limits,
+        CertificateCheckLimits::default(),
         &Cancel::new(),
-    );
-    result
+    )
 }
 
 fn with_routes(world: &World, inspect: impl Fn(ModelSimulationRequest<'_>)) {
-    // Producer route parity. Package-native derived checker identities have
-    // a separate pre-existing SourceForms boundary (QSL-4478); those safe
-    // refusals below do not count as terminal-classification evidence.
-    inspect(world.request());
+    let source = world.request();
+    assert!(source.source_package().is_some());
+    inspect(source);
     let declarations = crate::shared_world::declarations(
         std::str::from_utf8(&world.extra.unit).expect("fixture source"),
         &crate::shared_world::UnitSource {
@@ -170,6 +203,7 @@ fn with_routes(world: &World, inspect: impl Fn(ModelSimulationRequest<'_>)) {
     .expect("package-native model input");
     let mut simulation = world.request();
     simulation.input = input.input();
+    assert!(simulation.source_package().is_none());
     inspect(simulation);
 }
 
@@ -192,6 +226,140 @@ fn settled(world: &World, outcome: &Outcome) -> fsl_replay::settle::zone_check::
     .expect("the native settlement retains its evidence")
 }
 
+/// The requested kind, expected obligation and evidence are independent inputs.
+#[trace("FR-245-AC-19")]
+#[test]
+fn both_routes_verify_derived_identities_and_time_lock_divergence() {
+    let world = terminal_world("terminal Done using v on M when { true };\n", &[0, 0], "");
+    with_routes(&world, |simulation| {
+        let model = simulation
+            .input
+            .timed_models
+            .first()
+            .expect("one timed model")
+            .model();
+        let deadlock = proved(run(simulation.clone()));
+        let mut time_lock = proved(run_derived(
+            simulation.clone(),
+            ZoneCheckItem::TimeLockFreedom,
+            ObligationKind::TimeLockFreedom,
+        ));
+        let expected_deadlock = ItemObligation {
+            subject: serde_json::Value::String(SUBJECT.to_owned()),
+            kind: ObligationKind::DeadlockFreedom,
+            reductions: Default::default(),
+        };
+        let expected_time_lock = ItemObligation {
+            subject: serde_json::Value::String(SUBJECT.to_owned()),
+            kind: ObligationKind::TimeLockFreedom,
+            reductions: Default::default(),
+        };
+        for (certificate, expected, item, swapped, identity, other) in [
+            (
+                &deadlock,
+                &expected_deadlock,
+                CertifiedItem::DeadlockFreedom,
+                CertifiedItem::TimeLockFreedom,
+                ItemIdentity::DeadlockFreedom,
+                ItemIdentity::TimeLockFreedom,
+            ),
+            (
+                &time_lock,
+                &expected_time_lock,
+                CertifiedItem::TimeLockFreedom,
+                CertifiedItem::DeadlockFreedom,
+                ItemIdentity::TimeLockFreedom,
+                ItemIdentity::DeadlockFreedom,
+            ),
+        ] {
+            let check_item = |model: &str, request, obligation| {
+                check_derived(&world, &simulation, model, request, obligation, certificate)
+            };
+            let honest = check_item(model, item.clone(), expected);
+            assert!(
+                matches!(honest, Ok(ZoneCertificateVerdict::Accepted)),
+                "{honest:?}"
+            );
+            let mismatch = check_item(model, swapped, expected).expect_err("swapped derived kind");
+            assert!(
+                matches!(
+                    &mismatch,
+                    ZoneCertificateRefusal::IdentityMismatch { certificate, recompiled }
+                        if **certificate == identity && **recompiled == other
+                ),
+                "{mismatch:?}"
+            );
+            let foreign = ItemObligation {
+                subject: serde_json::Value::String("foreign".to_owned()),
+                ..expected.clone()
+            };
+            let mismatch =
+                check_item(model, item.clone(), &foreign).expect_err("foreign obligation");
+            assert!(
+                matches!(
+                    &mismatch,
+                    ZoneCertificateRefusal::ObligationMismatch { certificate, item }
+                        if certificate.as_ref() == expected && item.as_ref() == &foreign
+                ),
+                "{mismatch:?}"
+            );
+            let wrong_model =
+                check_item("Missing", item, expected).expect_err("absent timed model");
+            assert!(
+                matches!(
+                    &wrong_model,
+                    ZoneCertificateRefusal::TimedSubject(reason)
+                        if matches!(reason.as_ref(), TimedSubjectRefusal::NoTimedModel { model } if model == "Missing")
+                ),
+                "{wrong_model:?}"
+            );
+        }
+        // A terminal target requires a tick source. Keep the dense witness's
+        // path and target index intact so only the semantic check can fail.
+        let reporting = time_lock.initials[0];
+        let witness = &mut time_lock.divergence.as_mut().expect("node witnesses")[reporting];
+        let DivergentTarget::Quiescent(target) = witness.target else {
+            panic!("the dense initial node reaches a quiescent target");
+        };
+        witness.target = DivergentTarget::Terminal(target);
+        let invalid = check_derived(
+            &world,
+            &simulation,
+            model,
+            CertifiedItem::TimeLockFreedom,
+            &expected_time_lock,
+            &time_lock,
+        )
+        .expect("the witness still has a valid shape");
+        assert_verdict(
+            &invalid,
+            &rejected(CertificateRule::WitnessFails, node(reporting)),
+        );
+
+        assert!(!time_lock
+            .divergence
+            .take()
+            .expect("node witnesses")
+            .is_empty());
+        let malformed = check_derived(
+            &world,
+            &simulation,
+            model,
+            CertifiedItem::TimeLockFreedom,
+            &expected_time_lock,
+            &time_lock,
+        )
+        .expect("the model and obligation still agree");
+        assert_verdict(
+            &malformed,
+            &rejected(
+                CertificateRule::Malformed,
+                CertificateLocus::CertificateMember(CertificateMember::Divergence),
+            ),
+        );
+    });
+}
+
 /// FR-124-AC-10's two-object terminal predicate: false outweighs undefined,
 /// otherwise undefined refutes, and all true intends the state.
 #[test]
@@ -208,29 +376,14 @@ fn an_undefined_terminal_is_not_a_timed_deadlock_freedom_proof() {
     ] {
         let world = terminal_world(&declarations, &phases, "");
         with_routes(&world, |simulation| {
-            let package_route = simulation.source_package().is_none();
             let outcome = run(simulation.clone());
             if holds {
                 let certificate = proved(outcome);
-                let checked = check_over(
-                    &world,
-                    simulation,
-                    &certificate,
-                    CertificateCheckLimits::default(),
+                let checked = check_over(&world, simulation, &certificate);
+                assert!(
+                    matches!(checked, Ok(ZoneCertificateVerdict::Accepted)),
+                    "{checked:?}"
                 );
-                if package_route {
-                    assert!(matches!(
-                        checked,
-                        Err(ZoneCertificateRefusal::Fault(
-                            fsl_replay::CheckerFault::SourceForms
-                        ))
-                    ));
-                } else {
-                    assert!(
-                        matches!(checked, Ok(ZoneCertificateVerdict::Accepted)),
-                        "{checked:?}"
-                    );
-                }
             } else {
                 assert!(matches!(
                     settled(&world, &outcome).value(),
@@ -254,31 +407,17 @@ fn an_undefined_terminal_is_not_a_timed_deadlock_freedom_proof() {
                 let control =
                     terminal_world("terminal Done using v on M when { true };\n", &phases, "");
                 let certificate = proved(run(control.request()));
-                let checked = check_over(
-                    &world,
-                    simulation,
-                    &certificate,
-                    CertificateCheckLimits::default(),
-                );
-                if package_route {
-                    assert!(matches!(
+                let checked = check_over(&world, simulation, &certificate);
+                assert!(
+                    matches!(
                         checked,
-                        Err(ZoneCertificateRefusal::Fault(
-                            fsl_replay::CheckerFault::SourceForms
-                        ))
-                    ));
-                } else {
-                    assert!(
-                        matches!(
-                            checked,
-                            Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
-                                rule: CertificateRule::BadState,
-                                ..
-                            }))
-                        ),
-                        "{checked:?}"
-                    );
-                }
+                        Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
+                            rule: CertificateRule::BadState,
+                            ..
+                        }))
+                    ),
+                    "{checked:?}"
+                );
             }
         });
     }
@@ -294,7 +433,6 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
         let terminal = format!("terminal Done using v on M when {{ exists(p in M::calls : true) }};\nterminal Stop using v on N when {{ {sibling} }};\n");
         let world = terminal_world(&terminal, &[0, 0], bound);
         with_routes(&world, |simulation| {
-            let package_route = simulation.source_package().is_none();
             let system = ModelSystem::new(simulation.clone()).expect("the subject admits");
             let state = system.try_initial().expect("initial domain").remove(0);
             if sibling == "true" {
@@ -302,7 +440,12 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
                     system.terminal_class(&state, false),
                     Ok(TerminalClass::Intended)
                 ));
-                assert!(matches!(run(simulation), ZoneCheckOutcome::Holds { .. }));
+                let certificate = proved(run(simulation.clone()));
+                let checked = check_over(&world, simulation, &certificate);
+                assert!(
+                    matches!(checked, Ok(ZoneCertificateVerdict::Accepted)),
+                    "{checked:?}"
+                );
             } else {
                 let Ok(TerminalClass::Undecided { model: expected }) =
                     system.terminal_class(&state, false)
@@ -350,25 +493,11 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
                     bound,
                 );
                 let certificate = proved(run(control.request()));
-                let checked = check_over(
-                    &world,
-                    simulation,
-                    &certificate,
-                    CertificateCheckLimits::default(),
+                let checked = check_over(&world, simulation, &certificate);
+                assert!(
+                    matches!(checked, Err(ZoneCertificateRefusal::Undecided)),
+                    "{checked:?}"
                 );
-                if package_route {
-                    assert!(matches!(
-                        checked,
-                        Err(ZoneCertificateRefusal::Fault(
-                            fsl_replay::CheckerFault::SourceForms
-                        ))
-                    ));
-                } else {
-                    assert!(
-                        matches!(checked, Err(ZoneCertificateRefusal::Undecided)),
-                        "{checked:?}"
-                    );
-                }
             }
         });
     }
@@ -386,7 +515,6 @@ fn a_terminal_evaluation_stop_is_preserved_by_both_timed_paths() {
     );
     let certificate = proved(run(world.request()));
     with_routes(&world, |mut simulation| {
-        let package_route = simulation.source_package().is_none();
         simulation.limits.meter.work_units = 0;
         let outcome = run(simulation.clone());
         assert!(
@@ -406,25 +534,11 @@ fn a_terminal_evaluation_stop_is_preserved_by_both_timed_paths() {
                 value: 0,
             })
         );
-        let checked = check_over(
-            &world,
-            simulation,
-            &certificate,
-            CertificateCheckLimits::default(),
+        let checked = check_over(&world, simulation, &certificate);
+        assert!(
+            matches!(&checked, Err(ZoneCertificateRefusal::NativeConstruction(stop)) if stop.limit == Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))),
+            "{checked:?}"
         );
-        if package_route {
-            assert!(matches!(
-                checked,
-                Err(ZoneCertificateRefusal::Fault(
-                    fsl_replay::CheckerFault::SourceForms
-                ))
-            ));
-        } else {
-            assert!(
-                matches!(checked, Err(ZoneCertificateRefusal::NativeConstruction(stop)) if stop.limit == Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))),
-                "{checked:?}"
-            );
-        }
     });
 }
 
@@ -441,16 +555,19 @@ fn an_intended_terminal_is_safe_on_uncovered_clock_valuations() {
             terminal Done using v on M when {{ true }};\n{SAFE_CLAIM}"
         ),
     );
-    assert!(matches!(
-        run(world.request()),
-        ZoneCheckOutcome::Holds { .. }
-    ));
     let mut certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
     certificate.obligation.kind = ObligationKind::DeadlockFreedom;
-    assert!(matches!(
-        check(&world, &certificate, CertificateCheckLimits::default()),
-        Ok(ZoneCertificateVerdict::Accepted)
-    ));
+    with_routes(&world, |simulation| {
+        assert!(matches!(
+            run(simulation.clone()),
+            ZoneCheckOutcome::Holds { .. }
+        ));
+        let checked = check_over(&world, simulation, &certificate);
+        assert!(
+            matches!(checked, Ok(ZoneCertificateVerdict::Accepted)),
+            "{checked:?}"
+        );
+    });
 }
 
 /// A syntactically nonempty enabled zone can miss every actual entry
@@ -478,13 +595,39 @@ fn an_undefined_terminal_retains_an_uncovered_entry_valuation() {
     let world = fixture("remainder(1 - self.phase) = 0");
     let control = fixture("true");
     let certificate = proved(run(control.request()));
-    {
-        let simulation = world.request();
+    with_routes(&world, |simulation| {
+        let package = simulation.source_package().is_none();
         let outcome = run(simulation.clone());
+        let checked = check_over(&world, simulation, &certificate);
         let record = settled(&world, &outcome);
+        // QSL-4471 cause 12: the package evaluator leaves this reached
+        // terminal predicate undecided. Neither path may certify the control.
+        if package {
+            let ZoneCheckOutcome::Undecided {
+                cause: ZoneUndecided::UndecidedSuccessor(TimedStop::Undecided(reading)),
+                limit_reached: None,
+                ..
+            } = &outcome
+            else {
+                panic!("package terminal reading: {outcome:?}");
+            };
+            assert!(matches!(
+                &reading.site,
+                fsl_eval::simulation::model::TimedSite::Terminal { model } if model == "test/timed"
+            ));
+            assert!(matches!(
+                record.value(),
+                TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)
+            ));
+            assert!(
+                matches!(checked, Err(ZoneCertificateRefusal::Undecided)),
+                "{checked:?}"
+            );
+            return;
+        }
         assert!(
             matches!(record.value(), TerminalValue::Refuted),
-            "{record:?}; {outcome:?}"
+            "source producer {outcome:?}, settlement {record:?}, checker {checked:?}"
         );
         let ZoneCheckOutcome::Violated { counterexample, .. } = outcome else {
             panic!("the uncovered entry refutes: {outcome:?}")
@@ -507,17 +650,15 @@ fn an_undefined_terminal_retains_an_uncovered_entry_valuation() {
             settled(&world, &forged_outcome).value(),
             TerminalValue::Refuted
         ));
-        assert!(matches!(
-            check_over(
-                &world,
-                simulation,
-                &certificate,
-                CertificateCheckLimits::default()
+        assert!(
+            matches!(
+                checked,
+                Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
+                    rule: CertificateRule::BadState,
+                    ..
+                }))
             ),
-            Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
-                rule: CertificateRule::BadState,
-                ..
-            }))
-        ));
-    }
+            "source checker {checked:?}"
+        );
+    });
 }

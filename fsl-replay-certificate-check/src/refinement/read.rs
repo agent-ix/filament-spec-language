@@ -192,8 +192,9 @@ mod tests {
                     abstract_initial: crate::AbstractInitial::Snapshots(vec![
                         world.abstract_initial()
                     ]),
+                    concrete_protocol_binding: None,
+                    abstract_protocol_binding: None,
                 },
-                abstract_protocol_binding: None,
                 limits: crate::ModelCheckLimits {
                     limits: ExplorationLimits::default(),
                     ..crate::ModelCheckLimits::default()
