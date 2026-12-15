@@ -75,7 +75,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             .map(|clause| OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()))
             .or_else(|| claim_occurrence(package, &records, &node, Some(name)))
     }) else {
-        return unknown_claim(index, name);
+        return selection.early_settlement(unknown_claim(index, name));
     };
     // A record keys the declaration, or the value clause a `Boolean`
     // function's name resolves to.
@@ -159,7 +159,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             );
             return ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
-                scoped: false,
+                scoped: has_activation_scope(kind),
                 record: Box::new(TerminalRecord::disposition_invalid_request(
                     index,
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -175,15 +175,15 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     let protocol_global_kind = kind == Capability::GlobalConformance;
     let assessed_root_draft = match recording_assessed_root(index, name, selection, kind) {
         Ok(root) => root,
-        Err(refused) => return refused,
+        Err(refused) => return refused.with_settlement_kind(kind),
     };
     let record = own.iter().find(|record| record.kind() == kind);
-    let probabilistic = match super::resolve_probabilistic_selection(
-        index, name, selection, package, &claim, kind,
-    ) {
-        Ok(item) => item,
-        Err(refused) => return refused,
-    };
+    let probabilistic =
+        match super::resolve_probabilistic_selection(index, name, selection, package, &claim, kind)
+        {
+            Ok(item) => item,
+            Err(refused) => return refused.with_settlement_kind(kind),
+        };
     // FR-967: options are checked after kind admission and the
     // inapplicable-kind rule, which `analyze` applies to an item whose kind
     // does not apply to its claim's family, and before candidates.
@@ -223,7 +223,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             named.as_ref(),
             &published_options,
         ) {
-            return refused;
+            return refused.with_settlement_kind(kind);
         }
     }
     let route = RouteState {
@@ -246,7 +246,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     };
     let (extent, candidates) = match route.select() {
         Ok(result) => result,
-        Err(refused) => return refused,
+        Err(refused) => return refused.with_settlement_kind(kind),
     };
     FinishState {
         package,
@@ -270,6 +270,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         projection_role,
     }
     .finish(extent, candidates)
+    .with_settlement_kind(kind)
 }
 
 #[implements("FR-940-AC-54")]
@@ -306,7 +307,7 @@ fn resolve_named_claim_request<'selection, 'binding>(
                 },
             )));
         }
-        return Err(ResolvedItem::Settled {
+        return Err(selection.early_settlement(ResolvedItem::Settled {
             claim_name: None,
             scoped: false,
             record: Box::new(TerminalRecord::disposition_unsupported(
@@ -314,7 +315,7 @@ fn resolve_named_claim_request<'selection, 'binding>(
                 fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 Map::new(),
             )),
-        });
+        }));
     };
     if let Some(resolved) = resolve_protocol_freedom(
         package,
@@ -325,12 +326,12 @@ fn resolve_named_claim_request<'selection, 'binding>(
         name,
         protocol_ordinals,
     ) {
-        return Err(resolved);
+        return Err(selection.settlement(resolved, Some(Capability::TemporalSatisfaction)));
     }
     if let Some(resolved) =
         resolve_schedule_claim(package, subject, index, selection, registry, name)
     {
-        return Err(resolved);
+        return Err(selection.settlement(resolved, Some(Capability::Schedulability)));
     }
     // A model-derived item names its model alias, even when a declaration
     // happens to have the requested name. Protocol deadlock items instead
@@ -347,16 +348,16 @@ fn resolve_named_claim_request<'selection, 'binding>(
         })
         && package.checked().protocol(name).is_none()
     {
-        return Err(
+        return Err(selection.early_settlement(
             resolve_derived(package, subject, index, selection, registry, binding, name)
                 .unwrap_or_else(|| unknown_claim(index, name)),
-        );
+        ));
     }
     let Some(node) = declarations(package).get(name).cloned() else {
-        return Err(
+        return Err(selection.early_settlement(
             resolve_derived(package, subject, index, selection, registry, binding, name)
                 .unwrap_or_else(|| unknown_claim(index, name)),
-        );
+        ));
     };
     Ok((name, node))
 }

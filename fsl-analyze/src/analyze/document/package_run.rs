@@ -965,7 +965,8 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => match reads.hyper(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, subject) => {
                     hyper_claims.push(claim.item.claim.clone());
                     if claim.item.kind == Capability::TemporalSatisfaction {
@@ -984,7 +985,9 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => match reads.probability(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved.push(
+                    selection.settlement(settled, Some(Capability::ProbabilisticSatisfaction)),
+                ),
                 Resolution::Claim(claim, ()) => {
                     probability_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::Probability);
@@ -997,7 +1000,8 @@ fn with_package_settlement<R>(
                 declaration,
                 selection,
             } => match reads.refinement(index, name, &declaration, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, subject) => {
                     relation_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::Refinement(subject));
@@ -1031,7 +1035,8 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => match reads.model_relation(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, RelationRoute::Temporal(subject)) => {
                     relation_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::Relation(subject));
@@ -1065,7 +1070,8 @@ fn with_package_settlement<R>(
                 claim,
                 selection,
             } => match reads.clause(index, name, &claim, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, ClauseRoute { subject, protocol }) => {
                     let occurrence = subject.occurrence().clone();
                     owners.insert(
@@ -1083,7 +1089,8 @@ fn with_package_settlement<R>(
                 kind,
                 selection,
             } => match reads.deadlock(index, name, kind, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, ()) => {
                     routes.insert(index, Route::Deadlock);
                     resolved.push(ResolvedItem::Claim(claim));
@@ -1095,7 +1102,8 @@ fn with_package_settlement<R>(
                 protocol,
                 selection,
             } => match reads.protocol_freedom(index, name, &protocol, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, (protocol, protocol_key)) => {
                     routes.insert(
                         index,
@@ -1112,7 +1120,7 @@ fn with_package_settlement<R>(
                 name,
                 selection,
             } => match reads.protocol_analysis(index, name, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved.push(selection.early_settlement(settled)),
                 Resolution::Claim(claim, ()) => {
                     protocol_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::ProtocolAnalysis);
@@ -1124,7 +1132,7 @@ fn with_package_settlement<R>(
                 name,
                 selection,
             } => match reads.supplied_protocol(index, name, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved.push(selection.early_settlement(settled)),
                 Resolution::Claim(claim, ()) => {
                     protocol_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::SuppliedProtocol(name.to_owned()));
@@ -1138,7 +1146,8 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => match reads.state_clause(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::OperationContract))),
                 Resolution::Claim(claim, ()) => {
                     invariant_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::StateClause);
@@ -1194,7 +1203,8 @@ fn with_package_settlement<R>(
                     selection,
                     prepared_task,
                 )? {
-                    Resolution::Settled(settled) => resolved.push(settled),
+                    Resolution::Settled(settled) => resolved
+                        .push(selection.settlement(settled, Some(Capability::Schedulability))),
                     Resolution::Claim(claim, route) => {
                         schedule_claims.push(claim.item.claim.clone());
                         routes.insert(index, Route::Schedule(Box::new(route)));
@@ -1209,7 +1219,8 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => match reads.state_graph(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
                 Resolution::Claim(claim, subject) => {
                     let occurrence = claim.item.claim.clone();
                     owners.insert(occurrence.clone(), owner_of_graph(package, subject.claim()));
@@ -1253,7 +1264,9 @@ fn with_package_settlement<R>(
         let index = RequestIndex::new(resolved.len());
         match reads.hyper_subject_deadlock(index, identity, &resolved)? {
             None => {}
-            Some(Resolution::Settled(settled)) => resolved.push(settled),
+            Some(Resolution::Settled(settled)) => {
+                resolved.push(settled.with_settlement_kind(Capability::TemporalSatisfaction))
+            }
             Some(Resolution::Claim(claim, ())) => {
                 routes.insert(index, Route::Deadlock);
                 resolved.push(ResolvedItem::Claim(claim));
@@ -2128,6 +2141,9 @@ fn resolve_names<'s>(
             Ok(Named::Settled(unknown_claim(index, name)))
         })()?;
         match resolved {
+            Named::Settled(settled) => {
+                named.push(Named::Settled(selection.early_settlement(settled)))
+            }
             Named::Refinement {
                 name,
                 declaration,

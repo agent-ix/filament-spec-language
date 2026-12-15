@@ -1192,6 +1192,39 @@ pub struct ItemSelection {
 }
 
 impl ItemSelection {
+    /// A refusal can precede claim lookup or kind admission. Keep only the
+    /// scope known at that point, without changing which error wins. A
+    /// derived temporal item or a recording can identify its own scope.
+    fn early_settlement(&self, item: ResolvedItem) -> ResolvedItem {
+        let inferred = if self.recording.is_some() {
+            Some(Capability::GlobalConformance)
+        } else {
+            self.temporal
+                .as_ref()
+                .and_then(|temporal| temporal.item_kind)
+                .filter(|kind| kind.kind() != ItemKind::Formula)
+                .map(|_| Capability::TemporalSatisfaction)
+        };
+        self.settlement(item, inferred)
+    }
+
+    /// Use the declaration's default only if no kind was supplied.
+    fn settlement(&self, item: ResolvedItem, inferred: Option<Capability>) -> ResolvedItem {
+        if !matches!(item, ResolvedItem::Settled { .. }) {
+            return item;
+        }
+        let kind = match self.kind.as_deref() {
+            Some(REFINEMENT_KIND) => Some(Capability::TemporalSatisfaction),
+            Some(label) => capability_from_wire(label).ok(),
+            None => inferred,
+        };
+        match kind {
+            // Composition resolution owns its scope once the name matches.
+            Some(Capability::Composition) | None => item,
+            Some(kind) => item.with_settlement_kind(kind),
+        }
+    }
+
     #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     fn recording_selection_member(
         &self,
@@ -1724,12 +1757,22 @@ pub enum ResolvedItem {
         /// The declared name the item used, when it named one.
         claim_name: Option<String>,
         /// Whether the item has an activation scope, so it carries FR-622's
-        /// `axes` though it has no request echo: a composition item settled
-        /// before its request is written.
+        /// `axes` even when it settled before its request was written.
         scoped: bool,
         /// The settled record.
         record: Box<TerminalRecord>,
     },
+}
+
+impl ResolvedItem {
+    /// Only a settlement without an echo needs to retain its scope here.
+    /// Claims carry their own kind into negotiation.
+    fn with_settlement_kind(mut self, kind: Capability) -> Self {
+        if let Self::Settled { scoped, .. } = &mut self {
+            *scoped = has_activation_scope(kind);
+        }
+        self
+    }
 }
 
 /// A resolved claim item with its declared name and its candidate outcome.
@@ -2273,12 +2316,12 @@ pub fn resolve_items_with_protocol_ordinals(
                     })
                 });
                 if let Some((member, cause)) = selection.recording_selection_member(on_each) {
-                    resolved.push(invalid_member_cause(
+                    resolved.push(selection.early_settlement(invalid_member_cause(
                         RequestIndex::new(resolved.len()),
                         selection.claim.as_deref().unwrap_or_default(),
                         member,
                         cause,
-                    ));
+                    )));
                     continue;
                 }
                 if let Some(occurrences) =
@@ -4139,7 +4182,8 @@ fn protocol_derived_items(
                                 RequestIndex::new(first + offset),
                                 &binding.protocol,
                                 "claim",
-                            );
+                            )
+                            .with_settlement_kind(Capability::TemporalSatisfaction);
                         }
                         None => u64::try_from(repeat.index()).unwrap_or(0),
                     };
