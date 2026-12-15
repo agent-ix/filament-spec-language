@@ -1,0 +1,31 @@
+{
+  "format": "filament.checked-handoff.equality/1",
+  "applications": [],
+  "facts": [],
+  "source_units": [
+    {
+      "structural_node": {
+        "package": "pkg",
+        "path": [
+          "ms"
+        ],
+        "ordinal": 2
+      },
+      "source_authority": "agent-ix",
+      "source_identity": "test:spine-model",
+      "qualified_declaration": [
+        "ms"
+      ],
+      "unit_id": {
+        "kind": "declared",
+        "node": {
+          "package": "pkg",
+          "path": [
+            "ms"
+          ],
+          "ordinal": 2
+        }
+      }
+    }
+  ]
+}

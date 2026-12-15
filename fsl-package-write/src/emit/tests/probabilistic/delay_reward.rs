@@ -979,10 +979,8 @@ pub(super) fn projected_bounded_claim(
                 form: "timed-model-input",
             },
         );
-        let graph = bare.package().resolved_graph();
-        let timed_keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-            graph.nodes.iter().map(|node| &node.node_id),
-            &graph.operand_rows,
+        let timed_keys = fsl_package_base::wire_id::WireGraph::try_of_admitted_package_native(
+            bare.package(),
             &mut preparation,
         )
         .expect("the original graph prepares");
@@ -1242,11 +1240,9 @@ pub(super) fn mixed_long_run_profiles_read_each_claims_own_selection() {
                                 form: "timed-model-input",
                             },
                         );
-                    let graph = bare.package().resolved_graph();
                     let timed_keys =
-                        fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-                            graph.nodes.iter().map(|node| &node.node_id),
-                            &graph.operand_rows,
+                        fsl_package_base::wire_id::WireGraph::try_of_admitted_package_native(
+                            bare.package(),
                             &mut preparation,
                         )
                         .expect("the original graph prepares");

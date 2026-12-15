@@ -42,21 +42,18 @@ fn read_repeated(
             form: "timed-model-input",
         },
     );
-    let graph = admitted.resolved_graph();
-    let keys = WireGraph::try_with_operand_rows_native(
-        graph.nodes.iter().map(|node| &node.node_id),
-        &graph.operand_rows,
-        &mut preparation,
-    )
-    .map_err(InputPreparationFailure::Graph)
-    .map_err(ProbabilityReadFailure::from)?;
+    let keys = WireGraph::try_of_admitted_package_native(admitted, &mut preparation)
+        .map_err(InputPreparationFailure::Graph)
+        .map_err(ProbabilityReadFailure::from)?;
     let timed =
         match fsl_package_read::TimedModelNodes::from_admitted_funded(admitted, &mut preparation) {
             Ok(timed) => timed,
             Err(TimedModelReadFailure::Stopped(stop)) => {
                 return Err(Box::new(InputPreparationFailure::Stop(stop).into()))
             }
-            Err(TimedModelReadFailure::Preparation(original)) => return Err(Box::new(original.into())),
+            Err(TimedModelReadFailure::Preparation(original)) => {
+                return Err(Box::new(original.into()))
+            }
             Err(TimedModelReadFailure::Shape(shape)) => {
                 panic!("the strictly admitted timed projection keeps its shape: {shape:?}")
             }
