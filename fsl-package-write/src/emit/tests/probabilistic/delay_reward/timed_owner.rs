@@ -214,7 +214,7 @@ fn a_package_root_clock_predicate_does_not_borrow_a_foreign_place() {
             "probabilistic-clock-predicate",
         );
 
-        // In the actual wire, make the left root list one genuine right-model place.
+        // Keep every original member represented and add one genuine foreign place.
         let mut value = wire(&emission);
         let position = |id: &CheckedNodeId| {
             let expected = keys.key(id).unwrap();
@@ -247,16 +247,10 @@ fn a_package_root_clock_predicate_does_not_borrow_a_foreign_place() {
         let filament_contract_model::CheckedTerm::Aggregate { members, .. } = places else {
             panic!("the admitted clock place list")
         };
-        let filament_contract_model::CheckedTerm::Reference { target } = &mut members[0] else {
-            panic!("the admitted clock place reference")
-        };
-        let old_place = std::mem::replace(target, foreign_place.clone());
-        let dependency = root
-            .dependencies
-            .iter_mut()
-            .find(|dependency| **dependency == old_place)
-            .unwrap();
-        *dependency = foreign_place;
+        members.push(filament_contract_model::CheckedTerm::reference(
+            foreign_place.clone(),
+        ));
+        root.dependencies.push(foreign_place);
         // Keep the emitter's canonical dependency order before the timed-owner gate.
         root.dependencies.sort_by(|left, right| {
             let key = |id: &CheckedNodeId| order.iter().find(|(node, _)| node == id).unwrap().1;
