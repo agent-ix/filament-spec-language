@@ -10,13 +10,10 @@ use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TimedInterval;
-use fsl_foundation::source::Span;
 
 use ix_trace_rs::trace;
 
 use super::{residual, units, window_shape, Bounds, UndefinedRead, WindowShape};
-
-const SPAN: Span = Span { start: 0, end: 0 };
 
 /// The recursive [`window_shape`] body replaced, kept as its oracle: the
 /// shape of the node at the end of `chain`, or the chain of the node refused.
@@ -47,7 +44,7 @@ fn shape_recursive<'c, P>(
     let refused = move || here.clone();
     Ok(match nodes.get(at).ok_or_else(&refused)? {
         FormulaNode::Constant(value) => WindowShape::Constant(*value),
-        FormulaNode::Holds { .. } => {
+        FormulaNode::Holds => {
             let predicate = condition(at).ok_or_else(&refused)?;
             reads.push((
                 UndefinedRead::Atom(FormulaNodeId::from_arena_index(at)),
@@ -55,7 +52,7 @@ fn shape_recursive<'c, P>(
             ));
             WindowShape::Atom(reads.len() - 1)
         }
-        FormulaNode::Aggregate { .. } => return Err(refused()),
+        FormulaNode::Aggregate => return Err(refused()),
         FormulaNode::Not(inner) => WindowShape::Not(operand(*inner, chain, reads)?),
         FormulaNode::And(left, right) => WindowShape::And(
             operand(*left, chain, reads)?,

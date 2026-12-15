@@ -126,10 +126,10 @@ fn silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock
     let nodes = builder.nodes.len();
     let pending = builder.pending_keys.len();
     builder.max_states = nodes;
-    let observed = match builder
-        .observe_post(at, &previous, observed, None, 0, None)
-        .unwrap_or_else(|_| panic!("native observation does not admit graph state"))
-    {
+    let Ok(observation) = builder.observe_post(at, &previous, observed, None, 0, None) else {
+        panic!("native observation does not admit graph state");
+    };
+    let observed = match observation {
         Ok(target) => target,
         Err(_) => panic!("defined advanced clock"),
     };
@@ -234,10 +234,10 @@ fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefin
         clocks: post.clocks.clone(),
         ..previous.clone()
     };
-    let target = match builder
-        .observe_post(at, &previous, reached, None, 0, None)
-        .unwrap_or_else(|_| panic!("actual post observation"))
-    {
+    let Ok(observation) = builder.observe_post(at, &previous, reached, None, 0, None) else {
+        panic!("actual post observation");
+    };
+    let target = match observation {
         Ok(target) => target,
         Err(_) => panic!("the activated guard must never be read again"),
     };
@@ -291,10 +291,10 @@ fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post<
     let expected = builder
         .model_key(&reached.model)
         .unwrap_or_else(|_| panic!("actual post key"));
-    let Err((state, key, hit)) = builder
-        .observe_post(at, &previous, reached, None, 0, None)
-        .unwrap_or_else(|_| panic!("undefined is typed observation, not a fault"))
-    else {
+    let Ok(observation) = builder.observe_post(at, &previous, reached, None, 0, None) else {
+        panic!("undefined is typed observation, not a fault");
+    };
+    let Err((state, key, hit)) = observation else {
         panic!("the actual activating post has undefined P");
     };
     assert_eq!(state.activation, Some(ActivationPhase::Active));
@@ -525,10 +525,10 @@ fn a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded<
         clocks: reached.clocks.clone(),
         ..state.clone()
     };
-    let Err((_, _, hit)) = builder
-        .observe_post(at, &state, reached, None, 0, None)
-        .unwrap_or_else(|_| panic!("the reached target predicate owns the first actual read"))
-    else {
+    let Ok(observation) = builder.observe_post(at, &state, reached, None, 0, None) else {
+        panic!("the reached target predicate owns the first actual read");
+    };
+    let Err((_, _, hit)) = observation else {
         panic!("P is undefined at the same actual post, before any next kernel");
     };
     assert!(matches!(

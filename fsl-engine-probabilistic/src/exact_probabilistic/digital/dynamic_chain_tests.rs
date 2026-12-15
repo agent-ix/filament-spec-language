@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
-use crate::exact_probabilistic::route::ProbabilityOperations;
 use ix_trace_rs::{implements, trace};
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {

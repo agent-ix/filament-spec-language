@@ -2107,6 +2107,12 @@ pub fn probe_deep_window_keys<N: ProbabilityOperations>(
     let timed = TimedSystem::for_subject(&system, claim.subject())
         .map_err(|_| crate::exact_probabilistic::product_fault("a-key-probe-subject-is-timed"))?;
     super::digital::probe_window_keys(
-        &system, timed, claim, &limits, cancel, depth, sorted, operations,
+        &system,
+        timed,
+        claim,
+        &limits,
+        cancel,
+        super::digital::WindowKeyProbeOptions { depth, sorted },
+        operations,
     )
 }
