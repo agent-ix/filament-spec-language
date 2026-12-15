@@ -56,6 +56,9 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
         RuleStop::NativePolicy(original) => native_failure(PlanSearchError::NativePolicy(original)),
         RuleStop::NativeTimed(original) => native_failure(PlanSearchError::NativeTimed(original)),
         RuleStop::NativeCopy(original) => native_failure(PlanSearchError::NativeCopy(original)),
+        RuleStop::NativeEvaluation(original) => {
+            native_failure(PlanSearchError::NativeEvaluation(original))
+        }
         RuleStop::NativeUse(original) => native_failure(PlanSearchError::NativeUse(original)),
         RuleStop::Letters(refusal) => native_failure(PlanSearchError::Letters(refusal)),
         RuleStop::TemporalOutcome(outcome) => {

@@ -286,6 +286,9 @@ pub(crate) fn stop_cause(
         RuleStop::NativeCopy(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(original))),
         )),
+        RuleStop::NativeEvaluation(original) => {
+            PlanStopCause::NativeFailure(Box::new(PlanSearchError::NativeEvaluation(original)))
+        }
         RuleStop::NativeUse(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeUse(original))),
         )),
