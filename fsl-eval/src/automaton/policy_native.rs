@@ -45,6 +45,23 @@ pub fn copy_policy_delay(
     })
 }
 
+/// Read the original tick operation and exact period on the plan session.
+/// Dense-time and non-tick operations retain their native zero increment.
+///
+/// # Errors
+/// Original scalar/native accounting, cancellation or allocation failure.
+pub fn policy_tick_duration(
+    timed: &crate::simulation::model::TimedSystem<'_, '_>,
+    operation: &str,
+    meter: &mut Meter,
+) -> Result<Rational, PolicyStateError> {
+    let cancel = cancellation(timed.system(), meter);
+    let budget = Budget::new(meter);
+    native(&budget, |admission| {
+        timed.tick_of_with_budget(operation, IdentityLimits::default(), admission, &cancel)
+    })
+}
+
 /// Retain the original discrete history without copying shared populations.
 ///
 /// # Errors
