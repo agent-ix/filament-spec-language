@@ -279,8 +279,42 @@ pub fn check_model_relation_input(
     check_model_relation_input_with_accounting(request, cancel, None)
 }
 
+/// Resolve and validate one alias before entering its graph. A rejected
+/// subject has neither a spill reservation nor a fingerprint input.
+fn relation_subject<'a>(
+    relation: &ModelRelationDescriptor,
+    subject: &ModelSubject<'a>,
+    expected: &str,
+) -> Result<ModelSystem<'a>, ModelRelationRefusal> {
+    let expected_package = relation.model_package_identity(expected).ok_or_else(|| {
+        ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-alias-selected"))
+    })?;
+    let system = ModelSystem::for_model_identity(subject.simulation.clone(), expected_package)
+        .map_err(|failure| {
+            ModelRelationRefusal::Model(ModelCheckRefusal::Admission(Box::new(failure)))
+        })?;
+    let found = system.model().unwrap_or_default();
+    if found != expected_package {
+        return Err(ModelRelationRefusal::SubjectAlias {
+            execution: relation
+                .executions()
+                .iter()
+                .zip(relation.execution_aliases())
+                .find(|(_, alias)| alias.as_str() == expected)
+                .map(|((name, _), _)| name.clone())
+                .unwrap_or_default(),
+            expected: expected.to_owned(),
+            found: found.to_owned(),
+        });
+    }
+    check_model_bounds(&system, BOUND_POSITIONS)
+        .map_err(|refusal| ModelRelationRefusal::Model(not_simulated(refusal)))?;
+    Ok(system)
+}
+
 /// Retain each entered subject graph's metadata before relation settlement can discard it.
 #[implements("FR-621-AC-37")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 #[doc(hidden)]
 pub fn check_model_relation_input_with_accounting(
     request: ModelRelationInput<'_>,
@@ -289,6 +323,8 @@ pub fn check_model_relation_input_with_accounting(
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
     let executions = request.relation.executions();
     let aliases = request.relation.aliases();
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)
+        .map_err(ModelRelationRefusal::Model)?;
     if request.subjects.len() != aliases.len() {
         return Err(ModelRelationRefusal::SubjectCount {
             expected: aliases.len(),
@@ -301,34 +337,27 @@ pub fn check_model_relation_input_with_accounting(
     let mut stats = ModelRelationStats::default();
     let mut bounded_depth = None;
     for (subject, expected) in request.subjects.iter().zip(aliases) {
-        let expected_package = request
-            .relation
-            .model_package_identity(expected)
-            .ok_or_else(|| {
-                ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-alias-selected"))
-            })?;
-        let system = ModelSystem::for_model_identity(subject.simulation.clone(), expected_package)
-            .map_err(|failure| {
-                ModelRelationRefusal::Model(ModelCheckRefusal::Admission(Box::new(failure)))
-            })?;
-        let found = system.model().unwrap_or_default();
-        if found != expected_package {
-            return Err(ModelRelationRefusal::SubjectAlias {
-                execution: executions
-                    .iter()
-                    .zip(request.relation.execution_aliases())
-                    .find(|(_, alias)| alias.as_str() == expected.as_str())
-                    .map(|((name, _), _)| name.clone())
-                    .unwrap_or_default(),
-                expected: expected.clone(),
-                found: found.to_owned(),
-            });
-        }
-        check_model_bounds(&system, BOUND_POSITIONS)
-            .map_err(|refusal| ModelRelationRefusal::Model(not_simulated(refusal)))?;
+        let system = relation_subject(request.relation, subject, expected)?;
         let relation_system = RelationSystem {
             system: &system,
             cancel,
+        };
+        let spill = match super::graph::admit_spill(
+            request.spill_memory_ceiling_bytes,
+            request.fingerprint,
+            accounting.as_deref_mut(),
+        ) {
+            Ok(spill) => spill,
+            Err(value) => {
+                return Ok(ModelRelationOutcome::Stopped {
+                    limit: Some(ReachedLimit {
+                        limit: ModelCheckLimit::SpillMemoryBytes,
+                        value,
+                    }),
+                    count: None,
+                    stats,
+                })
+            }
         };
         let graph =
             retain_reduced_admitting_with_accounting(
@@ -340,7 +369,7 @@ pub fn check_model_relation_input_with_accounting(
                     identity: IdentityLimits::default(),
                     max_depth: request.max_depth,
                     fingerprint: request.fingerprint,
-                    spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
+                    spill_memory_ceiling_bytes: spill,
                 },
                 || cancel.poll() && cancel.cause().is_some(),
                 |_: &ModelSimState, _: usize| Ok(()),

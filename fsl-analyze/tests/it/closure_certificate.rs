@@ -1054,11 +1054,51 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         "{refused:?}"
     );
 
-    let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
+    assert_missing_root_settlement(outcome, &request, &foreign_occurrence);
+}
+
+/// The node exists. Neither a different role nor a different ordinal can
+/// stand in for its original claim occurrence.
+#[trace("TC-1080", "FR-338-AC-8")]
+#[test]
+fn an_unlisted_occurrence_of_the_declared_clause_settles_failed() {
+    use filament_exact::{Origin, Role};
+    let world = world(CONTRACT, &[("c", 0)]);
+    let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
+    let original = fsl_replay::node_occurrence(&invariant.package.checked().temporal_clauses()[0]);
+    assert_eq!(original.origin(), &Origin::new(Role::new("claim"), 0));
+    for origin in [
+        Origin::new(Role::new("claim"), 1),
+        Origin::new(Role::new("parameter"), 0),
+    ] {
+        let missing = fsl_replay::OccurrenceKey::new(original.node().clone(), origin);
+        let request =
+            invariant.request_with(&world, CheckItem::Clause { claim: &missing }, UNLIMITED);
+        let outcome = invariant.run(&world);
+        assert!(matches!(
+            check_closure(
+                &request,
+                &certificate(&outcome),
+                &ModelCheckLimits::default(),
+                &Cancel::new(),
+            ),
+            Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(
+                ClauseRootRefusal::Undeclared { .. }
+            )))
+        ));
+        assert_missing_root_settlement(outcome, &request, &missing);
+    }
+}
+
+fn assert_missing_root_settlement(
+    outcome: ModelCheckOutcome,
+    request: &CertificateRequest<'_>,
+    missing: &fsl_replay::OccurrenceKey,
+) {
     let record = settle_model_check(
         outcome,
         fsl_replay::ModelSettlementRequest {
-            certificate: &request,
+            certificate: request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
@@ -1073,9 +1113,37 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         &mut fixture_output_admission(),
     )
     .expect("the fixture native construction succeeds");
-    assert!(matches!(record.value().native_value(), TerminalValue::Failed));
+    assert_failed_root(&record);
+    let terminal = fsl_replay::model_terminal(
+        record,
+        fsl_replay::RequestIndex::new(0),
+        fsl_replay::BackendId::new("en-1"),
+    )
+    .expect("the failed item admits a terminal record");
+    let context = terminal.transfer_context().expect("the original request");
+    assert_eq!(context.claim(), missing);
+    assert!(context.matches_value(terminal.value()));
+}
+
+fn assert_failed_root(record: &fsl_replay::ModelCheckRecord) {
+    assert!(matches!(
+        record.value().native_value(),
+        TerminalValue::Failed
+    ));
     assert_eq!(record.label(), ResultLabel::Failed);
     assert_eq!(record.execution(), Execution::Failed);
+    assert_eq!(record.truth(), fsl_replay::Truth::Unavailable);
+    assert_eq!(record.basis(), SettlementBasis::Unavailable);
+    assert!(record.checker().is_none());
+    assert_eq!(
+        fsl_replay::OutcomeAxes::of_record(record.value(), false),
+        fsl_replay::OutcomeAxes {
+            activation: fsl_replay::ActivationAxis::Unavailable,
+            execution: None,
+            truth: None,
+            settlement: Some(SettlementBasis::Unavailable),
+        }
+    );
 }
 
 /// A TP-3 past clause is keyed by its monitor's viable configurations: over
@@ -1647,7 +1715,10 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
             value: 2
         })
     );
-    assert_eq!(max_states.record().execution(), Execution::ResourceIncomplete);
+    assert_eq!(
+        max_states.record().execution(),
+        Execution::ResourceIncomplete
+    );
     assert!(!matches!(
         max_states.record().value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
@@ -1678,7 +1749,10 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         })
     );
     assert_eq!(meter.setting(), "accounting.value_occurrences");
-    assert_eq!(work_units.record().execution(), Execution::ResourceIncomplete);
+    assert_eq!(
+        work_units.record().execution(),
+        Execution::ResourceIncomplete
+    );
     assert!(!matches!(
         work_units.record().value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
@@ -2225,6 +2299,40 @@ fn invariant_translation(
         clause.claim().clone(),
     ))
     .expect("translates")
+}
+
+#[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-34", "FR-951-AC-1")]
+#[test]
+fn spill_search_parity_for_model_invariants() {
+    let world = world(&format!("{CONTRACT}{AT_MOST}"), &[("c", 0)]);
+    let item = ModelCheckItem::Invariant {
+        clause: fsl_replay::InvariantClause::of(state_clause(&world, "AtMostThree")),
+    };
+    crate::model_settle_support::search::assert_clean(|fingerprint, spill_memory_ceiling_bytes| {
+        check_model(
+            ModelCheckRequest {
+                fingerprint,
+                spill_memory_ceiling_bytes,
+                workers: 1,
+                temporal_clock_selections: &[],
+                subject: subject(
+                    &world.package,
+                    &world.documents,
+                    world.initial.clone(),
+                    &world.extra.keys,
+                    UNLIMITED,
+                ),
+                item,
+                max_depth: None,
+                limits: Default::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+                reductions: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .unwrap()
+    });
 }
 
 /// FR-951-AC-1 and AC-3 over the one-counter subject from 0 (values 0 to

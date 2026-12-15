@@ -15,7 +15,7 @@ use crate::qualification::{
     CapabilityOutcome, ConsumerType, Expected, Input, InputFile, InputKind, Operation, Subject,
     Vector, VectorApplicability, VectorOutcome,
 };
-use crate::qualify::NativeAnalysis;
+use crate::qualify::{NativeAnalysis, NativeCompositionRequest};
 
 const ROOT: &str = "proposals/conformance-corpus-v1/drafts/protocol-residuals/";
 
@@ -80,15 +80,18 @@ impl NativeAnalysis for Host {
 
     fn settle_composition(
         &self,
-        path: &Path,
-        limits: RunLimits,
-        caller: &CommandLimits,
-        cancel: &fsl_replay::Cancel,
-        index: u64,
-        bytes: &[u8],
-        read: &fsl_replay::planner::ReadLimits,
-        budget: fsl_replay::planner::Budget,
+        request: NativeCompositionRequest<'_>,
     ) -> Result<fsl_replay::planner::PlannerResult, Box<command::RunError>> {
+        let NativeCompositionRequest {
+            path,
+            limits,
+            caller,
+            cancel,
+            request_index: index,
+            settlement: bytes,
+            read_limits: read,
+            budget,
+        } = request;
         self.calls.set(self.calls.get() + 1);
         command::with_analyze_execution(
             path,
@@ -115,6 +118,7 @@ impl NativeAnalysis for Host {
             providers: Vec::new(),
             options: ProviderOptions::default(),
             cancel: Some(cancel),
+            execution_cancel: Some(cancel),
             ..fsl_command::command::RunRequest::new(path, self)
         })
     }
@@ -225,8 +229,13 @@ fn protocol_refinement_source_and_real_package_match_independent_oracles() {
             unreadable_bytes: Vec::new(),
         };
         let host = Host::default();
-        let source = super::protocol_refinement::execute(&inputs, &[], Some(&host))
-            .expect("real native protocol refinement");
+        let source = super::protocol_refinement::execute(
+            &inputs,
+            &[],
+            Some(&host),
+            &fsl_replay::Cancel::new(),
+        )
+        .expect("real native protocol refinement");
         let oracle = expected(oracle);
         assert_eq!(
             comparison(
@@ -360,8 +369,13 @@ fn native_cycle_keeps_its_independent_control_and_mutated_cause_fails() {
         files: files.iter().zip(bytes).collect(),
         unreadable_bytes: Vec::new(),
     };
-    let actual =
-        super::composition_analysis::execute(&inputs, &[], Some(&Host::default())).unwrap();
+    let actual = super::composition_analysis::execute(
+        &inputs,
+        &[],
+        Some(&Host::default()),
+        &fsl_replay::Cancel::new(),
+    )
+    .unwrap();
     let oracle = expected("composition-cycle.json");
     assert_eq!(
         comparison(
@@ -396,7 +410,7 @@ fn invalid_protocol_refinement_wiring_fails_before_the_host() {
         files: files.iter().zip(bytes.clone()).collect(),
         unreadable_bytes: Vec::new(),
     };
-    super::protocol_refinement::execute(&original, &[], Some(&host))
+    super::protocol_refinement::execute(&original, &[], Some(&host), &fsl_replay::Cancel::new())
         .expect("the same host executes the valid protocol refinement");
     assert_eq!(host.calls.get(), 1);
     let at = files
@@ -410,8 +424,9 @@ fn invalid_protocol_refinement_wiring_fails_before_the_host() {
         files: files.iter().zip(bytes).collect(),
         unreadable_bytes: Vec::new(),
     };
-    let failure = super::protocol_refinement::execute(&inputs, &[], Some(&host))
-        .expect_err("wrong route is not an admitted refinement");
+    let failure =
+        super::protocol_refinement::execute(&inputs, &[], Some(&host), &fsl_replay::Cancel::new())
+            .expect_err("wrong route is not an admitted refinement");
     assert_eq!(failure.cause, Some("corpus-decode"));
     assert_eq!(
         host.calls.get(),
@@ -457,8 +472,13 @@ fn composition_public_full_pairs_settle_and_changed_authority_is_refused() {
             files: files.iter().zip(bytes.clone()).collect(),
             unreadable_bytes: Vec::new(),
         };
-        let actual = super::planner_settlement::execute(&inputs, &[], Some(&host))
-            .expect("real admitted public composition request");
+        let actual = super::planner_settlement::execute(
+            &inputs,
+            &[],
+            Some(&host),
+            &fsl_replay::Cancel::new(),
+        )
+        .expect("real admitted public composition request");
         assert_eq!(host.calls.get(), 1);
         let oracle = expected(oracle);
         assert_eq!(
@@ -510,7 +530,13 @@ fn composition_public_full_pairs_settle_and_changed_authority_is_refused() {
                 files: files.iter().zip(changed_bytes).collect(),
                 unreadable_bytes: Vec::new(),
             };
-            let refused = super::planner_settlement::execute(&incoming, &[], Some(&host)).unwrap();
+            let refused = super::planner_settlement::execute(
+                &incoming,
+                &[],
+                Some(&host),
+                &fsl_replay::Cancel::new(),
+            )
+            .unwrap();
             assert_eq!(refused.actual["pointer"], pointer);
             assert_eq!(refused.actual["code"], "invalid_runtime_input");
         }

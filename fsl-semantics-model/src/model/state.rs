@@ -69,12 +69,16 @@ pub type StateObjects = BTreeMap<Arc<str>, Arc<StateObject>>;
 /// model reads and the checker admission wrapper.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelDeclarationTable {
+    /// The selected model package reference.
     pub selection: DomainPackageRef,
+    /// Declared package records indexed by their declaration keys.
     pub records: BTreeMap<DeclarationKey, DomainPackageRecord>,
+    /// Declaration keys indexed by their effective type identities.
     pub types: BTreeMap<EffectiveId, DeclarationKey>,
 }
 
 impl ModelDeclarationTable {
+    /// Store the supplied selection, records and effective-type index.
     pub fn new(
         selection: DomainPackageRef,
         records: BTreeMap<DeclarationKey, DomainPackageRecord>,
@@ -235,6 +239,9 @@ impl ModelDeclarationTable {
     }
 }
 
+type PopulationCandidate = (EffectiveId, usize, Option<u64>);
+type KeyedPopulationCandidate<'a> = (&'a DeclarationKey, PopulationCandidate);
+
 /// Resolve the covering population across selected declaration tables.
 #[implements("FR-104-AC-5")]
 pub fn population_candidates(
@@ -244,7 +251,7 @@ pub fn population_candidates(
     )],
     object: EffectiveId,
     types: &TypeEnvironment,
-) -> Result<Option<(EffectiveId, usize, Option<u64>)>, Vec<DeclarationKey>> {
+) -> Result<Option<PopulationCandidate>, Vec<DeclarationKey>> {
     let mut package_roots = BTreeSet::new();
     let found: Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> = models
         .iter()
@@ -278,9 +285,9 @@ pub fn overlapping_population_candidates(
     )],
     object: EffectiveId,
     types: &TypeEnvironment,
-) -> Vec<(EffectiveId, usize, Option<u64>)> {
+) -> Vec<PopulationCandidate> {
     let mut package_roots = BTreeSet::new();
-    let mut found: Vec<(&DeclarationKey, (EffectiveId, usize, Option<u64>))> = models
+    let mut found: Vec<KeyedPopulationCandidate<'_>> = models
         .iter()
         .filter(|(model, _)| package_roots.insert(model.selection.identity.as_str()))
         .flat_map(|(model, bounds)| {
@@ -1051,10 +1058,15 @@ pub struct StateModelMembers {
 /// FR-106's re-derived model views and the checked type environment.
 #[derive(Debug)]
 pub struct StateModel {
+    /// The model views supplied to state admission.
     pub views: Vec<ModelView>,
+    /// The owned or shared type environment used by state reads.
     pub types: StateTypes,
+    /// Normalization limits associated with this state model.
     pub limits: ModelNormalizationLimits,
+    /// Cached observation facts or the failure encountered deriving them.
     pub observation_facts: OnceLock<Result<ModelFacts, AdmissionFailure>>,
+    /// Original normalized-model owners retained with this model, when present.
     pub normalized_models: Option<Arc<Vec<NormalizedModel>>>,
     // Population domains are checked once by the checker and retained here.
     // The declaration key and all member identities preserve the selection
@@ -1083,9 +1095,12 @@ pub fn selected_declaration_tables(model: &StateModel) -> Vec<ModelDeclarationTa
         .collect()
 }
 
+/// Storage for the type environment read by a state model.
 #[derive(Debug)]
 pub enum StateTypes {
+    /// A type environment owned directly by this state model.
     Owned(Box<TypeEnvironment>),
+    /// A shared owner that supplies the retained type environment.
     Shared(Arc<dyn filament_semantic_value::relationship_extent::TypeEnvironmentOwner>),
 }
 

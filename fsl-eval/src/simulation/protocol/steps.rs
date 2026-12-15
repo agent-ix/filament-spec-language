@@ -80,10 +80,15 @@ pub(super) type Successor<M> = (ProtocolTransition, ProtocolState<M>);
 /// One protocol state's expansion.
 pub(super) type ProtocolExpansion<M> =
     Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>;
+pub(super) type Keyed<M> =
+    crate::simulation::Bounded<(Vec<u8>, ProtocolTransition), ProtocolState<M>>;
 
 /// What one expansion gathers: its candidate budget, its successors and its
 /// findings.
 pub(super) struct Gathered<M: MemoryModel> {
+    /// Diagnostic replay alone records where each rejected binding's
+    /// successors begin, paired with its first failing clause index.
+    pub(super) rejected: Option<Vec<(usize, usize)>>,
     pub(super) identity: IdentityLimits,
     pub(super) budget: CandidateCount,
     pub(super) successors: Vec<Successor<M>>,
@@ -101,6 +106,7 @@ pub(super) struct Reader<'r> {
 }
 
 include!("steps_identity_helpers.rs");
+mod related_replay;
 
 /// Whether `policy` holds over `completed` of the joined labels (FSpec
 /// FR-171): `all`, every one; `any`, one; `quorum(n)`, `n`.
@@ -274,12 +280,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .map_err(default_expansion_stop)
     }
 
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub(super) fn expand_bounded_with_identity(
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-101-AC-1")]
+    pub(super) fn expand_keyed(
         &self,
         state: &ProtocolState<M>,
         identity: IdentityLimits,
-    ) -> Result<(ProtocolExpansion<M>, Cut), ModelKeyExpansionError> {
+    ) -> Result<Keyed<M>, ModelKeyExpansionError> {
         let mut budget = self.model.budget();
         let identities = ObservedIdentities::new(&state.model);
         let accesses = self.state_accesses_observing(state, &mut budget, &identities)?;
@@ -289,6 +295,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .cloned()
             .map(|location| ModelFinding::WeakAccessShared { location });
         let mut gathered = Gathered {
+            rejected: None,
             identity,
             budget,
             successors: Vec::new(),
@@ -419,15 +426,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         let mut keyed = Vec::with_capacity(gathered.successors.len());
         for (transition, next) in gathered.successors {
-            keyed.push((jcs_with_identity(&transition, identity)?, transition, next));
+            let bytes = jcs_with_identity(&transition, identity)?;
+            keyed.push(((bytes, transition), next));
         }
-        keyed.sort_by(|left, right| left.0.cmp(&right.0));
+        keyed.sort_by(|((left, _), _), ((right, _), _)| left.cmp(right));
         Ok((
             Expansion {
-                successors: keyed
-                    .into_iter()
-                    .map(|(_, transition, next)| (transition, next))
-                    .collect(),
+                successors: keyed,
                 findings: gathered.findings,
             },
             gathered.cut,
@@ -447,6 +452,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// [`Self::state_accesses`], each observation of `state`'s model
     /// identified through `identities`.
+    #[implements("FR-220-AC-11", "FR-220-AC-15", "FR-224-AC-7", "FR-224-AC-8")]
     fn state_accesses_observing(
         &self,
         state: &ProtocolState<M>,
@@ -495,7 +501,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                         path: child,
                                         node: reader,
                                         locations: self
-                                            .initial_enabled
+                                            .potential
                                             .node_reads(self.program.text(reader)?)
                                             .iter()
                                             .cloned()
@@ -684,7 +690,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             path: path.clone(),
                             node,
                             locations: self
-                                .initial_enabled
+                                .potential
                                 .node_reads(self.program.text(node)?)
                                 .iter()
                                 .cloned()
@@ -964,6 +970,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         clippy::too_many_arguments,
         reason = "the relatedness check reads the protocol's distinct step inputs"
     )]
+    #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
     pub(super) fn related_admits(
         &self,
         instance: &Instance,
@@ -972,13 +979,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         slot: Option<usize>,
         record: Option<&Value>,
         observed: &ModelSimState,
-        findings: &mut Vec<ModelFinding>,
+        gathered: &mut Gathered<M>,
     ) -> Result<bool, ExpansionStop> {
         let Some(clauses) = self.program.related.get(&node) else {
             return Ok(true);
         };
         let text = self.program.text(node)?;
-        for clause in clauses {
+        for (index, clause) in clauses.iter().enumerate() {
             let mut frame = self.frame(instance, path, node);
             if let (Some(slot), Some(record)) = (slot, record) {
                 if let Some(entry) = frame.get_mut(slot) {
@@ -990,7 +997,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Ok(Value::Reference(reference)) => reference,
                 Ok(_) => return Ok(false),
                 Err(outcome) => {
-                    findings.push(undetermined(text, outcome));
+                    gathered.findings.push(undetermined(text, outcome));
                     return Ok(false);
                 }
             };
@@ -998,7 +1005,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Ok(Value::Reference(reference)) => reference,
                 Ok(_) => return Ok(false),
                 Err(outcome) => {
-                    findings.push(undetermined(text, outcome));
+                    gathered.findings.push(undetermined(text, outcome));
                     return Ok(false);
                 }
             };
@@ -1010,10 +1017,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .any(|instance| instance.source == source && instance.target == target)
             });
             if !holds {
+                if let Some(rejected) = &mut gathered.rejected {
+                    rejected.push((gathered.successors.len(), index));
+                    return Ok(true);
+                }
                 return Ok(false);
             }
         }
-        Ok(true)
+        Ok(gathered.rejected.is_none())
     }
 
     /// The first relationship premise that rejects `transition` at `state`.
@@ -1124,6 +1135,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
     )]
     #[implements("FR-1048-AC-1", "FR-1048-AC-2")]
+    #[implements("FR-731-AC-3")]
     fn event(
         &self,
         state: &ProtocolState<M>,
@@ -1293,7 +1305,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     Some(record.slot),
                     Some(&value),
                     &observed,
-                    &mut gathered.findings,
+                    gathered,
                 )? {
                     continue;
                 }
@@ -1575,6 +1587,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-7's enabledness: the join policy holds over the dispositions of
     /// the labels it awaits, a branch counting once `completed`.
     #[implements("FR-206-AC-11", "FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn join_enabled(
         &self,
         instance: &Instance,
@@ -1606,7 +1619,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .evaluator
                 .evaluate_join_predicate(function, arguments, &mut meter)
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
-            return match super::evaluation_verdict(evaluation)? {
+            return match super::evaluation_verdict(&self.model, evaluation)? {
                 ClauseEvaluationVerdict::True => Ok(true),
                 ClauseEvaluationVerdict::False => Ok(false),
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
@@ -1738,6 +1751,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// FR-206: emit each checked call as a typed recommendation while
     /// keeping the model component untouched.
     #[implements("FR-1048-AC-1")]
+    #[implements("FR-731-AC-3")]
     fn recommend(
         &self,
         state: &ProtocolState<M>,
@@ -1785,13 +1799,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             }
         }
         if !self.related_admits(
-            instance,
-            step.path,
-            step.node,
-            None,
-            None,
-            &observed,
-            &mut gathered.findings,
+            instance, step.path, step.node, None, None, &observed, gathered,
         )? {
             return Ok(());
         }
@@ -1830,6 +1838,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// receiver and argument vector) and post-state, over the clauses its
     /// `contracts` select and the thread's observation, whose binder
     /// constraint holds; the delta is written through the memory model.
+    #[implements("FR-731-AC-3")]
     fn attempt(
         &self,
         state: &ProtocolState<M>,
@@ -2075,7 +2084,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 self.program.binder_of.get(&node).copied(),
                 bound.as_ref().and_then(|bound| bound.value.as_ref()),
                 observed.state(),
-                &mut gathered.findings,
+                gathered,
             )? {
                 continue;
             }

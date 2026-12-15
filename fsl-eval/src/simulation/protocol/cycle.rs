@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow};
 use ix_trace_rs::implements;
 
 use super::identity::{DeliveryIdentity, MessageOccurrence, ProtocolTransition, ThreadPath};
@@ -12,7 +13,7 @@ use super::memory::MemoryModel;
 use super::{Entry, ProtocolRefusal, ProtocolState, ProtocolSystem};
 use crate::simulation::model::encode::{value_enc, Enc, Typing};
 use crate::simulation::model::ModelKeyExpansionError;
-use crate::simulation::{StateKey, TransitionSystem};
+use crate::simulation::{Bounded, ExpansionStop, StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Which business-effect identities a checked item reads (FR-205 "Read
@@ -165,9 +166,8 @@ type MessageLabels = BTreeMap<MessageOccurrence, MessageOccurrence>;
 type DeliveryLabels = BTreeMap<(MessageOccurrence, u64), u64>;
 type NextOrdinals = BTreeMap<(String, ThreadPath), (u64, u64)>;
 
-/// Original visibility rule shared by message and delivery cycle labels.
-/// A pending interval send retains concrete labels independently of the
-/// checked item's identity-read set.
+/// Preserve the original labels for the diagnostic history comparison
+/// and the exact delivery progress of an active interval send.
 #[implements("FR-205-AC-12", "FR-205-AC-15")]
 pub(super) fn identity_is_concrete(identity_read: bool, pending_group: bool) -> bool {
     identity_read || pending_group
@@ -474,8 +474,146 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
     }
 
+    /// Rank completed live messages first. An unfinished send owns the next
+    /// rank until completion, even if all its copies have already drained.
+    #[implements("FR-205-AC-12", "FR-205-AC-15", "FR-205-AC-19")]
+    fn rank_messages(
+        &self,
+        instance: &mut super::Instance,
+        message_reads: &BTreeSet<String>,
+        identity: IdentityLimits,
+        message_labels: &mut MessageLabels,
+        next_ordinals: &mut NextOrdinals,
+    ) -> Result<BTreeSet<MessageOccurrence>, EncodingRefusal> {
+        let pending_messages: BTreeSet<_> = instance
+            .pending_sends
+            .values()
+            .map(|send| send.message.clone())
+            .collect();
+        // Queue-map order is the deterministic order between keyed FIFO queues.
+        let mut queued = BTreeMap::<MessageOccurrence, QueuedMessage>::new();
+        let mut queue_position = 0usize;
+        for (key, queue) in &instance.queues {
+            let channel = &self.program.channels[key.channel];
+            for entry in queue {
+                if !message_reads.contains(&channel.name)
+                    && !pending_messages.contains(&entry.message)
+                {
+                    let payload =
+                        encode(&value_enc(&entry.payload, self.model.typing()), identity)?;
+                    let info = queued
+                        .entry(entry.message.clone())
+                        .or_insert(QueuedMessage {
+                            payload,
+                            copies: 0,
+                            first_position: queue_position,
+                            ordered: key.fifo.is_some() || channel.send_ordered,
+                        });
+                    info.copies = info.copies.checked_add(1).ok_or_else(|| {
+                        EncodingRefusal::NoEncoding(
+                            "a canonical queued-copy count overflows".to_owned(),
+                        )
+                    })?;
+                }
+                queue_position = queue_position.saturating_add(1);
+            }
+        }
+
+        let mut messages_by_group =
+            BTreeMap::<(String, ThreadPath), Vec<(MessageOccurrence, QueuedMessage)>>::new();
+        for (message, info) in queued {
+            messages_by_group
+                .entry((message.node().to_owned(), message.path().clone()))
+                .or_default()
+                .push((message, info));
+        }
+
+        // Include first-time pending sends with no counter and no queued copy.
+        let groups: BTreeSet<_> = instance
+            .message_ordinals
+            .keys()
+            .map(|(node, path)| {
+                self.program
+                    .text(*node)
+                    .map(|text| (text.to_owned(), path.clone()))
+                    .map_err(|_| {
+                        EncodingRefusal::NoEncoding(
+                            "a message ordinal names no send node".to_owned(),
+                        )
+                    })
+            })
+            .collect::<Result<BTreeSet<_>, _>>()?
+            .into_iter()
+            .chain(messages_by_group.keys().cloned())
+            .chain(
+                pending_messages
+                    .iter()
+                    .map(|message| (message.node().to_owned(), message.path().clone())),
+            )
+            .collect();
+        let concrete_ordinals = std::mem::take(&mut instance.message_ordinals);
+        for (declaration, path) in groups {
+            let node = self.program.message_node(&declaration).ok_or_else(|| {
+                EncodingRefusal::NoEncoding("a message ordinal names no send node".to_owned())
+            })?;
+            let concrete = concrete_ordinals
+                .get(&(node, path.clone()))
+                .copied()
+                .unwrap_or(0);
+            let group = (declaration, path.clone());
+            let channel = self
+                .program
+                .messages
+                .get(&node)
+                .and_then(|send| self.program.channels.get(send.channel))
+                .ok_or_else(|| {
+                    EncodingRefusal::NoEncoding(
+                        "a message ordinal names no send channel".to_owned(),
+                    )
+                })?;
+            if message_reads.contains(&channel.name) {
+                if concrete != 0 {
+                    instance.message_ordinals.insert((node, path), concrete);
+                }
+                continue;
+            }
+            let mut messages = messages_by_group.remove(&group).unwrap_or_default();
+            if matches!(channel.overflow, ChannelOverflow::Block)
+                && matches!(channel.delivery, ChannelDelivery::Between { upper, .. } if upper > 1)
+            {
+                messages.sort_by_key(|(message, _)| message.ordinal());
+            } else if messages.first().is_some_and(|(_, info)| info.ordered) {
+                messages.sort_by_key(|(_, info)| info.first_position);
+            } else {
+                messages.sort_by(|(left_message, left), (right_message, right)| {
+                    (&left.payload, left.copies, left_message).cmp(&(
+                        &right.payload,
+                        right.copies,
+                        right_message,
+                    ))
+                });
+            }
+            let count = u64::try_from(messages.len()).map_err(|_| {
+                EncodingRefusal::NoEncoding("a canonical message ordinal overflows".to_owned())
+            })?;
+            for (rank, (message, _)) in (0..count).zip(messages) {
+                message_labels.insert(message.clone(), message.with_ordinal(rank));
+            }
+            if let Some(send) = instance.pending_sends.get_mut(&(path.clone(), node)) {
+                let ranked = send.message.with_ordinal(count);
+                message_labels.insert(send.message.clone(), ranked.clone());
+                send.message = ranked;
+            }
+            next_ordinals.insert(group, (concrete, count));
+            if count > 0 {
+                instance.message_ordinals.insert((node, path), count);
+            }
+        }
+        Ok(pending_messages)
+    }
+
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    #[implements("FR-205-AC-12")]
+    #[implements("FR-205-AC-12", "FR-205-AC-19")]
     fn canonical_protocol(
         &self,
         state: &ProtocolState<M>,
@@ -492,84 +630,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut entries = Vec::new();
 
         for instance in canonical.instances.values_mut() {
-            let pending_messages: BTreeSet<_> = instance
-                .pending_sends
-                .values()
-                .map(|send| send.message.clone())
-                .collect();
-            let pending_groups: BTreeSet<_> = pending_messages
-                .iter()
-                .map(|message| (message.node().to_owned(), message.path().clone()))
-                .collect();
-
-            // One message's first queued copy determines its canonical ordinal
-            // order. Queue-map order is the deterministic order between keyed
-            // FIFO queues; each queue's vector is its authored delivery order.
-            let mut queued = BTreeMap::<MessageOccurrence, QueuedMessage>::new();
-            let mut queue_position = 0usize;
-            for (key, queue) in &instance.queues {
-                let channel = &self.program.channels[key.channel];
-                for entry in queue {
-                    if !identity_is_concrete(
-                        message_reads.contains(&channel.name),
-                        pending_groups.contains(&(
-                            entry.message.node().to_owned(),
-                            entry.message.path().clone(),
-                        )),
-                    ) {
-                        let payload =
-                            encode(&value_enc(&entry.payload, self.model.typing()), identity)?;
-                        let info = queued
-                            .entry(entry.message.clone())
-                            .or_insert(QueuedMessage {
-                                payload,
-                                copies: 0,
-                                first_position: queue_position,
-                                ordered: key.fifo.is_some() || channel.send_ordered,
-                            });
-                        info.copies = info.copies.checked_add(1).ok_or_else(|| {
-                            EncodingRefusal::NoEncoding(
-                                "a canonical queued-copy count overflows".to_owned(),
-                            )
-                        })?;
-                    }
-                    queue_position = queue_position.saturating_add(1);
-                }
-            }
-
-            let mut messages_by_group =
-                BTreeMap::<(String, ThreadPath), Vec<(MessageOccurrence, QueuedMessage)>>::new();
-            for (message, info) in queued {
-                messages_by_group
-                    .entry((message.node().to_owned(), message.path().clone()))
-                    .or_default()
-                    .push((message, info));
-            }
-
-            for ((node, path), messages) in &mut messages_by_group {
-                let ordered = messages.first().is_some_and(|(_, info)| info.ordered);
-                if ordered {
-                    messages.sort_by_key(|(_, info)| info.first_position);
-                } else {
-                    messages.sort_by(|(left_message, left), (right_message, right)| {
-                        (&left.payload, left.copies, left_message).cmp(&(
-                            &right.payload,
-                            right.copies,
-                            right_message,
-                        ))
-                    });
-                }
-                for (ordinal, (message, _)) in messages.iter().enumerate() {
-                    let ordinal = u64::try_from(ordinal).map_err(|_| {
-                        EncodingRefusal::NoEncoding(
-                            "a canonical message ordinal overflows".to_owned(),
-                        )
-                    })?;
-                    message_labels.insert(message.clone(), message.with_ordinal(ordinal));
-                }
-                let _ = (node, path);
-            }
-
+            let pending_messages = self.rank_messages(
+                instance,
+                &message_reads,
+                identity,
+                &mut message_labels,
+                &mut next_ordinals,
+            )?;
             // Rewrite queued message occurrences first. Keep the concrete
             // entry identity alongside it so concrete replay can lift a
             // quotient edge without changing any reported label.
@@ -599,65 +666,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             }
 
-            // Canonical message ordinal bounds count only messages with a
-            // queued copy. A send node/path with a pending interval send keeps
-            // its messages and counter concrete.
-            let groups: BTreeSet<_> = instance
-                .message_ordinals
-                .keys()
-                .map(|(node, path)| {
-                    self.program
-                        .text(*node)
-                        .map(|text| (text.to_owned(), path.clone()))
-                        .map_err(|_| {
-                            EncodingRefusal::NoEncoding(
-                                "a message ordinal names no send node".to_owned(),
-                            )
-                        })
-                })
-                .collect::<Result<BTreeSet<_>, _>>()?
-                .into_iter()
-                .chain(messages_by_group.keys().cloned())
-                .collect();
-            let concrete_ordinals = std::mem::take(&mut instance.message_ordinals);
-            for (declaration, path) in groups {
-                let node = self.program.message_node(&declaration).ok_or_else(|| {
-                    EncodingRefusal::NoEncoding("a message ordinal names no send node".to_owned())
-                })?;
-                let concrete = concrete_ordinals
-                    .get(&(node, path.clone()))
-                    .copied()
-                    .unwrap_or(0);
-                let group = (declaration, path.clone());
-                let channel = self
-                    .program
-                    .messages
-                    .get(&node)
-                    .and_then(|send| self.program.channels.get(send.channel))
-                    .ok_or_else(|| {
-                        EncodingRefusal::NoEncoding(
-                            "a message ordinal names no send channel".to_owned(),
-                        )
-                    })?;
-                if identity_is_concrete(
-                    message_reads.contains(&channel.name),
-                    pending_groups.contains(&group),
-                ) {
-                    if concrete != 0 {
-                        instance.message_ordinals.insert((node, path), concrete);
-                    }
-                    continue;
-                }
-                let count = messages_by_group.get(&group).map_or(0, Vec::len);
-                let count = u64::try_from(count).map_err(|_| {
-                    EncodingRefusal::NoEncoding("a canonical message ordinal overflows".to_owned())
-                })?;
-                next_ordinals.insert(group.clone(), (concrete, count));
-                if count > 0 {
-                    instance.message_ordinals.insert((node, path), count);
-                }
-            }
-
             // Delivery labels are canonicalized per message, independently
             // of whether message ordinals are read. Unordered queue copies
             // sort by entry bytes without the delivery member.
@@ -674,34 +682,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     *queue = ordered.into_iter().map(|(_, entry)| entry).collect();
                 }
                 for entry in queue.iter_mut() {
-                    let pending_group = pending_groups.contains(&(
-                        entry.message.node().to_owned(),
-                        entry.message.path().clone(),
-                    ));
-                    let projection = DeliveryProjection::new(delivery_read, pending_group);
-                    if projection.is_concrete() {
-                        let origin = entry_origins
-                            .remove(&(entry.message.clone(), entry.delivery))
-                            .ok_or_else(|| {
-                                EncodingRefusal::NoEncoding(
-                                    "a canonical queue entry lost its concrete identity".to_owned(),
-                                )
-                            })?;
-                        entries.push((origin.2, entry.enc.clone()));
-                        continue;
-                    }
-                    let next = copies.entry(entry.message.clone()).or_default();
-                    let canonical_delivery = projection.entry(entry.delivery, *next);
-                    delivery_labels.insert(
-                        (
-                            entry_origins
-                                .get(&(entry.message.clone(), entry.delivery))
-                                .map(|origin| origin.0.clone())
-                                .unwrap_or_else(|| entry.message.clone()),
-                            entry.delivery,
-                        ),
-                        canonical_delivery,
-                    );
                     let origin = entry_origins
                         .remove(&(entry.message.clone(), entry.delivery))
                         .ok_or_else(|| {
@@ -709,6 +689,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 "a canonical queue entry lost its concrete identity".to_owned(),
                             )
                         })?;
+                    let projection = DeliveryProjection::new(
+                        delivery_read,
+                        pending_messages.contains(&origin.0),
+                    );
+                    if projection.is_concrete() {
+                        entries.push((origin.2, entry.enc.clone()));
+                        continue;
+                    }
+                    let next = copies.entry(entry.message.clone()).or_default();
+                    let canonical_delivery = projection.entry(entry.delivery, *next);
+                    delivery_labels.insert((origin.0, origin.1), canonical_delivery);
                     entry.delivery = canonical_delivery;
                     entry.enc = entry_with_labels(
                         entry,
@@ -743,17 +734,22 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             "a next-delivery bound names no send channel".to_owned(),
                         )
                     })?;
-                let pending_group =
-                    pending_groups.contains(&(message.node().to_owned(), message.path().clone()));
-                let projection =
-                    DeliveryProjection::new(delivery_reads.contains(&channel.name), pending_group);
-                if projection.is_concrete() {
-                    instance.next_deliveries.insert(message, next);
+                // A drained original may have the same ordinal as a newly
+                // ranked message. Resolve liveness before substituting labels.
+                let canonical_message = if message_reads.contains(&channel.name) {
+                    message.clone()
+                } else if let Some(ranked) = message_labels.get(&message) {
+                    ranked.clone()
                 } else {
-                    let canonical_message = message_labels
-                        .get(&message)
-                        .cloned()
-                        .unwrap_or_else(|| message.clone());
+                    continue;
+                };
+                let projection = DeliveryProjection::new(
+                    delivery_reads.contains(&channel.name),
+                    pending_messages.contains(&message),
+                );
+                if projection.is_concrete() {
+                    instance.next_deliveries.insert(canonical_message, next);
+                } else {
                     let canonical_next = copies.get(&canonical_message).copied().unwrap_or(0);
                     if let Some(canonical_next) = projection.next(next, canonical_next) {
                         delivery_labels.insert((message, next), canonical_next);
@@ -761,9 +757,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             }
             for (message, count) in copies {
-                if pending_groups.contains(&(message.node().to_owned(), message.path().clone())) {
-                    continue;
-                }
                 if count > 0 {
                     instance.next_deliveries.insert(message, count);
                 }
@@ -779,10 +772,49 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         })
     }
 
-    pub(super) fn canonical_successors(
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn expand_bounded_with_identity(
+        &self,
+        state: &ProtocolState<M>,
+        identity: IdentityLimits,
+    ) -> Result<Bounded<ProtocolTransition, ProtocolState<M>>, ModelKeyExpansionError> {
+        let (keyed, cut) = self.expand_keyed(state, identity)?;
+        let successors = keyed
+            .successors
+            .into_iter()
+            .map(|((_, step), next)| (step, next))
+            .collect();
+        Ok((
+            crate::simulation::Expansion {
+                successors,
+                findings: keyed.findings,
+            },
+            cut,
+        ))
+    }
+
+    /// Expand as in `SubjectSystem::successors_bounded`, retaining the original
+    /// JCS sort key beside each transition. The pending-delivery journal can
+    /// write or compare those bytes without building another transition key.
+    ///
+    /// # Errors
+    /// Returns the same expansion and canonicalization stops as ordinary exploration.
+    #[implements("FR-101-AC-1")]
+    pub fn successors_with_transition_keys(
+        &self,
+        state: &ProtocolState<M>,
+    ) -> Result<super::steps::Keyed<M>, ExpansionStop> {
+        let (mut expansion, cut) = self
+            .expand_keyed(state, super::identity_limits())
+            .map_err(super::steps::default_expansion_stop)?;
+        self.canonical_successors(&mut expansion)?;
+        Ok((expansion, cut))
+    }
+
+    pub(super) fn canonical_successors<T>(
         &self,
         expansion: &mut crate::simulation::Expansion<
-            ProtocolTransition,
+            T,
             ProtocolState<M>,
             crate::simulation::model::ModelFinding,
         >,
@@ -792,10 +824,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub(super) fn canonical_successors_with_identity(
+    pub(super) fn canonical_successors_with_identity<T>(
         &self,
         expansion: &mut crate::simulation::Expansion<
-            ProtocolTransition,
+            T,
             ProtocolState<M>,
             crate::simulation::model::ModelFinding,
         >,

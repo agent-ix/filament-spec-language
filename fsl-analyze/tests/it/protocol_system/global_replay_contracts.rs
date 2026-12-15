@@ -808,6 +808,71 @@ fn global_settlement_retains_the_original_native_key_denial_on_both_routes() {
 }
 
 #[test]
+#[trace("FR-896-AC-13", "FR-1051-AC-43", "FSpec-FR-331-AC-87")]
+fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_routes() {
+    use fsl_foundation::budget::OutputAdmissionFailure;
+    use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+
+    let case = pending_case();
+    let selected = selection(&case);
+    let cancel = Cancel::new();
+    crate::package_protocol_forms::with_routes(
+        &case.checked,
+        || case.subject("P"),
+        "P",
+        |source, package, _| {
+            for route in [source, package] {
+                let checked = fsl_analyze::model_check::protocol_certificate_request(
+                    crate::package_protocol_forms::copied_subject(route),
+                    &[],
+                    ModelCheckItem::DeadlockFreedom,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the original checked protocol");
+                let mut limits = ModelCheckLimits::default();
+                let original = request(&checked.subject, &selected, &limits, &cancel);
+                assert!(!witness(&original, &mut owner()).prefix.is_empty());
+
+                let mut denied = OutputAdmission::new(OutputAdmissionLimits {
+                    work_units: 1,
+                    output_bytes: 1,
+                });
+                assert!(matches!(
+                    check_global_conformance_pending(&original, &mut denied),
+                    Err(ReplayRefusal::OutputAdmission(OutputAdmissionFailure::OutputBytes {
+                        limit: 1,
+                        consumed: 0,
+                        requested,
+                    })) if requested > 1
+                ));
+                assert_eq!(denied.output_bytes(), 0);
+                assert_eq!(denied.work_units(), 0);
+
+                limits.limits.max_states = 1;
+                let bounded = request(&checked.subject, &selected, &limits, &cancel);
+                let mut output = owner();
+                let scan = check_global_conformance_pending(&bounded, &mut output)
+                    .expect("a state cut is an independent scan outcome");
+                assert!(matches!(
+                    scan,
+                    GlobalConformanceScan::Stopped {
+                        cause: IncompleteCause::ResourceExhausted,
+                        limit: Some(ReachedLimit {
+                            limit: ModelCheckLimit::MaxStates,
+                            value: 1,
+                        }),
+                    }
+                ));
+                assert_eq!(output.work_units(), 1);
+            }
+        },
+    );
+}
+
+#[test]
 #[trace("FR-896-AC-14", "FR-991-AC-5")]
 fn every_original_pending_scan_poll_retains_its_cancel_cause_on_both_routes() {
     use std::sync::atomic::Ordering;

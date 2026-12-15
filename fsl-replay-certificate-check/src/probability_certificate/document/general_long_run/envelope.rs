@@ -284,38 +284,39 @@ impl Context<'_> {
             self.cancel,
         );
         let result = if let Some(root_count) = self.reset_roots {
-            let scope =
-                super::super::key::ModelKeyScope::new(identity, &mut admission, self.cancel);
-            let staged = (|| {
-                scope.reserve(text.len())?;
-                let bytes = URL_SAFE_NO_PAD.decode(text).map_err(|_| {
-                    fsl_eval::simulation::model::ModelKeyError::Unsupported("reset KeyText")
-                })?;
-                if URL_SAFE_NO_PAD.encode(&bytes) != text {
-                    return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
-                        "canonical reset KeyText",
-                    ));
-                }
-                let key = ProbabilityProductKey::from_canonical_bytes(bytes);
-                let (source, _) =
-                    super::super::key::reset_source_key_with_scope(&key, root_count, &scope)?;
-                let parsed = scope.read(source.as_bytes())?;
-                let filament_canonical::Node::Array(parts) = parsed.root().node() else {
-                    return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
-                        "reset waiting key",
-                    ));
-                };
-                if !matches!(
-                    parts.clone().nth(3).map(|part| part.node()),
-                    Some(filament_canonical::Node::String("waiting"))
-                ) {
-                    return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
-                        "reset waiting key",
-                    ));
-                }
-                Ok((key, source))
-            })();
-            drop(scope);
+            let staged = {
+                let scope =
+                    super::super::key::ModelKeyScope::new(identity, &mut admission, self.cancel);
+                (|| {
+                    scope.reserve(text.len())?;
+                    let bytes = URL_SAFE_NO_PAD.decode(text).map_err(|_| {
+                        fsl_eval::simulation::model::ModelKeyError::Unsupported("reset KeyText")
+                    })?;
+                    if URL_SAFE_NO_PAD.encode(&bytes) != text {
+                        return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                            "canonical reset KeyText",
+                        ));
+                    }
+                    let key = ProbabilityProductKey::from_canonical_bytes(bytes);
+                    let (source, _) =
+                        super::super::key::reset_source_key_with_scope(&key, root_count, &scope)?;
+                    let parsed = scope.read(source.as_bytes())?;
+                    let filament_canonical::Node::Array(parts) = parsed.root().node() else {
+                        return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                            "reset waiting key",
+                        ));
+                    };
+                    if !matches!(
+                        parts.clone().nth(3).map(|part| part.node()),
+                        Some(filament_canonical::Node::String("waiting"))
+                    ) {
+                        return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                            "reset waiting key",
+                        ));
+                    }
+                    Ok((key, source))
+                })()
+            };
             let (key, source) = staged.map_err(|error| wire_key_error(&mut admission, error))?;
             GeneralLongRunControl::read_key_with_budget(
                 &URL_SAFE_NO_PAD.encode(source.as_bytes()),
@@ -391,7 +392,7 @@ impl Context<'_> {
                     self.cancel,
                     (self.meter, self.storage),
                 )?;
-                let choice = match choice {
+                match choice {
                     crate::ProbabilisticSchedulerChoice::Deterministic(action) => {
                         admit_action(&action, self)?;
                         LongRunPolicyChoice::Deterministic(action)
@@ -399,8 +400,7 @@ impl Context<'_> {
                     crate::ProbabilisticSchedulerChoice::Randomized(_) => {
                         return Err(ProbabilityDocumentError::MalformedMember("policy"));
                     }
-                };
-                choice
+                }
             };
             result.push(LongRunPolicyRow { state, choice });
         }

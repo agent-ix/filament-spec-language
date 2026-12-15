@@ -17,10 +17,10 @@ const TEST_PACKAGE_NAME: &str = "root-integration-tests";
 mod command_harness;
 #[path = "negotiation.rs"]
 pub(crate) mod negotiation;
-#[path = "../support/mod.rs"]
-pub(crate) mod support;
 #[path = "../../../tests/support/package_inputs_helpers.rs"]
 mod package_inputs_helpers;
+#[path = "../support/mod.rs"]
+pub(crate) mod support;
 
 #[path = "check_imports_root.rs"]
 mod check_imports;

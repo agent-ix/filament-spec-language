@@ -85,6 +85,7 @@ impl<'a> PackageHyperSubject<'a> {
     #[implements("FR-940-AC-17", "FR-173-AC-6", "FR-621-AC-25")]
     #[implements("FR-621-AC-37")]
     #[implements("FR-255-AC-1")]
+    #[implements("FR-255-AC-49")]
     fn run(
         &self,
         index: RequestIndex,
@@ -206,13 +207,11 @@ impl<'a> PackageHyperSubject<'a> {
                 form.reductions.constraint.as_deref(),
             );
             let used_reductions = std::cell::Cell::new(false);
+            let search = self.limits.effective_model_check_search();
             let outcome = match check_hyper_capturing_reductions(
                 HyperCheckRequest {
-                    fingerprint: self.limits.model_check_search.fingerprint,
-                    spill_memory_ceiling_bytes: self
-                        .limits
-                        .model_check_search
-                        .spill_memory_ceiling_bytes,
+                    fingerprint: search.fingerprint,
+                    spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                     clause: source_clause,
                     evaluator_clause: &evaluator_clause,
                     subjects: subjects
@@ -315,6 +314,7 @@ impl<'a> PackageHyperSubject<'a> {
     #[implements("FR-940-AC-17", "FR-181-AC-10")]
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-621-AC-37")]
+    #[implements("FR-255-AC-49")]
     fn single_existential(
         &self,
         certificate: &fsl_replay::PackageHyperClosureRequest<'_>,
@@ -355,10 +355,11 @@ impl<'a> PackageHyperSubject<'a> {
             Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
         };
         search_parameters(accounting, &simulation, None);
+        let search = limits.effective_model_check_search();
         let run = match crate::model_check::check_single_existential_capturing(
             crate::model_check::SingleExistentialRequest {
-                fingerprint: limits.model_check_search.fingerprint,
-                spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
+                fingerprint: search.fingerprint,
+                spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                 clause: source_clause,
                 evaluator_clause,
                 subject,
@@ -370,12 +371,7 @@ impl<'a> PackageHyperSubject<'a> {
             },
             output_owner,
             cancel,
-            &mut |seed, samples, max_walk_steps| {
-                super::accounting::update(accounting, |core| {
-                    core.set_sampling(seed, Some(samples))?;
-                    core.set_limit("max_walk_steps", max_walk_steps)
-                });
-            },
+            Some(accounting),
         ) {
             Ok(run) => run,
             Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),

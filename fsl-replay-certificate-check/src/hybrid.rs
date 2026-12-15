@@ -10,13 +10,14 @@
 //! soundness is never read: [`SolverMethod`] has no such field.
 
 pub(crate) use crate::proof_result::bound_dimension::BoundDimension;
+#[cfg(test)]
+pub(crate) use crate::proof_result::solver_basis::SolverHorizon;
 pub(crate) use crate::proof_result::solver_basis::{
-    ClaimHorizon, NegativeHorizon, SolverCoverage, SolverHorizon, SolverMethod, SolverOutcome,
-    SolverStop,
+    ClaimHorizon, SolverCoverage, SolverMethod, SolverOutcome, SolverStop,
 };
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use ix_trace_rs::implements;
-use serde::{Serialize, Serializer};
+#[cfg(test)]
 use std::collections::BTreeSet;
 
 use crate::certificate::{CertificateLocus, CertificateRule};
@@ -35,8 +36,8 @@ use filament_exact::LimitKind;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_semantics::check::CheckedHybridClaim;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{CheckedHybridClaim, HybridClock, HybridHorizon};
 
 mod locus;
 mod process_request;
@@ -815,7 +816,7 @@ impl HybridSettlement {
                                     certificate,
                                     rule,
                                     at,
-                                    output_owner.as_deref_mut().expect(
+                                    output_owner.expect(
                                         "a certificate record retains through its request owner",
                                     ),
                                 )

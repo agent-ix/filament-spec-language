@@ -66,6 +66,14 @@ pub(super) struct CaptureKey {
 type LaneId = (usize, Vec<u8>, Option<LaneBound>, bool);
 
 impl Lane {
+    fn borrowed_id(&self) -> (usize, &[u8], Option<LaneBound>, bool) {
+        let key = match self.bound {
+            Some(bound) if bound.removed => &self.key.dead,
+            _ => &self.key.live,
+        };
+        (self.state.index(), key, self.bound, self.armed)
+    }
+
     fn id(&self) -> LaneId {
         let key = match self.bound {
             Some(bound) if bound.removed => self.key.dead.clone(),
@@ -89,6 +97,19 @@ pub(super) struct LaneStore {
 pub(super) struct Interned {
     pub(super) handle: StateId,
     pub(super) added: u64,
+}
+
+/// A denied budget and a physical failure after admission have distinct
+/// owners. Keep the allocator error until projecting the engine refusal.
+#[derive(Debug, thiserror::Error)]
+enum LaneAdmission {
+    #[error("lane storage reached {} at {}", .0.as_str(), .1)]
+    Limit(ModelCheckLimit, u64),
+    #[error("could not reserve {requested} bytes for lane sets: {source}")]
+    Allocation {
+        requested: usize,
+        source: std::collections::TryReserveError,
+    },
 }
 
 /// The bytes one lane owns in a set and in the set's coalescing key: the lane,
@@ -146,6 +167,90 @@ impl LaneStore {
         })
     }
 
+    /// Under a ceiling compare the original lane identities directly. Keep
+    /// no second index or sorting buffer, and fund both vector allocations
+    /// during growth before retaining a set.
+    #[implements("FR-126-AC-34", "FR-126-AC-35")]
+    fn bounded(
+        &mut self,
+        mut lanes: Vec<Lane>,
+        limit: u64,
+        ceiling: u64,
+    ) -> Result<Interned, LaneAdmission> {
+        for i in 1..lanes.len() {
+            let at =
+                lanes[..i].partition_point(|lane| lane.borrowed_id() <= lanes[i].borrowed_id());
+            lanes[at..=i].rotate_right(1);
+        }
+        lanes.dedup_by(|a, b| a.borrowed_id() == b.borrowed_id());
+        if let Some(index) = self.sets.iter().position(|known| {
+            known
+                .iter()
+                .map(Lane::borrowed_id)
+                .eq(lanes.iter().map(Lane::borrowed_id))
+        }) {
+            return Ok(Interned {
+                handle: StateId::interned(index),
+                added: 0,
+            });
+        }
+        let index = self.sets.len();
+        if widen(index) >= limit {
+            return Err(LaneAdmission::Limit(
+                ModelCheckLimit::MaxAutomatonStates,
+                limit,
+            ));
+        }
+        let stop = || LaneAdmission::Limit(ModelCheckLimit::SpillMemoryBytes, ceiling);
+        let payload = lanes
+            .iter()
+            .try_fold(lanes.capacity() * size_of::<Lane>(), |used, lane| {
+                used.checked_add(lane.values.capacity() * size_of::<Value>())?
+                    .checked_add(lane.key.live.capacity())?
+                    .checked_add(lane.key.dead.capacity())?
+                    .checked_add(lane.key.live.len())
+            })
+            .ok_or_else(stop)?;
+        let bytes = self.bytes().checked_add(widen(payload)).ok_or_else(stop)?;
+        let current = self.sets.capacity() * size_of::<Vec<Lane>>();
+        let growth = if index == self.sets.capacity() {
+            index
+                .checked_add(1)
+                .and_then(|n| n.checked_mul(size_of::<Vec<Lane>>()))
+                .ok_or_else(stop)?
+        } else {
+            0
+        };
+        let workspace = [
+            product::WORKSPACE,
+            widen(size_of::<Self>()),
+            widen(current),
+            widen(growth),
+        ]
+        .into_iter()
+        .try_fold(bytes, u64::checked_add)
+        .ok_or_else(stop)?;
+        if !Resident::new(Some(ceiling)).fits(workspace) {
+            return Err(stop());
+        }
+        let added = lanes
+            .iter()
+            .map(lane_bytes)
+            .fold(widen(size_of::<Vec<Lane>>()), u64::saturating_add);
+        self.sets
+            .try_reserve_exact(1)
+            .map_err(|source| LaneAdmission::Allocation {
+                requested: growth,
+                source,
+            })?;
+        self.sets.push(lanes);
+        self.bytes = bytes;
+        Ok(Interned {
+            handle: StateId::interned(index),
+            added,
+        })
+    }
+
     /// The lanes `handle` names.
     pub(super) fn lanes(&self, handle: StateId) -> Option<&[Lane]> {
         self.sets.get(handle.index()).map(Vec::as_slice)
@@ -186,23 +291,24 @@ where
 
     fn intern_lanes(&mut self, lanes: Vec<Lane>) -> Step<StateId> {
         let limit = self.lane_limit;
-        let interned = self.lanes.intern(lanes, limit).map_err(|limit| {
-            Halt::from(Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit))
-        })?;
+        let interned = match self.spill_memory_ceiling_bytes {
+            Some(ceiling) => self
+                .lanes
+                .bounded(lanes, limit, ceiling)
+                .map_err(|failure| match failure {
+                    LaneAdmission::Limit(kind, value) => Halt::from(Self::stopped(kind, value)),
+                    LaneAdmission::Allocation { requested, .. } => {
+                        Halt::from(EncodingRefusal::Allocation { requested })
+                    }
+                })?,
+            None => self.lanes.intern(lanes, limit).map_err(|limit| {
+                Halt::from(Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit))
+            })?,
+        };
         // The interned sets stay resident for the whole run: their bytes
         // count against the retained-bytes allowance and the spill ceiling
         // (design note section 6), under the existing limits and causes.
         self.charge_retained(interned.added)?;
-        if let Some(ceiling) = self.spill_memory_ceiling_bytes {
-            let resident = self
-                .lanes
-                .bytes()
-                .saturating_add(self.known.resident_bytes())
-                .saturating_add(self.queue.resident_bytes());
-            if resident > ceiling {
-                return Err(Self::stopped(ModelCheckLimit::SpillMemoryBytes, ceiling).into());
-            }
-        }
         Ok(interned.handle)
     }
 
@@ -660,6 +766,54 @@ mod tests {
             instance,
             removed: true,
         })
+    }
+
+    #[trace("FR-255-AC-12")]
+    #[test]
+    fn lane_limit_errors_keep_the_stable_name_and_original_bound() {
+        let mut store = LaneStore::default();
+        store
+            .bounded(vec![lane(0, b"", b"", None)], 1, u64::MAX)
+            .expect("first set fits");
+        let retained = store.bytes();
+        for (limit, ceiling, kind, name, setting, bound) in [
+            (
+                1,
+                u64::MAX,
+                ModelCheckLimit::MaxAutomatonStates,
+                "max_automaton_states",
+                "model_check.max_automaton_states",
+                1,
+            ),
+            (
+                2,
+                37,
+                ModelCheckLimit::SpillMemoryBytes,
+                "spill_memory_bytes",
+                "model_check.spill_memory_ceiling_bytes",
+                37,
+            ),
+        ] {
+            let Err(error) = store.bounded(vec![lane(1, b"", b"", None)], limit, ceiling) else {
+                panic!("expected denial of the second set");
+            };
+            assert_eq!(store.bytes(), retained);
+            assert_eq!(
+                error.to_string(),
+                format!("lane storage reached {name} at {bound}")
+            );
+            assert!(std::error::Error::source(&error).is_none());
+            let LaneAdmission::Limit(actual, value) = error else {
+                panic!("expected a typed lane limit");
+            };
+            assert_eq!((actual, value), (kind, bound));
+            assert_eq!((actual.as_str(), actual.setting()), (name, setting));
+        }
+        let full = LaneAdmission::Limit(ModelCheckLimit::SpillMemoryBytes, u64::MAX);
+        assert_eq!(
+            full.to_string(),
+            "lane storage reached spill_memory_bytes at 18446744073709551615"
+        );
     }
 
     /// FR-338 "Capture vectors and bound instances": two lane sets that

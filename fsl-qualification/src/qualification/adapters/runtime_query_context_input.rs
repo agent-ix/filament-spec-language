@@ -14,6 +14,8 @@ use serde_json::Value;
 
 use super::Failure;
 
+type ContextRecordInput = (Vec<u8>, Vec<u8>, String, String, String, Option<String>, u64);
+
 /// Only primitive input coordinates are retained; real native owner types are
 /// constructed after the listed producer bytes have been admitted.
 #[derive(Deserialize)]
@@ -37,15 +39,7 @@ pub(super) struct ContextInput {
     pub value_type: String,
     pub record_profile: String,
     pub assignment: String,
-    pub records: Vec<(
-        Vec<u8>,
-        Vec<u8>,
-        String,
-        String,
-        String,
-        Option<String>,
-        u64,
-    )>,
+    pub records: Vec<ContextRecordInput>,
     pub relationship_extents: Vec<(String, String)>,
     pub required_relationships: Vec<()>,
     pub scope: (String, String, String, String),

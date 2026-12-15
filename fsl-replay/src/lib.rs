@@ -675,7 +675,8 @@ use fsl_replay_spine::object_environment;
 use fsl_replay_spine::object_reference_witness;
 use fsl_replay_spine::replay_model_input;
 pub use model_check::digital_state_graph::{
-    explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
+    explore_digital_state_graph, explore_digital_state_graph_with, DigitalGraphEdge,
+    DigitalGraphLimit, DigitalStateGraph,
 };
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
 pub use solver_status::SolverStatus;
@@ -1159,7 +1160,8 @@ pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
 pub use compile_entry::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
-    compile_package,
+    compile_package, prepare_frame_replay_selection, FrameReplayAssociationReason,
+    FrameReplayPreparationRefusal, PreparedFrameReplaySelection,
 };
 pub use composite::{replay_composite_parity, settle_verified_shadow};
 pub use composite::{
@@ -1717,10 +1719,10 @@ pub use spine::clause::{DerivationRefusal, FrameReplayResult, StateClauseReplayR
 pub use fsl_replay_base::result::{ObservedTemporalEnvelope, ReplaySource};
 pub use fsl_replay_clause::{derive_state_clause_witness, replay_frame, replay_state_clause};
 pub use witness::{
-    CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault, EnvelopeSource, FamilyPayload,
-    FrameCounterexample, FrameOperation, MalformedTranscript, NoPayload, QuantityMagnitude,
-    ValueTextError, Witness, WitnessBinding, WitnessEnvelope, WitnessField, WitnessPacket,
-    WitnessRefusal, WitnessSlot, WitnessValue, WitnessValueType,
+    BoundedWitnessReadError, CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault,
+    EnvelopeSource, FamilyPayload, FrameCounterexample, FrameOperation, MalformedTranscript,
+    NoPayload, QuantityMagnitude, ValueTextError, Witness, WitnessBinding, WitnessEnvelope,
+    WitnessField, WitnessPacket, WitnessRefusal, WitnessSlot, WitnessValue, WitnessValueType,
 };
 pub use witness_entry_name::witness_entry_name;
 // FR-116: the FR-106 document, object and FR-115 frame witness types a

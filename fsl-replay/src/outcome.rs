@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The established outcome paths of the replay facade.
 
+/// Resource accounting records and their readers.
 pub mod accounting {
     pub use fsl_replay_base::outcome::accounting::{
         AccountingCompositionReadError, AccountingCount, AccountingDiagnostics, AccountingError,
@@ -10,6 +11,7 @@ pub mod accounting {
     };
 }
 
+/// Accounting retained with a recorded execution.
 pub mod recording_accounting {
     pub use fsl_replay_settle::recording_accounting::{
         RecordedRecordingAccounting, RecordingAccountingStorage,

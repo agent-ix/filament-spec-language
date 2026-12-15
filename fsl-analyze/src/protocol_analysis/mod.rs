@@ -43,9 +43,15 @@ pub type RealizabilityRefusal =
     fsl_engine_protocol::protocol_analysis::realize::RealizabilityRefusal<
         fsl_replay::ReplayRefusal,
     >;
+pub use fsl_engine_protocol::protocol_analysis::step_view::{
+    ConcreteRefinementRun, ProtocolRefinementGraph, ProtocolRefinementView, RefinementEdge,
+    RefinementLabel, RefinementPathError,
+};
 pub use fsl_engine_protocol::protocol_analysis::subject::{
     protocol_subject, protocol_subject_from_input, SubjectBindings, SubjectPackage, SubjectRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use realize::realize_tampered;
-pub use realize::{protocol_step_view, realize, replay_counterexample, replay_strategy};
+pub use realize::{
+    protocol_refinement_view, protocol_step_view, realize, replay_counterexample, replay_strategy,
+};

@@ -259,9 +259,8 @@ const PLAN_SEARCH_DEFAULTS: [u64; 5] =
 pub(crate) const DEFAULT_CERTIFICATE_MAX_RANK: u64 = 9_007_199_254_740_991;
 
 /// The FR-255 engine-table limits accepted by the settings operation.
-/// `expansion` is absent until a caller supplies its required
-/// `expansion.max_candidates` bound; every other engine limit holds its
-/// published default.
+/// Expansion and the EN-1 spill ceiling are absent until supplied by the
+/// caller. All other engine limits start at their published defaults.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EngineLimits {
     /// EN-1's search and product budgets.
@@ -274,6 +273,8 @@ pub struct EngineLimits {
     pub max_store_buffer: u64,
     /// EN-1's weak-memory RA live-message bound.
     pub max_messages: u64,
+    /// Optional EN-1 ceiling for resident frontier and seen-set storage.
+    pub(crate) spill_memory_ceiling_bytes: Option<u64>,
     /// `simulation.max_steps`: the trace positions of a simulation item.
     pub simulation_max_steps: u64,
     /// EN-5's `exact_prob.*` limits, including its document ceilings.
@@ -308,6 +309,7 @@ pub struct EngineLimits {
 }
 
 impl Default for EngineLimits {
+    #[implements("FR-255-AC-12")]
     fn default() -> Self {
         Self {
             model_check: ModelCheckLimits::default(),
@@ -315,6 +317,7 @@ impl Default for EngineLimits {
             max_live_instances: 3,
             max_store_buffer: 4,
             max_messages: 4,
+            spill_memory_ceiling_bytes: None,
             simulation_max_steps: 16_777_216,
             exact_prob: ExactProbLimits::default(),
             statistical: StatisticalLimits::default(),
@@ -461,6 +464,9 @@ impl SettingLimits for EngineLimits {
             (Setting::PlanSearchMaxCheckWork, self.plan_search[3]),
             (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[4]),
         ]);
+        if let Some(bytes) = self.spill_memory_ceiling_bytes {
+            bounds.push((Setting::ModelCheckSpillMemoryCeilingBytes, bytes));
+        }
         if let Some(expansion) = self.expansion {
             bounds.push((Setting::ExpansionMaxCandidates, expansion.max_candidates));
         }
@@ -483,6 +489,9 @@ impl SettingLimits for EngineLimits {
             Setting::ModelCheckMaxLiveInstances => self.max_live_instances = bound,
             Setting::ModelCheckMaxStoreBuffer => self.max_store_buffer = bound,
             Setting::ModelCheckMaxMessages => self.max_messages = bound,
+            Setting::ModelCheckSpillMemoryCeilingBytes => {
+                self.spill_memory_ceiling_bytes = Some(bound)
+            }
             Setting::ExpansionMaxCandidates => {
                 self.expansion = Some(ExpansionLimits {
                     max_candidates: bound,

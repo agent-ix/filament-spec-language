@@ -115,27 +115,33 @@ enum Keying {
 
 /// The admitted roots and the declaration-order mapping both phases use.
 pub(super) struct Initial {
-    nodes: Vec<(StateKey, usize, ModelSimState)>,
-    keys: Vec<StateKey>,
+    nodes: Vec<(usize, ModelSimState)>,
+    /// Final graph.initial slots. Equal declarations form a circular list
+    /// until the sorted representative receives its discovery index.
+    declarations: Vec<StateGraphNodeIndex>,
     pub(super) starts: Vec<ModelSimState>,
 }
 
 impl Initial {
     /// Admit before sampling or checking symmetry closure. Keep the concrete
     /// starts only when one of those steps needs them.
-    #[implements("FR-101-AC-9")]
+    #[implements("FR-101-AC-9", "FR-126-AC-26", "FR-126-AC-35")]
     pub(super) fn admit(
         system: &ModelSystem<'_>,
         symmetry: &SymmetryGroup,
         max_states: usize,
+        ceiling: Option<u64>,
         retain_starts: bool,
         budgets: Budgets,
     ) -> Result<Result<Self, Halt>, ModelCheckRefusal> {
-        let mut keys = Vec::new();
+        let mut declarations = Vec::new();
         let mut starts = Vec::new();
+        let distinct = std::cell::Cell::new(0usize);
+        let observed = ceiling.map(|_| &distinct);
         let nodes = admit_initial(
-            system.initial_for_check_with_symmetry(max_states, symmetry),
+            system.initial_for_search(max_states, Some(symmetry), None, observed),
             max_states,
+            ceiling,
             |_, start| {
                 if retain_starts {
                     starts.push(start.clone());
@@ -151,16 +157,26 @@ impl Initial {
                 let key = system
                     .canonical_state_key(&state)
                     .map_err(|refused| Keying::Refused(refused.into()))?;
-                keys.push(key.clone());
                 Ok((key, state))
+            },
+            |index, first| {
+                if index == first && observed.is_some() {
+                    distinct.set(distinct.get() + 1);
+                }
+                declarations.push(StateGraphNodeIndex(index));
+                declarations.swap(index, first);
             },
         );
         match nodes {
             Ok(nodes) => Ok(Ok(Self {
                 nodes,
-                keys,
+                declarations,
                 starts,
             })),
+            Err(Refused::SpillLimit(bytes)) => {
+                Ok(Err(stopped(ModelCheckLimit::SpillMemoryBytes, bytes)))
+            }
+            Err(Refused::Storage(error)) => Err(ModelCheckRefusal::SpillStorage(error)),
             Err(Refused::OverBudget) => {
                 Ok(Err(stopped(ModelCheckLimit::MaxStates, widen(max_states))))
             }
@@ -218,7 +234,7 @@ pub(super) struct Explored {
 
 /// Compact roots retained only until fingerprint-mode decisions finish.
 pub(super) struct StateReplay {
-    roots: Vec<Option<ModelSimState>>,
+    roots: Vec<ModelSimState>,
     symmetry: SymmetryGroup,
     fingerprint: FingerprintOptions,
 }
@@ -252,7 +268,7 @@ struct Walk {
     /// Packed payloads exist only until their node is expanded. The graph
     /// keeps canonical keys and parent metadata for later counterexample replay.
     states: Vec<Option<RetainedModelState>>,
-    roots: Vec<Option<ModelSimState>>,
+    roots: Vec<ModelSimState>,
     /// Number of state-key inputs hashed during this exploration.
     fingerprint_key_inputs: u64,
     /// Path-only deadlock checks keep one count per source instead of an edge
@@ -337,15 +353,11 @@ impl StateReplay {
             path.push((cursor, transition));
             cursor = source.0;
         }
-        let root = graph
-            .root
-            .get(node.0)
-            .copied()
-            .ok_or_else(|| fault("fingerprint-root-index-exists"))?;
+        // Roots occupy the first discovery slots. The declaration ordinal
+        // kept in graph.root identifies the witness, not the replay payload.
         let mut state = self
             .roots
-            .get(root)
-            .and_then(Option::as_ref)
+            .get(cursor)
             .cloned()
             .ok_or_else(|| fault("fingerprint-root-state-retained"))?;
         for (child, transition_index) in path.into_iter().rev() {
@@ -484,7 +496,7 @@ impl Walk {
 
 impl Exploration<'_, '_, '_> {
     /// Explore the subject.
-    #[implements("FR-167-AC-8")]
+    #[implements("FR-167-AC-8", "FR-126-AC-33", "FR-126-AC-34")]
     #[implements("FR-621-AC-37")]
     pub(super) fn run(
         &self,
@@ -501,11 +513,15 @@ impl Exploration<'_, '_, '_> {
             graph: empty(RunEnd::Completed),
             states: Vec::new(),
             roots: Vec::new(),
-            fingerprint_key_inputs: 0,
+            // Every declaration is a logical input, including equal keys.
+            // Resolving their node indices below is not another input.
+            fingerprint_key_inputs: self
+                .fingerprint
+                .map_or(0, |_| widen(initial.declarations.len())),
             path_only: self.deadlock_freedom && self.views.iter().all(Vec::is_empty),
             transitions: 0,
             transition_ids: BTreeMap::new(),
-            queue: Frontier::new(self.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
+            queue: Frontier::new(self.spill_memory_ceiling_bytes),
             scratch: None,
             deadlock: None,
             horizon_cut: false,
@@ -513,9 +529,6 @@ impl Exploration<'_, '_, '_> {
             partial_order_reduced: false,
         };
         super::capture_accounting(accounting.as_deref_mut(), |record| {
-            if let Some(bytes) = self.spill_memory_ceiling_bytes {
-                record.set_spill_memory_ceiling(bytes)?;
-            }
             record.set_limit(
                 ModelCheckLimit::AnalysisRetainedBytes.as_str(),
                 self.retained.held_bound(fsl_foundation::held_setting!(
@@ -532,91 +545,87 @@ impl Exploration<'_, '_, '_> {
             Ok(())
         });
         walk.graph.fingerprint = self.fingerprint;
-        let Initial { nodes, keys, .. } = initial;
-        walk.roots = vec![None; keys.len()];
+        let Initial {
+            nodes,
+            mut declarations,
+            ..
+        } = initial;
         let mut known = SeenSet::new();
-        for (key, index, state) in nodes {
-            if self.fingerprint.is_some() {
-                if let Some(root) = walk.roots.get_mut(index) {
-                    *root = Some(state.clone());
-                }
-            }
-            let identity =
-                self.record_identity(key.as_bytes(), &mut walk, accounting.as_deref_mut());
-            if known
-                .get(&identity)
-                .map_err(ModelCheckRefusal::SpillStorage)?
-                .is_some()
-            {
-                continue;
-            }
-            let node = walk
-                .insert(
-                    RetainedModelState::retain(self.system, state),
-                    key.clone(),
-                    self.fingerprint.map(|_| identity.clone()),
-                    0,
-                    None,
-                    index,
-                )
-                .map_err(ModelCheckRefusal::SpillStorage)?;
-            known
-                .insert(
-                    &identity,
-                    node,
-                    self.spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
-                    &mut walk.scratch,
-                )
-                .map_err(ModelCheckRefusal::SpillStorage)?;
-        }
-        let of_initial = keys
-            .iter()
-            .map(|key| {
-                let identity = self.identity(key.as_bytes());
-                known
-                    .get(&identity)
+        let result = (|| -> Result<(), ModelCheckRefusal> {
+            for (index, state) in nodes {
+                let key = self.system.canonical_state_key(&state)?;
+                let digest = self
+                    .fingerprint
+                    .map(|options| fingerprint(options, key.as_bytes()));
+                let identity = digest.as_deref().unwrap_or_else(|| key.as_bytes());
+                let node = if let Some(existing) = known
+                    .get(identity)
                     .map_err(ModelCheckRefusal::SpillStorage)?
-                    .map(StateGraphNodeIndex)
-                    .ok_or_else(|| fault("every-initial-state-has-a-node"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        walk.graph.initial = of_initial;
-        if let Some(ceiling) = self
-            .spill_memory_ceiling_bytes
-            .filter(|ceiling| *ceiling < 64)
-        {
-            let halt = stopped(ModelCheckLimit::SpillMemoryBytes, ceiling);
-            super::capture_stop(accounting.as_deref_mut(), &halt);
-            walk.halt(0);
-            walk.graph.end = halt.into_end(output_owner)?;
-            known.close().map_err(ModelCheckRefusal::SpillStorage)?;
-            walk.queue
-                .close()
-                .map_err(ModelCheckRefusal::SpillStorage)?;
-            return self.finish(walk);
-        }
-        drive_fifo(|| -> Result<bool, ModelCheckRefusal> {
-            let Some(at) = walk
-                .queue
-                .pop_front()
-                .map_err(ModelCheckRefusal::SpillStorage)?
-            else {
-                return Ok(false);
-            };
-            match self.visit(&mut walk, at, &mut known, accounting.as_deref_mut())? {
-                Ok(()) => Ok(true),
-                Err(halt) => {
-                    super::capture_stop(accounting.as_deref_mut(), &halt);
-                    walk.halt(at);
-                    walk.graph.end = halt.into_end(output_owner)?;
-                    Ok(false)
+                {
+                    existing
+                } else {
+                    if self.fingerprint.is_some() {
+                        walk.roots.push(state.clone());
+                    }
+                    let node = walk
+                        .insert(
+                            RetainedModelState::retain(self.system, state),
+                            key.clone(),
+                            digest.clone(),
+                            0,
+                            None,
+                            index,
+                        )
+                        .map_err(ModelCheckRefusal::SpillStorage)?;
+                    known
+                        .insert(
+                            identity,
+                            node,
+                            self.spill_memory_ceiling_bytes,
+                            &mut walk.scratch,
+                        )
+                        .map_err(ModelCheckRefusal::SpillStorage)?;
+                    node
+                };
+                let mut current = index;
+                loop {
+                    let next = declarations[current].index();
+                    declarations[current] = StateGraphNodeIndex(node);
+                    if next == index {
+                        break;
+                    }
+                    current = next;
                 }
             }
-        })?;
-        known.close().map_err(ModelCheckRefusal::SpillStorage)?;
-        walk.queue
+            walk.graph.initial = declarations;
+            drive_fifo(|| -> Result<bool, ModelCheckRefusal> {
+                let Some(at) = walk
+                    .queue
+                    .pop_front()
+                    .map_err(ModelCheckRefusal::SpillStorage)?
+                else {
+                    return Ok(false);
+                };
+                match self.visit(&mut walk, at, &mut known, accounting.as_deref_mut())? {
+                    Ok(()) => Ok(true),
+                    Err(halt) => {
+                        super::capture_stop(accounting.as_deref_mut(), &halt);
+                        walk.halt(at);
+                        walk.graph.end = halt.into_end(output_owner)?;
+                        Ok(false)
+                    }
+                }
+            })?;
+            Ok(())
+        })();
+        let cleanup = known
             .close()
-            .map_err(ModelCheckRefusal::SpillStorage)?;
+            .and(walk.queue.close())
+            .and(walk.scratch.as_mut().map_or(Ok(()), Scratch::remove));
+        if !matches!(result, Err(ModelCheckRefusal::SpillStorage(_))) {
+            cleanup.map_err(ModelCheckRefusal::SpillStorage)?;
+        }
+        result?;
         self.finish(walk)
     }
 
@@ -905,7 +914,7 @@ impl Exploration<'_, '_, '_> {
                         .insert(
                             &identity,
                             node,
-                            self.spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
+                            self.spill_memory_ceiling_bytes,
                             &mut walk.scratch,
                         )
                         .map_err(ModelCheckRefusal::SpillStorage)?;
@@ -1014,7 +1023,7 @@ impl Exploration<'_, '_, '_> {
                 .unwrap_or(0),
         };
         let replay = self.fingerprint.map(|fingerprint| StateReplay {
-            roots: walk.roots.clone(),
+            roots: std::mem::take(&mut walk.roots),
             symmetry: self.symmetry.clone(),
             fingerprint,
         });
@@ -1023,9 +1032,6 @@ impl Exploration<'_, '_, '_> {
         } else {
             None
         };
-        if let Some(scratch) = &mut walk.scratch {
-            scratch.remove()?;
-        }
         Ok(Explored {
             graph: walk.graph,
             deadlock,

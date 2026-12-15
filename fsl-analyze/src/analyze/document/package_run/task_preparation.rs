@@ -14,7 +14,7 @@ pub(super) fn refusal<'input>(
     let Some(input) = input else { return Ok(None) };
     let mut original = reference_budget
         .lock()
-        .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+        .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?;
     let mut context = fsl_package::input_preparation::InputPreparation::new(
         Some(&mut original),
         cancel,
@@ -25,7 +25,7 @@ pub(super) fn refusal<'input>(
     );
     context
         .work(1)
-        .map_err(|stop| input_refusal(PendingPackageForm::Preparation(stop.into())))?;
+        .map_err(|stop| input_refusal(PendingPackageForm::Preparation(Box::new(stop.into()))))?;
     let faults = if input
         .task_source_unavailable(declaration, ordinal, &mut context)
         .map_err(input_refusal)?
@@ -35,12 +35,14 @@ pub(super) fn refusal<'input>(
         input.task_input_refusals()
     };
     for ((node, held_ordinal), failure) in faults {
-        context
-            .work(1)
-            .map_err(|stop| input_refusal(PendingPackageForm::Preparation(stop.into())))?;
+        context.work(1).map_err(|stop| {
+            input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
+        })?;
         if *held_ordinal == ordinal
             && fsl_package_base::wire_id::compare_node_ids_native(node, declaration, &mut context)
-                .map_err(|error| input_refusal(PendingPackageForm::Preparation(error.into())))?
+                .map_err(|error| {
+                    input_refusal(PendingPackageForm::Preparation(Box::new(error.into())))
+                })?
                 .is_eq()
         {
             return Ok(Some(failure));
@@ -66,10 +68,10 @@ pub(super) fn selection<'input>(
     let Some(input) = input else { return Ok(None) };
     let mut original = reference_budget
         .lock()
-        .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+        .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?;
     input
         .prepare_task_selection(declaration, ordinal, &mut original, cancel)
-        .map_err(|failure| input_refusal(PendingPackageForm::Preparation(failure)))
+        .map_err(|failure| input_refusal(PendingPackageForm::Preparation(Box::new(failure))))
 }
 
 /// Settle only the selected occurrence's retained conversion refusal.

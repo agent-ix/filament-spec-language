@@ -382,9 +382,9 @@ fn refinement_dependency_native_denial_keeps_original_stage_budget() {
     .with_budget(&budget);
     let refusal = model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
         fsl_replay::ProtocolSystemsRefusal::Package(Box::new(
-            fsl_eval::simulation::model::PendingPackageForm::World(
+            fsl_eval::simulation::model::PendingPackageForm::World(Box::new(
                 fsl_package::BareSelectionFailure::NativeJoin(failure),
-            ),
+            )),
         )),
     )));
     let Refusal::FailedWithDetail(code, detail) = refusal else {

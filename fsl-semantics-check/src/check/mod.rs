@@ -419,10 +419,9 @@ pub(crate) use probabilistic::{
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
-    package_schedule_claim, package_schedule_claim_with, package_task_mode_switch,
-    package_task_release, package_task_set, package_task_set_with, package_task_sets,
-    package_task_time_type_with, schedule_claim_occurrence, schedule_claim_requirements,
-    task_fixed_work, PackageTaskFunding, PackageTaskRefusal, TaskSetDeclaration,
+    package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
+    package_task_sets, schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work,
+    PackageTask, PackageTaskRefusal, TaskSetDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub mod stratum;
@@ -791,10 +790,10 @@ pub use hyper_clause::check_hyper_clauses;
 pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
     classify_package_hyper_facts, has_existential_match, has_universal_match, hyper_universals,
-    hyper_unsupported_reason, package_hyper_clause, relation_code_claim, CheckedFiniteHyperClause,
-    CheckedFiniteTraceQuantifier, HyperCause, HyperDeclaration, HyperDeclarations, MatchPart,
-    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
-    PackageHyperQuantifier, PackageMatchConjunct,
+    hyper_unsupported_reason, package_argument_read, package_hyper_clause, relation_code_claim,
+    CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause, HyperDeclaration,
+    HyperDeclarations, MatchPart, OperationContractClaim, PackageAlignSkip, PackageHyperForm,
+    PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct,
 };
 pub use identity::{to_kernel_value_type, CheckedClauseKind, InvalidSumVariants};
 pub use ir::DispatchProducerDecision;

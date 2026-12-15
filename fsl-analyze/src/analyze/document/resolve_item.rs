@@ -70,6 +70,7 @@ pub(super) fn resolve_one_at_occurrence(
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
+#[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -280,7 +281,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         Ok(result) => result,
         Err(refused) => return refused.with_settlement_kind(kind),
     };
-    FinishState {
+    let resolved = FinishState {
         package,
         subject,
         index,
@@ -301,8 +302,8 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         backend_options,
         projection_role,
     }
-    .finish(extent, candidates)
-    .with_settlement_kind(kind)
+    .finish(extent, candidates);
+    induction::source(package, registry, resolved).with_settlement_kind(kind)
 }
 
 #[implements("FR-940-AC-54")]
@@ -496,7 +497,7 @@ impl RouteState<'_, '_> {
             registry.restrict_to_state_graph_form(
                 registry.restrict_to_options_and_timing(
                     candidates,
-                    &backend_options,
+                    backend_options,
                     timed(package),
                 ),
                 fsl_route::StateGraphFormKind::of(claim.form()),
@@ -507,7 +508,7 @@ impl RouteState<'_, '_> {
             // subject reaches EN-1's digital-clock route and `zones` EN-6.
             registry.restrict_to_options_and_timing(
                 candidates,
-                &backend_options,
+                backend_options,
                 claim_timed(package, &claim, binding),
             )
         } else {

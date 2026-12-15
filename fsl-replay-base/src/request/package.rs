@@ -96,7 +96,42 @@ impl ReplayPackage {
         }
     }
 
-
+    /// Admit original bytes with the native caller's read and join budget.
+    #[doc(hidden)]
+    #[implements("FR-121-AC-42")]
+    pub fn admit_bounded(
+        &self,
+        evidence: &CheckedPackageEvidence,
+        limits: fsl_package_base::V2ReadLimits,
+    ) -> Result<Box<CheckedPackageV2>, ReplayPackageAdmissionRefusal> {
+        use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+        use fsl_package_read::internal::package_admission::{
+            budget_exhausted_refusal, budget_incomplete_refusal,
+        };
+        let mut budget = limits.native_join_budget();
+        match filament_contract_model::read_checked_package_with_budget(
+            &self.bytes,
+            limits.for_ir(),
+            evidence,
+            &mut budget,
+        ) {
+            Read::AdmittedV2(package) => Ok(package),
+            Read::Refused(refusal) => Err(ReplayPackageAdmissionRefusal::from_native(refusal)),
+            Read::Incomplete(limit) => Err(ReplayPackageAdmissionRefusal::Incomplete(limit)),
+            Read::CatalogUnavailable(error) => {
+                Err(ReplayPackageAdmissionRefusal::CatalogUnavailable(error))
+            }
+            Read::HostAllocationFailed(failure) => {
+                Err(ReplayPackageAdmissionRefusal::HostAllocationFailed(failure))
+            }
+            Read::BudgetIncomplete(incomplete) => Err(ReplayPackageAdmissionRefusal::Budget(
+                Box::new(budget_incomplete_refusal(incomplete)),
+            )),
+            Read::Exhausted(exhausted) => Err(ReplayPackageAdmissionRefusal::Budget(Box::new(
+                budget_exhausted_refusal(exhausted, &budget),
+            ))),
+        }
+    }
 
     test_support_public!(pub(crate),
     /// FR-098-AC-34: every `function` node of a package document, in node
@@ -151,7 +186,6 @@ impl ReplayPackage {
     }
     );
 
-
     /// The package name and the source references its lock names.
     pub fn name_and_sources(
         &self,
@@ -165,7 +199,6 @@ impl ReplayPackage {
                 .collect(),
         ))
     }
-
 }
 
 /// Internal operations on [`ReplayPackage`] used by higher replay layers.
@@ -191,10 +224,7 @@ pub trait ReplayPackageExt: Sized {
         clock_name: &str,
         cause: fsl_package_base::ClockSelectionCause,
     ) -> Option<String>;
-    fn is_program_source(
-        &self,
-        source: &fsl_foundation::source::provenance::RawSourceRef,
-    ) -> bool;
+    fn is_program_source(&self, source: &fsl_foundation::source::provenance::RawSourceRef) -> bool;
     /// FR-098-AC-34: the recorded mode of each declared function, by name,
     /// which the recompile checks that function's body under. A node whose
     /// member is absent or not `linked`/`kernel` selects nothing: the
@@ -286,20 +316,24 @@ impl ReplayPackageExt for ReplayPackage {
             }
         }
         let Some(lock) = member(self.document.root(), "lock") else {
-            return crate::shared_wire::request_clocks::RequestClocks::new(members).map_err(|invalid| {
-                field_refusal(
-                    &format!("{ROWS}/{}", invalid.clock),
-                    PackageMemberCause::WrongKind,
-                )
-            });
+            return crate::shared_wire::request_clocks::RequestClocks::new(members).map_err(
+                |invalid| {
+                    field_refusal(
+                        &format!("{ROWS}/{}", invalid.clock),
+                        PackageMemberCause::WrongKind,
+                    )
+                },
+            );
         };
         let Some(source_rows) = member(lock, "sources") else {
-            return crate::shared_wire::request_clocks::RequestClocks::new(members).map_err(|invalid| {
-                field_refusal(
-                    &format!("{ROWS}/{}", invalid.clock),
-                    PackageMemberCause::WrongKind,
-                )
-            });
+            return crate::shared_wire::request_clocks::RequestClocks::new(members).map_err(
+                |invalid| {
+                    field_refusal(
+                        &format!("{ROWS}/{}", invalid.clock),
+                        PackageMemberCause::WrongKind,
+                    )
+                },
+            );
         };
         let source_rows = array(source_rows, "/package/lock/sources")?;
         let source = source_rows
@@ -321,12 +355,12 @@ impl ReplayPackageExt for ReplayPackage {
             members,
             dependency_members,
         )
-            .map_err(|invalid| {
-                field_refusal(
-                    &format!("{ROWS}/{}", invalid.clock),
-                    PackageMemberCause::WrongKind,
-                )
-            })
+        .map_err(|invalid| {
+            field_refusal(
+                &format!("{ROWS}/{}", invalid.clock),
+                PackageMemberCause::WrongKind,
+            )
+        })
     }
     fn dependency_clock_pointer(
         &self,
@@ -358,10 +392,7 @@ impl ReplayPackageExt for ReplayPackage {
             })
         })
     }
-    fn is_program_source(
-        &self,
-        source: &fsl_foundation::source::provenance::RawSourceRef,
-    ) -> bool {
+    fn is_program_source(&self, source: &fsl_foundation::source::provenance::RawSourceRef) -> bool {
         let Some(lock) = member(self.document.root(), "lock") else {
             return true;
         };
@@ -529,6 +560,9 @@ fn field_refusal(pointer: &str, cause: PackageMemberCause) -> ReplayRequestRefus
 /// The native refusal or resource stop while admitting a replay's package.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReplayPackageAdmissionRefusal {
+    /// The original cumulative native read/join-budget failure and setting.
+    #[error("native package budget refused: {0:?}")]
+    Budget(Box<fsl_package_read::internal::package_admission::PackageAdmissionRefusal>),
     /// The native reader rejected the whole package, retaining all native data.
     #[error("replay package refused at {pointer}: {reason}", pointer = package_pointer(.refusal.loci.first().and_then(|locus| locus.path.as_ref()).map(|path| path.as_str())), reason = fsl_package_read::refusal_text::checked_package_refusal_text(.refusal, .cause.as_deref()))]
     Refused {
@@ -561,6 +595,7 @@ pub enum ReplayPackageAdmissionRefusal {
 }
 
 impl ReplayPackageAdmissionRefusal {
+    #[implements("FR-121-AC-42")]
     fn from_native(refusal: CheckedPackageRefusal) -> Self {
         let cause = match refusal.cause {
             None => None,
@@ -581,8 +616,10 @@ impl ReplayPackageAdmissionRefusal {
 
     /// The FSL catalog mapping of the native reader's typed result.
     #[must_use]
+    #[implements("FR-121-AC-42")]
     pub fn code(&self) -> fsl_foundation::Code {
         match self {
+            Self::Budget(refusal) => refusal.code,
             Self::Refused { refusal, .. } => {
                 fsl_package_read::checked_package_refusal_code(refusal.code)
             }
@@ -597,17 +634,23 @@ impl ReplayPackageAdmissionRefusal {
     /// The stage limit this refusal reached, naming its setting, bound and
     /// attempted count, when it is a reader ceiling (FR-255-AC-58).
     #[must_use]
+    #[implements("FR-121-AC-42")]
     pub fn limit(&self) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
         match self {
-            Self::Incomplete(incomplete) => Some(fsl_package_read::internal::package_admission::incomplete_limit(incomplete)),
+            Self::Budget(refusal) => refusal.limit.as_deref().cloned(),
+            Self::Incomplete(incomplete) => {
+                Some(fsl_package_read::internal::package_admission::incomplete_limit(incomplete))
+            }
             _ => None,
         }
     }
 
     /// The native reader's cause, without rewriting its vocabulary.
     #[must_use]
+    #[implements("FR-121-AC-42")]
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::Budget(refusal) => Some(refusal.catalog_cause()),
             Self::Refused { cause, .. } => cause.as_deref(),
             Self::Catalog { .. }
             | Self::CatalogUnavailable(_)
@@ -618,8 +661,13 @@ impl ReplayPackageAdmissionRefusal {
 
     /// The primary native pointer prefixed with the request's package member.
     #[must_use]
+    #[implements("FR-121-AC-42")]
     pub fn pointer(&self) -> String {
+        if let Self::Budget(refusal) = self {
+            return package_pointer(refusal.pointer.as_deref());
+        }
         let path = match self {
+            Self::Budget(_) => None,
             Self::Refused { refusal, .. } | Self::Catalog { refusal } => {
                 refusal.loci.first().and_then(|locus| locus.path.as_ref())
             }

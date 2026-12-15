@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{Execution, Failure, InputKind, Inputs, Partition};
+use crate::qualify::NativeCompositionRequest;
 
 #[derive(Serialize)]
 struct Projection<'a> {
@@ -52,10 +53,12 @@ struct RefusalProjection<'a> {
 }
 
 #[implements("FR-350-AC-70")]
+#[implements("FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(
         inputs,
@@ -84,14 +87,13 @@ pub(super) fn execute(
         }
         let offered = fsl_foundation::unique_json::read(content)
             .map_err(|error| Failure::decode(&listed.path, error))?;
-        if offered["format"] == fsl_replay::planner::FORMAT {
-            if settlement.replace(content.as_slice()).is_some() {
+        if offered["format"] == fsl_replay::planner::FORMAT
+            && settlement.replace(content.as_slice()).is_some() {
                 return Err(Failure::decode(
                     "/input/files",
                     "multiple full planner-settlement requests",
                 ));
             }
-        }
     }
     let settlement = settlement.ok_or_else(|| {
         Failure::decode(
@@ -104,20 +106,19 @@ pub(super) fn execute(
     let read_limits = ReadLimits {
         input_bytes: caller.replay_input_bytes(),
     };
-    let cancel = fsl_replay::Cancel::new();
     let host = analysis.ok_or_else(|| Failure::decode("", "analysis host was not preflighted"))?;
     // The resolver assigns this sole explicit root before its derived items.
     // The operation revalidates that index as its own effective composition.
-    let result = host.settle_composition(
-        &directory.path().join(&file.path),
-        RunLimits::default(),
-        &caller,
-        &cancel,
-        0,
+    let result = host.settle_composition(NativeCompositionRequest {
+        path: &directory.path().join(&file.path),
+        limits: RunLimits::default(),
+        caller: &caller,
+        cancel,
+        request_index: 0,
         settlement,
-        &read_limits,
-        Budget::default(),
-    );
+        read_limits: &read_limits,
+        budget: Budget::default(),
+    });
     match result {
         Ok(result) => project(&result, read_limits.input_bytes),
         Err(error) => match &error.cause {

@@ -19,7 +19,10 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
 };
-use fsl_eval::simulation::protocol::{classify_accesses, ResolvedMemory};
+use fsl_eval::simulation::protocol::{
+    classify_accesses, ClassificationMode, ProtocolRefusal, ResolvedMemory, WeakAccesses,
+};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -171,35 +174,119 @@ pub(crate) fn subject_of<'a>(
     )
 }
 
-/// Whether the protocol subject `protocol` binds has a non-atomic shared
+type SelectionStop = (ExpansionStop, Option<u64>);
+
+/// Item execution settings do not change the obligations selected for a request.
+#[implements("FR-224-AC-9")]
+fn selection_bound(_limits: &AnalyzeLimits) -> u64 {
+    #[cfg(feature = "test-support")]
+    if let Some(bound) = _limits.protocol_selection_bound {
+        return bound;
+    }
+    super::DEFAULT_CLAUSE_MAX_CANDIDATES
+}
+
+/// Unsupported subjects retain their ordinary admission path. A stopped
+/// enumeration cannot establish either presence or absence of an obligation.
+#[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8", "FR-224-AC-9")]
+fn race_candidate(
+    model: &ModelSystem<'_>,
+    max_candidates: u64,
+    scan: Result<WeakAccesses, ProtocolRefusal>,
+) -> Result<bool, SelectionStop> {
+    match scan {
+        Ok(accesses) => Ok(!accesses.non_atomic().is_empty()),
+        Err(ProtocolRefusal::InitialStop(stop)) => {
+            let bound = stop.limit.map(|limit| match limit {
+                ExpansionLimit::MaxCandidates => max_candidates,
+                ExpansionLimit::EvaluationMeter(kind) => {
+                    crate::plan_search::accounting_limit(model, kind)
+                }
+            });
+            Err((stop, bound))
+        }
+        Err(_) => Ok(false),
+    }
+}
+
+/// Whether the protocol subject `protocol` binds has a candidate non-atomic shared
 /// access (ADR-025 MA-2): the condition under which its race-freedom item is
-/// derived (FR-224). A subject EN-1 cannot classify derives none.
+/// derived (FR-224).
+#[implements("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8", "FR-224-AC-9")]
 pub(super) fn has_non_atomic_access(
     package: &CheckedPackage,
     binding: &SubjectBinding<'_>,
     limits: &AnalyzeLimits,
     protocol: &ProtocolBinding,
-) -> bool {
+) -> Result<bool, SelectionStop> {
+    if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
+        return Ok(false);
+    }
     let Some(over) = protocol.over.as_ref() else {
-        return false;
+        return Ok(false);
     };
     let over = over_instance(binding, over);
     let Some(checked) = package.checked().protocol(&protocol.protocol) else {
-        return false;
+        return Ok(false);
     };
     let Ok(memory) = ResolvedMemory::resolve(checked, &protocol.memory) else {
-        return false;
+        return Ok(false);
     };
+    let bound = selection_bound(limits);
     let Ok(model) = ModelSystem::new(simulation(
         &ModelCheckInput::source(package),
         binding,
         limits,
-        super::DEFAULT_CLAUSE_MAX_CANDIDATES,
+        bound,
     )) else {
-        return false;
+        return Ok(false);
     };
-    classify_accesses(&model, checked, &memory, &over, &protocol.capacities)
-        .is_ok_and(|accesses| !accesses.non_atomic().is_empty())
+    let scan = classify_accesses(
+        &model,
+        checked,
+        &memory,
+        &over,
+        &protocol.capacities,
+        ClassificationMode::Potential,
+    );
+    race_candidate(&model, bound, scan)
+}
+
+/// Use the admitted binding and its resolved memory without constructing a
+/// runtime system or applying operation contracts at the first observation.
+#[implements("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8", "FR-224-AC-9")]
+pub(super) fn package_race_candidate<'a>(
+    input: &ModelCheckInput<'a>,
+    binding: &SubjectBinding<'a>,
+    limits: &AnalyzeLimits,
+    protocol: &ProtocolBinding,
+) -> Option<Result<bool, SelectionStop>> {
+    use fsl_eval::simulation::model::ProtocolDefinition;
+    use fsl_eval::simulation::protocol::{Capacities, PackageProtocolProgram};
+
+    if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
+        return Some(Ok(false));
+    }
+    let over = over_instance(binding, protocol.over.as_ref()?);
+    let bound = selection_bound(limits);
+    let selected = subject_of(input, binding, limits, bound, protocol, &over).ok()?;
+    let model = ModelSystem::new(selected.model.simulation.clone()).ok()?;
+    let input = &selected.model.simulation.input;
+    let ProtocolDefinition::Package(form) = input.protocol_definition(&selected.protocol)? else {
+        return None;
+    };
+    let program =
+        PackageProtocolProgram::with_memory(input, *form, selected.memory.clone()).ok()?;
+    let capacities =
+        Capacities::admit_input(input, &selected.protocol, &selected.capacities).ok()?;
+    let candidates = fsl_eval::simulation::protocol::classify_package_accesses(
+        &model,
+        &program,
+        &selected.over,
+        ClassificationMode::Potential,
+        &capacities,
+    );
+    Some(race_candidate(&model, bound, candidates))
 }
 
 /// The `temporal-satisfaction` item that decides the claim at `claim` over
@@ -217,6 +304,7 @@ pub(super) fn has_non_atomic_access(
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
 #[implements("FR-621-AC-31")]
+#[implements("FR-255-AC-49")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -434,6 +522,7 @@ pub(super) fn protocol_clause_item<'a>(
                 ) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
+                let search = limits.effective_model_check_search();
                 super::items::settle_protocol_item_with_diagnostics(
                     index,
                     Capability::TemporalSatisfaction,
@@ -442,10 +531,8 @@ pub(super) fn protocol_clause_item<'a>(
                     ProtocolItem {
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request: ProtocolCheckRequest {
-                            fingerprint: limits.model_check_search.fingerprint,
-                            spill_memory_ceiling_bytes: limits
-                                .model_check_search
-                                .spill_memory_ceiling_bytes,
+                            fingerprint: search.fingerprint,
+                            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &[],
                             subject: run_subject,

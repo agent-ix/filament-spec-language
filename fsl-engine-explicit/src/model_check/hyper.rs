@@ -244,6 +244,14 @@ pub struct HyperCheckRequest<'a> {
     pub retained: Option<&'a Budget>,
 }
 
+type CombineHyperInstances = fn(
+    NonZeroUsize,
+    &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
+) -> Result<
+    Option<Combined<Option<HyperOutcome>>>,
+    ModelCheckRefusal,
+>;
+
 /// Decide an HP-2 (FR-176), HP-3 (FR-177) or HP-6 (FR-178) item.
 ///
 /// The caller supplies faithful producer instance combination: pull native
@@ -265,10 +273,7 @@ pub struct HyperCheckRequest<'a> {
 pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
-    combine_instances: fn(
-        NonZeroUsize,
-        &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
-    ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>,
+    combine_instances: CombineHyperInstances,
     encode_product_key: fn(
         &fsl_eval::hyper::HyperKey,
         IdentityLimits,
@@ -293,10 +298,7 @@ pub fn check_hyper_capturing_reductions(
     cancel: &Cancel,
     used: &std::cell::Cell<bool>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
-    combine_instances: fn(
-        NonZeroUsize,
-        &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
-    ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>,
+    combine_instances: CombineHyperInstances,
     encode_product_key: fn(
         &fsl_eval::hyper::HyperKey,
         IdentityLimits,
@@ -405,6 +407,7 @@ fn check_hyper_inner(
     };
     let copy = clause.fairness_preserving_copy_group();
     let run = Run {
+        spill: None,
         combine_instances,
         encode_product_key,
         accounting: accounting.map(RefCell::new),
@@ -1060,6 +1063,7 @@ type EncodeProductKey =
     fn(&fsl_eval::hyper::HyperKey, IdentityLimits) -> Result<ProductStateKey, ModelCheckRefusal>;
 
 struct Run<'r, 'a> {
+    spill: Option<super::graph::AdmittedSpill>,
     combine_instances: CombineInstances,
     encode_product_key: EncodeProductKey,
     accounting: Option<RefCell<&'r mut Result<ItemAccounting, AccountingError>>>,
@@ -1098,7 +1102,7 @@ struct Run<'r, 'a> {
 
 impl<'a> Run<'_, 'a> {
     fn decide(
-        &self,
+        mut self,
         instances: &[Vec<ParameterBinding>],
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let mut totals = Totals::default();
@@ -1127,6 +1131,16 @@ impl<'a> Run<'_, 'a> {
         if uses_closed_executions(self.request.clause) {
             return self.decide_closed(instances, totals);
         }
+        self.spill = match super::graph::admit_spill(
+            self.request.spill_memory_ceiling_bytes,
+            self.request.fingerprint,
+            self.accounting
+                .as_mut()
+                .map(|capture| &mut **capture.get_mut()),
+        ) {
+            Ok(spill) => spill,
+            Err(bytes) => return Ok(exhausted(ModelCheckLimit::SpillMemoryBytes, bytes, &totals)),
+        };
         if let Some(outcome) = self.precheck(&mut totals)? {
             return Ok(outcome);
         }
@@ -1619,7 +1633,7 @@ impl<'a> Run<'_, 'a> {
                     identity: IdentityLimits::default(),
                     max_depth: None,
                     fingerprint: self.request.fingerprint,
-                    spill_memory_ceiling_bytes: self.request.spill_memory_ceiling_bytes,
+                    spill_memory_ceiling_bytes: self.spill,
                 },
                 || self.cancel.poll() && self.cancel.cause().is_some(),
                 |_: &_, key_len: usize| self.admit(key_len),
@@ -1898,7 +1912,7 @@ impl<'a> Run<'_, 'a> {
                 identity,
                 max_depth: cap,
                 fingerprint: self.request.fingerprint,
-                spill_memory_ceiling_bytes: self.request.spill_memory_ceiling_bytes,
+                spill_memory_ceiling_bytes: self.spill,
             },
             || self.cancel.poll() && self.cancel.cause().is_some(),
             |_: &HyperState, key_len: usize| self.admit(key_len),

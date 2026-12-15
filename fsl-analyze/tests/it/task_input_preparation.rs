@@ -91,9 +91,21 @@ fn one_selected_task_occurrence_keeps_its_original_exact_paid_prefix() {
         assert_eq!(tasks[0].claims()[0].name(), "TaskClaim");
         assert_eq!(tasks[0].task_sets()[0].tasks().len(), 1);
         assert_eq!(tasks[0].task_sets()[0].tasks()[0].name(), "command");
-        let work = original.consumed().work;
-        for bound in [work, work - 1] {
-            let mut original = NativeJoinBudget::new(bound, original.storage_limit());
+        let need = original.consumed();
+        for (work, storage, denied_kind) in [
+            (need.work, need.storage, None),
+            (
+                need.work - 1,
+                need.storage,
+                Some(NativeJoinChargeKind::Work),
+            ),
+            (
+                need.work,
+                need.storage - 1,
+                Some(NativeJoinChargeKind::Storage),
+            ),
+        ] {
+            let mut original = NativeJoinBudget::new(work, storage);
             original
                 .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
                 .unwrap();
@@ -104,24 +116,35 @@ fn one_selected_task_occurrence_keeps_its_original_exact_paid_prefix() {
                 Some(&mut original),
                 &Cancel::new(),
             );
-            if bound == work {
-                assert_eq!(result.unwrap().0, tasks);
-                assert_eq!(original.consumed().work, work);
-            } else {
+            if let Some(kind) = denied_kind {
                 let Err(TaskInputRefusal::Preparation(InputPreparationStop::Native(
                     CheckedTraversalBudgetError::Exhausted {
                         denied,
                         bound: actual,
                         paid,
-                        ..
+                        locus,
                     },
                 ))) = result
                 else {
                     panic!("the first unpaid selected task operation must stop preparation");
                 };
-                assert_eq!(actual, bound);
+                assert_eq!(denied.kind, kind);
+                assert_eq!(original.first_unpaid(), Some(denied));
+                // IndependentClaim has the same ordinal. Comparing its node
+                // after TaskClaim uses the graph reader's work and storage.
+                assert_eq!(locus.source, NativeJoinLocusSource::Package);
+                assert_eq!(locus.form, "model-input-graph");
+                assert_eq!(original.first_unpaid_locus(), Some(locus));
                 assert_eq!(original.consumed(), paid);
-                assert!(u128::from(paid.work) + denied.amount > u128::from(bound));
+                let (bound, consumed) = match kind {
+                    NativeJoinChargeKind::Work => (work, paid.work),
+                    NativeJoinChargeKind::Storage => (storage, paid.storage),
+                };
+                assert_eq!(actual, bound);
+                assert_eq!(u128::from(consumed) + denied.amount, u128::from(bound) + 1);
+            } else {
+                assert_eq!(result.unwrap().0, tasks);
+                assert_eq!(original.consumed(), need);
             }
         }
     });

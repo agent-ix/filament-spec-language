@@ -93,10 +93,7 @@ pub(super) fn value_call_items(
             .get(position)
             .ok_or(RunCause::AnalyzeFault)?;
         if row.kind != filament_contract_model::CapabilityKind::ValueValidity {
-            return Err(RunCause::ClauseRequest {
-                member: "call.requirements".to_owned(),
-                reason: format!("unsupported requirement kind: {:?}", row.kind),
-            });
+            return Err(unsupported_requirement_kind_cause());
         }
         let claim = filament_semantic_value::provenance::OccurrenceKey::new(
             graph.key(&row.claim).map_err(|_| RunCause::AnalyzePackage {
@@ -132,6 +129,13 @@ pub(super) fn value_call_items(
     }
     refuse_unknown_claims(&claims, requirements, original)?;
     Ok(ValueCallItems { items, selections })
+}
+
+fn unsupported_requirement_kind_cause() -> RunCause {
+    RunCause::ClauseRequest {
+        member: "call.requirements".to_owned(),
+        reason: "unsupported requirement kind".to_owned(),
+    }
 }
 
 /// FR-960 "Unknown claim": an `items` entry naming no item of the call
@@ -322,7 +326,7 @@ fn settle_admitted_call(
     // settlement continue. The strict reader's own ledger is internal to
     // Contract IR's `read_checked_package`, which returns no consumed ledger.
     let mut budget = limits.read.native_join_budget();
-    let supply = fsl_package::source_supply(&read, &mut budget).map_err(supply_cause)?;
+    let supply = fsl_package::source_supply(read, &mut budget).map_err(supply_cause)?;
     let bare = supply
         .bare(read, &mut budget)
         .map_err(super::analyze::dependency_join_cause)?;
@@ -406,7 +410,7 @@ pub(super) fn package_settlement_cause(
 ) -> RunCause {
     use fsl_analyze::analyze::document::PackageRunError;
     match error {
-        PackageRunError::Document(error) => document_cause(error),
+        PackageRunError::Document(error) => document_cause(*error),
         other @ PackageRunError::Pending(_) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::UnsupportedConstruct,
             cause: Some("not-yet-implemented".to_owned()),
@@ -603,10 +607,26 @@ pub(super) fn resolve_held_claims_in<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::package_settlement_cause;
+    use super::{package_settlement_cause, unsupported_requirement_kind_cause};
     use crate::command::RunCause;
     use fsl_analyze::analyze::document::{AnalyzeDocumentError, PackageRunError};
     use ix_trace_rs::trace;
+
+    #[trace("FR-621-AC-31")]
+    #[test]
+    fn unsupported_requirement_kind_message_has_no_debug_enum() {
+        let cause = unsupported_requirement_kind_cause();
+        let message = cause.to_string();
+        assert!(
+            message.contains("unsupported requirement kind"),
+            "{message}"
+        );
+        assert!(!message.contains("ValueValidity"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+    }
 
     /// FR-940-AC-65: both routes report a failed package settlement with the
     /// one mapping: a refusal stays the analyze refusal and an internal fault
@@ -615,12 +635,16 @@ mod tests {
     #[test]
     fn a_package_settlement_failure_keeps_its_own_typed_cause() {
         assert!(matches!(
-            package_settlement_cause(PackageRunError::Document(AnalyzeDocumentError::Fault)),
+            package_settlement_cause(PackageRunError::Document(Box::new(
+                AnalyzeDocumentError::Fault
+            ))),
             RunCause::AnalyzeFault
         ));
         assert!(matches!(
-            package_settlement_cause(PackageRunError::Document(AnalyzeDocumentError::from(
-                fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired
+            package_settlement_cause(PackageRunError::Document(Box::new(
+                AnalyzeDocumentError::from(
+                    fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired
+                )
             ))),
             RunCause::AnalyzeRefused(_)
         ));

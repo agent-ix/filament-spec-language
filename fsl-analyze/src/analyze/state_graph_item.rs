@@ -214,6 +214,7 @@ fn run(
 
 #[implements("FR-621-AC-37")]
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-255-AC-49")]
 fn run_with_accounting(
     read: &Run<'_, '_>,
     owner: &mut OutputAdmission,
@@ -238,9 +239,10 @@ fn run_with_accounting(
         .limits
         .engines
         .item_budget(read.limits.subject.meter, cancel);
+    let search = read.limits.effective_model_check_search();
     let request = StateGraphRequest {
-        fingerprint: read.limits.model_check_search.fingerprint,
-        spill_memory_ceiling_bytes: read.limits.model_check_search.spill_memory_ceiling_bytes,
+        fingerprint: search.fingerprint,
+        spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         subject: ModelSubject {
             simulation: read.simulation(),
             proof_bounds: form.proof_bounds.clone(),
@@ -486,9 +488,12 @@ fn run_digital(
     };
     let budget = super::clause_item::replay_budget(read.input);
     let request = graph_run_request(read, &method, budget.as_ref());
+    let search = read.limits.effective_model_check_search();
     let executed = execute_digital_graph(
         request,
         &reading,
+        search.fingerprint,
+        search.spill_memory_ceiling_bytes,
         read.form.reductions.constraint.as_deref(),
         read.source,
         &read.form.reductions.obligation_identity(),
@@ -508,6 +513,20 @@ fn run_digital(
             return EngineReport::Refused(super::items::native_construction(failure))
         }
         Err(R::Graph(failure)) => return graph_limit_refusal(failure, cancel),
+        Err(R::SpillMemory(value)) => {
+            return EngineReport::Refused(Refusal::Incomplete(
+                fsl_replay::IncompleteCause::LimitReached {
+                    limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+                    value,
+                    required: None,
+                },
+            ))
+        }
+        Err(R::SpillStorage(error)) => {
+            return EngineReport::Refused(model_refusal(
+                crate::model_check::refusal::ModelCheckRefusal::SpillStorage(error),
+            ))
+        }
         Err(R::Strict(site)) => return EngineReport::Refused(digital_closed_refusal(site)),
         Err(R::NotDigitisable(failure)) => {
             return EngineReport::Refused(super::digital_item::not_digitisable(failure))
@@ -524,8 +543,15 @@ fn run_digital(
                 Ok(result) => result,
                 Err((_, failure)) => return graph_replay_refusal(Box::new(failure)),
             };
+            let inexact = completion.fingerprint().is_some();
             let (evidence, over, stats) = completion.into_observations();
-            (record, evidence, over, stats, true)
+            (
+                record,
+                if inexact { None } else { evidence },
+                over,
+                stats,
+                true,
+            )
         }
         DigitalGraphExecution::Candidate {
             evidence,

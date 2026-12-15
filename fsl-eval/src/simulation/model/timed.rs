@@ -637,10 +637,10 @@ impl From<ExpansionStop> for TimedStop {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TimedSubjectRefusal {
     /// A caller-owned budget stopped placement before expansion.
-    #[error("timed placement stopped: {0:?}")]
+    #[error("timed placement stopped: {cause}", cause = .0.cause)]
     Construction(ExpansionStop),
     /// The original signal interrupted clock placement.
-    #[error("timed placement cancelled: {0:?}")]
+    #[error("timed placement was cancelled")]
     Cancelled(filament_exact::CancelCause),
     /// The subject's package has no timed model for the alias.
     #[error("the subject's package has no timed model `{model}`")]
@@ -4860,3 +4860,36 @@ fn place_step_enc<'s>(
 /// in ascending lexicographic order; one empty vector for none.
 mod slot_distribution;
 use slot_distribution::{distributions_in_scope, slot_vectors};
+
+#[cfg(test)]
+mod diagnostic_text_tests {
+    use super::{ExpansionStop, TimedSubjectRefusal};
+    use filament_exact::CancelCause;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-120-AC-6")]
+    #[test]
+    fn timed_refusal_messages_omit_debug_variants() {
+        let construction = TimedSubjectRefusal::Construction(ExpansionStop::allocation(42));
+        let construction_message = construction.to_string();
+        assert!(
+            construction_message.starts_with("timed placement stopped: "),
+            "{construction_message}"
+        );
+        assert!(
+            construction_message.contains("allocation-failed"),
+            "{construction_message}"
+        );
+        assert!(
+            !construction_message.contains('{'),
+            "{construction_message}"
+        );
+        assert!(
+            !construction_message.contains("ExpansionStop"),
+            "{construction_message}"
+        );
+
+        let cancellation = TimedSubjectRefusal::Cancelled(CancelCause::Requested);
+        assert_eq!(cancellation.to_string(), "timed placement was cancelled");
+    }
+}

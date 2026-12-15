@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
-mod equality_precheck_tests {
-    use fsl_package_read::{BarePackage, BareSupply};
+mod tests {
+
     use fsl_package_read::equality_file::EqualityWitnessRefusal;
     use fsl_package_base::wire_id::WireGraphPreparationError;
     use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-    use filament_exact::{IntegerDecimalBudget, Reservation, ReservationDenied, ScalarLimits};
+    use filament_exact::ScalarLimits;
     use ix_trace_rs::trace;
 
     struct Caller<'a> {

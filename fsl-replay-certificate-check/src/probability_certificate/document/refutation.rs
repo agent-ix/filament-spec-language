@@ -11,10 +11,9 @@
 //! chain, which this checker derives itself; no producer component list or
 //! qualitative set is read.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
-use fsl_replay_base::proof_result::claim_forms::SubsystemBoundKindExt as _;
 use super::*;
 pub(crate) use crate::proof_result::claim_forms::SubsystemBoundKind;
+use fsl_replay_base::proof_result::claim_forms::SubsystemBoundKindExt as _;
 use ix_trace_rs::implements;
 
 type RandomizedSchedule = BTreeMap<ProbabilityProductKey, Vec<(usize, Rational)>>;
@@ -102,7 +101,6 @@ struct Subject {
     undecided_accepts: bool,
     /// The claim's bound object, which every complete key carries.
     reference: Option<ObjectReference>,
-    base: Value,
     fairness: Vec<filament_semantic_value::fairness::FairnessConstraint>,
 }
 
@@ -254,18 +252,23 @@ struct SubjectInput<'a, 's> {
     claims: &'a [CheckedProbabilisticClaim],
     item: &'a ObligationIdentity,
     witness_binding: Option<&'a ObjectReference>,
+    witness_root: &'a ProbabilityProductKey,
+    offered_base: &'a Value,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
     meter: &'a mut filament_exact::Meter,
     storage: &'a mut u64,
 }
 
+#[implements("FR-202-AC-51")]
 fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentError> {
     let SubjectInput {
         system,
         claims,
         item,
         witness_binding,
+        witness_root,
+        offered_base,
         limits,
         cancel,
         meter,
@@ -304,7 +307,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
     let mut event = None;
     let mut failures = Vec::new();
     let mut undecided_accepts = false;
-    let (bound, graph, reward) = match &claim.form() {
+    let (bound, mut graph, reward) = match &claim.form() {
         ProbForm::ExpectedReward {
             bound,
             reward: name,
@@ -415,7 +418,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
     let base = ProbabilityCertificateDocument {
         cyclic_dtmc: workload.is_some() && !state_profile,
         identity: item.clone(),
-        targets: target_keys(&graph),
+        targets: Vec::new(),
         event,
         failures,
         reward: reward.as_ref().map(|reward| reward.objective.clone()),
@@ -425,21 +428,15 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
         ranking: Vec::new(),
         policy: None,
     };
-    let written = writer::encode_fair_profile(
-        &base,
+    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    admit_rooted_base(
+        &mut graph,
+        witness_root,
+        base,
+        offered_base,
         limits,
-        cancel,
-        workload.is_none() && !state_profile,
-        false,
-        &[],
-        &[],
+        &mut admission,
     )?;
-    let mut written: Value =
-        serde_json::from_slice(&written).map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let base = written
-        .get_mut("objective")
-        .map(Value::take)
-        .ok_or(ProbabilityDocumentError::Malformed)?;
     Ok(Subject {
         graph,
         reward,
@@ -447,9 +444,137 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
         workload: workload.is_some(),
         undecided_accepts,
         reference: reference.cloned(),
-        base,
         fairness: claim.fairness().to_vec(),
     })
+}
+
+/// Compare the objective over the named initial's all-action positive support.
+/// The graph keeps its complete admitted states for subsequent scheduler checks.
+#[implements("FR-202-AC-51")]
+fn admit_rooted_base(
+    graph: &mut CheckerGraph,
+    root: &ProbabilityProductKey,
+    mut base: ProbabilityCertificateDocument,
+    offered: &Value,
+    limits: ProbabilityDocumentLimits,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    root_at(graph, root)?;
+    let (targets, failures) = rooted_members(graph, &base.failures, admission)?;
+    base.targets = targets;
+    base.failures = failures;
+    let mdp = base.optimization != ProbabilityObjective::Workload && base.event.is_none();
+    let written =
+        writer::encode_fair_profile(&base, limits, admission.cancel(), mdp, false, &[], &[])?;
+    let written: Value =
+        serde_json::from_slice(&written).map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let expected = written
+        .get("objective")
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    if expected != offered {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    Ok(())
+}
+
+type ObjectiveMembers = (Vec<ProbabilityProductKey>, Vec<ProbabilityProductKey>);
+
+/// Borrow traversal keys; only the two canonical objective lists retain copies.
+#[implements("FR-202-AC-51")]
+fn rooted_members(
+    graph: &CheckerGraph,
+    failures: &[ProbabilityProductKey],
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<ObjectiveMembers, ProbabilityDocumentError> {
+    use filament_exact::IntegerDecimalBudget as _;
+    use fsl_eval::simulation::model::ModelKeyError;
+    let mark = admission.storage_mark();
+    let mut seen = BTreeSet::new();
+    let mut pending = VecDeque::new();
+    retain_root_member(&graph.initial, &mut seen, &mut pending, admission)?;
+    while let Some(key) = pending.pop_front() {
+        admission
+            .work(1)
+            .map_err(|filament_exact::ReservationDenied| {
+                admission.refusal(ModelKeyError::Denied)
+            })?;
+        let state = graph
+            .states
+            .get(key)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        admission
+            .work(1)
+            .map_err(|filament_exact::ReservationDenied| {
+                admission.refusal(ModelKeyError::Denied)
+            })?;
+        for edge in state.choices.iter().flatten() {
+            admission
+                .work(1)
+                .map_err(|filament_exact::ReservationDenied| {
+                    admission.refusal(ModelKeyError::Denied)
+                })?;
+            if edge.probability > rational(0) {
+                retain_root_member(&edge.target, &mut seen, &mut pending, admission)?;
+            }
+        }
+    }
+    let mut targets = Vec::new();
+    let mut explicit_failures = Vec::new();
+    let mut kept = 0usize;
+    for key in seen {
+        admission
+            .work(1)
+            .map_err(|filament_exact::ReservationDenied| {
+                admission.refusal(ModelKeyError::Denied)
+            })?;
+        let state = graph
+            .states
+            .get(key)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let rows = if state.terminal == Some(true) {
+            Some(&mut targets)
+        } else if failures.binary_search(key).is_ok() {
+            Some(&mut explicit_failures)
+        } else {
+            None
+        };
+        if let Some(rows) = rows {
+            let bytes = key
+                .as_bytes()
+                .len()
+                .checked_add(std::mem::size_of::<ProbabilityProductKey>())
+                .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+            filament_exact::Reservation::reserve(admission, bytes).map_err(
+                |filament_exact::ReservationDenied| admission.refusal(ModelKeyError::Denied),
+            )?;
+            kept = kept
+                .checked_add(bytes)
+                .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+            rows.push(key.clone());
+        }
+    }
+    drop(pending);
+    admission.release_to(mark.retaining(kept));
+    Ok((targets, explicit_failures))
+}
+
+#[implements("FR-202-AC-51")]
+fn retain_root_member<'a>(
+    key: &'a ProbabilityProductKey,
+    seen: &mut BTreeSet<&'a ProbabilityProductKey>,
+    pending: &mut VecDeque<&'a ProbabilityProductKey>,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    use fsl_eval::simulation::model::ModelKeyError;
+    if !seen.contains(key) {
+        // Two borrowed keys and three tree links; the queue retains no model state.
+        filament_exact::Reservation::reserve(admission, 5 * std::mem::size_of::<usize>()).map_err(
+            |filament_exact::ReservationDenied| admission.refusal(ModelKeyError::Denied),
+        )?;
+        seen.insert(key);
+        pending.push_back(key);
+    }
+    Ok(())
 }
 
 /// Write a counterexample-role certificate over the base objective `base`
@@ -540,6 +665,7 @@ pub(in crate::probability_certificate) enum SubsystemRefutationCheck {
 /// counterexample's deterministic memoryless rows; it is empty under a
 /// workload.
 #[implements("FR-203-AC-32", "FR-202-AC-49")]
+#[implements("FR-202-AC-51")]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::probability_certificate) fn check(
     system: &ModelSystem<'_>,
@@ -559,20 +685,18 @@ pub(in crate::probability_certificate) fn check(
     if &decoded.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let mut subject = subject(SubjectInput {
+    let subject = subject(SubjectInput {
         system,
         claims,
         item,
         witness_binding,
+        witness_root,
+        offered_base: &decoded.base,
         limits,
         cancel,
         meter: &mut meter,
         storage: &mut storage,
     })?;
-    if decoded.base != subject.base {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
-    }
-    root_at(&mut subject.graph, witness_root)?;
     if subject.workload && !scheduler.is_empty() {
         return Ok(SubsystemRefutationCheck::SchedulerRefused);
     }
@@ -783,6 +907,7 @@ pub(in crate::probability_certificate) fn check(
 /// scheduler walk and threshold comparison all start there, so no other
 /// initial state's value can carry the refutation.
 #[implements("FR-202-AC-49")]
+#[implements("FR-202-AC-51")]
 pub(super) fn root_at(
     graph: &mut CheckerGraph,
     root: &ProbabilityProductKey,
@@ -1399,4 +1524,222 @@ pub(super) fn replay_exact_initial_value<'a>(
     } else {
         crate::ProbabilityWitnessReplay::Parity
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{CancelCause, LimitKind};
+    use ix_trace_rs::trace;
+
+    fn key(index: usize) -> ProbabilityProductKey {
+        let mut model: Value = serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
+        model["semantic"]["entries"][0]["value"]["entries"][0]["value"]["fields"][1]["value"]
+            ["value"] = Value::String(index.to_string());
+        model_state_product_key(None, &serde_json::to_vec(&model).unwrap()).unwrap()
+    }
+
+    fn graph() -> CheckerGraph {
+        let edge = |to, probability| ProbabilityEdge {
+            target: key(to),
+            probability: if to == 1 {
+                Rational::new(1_i64.into(), 2_i64.into()).unwrap()
+            } else {
+                rational(probability)
+            },
+        };
+        CheckerGraph {
+            initial: key(0),
+            initial_states: vec![key(0), key(4)],
+            states: BTreeMap::from([
+                (
+                    key(0),
+                    CheckerState {
+                        terminal: None,
+                        choices: vec![vec![edge(1, 1), edge(1, 1)], vec![edge(2, 1), edge(3, 0)]],
+                    },
+                ),
+                (
+                    key(1),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+                (
+                    key(2),
+                    CheckerState {
+                        terminal: Some(false),
+                        choices: Vec::new(),
+                    },
+                ),
+                (
+                    key(3),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+                (
+                    key(4),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+            ]),
+            scheduler_actions: Default::default(),
+            actions_by_state: None,
+        }
+    }
+
+    #[trace("FR-202-AC-51")]
+    #[test]
+    fn a_rooted_base_rejects_only_other_root_objective_members() {
+        let mut graph = graph();
+        let original_states = graph.states.clone();
+        let limits = super::super::tests::limits();
+        let mut base = super::super::tests::document();
+        base.event = Some(ProbabilityStateEvent::Until);
+        base.targets = vec![key(1)];
+        base.failures = vec![key(2)];
+        let offered = |base: &ProbabilityCertificateDocument| {
+            let bytes =
+                writer::encode_fair_profile(base, limits, &Cancel::new(), false, false, &[], &[])
+                    .unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()["objective"].clone()
+        };
+        let genuine = offered(&base);
+        let mut other = base.clone();
+        other.targets.push(key(4));
+        let forgery = offered(&other);
+        for (objective, accepts) in [(genuine, true), (forgery, false)] {
+            let cancel = Cancel::new();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                limits.storage_bytes,
+                &cancel,
+            );
+            let checked = admit_rooted_base(
+                &mut graph,
+                &key(0),
+                base.clone(),
+                &objective,
+                limits,
+                &mut admission,
+            );
+            if accepts {
+                assert!(checked.is_ok(), "{checked:?}");
+            } else {
+                assert!(
+                    matches!(checked, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+                    "{checked:?}"
+                );
+            }
+        }
+        assert_eq!(
+            graph.states.keys().collect::<Vec<_>>(),
+            original_states.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(graph.initial_states, vec![key(0)]);
+        assert!(matches!(
+            root_at(&mut graph, &key(2)),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
+    }
+
+    #[trace("FR-202-AC-51")]
+    #[test]
+    fn rooted_members_pay_exact_work_and_storage_without_duplicate_or_zero_support() {
+        use filament_exact::IntegerDecimalBudget as _;
+        let graph = graph();
+        let mut limits = super::super::tests::limits();
+        // Three keys: queue + state + output scan, and all four stored edges.
+        let work = 3 * 3 + 4;
+        let rows = key(1).as_bytes().len()
+            + key(2).as_bytes().len()
+            + 2 * std::mem::size_of::<ProbabilityProductKey>();
+        let peak = 7 + 3 * 5 * std::mem::size_of::<usize>() + rows;
+        limits.accounting.work_units = 5 + work;
+        limits.storage_bytes = u64::try_from(peak).unwrap();
+        for short in [None, Some("work"), Some("storage")] {
+            let mut bounded = limits;
+            if short == Some("work") {
+                bounded.accounting.work_units -= 1;
+            }
+            if short == Some("storage") {
+                bounded.storage_bytes -= 1;
+            }
+            let cancel = Cancel::new();
+            let mut meter = bounded.accounting_meter(&cancel);
+            let mut storage = 7;
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                bounded.storage_bytes,
+                &cancel,
+            );
+            admission.work(5).unwrap();
+            let result = rooted_members(&graph, &[key(2)], &mut admission);
+            match short {
+                None => {
+                    assert_eq!(result.unwrap(), (vec![key(1)], vec![key(2)]));
+                    assert_eq!(
+                        storage,
+                        u64::try_from(7 + rows).unwrap(),
+                        "only scratch is released"
+                    );
+                    assert_eq!(meter.consumed(LimitKind::WorkUnits), 5 + work);
+                }
+                Some("work") => assert!(
+                    matches!(result, Err(ProbabilityDocumentError::Accounting(cause)) if cause.limit_kind == LimitKind::WorkUnits && cause.limit == 5 + work - 1 && cause.consumed == cause.limit)
+                ),
+                Some("storage") => assert!(
+                    matches!(result, Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual }) if bound == limits.storage_bytes - 1 && actual == limits.storage_bytes)
+                ),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[trace("FR-202-AC-51")]
+    #[test]
+    fn root_membership_preserves_cancellation_during_the_original_pass() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc, OnceLock,
+        };
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let slot = Arc::new(OnceLock::<Cancel>::new());
+            let weak = Arc::downgrade(&slot);
+            let polls = Arc::new(AtomicUsize::new(0));
+            let observed = Arc::clone(&polls);
+            let cancel = Cancel::observing(move || {
+                if observed.fetch_add(1, Ordering::Relaxed) + 1 == 8 {
+                    weak.upgrade().unwrap().get().unwrap().cancel(cause);
+                }
+            });
+            slot.set(cancel.clone()).unwrap();
+            let limits = super::super::tests::limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 7;
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                limits.storage_bytes,
+                &cancel,
+            );
+            let result = rooted_members(&graph(), &[key(2)], &mut admission);
+            assert!(
+                matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
+                "{result:?}"
+            );
+            assert_eq!(polls.load(Ordering::Relaxed), 8);
+            assert!(meter.consumed(LimitKind::WorkUnits) < 13);
+            assert!(storage >= 7, "original storage is never reset");
+        }
+    }
 }

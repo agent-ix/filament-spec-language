@@ -12,6 +12,7 @@ use filament_exact::{Cancel, Charge, ChargePoint, Integer, Meter, Outcome, Refus
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::stop::{outcome_from_stop, Stop};
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::{
@@ -429,6 +430,7 @@ impl PreparedEntries for PreparedJit<'_> {
         self.call_metered(request)
     }
 
+    #[implements("FR-568-AC-3")]
     fn evaluate(
         &self,
         clause: &QualifiedName,
@@ -493,50 +495,14 @@ impl PreparedEntries for PreparedJit<'_> {
         let peak_live_occurrences = frame.peak_live_occurrences();
         let frame_depth = frame.frame_depth();
         let halt = frame.into_halt();
-        let status = status.map_err(|refusal| {
-            CallFailure::Fault(InternalFault::new(
-                "FR-568",
-                match refusal {
-                    EntryRefusal::Signature => "jit-entry-signature-mismatch",
-                    EntryRefusal::Status => "jit-entry-status-out-of-range",
-                    EntryRefusal::Arity => "jit-argument-count",
-                },
-            ))
-        })?;
-        if let Some(cause) = cancel.tripped() {
-            return Err(CallFailure::Cancelled(cause));
-        }
-        match (status, halt) {
-            (Status::Completed, None) => Ok(Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Completed(value.ok_or_else(|| {
-                    CallFailure::Fault(InternalFault::new(
-                        "FR-560",
-                        "jit-result-integer-handle-is-valid",
-                    ))
-                })?)),
-                location: None,
-                losses,
-                frame_depth: 0,
-                peak_live_occurrences,
-            }),
-            (Status::Stopped, Some(Halt::Stop(stop, location))) => {
-                stopped(stop, Some(location), peak_live_occurrences, frame_depth)
-            }
-            (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location))) => Ok(Evaluation {
-                outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(cause))),
-                location: Some(location),
-                losses,
-                frame_depth,
-                peak_live_occurrences,
-            }),
-            (_, Some(Halt::Fault(invariant))) => {
-                Err(CallFailure::Fault(InternalFault::new("FR-560", invariant)))
-            }
-            _ => Err(CallFailure::Fault(InternalFault::new(
-                "FR-568",
-                "jit-status-halt-disagree",
-            ))),
-        }
+        finish_evaluation(
+            value,
+            losses,
+            peak_live_occurrences,
+            frame_depth,
+            (status, halt),
+            cancel,
+        )
     }
 
     #[implements("FR-279-AC-6", "FR-294-AC-3")]
@@ -637,6 +603,7 @@ impl<'p> PreparedJit<'p> {
     /// # Errors
     /// As [`PreparedEntries::call`].
     #[implements("NFR-130-AC-4", "NFR-130-AC-5", "FR-294-AC-4")]
+    #[implements("FR-568-AC-3")]
     pub fn call_metered(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry: function,
@@ -719,50 +686,69 @@ impl<'p> PreparedJit<'p> {
         let peak_live_occurrences = frame.peak_live_occurrences();
         let frame_depth = frame.frame_depth();
         let halt = frame.into_halt();
-        let status = status.map_err(|refusal| {
-            CallFailure::Fault(InternalFault::new(
-                "FR-568",
-                match refusal {
-                    EntryRefusal::Signature => "jit-entry-signature-mismatch",
-                    EntryRefusal::Status => "jit-entry-status-out-of-range",
-                    EntryRefusal::Arity => "jit-argument-count",
-                },
-            ))
-        })?;
-        if let Some(cause) = cancel.tripped() {
-            return Err(CallFailure::Cancelled(cause));
+        finish_evaluation(
+            value,
+            losses,
+            peak_live_occurrences,
+            frame_depth,
+            (status, halt),
+            cancel,
+        )
+    }
+}
+
+#[implements("FR-568-AC-3")]
+pub(super) fn finish_evaluation(
+    value: Option<Value>,
+    losses: Vec<LocatedLoss>,
+    peak_live_occurrences: u64,
+    frame_depth: u32,
+    (status, halt): (Result<Status, EntryRefusal>, Option<Halt>),
+    cancel: &Cancel,
+) -> Result<Evaluation, CallFailure> {
+    let status = status.map_err(|refusal| {
+        CallFailure::Fault(InternalFault::new(
+            "FR-568",
+            match refusal {
+                EntryRefusal::Signature => "jit-entry-signature-mismatch",
+                EntryRefusal::Status => "jit-entry-status-out-of-range",
+                EntryRefusal::Arity => "jit-argument-count",
+            },
+        ))
+    })?;
+    if let Some(cause) = cancel.tripped() {
+        return Err(CallFailure::Cancelled(cause));
+    }
+    match (status, halt) {
+        (Status::Completed, None) => Ok(Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Completed(value.ok_or_else(|| {
+                CallFailure::Fault(InternalFault::new(
+                    "FR-560",
+                    "jit-result-integer-handle-is-valid",
+                ))
+            })?)),
+            location: None,
+            losses,
+            frame_depth: 0,
+            peak_live_occurrences,
+        }),
+        (Status::Stopped, Some(Halt::Stop(stop, location))) => {
+            stopped(stop, Some(location), peak_live_occurrences, frame_depth)
         }
-        match (status, halt) {
-            (Status::Completed, None) => Ok(Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Completed(value.ok_or_else(|| {
-                    CallFailure::Fault(InternalFault::new(
-                        "FR-560",
-                        "jit-result-integer-handle-is-valid",
-                    ))
-                })?)),
-                location: None,
-                losses,
-                frame_depth: 0,
-                peak_live_occurrences,
-            }),
-            (Status::Stopped, Some(Halt::Stop(stop, location))) => {
-                stopped(stop, Some(location), peak_live_occurrences, frame_depth)
-            }
-            (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location))) => Ok(Evaluation {
-                outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(cause))),
-                location: Some(location),
-                losses,
-                frame_depth,
-                peak_live_occurrences,
-            }),
-            (_, Some(Halt::Fault(invariant))) => {
-                Err(CallFailure::Fault(InternalFault::new("FR-560", invariant)))
-            }
-            _ => Err(CallFailure::Fault(InternalFault::new(
-                "FR-568",
-                "jit-status-halt-disagree",
-            ))),
+        (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location))) => Ok(Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)),
+            location: Some(location),
+            losses,
+            frame_depth,
+            peak_live_occurrences,
+        }),
+        (_, Some(Halt::Fault(invariant))) => {
+            Err(CallFailure::Fault(InternalFault::new("FR-560", invariant)))
         }
+        _ => Err(CallFailure::Fault(InternalFault::new(
+            "FR-568",
+            "jit-status-halt-disagree",
+        ))),
     }
 }
 

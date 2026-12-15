@@ -2030,8 +2030,10 @@ pub struct ModelView {
     source: bool,
 }
 
+/// An effective view with its declaration identity and clock tables.
 #[derive(Debug)]
 pub struct ModelViewData {
+    /// The effective view used for model reads.
     pub view: EffectiveView,
     by_effective_id: BTreeMap<EffectiveId, DeclarationKey>,
     pub(crate) clock_declarations:
@@ -3090,9 +3092,7 @@ fn admit_current_environment_with_views<'a>(
     Ok((admitted.environment, read.usage, views))
 }
 
-/// The reference a document `bytes` names itself by: the four identity labels
-/// of its `identity` member. `None` when `bytes` are no document or carry no
-/// complete `identity`.
+/// The document's own `authority` and `identity` labels, when both are present.
 pub fn document_reference(bytes: &[u8]) -> Option<DocumentRef> {
     document::reference_of(bytes)
 }
@@ -3104,10 +3104,14 @@ pub fn document_format(bytes: &[u8]) -> Option<&'static str> {
     document::format_of(bytes)
 }
 
-/// Read the pre-snapshot reference from a function replay's selected
-/// invocation artifact. The full artifact identity must equal the independent
-/// four-label source reference; request values never select or construct it.
-#[implements("FSpec-FR-197-AC-24", "FSpec-FR-197-AC-25", "FSpec-FR-197-AC-27")]
+/// Read the invocation's pre-snapshot reference only when its closed identity
+/// matches the authority and identity of the four-label function source reference.
+#[implements(
+    "FSpec-FR-197-AC-24",
+    "FSpec-FR-197-AC-25",
+    "FSpec-FR-197-AC-27",
+    "FSpec-FR-197-AC-29"
+)]
 pub fn function_source_pre_reference(
     invocation_bytes: &[u8],
     selected: &InvocationDocumentRef,
@@ -3119,7 +3123,7 @@ pub fn function_source_pre_reference(
         limits,
         &[],
     )?;
-    if invocation.invocation_identity.as_ref() != Some(selected) {
+    if !invocation.matches_source_invocation(selected) {
         return Err(source_observation_invalid());
     }
     let call = invocation

@@ -95,6 +95,8 @@ const DEFAULT_COMMANDS: &[&[&str]] = &[
         "fsl-analyze",
         "--test",
         "it_probabilistic",
+        "--test",
+        "it_probabilistic_product",
     ],
     &[
         "test",
@@ -314,6 +316,8 @@ const ALL_COMMANDS: &[&[&str]] = &[
         "fsl-analyze",
         "--test",
         "it_probabilistic",
+        "--test",
+        "it_probabilistic_product",
         "--all-features",
     ],
     &[
@@ -854,6 +858,7 @@ fn aggregate_reaches_default_then_all_features_without_changing_recipe_order() {
         "test-deep-measurements",
         "ci-clean-build",
         "check-test-support-off",
+        "check-test-support-off-clippy",
         "check-root-features",
         "seam-probe",
         "arch-lint-guards",

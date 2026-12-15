@@ -39,6 +39,7 @@ pub struct DigitalGraphHolding<'r, 'p> {
     evidence: Option<graph::GraphEvidence>,
     over: Option<ObjectReference>,
     stats: RunStats,
+    fingerprint: Option<(u8, [u8; 32], u64)>,
 }
 
 impl std::fmt::Debug for DigitalGraphHolding<'_, '_> {
@@ -52,6 +53,10 @@ impl std::fmt::Debug for DigitalGraphHolding<'_, '_> {
 }
 
 impl<'r, 'p> DigitalGraphHolding<'r, 'p> {
+    /// Native inexact exploration settings and its actual key-input count.
+    pub fn fingerprint(&self) -> Option<(u8, [u8; 32], u64)> {
+        self.fingerprint
+    }
     /// The original checked selection used by this native execution.
     pub fn request(&self) -> GraphRunRequest<'r, 'p> {
         self.request
@@ -117,6 +122,10 @@ pub enum DigitalGraphExecutionRefusal {
     Construction(fsl_eval::simulation::ExpansionStop),
     /// Original graph exploration stop.
     Graph(super::digital_state_graph::DigitalGraphLimit),
+    /// The original configured resident-store ceiling was insufficient.
+    SpillMemory(u64),
+    /// Original spill storage or cleanup failure.
+    SpillStorage(super::spill::SpillStorageError),
     /// The existing strict-clock precheck location.
     Strict(fsl_semantics::check::TimedSite),
     /// The existing digitisation decline.
@@ -138,6 +147,8 @@ pub enum DigitalGraphExecutionRefusal {
 pub fn execute_digital_graph<'r, 'p>(
     request: GraphRunRequest<'r, 'p>,
     reading: &'r TimedReplay,
+    fingerprint: Option<super::fingerprint::FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
     constraint: Option<&str>,
     replay_source: crate::graph_replay_preparation::GraphReplaySource<'p>,
     reductions: &fsl_route::reductions::ObligationReductions,
@@ -237,13 +248,14 @@ pub fn execute_digital_graph<'r, 'p>(
             request.limits.expansion.max_candidates,
         )
     });
-    let explored = super::digital_state_graph::explore_digital_state_graph(
+    let explored = super::digital_graph_execution_search::explore(
+        fingerprint,
+        spill_memory_ceiling_bytes,
         &timed,
-        max_states,
-        max_transitions,
+        (max_states, max_transitions),
         cancel,
-    )
-    .map_err(R::Graph)?;
+        accounting,
+    )?;
     if claim.occurrence().is_none() {
         return Err(R::Invariant);
     }
@@ -480,12 +492,27 @@ pub fn execute_digital_graph<'r, 'p>(
             evidence,
             over,
             stats,
+            fingerprint: fingerprint.and_then(|options| {
+                accounting
+                    .as_ref()
+                    .ok()
+                    .and_then(|record| record.fingerprint())
+                    .map(|count| {
+                        (
+                            options.bits.get(),
+                            options.seed.bytes(),
+                            fsl_replay_base::outcome::accounting::FingerprintAccounting::key_inputs(
+                                count,
+                            ),
+                        )
+                    })
+            }),
         }),
         system,
     ))
 }
 
-fn update_accounting(
+pub(super) fn update_accounting(
     accounting: &mut Result<
         fsl_replay_base::outcome::accounting::ItemAccounting,
         fsl_replay_base::outcome::accounting::AccountingError,

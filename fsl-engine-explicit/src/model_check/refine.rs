@@ -38,6 +38,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+mod abstract_search;
+
 use super::refinement_kernel::{
     abstract_classes, candidate_lasso_has_fair_run, check_initial,
     check_protocol_initial_with_transition_limit, check_protocol_state_relations,
@@ -109,6 +111,7 @@ use super::initial::{admit_initial, Refused};
 use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::{refusal::fault, FingerprintOptions, ModelCheckRefusal};
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
+use fsl_engine_kernel::model_check::spill::Resident;
 use fsl_foundation::budget::Budget;
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 
@@ -312,6 +315,7 @@ fn check_with(
 }
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
+#[implements("FR-126-AC-34")]
 fn check_with_world(
     request: &RefinementCheckRequest<'_>,
     abstract_world: &dyn RefinementWorld,
@@ -330,7 +334,7 @@ fn check_with_world(
             request.concrete_protocol_binding.as_ref(),
             request.abstract_protocol_binding.as_ref(),
         ),
-        max_states,
+        (max_states, request.spill_memory_ceiling_bytes),
         |systems| check_opened(request, systems, cancel, classes_of, accounting),
     );
     match opened {
@@ -406,6 +410,7 @@ fn check_with_world(
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
 #[implements("FR-137-AC-3", "FR-136-AC-15")]
+#[implements("FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
 fn check_opened(
     request: &RefinementCheckRequest<'_>,
     systems: RefinementSystems<'_>,
@@ -471,7 +476,8 @@ fn check_opened(
             .unwrap_or_else(|| published_item_budget(simulation.limits.meter, cancel)),
         nodes: Vec::new(),
         known: SeenSet::new(),
-        queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
+        resident: Resident::new(request.spill_memory_ceiling_bytes),
+        queue: Frontier::new(request.spill_memory_ceiling_bytes),
         scratch: None,
         initial_positions: Vec::new(),
         transitions: 0,
@@ -479,6 +485,7 @@ fn check_opened(
         horizon_cut: false,
         classes_of,
     };
+    let distinct = std::cell::Cell::new(0);
     let states: Box<dyn Iterator<Item = Result<ConcreteState, InitialStateRefusal>> + '_> =
         match run.concrete_protocol {
             Some(system) => Box::new(system.initial().map(|candidate| {
@@ -488,7 +495,12 @@ fn check_opened(
             })),
             None => Box::new(
                 concrete
-                    .initial_for_check(request.limits.limits.max_states)
+                    .initial_for_search(
+                        request.limits.limits.max_states,
+                        None,
+                        None,
+                        request.spill_memory_ceiling_bytes.map(|_| &distinct),
+                    )
                     .map(|state| state.map(ConcreteState::Model)),
             ),
         };
@@ -499,8 +511,19 @@ fn check_opened(
             stats: run.stats(),
         }
     } else {
-        let explored = run.explore(initial);
-        run.close_spill().map_err(ModelCheckRefusal::SpillStorage)?;
+        let explored = match request.spill_memory_ceiling_bytes {
+            Some(bytes) if !Resident::fits(&run.resident, 0) => {
+                Err(Run::stopped(ModelCheckLimit::SpillMemoryBytes, bytes))
+            }
+            _ => run.explore(initial, &distinct),
+        };
+        let cleanup = run.close_spill();
+        if !matches!(
+            explored,
+            Err(End::Refusal(ModelCheckRefusal::SpillStorage(_)))
+        ) {
+            cleanup.map_err(ModelCheckRefusal::SpillStorage)?;
+        }
         match explored {
             Ok(()) if run.horizon_cut => SafetyOutcome::BoundReached {
                 depth: widen(run.max_depth.unwrap_or(0)),
@@ -711,6 +734,7 @@ struct Run<'r, 'a> {
     /// bytes, its history values' key and its candidates' sorted state
     /// keys.
     known: SeenSet,
+    resident: Resident,
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
     fingerprint_key_inputs: u64,
@@ -816,12 +840,10 @@ impl Run<'_, '_> {
     }
 
     fn close_spill(&mut self) -> Result<(), SpillStorageError> {
-        self.known.close()?;
-        self.queue.close()?;
-        if let Some(scratch) = &mut self.scratch {
-            scratch.remove()?;
-        }
-        Ok(())
+        self.known
+            .close()
+            .and(self.queue.close())
+            .and(self.scratch.as_mut().map_or(Ok(()), Scratch::remove))
     }
 
     /// Reconstruct the candidate-specific graph retained by the set-valued
@@ -2375,21 +2397,34 @@ impl Run<'_, '_> {
 
     /// The breadth-first safety phase.
     #[implements("FR-148-AC-8", "FR-126-AC-26")]
+    #[implements("FR-126-AC-34", "FR-126-AC-35")]
     #[implements("FR-141-AC-18", "FR-144-AC-11")]
     fn explore(
         &mut self,
         states: impl Iterator<Item = Result<ConcreteState, InitialStateRefusal>>,
+        distinct: &std::cell::Cell<usize>,
     ) -> Result<(), End> {
         self.poll()?;
-        let mut keys: Vec<Vec<u8>> = Vec::new();
-        let mut at_key = BTreeMap::new();
+        let mut positions = Vec::new();
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are keyed.
-        let initial = admit_initial(states, self.limits.limits.max_states, |_, state| {
-            let key = self.concrete_key(&state)?;
-            keys.push(key.clone());
-            Ok::<_, End>((key, state))
-        })
+        let initial = admit_initial(
+            states,
+            self.limits.limits.max_states,
+            self.spill_memory_ceiling_bytes,
+            |_, state| {
+                let key = self.concrete_key(&state)?;
+                Ok::<_, End>((key, state))
+            },
+            |index, first| {
+                // Chain equal declarations in the final certificate slots.
+                positions.push(index);
+                positions.swap(index, first);
+                if first == index {
+                    distinct.set(distinct.get() + 1);
+                }
+            },
+        )
         .map_err(|refused| match refused {
             Refused::OverBudget | Refused::Construction(InitialStateRefusal::OverBudget(_)) => {
                 Self::stopped(
@@ -2407,56 +2442,25 @@ impl Run<'_, '_> {
                 End::Refusal(ModelCheckRefusal::Protocol(refusal))
             }
             Refused::Keying(end) => end,
+            Refused::SpillLimit(bytes) => Self::stopped(ModelCheckLimit::SpillMemoryBytes, bytes),
+            Refused::Storage(error) => End::Refusal(ModelCheckRefusal::SpillStorage(error)),
         })?;
-        for (key, index, state) in initial {
+        for (index, state) in initial {
+            let key = self.concrete_key(&state)?;
             let (state, candidate) = state.split();
-            let verdict = match self.abstract_protocol {
-                Some(protocol) => {
-                    let checked = check_protocol_initial_with_transition_limit(
-                        self.refinement,
-                        self.concrete,
-                        self.abstract_system,
-                        protocol,
-                        index,
-                        state.state(),
-                        widen(self.limits.limits.max_transitions),
-                        widen(self.transitions),
-                        Some(&self.retained),
-                    )
-                    .map_err(ModelCheckRefusal::Protocol)?;
-                    self.transitions = self.transitions.saturating_add(
-                        usize::try_from(checked.abstract_successors).unwrap_or(usize::MAX),
-                    );
-                    if self.transitions > self.limits.limits.max_transitions {
-                        return Err(Self::stopped(
-                            ModelCheckLimit::MaxTransitions,
-                            widen(self.limits.limits.max_transitions),
-                        ));
-                    }
-                    checked.verdict
-                }
-                None => check_initial(
-                    self.refinement,
-                    self.concrete,
-                    self.abstract_system,
-                    index,
-                    state.state(),
-                ),
-            };
+            let verdict = self.abstract_initial(index, &state)?;
             let (mut position, _) = self.judge(verdict, None, None, index, &key)?;
             position.concrete_protocol = candidate;
-            let at = self.create(key.clone(), state.clone(), position, 0, None, index)?;
-            at_key.insert(key, at);
+            let at = self.create(key, state, position, 0, None, index)?;
+            let mut cursor = index;
+            loop {
+                cursor = std::mem::replace(&mut positions[cursor], at);
+                if cursor == index {
+                    break;
+                }
+            }
         }
-        for key in keys {
-            let Some(&at) = at_key.get(&key) else {
-                return Err(End::Fault(InternalFault::new(
-                    "refinement-check",
-                    "every-initial-state-has-a-position",
-                )));
-            };
-            self.initial_positions.push(at);
-        }
+        self.initial_positions = positions;
         drive_fifo(|| -> Result<bool, End> {
             let Some(at) = self
                 .queue
@@ -2672,34 +2676,14 @@ impl Run<'_, '_> {
             let StepResult {
                 verdict,
                 abstract_successors,
-            } = match self.abstract_protocol {
-                Some(protocol) => check_protocol_step_with_transition_limit(
-                    self.refinement,
-                    self.concrete,
-                    self.abstract_system,
-                    protocol,
-                    &self.nodes[at].position,
-                    &ConcreteStep {
-                        position: widen(depth.saturating_add(1)),
-                        transition: transition.as_ref(),
-                        post: &state,
-                    },
-                    widen(self.limits.limits.max_transitions),
-                    widen(self.transitions),
-                    Some(&self.retained),
-                ),
-                None => check_step_for_model(
-                    self.refinement,
-                    self.concrete,
-                    self.abstract_system,
-                    &self.nodes[at].position,
-                    &ConcreteStep {
-                        position: widen(depth.saturating_add(1)),
-                        transition: transition.as_ref(),
-                        post: &state,
-                    },
-                ),
-            };
+            } = self.abstract_step(
+                at,
+                &ConcreteStep {
+                    position: widen(depth.saturating_add(1)),
+                    transition: transition.as_ref(),
+                    post: &state,
+                },
+            )?;
             if let StepVerdict::ProtocolContractUndetermined {
                 candidate,
                 transition: protocol_transition,
@@ -2969,7 +2953,7 @@ impl Run<'_, '_> {
             .insert(
                 &identity,
                 at,
-                self.spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
+                self.spill_memory_ceiling_bytes,
                 &mut self.scratch,
             )
             .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?;
@@ -3232,6 +3216,10 @@ impl Run<'_, '_> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        #[expect(
+            clippy::mutable_key_type,
+            reason = "transition ordering excludes binder metadata; Integer ordering reads sign and limbs, not its cache"
+        )]
         let numbered: BTreeMap<&ConcreteTransition, Identity> = transitions
             .iter()
             .enumerate()
@@ -3329,6 +3317,10 @@ impl Run<'_, '_> {
         })
     }
 
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "transition ordering excludes binder metadata; Integer ordering reads sign and limbs, not its cache"
+    )]
     fn hidden_candidate_liveness(
         &mut self,
         enabled: &[Vec<CandidateEnabled>],
@@ -3492,6 +3484,10 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "transition ordering excludes binder metadata; Integer ordering reads sign and limbs, not its cache"
+    )]
     fn concrete_edge_label(
         &self,
         source: usize,
@@ -4201,6 +4197,7 @@ mod tests {
         cas_refines_counter, failing_compensation, key, World, SPEC, UNLIMITED,
     };
     use super::*;
+    use fsl_engine_kernel::model_check::refinement_kernel::ClosureSearch;
 
     fn request(world: &World) -> RefinementCheckRequest<'_> {
         RefinementCheckRequest {

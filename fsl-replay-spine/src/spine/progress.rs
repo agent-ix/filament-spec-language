@@ -41,7 +41,7 @@ impl From<eval::LedgerRefusal> for Refusal {
     fn from(refusal: eval::LedgerRefusal) -> Self {
         match refusal {
             eval::LedgerRefusal::Contradiction(contradiction) => {
-                Self::Contradiction(Box::new(contradiction.into()))
+                Self::Contradiction(Box::new(contradiction))
             }
             eval::LedgerRefusal::LimitReached(reached) => Self::LimitReached(reached.into()),
         }

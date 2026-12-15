@@ -4,6 +4,9 @@
 //! `global-conformance` item over a supplied recording settle from the
 //! package bytes exactly as they settle from the authored source.
 
+#[path = "analyze_package_replay_conformance/search.rs"]
+mod search;
+
 use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -16,6 +19,8 @@ use crate::protocol_composition::{
     order_steps, order_steps_for_protocol_with_roles_selecting, order_steps_with_roles,
     trace_document,
 };
+
+mod finite_replay_budget;
 
 fn selected_recording_root(source: &str, protocol: &str) -> Value {
     use crate::protocol_recording_fixture_handoffs::{with_fixture_routes_for, FixtureModel};
@@ -534,6 +539,85 @@ fn a_finite_replay_of_a_recorded_trace_settles_as_the_source_route() {
     );
     assert!(item.get("obligations").is_none(), "{item}");
     assert!(item["record"].get("obligations").is_none(), "{item}");
+}
+
+#[trace("FR-941-AC-14", "FR-941-AC-15")]
+#[test]
+fn finite_replay_stops_at_each_producer_boundary_with_the_callers_cause() {
+    use crate::analyze_cli_support::Fr290;
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_engine_protocol::protocol_analysis::finite_replay::cancellation_probe::{
+        observe,
+        Event::{
+            Admitted, PackageInstances, PackageReplay, Parsing, Read, SourceInstances, SourceReplay,
+        },
+    };
+
+    let ws = Workspace::new("finite-replay-cancellation");
+    let source = litmus_request(
+        &ws,
+        &order_protocol(true),
+        json!({"items": [{"claim": "Flow", "kind": "finite-replay",
+            "trace": {"authority": "test", "identity": "empty"}}]}),
+    );
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
+    ws.write(
+        "trace.json",
+        trace_document("empty", &[]).to_string().as_bytes(),
+    );
+    request["request"]["documents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"file": "trace.json"}));
+    ws.write("analyze.json", request.to_string().as_bytes());
+    let (members, _) = package_selection(&ws, &request["request"]);
+    let package = ws.write(
+        "analyze-package.json",
+        json!({"format":"native-analyze/1", "request":members})
+            .to_string()
+            .as_bytes(),
+    );
+    for (path, instances, replay) in [
+        (&source, SourceInstances, SourceReplay),
+        (&package, PackageInstances, PackageReplay),
+    ] {
+        let control = analyze(path);
+        assert_eq!(label(&control.item(0)), "proved", "{}", control.document());
+        for (target, expected) in [
+            (Read, vec![Read]),
+            (instances, vec![Read, Parsing, instances]),
+            (replay, vec![Read, Parsing, instances, Admitted, replay]),
+        ] {
+            for (cause, wire) in [
+                (CancelCause::Requested, "requested"),
+                (CancelCause::Deadline, "deadline"),
+            ] {
+                let caller = Cancel::new();
+                let (result, events) = observe(target, &caller, cause, || {
+                    fsl_command::command::analyze_with_providers(
+                        path,
+                        &Fr290,
+                        Vec::new(),
+                        &fsl_analyze::provider::ProviderOptions::default(),
+                        &caller,
+                    )
+                });
+                // The analyzer can also observe cancellation after work returns.
+                // Prove the producer stopped before admitting the next model.
+                assert_eq!(events, expected, "{target:?} {cause:?}");
+                assert_eq!(caller.cause(), Some(cause));
+                let run = Run::from_analyze_result(result);
+                assert_eq!(run.exit, 22, "{}", run.document());
+                let item = run.item(0);
+                assert_eq!(label(&item), "incomplete", "{item}");
+                assert_eq!(
+                    item["record"]["cause"],
+                    json!({"kind": "cancelled", "source": wire}),
+                    "{item}"
+                );
+            }
+        }
+    }
 }
 
 #[trace("FR-941-AC-8", "FSpec-FR-520-AC-20", "FR-850-AC-2")]

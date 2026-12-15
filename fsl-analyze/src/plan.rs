@@ -707,6 +707,7 @@ struct Execution<'a> {
 
 impl Execution<'_> {
     #[ix_trace_rs::string_edge]
+    #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     fn run_step(
         &self,
         node: &VerificationPlanNode,
@@ -856,7 +857,7 @@ impl Execution<'_> {
         item.options.backend_options = inputs.backend_options.clone();
         item.options.max_cases = bound.and_then(NonZeroU64::new);
         item.options.required = true;
-        let candidates = if let Some(evidence) = evidence {
+        let mut candidates = if let Some(evidence) = evidence {
             registry.candidates_for_evidence(
                 kind,
                 &ItemEvidence::Kind(evidence),
@@ -874,6 +875,13 @@ impl Execution<'_> {
                 node.method.name == "hybrid_solver",
             )
         };
+        let induction = crate::analyze::document::induction::applies(package, &item);
+        if induction {
+            item.extent = ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            };
+            candidates.restrict_to_induction(|id| registry.descriptor(id));
+        }
         if let CandidateOutcome::Candidates(set) = &candidates {
             item.candidates = set.candidates().to_vec();
         }
@@ -936,14 +944,15 @@ impl Execution<'_> {
             == Some(fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code())
         {
             let mut detail = record.diagnostic_detail().cloned().unwrap_or_default();
-            detail.insert(
-                "kind".into(),
-                serde_json::Value::String(capability_wire(kind).into()),
-            );
+            if induction {
+                detail.extend(crate::analyze::Payload::Induction.detail());
+            } else {
+                detail.insert("kind".into(), capability_wire(kind).into());
+            }
             detail.insert(
                 "extent".into(),
                 serde_json::Value::String(
-                    if bound.is_some() {
+                    if bound.is_some() && !induction {
                         "bounded"
                     } else {
                         "unbounded"
@@ -1273,9 +1282,11 @@ fn types_consume_value_bits(
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FR-620-AC-22")]
 #[implements("FR-237-AC-16")]
+#[implements("FR-224-AC-9")]
 fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
     Some(match refusal {
         crate::analyze::AnalyzeRefusal::HyperTerminalRetention(_)
+        | crate::analyze::AnalyzeRefusal::ProtocolSelection { .. }
         | crate::analyze::AnalyzeRefusal::TaskReplay(_)
         | crate::analyze::AnalyzeRefusal::TaskCounterexampleWire(_)
         | crate::analyze::AnalyzeRefusal::ProviderOutputAdmission(_)
@@ -1330,6 +1341,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         crate::analyze::AnalyzeRefusal::HostAllocationFailed(_) => "host-allocation-failed",
         crate::analyze::AnalyzeRefusal::Emission(_) => "resource-exhausted",
         crate::analyze::AnalyzeRefusal::EngineConflict { .. }
+        | crate::analyze::AnalyzeRefusal::UnsupportedSpill
         | crate::analyze::AnalyzeRefusal::CallerBound { .. }
         | crate::analyze::AnalyzeRefusal::InvocationInvalid
         | crate::analyze::AnalyzeRefusal::InvocationRequired

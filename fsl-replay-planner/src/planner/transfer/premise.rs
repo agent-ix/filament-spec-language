@@ -82,6 +82,7 @@ impl SuppliedTransferPremise {
 /// request/result join mismatch before capping and retaining the record.
 #[implements("FR-1030-AC-3", "FR-1030-AC-13", "FR-529-AC-13")]
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 pub fn read_supplied_transfer_premise(
     value: &Value,
 ) -> Result<SuppliedTransferPremise, RequestRefusal> {
@@ -105,6 +106,7 @@ pub fn read_supplied_transfer_premise(
     if entry.kind != item.key.kind {
         return Err(Fault::invalid("/result/kind".to_owned()).into());
     }
+    super::super::item::bind_search(request, &item, &entry, "")?;
     let entry = entry.read_from_bytes();
     Ok(SuppliedTransferPremise {
         key: item.key,

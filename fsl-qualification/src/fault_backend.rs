@@ -3,7 +3,7 @@
 //! that faults.
 
 use filament_eval::{CallFailure, Evaluation, UnsupportedEntry};
-use filament_exact::{Cancel, ScalarLimits, Value};
+use filament_exact::{Cancel, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries,

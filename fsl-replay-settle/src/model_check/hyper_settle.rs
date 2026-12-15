@@ -277,7 +277,7 @@ pub fn settle_hyper_form(form: &HyperForm) -> Option<TerminalValue> {
 #[derive(Debug, thiserror::Error)]
 pub enum HyperSettleRefusal {
     /// Redundant supplied model bounds disagree with the native replay selection.
-    #[error("hyper request binding refused: {0:?}")]
+    #[error("hyper request binding refused: {0}")]
     RequestBinding(fsl_replay_base::request::ReplayRequestRefusal),
     /// The original shared settlement failure, including native replay refusal.
     #[error(transparent)]
@@ -1641,5 +1641,20 @@ mod rejection_retention_tests {
             }
         );
         assert_eq!(output.output_bytes(), bytes);
+    }
+
+    #[test]
+    #[trace("FR-182-AC-1")]
+    fn request_binding_message_uses_the_underlying_public_text() {
+        let refusal = HyperSettleRefusal::RequestBinding(
+            fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch,
+        );
+        let message = refusal.to_string();
+        assert_eq!(
+            message,
+            "hyper request binding refused: invalid_runtime_input/invalid-value: replay route or limit differs from admission"
+        );
+        assert!(!message.contains('{'), "{message}");
+        assert!(!message.contains("AdmissionMismatch"), "{message}");
     }
 }

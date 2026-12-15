@@ -14,6 +14,7 @@
 //! typed beside their dependent declarations; independent items retain the
 //! available prepared owners.
 
+mod imported;
 mod package_preparation;
 mod prepared_facts;
 mod source_models;
@@ -715,10 +716,10 @@ fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> Pend
     match failure {
         fsl_package_read::BareTimedModelFailure::SourceInput(original) => (*original).into(),
         fsl_package_read::BareTimedModelFailure::Stopped(original) => {
-            PendingPackageForm::Preparation(original.into())
+            PendingPackageForm::Preparation(Box::new(original.into()))
         }
         fsl_package_read::BareTimedModelFailure::Selection(failure) => {
-            PendingPackageForm::World(*failure)
+            PendingPackageForm::World(failure)
         }
         fsl_package_read::BareTimedModelFailure::Operation(failure) => {
             PendingPackageForm::Probabilistic(failure)
@@ -743,12 +744,15 @@ fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> Pend
 /// Why the package route built no model-check input (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingPackageForm {
+    /// An imported clause could not join its admitted consuming-use locations.
+    #[error(transparent)]
+    ImportedUse(Box<fsl_package_read::occurrence_source::UseSourceRefusal>),
     /// The admitted task premises could not join their selected model input.
     #[error("the package's task premises are not readable: {0}")]
-    Task(fsl_package_read::TaskInputRefusal),
+    Task(Box<fsl_package_read::TaskInputRefusal>),
     /// The original invocation or canonical input codec stopped preparation.
     #[error(transparent)]
-    Preparation(#[from] fsl_package_read::input_preparation::InputPreparationFailure),
+    Preparation(Box<fsl_package_read::input_preparation::InputPreparationFailure>),
     /// The original admitted timed projection failed its declared shape.
     #[error(transparent)]
     TimedProjection(fsl_package_read::TimedModelError),
@@ -782,7 +786,7 @@ pub enum PendingPackageForm {
     /// The package's declarations could not be read from its nodes and
     /// identity rows.
     #[error("the package's declarations are not readable: {0:?}")]
-    World(fsl_package_read::BareSelectionFailure),
+    World(Box<fsl_package_read::BareSelectionFailure>),
     /// The supplied domain packages the package selects do not re-admit
     /// against its types (FR-106).
     #[error("the selected domain packages do not admit: {0:?}")]
@@ -795,7 +799,7 @@ pub enum PendingPackageForm {
     /// `probabilistic` nodes join to (FSL FR-740 "Source objects"), at the
     /// row's node.
     #[error("the package's source objects are not readable: {0}")]
-    SourceModel(fsl_package_read::source_model_read::SourceModelFault),
+    SourceModel(Box<fsl_package_read::source_model_read::SourceModelFault>),
     /// The package's `probabilistic` nodes do not read (FSL FR-740).
     #[error("the package's probabilistic nodes are not readable: {0}")]
     ProbabilisticNodes(fsl_package_read::probabilistic_read::ProbabilisticReadFault),
@@ -803,11 +807,17 @@ pub enum PendingPackageForm {
     /// equality are not readable from the package, or no function is at the
     /// node.
     #[error("the package's reward does not project: {0:?}")]
-    Reward(fsl_package_read::BareSelectionFailure),
+    Reward(Box<fsl_package_read::BareSelectionFailure>),
     /// The package's random parameters and workloads do not rebuild against
     /// the selected domain packages (FSL FR-740).
     #[error("the package's probabilistic model does not rebuild: {0}")]
     Probabilistic(fsl_semantics::source::PackageProbabilisticRefusal),
+}
+
+impl From<fsl_package_read::input_preparation::InputPreparationFailure> for PendingPackageForm {
+    fn from(original: fsl_package_read::input_preparation::InputPreparationFailure) -> Self {
+        Self::Preparation(Box::new(original))
+    }
 }
 
 /// Why the package route built no package form of a temporal clause (FR-940).
@@ -901,7 +911,7 @@ impl<'p> ProbabilisticParts<'p> {
         } else {
             package.world()
         }
-        .map_err(PendingPackageForm::World)?;
+        .map_err(|original| PendingPackageForm::World(Box::new(original)))?;
         let model_selections =
             fsl_package_read::analysis_view::AnalysisView::model_selections(package);
         let (source, unavailable_sources) = UnavailableSourceModels::read(
@@ -969,8 +979,8 @@ impl<'p> ProbabilisticParts<'p> {
             )
             .map_err(|failure| match failure {
                 fsl_package_read::BareStateObjectFailure::Native(failure) => {
-                    PendingPackageForm::World(fsl_package_read::BareSelectionFailure::NativeJoin(
-                        failure,
+                    PendingPackageForm::World(Box::new(
+                        fsl_package_read::BareSelectionFailure::NativeJoin(failure),
                     ))
                 }
                 fsl_package_read::BareStateObjectFailure::Admission(failure) => {
@@ -984,13 +994,13 @@ impl<'p> ProbabilisticParts<'p> {
             .probabilistic()
             .map_err(PendingPackageForm::ProbabilisticNodes)?;
         if let Some(unread) = source.unread_named(&nodes) {
-            return Err(PendingPackageForm::SourceModel(
+            return Err(PendingPackageForm::SourceModel(Box::new(
                 fsl_package_read::source_model_read::SourceModelFault::UnreadParameter {
                     operation: format!("{}::{}", unread.object, unread.operation),
                     parameter: unread.parameter.clone(),
                     node: unread.node.clone(),
                 },
-            ));
+            )));
         }
         unavailable_sources.retain_available(&mut nodes, native_budget.as_deref_mut(), cancel)?;
         let (probabilistic, _) =
@@ -1108,7 +1118,7 @@ impl PackageRewards {
             .iter()
             .map(|reward| {
                 crate::value::ProjectedReward::of(package, reward)
-                    .map_err(PendingPackageForm::Reward)
+                    .map_err(|original| PendingPackageForm::Reward(Box::new(original)))
             })
             .collect::<Result<_, _>>()?;
         Ok(Self { world, projected })
@@ -1157,6 +1167,7 @@ struct TraceInputRequest<'package, 'request> {
 /// lends them as a [`ModelCheckInput`].
 pub struct PackageModelInput<'p> {
     package: &'p BarePackage<'p>,
+    imported_clauses: Vec<fsl_package_read::BareImportedOperationClause>,
     world: std::sync::Arc<fsl_package_read::BareWorld>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
@@ -1432,8 +1443,8 @@ impl<'p> PackageModelInput<'p> {
                     PendingPackageForm::Operations(refusal)
                 }
                 fsl_package_read::BareStateObjectFailure::Native(failure) => {
-                    PendingPackageForm::World(fsl_package_read::BareSelectionFailure::NativeJoin(
-                        failure,
+                    PendingPackageForm::World(Box::new(
+                        fsl_package_read::BareSelectionFailure::NativeJoin(failure),
                     ))
                 }
             })?;
@@ -1614,7 +1625,7 @@ impl<'p> PackageModelInput<'p> {
 
     #[implements("FR-630-AC-13", "FR-940-AC-39", "FR-940-AC-76", "FR-940-AC-67")]
     #[implements("FR-940-AC-77")]
-    #[implements("FR-940-AC-80")]
+    #[implements("FR-940-AC-80", "FR-940-AC-85")]
     fn of_trace_input_for_refinements(
         request: TraceInputRequest<'p, '_>,
     ) -> Result<Self, PendingPackageForm> {
@@ -1638,16 +1649,16 @@ impl<'p> PackageModelInput<'p> {
         // is published. Supplied trace stamps keep their existing route.
         let unread = if let Some(refinements) = refinements {
             let budget = native_budget.as_deref_mut().ok_or_else(|| {
-                PendingPackageForm::World(fsl_package_read::BareSelectionFailure::Slot(
+                PendingPackageForm::World(Box::new(fsl_package_read::BareSelectionFailure::Slot(
                     fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
                         "protocol-refinement-input",
                         "the-original-native-budget-is-retained",
                     )),
-                ))
+                )))
             })?;
             package
                 .first_unread_protocol_refinement_form(refinements, None, budget)
-                .map_err(PendingPackageForm::World)?
+                .map_err(|original| PendingPackageForm::World(Box::new(original)))?
         } else if source_objects {
             package.first_unread_source_object_form()
         } else {
@@ -1683,16 +1694,16 @@ impl<'p> PackageModelInput<'p> {
         )?;
         if let Some(refinements) = refinements {
             let budget = native_budget.as_deref_mut().ok_or_else(|| {
-                PendingPackageForm::World(fsl_package_read::BareSelectionFailure::Slot(
+                PendingPackageForm::World(Box::new(fsl_package_read::BareSelectionFailure::Slot(
                     fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
                         "protocol-refinement-input",
                         "the-original-native-budget-is-retained",
                     )),
-                ))
+                )))
             })?;
             if let Some((form, node)) = package
                 .first_unread_protocol_refinement_form(refinements, Some(&model), budget)
-                .map_err(PendingPackageForm::World)?
+                .map_err(|original| PendingPackageForm::World(Box::new(original)))?
             {
                 return Err(PendingPackageForm::Form {
                     form,
@@ -1716,10 +1727,10 @@ impl<'p> PackageModelInput<'p> {
                         PendingPackageForm::TimedProjection(original)
                     }
                     fsl_package_read::TimedModelReadFailure::Stopped(original) => {
-                        PendingPackageForm::Preparation(original.into())
+                        PendingPackageForm::Preparation(Box::new(original.into()))
                     }
                     fsl_package_read::TimedModelReadFailure::Preparation(original) => {
-                        PendingPackageForm::Preparation(original)
+                        PendingPackageForm::Preparation(Box::new(original))
                     }
                 })?;
             preparation
@@ -1812,21 +1823,21 @@ impl<'p> PackageModelInput<'p> {
             )
             .map_err(|failure| match failure {
                 fsl_package_read::TaskInputRefusal::Preparation(original) => {
-                    PendingPackageForm::Preparation(original.into())
+                    PendingPackageForm::Preparation(Box::new(original.into()))
                 }
                 fsl_package_read::TaskInputRefusal::Graph(original) => {
-                    PendingPackageForm::Preparation(original.into())
+                    PendingPackageForm::Preparation(Box::new(original.into()))
                 }
                 fsl_package_read::TaskInputRefusal::Codec(original) => {
-                    PendingPackageForm::Preparation(original.into())
+                    PendingPackageForm::Preparation(Box::new(original.into()))
                 }
-                original => PendingPackageForm::Task(original),
+                original => PendingPackageForm::Task(Box::new(original)),
             })?;
         let task_input_refusals = if retain_task_input_refusals {
             task_input_refusals
         } else {
             if let Some((_, original)) = task_input_refusals.into_iter().next() {
-                return Err(PendingPackageForm::Task(original));
+                return Err(PendingPackageForm::Task(Box::new(original)));
             }
             Vec::new()
         };
@@ -1835,7 +1846,7 @@ impl<'p> PackageModelInput<'p> {
         // FR-322), in source order, as the source route lists them.
         let state_clauses = package
             .state_clause_declarations()
-            .map_err(PendingPackageForm::World)?
+            .map_err(|original| PendingPackageForm::World(Box::new(original)))?
             .into_iter()
             .map(|declaration| StateClauseEntry {
                 name: declaration.name,
@@ -1852,9 +1863,12 @@ impl<'p> PackageModelInput<'p> {
         // FR-411, FR-940: the `terminal` declarations by their admitted rows.
         let terminals = package
             .terminal_declarations_in(&world)
-            .map_err(PendingPackageForm::World)?;
+            .map_err(|original| PendingPackageForm::World(Box::new(original)))?;
+        let imported_clauses =
+            imported::prepare(package, &model, &world, &timed_keys, native_budget, cancel)?;
         Ok(Self {
             package,
+            imported_clauses,
             world: std::sync::Arc::new(world),
             model,
             model_selections,
@@ -2116,7 +2130,7 @@ impl<'p> PackageModelInput<'p> {
         Ok((clause, source))
     }
 
-    #[implements("FR-940-AC-82")]
+    #[implements("FR-940-AC-82", "FR-940-AC-84")]
     fn rebuild_hyper_clause(
         &self,
         claim: &OccurrenceKey,
@@ -2128,11 +2142,35 @@ impl<'p> PackageModelInput<'p> {
         ),
         PendingClauseForm,
     > {
+        let mut form = self.selected_hyper_form(claim)?;
+        fsl_semantics::source::PackageHyperForm::bind_populations(&mut form, &self.model);
+        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
+            .map_err(PendingClauseForm::Build)
+    }
+
+    /// Inspect the admitted form and its raw copy group before S3 classification.
+    #[cfg(feature = "test-support")]
+    pub fn hyper_clause_form(
+        &self,
+        claim: &OccurrenceKey,
+    ) -> Result<fsl_semantics::source::PackageHyperForm, PendingClauseForm> {
+        self.selected_hyper_form(claim)
+    }
+
+    #[implements("FR-940-AC-82", "FR-940-AC-84")]
+    fn selected_hyper_form(
+        &self,
+        claim: &OccurrenceKey,
+    ) -> Result<fsl_semantics::source::PackageHyperForm, PendingClauseForm> {
         // Strict admission checks visibility, which includes inherited names.
         // The fairness key must name the declaring owner itself.
-        let mut form = fsl_package_read::BarePackage::hyper_clause_form_with_owner_check(
+        fsl_package_read::BarePackage::hyper_clause_form_with_model(
             self.package,
             claim,
+            &self.model,
+            self.world.types(),
+            &self.operations,
+            || PendingClauseForm::Build(fsl_semantics::source::PackageClauseRefusal::Shape),
             |owner, name, charge| -> Result<(), PendingClauseForm> {
                 charge(1, 0)?;
                 let mut matches = 0_usize;
@@ -2149,10 +2187,7 @@ impl<'p> PackageModelInput<'p> {
                 }
                 Ok(())
             },
-        )?;
-        form.bind_populations(&self.model);
-        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
-            .map_err(PendingClauseForm::Build)
+        )
     }
 
     /// FR-940 "Package form of a state-graph claim": the state-graph claim

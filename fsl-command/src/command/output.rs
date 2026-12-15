@@ -17,10 +17,7 @@ use serde_json::Value;
 /// Construction stays inside the output adapter; callers can inspect or serialize it.
 #[derive(Debug, serde::Serialize)]
 #[serde(transparent)]
-pub struct NativeResult(
-    NativeResultDocument,
-    #[serde(skip)] Option<std::rc::Rc<()>>,
-);
+pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<()>>);
 
 /// Storage allocated under the original read owner before computation begins.
 /// Its unique preparation handle cannot be cloned or publicly constructed.
@@ -252,10 +249,7 @@ impl NativeResult {
         document: std::rc::Rc<OriginalAnalyzeDocument>,
         session: std::rc::Rc<()>,
     ) -> Self {
-        Self(
-            NativeResultDocument::Original(document),
-            Some(session),
-        )
+        Self(NativeResultDocument::Original(document), Some(session))
     }
 
     #[implements("FR-621-AC-42")]
@@ -715,6 +709,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     )]))
                 }),
         ),
+        RunCause::NativeJoinLimit { limit, .. } => (
+            types::Stage::Request,
+            types::Details::Object(super::package_read_limit_details(limit, None)),
+        ),
         RunCause::AnalyzeComposition(refusal) => match refusal.native_limit() {
             Some(limit) => (
                 types::Stage::PackageRead,
@@ -793,6 +791,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::NativeJoinLimit { limit, .. } => Some(limit.kind().catalog_cause()),
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {

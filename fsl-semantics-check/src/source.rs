@@ -32,10 +32,10 @@ pub use crate::check::{
     timed_interval_key, CheckedOperator, ClauseCheck,
 };
 pub use crate::check::{
-    has_existential_match, has_universal_match, hyper_universals, package_hyper_clause,
-    CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart, OperationContractClaim,
-    PackageAlignSkip, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier,
-    PackageMatchConjunct,
+    has_existential_match, has_universal_match, hyper_universals, package_argument_read,
+    package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart,
+    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct,
 };
 pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
 pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
@@ -53,9 +53,8 @@ pub use crate::check::{
 };
 pub use crate::check::{package_of_source_rows_with_funding, SourceRowFunding};
 pub use crate::check::{
-    package_schedule_claim, package_schedule_claim_with, package_task_mode_switch,
-    package_task_release, package_task_set, package_task_set_with, package_task_sets,
-    package_task_time_type_with, PackageTaskFunding, PackageTaskRefusal,
+    package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
+    package_task_sets, PackageTask, PackageTaskRefusal,
 };
 pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
 pub use crate::check::{AggregateComparison, AssemblyRefusal, PackageStateGraphForm};

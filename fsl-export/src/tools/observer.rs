@@ -60,7 +60,7 @@ pub(crate) fn observe_tlc(probed: &Probed, text: &str, obligations: &[String]) -
         module_path.file_name().unwrap_or_default().to_os_string(),
     ];
     let output = run(
-        &probed,
+        probed,
         &args,
         &sandbox,
         RunBounds {

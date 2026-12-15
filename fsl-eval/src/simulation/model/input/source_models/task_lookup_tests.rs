@@ -141,15 +141,16 @@ fn lookup<'a>(
 }
 
 fn stop(error: PendingPackageForm) -> CheckedTraversalBudgetError {
-    match error {
-        PendingPackageForm::Preparation(InputPreparationFailure::Stop(
-            InputPreparationStop::Native(original),
-        ))
-        | PendingPackageForm::Preparation(InputPreparationFailure::Graph(
+    let PendingPackageForm::Preparation(failure) = error else {
+        panic!("original native availability stop: {error:?}")
+    };
+    match *failure {
+        InputPreparationFailure::Stop(InputPreparationStop::Native(original))
+        | InputPreparationFailure::Graph(
             fsl_package_base::wire_id::NativeWireGraphError::Funding(InputPreparationStop::Native(
                 original,
             )),
-        )) => original,
+        ) => original,
         other => panic!("original native availability stop: {other:?}"),
     }
 }

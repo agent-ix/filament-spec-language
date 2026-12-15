@@ -5,7 +5,6 @@
 //! its own code; the two share only the data types (`ObligationIdentity`,
 //! `ClaimBinding`, `StateContext`).
 
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_exact::ObjectReference;
 use fsl_eval::automaton::{ContextActivation, ContextBinding, ContextRoot, StateContext};
 use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};

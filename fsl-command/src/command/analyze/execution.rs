@@ -9,7 +9,7 @@ use filament_contract_model::{CheckedPackageV2, ContractSourceV1};
 use fsl_analyze::analyze::document::{AnalyzeSelection, ItemSelection, SubjectSelection};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::provider::ProviderOptions;
-use fsl_foundation::SettingLimits;
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_package::{CheckedPackage, DependencyArtifact};
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
@@ -173,8 +173,14 @@ pub(super) mod outcome_read_tests {
     #[trace("FSpec-FR-833-AC-20")]
     fn normalize_keeps_the_typed_missing_stream_from_an_applicable_result() {
         let mut run = actual_missing_stream_run();
-        assert_eq!(run.document["items"][0]["result"], "proved", "{}", run.document);
-        assert!(run.document["items"][0].get("load_buffering_diagnostics").is_some());
+        assert_eq!(
+            run.document["items"][0]["result"], "proved",
+            "{}",
+            run.document
+        );
+        assert!(run.document["items"][0]
+            .get("load_buffering_diagnostics")
+            .is_some());
         run.document["items"][0]
             .as_object_mut()
             .unwrap()
@@ -348,12 +354,17 @@ impl<'a> AnalyzeInputs<'a> {
 
     #[ix_trace_rs::string_edge]
     #[implements("FR-621-AC-34")]
+    #[implements("FSpec-FR-331-AC-77")]
     pub(super) fn validate_reached_limit(
         &self,
         request: &serde_json::Value,
         reached: &fsl_replay::planner::LimitFacts,
         provider: &fsl_route::BackendDescriptor,
+        search: bool,
     ) -> Result<(), super::persisted::AnalyzeReadError> {
+        if reached.setting == Setting::ModelCheckSpillMemoryCeilingBytes.name() {
+            return validate_spill_ceiling(&self.limits, search, reached.value);
+        }
         let expected = ["check", "temporal", "hybrid", "probabilistic"]
             .iter()
             .find_map(|family| {
@@ -502,7 +513,13 @@ impl<'a> AnalyzeInputs<'a> {
                 bytes,
             })
             .collect();
-        let settings = meaning_settings(&self.limits)
+        // Both the typed search option and its caller override use the
+        // original dedicated field. Equal effective searches have one key.
+        let mut settings = meaning_settings(&self.limits);
+        let spill = settings
+            .remove(Setting::ModelCheckSpillMemoryCeilingBytes.name())
+            .map(|bytes| bytes.to_string());
+        let settings = settings
             .into_iter()
             .map(|(name, value)| (name, value.to_string()))
             .collect();
@@ -522,14 +539,14 @@ impl<'a> AnalyzeInputs<'a> {
             .iter()
             .map(DeclaredMeaning::selected)
             .collect();
-        let fingerprint = self
-            .limits
-            .model_check_search
-            .fingerprint
-            .map(|fingerprint| Fingerprint {
-                bits: fingerprint.bits.get(),
-                seed: fingerprint.seed.to_hex(),
-            });
+        let fingerprint =
+            self.limits
+                .effective_model_check_search()
+                .fingerprint
+                .map(|fingerprint| Fingerprint {
+                    bits: fingerprint.bits.get(),
+                    seed: fingerprint.seed.to_hex(),
+                });
         let subject = self.subject.canonical_subject(max_bytes)?;
         let memory = self
             .subject
@@ -568,11 +585,7 @@ impl<'a> AnalyzeInputs<'a> {
             require_certified: self.effective_certification
                 == CertificationPolicy::RequireCertified,
             fingerprint,
-            spill: self
-                .limits
-                .model_check_search
-                .spill_memory_ceiling_bytes
-                .map(|bytes| bytes.to_string()),
+            spill,
             subject: &subject,
             memory,
             invocation,
@@ -740,6 +753,7 @@ struct Meaning<'a> {
 }
 
 #[implements("FR-620-AC-19")]
+#[implements("FR-621-AC-34")]
 fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
     let mut settings: BTreeMap<_, _> = fsl_replay::AccountingLimits(limits.subject.meter)
         .bounds()
@@ -777,11 +791,41 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
         ),
     ]);
     for setting in fsl_analyze::analyze::ENGINE_SETTINGS {
-        if let Some(bound) = limits.engines.get(setting) {
+        let bound = match setting {
+            Setting::ModelCheckSpillMemoryCeilingBytes => {
+                limits
+                    .effective_model_check_search()
+                    .spill_memory_ceiling_bytes
+            }
+            _ => limits.engines.get(setting),
+        };
+        if let Some(bound) = bound {
             settings.insert(setting.name(), bound);
         }
     }
     settings
+}
+
+/// Only the original declaration and route establish an applicable search.
+#[implements("FR-621-AC-34", "FSpec-FR-331-AC-77")]
+fn validate_spill_ceiling(
+    limits: &AnalyzeLimits,
+    search: bool,
+    reached: u64,
+) -> Result<(), super::persisted::AnalyzeReadError> {
+    use super::persisted::AnalyzeReadError;
+    if !search {
+        return Err(AnalyzeReadError::Unsupported("/items/request"));
+    }
+    // Spill is caller-owned. In-memory search cannot reach a spill ceiling.
+    if limits
+        .effective_model_check_search()
+        .spill_memory_ceiling_bytes
+        != Some(reached)
+    {
+        return Err(AnalyzeReadError::Context("/items/record/cause/value"));
+    }
+    Ok(())
 }
 
 impl Encode for DeclaredMeaning<'_> {
@@ -859,6 +903,45 @@ impl Encode for Meaning<'_> {
         }
         writer.end_array()?;
         writer.end_object()
+    }
+}
+
+#[cfg(test)]
+mod spill_ceiling_tests {
+    use super::super::persisted::AnalyzeReadError;
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-34")]
+    fn spill_ceiling_must_match_the_effective_search_even_when_absent() {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let check = |limits: &AnalyzeLimits, value| validate_spill_ceiling(limits, true, value);
+        assert!(matches!(
+            check(&limits, 37),
+            Err(AnalyzeReadError::Context("/items/record/cause/value"))
+        ));
+        limits.model_check_search.spill_memory_ceiling_bytes = Some(37);
+        check(&limits, 37).unwrap();
+        assert!(limits
+            .engines
+            .set(Setting::ModelCheckSpillMemoryCeilingBytes, 1024));
+        assert!(matches!(
+            check(&limits, 37),
+            Err(AnalyzeReadError::Context("/items/record/cause/value"))
+        ));
+        check(&limits, 1024).unwrap();
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34", "FSpec-FR-331-AC-77")]
+    fn spill_ceiling_requires_an_admitted_state_search() {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.model_check_search.spill_memory_ceiling_bytes = Some(37);
+        assert!(matches!(
+            validate_spill_ceiling(&limits, false, 37),
+            Err(AnalyzeReadError::Unsupported("/items/request"))
+        ));
     }
 }
 

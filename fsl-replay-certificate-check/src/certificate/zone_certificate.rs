@@ -38,8 +38,8 @@
 //!    instances (the admission instance), and `admitted` walks that; no
 //!    component, fairness or non-Zeno reading counts its nodes.
 //!
-//! The first failure is the rejection. A node no edge reaches from an
-//! initial node is read nowhere and checked for nothing.
+//! The first failure is the rejection. An unreached node has no coverage
+//! obligation. Its edges still cannot assert unreproduced clock bindings.
 //!
 //! Coverage is read under the aLU simulation with the certificate's
 //! bounds; for the deadlock-freedom item under the aM bisimulation
@@ -80,6 +80,7 @@
 //! read on concrete steps alone; and `admitted` starts at a positioned
 //! initial node of the certificate's `initials` (FSpec FR-418).
 
+mod bindings;
 mod divergence;
 mod identity;
 pub mod retention;
@@ -1881,6 +1882,7 @@ impl<O> Checker<'_, '_, O> {
 
     // Not named `check`: CK-1's checked-input gate reads any `.check(..)`
     // call in a stage crate as the S3 stage constructor (TC-745).
+    #[implements("FR-245-AC-20")]
     fn verify(
         &mut self,
         limits: CertificateCheckLimits,
@@ -1921,9 +1923,7 @@ impl<O> Checker<'_, '_, O> {
         };
         for node in 0..self.certificate.nodes.len() {
             self.poll()?;
-            if let Some(rejection) = self.refinement_failures.remove(&node) {
-                return Err(Halt::Verdict(ZoneCertificateVerdict::Rejected(rejection)));
-            }
+            self.check_edge_bindings(node)?;
             if self.states[node].is_some() {
                 self.node(node, &divergent)?;
             }
@@ -3837,18 +3837,6 @@ impl<O> Checker<'_, '_, O> {
                             break;
                         }
                     }
-                }
-            }
-            for index in self.leaving[node].clone() {
-                // A death edge the recomputation does not derive is not
-                // justified: the checker never takes a candidate's death
-                // from the certificate.
-                if matches!(
-                    certificate.edges[index].silent,
-                    Some(SilentMove::Dies { .. })
-                ) && self.covers[index].is_none()
-                {
-                    return reject(CertificateRule::SuccessorsDiffer, at_edge(index));
                 }
             }
             self.successors[node] = Some(successors);

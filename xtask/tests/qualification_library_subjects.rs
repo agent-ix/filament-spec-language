@@ -201,6 +201,7 @@ fn qualify_with_host(fspec: &Path, corpus: &Path, capabilities: &[&str], host: &
     }
     let execution = fsl_qualification::qualify::execute_with_analysis(
         &fsl_qualification::qualify::QualifyInputs {
+            cancel: None,
             fspec: fspec.to_path_buf(),
             operands,
             matrix: None,
@@ -258,6 +259,7 @@ fn every_pinned_fixture_subject_is_claimed_or_out_of_scope() {
     for (consumer, operation) in [
         ("tool", "prove"),
         ("tool", "analyze"),
+        ("tool", "export-bindings"),
         ("language", "export"),
     ] {
         assert_eq!(subject_scope(consumer, operation), SubjectScope::Handled);

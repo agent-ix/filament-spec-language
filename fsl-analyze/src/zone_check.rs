@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Facade for EN-6 zone checking, implemented by `fsl-engine-zone`.
 
-pub(crate) use fsl_engine_zone::zone_check::dbm;
 pub use fsl_engine_zone::zone_check::manifest;
 pub(crate) use fsl_engine_zone::zone_check::state_graph_certificate;
 pub use fsl_engine_zone::zone_check::{
@@ -20,9 +19,7 @@ pub use fsl_engine_zone::zone_check::{
     ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest, ZoneReduction, ZoneStats, ZoneStop,
     ZoneUndecided,
 };
-pub(crate) use fsl_engine_zone::zone_check::{
-    check_timed_refinement_retaining_systems, TimedRefinementRun,
-};
+pub(crate) use fsl_engine_zone::zone_check::check_timed_refinement_retaining_systems;
 
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::{
@@ -35,6 +32,7 @@ use ix_trace_rs::implements;
 /// witness (start, path and divergent target: the wire carries no target, so
 /// a changed one shows only in the decoded value) or respelling. Transitions
 /// are equal by wire spelling, never structurally.
+#[cfg(test)]
 #[implements("FSpec-FR-418-AC-14")]
 pub(crate) fn read_back_unchanged(
     built: &StoredZoneCertificate<OccurrenceKey>,
@@ -47,7 +45,7 @@ pub(crate) fn read_back_unchanged(
 /// Reads the emitted task certificate with genuine source clock identities.
 /// Its LU bounds, guard fragments, delay edges and admission witness must all
 /// survive the round trip unchanged before the independent check runs.
-#[implements("FSpec-FR-418-AC-14")]
+#[implements("FSpec-FR-418-AC-14", "FSpec-FR-418-AC-23")]
 pub(crate) fn read_back_unchanged_with_source(
     built: &StoredZoneCertificate<OccurrenceKey>,
     identity: serde_json::Value,
@@ -64,7 +62,7 @@ fn read_back(
     claim: &OccurrenceKey,
     source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
 ) -> Option<(serde_json::Value, ZoneCertificate<OccurrenceKey>)> {
-    let checked = read_stored_certificate(&built).ok()?;
+    let checked = read_stored_certificate(built).ok()?;
     let wire = match source {
         Some(source) => checked.to_wire_with_source(identity.clone(), source),
         None => checked.to_wire(identity.clone()),

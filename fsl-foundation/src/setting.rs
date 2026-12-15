@@ -82,7 +82,7 @@ macro_rules! settings {
             }
 
             /// The published default FR-255's tables give the setting, or
-            /// `None` for a row whose value the caller must supply.
+            /// `None` when the setting has no published numeric default.
             #[must_use]
             #[implements("FR-255-AC-6", "FR-255-AC-15", "FR-255-AC-27")]
             pub const fn default_bound(self) -> Option<u64> {
@@ -184,6 +184,7 @@ settings! {
     ModelCheckMaxLiveInstances => "model_check.max_live_instances", "EN-1 protocol subjects", NodeCount, Some(3);
     ModelCheckMaxStoreBuffer => "model_check.max_store_buffer", "EN-1 weak memory", NodeCount, Some(4);
     ModelCheckMaxMessages => "model_check.max_messages", "EN-1 weak memory", NodeCount, Some(4);
+    ModelCheckSpillMemoryCeilingBytes => "model_check.spill_memory_ceiling_bytes", "EN-1 resident frontier and seen-set memory ceiling", InputBytes, None;
     ExpansionMaxCandidates => "expansion.max_candidates", "model-subject expansion", NodeCount, Some(200_000);
     MonitorMaxWindowValues => "monitor.max_window_values", "monitor window aggregates", NodeCount, Some(1_048_576);
     MonitorRetainedPositions => "monitor.retained_positions", "monitor evidence retention", NodeCount, Some(1_048_576);
@@ -292,6 +293,7 @@ impl Setting {
     /// `model_check.witness_samples` and `exact_prob.max_witness_paths`, whose
     /// owners give 0 a meaning. The settings operation refuses 0 for it.
     #[must_use]
+    #[implements("FR-255-AC-12")]
     pub const fn is_positive_count(self) -> bool {
         match self {
             Self::ModelCheckWitnessSamples | Self::ExactProbMaxWitnessPaths => false,
@@ -304,6 +306,7 @@ impl Setting {
             | Self::ModelCheckMaxLiveInstances
             | Self::ModelCheckMaxStoreBuffer
             | Self::ModelCheckMaxMessages
+            | Self::ModelCheckSpillMemoryCeilingBytes
             | Self::ExpansionMaxCandidates
             | Self::SimulationMaxSteps => true,
             _ => self.is_item_engine_setting(),
@@ -758,6 +761,7 @@ mod tests {
             ("model_check.max_live_instances", Some(3)),
             ("model_check.max_store_buffer", Some(4)),
             ("model_check.max_messages", Some(4)),
+            ("model_check.spill_memory_ceiling_bytes", None),
             ("expansion.max_candidates", Some(200000)),
             ("monitor.max_window_values", Some(1048576)),
             ("monitor.retained_positions", Some(1048576)),

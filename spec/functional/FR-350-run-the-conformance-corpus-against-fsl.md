@@ -64,6 +64,9 @@ their outcomes against the corpus oracle.
 - The corpus, read from the location the caller names (the FSpec
   repository's published corpus). The runner reads the corpus in place.
 - An optional capability scope (FR-351).
+- The caller's optional cancellation handle. The public field
+  `QualifyInputs<'a>::cancel: Option<&'a Cancel>` replaces `_marker`.
+  `QualifyInputs::new` defaults it to `None`.
 - Resource limits for each vector: the stage limits (FR-096) and the
   evaluation budget the compiler and runtime already take, each with its
   published default, each raisable by the caller.
@@ -88,7 +91,7 @@ the entry point a caller of that subject uses:
 | Consumer type | FSL subject | Entry point |
 | --- | --- | --- |
 | `language` | the compiler (S0 to S4 and the checked package) | `compile` |
-| `runtime` | the reference runtime, native analysis and the replay facade | `run`, `analyze`, `replay` |
+| `runtime` | the reference runtime, incremental monitor, native analysis and replay facade | `run`, `monitor`, `analyze`, `replay` |
 | `tool` | the formatter, native analysis and the prove route | `format`, `analyze`, `prove` |
 | `tool` (protocol analysis projection) | one public native local-projection or realizability outcome | `protocol-analysis` |
 | `tool` (recording analysis projection) | public native recording outcomes from source or an admitted package | `recording-analysis` |
@@ -98,6 +101,7 @@ the entry point a caller of that subject uses:
 | `tool` (protocol refinement) | native check and actual typed replay on source or admitted package | `protocol-refinement` |
 | `tool` (linked semantic assembly) | public model-input assembly across independently named source packages | `linked-assembly` |
 | `tool` (concrete syntax) | the public lossless parser's round trip and recovery ownership | `parse-cst` |
+| `tool` (implementation bindings) | the public per-item abstraction binding export | `export-bindings` |
 | `language` (export) | the explicit-export route | `export` |
 
 FSL reads capability applicability from each
@@ -140,13 +144,40 @@ subject does not run does not cause that stage to run. Evaluation budgets
 retain the subject's accounting contract, including any override the
 FR-255 settings operation defines.
 
+### Qualification cancellation
+
+The runner SHALL use the caller's original handle throughout the request.
+When none is supplied, it SHALL use one fresh handle for the invocation.
+It SHALL check that handle immediately before dispatching each selected
+vector and again on return from each adapter, including the last, before
+publishing any outcome. Every adapter calling an operation that accepts
+cancellation SHALL pass through that same handle for checks during the
+operation.
+
+For compilation (including linked compilation), CST parsing and formatting,
+strict result reading, the refinement gate and corpus admission, the public
+entries take no handle. These operations observe cancellation at the vector
+boundaries only. The same boundary checks cover local projection and
+comparison and steps without a handle such as model input preparation,
+replay request decoding and staging.
+
+On observing cancellation, the runner SHALL stop qualification with
+`Error::Cancelled(fsl_replay::CancelCause)` carrying the original cause from
+the handle, category `Code::Qualification` and exit 2. Its message SHALL
+identify cancellation explicitly. It SHALL return no verdict, coverage
+report or partial output, even when earlier vectors completed. This is a
+runner error outside vector settlement.
+
 ### FSL public-operation adapters
 
 The corpus and its adapter encodings are defined by FSpec FR-336 (AC-4 to
 AC-8). FSL SHALL consume the input adapters applicable to its public
 operations under that contract and invoke only the corresponding FSL public
-operations: `compile` (FR-027), `format` (FR-003), `run` (FR-100) and
-`analyze` (FR-620/FR-621) and `replay` (FR-071/FR-098). FSL adds no product request wire or corpus-owned
+operations: `compile` (FR-027), `format` (FR-003), `run` (FR-100), `monitor` (FR-644),
+`analyze` (FR-620/FR-621), `replay` (FR-071/FR-098), and per-item
+`export-bindings` (FR-307). The binding export does not replace the
+`language/export` explicit-export route or Driver-owned `tool/generate`.
+FSL adds no product request wire or corpus-owned
 encoding. Textual operation, disposition, argument, domain and witness tags
 are read at the declared shared string-edge intake boundaries. Witness tags
 and record-slot tags are decoded once into transient typed traversal state;
@@ -297,6 +328,49 @@ A missing linked member SHALL retain the owning typed refusal and original
 source region; it SHALL NOT bind to an equal-named member from another package.
 Reordering independent source and model rows SHALL preserve each binding. This
 route adds no compile, package or model wire.
+
+### Incremental monitor input
+
+The `runtime` / `monitor` adapter covers the self-contained, itemless clause
+streams of the published V1-RUN-004 pair. For this input mode the runner
+SHALL invoke FR-644's public incremental `command::monitor` with the effective
+caller limits and cancellation handle. Neither Driver target preparation
+nor provider negotiation is required. Selection follows FR-351's existing
+`runtime` rules. Applicability solely to the `monitor` consumer remains
+outside FSL's default scope. The `runtime` / `run` batch route remains separate.
+
+Under FSpec FR-311 the runner SHALL use exactly one listed `source` (the
+program named by the request), one listed `input` (the original
+`native-monitor/1` request) and one listed `bytes` file (the exact JSONL
+stream fed to the monitor). The stream supplies input only. The runner
+SHALL preserve the original request, source and stream bytes. A schema
+violation in the file roles or expected disposition SHALL refuse the corpus
+under FR-353-AC-4 before any vector executes.
+
+For a schema-valid vector the runner SHALL check the listed inputs before
+calling the monitor. A batch `request.records` member, a Driver-prepared
+`request.target` or provider-routed `request.items` SHALL settle that vector
+as `tool-failure` with cause `corpus-decode` at the corresponding JSON
+pointer, even when the target or items are valid for a different host.
+The runner SHALL neither substitute a host or negotiator nor fall back to
+another operation. An unlisted dependency SHALL give the same vector
+failure at the referring member, identifying the record index for a stream
+reference. The runner SHALL NOT open the unlisted file. An unreadable listed
+file SHALL give `tool-failure` with cause `input-io` naming the file.
+None of these vector failures invokes the monitor or prevents execution
+of a valid sibling. A record-local FR-644 refusal during monitoring SHALL
+remain an event at its original index with the monitor's continuation
+behavior.
+
+The expected disposition SHALL be `value` with exactly two value members.
+`exit_code` is this vector's integer command exit from 0 through 255.
+`jsonl` is the original UTF-8 output, with zero or more canonical
+`filament.monitor-event/1` documents in emission order followed by one
+canonical `filament.monitor-summary/1` document. Each document occupies one
+line ending in LF, including the summary. The runner SHALL compare the
+actual exit and every byte of the output against those members without
+parsing and re-encoding the output or normalizing line endings. A
+record-local refusal can accompany exit 0.
 
 ### Native batch monitor input
 
@@ -607,7 +681,7 @@ settle the vector by the first of these, in this order, that holds:
 
 The runner SHALL settle each vector independently: a `tool-failure`,
 `incomplete` or `failed` vector SHALL change no other vector's outcome, and
-the runner SHALL continue with the next vector.
+the runner SHALL continue with the next vector unless the request is cancelled.
 Each vector SHALL start with fresh resource accounting at its effective
 limits; a previous vector's consumption cannot reduce its remaining budget.
 
@@ -637,6 +711,7 @@ For a `passed` vector, settlement and determinism use these representations:
 | Entry point | Value compared with `expected.value` for settlement | Output bytes compared between repeated executions for determinism |
 | --- | --- | --- |
 | `compile` | the encoded checked package | the encoded checked package |
+| `monitor` | the command exit and exact UTF-8 JSONL output under FSpec FR-311 | the original event and summary bytes including every LF |
 | `run` | the typed result defined by its public entry point, including the complete specialized value above when selected | the public document returned by that operation: its [FR-286](FR-286-serialize-every-outcome-as-one-json-outcome-document.md) outcome document or its complete specialized document |
 | `replay` | the FR-323 `{"results":[one FR-072 result]}` envelope mapped from the typed FR-072 `ReplayResult` | the raw FR-286 outcome-document bytes |
 | `format` | the formatted text | the formatted text |
@@ -804,6 +879,12 @@ retain the per-vector oracle settlements defined above.
 | FR-350-AC-66 | A `tool/protocol-analysis` vector selecting one local projection reaches the public native analysis operation and compares its result label, counterexample kind, deciding element, decimal trace position and settlement cause as specified above. Independently authored positive, refuted and horizon cases retain their distinct results. Changing an expected witness position makes the vector and capability failed. A missing or duplicate request, more than one requested item, an item kind outside the two protocol-analysis kinds, or an unlisted reference is a corpus-decode tool failure before host execution. | Test |
 | FR-350-AC-67 | A `tool/protocol-analysis` realizability vector compares the same public item projection for independently authored positive, refuted and horizon cases. The request preserves the distinct JSON-encoded strings `null` and `[]` in its realizability-only `options.role_knowledge` and `options.environment`; it neither adds these options to local projection nor substitutes default premises. Changing an expected counterexample kind or cause makes comparison failed. | Test |
 | FR-350-AC-68 | A `tool/parse-cst` vector over a complete source with retained trivia reports byte-identical round trip, recovered false and valid recovery loci. Removing its final closing brace preserves byte-identical round trip, reports recovered true and retains valid recovery loci. Foreign source ownership, an inverted range or a range beyond input bytes makes recovery_loci_valid false. Changing expected recovered or recovery_loci_valid makes the vector and capability failed. Multiple source inputs fail as corpus-decode, and fatal source or limit diagnostics retain the public parser's typed result. | Test |
+| FR-350-AC-81 | A tool/export-bindings vector selects through the shared subject table and ordinary applicability/scope path, compiles its one listed source and listed Semantic IR models under the original effective CallerLimits with one operation-local cancellation token shared across the stages, decodes its one listed input as an ordered array of the shared OccurrenceWire type, and invokes FR-307's production export once for those occurrences. The complete compared items retain request order, original occurrence identities, all bound keys and lexical binding values, or the original missing_declaration/missing-name refusal with every unbound key and owning model. ConfigVersion bump and ParentOrder are both bound with the object/population relation; the object-only relation preserves bump's binding while refusing only ParentOrder's exact population. A source-checked Updated postcondition with an object-only relation refuses with population then operation frame, both owning model identities and no partial bindings; dropping either missing entry or reversing them fails comparison. Its fully bound companion retains the frame's declaring package/type, operation, function, receiver and parameter mappings; mutating a lexical value while retaining bound status fails comparison. Repeated, reordered and unknown selectors preserve independent sibling results; an element-free item is bound with no bindings. Complete independently authored expected values pass ordinary vector and capability settlement; mutating an expected binding, key, model owner or occurrence fails both settlements with unchanged outer status. Executable-pair coverage includes this pair while language/export and tool/generate retain their separate boundaries. Malformed selector wires, duplicate JSON members, ambiguous source/input files and unsafe or unlisted files refuse through the existing corpus intake. Source/check/emission failures keep their original typed outcome, and internal export faults remain tool failures. This adapter emits no implementation code and claims no backend execution. | Test |
+| FR-350-AC-82 | The two published V1-RUN-004 vectors execute through the incremental monitor with the original listed inputs and effective limits. The positive stream settles Reaches true and Never false at step 3 with exit 10. The refusal stream exits 0 with record index 4 refused, five records, one refusal and two covered positions. Both match their own complete output including the summary and its LF. | Test |
+| FR-350-AC-83 | A missing, duplicate or additional file role fails corpus preflight with the validator instance path, exit 2, no vector execution and no verdict. In separate schema-valid cases a batch records member, a valid inline target with monitor.max_activations supplied and valid inline provider items yield vector tool-failure with cause corpus-decode at /request/records, /request/target and /request/items respectively. An unlisted request or stream dependency yields corpus-decode at the referring member, including the stream record index where applicable, even if the file exists. An unreadable listed file yields input-io naming the file. Each vector failure skips the monitor for that vector and leaves a valid sibling executing and passing. AC-82's record refusal instead remains a monitor event. Monitor-only selection under FR-351 and runtime/run batch execution are unchanged. | Test |
+| FR-350-AC-84 | Independently changing the expected exit, removing, adding, reordering or mutating an output line, or losing the final LF prevents a match. A schema-valid mismatch settles failed. Preflight rejects an invalid disposition, missing or additional result member, non-integer or out-of-range exit, or non-string, empty, CR-containing or unterminated expected stream. | Test |
+| FR-350-AC-85 | A handle tripped before dispatch of a selected operation without a cancellation parameter executes no vector. Cancellation at a vector boundary prevents the next dispatch, and cancellation on return from the last vector suppresses the completed results. Each returns Error::Cancelled with the original cause, Code::Qualification, exit 2 and a message identifying cancellation, with no verdict, report or partial output. | Test |
+| FR-350-AC-86 | In separate runs, tripping the supplied handle during incremental monitoring and during a second cancellable adapter stops the active operation through that handle. Each qualification returns Error::Cancelled with the original cause, Code::Qualification, exit 2 and a message identifying cancellation, with no verdict, report or partial output. | Test |
 
 
 | FR-350-AC-69 | A tool/linked-protocol vector compiles its original native source array and reads the emitted package using evidence from its listed models. Its ordered protocol/role projection retains the original model_member package and node strings. A missing role type retains the typed refusal's role, context, source owner and byte region. Reordering source/model listings preserves ownership; substituting an expected foreign package or member fails comparison. | Test |

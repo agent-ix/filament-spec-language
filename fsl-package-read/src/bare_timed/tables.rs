@@ -7,6 +7,12 @@ use fsl_semantics::source::TimedModelDraft;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
+type TimedPlaceTables = (
+    Vec<filament_exact::NodeKey>,
+    BTreeMap<CheckedNodeId, ClockId>,
+    BTreeSet<CheckedNodeId>,
+);
+
 impl BarePackage<'_> {
     #[implements("FR-940-AC-6", "FR-940-AC-29")]
     pub(super) fn timed_source(
@@ -104,14 +110,7 @@ impl BarePackage<'_> {
         root: &TimedModelNodes,
         model: &TimedModelDraft,
         declarations: &ClockDeclarations,
-    ) -> Result<
-        (
-            Vec<filament_exact::NodeKey>,
-            BTreeMap<CheckedNodeId, ClockId>,
-            BTreeSet<CheckedNodeId>,
-        ),
-        BareTimedModelFailure,
-    > {
+    ) -> Result<TimedPlaceTables, BareTimedModelFailure> {
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let mut places = Vec::new();
         let mut place_clocks = std::collections::BTreeMap::new();

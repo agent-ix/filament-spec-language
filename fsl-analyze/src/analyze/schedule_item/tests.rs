@@ -48,6 +48,30 @@ fn schedule() -> CheckedSchedule {
     checked_schedule(&subject())
 }
 
+#[trace("FR-248-AC-6")]
+#[test]
+fn unexpected_terminal_retention_message_omits_debug_payload() {
+    let refusal = super::super::AnalyzeRefusal::ClosedFormRetentionInvariant {
+        subject: Box::new(subject()),
+        terminal: Box::new(TerminalValue::Tested),
+        miss: None,
+        accounting: Box::new(Err(
+            fsl_replay::outcome::accounting::AccountingError::OutputOwnerRequired,
+        )),
+    };
+    let document = refusal.document_for(fsl_replay::Operation::Analyze);
+    let message = document.diagnostics()[0].message();
+    assert!(
+        message.contains("terminal outcome that does not represent a stop"),
+        "{message}"
+    );
+    assert!(!message.contains("Tested"), "{message}");
+    assert!(
+        !message.contains('{') && !message.contains('}'),
+        "{message}"
+    );
+}
+
 fn owner(bytes: u64) -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
         work_units: 1024,

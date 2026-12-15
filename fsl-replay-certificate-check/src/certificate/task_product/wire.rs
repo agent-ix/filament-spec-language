@@ -8,10 +8,10 @@
 //! certificate's `malformed` rule at the `task_product` member. It checks
 //! wire shape only; recomputing the product is the checker's work.
 
-use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use filament_canonical::Limits;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -22,11 +22,10 @@ use super::{
 };
 use crate::certificate::closure::CertificateRejection;
 use crate::certificate::{CertificateLocus, CertificateRule};
-use fsl_replay_base::reference_codec::TaskProductWireError;
 use crate::reference_codec::TaskProductReferenceError;
 use crate::shared_wire::{RationalObject, TransitionIdentity, WireDefect, WireDefectKind};
 use crate::task_transition::{action_name, ACTIONS};
-use crate::TaskTransitionAction;
+use fsl_replay_base::reference_codec::TaskProductWireError;
 
 mod resources;
 pub(crate) use resources::WireResources;
@@ -37,7 +36,7 @@ pub use crate::task_transition::{TaskProductShapeReason, TaskProductShapeRefusal
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
 
 /// The byte bound of one transition-identity text.
-const IDENTITY_LIMITS: Limits = Limits::new(1 << 20);
+pub(crate) const IDENTITY_LIMITS: Limits = Limits::new(1 << 20);
 
 /// The certificate rejection of a [`TaskProductShapeRefusal`].
 #[allow(
@@ -149,14 +148,6 @@ pub(crate) fn integer(value: &Value, pointer: &str) -> Result<Integer, TaskProdu
         .or_else(|_| refuse(pointer, TaskProductShapeReason::NotCanonical))
 }
 
-fn positive_integer(value: &Value, pointer: &str) -> Result<Integer, TaskProductShapeRefusal> {
-    let value = integer(value, pointer)?;
-    if value.is_zero() || value.is_negative() {
-        return refuse(pointer, TaskProductShapeReason::NotCanonical);
-    }
-    Ok(value)
-}
-
 /// Whether two source transitions have one wire spelling. The FR-331 wire
 /// carries an operation as one string, the declaration identity text or a name
 /// (FR-120), so a transition read from a certificate equals the checker's own
@@ -214,13 +205,13 @@ pub(crate) fn shared_defect(pointer: &str, defect: WireDefect) -> TaskProductSha
     }
 }
 
-/// A source transition identity, its receiver and arguments checked against
-/// FSpec's `TypedValue`.
+/// A source transition identity. Only direct arguments can bind clock places.
+#[implements("FSpec-FR-418-AC-23")]
 pub(crate) fn source_transition(
     value: &Value,
     pointer: &str,
 ) -> Result<ModelTransition, TaskProductShapeRefusal> {
-    TransitionIdentity::read_within(value, IDENTITY_LIMITS, true)
+    TransitionIdentity::read_source_within(value, IDENTITY_LIMITS)
         .map(|identity| identity.into_model())
         .map_err(|defect| shared_defect(pointer, defect))
 }

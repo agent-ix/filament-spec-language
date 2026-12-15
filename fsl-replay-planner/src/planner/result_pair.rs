@@ -396,11 +396,8 @@ fn is_slot_value(value: &str) -> bool {
 
 fn validate_outcome_payload(outcome: &str, member: &str, payload: &Value) -> bool {
     if member == "cause" {
-        match payload.get("type").and_then(Value::as_str) {
-            Some("premise-unproved" | "transfer-not-preserving" | "proof-not-certified") => {
-                return validate_planner_only_cause(outcome, payload);
-            }
-            _ => {}
+        if let Some("premise-unproved" | "transfer-not-preserving" | "proof-not-certified") = payload.get("type").and_then(Value::as_str) {
+            return validate_planner_only_cause(outcome, payload);
         }
     }
     let mut entry = serde_json::json!({

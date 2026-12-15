@@ -51,6 +51,9 @@ use crate::reader_protocol_projection::{
 #[path = "bare_term_aggregate.rs"]
 mod aggregate;
 
+mod imported;
+pub use imported::{BareImportedOperationClause, ImportedClauseFailure};
+
 #[path = "bare_term/interval_conversion.rs"]
 mod interval_conversion;
 pub(crate) use interval_conversion::checked_interval;

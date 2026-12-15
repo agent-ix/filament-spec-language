@@ -813,11 +813,7 @@ where
     )?;
 
     let settled = &mut record.0;
-    restore_native_protocol_accounting(
-        settled,
-        accounting,
-        finalizer.accounting_handed_off,
-    );
+    restore_native_protocol_accounting(settled, accounting, finalizer.accounting_handed_off);
     Ok(record)
 }
 
@@ -2508,43 +2504,46 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
 
 /// Classify the original dependency-input refusal after its native owner has
 /// attached the diagnostic from the same cumulative ledger that refused it.
-#[implements("FR-630-AC-13", "FR-940-AC-76")]
+#[implements("FR-630-AC-13", "FR-940-AC-76", "FR-531-AC-69")]
 fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Refusal {
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_replay::ProtocolSystemsRefusal;
+    let native_refusal = |failure: &fsl_package_base::NativeJoinFailure| match failure.limit() {
+        Some(limit) => {
+            let detail = limit
+                .catalog_fields()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
+                .collect();
+            Refusal::failed_with_detail(limit.catalog_code(), detail)
+        }
+        None => Refusal::Failed(BROKEN),
+    };
     match refusal {
         ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
+            PendingPackageForm::ImportedUse(failure) => Refusal::Failed(failure.catalog_code()),
             PendingPackageForm::Preparation(failure) => preparation_refusal(failure),
-            PendingPackageForm::Task(fsl_package::TaskInputRefusal::Preparation(stop)) => {
-                preparation_refusal(
+            PendingPackageForm::Task(failure) => match failure.as_ref() {
+                fsl_package::TaskInputRefusal::Preparation(stop) => preparation_refusal(
                     &fsl_package::input_preparation::InputPreparationFailure::Stop(*stop),
-                )
-            }
-            PendingPackageForm::Task(fsl_package::TaskInputRefusal::Graph(
-                fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
-            )) => preparation_refusal(
-                &fsl_package::input_preparation::InputPreparationFailure::Stop(*stop),
-            ),
-            PendingPackageForm::Task(
-                fsl_package::TaskInputRefusal::Graph(_) | fsl_package::TaskInputRefusal::Codec(_),
-            ) => Refusal::Failed(BROKEN),
-
-            PendingPackageForm::Task(fsl_package::TaskInputRefusal::Native(failure))
-            | PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure))
-            | PendingPackageForm::Reward(fsl_package::BareSelectionFailure::NativeJoin(failure)) => {
-                match failure.limit() {
-                    Some(limit) => {
-                        let detail = limit
-                            .catalog_fields()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
-                            .collect();
-                        Refusal::failed_with_detail(limit.catalog_code(), detail)
-                    }
-                    None => Refusal::Failed(BROKEN),
+                ),
+                fsl_package::TaskInputRefusal::Graph(
+                    fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
+                ) => preparation_refusal(
+                    &fsl_package::input_preparation::InputPreparationFailure::Stop(*stop),
+                ),
+                fsl_package::TaskInputRefusal::Graph(_)
+                | fsl_package::TaskInputRefusal::Codec(_) => Refusal::Failed(BROKEN),
+                fsl_package::TaskInputRefusal::Native(failure) => native_refusal(failure),
+                fsl_package::TaskInputRefusal::Cancelled(source) => {
+                    Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
                 }
-            }
+                fsl_package::TaskInputRefusal::Task(_)
+                | fsl_package::TaskInputRefusal::Operation(_)
+                | fsl_package::TaskInputRefusal::Missing(_)
+                | fsl_package::TaskInputRefusal::ModelIdentity => Refusal::Failed(INVALID_VALUE),
+            },
             PendingPackageForm::Model(failure) => {
                 if let AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) =
                     failure
@@ -2555,17 +2554,11 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
                 }
                 admission(failure)
             }
-            PendingPackageForm::Task(fsl_package::TaskInputRefusal::Cancelled(source)) => {
-                Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
-            }
-            PendingPackageForm::Task(
-                fsl_package::TaskInputRefusal::Task(_)
-                | fsl_package::TaskInputRefusal::Operation(_)
-                | fsl_package::TaskInputRefusal::Missing(_)
-                | fsl_package::TaskInputRefusal::ModelIdentity,
-            ) => Refusal::Failed(INVALID_VALUE),
             PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
-                match failure.clone().into_view("") {
+                if let fsl_package::BareSelectionFailure::NativeJoin(original) = failure.as_ref() {
+                    return native_refusal(original);
+                }
+                match failure.as_ref().clone().into_view("") {
                     Ok(view) => {
                         let (code, cause) = view.catalog();
                         Refusal::Unsupported(CatalogCode::new(code, cause))

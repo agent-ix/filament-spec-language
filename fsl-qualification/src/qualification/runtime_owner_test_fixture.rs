@@ -30,6 +30,7 @@ pub fn execute_corpus_vectors(
             &prepared.args.limits,
             &prepared.adapters,
             None,
+            &fsl_replay::Cancel::new(),
         );
         reports.push(
             serde_json::to_value(report)

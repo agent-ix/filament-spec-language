@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-243's integer-clock reading of a timed state graph.
 
-use std::collections::VecDeque;
-
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     ClockValuation, TimedState, TimedStop, TimedSystem, UndecidedReading,
 };
-use fsl_eval::simulation::StateKeyMap;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::simulation::{StateKey, StateKeyMap};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -91,6 +89,33 @@ pub fn explore_digital_state_graph(
     max_transitions: u64,
     cancel: &Cancel,
 ) -> Result<DigitalStateGraph, DigitalGraphLimit> {
+    let mut indices = StateKeyMap::<usize>::default();
+    explore_digital_state_graph_with(
+        timed,
+        max_states,
+        max_transitions,
+        cancel,
+        |key, index, fits| {
+            let existing = indices.get(&key).copied();
+            if existing.is_none() && fits {
+                indices.insert(key, index);
+            }
+            Ok(existing)
+        },
+    )
+}
+
+/// Explore with a producer-owned discovery index. Return a previously seen
+/// index even at the state limit. Install the proposed index only for a new
+/// key with a free slot. Replay uses its independent exact index above.
+#[implements("FR-126-AC-33", "FR-126-AC-34")]
+pub fn explore_digital_state_graph_with<E: From<DigitalGraphLimit>>(
+    timed: &TimedSystem<'_, '_>,
+    max_states: u64,
+    max_transitions: u64,
+    cancel: &Cancel,
+    mut discover: impl FnMut(StateKey, usize, bool) -> Result<Option<usize>, E>,
+) -> Result<DigitalStateGraph, E> {
     let (unit, cap) = grid(timed);
     let mut graph = DigitalStateGraph {
         nodes: Vec::new(),
@@ -99,26 +124,21 @@ pub fn explore_digital_state_graph(
         undefined: Vec::new(),
         unit: unit.clone(),
     };
-    let mut indices = StateKeyMap::<usize>::default();
-    let mut queue = VecDeque::new();
     for initial in timed
         .initial()
         .map_err(DigitalGraphLimit::NativeConstruction)?
     {
         let state = capped(initial, &cap);
-        let index = insert_state(
-            timed,
-            state,
-            max_states,
-            &mut graph,
-            &mut indices,
-            &mut queue,
-        )?;
+        let index = insert_state(timed, state, max_states, &mut graph, &mut discover)?;
         graph.initials.push(index);
     }
-    while let Some(from) = queue.pop_front() {
+    // Nodes are append-only in FIFO discovery order.
+    let mut cursor = 0;
+    while cursor < graph.nodes.len() {
+        let from = cursor;
+        cursor += 1;
         if cancel.poll() {
-            return Err(DigitalGraphLimit::Cancelled);
+            return Err(DigitalGraphLimit::Cancelled.into());
         }
         let state = graph.nodes[from].clone();
         if let Some(next) = timed
@@ -133,14 +153,7 @@ pub fn explore_digital_state_graph(
                     .state_key(&state)
                     .map_err(|_| DigitalGraphLimit::States(max_states))?
             {
-                let to = insert_state(
-                    timed,
-                    next,
-                    max_states,
-                    &mut graph,
-                    &mut indices,
-                    &mut queue,
-                )?;
+                let to = insert_state(timed, next, max_states, &mut graph, &mut discover)?;
                 insert_edge(from, to, None, max_transitions, &mut graph.edges)?;
             }
         }
@@ -153,7 +166,7 @@ pub fn explore_digital_state_graph(
                 });
                 Vec::new()
             }
-            Err(stop) => return Err(limit_from_stop(stop, max_states)),
+            Err(stop) => return Err(limit_from_stop(stop, max_states).into()),
         };
         if !graph
             .undefined
@@ -186,8 +199,7 @@ pub fn explore_digital_state_graph(
                 capped(next, &cap),
                 max_states,
                 &mut graph,
-                &mut indices,
-                &mut queue,
+                &mut discover,
             )?;
             insert_edge(
                 from,
@@ -201,27 +213,25 @@ pub fn explore_digital_state_graph(
     Ok(graph)
 }
 
-fn insert_state(
+fn insert_state<E: From<DigitalGraphLimit>>(
     timed: &TimedSystem<'_, '_>,
     state: TimedState,
     max_states: u64,
     graph: &mut DigitalStateGraph,
-    indices: &mut StateKeyMap<usize>,
-    queue: &mut VecDeque<usize>,
-) -> Result<usize, DigitalGraphLimit> {
+    discover: &mut impl FnMut(StateKey, usize, bool) -> Result<Option<usize>, E>,
+) -> Result<usize, E> {
     let key = timed
         .state_key(&state)
         .map_err(|_| DigitalGraphLimit::States(max_states))?;
-    if let Some(&index) = indices.get(&key) {
-        return Ok(index);
-    }
-    if u64::try_from(graph.nodes.len()).unwrap_or(u64::MAX) >= max_states {
-        return Err(DigitalGraphLimit::States(max_states));
-    }
     let index = graph.nodes.len();
+    let fits = u64::try_from(index).unwrap_or(u64::MAX) < max_states;
+    if let Some(existing) = discover(key, index, fits)? {
+        return Ok(existing);
+    }
+    if !fits {
+        return Err(DigitalGraphLimit::States(max_states).into());
+    }
     graph.nodes.push(state);
-    indices.insert(key, index);
-    queue.push_back(index);
     Ok(index)
 }
 

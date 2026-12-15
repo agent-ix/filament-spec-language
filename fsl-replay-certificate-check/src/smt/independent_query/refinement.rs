@@ -45,7 +45,6 @@ use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_checked::model::refinement::CheckedStepTarget;
-use filament_checked::model::refinement::RefinementEmissionFailure;
 use filament_checked::model::state_clause::CheckedStateClause;
 use fsl_package_base::CheckedPackage;
 

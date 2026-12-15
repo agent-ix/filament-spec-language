@@ -50,8 +50,8 @@ fn negotiated_forms(request: &Path, settings: &[(Setting, u64)]) -> Vec<Option<I
     recording.0.into_inner()
 }
 
-/// FR-255-AC-49 (TC-721): each of the ten `model_check.*` bounds the caller
-/// sets is the bound the temporal item runs under.
+/// The ten `model_check.*` bounds carried by the negotiated temporal form.
+/// The spill ceiling travels separately with the search options.
 #[trace("TC-721", "FR-255-AC-49")]
 #[test]
 fn caller_model_check_bounds_reach_the_temporal_item() {
@@ -106,6 +106,241 @@ fn a_caller_model_check_state_bound_stops_the_item() {
         "{record}"
     );
     assert_eq!(run.exit, 22, "{}", run.document());
+}
+
+#[trace("TC-3245", "FR-255-AC-49", "FR-255-AC-12", "FR-621-AC-37")]
+#[trace("FR-255-AC-71")]
+#[test]
+fn caller_spill_ceiling_reaches_en1_and_names_the_denied_bound() {
+    let ws = Workspace::new("caller-spill-ceiling");
+    let request = counter_request(&ws, &bounded(), json!([{"claim": "Bounded"}]));
+    let setting = Setting::ModelCheckSpillMemoryCeilingBytes;
+    let control = analyze_under(&request, &[]);
+    assert_eq!(control.exit, 0, "{}", control.document());
+    let item = control.item(0);
+    assert_eq!(label(&item), "proved");
+    assert!(item["accounting"]
+        .get("spill_memory_ceiling_bytes")
+        .is_none());
+
+    for bound in [1024, (1_u64 << 53) - 1] {
+        let run = analyze_under(&request, &[(setting, bound)]);
+        assert_eq!(run.exit, 0, "{}", run.document());
+        let item = run.item(0);
+        assert_eq!(label(&item), "proved");
+        assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], bound);
+    }
+
+    // Neither ceiling can hold even one resident state. Distinct values
+    // distinguish the caller's bound from a fixed minimum or default.
+    for bound in [1, 37] {
+        let run = analyze_under(&request, &[(setting, bound)]);
+        assert_eq!(run.exit, 22, "{}", run.document());
+        let item = run.item(0);
+        assert_eq!(label(&item), "incomplete");
+        assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], bound);
+        assert_eq!(
+            item["record"]["cause"],
+            json!({"kind":"limit-reached","limit":"spill_memory_bytes",
+                "value":bound,"setting":"model_check.spill_memory_ceiling_bytes"}),
+            "{item}"
+        );
+        fsl_replay::read_outcome_document(&run.stdout).expect("strict spill-stop read");
+    }
+}
+
+#[trace("TC-3245", "FR-255-AC-71")]
+#[test]
+fn caller_spill_ceiling_bounds_every_search_in_source_and_package_requests() {
+    let ws = Workspace::new("caller-spill-mixed");
+    let deadlock = json!({"claim":"test/counter","temporal":{"item_kind":"deadlock-freedom"}});
+    let source = counter_request(
+        &ws,
+        &bounded(),
+        json!([{"claim":"Bounded"}, deadlock, deadlock]),
+    );
+    let document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
+    let (members, _) = package_selection(&ws, &document["request"]);
+    let package = ws.write(
+        "mixed-package.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    for path in [source, package] {
+        let control = analyze_under(&path, &[]);
+        assert_eq!(label(&control.item(0)), "proved");
+        assert_eq!(label(&control.item(1)), "refuted");
+        assert_eq!(label(&control.item(2)), "refuted");
+        assert_spill_stops(&path, 3);
+    }
+}
+
+fn assert_spill_stops(path: &Path, count: usize) {
+    let setting = Setting::ModelCheckSpillMemoryCeilingBytes;
+    let run = analyze_under(path, &[(setting, 1)]);
+    assert_eq!(run.exit, 22, "{}", run.document());
+    for index in 0..count {
+        let item = run.item(index);
+        assert_eq!(label(&item), "incomplete", "{item}");
+        assert_eq!(
+            item["accounting"]["spill_memory_ceiling_bytes"], 1,
+            "{item}"
+        );
+        assert_eq!(
+            item["record"]["cause"],
+            json!({
+                "kind":"limit-reached","limit":"spill_memory_bytes",
+                "setting":setting.name(),"value":1
+            }),
+            "{item}"
+        );
+    }
+    fsl_replay::read_outcome_document(&run.stdout).expect("canonical mixed spill stops");
+}
+
+#[trace("TC-3245", "FR-255-AC-71")]
+#[test]
+fn caller_spill_ceiling_refuses_no_search_before_negotiation() {
+    let ws = Workspace::new("caller-spill-no-search");
+    let source = counter_request(
+        &ws,
+        "function Small using v(n: Int[0, 9]): Boolean pure { n <= 9 }\n",
+        json!([{"claim":"Small","kind":"value-validity"}]),
+    );
+    let document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
+    let (members, _) = package_selection(&ws, &document["request"]);
+    let package = ws.write(
+        "no-search-package.json",
+        json!({"format":"native-analyze/1","request":members})
+            .to_string()
+            .as_bytes(),
+    );
+    for path in [source, package] {
+        assert_eq!(label(&analyze_under(&path, &[]).item(0)), "proved");
+        assert_unsupported_spill(&path);
+    }
+}
+
+fn assert_unsupported_spill(path: &Path) {
+    let recording = Recording::default();
+    let mut caller = fsl_command::command::CommandLimits::analyze();
+    let setting = Setting::ModelCheckSpillMemoryCeilingBytes;
+    assert!(caller.set_bound(setting, 1));
+    let Err(error) = fsl_command::command::analyze_with_limits(
+        path,
+        fsl_command::command::RunLimits::default(),
+        &caller,
+        &recording,
+        &filament_exact::Cancel::new(),
+    ) else {
+        panic!("unsupported spill request was admitted")
+    };
+    let document = error.value().unwrap();
+    assert_eq!(error.category().exit_code(), 20, "{document}");
+    assert!(recording.0.into_inner().is_empty(), "{document}");
+    assert_eq!(document["stage"], "request", "{document}");
+    assert_eq!(document["code"], "invalid-request", "{document}");
+    assert!(document.get("items").is_none(), "{document}");
+    let message = document["message"].as_str().unwrap();
+    assert!(message.contains(setting.name()), "{document}");
+}
+
+#[trace("TC-721", "FR-255-AC-71")]
+#[test]
+fn caller_spill_ceiling_bounds_both_review_and_temporal_searches() {
+    let ws = Workspace::new("caller-spill-review");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/protocol-recommendation");
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(example.join("analyze.json")).unwrap()).unwrap();
+    let request = &mut document["request"];
+    let workflow = std::fs::read_to_string(example.join("workflow.native"))
+        .unwrap()
+        .replace(
+            "model M =",
+            "profile t0 = \"filament.temporal.infinite-trace/v1\";\nmodel M =",
+        );
+    ws.write(
+        "workflow.native",
+        format!("{workflow}\n{}", bounded()).as_bytes(),
+    );
+    for reference in request["documents"].as_array().unwrap() {
+        let file = reference["file"].as_str().unwrap();
+        ws.write(file, &std::fs::read(example.join(file)).unwrap());
+    }
+    let model = &mut request["models"][0]["source"]["file"];
+    ws.write(
+        "counter.json",
+        &std::fs::read(example.join(model.as_str().unwrap())).unwrap(),
+    );
+    *model = json!("counter.json");
+    let mut review = request["items"][0].take();
+    let protocol = request["subject"]
+        .as_object_mut()
+        .unwrap()
+        .remove("protocol")
+        .unwrap();
+    review["temporal"]["subject"] = json!({"protocol":protocol});
+    request["items"] = json!([{"claim":"Bounded"},review]);
+    let path = ws.write("mixed-review.json", document.to_string().as_bytes());
+    let control = analyze_under(&path, &[]);
+    assert_eq!(label(&control.item(0)), "proved", "{}", control.document());
+    assert_eq!(
+        control.item(1)["counterexample"]["kind"],
+        "deadlock",
+        "{}",
+        control.document()
+    );
+    assert_eq!(control.item(1)["replay"]["reproduced"], true);
+    assert_spill_stops(&path, 2);
+}
+
+#[trace("TC-3245", "FR-255-AC-71")]
+#[test]
+fn caller_spill_ceiling_leaves_value_validity_alone_beside_an_applicable_search() {
+    let ws = Workspace::new("caller-spill-value");
+    let small = "function Small using v(n: Int[0, 9]): Boolean pure { n <= 9 }\n";
+    let request = counter_request(
+        &ws,
+        &format!("{small}{}", bounded()),
+        json!([{"claim":"Small", "kind":"value-validity"}, {"claim":"Bounded"}]),
+    );
+    let control = analyze_under(&request, &[]);
+    let run = analyze_under(&request, &[(Setting::ModelCheckSpillMemoryCeilingBytes, 1)]);
+    assert_eq!(run.exit, 22, "{}", run.document());
+    assert_eq!(label(&control.item(0)), "proved");
+    assert_eq!(run.item(0), control.item(0));
+    assert_eq!(label(&control.item(1)), "proved");
+    assert_eq!(label(&run.item(1)), "incomplete");
+    assert_eq!(
+        run.item(1)["record"]["cause"]["limit"],
+        "spill_memory_bytes"
+    );
+    assert_eq!(run.item(1)["record"]["cause"]["value"], 1);
+}
+
+#[trace("FR-255-AC-49")]
+#[test]
+fn caller_spill_ceiling_refuses_values_outside_positive_count() {
+    let ws = Workspace::new("caller-spill-domain");
+    let request = counter_request(&ws, &bounded(), json!([{"claim": "Bounded"}]));
+    let setting = Setting::ModelCheckSpillMemoryCeilingBytes;
+    for bound in [0, 1_u64 << 53, u64::MAX] {
+        let run = analyze_under(&request, &[(setting, bound)]);
+        let document = run.document();
+        assert_eq!(run.exit, 20, "{document}");
+        let diagnostic = &document["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "invalid-request", "{document}");
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains(setting.name()),
+            "{document}"
+        );
+    }
 }
 
 /// FR-255-AC-49 (TC-721): a bound the item and the caller both state refuses

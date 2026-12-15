@@ -143,6 +143,7 @@ struct RefinementTarget<'a> {
 #[implements("FR-630-AC-12", "FR-630-AC-14")]
 #[implements("FR-1030-AC-13")]
 #[implements("FR-136-AC-15", "FR-940-AC-81")]
+#[implements("FR-255-AC-49")]
 fn run(
     index: RequestIndex,
     target: RefinementTarget<'_>,
@@ -162,7 +163,7 @@ fn run(
         claim,
         binding,
     } = target;
-    let search = limits.model_check_search;
+    let search = limits.effective_model_check_search();
     let retained = limits.engines.item_budget(limits.subject.meter, cancel);
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     super::accounting::update(&mut accounting, |core| {
@@ -294,7 +295,7 @@ fn run(
                                 replay_request.subject.concrete_protocol_binding.as_ref(),
                                 replay_request.subject.abstract_protocol_binding.as_ref(),
                             ),
-                            form.limits.limits.max_states, visit,
+                            (form.limits.limits.max_states, None), visit,
                         ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))?
                     },
                 ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))

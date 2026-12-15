@@ -258,7 +258,7 @@ impl<'a, 'p> Context<'a, 'p> {
         &self,
         evaluation: filament_eval::Evaluation,
         slot: &filament_contract_model::CheckedUseLocationSlot,
-        meter: &mut Meter,
+        _meter: &mut Meter,
     ) -> Result<ClauseDisposition, PackageSelectionNotRead> {
         let selected = (|| {
             let Some(location) = &evaluation.location else {
@@ -423,7 +423,7 @@ impl<'a, 'p> Context<'a, 'p> {
     pub(super) fn refused(
         &self,
         evaluation: filament_eval::Evaluation,
-        meter: &mut Meter,
+        _meter: &mut Meter,
     ) -> Result<ClauseDisposition, PackageSelectionNotRead> {
         let mut selected = None;
         if let Some(location) = &evaluation.location {
@@ -746,9 +746,9 @@ pub(super) fn progressed(
     };
     let assertion = fsl_eval::temporal::SampleProgress {
         watermark: progress.watermark,
-        completeness: progress.completeness.into(),
-        scope: progress.scope.into(),
-        execution: progress.execution.into(),
+        completeness: progress.completeness,
+        scope: progress.scope,
+        execution: progress.execution,
         lower_boundary: match lower_boundary {
             super::ProgressLowerBoundary::AuthoritativeOrigin => {
                 fsl_eval::temporal::LowerBoundary::AuthoritativeOrigin
@@ -811,8 +811,8 @@ pub(super) fn run(
     meter: &mut Meter,
 ) -> Result<super::ClauseRunReport, PackageSelectionNotRead> {
     let classes = context.classes()?;
-    let mut ledger_positions = 0;
-    let mut accepted_ledger = None;
+    let ledger_positions;
+    let accepted_ledger;
     let fresh = super::ProgressLedger::new();
     {
         let current = ledger.unwrap_or(&fresh);

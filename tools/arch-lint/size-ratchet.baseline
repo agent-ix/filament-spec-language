@@ -449,7 +449,6 @@ baseline	function	fsl-analyze/src/analyze/state_graph_item.rs	run_digital#1	352
 baseline	function	fsl-engine-probabilistic/src/exact_probabilistic/digital/class_race.rs	class_race#1	443
 baseline	function	fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run.rs	source#1	316
 baseline	function	fsl-engine-explicit/src/model_check/check.rs	check_reduced#1	322
-baseline	function	fsl-engine-explicit/src/model_check/check.rs	explore#1	318
 baseline	function	fsl-engine-explicit/src/model_check/hyper/single.rs	decide_closed#1	323
 baseline	function	fsl-engine-explicit/src/model_check/refine.rs	candidate_graph#1	418
 baseline	function	fsl-engine-explicit/src/model_check/refine.rs	expand#1	341
@@ -482,9 +481,8 @@ baseline	function	fsl-eval/src/simulation/model/model_based_test.rs	run_model_ba
 baseline	function	fsl-eval/src/simulation/model/restore.rs	value#1	388
 baseline	function	fsl-eval/src/simulation/protocol.rs	borrowed_key_members#1	425
 baseline	function	fsl-eval/src/simulation/protocol/access.rs	classify_with#1	345
-baseline	function	fsl-eval/src/simulation/protocol/cycle.rs	canonical_protocol#1	302
 baseline	function	fsl-eval/src/simulation/protocol/footprint.rs	footprint_with#1	355
-baseline	function	fsl-eval/src/simulation/protocol/history/driver.rs	run_into#1	374
+baseline	function	fsl-eval/src/simulation/protocol/history/driver.rs	run_into#1	357
 baseline	function	fsl-eval/src/simulation/protocol/package_program.rs	from_form#1	994
 baseline	function	fsl-eval/src/simulation/protocol/program.rs	new#1	485
 baseline	function	fsl-eval/src/simulation/protocol/program.rs	new_package#1	723
@@ -500,7 +498,6 @@ baseline	function	fsl-jit/src/kernel.rs	run#1	931
 baseline	function	fsl-model-intake/src/model_unit.rs	compile_model_unit_with_causes#1	935
 baseline	function	fsl-model-intake/src/model_unit.rs	read_object#1	350
 baseline	function	fsl-package-read/src/bare_world.rs	world_of#1	327
-baseline	function	fsl-package-read/src/checked_views/hyper/normal.rs	expression#1	324
 baseline	function	fsl-package-write/src/emit.rs	emit_package_nodes#1	963
 baseline	function	fsl-package-write/src/emit.rs	project_clock_union_resets#1	397
 baseline	function	fsl-package-write/src/emit.rs	source_object_rows#1	370

@@ -43,7 +43,7 @@ pub(crate) enum Halt {
     /// up unchanged with the node's location.
     Stop(Stop),
     /// A collection operation could not evaluate an unavailable source value.
-    FamilyIncomplete(UnavailableObservation),
+    FamilyIncomplete(Box<UnavailableObservation>),
     /// A backend invariant broke.
     Fault(&'static str),
 }
@@ -176,6 +176,10 @@ pub(crate) struct KernelState<'a> {
     call_argument_occurrences: Vec<Vec<Integer>>,
     call_slots: Vec<Vec<i64>>,
     call_frames: Vec<(usize, u64)>,
+    #[expect(
+        clippy::vec_box,
+        reason = "continuation addresses escape to generated code and remain stable as the vector grows"
+    )]
     continuations: Vec<Box<ContinuationRecord>>,
     /// The calls entered and not yet left.
     pub(crate) frame_depth: u32,
@@ -1057,7 +1061,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                     store_value(values, outcome_into_stop(outcome)?)
                 }
                 filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
-                    Err(Halt::FamilyIncomplete(cause))
+                    Err(Halt::FamilyIncomplete(Box::new(cause)))
                 }
             }
         }

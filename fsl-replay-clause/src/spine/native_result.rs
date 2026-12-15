@@ -568,7 +568,7 @@ impl ClauseDispositionWire for Disposition {
             }
             ClauseDisposition::Temporal(verdict) => {
                 let (wire, outcome) =
-                    temporal::verdict_wire(verdict, counterexample, output_owner.as_deref_mut())?;
+                    temporal::verdict_wire(verdict, counterexample, output_owner)?;
                 // FR-267: an `Undefined` that is a violation does not hold.
                 if matches!(wire, TemporalWire::Undefined { .. }) {
                     result.truth = Some(false);

@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use filament_contract_model::{
     CheckedNodeId, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    SelectedExactIdentities, SelectedModelEnumShapeRow, SelectedSourceEnumRow,
+    SelectedExactIdentities, SelectedModelEnumShapeRow,
 };
 use filament_exact::{EnumShape, NodeKey, NodeKeyView, NodePathIter, PathSegmentView, VariantId};
 use filament_semantic_value::enumeration::{EnumDeclaration, EnumMemberIndex};
 
 use crate::{native_row, NativeRowError};
 use fsl_package_base::{
-    SourceEnumCatalogData, SourceEnumCatalogError, SourceEnumRowKind, SourceEnumUnsupportedScope,
+    SourceEnumCatalogData, SourceEnumCatalogError, SourceEnumUnsupportedScope,
 };
 
 /// A declaration classification whose metadata borrows the paid catalog.

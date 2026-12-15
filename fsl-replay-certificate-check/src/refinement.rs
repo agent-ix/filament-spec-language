@@ -25,8 +25,8 @@ pub use self::protocol_system::{
     protocol_binder_record_bytes, protocol_bound_replay_retained, protocol_initial, protocol_new,
     protocol_replay_retained, protocol_replay_transitions, protocol_state_key, protocol_successors,
 };
-pub(crate) use clock_enabled::ClockReadError;
-pub use clock_enabled::{loop_segments, Segment};
+pub(crate) use clock_enabled::loop_segments;
+pub use clock_enabled::Segment;
 pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
 // The values the base crate owns keep their `refinement` paths through the root.
 pub use failure::{
@@ -77,10 +77,6 @@ pub fn protocol_transition_class(
     step::protocol_class(system, transition)
 }
 pub use fsl_semantics::source::{ClaimRef, SourceRefinement};
-use read::vocabulary::{
-    FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
-    RefinementRead, RefinementWorld, StepMapping,
-};
 
 pub use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 pub use subject::{

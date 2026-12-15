@@ -855,6 +855,15 @@ impl<'p> BarePackage<'p> {
     /// `operation_anchor` node `node`; `None` for any other stored shape.
     #[must_use]
     pub fn operation_anchor(&self, node: &CheckedNodeId) -> Option<(&CheckedNodeId, String)> {
+        self.operation_anchor_ref(node)
+            .map(|(context, name)| (context, name.to_owned()))
+    }
+
+    #[implements("FR-940-AC-85")]
+    pub(crate) fn operation_anchor_ref(
+        &self,
+        node: &CheckedNodeId,
+    ) -> Option<(&CheckedNodeId, &str)> {
         use filament_contract_model::{CheckedLiteralValue, CheckedTerm};
         let CheckedTerm::OperationAnchorBody(body) = self.package.term(node)? else {
             return None;
@@ -875,7 +884,7 @@ impl<'p> BarePackage<'p> {
         let CheckedLiteralValue::Text(name) = value.literal_read()?.value else {
             return None;
         };
-        Some((context, name.to_string()))
+        Some((context, name))
     }
 
     /// The requirement items owned by the unique function named `function`,

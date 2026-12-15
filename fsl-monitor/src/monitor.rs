@@ -6,6 +6,7 @@
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::Arc;
 
 use filament_canonical::{Node, NodeRef};
@@ -505,7 +506,13 @@ impl MonitorRefusal {
             ),
             Self::SourceNotSupplied { clause, source } => refused(
                 CatalogCode::new("invalid_runtime_input", "missing-member"),
-                format!("clause `{clause}` needs the source `{source:?}`, which `sources` lacks"),
+                format!(
+                    "clause `{clause}` needs the source {}, which `sources` lacks",
+                    fsl_foundation::message_text::quoted(format!(
+                        "{}:{}",
+                        source.authority, source.identity
+                    ))
+                ),
             ),
             Self::Observation { member, cause } => refused(
                 CatalogCode::new("invalid_runtime_input", cause),
@@ -519,6 +526,15 @@ impl MonitorRefusal {
                 failure,
                 "the checkpoint does not fit the package and request".to_owned(),
             ),
+        }
+    }
+}
+
+impl fmt::Display for MonitorRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.document().diagnostics().first() {
+            Some(diagnostic) => formatter.write_str(diagnostic.message()),
+            None => formatter.write_str("monitor request was refused"),
         }
     }
 }
@@ -1409,6 +1425,26 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[trace("FR-283-AC-13")]
+    #[test]
+    fn missing_source_diagnostic_quotes_the_identity_without_debug_payload() {
+        let refusal = MonitorRefusal::SourceNotSupplied {
+            clause: "Safety".to_owned(),
+            source: SourceIdentity::new("agent-ix", "ix://internal/object"),
+        };
+        let document = refusal.document();
+        let message = document.diagnostics()[0].message();
+        assert!(
+            message.contains("\"agent-ix:ix://internal/object\""),
+            "{message}"
+        );
+        assert!(!message.contains("SourceIdentity"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+    }
 
     fn fault() -> InternalFault {
         InternalFault::new("test", "a-broken-invariant")

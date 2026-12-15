@@ -603,5 +603,5 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
         &mut fixture_output_admission(),
         &Cancel::new(),
     );
-    assert!(matches!(record.record().value(), TerminalValue::Failed));
+    assert_failed_root(record.record());
 }

@@ -20,6 +20,9 @@ use ix_trace_rs::implements;
 
 use crate::native_row::{self, NativeRowError};
 
+mod visits;
+pub(crate) use visits::{VisitFunding, VisitKeys};
+
 /// One exact admitted occurrence and its selected source region.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OccurrenceSource {
@@ -221,13 +224,13 @@ impl<'p> AdmittedUseRows<'p> {
 /// Select one exact root from the provider's already admitted typed sidecar.
 /// Every row inspection belongs to the invocation's original allowance.
 #[implements("FR-531-AC-65", "FR-531-AC-69")]
-pub(crate) fn admitted_use_rows<'p>(
+pub(crate) fn admitted_use_rows<'p, B: VisitFunding>(
     package: &'p CheckedPackageV2,
     root: &filament_contract_model::CheckedUseLocationRoot,
-    budget: &mut NativeJoinBudget,
-) -> Result<AdmittedUseRows<'p>, UseSourceRefusal> {
+    budget: &mut B,
+) -> Result<AdmittedUseRows<'p>, B::Failure> {
     use filament_contract_model::CheckedUseLocationReadError as ReadError;
-    let locus = native_row::start(budget, "admitted_use_rows")?;
+    let locus = budget.begin("admitted_use_rows")?;
     let all = package
         .checked_term_data()
         .and_then(|data| data.use_locations.as_deref())
@@ -255,17 +258,14 @@ pub(crate) fn admitted_use_rows<'p>(
 /// Copy only the selected row's admitted source facts, sharing the existing
 /// structural-key owner across every visit in a projection.
 #[implements("FR-531-AC-66", "FR-531-AC-69")]
-pub(crate) fn source_from_use_row(
+pub(crate) fn source_from_use_row<B: VisitFunding>(
     package: &CheckedPackageV2,
     row: &filament_contract_model::CheckedUseSemanticLocation,
-    keys: &mut crate::wire_id::StructuralKeys,
-    budget: &mut NativeJoinBudget,
-) -> Result<OccurrenceSource, UseSourceRefusal> {
-    let locus = native_row::start(budget, "consuming_use_source")?;
-    let structural = package
-        .structural_key(&row.application)
-        .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
-    let node = keys.try_key(structural, budget, locus)?;
+    keys: &mut impl VisitKeys<B>,
+    budget: &mut B,
+) -> Result<OccurrenceSource, B::Failure> {
+    let locus = budget.begin("consuming_use_source")?;
+    let node = keys.application_key(package, &row.application, budget, locus)?;
     let role = row.occurrence.role.as_wire();
     native_row::text(budget, locus, role)?;
     native_row::text(budget, locus, &row.region.source.authority)?;
@@ -323,11 +323,11 @@ impl UsePathState {
         }
     }
 
-    fn copy_origin(
+    fn copy_origin<B: VisitFunding>(
         location: &filament_semantic_value::location::ExpressionLocation,
-        budget: &mut NativeJoinBudget,
+        budget: &mut B,
         locus: NativeJoinLocus,
-    ) -> Result<(), NativeRowError> {
+    ) -> Result<(), B::Error> {
         use filament_semantic_value::location::ExpressionOwner as Owner;
         match &location.origin {
             Owner::Body { function, .. } | Owner::Measure { function, .. } => {
@@ -348,13 +348,22 @@ impl UsePathState {
         delta: &filament_contract_model::CheckedUseLocation,
         budget: &mut NativeJoinBudget,
     ) -> Result<filament_semantic_value::location::ExpressionLocation, UseSourceRefusal> {
+        self.advance_with(delta, budget)
+    }
+
+    #[implements("FR-531-AC-66", "FR-531-AC-69", "FR-940-AC-85")]
+    pub(crate) fn advance_with<B: VisitFunding>(
+        &mut self,
+        delta: &filament_contract_model::CheckedUseLocation,
+        budget: &mut B,
+    ) -> Result<filament_semantic_value::location::ExpressionLocation, B::Failure> {
         let result = (|| {
             use filament_contract_model::CheckedUseLocationReadError as ReadError;
             let missing = || OccurrenceSourceRefusal::Use(ReadError::MissingRow);
             if self.failed {
                 return Err(missing().into());
             }
-            let locus = native_row::start(budget, "consuming_use_path")?;
+            let locus = budget.begin("consuming_use_path")?;
             Self::copy_origin(&self.current, budget, locus)?;
             let mut current = self.current.clone();
             for _ in 0..delta.up {

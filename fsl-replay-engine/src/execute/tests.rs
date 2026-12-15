@@ -1146,7 +1146,6 @@ fn tc_444_disagreement_settlement_is_retained_below_the_replay_gate() {
         Some(EvaluatedValue::Boolean(true)),
         Vec::new(),
         UNLIMITED,
-        false,
     );
     let ReplayResult::Input(result) = result else {
         panic!("an Input source retains the Input result arm");

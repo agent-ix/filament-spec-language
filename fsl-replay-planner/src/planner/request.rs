@@ -1838,11 +1838,10 @@ fn find_fixed_point_result(
             .checked_add(1)
             .ok_or_else(|| Fault::invalid("/guarantees".to_owned()))?;
         validate_fixed_point_candidate(base, result.key(), candidate_sources, pool_index)?;
-        if result.key() == expected {
-            if matched.replace(pool_index).is_some() {
+        if result.key() == expected
+            && matched.replace(pool_index).is_some() {
                 return Err(Fault::invalid(format!("/guarantees/{pool_index}")).into());
             }
-        }
     }
     matched
         .map(PoolResultSearch::Found)
@@ -1962,6 +1961,7 @@ fn read_slot_result(
 /// Read a premise result `{request, result}` with FR-331's strict readers.
 #[ix_trace_rs::string_edge]
 #[implements("FR-530-AC-12")]
+#[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 pub(super) fn read_premise_parts(
     value: &Value,
     pointer: &str,
@@ -1972,10 +1972,8 @@ pub(super) fn read_premise_parts(
         .map_err(|fault| fault.under(&request_pointer))?;
     let entry_pointer = child(pointer, "result");
     let entry_value = require(members, "result", pointer)?;
-    // The entry's own certification says who stands behind it (FSpec FR-331
-    // "Certification"): `trusted` is a plugin's, which the core checks
-    // nothing of. A backend name is a self-declared label and decides
-    // nothing.
+    // FR-331 assigns plugin origin by trusted certification alone.
+    // A self-declared backend label grants no authority.
     let origin = match entry_value.get("certification").and_then(Value::as_str) {
         Some("trusted") => ProviderParty::ThirdParty,
         _ => ProviderParty::FirstParty,
@@ -1995,6 +1993,7 @@ pub(super) fn read_premise_parts(
     if entry.kind != item.key.kind {
         return Err(Fault::invalid(child(&entry_pointer, "kind")).into());
     }
+    super::item::bind_search(&members["request"], &item, &entry, pointer)?;
     let refuted = matches!(entry.record.value(), TerminalValue::Refuted);
     if refuted != members.contains_key("counterexamples") {
         return Err(Fault::invalid(child(pointer, "counterexamples")).into());

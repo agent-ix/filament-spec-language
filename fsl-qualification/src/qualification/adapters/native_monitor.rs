@@ -171,6 +171,7 @@ fn auxiliary_paths(file: &InputFile, document: &Value) -> std::collections::BTre
 
 #[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-32", "FR-350-AC-33", "FR-350-AC-35", "FR-350-AC-36")]
+#[implements("FR-350-AC-86")]
 #[ix_trace_rs::string_edge]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
@@ -178,6 +179,7 @@ pub(super) fn execute(
     bytes: &[u8],
     operands: &[String],
     host: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     use fsl_foundation::wire_format::WireFormat;
 
@@ -214,14 +216,13 @@ pub(super) fn execute(
         accounting: (!accounting.is_empty()).then_some(&accounting),
         ..RequestOverrides::default()
     };
-    let cancel = fsl_replay::Cancel::new();
     let host =
         host.ok_or_else(|| Failure::decode("", "native monitor host was not preflighted"))?;
     let result = host.run_specialized(
         &directory.path().join(&file.path),
         RunLimits::default(),
         &overrides,
-        &cancel,
+        cancel,
     );
     let (encoded, category, completed_batch) = match result {
         Ok(result) => {
@@ -277,9 +278,10 @@ pub(super) fn is_valid_batch(inputs: &Inputs<'_>) -> bool {
     validate_references(inputs, file, &listed_references(&document)).is_ok()
 }
 
+#[implements("FR-350-AC-83")]
 #[implements("FR-350-AC-34", "FR-563-AC-22")]
 #[ix_trace_rs::string_edge]
-fn listed_references(document: &Value) -> Vec<(String, String)> {
+pub(super) fn listed_references(document: &Value) -> Vec<(String, String)> {
     let request = document.get("request").and_then(Value::as_object);
     let mut references = Vec::new();
     for member in ["records", "ledger", "state"] {
@@ -310,9 +312,10 @@ fn listed_references(document: &Value) -> Vec<(String, String)> {
     references
 }
 
+#[implements("FR-350-AC-83")]
 #[implements("FR-350-AC-34")]
 #[implements("FR-563-AC-22")]
-fn validate_references(
+pub(super) fn validate_references(
     inputs: &Inputs<'_>,
     request_file: &InputFile,
     references: &[(String, String)],
@@ -346,8 +349,8 @@ fn validate_references(
 }
 
 #[implements("FR-350-AC-34")]
-fn collect_file_references_with_pointers<'a>(
-    value: &'a Value,
+fn collect_file_references_with_pointers(
+    value: &Value,
     pointer: &str,
     references: &mut Vec<(String, String)>,
 ) {
@@ -437,6 +440,7 @@ mod tests {
                 providers: Vec::new(),
                 options: fsl_analyze::provider::ProviderOptions::default(),
                 cancel: Some(cancel),
+                execution_cancel: Some(cancel),
                 ..fsl_command::command::RunRequest::new(path, &RefuseItems)
             })
         }
@@ -583,7 +587,15 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
         let inputs = inputs(&files, &contents);
         let (file, bytes) = request(&inputs).unwrap().expect("monitor request selected");
         let host = Host(Cell::new(0));
-        let result = execute(&inputs, file, bytes, &[], Some(&host)).unwrap();
+        let result = execute(
+            &inputs,
+            file,
+            bytes,
+            &[],
+            Some(&host),
+            &fsl_replay::Cancel::new(),
+        )
+        .unwrap();
 
         assert_eq!(host.0.get(), 1, "the public host runs once");
         let document = result.actual.into_inner();
@@ -646,7 +658,15 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
             .unwrap()
             .expect("monitor request selected");
         let host = Host(Cell::new(0));
-        let error = execute(&input_set, file, bytes, &[], Some(&host)).unwrap_err();
+        let error = execute(
+            &input_set,
+            file,
+            bytes,
+            &[],
+            Some(&host),
+            &fsl_replay::Cancel::new(),
+        )
+        .unwrap_err();
         assert_eq!(error.cause, Some("corpus-decode"));
         assert!(error.message.contains("records.jsonl") || error.message.contains("missing.jsonl"));
         assert_eq!(host.0.get(), 0, "closure failure occurs before execution");
@@ -657,7 +677,15 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
         let (file, bytes) = request(&input_set)
             .unwrap()
             .expect("monitor request selected");
-        let result = execute(&input_set, file, bytes, &[], Some(&host)).unwrap();
+        let result = execute(
+            &input_set,
+            file,
+            bytes,
+            &[],
+            Some(&host),
+            &fsl_replay::Cancel::new(),
+        )
+        .unwrap();
         let document = result.actual.into_inner();
         assert!(
             document["events"]
@@ -681,7 +709,15 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
         let inputs = inputs(&files, &contents);
         let (file, bytes) = request(&inputs).unwrap().expect("monitor request selected");
         let host = Host(Cell::new(0));
-        let result = execute(&inputs, file, bytes, &[], Some(&host)).unwrap();
+        let result = execute(
+            &inputs,
+            file,
+            bytes,
+            &[],
+            Some(&host),
+            &fsl_replay::Cancel::new(),
+        )
+        .unwrap();
         let document = result.actual.into_inner();
         let refusal = document["events"]
             .as_array()

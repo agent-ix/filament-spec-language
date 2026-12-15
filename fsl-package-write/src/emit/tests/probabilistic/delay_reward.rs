@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 mod input_preparation;
+mod timed_owner;
 
 use super::*;
 pub(in crate::emit::tests) fn delay_package(delay: &str) -> (Vec<u8>, CheckedPackage) {
@@ -488,7 +489,7 @@ pub(super) fn a_reward_reads_back_as_the_s3_record() {
     };
     assert_eq!(found.name(), expected.name());
     assert_eq!(
-        operation_content(&found.operation()),
+        operation_content(found.operation()),
         operation_content(expected.operation())
     );
     assert_eq!(found.parameters(), expected.parameters());
@@ -952,7 +953,7 @@ pub(super) fn projected_bounded_claim(
     profiles: Option<&[filament_checked::model::temporal::TemporalProfile]>,
 ) -> Result<
     fsl_semantics::check::PackageProbabilityClaimForm,
-    fsl_package_read::ProbabilityReadFailure,
+    Box<fsl_package_read::ProbabilityReadFailure>,
 > {
     let (read, emission, claim) = read_bounded_claim(body, profiles);
     let (admitted, _) = admitted_of(read);
@@ -991,6 +992,7 @@ pub(super) fn projected_bounded_claim(
         )
         .expect("the original timed projection prepares");
         bare.probability_claim_form(&claim, &timed_nodes, &timed_keys, &mut preparation)
+            .map_err(Box::new)
     }
 }
 
@@ -1042,7 +1044,8 @@ pub(super) fn bounded_probability_projection_uses_its_profile_and_leaves_other_f
         projected_bounded_claim(
             "{ probability >= 0.5 [ holds(true) until[0,2] holds(false) ] }",
             None
-        ),
+        )
+        .map_err(|error| *error),
         Err(fsl_package_read::ProbabilityReadFailure::Form(
             crate::BareClauseRefusal::Pending {
                 fact: "probabilistic-bounded-formula",
@@ -1974,7 +1977,7 @@ pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
     let probabilities: Vec<String> = random
         .support()
         .iter()
-        .map(|support| spelling(&support.probability()))
+        .map(|support| spelling(support.probability()))
         .collect();
     assert_eq!(probabilities, ["1/4", "3/4"]);
     let (checked, read) = (package.checked().probabilistic_model(), &read);

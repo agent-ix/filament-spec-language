@@ -487,11 +487,11 @@ fn hex_decode(text: &str) -> Option<String> {
     }
 
     let encoded = text.as_bytes();
-    if encoded.len() % 2 != 0 {
+    if !encoded.len().is_multiple_of(2) {
         return None;
     }
     encoded
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| Some((nibble(pair[0])? << 4) | nibble(pair[1])?))
         .collect::<Option<Vec<_>>>()
         .and_then(|bytes| String::from_utf8(bytes).ok())

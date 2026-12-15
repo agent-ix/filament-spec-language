@@ -23,11 +23,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ordinal: u64,
         selection: &ItemSelection,
     ) -> Result<Resolution<()>, PackageRunError> {
-        let fault = || PackageRunError::Document(super::AnalyzeDocumentError::Fault);
+        let fault = || PackageRunError::Document(Box::new(super::AnalyzeDocumentError::Fault));
         let input = self.input.ok_or_else(fault)?;
         let node = input.prepare_node_key(declaration).map_err(|failure| {
             super::input_refusal(
-                fsl_eval::simulation::model::PendingPackageForm::Preparation(failure),
+                fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(failure)),
             )
         })?;
         let occurrence = OccurrenceKey::new(
@@ -76,18 +76,22 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 }
             };
         if probability.evidence == EvidenceKind::Statistical {
-            return Err(PackageRunError::Pending(super::PendingPackageFamily {
-                item: Some(super::PendingPackageItem::new(index, name, kind)),
-                family: super::PendingFamily::ProbabilityForm("missing-claim-profile"),
-                node: Some(declaration.clone()),
-                note: None,
-            }));
+            return Err(PackageRunError::Pending(Box::new(
+                super::PendingPackageFamily {
+                    item: Some(super::PendingPackageItem::new(index, name, kind)),
+                    family: super::PendingFamily::ProbabilityForm("missing-claim-profile"),
+                    node: Some(declaration.clone()),
+                    note: None,
+                },
+            )));
         }
         let prepared = input
             .prepared_probability_claim(&occurrence)
             .map_err(|original| {
                 super::input_refusal(
-                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+                    fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(
+                        original,
+                    )),
                 )
             })?;
         if prepared.is_none() {
@@ -96,18 +100,20 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 .map_err(|failure| match failure {
                     fsl_package::ProbabilityReadFailure::Form(
                         fsl_package::BareClauseRefusal::Pending { fact, node },
-                    ) => PackageRunError::Pending(super::PendingPackageFamily {
+                    ) => PackageRunError::Pending(Box::new(super::PendingPackageFamily {
                         item: Some(super::PendingPackageItem::new(index, name, kind)),
                         family: super::PendingFamily::ProbabilityForm(fact),
                         node: Some(node),
                         note: None,
-                    }),
+                    })),
                     fsl_package::ProbabilityReadFailure::Form(
                         fsl_package::BareClauseRefusal::Selection(_),
                     ) => fault(),
                     fsl_package::ProbabilityReadFailure::Preparation(original) => {
                         super::input_refusal(
-                            fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+                            fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(
+                                original,
+                            )),
                         )
                     }
                 })?;

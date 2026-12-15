@@ -940,6 +940,27 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-056-AC-13", "FR-056-AC-14", "FR-121-AC-41")]
+    fn probability_neutral_adapter_keeps_source_number_order_and_exact_controls() {
+        for (bytes, expected) in [
+            (br#"{"package":{"identity":"test/order"},"b":9007199254740993,"a":[9007199254740993]}"#.as_slice(), "/b"),
+            (br#"{"package":{"identity":"test/order"},"a/b":[{"c~d":0.1000000000000000000001}]}"#.as_slice(), "/a~1b/0/c~0d"),
+            (br#"{"package":{"identity":"test/order"},"b":9007199254740993,"a":[1e400]}"#.as_slice(), "/a/0"),
+        ] {
+            let error = checker_package_input([bytes]).unwrap_err();
+            assert!(matches!(error.cause, ModelRefusalCause::NoncanonicalNumber { document_pointer, .. }
+                if document_pointer.as_str() == expected));
+        }
+        let input = checker_package_input([
+            br#"{"package":{"identity":"test/order"},"n":[9007199254740992,0.1,0.5]}"#.as_slice(),
+        ])
+        .unwrap();
+        let document = input.get("test/order").unwrap();
+        assert_eq!(document.tree()["n"][0], 9007199254740992_u64);
+        assert_eq!(document.tree()["n"][2], 0.5);
+    }
+
+    #[test]
     #[trace("FR-056-AC-13")]
     fn neutral_package_reader_preserves_numeric_and_fsl_semantic_refusals() {
         let inexact = serde_json::json!({

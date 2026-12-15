@@ -1094,7 +1094,7 @@ pub enum RunCause {
     #[error("{0}")]
     ModelUnit(#[source] Box<ModelUnitFailure>),
     /// A package-input refusal while parsing selected Semantic IR documents.
-    #[error("model package input refusal: {0:?}")]
+    #[error("model package input refusal: {}", .0.detail)]
     ModelPackageInput(Box<fsl_semantics::model::normalize::ModelRefusal>),
     /// I1 refused one of the checked package's declared model selections.
     #[error(
@@ -1287,6 +1287,14 @@ pub enum RunCause {
         /// catalog's own category for `stage_limit_exceeded`.
         plan_request: bool,
     },
+    /// A funded native table read reached one of its named resource limits.
+    #[error("{message}")]
+    NativeJoinLimit {
+        /// The original native charge's catalog fields.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
+        /// The table-read context of the refusal.
+        message: String,
+    },
     /// FR-620: a request member FSL admits but does not implement yet
     /// (`unsupported_construct`/`not-yet-implemented`, FR-763), such as a
     /// checked-package selection (QSL-2271).
@@ -1308,7 +1316,7 @@ pub enum RunCause {
     /// matching state precondition. This is an explicit unsupported shape,
     /// not a missing implementation cause.
     #[error(
-        "unsupported_construct/ambiguous-timed-precondition: timed operation at {node:?} has {count} matching preconditions"
+        "unsupported_construct/ambiguous-timed-precondition: timed operation at a checked node has {count} matching preconditions"
     )]
     AnalyzeAmbiguousTimedPrecondition {
         /// The operation anchor whose precondition join was ambiguous.
@@ -1319,7 +1327,7 @@ pub enum RunCause {
     /// A timed package operation joins one reset to more than one matching
     /// state postcondition. This is an explicit unsupported shape.
     #[error(
-        "unsupported_construct/ambiguous-timed-postcondition: timed operation at {node:?} has {count} matching postconditions"
+        "unsupported_construct/ambiguous-timed-postcondition: timed operation at a checked node has {count} matching postconditions"
     )]
     AnalyzeAmbiguousTimedPostcondition {
         /// The operation anchor whose postcondition join was ambiguous.
@@ -1338,7 +1346,7 @@ pub enum RunCause {
     #[error("analyze outcome could not be read: {0}")]
     AnalyzeOutcomeRead(#[source] AnalyzeReadError),
     /// FR-644: the monitor session refused the request, with FR-643's record.
-    #[error("{0:?}")]
+    #[error("{0}")]
     MonitorRefused(Box<fsl_analyze::monitor::MonitorRefusal>),
     /// An analyze run faulted while writing its document.
     #[error("the analyze run faulted")]
@@ -1357,7 +1365,7 @@ pub enum RunCause {
     /// an item is analyzed over, has no admitted emission, so the document's
     /// node ids cannot be held. The run stops with the limit or the reader's
     /// own category and writes no document, never an internal failure.
-    #[error("the result's node ids cannot be held: {0:?}")]
+    #[error("the result's node identities could not be retained ({})", .0.code())]
     AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable),
     /// FR-644: a monitor run faulted.
     #[error("the monitor run faulted")]
@@ -1624,6 +1632,7 @@ impl RunCause {
                 _ => Code::InvalidRuntimeInput,
             },
             Self::PackageReadLimit { .. } => Code::StageLimitExceeded,
+            Self::NativeJoinLimit { .. } => Code::StageLimitExceeded,
             Self::AnalyzeNotYetImplemented { .. } => Code::UnsupportedConstruct,
             Self::AnalyzeAmbiguousTimedPrecondition { .. }
             | Self::AnalyzeAmbiguousTimedPostcondition { .. } => Code::UnsupportedConstruct,
@@ -2258,6 +2267,17 @@ impl RunError {
                         self.outcome_message(),
                     )
                     .with_details(Some(package_read_limit_details(limit, pointer.as_deref()))),
+                ])
+            }
+            RunCause::NativeJoinLimit { limit, .. } => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(limit.kind().catalog_cause()),
+                        Code::StageLimitExceeded.as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(package_read_limit_details(limit, None))),
                 ])
             }
             RunCause::SynthesisSnapshot { file, record } => {
@@ -5578,10 +5598,7 @@ fn extension_catalog(
             .iter()
             .map(|dependency| {
                 DefinitionRef::new(dependency.authority.clone(), dependency.identity.clone())
-                    .map_err(|error| RunCause::ClauseRequest {
-                        member: "extensions.depends_on".to_owned(),
-                        reason: format!("{error:?}"),
-                    })
+                    .map_err(extension_dependency_cause)
             })
             .collect::<Result<std::collections::BTreeSet<_>>>()?;
         let capabilities = extension
@@ -5599,6 +5616,15 @@ fn extension_catalog(
     }
     fsl_semantics::library::bundle::DefinitionCatalog::read_extensions(definitions)
         .map_err(extension_catalog_cause)
+}
+
+fn extension_dependency_cause(
+    error: filament_semantic_value::selection::InvalidDefinitionComponent,
+) -> RunCause {
+    RunCause::ClauseRequest {
+        member: "extensions.depends_on".to_owned(),
+        reason: error.to_string(),
+    }
 }
 
 /// The refusal of an extension catalogue failure: a capability outside the
@@ -7149,6 +7175,114 @@ mod tests {
     use super::*;
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
+
+    #[trace("FR-940-AC-39", "FR-621-AC-17")]
+    #[test]
+    fn public_run_cause_text_names_limit_and_catalog_without_debug_payloads() {
+        let node = fsl_package::CheckedNodeId {
+            package: "internal-package-id".into(),
+            path: Vec::new(),
+            ordinal: 91,
+        };
+        let ambiguous = RunCause::AnalyzeAmbiguousTimedPrecondition { node, count: 2 };
+        let ambiguous_text = ambiguous.to_string();
+        assert!(
+            ambiguous_text.contains("2 matching preconditions"),
+            "{ambiguous_text}"
+        );
+        assert!(
+            !ambiguous_text.contains("internal-package-id"),
+            "{ambiguous_text}"
+        );
+        assert!(
+            !ambiguous_text.contains('{') && !ambiguous_text.contains('}'),
+            "{ambiguous_text}"
+        );
+
+        let admission = RunCause::PlanOutputAdmission(
+            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                limit: 1,
+                consumed: 1,
+                requested: 2,
+            },
+        );
+        let admission_text = admission.to_string();
+        assert!(
+            admission_text.contains("output_bytes limit 1 reached"),
+            "{admission_text}"
+        );
+        assert!(!admission_text.contains("OutputBytes"), "{admission_text}");
+
+        let emission =
+            RunCause::AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable::NotEmitted);
+        let emission_text = emission.to_string();
+        assert!(emission_text.contains("invalid_package"), "{emission_text}");
+        assert!(!emission_text.contains("NotEmitted"), "{emission_text}");
+
+        let model = RunCause::ModelPackageInput(Box::new(
+            fsl_semantics::model::normalize::ModelRefusal::type_mismatch(
+                "internal variant".to_owned(),
+                "public text".to_owned(),
+            ),
+        ));
+        let model_text = model.to_string();
+        assert!(
+            model_text.contains("internal variant does not conform to public text"),
+            "{model_text}"
+        );
+        assert!(!model_text.contains("TypeMismatch"), "{model_text}");
+        assert!(
+            !model_text.contains('{') && !model_text.contains('}'),
+            "{model_text}"
+        );
+    }
+
+    #[test]
+    fn monitor_run_error_message_uses_the_monitor_document_text() {
+        let refusal = fsl_analyze::monitor::MonitorRefusal::UnknownClause {
+            name: "Safety".to_owned(),
+        };
+        let expected = refusal.document().diagnostics()[0].message().to_owned();
+        let error = RunError::new(
+            fsl_replay::Operation::Monitor,
+            RunCause::MonitorRefused(Box::new(refusal)),
+            crate::Sources::default(),
+        );
+        let public = error.value().expect("monitor refusal serializes");
+        let message = public["message"]
+            .as_str()
+            .expect("public message is a string");
+        assert_eq!(message, expected);
+        assert!(!message.contains("UnknownClause"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn extension_dependency_run_error_uses_the_component_diagnostic() {
+        let invalid = filament_semantic_value::selection::DefinitionRef::new("", "identity")
+            .expect_err("empty authorities are refused");
+        let error = RunError::new(
+            fsl_replay::Operation::Execute,
+            extension_dependency_cause(invalid),
+            crate::Sources::default(),
+        );
+        let public = error.value().expect("extension refusal serializes");
+        let message = public["message"]
+            .as_str()
+            .expect("public message is a string");
+        assert!(
+            message.contains("invalid definition authority"),
+            "{message}"
+        );
+        assert!(!message.contains("Authority"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+    }
 
     /// A boxed error payload is a size choice only: `source()` still yields
     /// the payload's own type, so a caller's downcast finds it.

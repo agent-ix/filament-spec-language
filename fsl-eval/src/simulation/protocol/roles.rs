@@ -89,6 +89,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// `run`, started by `trigger` under `activation on each`.
     #[implements("FR-226-AC-13")]
     #[implements("FR-1048-AC-5")]
+    #[implements("FR-941-AC-16")]
     pub(super) fn start(
         &self,
         ordinal: u64,
@@ -127,6 +128,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     else {
                         return Err(super::broken().into());
                     };
+                    self.model.check_replay_evaluation(&evaluation.outcome)?;
                     match evaluation.outcome {
                         filament_eval::FamilyOutcome::Evaluated(
                             filament_exact::Outcome::Completed(value),
@@ -223,6 +225,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-731-AC-3")]
     pub(super) fn by_owner_typed<E: From<ExpansionStop> + From<ProtocolRefusal>>(
         &self,
         instance: &Instance,
@@ -241,6 +244,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             return Ok(());
         };
         let fresh: Vec<_> = gathered.successors.drain(from..).collect();
+        // Diagnostic replay expands just this node, with every candidate
+        // replicated below in order for each of its possible actors.
+        if let Some(rejected) = &mut gathered.rejected {
+            debug_assert!(only.is_none() && from == 0);
+            for (start, _) in rejected {
+                *start *= actors.len();
+            }
+        }
         for (transition, next) in fresh {
             if only.is_some_and(|kinds| !kinds.contains(&transition.kind())) {
                 gathered.successors.push((transition, next));
@@ -482,6 +493,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// bound none is expanded (AE-4). Whether the state is instance-limited:
     /// at the bound, with some `activate` enabled.
     #[implements("FR-1048-AC-5")]
+    #[implements("FR-941-AC-16")]
     pub(super) fn activate_steps(
         &self,
         state: &ProtocolState<M>,
@@ -500,6 +512,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for record in records {
             if let Some(guard) = &activation.guard {
                 let evaluation = self.evaluate_activation_guard(guard, &record, state)?;
+                self.model.check_replay_evaluation(&evaluation.outcome)?;
                 match crate::simulation::model::verdict(
                     evaluation.outcome,
                     evaluation.location.as_ref(),
@@ -553,6 +566,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// An [`ExpansionStop`] when the guard's evaluation stops.
     pub fn instance_limited(&self, state: &ProtocolState<M>) -> Result<bool, ExpansionStop> {
         let mut scratch = Gathered {
+            rejected: None,
             identity: self.identity_limits(),
             budget: self.model.budget(),
             successors: Vec::new(),

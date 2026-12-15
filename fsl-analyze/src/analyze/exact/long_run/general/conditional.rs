@@ -303,7 +303,7 @@ fn reset(
             let mut admission = candidate.admission();
             process.states[state].certificate_state = Some(
                 fsl_replay::reset_product_key_with_budget(
-                    &key,
+                    key,
                     ordinal,
                     root_count,
                     identity,
@@ -376,8 +376,7 @@ fn reset(
         &process,
         &terminal,
         objective,
-        limits,
-        cancel,
+        crate::exact_probabilistic::ExactProbabilityControls { limits, cancel },
         &mut candidate.meter,
         &mut candidate.retained,
         candidate::NativeProbabilityOperations,

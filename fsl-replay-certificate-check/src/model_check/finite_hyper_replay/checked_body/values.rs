@@ -17,13 +17,13 @@ use filament_exact::ValueArc;
 use filament_exact::{
     admit_quantity_result, compare_ieee, compare_text, convert_ieee_width, evaluate_boolean,
     exact_to_ieee, form, ieee_to_exact, order_numbers, retain_composite, BooleanConnective,
-    BoundedQuantityType, CollectionKind, CollectionValue, ComparisonOperator, Decimal, FieldValue,
-    FloatType, IeeeComparison, IeeeFlags, Integer, IntegerInterval, Meter, OptionValue,
-    OrderedOperands, OrderingOperator, Quantity, QuantityResultInterval, Rational, Refusal,
-    Undefined, UnionValue, Value, ValueType,
+    BoundedQuantityType, CollectionKind, CollectionValue, ComparisonOperator, FieldValue,
+    FloatType, IeeeComparison, IeeeFlags, Integer, Meter, OptionValue, OrderedOperands,
+    OrderingOperator, Quantity, QuantityResultInterval, Rational, Refusal, Undefined, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::declaration::{operand_value, CompositeShape, EqualityOperator};
+use filament_semantic_value::declaration::{operand_value, CompositeShape};
 use filament_semantic_value::enumeration::compare_enum;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::{
@@ -244,9 +244,7 @@ impl<'a> Values<'a, '_> {
                 let source = self.pop_collection()?;
                 let outcome = filament_eval::collection::drop_first(&source, self.meter)
                     .map_err(|_| invariant("collection-removal-rejected"))?;
-                let value = outcome_into_stop(outcome)?;
-
-                value
+                outcome_into_stop(outcome)?
             }
             NodeKind::RemoveOne(_, _) => {
                 let probe = self.pop()?;
@@ -258,16 +256,14 @@ impl<'a> Values<'a, '_> {
                     self.meter,
                 )
                 .map_err(|_| invariant("collection-removal-rejected"))?;
-                let value = match outcome {
+                match outcome {
                     filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
                         outcome_into_stop(outcome)?
                     }
                     filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
                         return Err(Halt::Family(FamilyResult::Incomplete(Box::new(cause))));
                     }
-                };
-
-                value
+                }
             }
             NodeKind::Order(operator, kind, _, _) => {
                 let right = self.pop()?;
@@ -372,9 +368,7 @@ impl<'a> Values<'a, '_> {
                 elements,
             } => {
                 let occurrences = self.pop_many(elements.len())?;
-                let value = outcome_into_stop(form(collection_type, occurrences, self.meter))?;
-
-                value
+                outcome_into_stop(form(collection_type, occurrences, self.meter))?
             }
             NodeKind::ConvertCollection { target, .. } => {
                 let source = self.pop_collection()?;

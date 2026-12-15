@@ -46,6 +46,7 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "model_check.max_live_instances",
     "model_check.max_store_buffer",
     "model_check.max_messages",
+    "model_check.spill_memory_ceiling_bytes",
     "temporal_evidence.formula_nodes",
     "temporal_evidence.instances",
     "temporal_evidence.positions",

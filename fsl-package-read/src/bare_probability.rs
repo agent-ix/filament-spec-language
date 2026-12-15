@@ -693,7 +693,7 @@ impl BarePackage<'_> {
     /// Convert an admitted quantity threshold to the timed subject's unit.
     /// The subject root and both units come from the checked package graph;
     /// the scale comes from the same admitted unit table as time admission.
-    #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     fn elapsed_bound(
         &self,
         subject: &CheckedNodeId,
@@ -703,16 +703,7 @@ impl BarePackage<'_> {
         let ProbabilisticExact::Quantity { unit, magnitude } = &bound.value else {
             return Ok(None);
         };
-        let mut selected = None;
-        for root in context.roots {
-            context.work(1)?;
-            if context.equal(&root.model, subject)? {
-                if selected.replace(root).is_some() {
-                    return Ok(None);
-                }
-            }
-        }
-        let Some(root) = selected else {
+        let Some(root) = self.probability_timed_root(subject, context)? else {
             return Ok(None);
         };
         let time_unit = context.key(&root.source.unit)?;

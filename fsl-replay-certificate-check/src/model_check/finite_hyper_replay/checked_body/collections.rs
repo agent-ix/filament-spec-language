@@ -123,7 +123,7 @@ pub(super) fn flatten(
             produced.push(element.clone());
         }
     }
-    Ok(outcome_into_stop(form(result_type, produced, meter)).map_err(ValueCollectionHalt::Stop)?)
+    outcome_into_stop(form(result_type, produced, meter)).map_err(ValueCollectionHalt::Stop)
 }
 
 /// The conversion of `source` to the collection type `target`: the value and,
@@ -511,6 +511,5 @@ pub(super) fn sequence_finish(
     let ValueType::Collection(result_type) = value_type else {
         return Err(ValueCollectionHalt::Fault("seq-collection-result-expected"));
     };
-    Ok(outcome_into_stop(form(result_type, state.results, meter))
-        .map_err(ValueCollectionHalt::Stop)?)
+    outcome_into_stop(form(result_type, state.results, meter)).map_err(ValueCollectionHalt::Stop)
 }

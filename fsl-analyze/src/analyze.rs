@@ -69,12 +69,12 @@ mod timed_item;
 mod value_validity_item;
 pub(crate) use request::{analyze_bound, AnalyzeExecution};
 
+pub use fsl_replay_base::source_provision::SourceProvision;
 pub use request::{
     analyze, ClaimItem, ClaimRefusal, CompositionItem, FiniteHyperItem, HybridItem, ItemForm,
     ItemOptions, NegotiatedItem, ProbabilisticItem, ProbabilisticLimits, ProvisionRefusal,
     TemporalItem,
 };
-pub use fsl_replay_base::source_provision::SourceProvision;
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
@@ -88,10 +88,10 @@ use fsl_foundation::budget::{Budget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
+use fsl_replay::planner::InterfaceMismatchWire;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::statistical::StatisticalRecord;
 use fsl_replay::CertificationPolicy;
-use fsl_replay::planner::InterfaceMismatchWire;
 use fsl_replay::{
     CounterexampleKind, CounterexampleWireError, OutcomeItemError, TemporalCounterexample,
 };
@@ -114,8 +114,8 @@ use crate::engine_kernel::admission_refusal::admission_refusal;
 pub use crate::engine_kernel::claim_identity::claim_identity;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
-    clock_selections, read_package, request_and_envelope,
-    request_and_envelope_model_subject, trace_replay_data, ReplayShape, WireParts,
+    clock_selections, read_package, request_and_envelope, request_and_envelope_model_subject,
+    trace_replay_data, ReplayShape, WireParts,
 };
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
@@ -919,9 +919,9 @@ fn replay_documents(
     Ok(output)
 }
 
-/// Model bounds recorded as exact FR-331 accounting counts. Byte allowances
-/// belong outside this group even when enforced by the same engine.
-const MODEL_CHECK_COUNTS: [Setting; 10] = [
+/// Model bounds recorded as exact FR-331 accounting counts. This includes
+/// the spill ceiling because EN-1 reports the supplied byte count.
+const MODEL_CHECK_COUNTS: [Setting; 11] = [
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
@@ -932,6 +932,7 @@ const MODEL_CHECK_COUNTS: [Setting; 10] = [
     Setting::ModelCheckMaxLiveInstances,
     Setting::ModelCheckMaxStoreBuffer,
     Setting::ModelCheckMaxMessages,
+    Setting::ModelCheckSpillMemoryCeilingBytes,
 ];
 
 /// The analysis-item engine settings a caller can pass to `analyze`, and to
@@ -941,8 +942,8 @@ const MODEL_CHECK_COUNTS: [Setting; 10] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 48] = {
-    let mut settings = [Setting::IdentityInputBytes; 48];
+pub const ENGINE_SETTINGS: [Setting; 49] = {
+    let mut settings = [Setting::IdentityInputBytes; 49];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
@@ -1055,8 +1056,10 @@ impl EngineBounds {
     ///
     /// # Errors
     ///
-    /// [`AnalyzeRefusal::EngineConflict`] or [`AnalyzeRefusal::CallerBound`].
+    /// [`AnalyzeRefusal::EngineConflict`], [`AnalyzeRefusal::CallerBound`], or
+    /// [`AnalyzeRefusal::ProtocolSelection`] for an incomplete obligation scan.
     #[implements("FR-255-AC-25", "FR-255-AC-49")]
+    #[implements("FR-224-AC-9")]
     pub fn admit_items(
         &self,
         selections: &[document::ItemSelection],
@@ -1064,13 +1067,102 @@ impl EngineBounds {
         timed: impl Fn(&OccurrenceKey) -> bool,
     ) -> Result<(), AnalyzeRefusal> {
         self.admit_bounds()?;
-        match self
+        for item in resolved {
+            if let document::ResolvedItem::SelectionStopped(stop, bound) = *item {
+                return Err(AnalyzeRefusal::ProtocolSelection { stop, bound });
+            }
+        }
+        if let Some((position, setting)) = self
             .conflict(selections)
             .or_else(|| self.resolved_conflict(selections, resolved, timed))
         {
-            Some((position, setting)) => Err(AnalyzeRefusal::EngineConflict { position, setting }),
-            None => Ok(()),
+            return Err(AnalyzeRefusal::EngineConflict { position, setting });
         }
+        Ok(())
+    }
+
+    #[implements("FR-255-AC-71")]
+    fn admit_resolved_spill(
+        &self,
+        resolved: &[document::ResolvedItem],
+        invariant: impl Fn(&OccurrenceKey) -> bool,
+    ) -> Result<(), AnalyzeRefusal> {
+        self.admit_spill(
+            resolved.iter().filter_map(|resolved| match resolved {
+                document::ResolvedItem::Claim(claim) if !claim.unrouted => Some((
+                    &claim.item,
+                    claim.item.candidates.as_slice(),
+                    !claim.subject.initial_states.is_empty(),
+                )),
+                _ => None,
+            }),
+            invariant,
+        )
+    }
+
+    /// A caller ceiling needs at least one search. The resolved candidates
+    /// already reflect the timing and invariant tie rules. A recording checks
+    /// a supplied history, even when it has the same protocol binding.
+    #[implements("FR-255-AC-71")]
+    fn admit_spill<'a>(
+        &self,
+        mut items: impl Iterator<Item = (&'a ClaimItem, &'a [Candidate], bool)>,
+        invariant: impl Fn(&OccurrenceKey) -> bool,
+    ) -> Result<(), AnalyzeRefusal> {
+        if self
+            .get(Setting::ModelCheckSpillMemoryCeilingBytes)
+            .is_none()
+        {
+            return Ok(());
+        }
+        if items.any(|(item, candidates, model)| {
+            candidates.iter().any(|candidate| {
+                Self::state_search(item, candidate, |claim| model && invariant(claim))
+            })
+        }) {
+            Ok(())
+        } else {
+            Err(AnalyzeRefusal::UnsupportedSpill)
+        }
+    }
+
+    #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
+    fn state_search(
+        item: &ClaimItem,
+        candidate: &Candidate,
+        invariant: impl Fn(&OccurrenceKey) -> bool,
+    ) -> bool {
+        use fsl_route::request::ItemKind;
+        let backend = match (item.kind, &item.form) {
+            (Capability::GlobalConformance, Some(ItemForm::Temporal(form)))
+                if item.options.recording.is_none()
+                    && matches!(
+                        form.item_kind,
+                        ItemKind::Formula | ItemKind::DeadlockFreedom
+                    ) =>
+            {
+                crate::protocol_analysis::manifest::BACKEND_ID
+            }
+            (Capability::TemporalSatisfaction, Some(ItemForm::Temporal(form)))
+                if form.item_kind != ItemKind::TimeLockFreedom =>
+            {
+                crate::model_check::manifest::BACKEND_ID
+            }
+            (Capability::OperationContract, _) if invariant(&item.claim) => {
+                crate::model_check::manifest::BACKEND_ID
+            }
+            _ => return false,
+        };
+        candidate.id().as_str() == backend
+    }
+
+    #[implements("FSpec-FR-331-AC-75")]
+    fn source_invariant(package: &CheckedPackage, claim: &OccurrenceKey) -> bool {
+        package.checked().state_clauses().iter().any(|clause| {
+            clause.is_invariant()
+                && clause.identity() == claim.node()
+                && clause.claim() == claim.origin()
+        })
     }
 
     /// [`EngineBounds::admit_items`] over a source package, whose models say
@@ -1078,7 +1170,9 @@ impl EngineBounds {
     ///
     /// # Errors
     ///
-    /// As [`EngineBounds::admit_items`].
+    /// As [`EngineBounds::admit_items`], plus [`AnalyzeRefusal::UnsupportedSpill`]
+    /// when a caller ceiling has no search.
+    #[implements("FR-255-AC-71")]
     pub fn admit_source_items(
         &self,
         package: &CheckedPackage,
@@ -1088,7 +1182,8 @@ impl EngineBounds {
     ) -> Result<(), AnalyzeRefusal> {
         self.admit_items(selections, resolved, |claim| {
             document::claim_timed(package, claim, binding)
-        })
+        })?;
+        self.admit_resolved_spill(resolved, |claim| Self::source_invariant(package, claim))
     }
 
     /// Refuse caller bounds outside the model accounting count domain or
@@ -1513,6 +1608,9 @@ impl EngineBounds {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AnalyzeLimits {
+    /// Exercise selection independently of item execution settings.
+    #[cfg(feature = "test-support")]
+    pub protocol_selection_bound: Option<u64>,
     /// Explicit request-wide diagnostic policy, separate from semantic budgets.
     /// Absence supplies no diagnostic allowance and establishes no completion.
     pub diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
@@ -1556,6 +1654,20 @@ pub struct ModelCheckSearchOptions {
 }
 
 impl AnalyzeLimits {
+    /// Search options shared by request identity and EN-1 execution.
+    /// An explicit caller ceiling overrides the typed search option.
+    #[must_use]
+    #[implements("FR-255-AC-49")]
+    pub fn effective_model_check_search(&self) -> ModelCheckSearchOptions {
+        ModelCheckSearchOptions {
+            spill_memory_ceiling_bytes: self
+                .engines
+                .get(Setting::ModelCheckSpillMemoryCeilingBytes)
+                .or(self.model_check_search.spill_memory_ceiling_bytes),
+            ..self.model_check_search
+        }
+    }
+
     /// The `stage_limits` a replay request carries so the replay re-read of
     /// the package runs under the caller's `i2.*` limits and not the published
     /// defaults (FR-255 "Lifecycle caller-limit coverage"). Only the `i2.*`
@@ -1602,6 +1714,8 @@ impl AnalyzeLimits {
             fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT,
         );
         Self {
+            #[cfg(feature = "test-support")]
+            protocol_selection_bound: None,
             diagnostics: None,
             subject: SubjectRunLimits {
                 meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
@@ -2126,6 +2240,14 @@ fn retention_invariant_document(operation: Operation, message: String) -> Outcom
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The default protocol obligation scan stopped before negotiation.
+    #[error("protocol obligation selection stopped: {stop:?}, bound: {bound:?}")]
+    ProtocolSelection {
+        /// The original candidate or evaluation stop.
+        stop: fsl_eval::simulation::ExpansionStop,
+        /// The bound of the exhausted limit, when one was reached.
+        bound: Option<u64>,
+    },
     /// Independent concrete task replay retained its original native refusal.
     #[error(transparent)]
     TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
@@ -2166,9 +2288,14 @@ pub enum AnalyzeRefusal {
     #[error("native contract terminal retention refused: {failure}")]
     ContractTerminalRetention {
         /// The actual native completion, not a caller replacement result.
-        outcome: Box<Result<crate::contract_check::ContractOutcome<
-            fsl_replay::contract_check::ReproducedContractViolation,
-        >, crate::contract_check::ContractRefusal>>,
+        outcome: Box<
+            Result<
+                crate::contract_check::ContractOutcome<
+                    fsl_replay::contract_check::ReproducedContractViolation,
+                >,
+                crate::contract_check::ContractRefusal,
+            >,
+        >,
         /// The selected native operation-contract claim.
         selected: fsl_replay::contract_check::ContractClaim,
         /// The actual executed simulation query part, when present.
@@ -2250,7 +2377,9 @@ pub enum AnalyzeRefusal {
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// Retention returned a terminal value that cannot represent a closed-form stop.
-    #[error("closed-form source retention returned a non-stop terminal: {terminal:?}")]
+    #[error(
+        "closed-form source retention returned a terminal outcome that does not represent a stop"
+    )]
     ClosedFormRetentionInvariant {
         /// Original checked scheduling subject.
         subject: Box<fsl_replay::ScheduleSubject>,
@@ -2268,7 +2397,9 @@ pub enum AnalyzeRefusal {
     },
     /// A checked closed-form result belongs to a different selected occurrence.
     #[error("closed-form settlement belongs to another claim")]
-    ClosedFormClaim(Box<fsl_replay_certificate_check::certificate::closed_form::settle::ClosedFormSettlement>),
+    ClosedFormClaim(
+        Box<fsl_replay_certificate_check::certificate::closed_form::settle::ClosedFormSettlement>,
+    ),
     /// A provider returned a shared proof before the trust policy's owning phase.
     #[error("hybrid trust certification encountered a prematurely shared proof")]
     HybridCertificationPhase(Box<fsl_replay::HybridSettlement>),
@@ -2302,7 +2433,7 @@ pub enum AnalyzeRefusal {
         >,
     },
     /// The original typed source-key refusal and its checker-selected classification.
-    #[error("zone certificate source key refused ({code:?}): {original:?}")]
+    #[error("zone certificate source key refused ({})", .code.as_str())]
     ZoneSourceKey {
         /// The original native key refusal; no data is replaced by rendered text.
         original: fsl_eval::simulation::model::ModelKeyError,
@@ -2435,6 +2566,9 @@ pub enum AnalyzeRefusal {
         /// The setting both the item and the caller state.
         setting: Setting,
     },
+    /// No item runs a state search under the caller's spill ceiling.
+    #[error("`--limit {}` requires a state search", Setting::ModelCheckSpillMemoryCeilingBytes.name())]
+    UnsupportedSpill,
     /// FR-255-AC-49: the caller's bound is one no item budget can carry; the
     /// run ends before any item runs.
     #[error("`--limit {}` must be from {} to 9007199254740991", .setting.name(), u8::from(.setting.is_positive_count()))]
@@ -2649,6 +2783,7 @@ impl AnalyzeRefusal {
     #[implements("FR-237-AC-16")]
     #[implements("FR-255-AC-68")]
     #[implements("FR-1051-AC-43")]
+    #[implements("FR-224-AC-9")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::InterfaceMismatchPackage { denial, .. } => {
@@ -2659,37 +2794,81 @@ impl AnalyzeRefusal {
                 };
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        None, code.as_str(), None, self.to_string(),
+                        None,
+                        code.as_str(),
+                        None,
+                        self.to_string(),
                     )])
             }
             Self::InterfaceMismatchLedger => {
                 let code = fsl_foundation::Code::RuntimeInvariant;
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some("established-invariant-broken"), code.as_str(), None, self.to_string(),
+                        Some("established-invariant-broken"),
+                        code.as_str(),
+                        None,
+                        self.to_string(),
                     )])
+            }
+            Self::ProtocolSelection { stop, bound } => {
+                if let Some(requested) = stop.allocation_requested {
+                    return OutcomeDocument::native_allocation(operation, requested, None);
+                }
+                let category = exit_category_of(&stop.cause).unwrap_or(Category::Refusal);
+                let details = stop.limit.zip(*bound).map(|(limit, value)| {
+                    serde_json::Map::from_iter([
+                        ("limit".to_owned(), serde_json::json!(limit.limit_name())),
+                        ("value".to_owned(), serde_json::json!(value)),
+                    ])
+                });
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), category).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
+                        Some(stop.cause.cause()),
+                        stop.cause.code(),
+                        None,
+                        self.to_string(),
+                    )
+                    .with_details(details)],
+                )
             }
             Self::TaskReplay(error) => {
                 let code = fsl_replay::outcome::TaskProductTraceReplayRefusal::code(error);
                 let mut detail = serde_json::Map::new();
                 match error.as_ref() {
-                    fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed } => {
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
+                        pointer,
+                        supplied,
+                        recomputed,
+                    } => {
                         detail.insert("pointer".to_owned(), serde_json::json!(pointer));
                         detail.insert("supplied".to_owned(), serde_json::json!(supplied));
                         detail.insert("recomputed".to_owned(), serde_json::json!(recomputed));
                     }
-                    fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer } => {
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet {
+                        pointer,
+                    } => {
                         detail.insert("pointer".to_owned(), serde_json::json!(pointer));
                     }
                     _ => {}
                 }
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string()).with_details(Some(detail))])
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        None,
+                        code.as_str(),
+                        None,
+                        error.to_string(),
+                    )
+                    .with_details(Some(detail))])
             }
             Self::TaskCounterexampleWire(error) => {
                 let code = fsl_foundation::Code::InvalidRuntimeInput;
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string())])
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        None,
+                        code.as_str(),
+                        None,
+                        error.to_string(),
+                    )])
             }
             Self::ProtocolComparison(refusal) => {
                 let native = OutcomeDocument::from_replay_refusal(refusal);
@@ -2852,10 +3031,8 @@ impl AnalyzeRefusal {
                 let (_, diagnostic) = admission_refusal(failure, failure.to_string());
                 OutcomeDocument::new(operation, None, category).with_diagnostics(vec![diagnostic])
             }
-            Self::Binding(failure) => {
-                admission_document(operation, failure, failure.to_string())
-                    .with_last_stage(Some(OutcomeStage::S4))
-            }
+            Self::Binding(failure) => admission_document(operation, failure, failure.to_string())
+                .with_last_stage(Some(OutcomeStage::S4)),
             Self::Package(refusal) => {
                 let mut diagnostic = OutcomeDiagnostic::new(
                     if refusal.code == fsl_foundation::Code::MissingImport {
@@ -2907,6 +3084,7 @@ impl AnalyzeRefusal {
             }
             Self::DiagnosticGrantRequired { .. }
             | Self::EngineConflict { .. }
+            | Self::UnsupportedSpill
             | Self::CallerBound { .. }
             | Self::InvocationInvalid
             | Self::InvocationRequired
@@ -3440,6 +3618,8 @@ pub enum Payload {
     None,
     /// The item's claim kind.
     Kind(Capability),
+    /// The required induction capability of a value-validity item.
+    Induction,
     /// A backend: the unknown candidate.
     Backend(BackendId),
     /// A `Supported` candidate whose manifest does not advertise the item's
@@ -3510,12 +3690,13 @@ impl Payload {
     /// names (`kind`, `candidate`, `modes`, `capacities`, `request_index`,
     /// `capability`, `family`).
     #[must_use]
-    #[implements("FSpec-FR-785-AC-2")]
+    #[implements("FSpec-FR-785-AC-2", "FSpec-FR-347-AC-4")]
     pub fn detail(&self) -> serde_json::Map<String, serde_json::Value> {
         use serde_json::{json, Value};
         let entries: Vec<(&str, Value)> = match self {
             Self::None => Vec::new(),
             Self::Kind(kind) => vec![("kind", json!(capability_wire(*kind)))],
+            Self::Induction => vec![("kind", json!("induction"))],
             Self::Backend(backend) => vec![("backend", json!(backend.as_str()))],
             Self::Inconsistent { candidate, .. } => {
                 vec![("candidates", json!([candidate.as_str()]))]
@@ -3710,11 +3891,14 @@ pub(crate) enum EngineReport {
     /// The operation-contract arm's closed terminal, native witness and
     /// unchanged native refusal retained by the actual issuing adapter.
     Contract(
-        Box<
-            (TerminalRecord,
-             Option<(fsl_replay::contract_check::ContractCounterexample, crate::contract_check::ContractWire)>,
-             Option<crate::contract_check::ContractRefusal>),
-        >,
+        Box<(
+            TerminalRecord,
+            Option<(
+                fsl_replay::contract_check::ContractCounterexample,
+                crate::contract_check::ContractWire,
+            )>,
+            Option<crate::contract_check::ContractRefusal>,
+        )>,
     ),
     /// An external provider's verdict, its counterexample replayed.
     Provider(Box<ProviderReport>),
@@ -4217,9 +4401,7 @@ impl<'a> AnalyzeItem<'a> {
         }
     }
 
-    /// An item of claim kind `kind` that no item adapter builds: no engine
-    /// is given work for it, so it settles `unsupported` with
-    /// `unsupported-requested-capability`, naming the kind.
+    /// An item with no evaluator settles unsupported, naming its kind.
     pub fn unadapted(
         index: RequestIndex,
         kind: Capability,
@@ -4241,9 +4423,8 @@ impl<'a> AnalyzeItem<'a> {
         }
     }
 
-    /// A probe item of kind `kind` for [`Engine::probe`]`(backend)`, in no
-    /// family until [`Self::at_claim`] reads one. Its work sets `ran` and
-    /// settles `failed`, so a test sees whether `analyze` ran it.
+    /// A probe for [`Engine::probe`]. Its work sets `ran` and settles failed.
+    /// [`Self::at_claim`] supplies the family.
     #[cfg(feature = "test-support")]
     pub fn probe(
         index: RequestIndex,
@@ -5012,7 +5193,11 @@ impl AnalyzeRecord {
             );
         }
         if let Some(found) = self.counterexample() {
-            return Some(fsl_replay::temporal_wire(found, self.over_reference.as_ref(), claim));
+            return Some(fsl_replay::temporal_wire(
+                found,
+                self.over_reference.as_ref(),
+                claim,
+            ));
         }
         if let Some(found) = self.protocol_counterexample() {
             return Some(match &self.protocol_subject {
@@ -5493,11 +5678,10 @@ pub fn analyze_items_with_diagnostics(
     let load_buffering = owned.as_ref().map(|(budget, grant)| {
         fsl_eval::simulation::protocol::LoadBufferingDiagnostics::new(budget, grant)
     });
-    let context =
-        owned
-            .as_ref()
-            .zip(load_buffering.as_ref())
-            .map(|((_, _), load_buffering)| DiagnosticExecution { load_buffering });
+    let context = owned
+        .as_ref()
+        .zip(load_buffering.as_ref())
+        .map(|((_, _), load_buffering)| DiagnosticExecution { load_buffering });
     analyze_items_with_context(
         engines,
         items,
@@ -6030,9 +6214,13 @@ fn run(
             diagnostic_execution.filter(|_| diagnostic_route),
             output_admission,
         )?,
-        ItemWork::Provider(work) => {
-            crate::provider::finish(*work, settled.remove(&index), cancel, engine, output_admission)?
-        }
+        ItemWork::Provider(work) => crate::provider::finish(
+            *work,
+            settled.remove(&index),
+            cancel,
+            engine,
+            output_admission,
+        )?,
     };
     let report = match report {
         EngineReport::Settled(record) => return Ok(*record),
@@ -6480,6 +6668,7 @@ enum Overlay {
 #[implements("FR-144-AC-12")]
 #[implements("FR-255-AC-1")]
 #[implements("FR-289-AC-3")]
+#[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -6563,15 +6752,16 @@ fn settle(
         })?,
         EngineReport::Refinement(model, steps, wire, replay) => fallible_arm(|| {
             let (settled, refinement) =
-                retain_model_record(model, index, backend, output_admission)
-                    .map_err(|error| match error {
+                retain_model_record(model, index, backend, output_admission).map_err(|error| {
+                    match error {
                         NativeModelRetention::Metadata { original, failure } => {
                             AnalyzeRefusal::RefinementMetadataRetention { original, failure }
                         }
                         NativeModelRetention::Terminal(error) => {
                             AnalyzeRefusal::RefinementTerminalRetention(error)
                         }
-                    })?;
+                    }
+                })?;
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 refinement_check: Some(refinement),
                 refinement_steps: steps,
@@ -6661,6 +6851,7 @@ fn settle(
                     cause,
                     position,
                     path,
+                    related,
                 } => {
                     let declined = TerminalRecord::declined_with(
                         index,
@@ -6669,11 +6860,15 @@ fn settle(
                         DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
                         CatalogCode::new("invalid_runtime_input", cause),
                     );
-                    let detail: serde_json::Map<String, serde_json::Value> = position
+                    let mut detail: serde_json::Map<String, serde_json::Value> = position
                         .map(|position| ("position".to_owned(), serde_json::json!(position)))
                         .into_iter()
                         .chain(path.map(|path| ("path".to_owned(), serde_json::json!(path))))
                         .collect();
+                    if let Some((node, relationship)) = related {
+                        detail.insert("node".into(), node.into());
+                        detail.insert("relationship".into(), relationship.into());
+                    }
                     if detail.is_empty() {
                         declined
                     } else {
@@ -6733,14 +6928,15 @@ fn settle(
                 }
                 FiniteReplayReport::UndefinedStep { refuted, at } => {
                     let undefined_cause =
-                        refuted.record.counterexample().and_then(|found| {
-                            match &found.kind {
+                        refuted
+                            .record
+                            .counterexample()
+                            .and_then(|found| match &found.kind {
                                 CounterexampleKind::UndefinedEvaluation(evaluation) => {
                                     Some(evaluation.cause.clone())
                                 }
                                 _ => None,
-                            }
-                        });
+                            });
                     let (terminal, native) =
                         retain_model_record(refuted.record, index, backend, output_admission)
                             .map_err(protocol_retention_refusal)?;
@@ -6817,7 +7013,10 @@ fn settle(
             }
         }),
         EngineReport::HybridObservation(value) => boxed_arm(|| {
-            let native = if matches!(value.native_value(), TerminalValue::Proved { .. } | TerminalValue::Refuted) {
+            let native = if matches!(
+                value.native_value(),
+                TerminalValue::Proved { .. } | TerminalValue::Refuted
+            ) {
                 TerminalRecord::failed(index, backend)
             } else {
                 TerminalRecord::from_nonrefuting_value(index, backend.clone(), value)
@@ -6869,12 +7068,12 @@ fn settle(
             })
         })?,
         EngineReport::Zone(zone, zone_over, output) => fallible_arm(|| {
-            let (zone, terminal_record) =
-                zone.retain_terminal(index, backend, output_admission)
-                    .map_err(|(original, failure)| AnalyzeRefusal::ZoneValueRetention {
-                        original,
-                        failure,
-                    })?;
+            let (zone, terminal_record) = zone
+                .retain_terminal(index, backend, output_admission)
+                .map_err(|(original, failure)| AnalyzeRefusal::ZoneValueRetention {
+                    original,
+                    failure,
+                })?;
             let settlement = terminal(terminal_record);
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 zone_check: Some(zone),
@@ -7653,6 +7852,26 @@ mod proof_value_tests {
 mod caller_count_tests {
     use super::{AnalyzeRefusal, EngineBounds, Setting};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-49")]
+    fn explicit_spill_ceiling_overrides_the_typed_search_option() {
+        let mut limits = super::AnalyzeLimits::published(super::DeadlineSupply::Unbounded);
+        limits.model_check_search.spill_memory_ceiling_bytes = Some(512);
+        assert_eq!(
+            limits.effective_model_check_search(),
+            limits.model_check_search
+        );
+        assert!(limits
+            .engines
+            .set(Setting::ModelCheckSpillMemoryCeilingBytes, 37));
+        assert_eq!(
+            limits
+                .effective_model_check_search()
+                .spill_memory_ceiling_bytes,
+            Some(37)
+        );
+    }
 
     #[test]
     #[trace("FR-255-AC-49")]

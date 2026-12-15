@@ -2,10 +2,11 @@
 //! FR-991: replay evidence carried by a global-conformance result.
 
 mod cut_parity;
-#[cfg(test)]
 mod pending_delivery;
 mod pointer_bound;
 mod recording_payload;
+
+use pending_delivery::{pending_finish_counterexample, with_pending_finish, PendingFinish};
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
@@ -14,12 +15,13 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
     live_instance_bound, ProtocolRefusal, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
 };
-use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
-use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
+use fsl_replay::outcome::accounting::{
+    AccountingError, AccountingSettlement, FingerprintAccounting, ItemAccounting,
+};
 use fsl_replay::outcome::recording_accounting::RecordingAccountingStorage;
 use fsl_replay::outcome::{ProtocolConformanceOutput, RecordingConformanceOutput};
-use fsl_replay::{CounterexampleKind, FamilyPayload, ReplayLimits, TerminalRecord};
+use fsl_replay::{FamilyPayload, ReplayLimits, TerminalRecord};
 use fsl_replay::{SeparatingWitnessRecordWire, TemporalCounterexample};
 use ix_trace_rs::implements;
 
@@ -2130,6 +2132,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                         certificate_subject,
                         scan_subject,
                         limits.replay,
+                        limits.effective_model_check_search(),
                         temporal.limits,
                         &mut accounting,
                         output_owner,
@@ -2151,7 +2154,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                         break;
                     }
                 }
-                Ok(select_global_report(reports))
+                Ok(select_global_report(reports, &accounting))
             })();
             Ok(report?.with_accounting(accounting))
         },
@@ -2445,6 +2448,7 @@ pub(crate) fn global_behavior_item<'a>(
                         certificate_subject,
                         scan_subject,
                         limits.replay,
+                        limits.effective_model_check_search(),
                         form.limits,
                         &mut accounting,
                         output_owner,
@@ -2466,7 +2470,7 @@ pub(crate) fn global_behavior_item<'a>(
                         break;
                     }
                 }
-                Ok(select_global_report(reports))
+                Ok(select_global_report(reports, &accounting))
             })();
             Ok(report?.with_accounting(accounting))
         },
@@ -2645,13 +2649,23 @@ fn consume_run_stats(
         .saturating_sub(stats.automaton_states);
 }
 
-fn select_global_report(mut reports: Vec<ConformanceReport>) -> crate::analyze::EngineReport {
+#[implements("FR-126-AC-33", "FR-621-AC-37")]
+fn select_global_report(
+    mut reports: Vec<ConformanceReport>,
+    accounting: &AccountingCapture,
+) -> crate::analyze::EngineReport {
     let records = reports
         .iter()
         .map(|report| &report.terminal)
         .collect::<Vec<_>>();
     let selected = crate::analyze::instance_records::decisive(&records);
-    crate::analyze::EngineReport::GlobalConformance(Box::new(reports.remove(selected)))
+    let mut report = reports.remove(selected);
+    if let Some(fingerprint) = accounting.as_ref().ok().and_then(|item| item.fingerprint()) {
+        report
+            .terminal
+            .set_fingerprint_collision_inputs(FingerprintAccounting::key_inputs(fingerprint));
+    }
+    crate::analyze::EngineReport::GlobalConformance(Box::new(report))
 }
 
 fn wrong_protocol_subject(
@@ -2884,8 +2898,9 @@ fn every_behavior_result(
     subject: fsl_eval::model_subject::ProtocolSubject<'_>,
     _replay_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
     certificate_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
-    _scan_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
+    scan_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
     replay_limits: ReplayLimits,
+    search: crate::analyze::ModelCheckSearchOptions,
     item_limits: fsl_replay::ModelCheckLimits,
     accounting: &mut AccountingCapture,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -2911,8 +2926,8 @@ fn every_behavior_result(
         .collect();
     let item = fsl_replay::ModelCheckItem::DeadlockFreedom;
     let request = crate::model_check::ProtocolCheckRequest {
-        fingerprint: None,
-        spill_memory_ceiling_bytes: None,
+        fingerprint: search.fingerprint,
+        spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         workers: 1,
         subject,
         temporal_clock_selections: &[],
@@ -2959,9 +2974,15 @@ fn every_behavior_result(
         )?;
         record.set_limit("max_automaton_states", item_limits.max_automaton_states)
     });
-    let outcome = match crate::model_check::check_protocol(request, cancel) {
+    let outcome = match fsl_engine_explicit::model_check::check_protocol_with_accounting(
+        request, cancel, accounting,
+    ) {
         Ok(outcome) => outcome,
-        Err(_) => return Ok(internal_fault()),
+        Err(refusal) => {
+            return Ok(crate::analyze::EngineReport::Refused(
+                crate::analyze::items::protocol_refusal(refusal),
+            ))
+        }
     };
     let run_stats = outcome.stats();
     let exactly_once = protocol.channels.iter().any(|channel| {
@@ -2969,6 +2990,23 @@ fn every_behavior_result(
     });
     let Some(global_claim) = claim else {
         return Ok(internal_fault());
+    };
+    let pending_delivery = if exactly_once && pending_delivery::can_scan_after(&outcome) {
+        pending_finish_counterexample(
+            &scan_subject,
+            form.limits,
+            form.max_messages,
+            form.max_live_instances,
+            cancel,
+            search,
+            accounting,
+        )
+    } else {
+        Ok(PendingFinish::Absent)
+    };
+    let outcome = match with_pending_finish(outcome, pending_delivery) {
+        Ok(outcome) => outcome,
+        Err(refusal) => return Ok(crate::analyze::EngineReport::Refused(*refusal)),
     };
     let record = match fsl_replay::settle_global_conformance(
         outcome,
@@ -3073,7 +3111,7 @@ pub struct ConformanceReplayRefusal {
 
 impl std::fmt::Display for ConformanceReplayRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{:?}/{}: {}", self.code, self.cause, self.detail)
+        write!(formatter, "{}: {}: {}", self.code, self.cause, self.detail)
     }
 }
 
@@ -3472,14 +3510,33 @@ fn replay_counterexample_in(
                 Ok(ConformanceReplay::Reproduced)
             } else {
                 Ok(ConformanceReplay::ReplayParity {
-                    detail: format!(
-                        "recording assessment was {} at {:?}, expected refuted at {:?} with the same checked target",
-                        assessment.global.label, assessment.trace_position, trace_position
+                    detail: replay_parity_detail(
+                        &assessment.global.label,
+                        assessment.trace_position,
+                        *trace_position,
                     ),
                 })
             }
         }
     }
+}
+
+fn replay_parity_detail(
+    assessment: &str,
+    assessment_position: Option<usize>,
+    expected_position: Option<usize>,
+) -> String {
+    let position = |value: Option<usize>| {
+        value.map_or_else(
+            || "no trace position".to_owned(),
+            |position| format!("trace position {position}"),
+        )
+    };
+    format!(
+        "recording assessment was {assessment} at {}, expected refuted at {} with the same checked target",
+        position(assessment_position),
+        position(expected_position)
+    )
 }
 
 #[implements("FR-621-AC-37")]
@@ -3946,6 +4003,32 @@ fn recording_output_allocation(requested: usize) -> super::recording::RecordingR
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
+
+    #[trace("FR-990-AC-1")]
+    #[test]
+    fn replay_parity_detail_uses_words_for_trace_positions() {
+        let detail = super::replay_parity_detail("satisfied", Some(7), Some(8));
+        assert!(detail.contains("satisfied at trace position 7"), "{detail}");
+        assert!(detail.contains("refuted at trace position 8"), "{detail}");
+        assert!(!detail.contains('{') && !detail.contains('}'), "{detail}");
+        assert!(!detail.contains("Some("), "{detail}");
+    }
+
+    #[trace("FR-991-AC-5")]
+    #[test]
+    fn refusal_display_uses_catalog_text_without_debug_syntax() {
+        let refusal = super::ConformanceReplayRefusal::invalid("replay was inconclusive", Some(7));
+        let message = refusal.to_string();
+
+        assert!(message.contains("invalid_runtime_input"), "{message}");
+        assert!(message.contains("invalid-value"), "{message}");
+        assert!(message.contains("replay was inconclusive"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+        assert!(!message.contains("CatalogCode"), "{message}");
+    }
 
     use super::*;
 

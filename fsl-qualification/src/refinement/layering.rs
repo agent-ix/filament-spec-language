@@ -76,6 +76,7 @@ impl RegistrySnapshot {
         self.registry.candidates_for_evidence(kind, evidence, None)
     }
 
+    #[cfg(test)]
     fn build_registrations(
         registrations: impl IntoIterator<Item = BackendDescriptor>,
         mut register: impl FnMut(
@@ -1167,6 +1168,7 @@ fn aggregate_layer_result(witnesses: &[WitnessResult]) -> CaseResult {
 }
 
 /// FR-345 / FSpec FR-453: compare the compile classes of an edge case.
+#[implements("FR-345-AC-1", "FR-345-AC-16")]
 pub fn compare_case(parent: RefinementClass, child: RefinementClass) -> CaseResult {
     use CaseResult::{
         Holds, NotApplicable, Regression, ToolFailure, UnresolvedIncomplete, UnresolvedUnsupported,
@@ -1177,6 +1179,7 @@ pub fn compare_case(parent: RefinementClass, child: RefinementClass) -> CaseResu
 
     match (parent, child) {
         (Failed, _) | (_, Failed) => ToolFailure,
+        (Unsupported, _) => UnresolvedUnsupported,
         (Refused, Refused) => Holds,
         (Refused, Admitted | Prohibited) => Regression,
         (Refused, Unsupported) => UnresolvedUnsupported,
@@ -1217,7 +1220,7 @@ mod tests {
             (F, [H, R, R, U, I, T, N]),
             (A, [N, N, N, N, N, T, N]),
             (P, [N, N, N, N, N, T, N]),
-            (UClass, [N, N, N, N, N, T, N]),
+            (UClass, [U, U, U, U, U, T, U]),
             (IClass, [I, I, I, I, I, T, I]),
             (TClass, [T, T, T, T, T, T, T]),
             (Z, [N, N, N, N, N, T, N]),
@@ -1239,6 +1242,27 @@ mod tests {
     #[test]
     fn a_parent_prohibition_followed_by_admission_is_not_applicable() {
         assert_eq!(compare_case(P, A), N);
+    }
+
+    /// FR-345-AC-16 (TC-867): implementation gaps are unsupported on either
+    /// side, while a decided profile prohibition remains not applicable.
+    #[trace("TC-867", "FR-345-AC-16", "FSpec-FR-453-AC-9")]
+    #[test]
+    fn parent_and_child_gap_controls_keep_their_distinct_layering_results() {
+        for (parent, child, expected, exit) in [
+            (F, P, R, 10),
+            (F, UClass, U, 21),
+            (UClass, A, U, 21),
+            (P, A, N, 0),
+        ] {
+            let actual = compare_case(parent, child);
+            assert_eq!(actual, expected, "{parent:?} x {child:?}");
+            assert_eq!(
+                super::super::report::Verdict::of(actual).exit_code(),
+                exit,
+                "{parent:?} x {child:?}"
+            );
+        }
     }
 
     /// FR-345's registry seam is a value assembled by its caller; building a

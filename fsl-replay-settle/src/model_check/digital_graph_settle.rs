@@ -8,7 +8,7 @@ use fsl_replay_engine::model_check::digital_graph_execution::DigitalGraphHolding
 use ix_trace_rs::implements;
 
 use super::graph_settle::{record_of, retain_graph_binding_context, StateGraphRecord};
-use super::settle::row_proof;
+use super::settle::{row_inconclusive, row_proof};
 
 /// Retain the digital engine's actual all-instances holding completion.
 /// The caller cannot supply a basis, certification, verdict or replay result.
@@ -24,17 +24,23 @@ pub fn settle_digital_graph_completion<'r, 'p>(
     (DigitalGraphHolding<'r, 'p>, ReplayRefusal),
 > {
     let request = completion.request();
-    let mut record = record_of(
-        row_proof(
+    // Only the immutable native completion supplies the inexact search facts.
+    // Reproduced refutations take the candidate route and remain decisive.
+    let row = match completion.fingerprint() {
+        Some((fingerprint_bits, fingerprint_seed, fingerprint_key_inputs)) => row_inconclusive(
+            fsl_replay_base::proof_result::InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+            },
+        ),
+        None => row_proof(
             ProofBasis::Exhaustive,
             Certification::Uncertified,
             SettlementBasis::ClosedScope,
         ),
-        0,
-        request.method,
-        None,
-        None,
-    );
+    };
+    let mut record = record_of(row, 0, request.method, None, None);
     record.witness_samples = request.witness_samples;
     match retain_graph_binding_context(
         &mut record,

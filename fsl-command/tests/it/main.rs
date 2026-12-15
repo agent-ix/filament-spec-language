@@ -11,8 +11,8 @@ mod compile_limits;
 #[path = "../../../examples/config-version/spine_corpus.rs"]
 pub mod config_version_spine;
 mod dependency_handoff;
-mod dispatch_field_compare;
 mod diagnostic_message_text;
+mod dispatch_field_compare;
 mod effect_decision;
 mod emit_checked_v2;
 #[cfg(feature = "test-support")]
@@ -35,8 +35,8 @@ mod native_join_checker_limits;
 mod native_source_projection;
 mod native_workflow_family_cases;
 mod negotiation;
-mod override_members;
 mod operation_range_preconditions;
+mod override_members;
 #[path = "../../../tests/support/package_inputs_helpers.rs"]
 mod package_inputs_helpers;
 mod package_run;
@@ -50,6 +50,7 @@ mod qsl_3206_class_c;
 mod qualified_core_environment;
 mod quantity_scaling;
 mod reaches_optional_reference;
+mod related_step;
 mod replay_depth;
 mod request_diagnostics;
 mod request_overrides;
@@ -63,6 +64,7 @@ mod run_text_witness;
 mod runtime_monitor_generation;
 mod selection_text;
 mod short_circuit_integer_division;
+mod spill_ceiling;
 #[path = "../support/mod.rs"]
 pub(crate) mod support;
 mod temporal_clause_run;

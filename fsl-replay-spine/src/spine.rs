@@ -61,10 +61,8 @@ pub use run_vocabulary::{
 #[cfg(feature = "filament-extraction")]
 mod filament_fences;
 pub mod front_end_report;
-pub(crate) use front_end_report::{
-    cancelled_diagnostic, check_category_and_diagnostics, fault_diagnostic,
-    front_end_failure_report,
-};
+#[cfg(feature = "filament-extraction")]
+pub(crate) use front_end_report::check_category_and_diagnostics;
 pub mod lifecycle;
 #[cfg(feature = "filament-extraction")]
 mod native_fences;
@@ -121,9 +119,8 @@ pub use lifecycle::{
     ProfileCatalogInput, ProfileCheckFailure, ProtocolCheckSite, TypeDeclaration, TypeReport,
     TypeRequirement, UnitCheckOptions,
 };
-pub(crate) use lifecycle::{
-    check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
-};
+#[cfg(feature = "test-support")]
+pub(crate) use lifecycle::check_for_continuation;
 pub use subject::{
     BuildProvenance, ComponentKind, DeclarationProfileComponent, DependencyComponent,
     DependencyReferenceComponent, ModelComponent, ProfileComponent, RoleComponent, RoleKind,
@@ -262,13 +259,12 @@ pub use call::{
     run, Call, CallArgument, CallExecution, CallOutcome, CallSnapshot, CallValue, RunRefusal,
     RunRequest, UnsupportedResultReason, WireArgument, DEFAULT_LIVE_OCCURRENCES,
 };
-pub(crate) use call::{run_reading, run_reading_with_policy, CallEmissionPolicy};
+pub(crate) use call::{run_reading_with_policy, CallEmissionPolicy};
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
     run_package, DomainPackages, EvaluationUsage, PackageCallResult, PackageRun,
     PackageSourceAttributionFailure, PackageViews,
 };
-pub(crate) use run_value::unit_bound_defect;
 pub use run_value::{
     admit_canonical_value_form, ArgumentDefect, CanonicalValueReadError, UnitBoundDefect,
 };
@@ -306,7 +302,6 @@ pub use refinement::{
     RefinementClass, RefusalCause, RunClassification,
 };
 pub mod native_result;
-pub(crate) use native_result::fairness_wire;
 
 mod protocol_proof;
 
@@ -314,8 +309,6 @@ pub use crate::shared_wire::model_step::ModelStepRead;
 pub use crate::shared_wire::model_step::ModelTransitionRead;
 pub use crate::shared_wire::model_step::StepTag;
 
-pub(crate) use native_result::undefined_cause;
-pub(crate) use native_result::{item_record, ReasonWire};
 pub use native_result::{
     item_run_disposition_value, item_run_result_value, read_labelled, read_native_run_result,
     read_native_run_result_bounded, read_outcome_diagnostics, read_route_result,
@@ -331,7 +324,6 @@ pub use native_result::{
     ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, TemporalRecord,
     UndefinedLocusRead, UnsupportedDiagnostic,
 };
-pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{
     write_clause_run_result_for_with_admission, write_clause_run_result_for_with_extraction,
     DocumentObject, ExtractionBinding, ExtractionBody, ExtractionMap, ExtractionOriginal,
@@ -361,7 +353,6 @@ pub use request::{
 // FR-268: the separation check settles a stopped evaluation through
 // FR-100's outcome mapping.
 pub(crate) use crate::outcome::label::kernel_undefined_reason;
-pub(crate) use call::convert_outcome;
 
 /// `span` as a region of `source`.
 fn region(source: &RawSourceRef, span: Span) -> Option<SourceRegion> {

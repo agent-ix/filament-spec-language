@@ -19,7 +19,6 @@ use filament_semantic_value::bound::TemporalUpper;
 use crate::certificate::automaton::error::AutomatonError;
 use crate::certificate::automaton::key_state::{Occurrence, PastOperator, Polarity};
 use crate::certificate::automaton::letter::Atom;
-use serde_json::Value as Enc;
 
 /// One node of the arena, by index. Operands have smaller indexes than their
 /// operators.
@@ -170,102 +169,6 @@ impl Ir {
 
     pub(super) fn len(&self) -> usize {
         self.nodes.len()
-    }
-
-    /// A deterministic context for a reached property-state key. Arena
-    /// indexes are meaningful only inside this context; the state key never
-    /// uses a run-local `StateId`.
-    pub(super) fn key_context(&self) -> Enc {
-        let window = |window: Window| match window {
-            Window::Closed { lower, upper } => Enc::Array(vec![
-                crate::certificate::automaton::key::text("closed"),
-                crate::certificate::automaton::key::text(lower.to_string()),
-                crate::certificate::automaton::key::text(upper.to_string()),
-            ]),
-            Window::From { lower } => Enc::Array(vec![
-                crate::certificate::automaton::key::text("from"),
-                crate::certificate::automaton::key::text(lower.to_string()),
-            ]),
-        };
-        let node = |node: Node| match node {
-            Node::Constant(value) => Enc::Array(vec![
-                crate::certificate::automaton::key::text("constant"),
-                Enc::Bool(value),
-            ]),
-            Node::Atom(atom) => Enc::Array(vec![
-                crate::certificate::automaton::key::text("atom"),
-                crate::certificate::automaton::key::text(atom.index().to_string()),
-            ]),
-            Node::Not(operand) => Enc::Array(vec![
-                crate::certificate::automaton::key::text("not"),
-                crate::certificate::automaton::key::text(operand.index().to_string()),
-            ]),
-            Node::And(left, right) | Node::Or(left, right) => Enc::Array(vec![
-                crate::certificate::automaton::key::text(if matches!(node, Node::And(..)) {
-                    "and"
-                } else {
-                    "or"
-                }),
-                crate::certificate::automaton::key::text(left.index().to_string()),
-                crate::certificate::automaton::key::text(right.index().to_string()),
-            ]),
-            Node::Past {
-                kind,
-                window: offsets,
-                left,
-                right,
-            } => Enc::Array(vec![
-                crate::certificate::automaton::key::text("past"),
-                crate::certificate::automaton::key::text(match kind {
-                    PastKind::Once => "once",
-                    PastKind::Since => "since",
-                }),
-                window(offsets),
-                left.map_or(Enc::Null, |id| {
-                    crate::certificate::automaton::key::text(id.index().to_string())
-                }),
-                crate::certificate::automaton::key::text(right.index().to_string()),
-            ]),
-            Node::Future {
-                kind,
-                window: offsets,
-                left,
-                right,
-            } => Enc::Array(vec![
-                crate::certificate::automaton::key::text("future"),
-                crate::certificate::automaton::key::text(match kind {
-                    FutureKind::Eventually => "eventually",
-                    FutureKind::Always => "always",
-                    FutureKind::Until => "until",
-                    FutureKind::Release => "release",
-                }),
-                window(offsets),
-                left.map_or(Enc::Null, |id| {
-                    crate::certificate::automaton::key::text(id.index().to_string())
-                }),
-                crate::certificate::automaton::key::text(right.index().to_string()),
-            ]),
-        };
-        let nodes = Enc::Array(
-            self.nodes
-                .iter()
-                .enumerate()
-                .map(|(index, current)| {
-                    Enc::Array(vec![
-                        crate::certificate::automaton::key::text(index.to_string()),
-                        node(*current),
-                    ])
-                })
-                .collect(),
-        );
-        let has_future = Enc::Array(self.has_future.iter().copied().map(Enc::Bool).collect());
-        let cores = Enc::Array(
-            self.cores
-                .iter()
-                .map(|node| crate::certificate::automaton::key::text(node.index().to_string()))
-                .collect(),
-        );
-        Enc::Array(vec![nodes, has_future, cores])
     }
 
     pub(super) fn node(&self, id: AutomatonNodeId) -> Result<Node, AutomatonError> {
@@ -442,77 +345,6 @@ impl Ir {
             folded = self.intern_operands(node, future, None, flattened);
         }
         Ok(folded)
-    }
-
-    /// Where each node of `order`, in ascending order, goes when atom `a`
-    /// becomes atom `exchange[a]`. A node's image is built from the images of
-    /// its operands, so the image of a state's operators stays in the arena
-    /// whenever the exchange fixes the target, which the caller checks.
-    ///
-    /// # Errors
-    ///
-    /// An invariant error when `order` is not an arena order.
-    pub(super) fn exchanged(
-        &mut self,
-        order: &[AutomatonNodeId],
-        exchange: &[usize],
-    ) -> Result<BTreeMap<AutomatonNodeId, AutomatonNodeId>, AutomatonError> {
-        let mut images: BTreeMap<AutomatonNodeId, AutomatonNodeId> = BTreeMap::new();
-        let image = |images: &BTreeMap<AutomatonNodeId, AutomatonNodeId>, id: AutomatonNodeId| {
-            images
-                .get(&id)
-                .copied()
-                .ok_or_else(|| invariant("operands-precede-operators"))
-        };
-        for id in order {
-            let node = self.node(*id)?;
-            let exchanged = match node {
-                Node::Constant(_) => *id,
-                Node::Atom(atom) => {
-                    let to = exchange.get(atom.index()).copied().unwrap_or(atom.index());
-                    self.atom(Atom::new(to)?)
-                }
-                Node::Not(operand) => {
-                    let operand = image(&images, operand)?;
-                    self.not(operand)?
-                }
-                Node::And(..) | Node::Or(..) => {
-                    let leaves = self
-                        .operands
-                        .as_ref()
-                        .and_then(|held| held.get(id.0))
-                        .cloned()
-                        .ok_or_else(|| invariant("normal-arena"))?;
-                    let leaves = leaves
-                        .into_iter()
-                        .map(|leaf| image(&images, leaf))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    self.fold(leaves, matches!(node, Node::And(..)))?
-                }
-                Node::Past {
-                    kind,
-                    window,
-                    left,
-                    right,
-                } => {
-                    let left = left.map(|left| image(&images, left)).transpose()?;
-                    let right = image(&images, right)?;
-                    self.past(kind, window, left, right)?
-                }
-                Node::Future {
-                    kind,
-                    window,
-                    left,
-                    right,
-                } => {
-                    let left = left.map(|left| image(&images, left)).transpose()?;
-                    let right = image(&images, right)?;
-                    self.future(kind, window, left, right)
-                }
-            };
-            images.insert(*id, exchanged);
-        }
-        Ok(images)
     }
 
     /// A past operator; its operands must be state formulas.

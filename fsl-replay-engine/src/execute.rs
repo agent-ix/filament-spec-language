@@ -166,9 +166,8 @@ fn producer_native_join_refusal(
 }
 
 /// ADR-013 C-13: settle the selected predicate's replayed verdict. A
-/// counterexample replay has a proved `violation` verdict; a claim-free
-/// nullary plain call uses its completed value as the claim and replayed
-/// verdict. `false` is `violation`, `true` is `success`, and an S6a outcome
+/// counterexample replay has a proved `violation` verdict, including an
+/// empty Input. `false` is `violation`, `true` is `success`, and an S6a outcome
 /// that completed no value is its own category, which never agrees.
 ///
 /// FR-063 seam: adding a `FamilyOutcome` variant with no arm here fails
@@ -227,7 +226,7 @@ fn producer_native_join_refusal(
 /// #     projection_bytes: u64::MAX,
 /// # };
 /// # let key = site.site.declaration.clone();
-/// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation","revision_namespace":"test-revisions","revision":"test-revision-1"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
+/// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
 /// # let pre_snapshot = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"ix://test/pre"},"observation":"pre","invocation":{"authority":"test","identity":"ix://test/invocation"},"populations":[]}"#.to_vec();
 /// let wire = ReplayRequestWire {
 ///     certificate: None,
@@ -330,7 +329,7 @@ fn producer_native_join_refusal(
 /// #     projection_bytes: u64::MAX,
 /// # };
 /// # let key = site.site.declaration.clone();
-/// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation","revision_namespace":"test-revisions","revision":"test-revision-1"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
+/// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
 /// # let pre_snapshot = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"ix://test/pre"},"observation":"pre","invocation":{"authority":"test","identity":"ix://test/invocation"},"populations":[]}"#.to_vec();
 /// let wire = ReplayRequestWire {
 ///     certificate: None,
@@ -812,7 +811,7 @@ fn replay_from_checked_package(
     let target = request
         .replay_target()
         .ok_or(ReplayRefusal::WrongModelGraphEntry)?;
-    let (function_name, owner) = declared_function_target(&request, ReplayEntry::Replay)?;
+    let (function_name, owner) = function_replay_target(&request)?;
     if matches!(
         request.source(),
         ReplaySource::Witness(_) | ReplaySource::Input(_)
@@ -974,14 +973,10 @@ fn replay_from_checked_package(
     let model =
         argument::ReferenceModel::from_selections(model_selection, packages, caller.spine.model);
     let enums = checked_package_enum_declarations(&root_identities, &dependencies);
-    let claim_free_plain_call = matches!(request.source(), ReplaySource::ClaimFree)
-        && call.parameters.is_empty()
-        && matches!(claim, FunctionClaim::Predicate);
     replay_selected_function(
         &request,
         &call,
         &claim,
-        claim_free_plain_call,
         world.types(),
         enums,
         &model,
@@ -1013,7 +1008,8 @@ fn replay_from_checked_package(
     )
 }
 
-fn checked_package_enum_declarations(
+#[implements("FSpec-FR-833-AC-11")]
+pub(crate) fn checked_package_enum_declarations(
     root: &fsl_package::ReadIdentityRows,
     dependencies: &[fsl_package::DependencyArtifact],
 ) -> Vec<argument::EnumDeclaration> {
@@ -1168,35 +1164,13 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     if matches!(request.source(), ReplaySource::ModelTrace) {
         return Err(ReplayRefusal::WrongModelGraphEntry);
     }
-    if request
-        .replay_target()
-        .is_some_and(|target| target.member() == Ok(TargetMember::Function))
-    {
-        match request.source() {
-            ReplaySource::ClaimFree => {
-                return Err(ReplayRefusal::Request(
-                    ReplayRequestRefusal::ObservationIdentity {
-                        pointer: "/replay/observation",
-                        cause: fsl_replay_base::request::InvocationIdentityCause::SourceUnavailable,
-                    },
-                ));
-            }
-            ReplaySource::Witness(_)
-            | ReplaySource::Input(_)
-            | ReplaySource::ObservedTemporal(_)
-            | ReplaySource::Hybrid(_)
-            | ReplaySource::ModelGraph(_)
-            | ReplaySource::ModelTrace
-            | ReplaySource::ProtocolAnalysis(_) => {}
-        }
-    }
     let function = match request.source() {
         ReplaySource::ObservedTemporal(_) => None,
         ReplaySource::ModelGraph(_)
         | ReplaySource::ProtocolAnalysis(_)
         | ReplaySource::ModelTrace => None,
         ReplaySource::Witness(_) | ReplaySource::Input(_) | ReplaySource::ClaimFree => {
-            Some(declared_function_target(&request, ReplayEntry::Replay)?)
+            Some(function_replay_target(&request)?)
         }
         ReplaySource::Hybrid(_) => None,
     };
@@ -1239,6 +1213,19 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     replay_function(&request, &compiled, &caller, function, owner, cancel)
 }
 
+/// Both replay routes require an independent source even for a nullary
+/// predicate. Check the target first so a wrong entry keeps its own refusal.
+#[implements("FR-071-AC-33", "FSpec-FR-323-AC-51")]
+fn function_replay_target(
+    request: &ReplayRequest,
+) -> Result<(&QualifiedName, Option<&LibraryName>), ReplayRefusal> {
+    let target = declared_function_target(request, ReplayEntry::Replay)?;
+    if matches!(request.source(), ReplaySource::ClaimFree) {
+        return Err(source_observation_unavailable_refusal());
+    }
+    Ok(target)
+}
+
 /// Resolve and admit the source-selected invocation and its pre snapshot
 /// before the function source is recompiled or evaluated.
 #[implements(
@@ -1256,28 +1243,21 @@ pub(super) fn admit_function_source_observation(
     cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<(), ReplayRefusal> {
-    let invalid = || {
-        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
-            pointer: "/replay/observation",
-            cause: fsl_replay_base::request::InvocationIdentityCause::Invalid,
-        })
-    };
     if !matches!(
         request.source(),
         ReplaySource::Witness(_) | ReplaySource::Input(_)
     ) {
-        return Err(ReplayRefusal::Request(
-            ReplayRequestRefusal::ObservationIdentity {
-                pointer: "/replay/observation",
-                cause: fsl_replay_base::request::InvocationIdentityCause::SourceUnavailable,
-            },
-        ));
+        return Err(source_observation_unavailable_refusal());
     }
     if let Some(cause) = cancel.cause() {
         return Err(ReplayRefusal::Cancelled(cause));
     }
-    let selected_invocation = request.source_invocation().ok_or_else(invalid)?;
-    let observation = request.observation().ok_or_else(invalid)?;
+    let selected_invocation = request
+        .source_invocation()
+        .ok_or_else(observation_invalid_refusal)?;
+    let observation = request
+        .observation()
+        .ok_or_else(observation_invalid_refusal)?;
     output_owner
         .admit_work(1)
         .map_err(ReplayRefusal::OutputAdmission)?;
@@ -1325,19 +1305,29 @@ pub(super) fn admit_function_source_observation(
     .map_err(source_observation_admission_refusal)
 }
 
+/// Only selected document defects belong at the observation pointer.
+/// Admission can also refuse on a limit, including the document byte ceiling.
+#[implements("FR-071-AC-33", "FSpec-FR-197-AC-27", "FSpec-FR-197-AC-29")]
 fn source_observation_admission_refusal(failure: AdmissionFailure) -> ReplayRefusal {
-    let invalid_input = match &failure {
-        AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
-            Code::from_code(record.catalog.code()) == Some(Code::InvalidRuntimeInput)
-                && record.catalog.cause() == "invalid-value"
-        }
-        AdmissionFailure::Fault(_) => false,
+    let AdmissionFailure::Refused(record) = &failure else {
+        return ReplayRefusal::Admission(failure);
     };
-    if invalid_input {
-        observation_invalid_refusal()
-    } else {
-        ReplayRefusal::Admission(failure)
+    let code = Code::from_code(record.catalog.code());
+    if matches!(
+        (code, record.catalog.cause()),
+        (
+            Some(Code::InvalidRuntimeInput),
+            "invalid-value" | "missing-member" | "unknown-member" | "wrong-value-kind"
+        ) | (Some(Code::InvalidSourceIdentity), "blank-label")
+            | (Some(Code::WrongSnapshot), "wrong-observation")
+            | (
+                Some(Code::NoncanonicalWire),
+                "inexact-integer" | "inexact-number"
+            )
+    ) {
+        return observation_invalid_refusal();
     }
+    ReplayRefusal::Admission(failure)
 }
 
 /// Select the unique byte content for one source document identity across
@@ -1435,11 +1425,6 @@ fn replay_function(
         .ok_or(ReplayRefusal::WrongModelGraphEntry)?;
     let claim = function_claim(declaring, function, replay_target)?;
     let call = select(declaring, function, claim.kind())?;
-    // Claim-free settlement requires its explicit source marker. Even an
-    // empty Input remains a stored counterexample and keeps violation claim.
-    let claim_free_plain_call = matches!(request.source(), ReplaySource::ClaimFree)
-        && call.parameters.is_empty()
-        && matches!(&claim, FunctionClaim::Predicate);
     // FR-098 step 1, after the join and before any conversion.
     if request.object_environment().is_some()
         && !object_environment::holds_reference(package.checked().scope().types(), &call.types)
@@ -1451,7 +1436,6 @@ fn replay_function(
         request,
         &call,
         &claim,
-        claim_free_plain_call,
         package.checked().scope().types(),
         argument::enum_declarations(package),
         &model,
@@ -1487,7 +1471,6 @@ fn replay_selected_function<P, E, R>(
     request: &ReplayRequest,
     call: &Selected,
     claim: &FunctionClaim,
-    claim_free_plain_call: bool,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     enums: Vec<argument::EnumDeclaration>,
     model: &argument::ReferenceModel<'_>,
@@ -1616,15 +1599,8 @@ where
         }
     };
     let regions = regions(evaluation.location.as_ref())?;
-    let settled = settle(
-        request,
-        replayed,
-        value,
-        regions,
-        consumed(&meter),
-        claim_free_plain_call,
-    )
-    .with_function_parameter_paths(function_parameter_paths(request, &call.parameter_names));
+    let settled = settle(request, replayed, value, regions, consumed(&meter))
+        .with_function_parameter_paths(function_parameter_paths(request, &call.parameter_names));
     Ok(match limit {
         Some(incomplete) => settled.with_limit(incomplete),
         None => settled,
@@ -1880,7 +1856,6 @@ fn settle_supplied(
             None,
             Vec::new(),
             charges(std::iter::empty()),
-            false,
         )
         .with_pre_call(stop)),
         SuppliedFailure::Stop(stop) => Err(ReplayRefusal::Supplied(stop)),
@@ -1896,13 +1871,8 @@ fn settle(
     value: Option<EvaluatedValue>,
     regions: Vec<fsl_foundation::source::provenance::SourceRegion>,
     charges: ScalarLimits,
-    claim_free_plain_call: bool,
 ) -> ReplayResult {
-    let proved = ReplayResultVerdict::from_category(if claim_free_plain_call {
-        replayed
-    } else {
-        Category::Violation
-    });
+    let proved = ReplayResultVerdict::from_category(Category::Violation);
     // ADR-031 SW-7: a function call's result has no decisive occurrence, so
     // it carries no record.
     match request.source() {
@@ -1915,19 +1885,19 @@ fn settle(
             regions,
             charges,
         )),
-        ReplaySource::Input(_) | ReplaySource::ClaimFree => {
-            ReplayResult::Input(InputArmResult::settle(
-                proved,
-                ReplayResultVerdict::from_category(replayed),
-                replayed,
-                value,
-                WitnessCheck::Agrees(None),
-                regions,
-                charges,
-            ))
-        }
-        ReplaySource::ObservedTemporal(_) => {
-            unreachable!("observed temporal requests dispatch before function replay settlement")
+        ReplaySource::Input(_) => ReplayResult::Input(InputArmResult::settle(
+            proved,
+            ReplayResultVerdict::from_category(replayed),
+            replayed,
+            value,
+            WitnessCheck::Agrees(None),
+            regions,
+            charges,
+        )),
+        ReplaySource::ClaimFree | ReplaySource::ObservedTemporal(_) => {
+            unreachable!(
+                "claim-free requests refuse and observed temporal requests dispatch before function settlement"
+            )
         }
         ReplaySource::ModelGraph(_) => {
             unreachable!("state-graph requests dispatch before function replay settlement")
@@ -2381,10 +2351,10 @@ fn arguments_for_parameters(
                 .collect::<Result<Vec<_>, _>>()?
         }
         ReplaySource::ClaimFree => {
-            if let Some(parameter) = parameters.first() {
-                return Err(ReplayRefusal::UnboundParameter(parameter.clone()));
-            }
-            Vec::new()
+            return Err(ReplayRefusal::Fault(InternalFault::new(
+                "replay",
+                "claim-free-source-refused-before-binding",
+            )));
         }
         ReplaySource::Witness(witness) => {
             let bindings = parameters

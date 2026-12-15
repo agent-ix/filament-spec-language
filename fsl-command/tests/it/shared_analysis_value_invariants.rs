@@ -266,19 +266,19 @@ struct Allowances {
 }
 
 /// Run the package route's `value_invariants` item under `allowances` and
-/// `cancel`, returning the exit code and the items document, or the refusal
-/// envelope the request stops with.
+/// `cancel`, retaining the original typed refusal if the request stops.
 fn run_package_items(
     directory: &Path,
     allowances: &Allowances,
     cancel: &filament_exact::Cancel,
-) -> Result<(i32, Value), Value> {
+    selections: Value,
+) -> Result<(i32, Value), Box<fsl_command::command::RunError>> {
     let request_path = directory.join("package-request.json");
     std::fs::write(
         &request_path,
         serde_json::to_vec(&json!({
             "format":"native-run/1",
-            "request":{"models":models(), "items":items(),
+            "request":{"models":models(), "items":selections,
                 "package":{"directory":"handoff"}}
         }))
         .unwrap(),
@@ -302,8 +302,7 @@ fn run_package_items(
         options: fsl_analyze::provider::ProviderOptions::default(),
         cancel: Some(cancel),
         ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
-    })
-    .map_err(|error| error.value().expect("a refusal envelope").clone())?;
+    })?;
     Ok((
         i32::from(result.exit_code),
         serde_json::from_str(&result.value.to_string()).unwrap(),
@@ -312,7 +311,12 @@ fn run_package_items(
 
 /// Whether the package walk ran both paths to success under `allowances`.
 fn walks_both_paths(directory: &Path, allowances: &Allowances) -> (bool, Result<Value, Value>) {
-    match run_package_items(directory, allowances, &filament_exact::Cancel::new()) {
+    match run_package_items(
+        directory,
+        allowances,
+        &filament_exact::Cancel::new(),
+        items(),
+    ) {
         Ok((exit, document)) => {
             let outcomes = invariant_outcomes(&document);
             let walked = exit == 0
@@ -322,7 +326,7 @@ fn walks_both_paths(directory: &Path, allowances: &Allowances) -> (bool, Result<
                     .all(|outcome| outcome["disposition"]["category"] == "success");
             (walked, Ok(document))
         }
-        Err(refusal) => (false, Err(refusal)),
+        Err(refusal) => (false, Err(refusal.value().expect("a refusal envelope"))),
     }
 }
 
@@ -409,52 +413,79 @@ fn the_package_table_read_pays_the_callers_native_allowance() {
 fn counting_cancel(
     trip_at: Option<usize>,
 ) -> (
-    filament_exact::Cancel,
+    std::sync::Arc<filament_exact::Cancel>,
     std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Weak};
     let polls = Arc::new(AtomicUsize::new(0));
-    let handle: Arc<Mutex<Option<filament_exact::Cancel>>> = Arc::new(Mutex::new(None));
-    let cancel = {
-        let (polls, handle) = (Arc::clone(&polls), Arc::clone(&handle));
+    let cancel = Arc::new_cyclic(|handle: &Weak<filament_exact::Cancel>| {
+        let (polls, handle) = (Arc::clone(&polls), handle.clone());
         filament_exact::Cancel::observing(move || {
             let seen = polls.fetch_add(1, Ordering::SeqCst) + 1;
             if trip_at == Some(seen) {
-                if let Some(cancel) = handle.lock().unwrap().as_ref() {
-                    cancel.cancel(filament_exact::CancelCause::Requested);
-                }
+                handle
+                    .upgrade()
+                    .unwrap()
+                    .cancel(filament_exact::CancelCause::Requested);
             }
         })
-    };
-    *handle.lock().unwrap() = Some(cancel.clone());
+    });
     (cancel, polls)
 }
 
-/// FR-940-AC-65: the request's Cancel reaches the package walk. A handle
-/// tripped at a charge in the middle of the funded table read stops the
-/// request with its cancellation, after fewer charges than a complete walk.
-#[trace("FR-940-AC-65", "FR-940-AC-68")]
+/// A cancellation observed during model preparation stops the request
+/// before another package selection can replace its original cause.
+#[trace("FR-940-AC-65", "FR-940-AC-68", "FR-940-AC-67")]
 #[test]
 fn a_cancel_tripped_mid_walk_stops_the_package_request_as_cancelled() {
     use std::sync::atomic::Ordering;
     let directory = compiled_package_without_source(7);
     let path = directory.path();
     let (live, polls) = counting_cancel(None);
-    let (exit, _) = run_package_items(path, &Allowances::default(), &live).expect("a live run");
+    let (exit, _) =
+        run_package_items(path, &Allowances::default(), &live, items()).expect("a live run");
     assert_eq!(exit, 0);
     let complete = polls.load(Ordering::SeqCst);
     assert!(complete > 2, "the walk charges the request's Cancel");
 
     let middle = complete / 2;
-    let (tripping, polls) = counting_cancel(Some(middle));
-    let refusal = run_package_items(path, &Allowances::default(), &tripping)
-        .expect_err("a handle tripped mid-walk stops the request");
-    assert!(refusal.to_string().contains("cancel"), "{refusal}");
-    assert!(
-        polls.load(Ordering::SeqCst) < complete,
-        "the walk stopped at its tripped charge"
-    );
+    let mut repeated = items();
+    let selections = repeated["selections"].as_array_mut().unwrap();
+    selections.push(selections[0].clone());
+    for request in [items(), repeated] {
+        let (tripping, polls) = counting_cancel(Some(middle));
+        let before = fsl_command::command::package_admissions();
+        let refusal = run_package_items(path, &Allowances::default(), &tripping, request)
+            .expect_err("a handle tripped mid-walk stops the request");
+        assert_eq!(fsl_command::command::package_admissions() - before, 1);
+        assert_eq!(polls.load(Ordering::SeqCst), middle);
+        assert_eq!(
+            tripping.tripped(),
+            Some(filament_exact::CancelCause::Requested)
+        );
+        assert!(
+            matches!(&refusal.cause, fsl_command::command::RunCause::SpineRun(stop)
+            if matches!(**stop, fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Requested)))
+        );
+        assert_eq!(refusal.category().exit_code(), 22);
+        let outcome = refusal.outcome_document();
+        assert_eq!(outcome.last_stage(), None);
+        let document: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(document["category"], "incomplete");
+        assert_eq!(document["diagnostics"].as_array().unwrap().len(), 1);
+        assert_eq!(document["diagnostics"][0]["code"], "cancelled");
+        assert_eq!(document["diagnostics"][0]["cause"], "requested");
+        let error = refusal.value().unwrap();
+        assert_eq!(error["format"], "native-run-result/2");
+        assert_eq!(error["stage"], "request");
+        assert_eq!(error["code"], "cancelled");
+        assert_eq!(error["cause"], "requested");
+        assert!(error.get("items").is_none() && error.get("result").is_none());
+    }
 }
 
 /// FR-366-AC-7, FR-940-AC-65: a `TaxedMoney` value at a `Money` slot (a
@@ -508,17 +539,8 @@ fn a_subtype_value_at_a_supertype_slot_passes_on_both_routes() {
     assert_eq!(invariant_outcomes(&package_document), program_outcomes);
 }
 
-/// FR-940-AC-66: an object type the package route cannot declare (here one
-/// with a bare `Text` field, which has no checked type) leaves the package
-/// world without its attributes. The run stops with the typed
-/// `unsupported_construct` refusal naming that declaration, never an internal
-/// fault, and no invariant item runs.
-#[trace("FR-940-AC-66")]
-#[test]
-fn an_object_type_the_package_world_cannot_declare_is_a_typed_refusal() {
-    let directory = tempfile::tempdir().unwrap();
-    write_orders(directory.path(), snapshot(-5));
-    let model_path = directory.path().join("model.semantic-ir.json");
+fn add_bare_text_note(directory: &Path) {
+    let model_path = directory.join("model.semantic-ir.json");
     let mut model: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
     tc235_k2::type_named_mut(&mut model, "Order")["fields"]
         .as_array_mut()
@@ -529,16 +551,125 @@ fn an_object_type_the_package_world_cannot_declare_is_a_typed_refusal() {
             "ix://filament/native/Text",
         ));
     std::fs::write(&model_path, model.to_string()).unwrap();
-    let none = std::collections::BTreeMap::new();
-    let refusal = run_program_items_under(directory.path(), &none)
-        .expect_err("an undeclared object type stops the request");
-    assert_eq!(refusal["code"], "unsupported_construct", "{refusal}");
-    assert_eq!(refusal["cause"], "not-yet-implemented", "{refusal}");
-    assert_eq!(refusal["details"]["path"], "/items/selections", "{refusal}");
-    let message = refusal["message"].as_str().unwrap_or_default();
-    assert!(message.contains("UnsupportedModelMember"), "{refusal}");
-    assert!(message.contains("ix://test/orders/Order"), "{refusal}");
-    assert!(refusal.get("items").is_none(), "no item ran: {refusal}");
+}
+
+/// An omitted untyped member leaves the typed sibling's invariant and its
+/// concrete object paths available through both genuine package preparations.
+#[trace("FR-056-AC-43", "FR-940-AC-65")]
+#[test]
+fn omitted_bare_text_members_keep_typed_invariant_results_on_both_routes() {
+    let directory = tempfile::tempdir().unwrap();
+    write_orders(directory.path(), snapshot(-5));
+    add_bare_text_note(directory.path());
+    let (source_exit, source_document) = run_items(directory.path(), false);
+    let source_outcomes = invariant_outcomes(&source_document);
+    compile(directory.path());
+    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+    let (package_exit, package_document) = run_items(directory.path(), true);
+    for (exit, document) in [
+        (source_exit, &source_document),
+        (package_exit, &package_document),
+    ] {
+        assert_eq!(exit, 10, "{document}");
+        assert_eq!(document["category"], "violation", "{document}");
+        let outcomes = invariant_outcomes(document);
+        assert_eq!(outcomes.len(), 2, "both typed siblings run: {document}");
+        for (outcome, (object, category)) in outcomes
+            .iter()
+            .zip([("o1", "violation"), ("o2", "success")])
+        {
+            assert_eq!(
+                outcome["invariant"],
+                json!({"package": PACKAGE, "node": id("Money/NonNegative")})
+            );
+            assert_eq!(outcome["disposition"]["category"], category, "{outcome}");
+            assert_eq!(outcome["path"]["kind"], "runtime_value", "{outcome}");
+            assert_eq!(
+                outcome["path"]["root"]["observation"],
+                json!({"authority": "agent-ix", "identity": "ix://test/fr-702/current"})
+            );
+            assert_eq!(
+                outcome["path"]["root"]["subject"]["tag"], "object",
+                "{outcome}"
+            );
+            assert_eq!(
+                outcome["path"]["root"]["subject"]["object_identity"], object,
+                "{outcome}"
+            );
+            assert_eq!(
+                outcome["path"]["steps"],
+                json!([{"tag": "member", "name": "total"}]),
+                "{outcome}"
+            );
+        }
+    }
+    assert_eq!(invariant_outcomes(&package_document), source_outcomes);
+}
+
+/// Supplying an untyped member refuses before its payload is decoded, with
+/// the actual model owner and snapshot field pointer, on both routes.
+#[trace("FR-056-AC-43")]
+#[test]
+fn supplied_bare_text_members_refuse_unread_on_both_routes() {
+    for note in [
+        json!({"kind": "text", "text": "a"}),
+        json!({"kind": "text", "text": 7, "extra": true}),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        write_orders(directory.path(), snapshot(-5));
+        add_bare_text_note(directory.path());
+        let snapshot_path = directory.path().join("snapshot.json");
+        let mut state: Value =
+            serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+        state["populations"][0]["objects"][0]["fields"]["note"] = note;
+        std::fs::write(&snapshot_path, state.to_string()).unwrap();
+        let (source_exit, source_document) = run_items(directory.path(), false);
+        compile(directory.path());
+        std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+        let (package_exit, package_document) = run_items(directory.path(), true);
+        for (exit, document) in [
+            (source_exit, &source_document),
+            (package_exit, &package_document),
+        ] {
+            assert_eq!(exit, 20, "{document}");
+            let [item] = document["items"].as_array().unwrap().as_slice() else {
+                panic!("one unadmitted item: {document}")
+            };
+            assert!(
+                item.get("invariant").is_none() && item.get("path").is_none(),
+                "no evaluated row: {item}"
+            );
+            let result = &item["result"];
+            assert_eq!(result["disposition"]["category"], "refusal", "{result}");
+            assert_eq!(result["disposition"]["stage"], "admit", "{result}");
+            assert_eq!(result["basis"], "unavailable", "{result}");
+            assert_eq!(
+                result["axes"],
+                json!({"activation": "unavailable", "execution": null, "settlement": "unavailable", "truth": null}),
+                "{result}"
+            );
+            assert_eq!(result["usage"]["evaluation_admissions"], 0, "{result}");
+            assert_eq!(
+                result["usage"]["evaluation_consumed"],
+                json!([]),
+                "{result}"
+            );
+            assert_eq!(
+                result["disposition"]["refusal"],
+                json!({
+                    "code": "ill_typed", "cause": "operator-ineligible", "fields": {
+                        "type": "Order", "member": "note", "field": "note", "locus": "Field.typeRef",
+                        "object": "o1", "population": id("orders"), "path": "/populations/0/objects/0/fields/note"
+                    }
+                }),
+                "{result}"
+            );
+        }
+        assert_eq!(
+            package_document["items"][0]["result"]["disposition"],
+            source_document["items"][0]["result"]["disposition"]
+        );
+    }
 }
 
 /// Run the program route's `value_invariants` item with the request-level
@@ -640,17 +771,21 @@ fn run_with_native_limit(
     ))
 }
 
-/// Return the outcome one below the smallest bound that admits both paths.
-fn one_below_need(directory: &Path, on_package: bool, setting: fsl_foundation::Setting) -> Value {
+/// Earlier intake denials do not demonstrate the funded table-read boundary.
+fn check_table_limit(
+    directory: &Path,
+    on_package: bool,
+    setting: fsl_foundation::Setting,
+    expected_bound: u64,
+    expected_actual: u64,
+) {
     let run = |bound| run_with_native_limit(directory, on_package, setting, bound);
     let passes = |bound| {
         run(bound).is_ok_and(|(exit, document)| {
-            exit == 0
-                && invariant_outcomes(&document)
-                    .iter()
-                    .filter(|outcome| outcome["disposition"]["category"] == "success")
-                    .count()
-                    == 2
+            exit == 0 && document["format"] == "native-run-items/1"
+                && document["category"] == "success"
+                && matches!(invariant_outcomes(&document).as_slice(), [a,b]
+                    if a["disposition"]["category"] == "success" && b["disposition"]["category"] == "success")
         })
     };
     let need = smallest_sufficient(1 << 40, passes);
@@ -659,19 +794,48 @@ fn one_below_need(directory: &Path, on_package: bool, setting: fsl_foundation::S
         "{} bounds the route",
         setting.name()
     );
-    match run(need - 1) {
-        Ok((_, document)) => document,
-        Err(refusal) => refusal,
-    }
+    assert_eq!(need - 1, expected_bound, "package={on_package}");
+    assert_eq!(need, expected_actual, "package={on_package}");
+    let (exit, short) = run(need - 1).expect("the item owns an exhausted table read");
+    assert_eq!(exit, 22, "{short}");
+    assert_eq!(short["format"], "native-run-items/1");
+    assert_eq!(short["category"], "incomplete");
+    assert!(short.get("code").is_none());
+    assert_eq!(short["selections"], json!([{"index":0,"expanded":1}]));
+    let [item] = short["items"].as_array().unwrap().as_slice() else {
+        panic!("expected one exhausted item: {short}");
+    };
+    assert_eq!(item["selection"], 0);
+    let result = &item["result"];
+    assert_eq!(result["format"], "native-run-result/2");
+    assert_eq!(result["stage"], "request");
+    assert_eq!(result["code"], "stage_limit_exceeded");
+    let kind = match setting {
+        fsl_foundation::Setting::I2WorkUnits => "work-budget-exceeded",
+        fsl_foundation::Setting::I2NativeJoinStorage => "logical-storage-exceeded",
+        _ => panic!("the table-read control uses a native join limit"),
+    };
+    assert_eq!(result["cause"], kind);
+    assert_eq!(
+        result["details"],
+        json!({
+            "kind": kind,
+            "setting": setting.name(),
+            "bound": expected_bound.to_string(),
+            "actual": expected_actual.to_string(),
+        }),
+        "package={on_package}, {short}"
+    );
+    assert!(
+        result["message"].as_str().unwrap().starts_with(&format!(
+            "stage_limit_exceeded: {setting}: type invariant table read:"
+        )),
+        "package={on_package}, need={need}, {short}"
+    );
 }
 
-/// FR-255-AC-66: on the package route the caller's `i2.work_units` bounds the
-/// funded read of the invariant table and `i2.native_join_storage` the
-/// join's population catalog, and on the source route `i2.native_join_storage`
-/// bounds the same catalog. At the measured need both invariant paths succeed;
-/// one unit below it the run stops with `stage_limit_exceeded` naming that
-/// setting: as the item result of the table read (work), or as the refusal
-/// whose cause is `logical-storage-exceeded` (storage).
+/// The funded invariant table read owns the first denied charge on both
+/// routes. Its native work and storage limits are item results (FR-651).
 #[trace("FR-255-AC-66")]
 #[test]
 fn the_callers_i2_limits_bound_the_native_join_budget_on_both_routes() {
@@ -680,27 +844,19 @@ fn the_callers_i2_limits_bound_the_native_join_budget_on_both_routes() {
     let source = tempfile::tempdir().unwrap();
     write_inputs(source.path(), 7);
 
-    let short = one_below_need(package.path(), true, Setting::I2WorkUnits);
-    let result = &short["items"][0]["result"];
-    assert_eq!(result["code"], "stage_limit_exceeded", "{short}");
-    let message = result["message"].as_str().unwrap_or_default();
-    assert!(message.contains("i2.work_units"), "{short}");
-    assert!(message.contains("type invariant table read"), "{short}");
-
-    for (route, directory, on_package) in [
-        ("package", package.path(), true),
-        ("source", source.path(), false),
-    ] {
-        let short = one_below_need(directory, on_package, Setting::I2NativeJoinStorage);
-        assert_eq!(short["code"], "stage_limit_exceeded", "{route}: {short}");
-        assert_eq!(
-            short["cause"], "logical-storage-exceeded",
-            "{route}: {short}"
-        );
-        let message = short["message"].as_str().unwrap_or_default();
-        assert!(
-            message.contains("i2.native_join_storage"),
-            "{route}: {short}"
-        );
-    }
+    check_table_limit(package.path(), true, Setting::I2WorkUnits, 24_364, 24_365);
+    check_table_limit(
+        package.path(),
+        true,
+        Setting::I2NativeJoinStorage,
+        10_945,
+        10_946,
+    );
+    check_table_limit(
+        source.path(),
+        false,
+        Setting::I2NativeJoinStorage,
+        13_231,
+        13_232,
+    );
 }

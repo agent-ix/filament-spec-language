@@ -24,7 +24,7 @@ pub(super) fn timed_keys(
         &graph.operand_rows,
         &mut preparation,
     )
-    .map_err(|original| PendingPackageForm::Preparation(original.into()))
+    .map_err(|original| PendingPackageForm::Preparation(Box::new(original.into())))
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-39", "FR-940-AC-76")]
@@ -82,10 +82,10 @@ pub(super) fn probability_claim_forms(
             Err(fsl_package_read::ProbabilityReadFailure::Form(
                 fsl_package_read::BareClauseRefusal::Selection(failure),
             )) => {
-                return Err(PendingPackageForm::World(failure));
+                return Err(PendingPackageForm::World(Box::new(failure)));
             }
             Err(fsl_package_read::ProbabilityReadFailure::Preparation(original)) => {
-                return Err(PendingPackageForm::Preparation(original));
+                return Err(PendingPackageForm::Preparation(Box::new(original)));
             }
         }
     }

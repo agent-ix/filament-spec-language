@@ -194,6 +194,7 @@ fn admitted_offered_package_does_not_restore_the_retired_source_staleness_check(
 #[test]
 #[trace("TC-444", "FR-098-AC-20")]
 #[trace("TC-1325", "FR-350-AC-16")]
+#[trace("FR-121-AC-42")]
 fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission() {
     let mut wire = small(7);
     wire.package = crate::request::fixture::mutate_raw_package(&wire.package, |package| {

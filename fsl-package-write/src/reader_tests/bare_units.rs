@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use std::collections::BTreeSet;
 use filament_contract_model::{
-    CheckedNodeOwner, CheckedPackageV2, CheckedRational, NativeJoinBudget, SelectedSourceUnitRow,
+    CheckedNodeOwner, CheckedPackageV2, CheckedRational,
 };
 use filament_exact::{Integer, NodeKey, Rational};
-use filament_semantic_value::quantity::UnitTable;
 use fsl_semantics::value::{
-    admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, OwnerSubject, UnitPreimage,
+    DimensionPreimage, NodeOwner, OwnerSelection, OwnerSubject, UnitPreimage,
 };
 use fsl_package_read::bare_units::{admit, owner, rational, read_unit_table, world_units};
-use fsl_package_read::bare::BarePackage;
 use fsl_package_read::bare_units::UnitDefinitionRefusal;
 use fsl_package_read::internal::read::wire_graph;
-use fsl_package_read::dependency_artifact::DependencyArtifact;
-use fsl_package_read::equality_file::ReadEqualityRows;
-use fsl_package_read::{BareSupply, ReadIdentityRows};
 
 #[cfg(test)]
 mod tests {

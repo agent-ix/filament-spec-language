@@ -28,15 +28,7 @@ pub(super) fn append(
             .induction_declaration_region(declaration)
             .filter(|region| region.start() < region.end())
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-        let mut path = vec![
-            PathSegment::Text("relation".into()),
-            PathSegment::Text("induction".into()),
-            PathSegment::Text(declaration.name().into()),
-        ];
-        path.extend(targets.map(|target| PathSegment::Node(target.clone())));
-        let key =
-            fsl_semantics::check::structural_node_key(graph.checked().package_name(), path, 0)
-                .map_err(encoding)?;
+        let key = graph.induction_identity(declaration).map_err(encoding)?;
         let id = node_id(ids, key);
         let [property, base, step, order] = targets.map(|target| node_id(ids, target));
         let body =

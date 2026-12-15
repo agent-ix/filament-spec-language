@@ -11,48 +11,78 @@ use ix_trace_rs::implements;
 use super::recording::RecordingRoleInstance;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+/// A selected member of a checked protocol node.
 pub enum NodeMember {
+    /// A named branch.
     Label(String),
+    /// The `then` branch.
     Then,
+    /// The timeout branch.
     Timeout,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+/// A checked node and its optional branch member.
 pub struct NodeSubject {
+    /// Structural identity of the checked node.
     pub anchor: NodeKey,
+    /// Selected branch, when the subject is narrower than the node.
     pub member: Option<NodeMember>,
 }
 
 // Variant order is the subject-class order, not the rendered kind vocabulary.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+/// The checked subject of a published recording obligation.
 pub enum Subject {
+    /// A communication between two checked nodes.
     Communication {
+        /// Sending node.
         source: NodeSubject,
+        /// Receiving node.
         target: NodeSubject,
     },
+    /// A compiled edge with its original ports and kind.
     CompiledEdge {
+        /// Source node.
         source: NodeSubject,
+        /// Source port.
         source_port: Port,
+        /// Target node.
         target: NodeSubject,
+        /// Target port.
         target_port: Port,
+        /// Checked edge kind.
         kind: EdgeKind,
     },
+    /// Enabledness of a checked node.
     Enabledness(NodeSubject),
     /// An additional distinct business effect at the same checked node.
     DuplicateEffect(NodeSubject),
+    /// A checked channel.
     Channel(NodeKey),
+    /// A constraint at a checked node.
     Constraint(NodeSubject),
+    /// A checked control node.
     Control(NodeSubject),
+    /// A declared window and its checked node.
     Window {
+        /// Node to which the window applies.
         node: NodeSubject,
+        /// Declaration of the window.
         declaring: NodeKey,
     },
+    /// An effect and its compensation template.
     Compensation {
+        /// Compensated effect.
         effect: NodeSubject,
+        /// Compensation template identity.
         template: NodeKey,
     },
+    /// A checked requirement.
     Requirement(NodeKey),
+    /// A checked fact used for closure.
     ClosureFact(NodeKey),
+    /// The overall closure obligation.
     Closure,
 }
 
@@ -76,16 +106,26 @@ impl Subject {
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+/// The observation occurrence associated with a publication subject.
 pub enum Occurrence {
+    /// An obligation independent of observations.
     Static,
+    /// An obligation with no matching observation.
     NoObservation,
+    /// One position in the supplied observation array.
     Observed(usize),
+    /// The send and receive positions of a communication.
     Communication {
+        /// Sending observation index.
         send: usize,
+        /// Receiving observation index.
         receive: usize,
     },
+    /// Observation positions at the ends of an edge.
     EdgeObserved {
+        /// Source observation index.
         source: usize,
+        /// Target observation index.
         target: usize,
     },
     /// One additional business effect, in semantic publication order.
@@ -130,12 +170,16 @@ impl Occurrence {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+/// A checked subject and occurrence used to order published obligations.
 pub struct PublicationKey {
+    /// Checked subject of the obligation.
     pub subject: Subject,
+    /// Associated observation occurrence.
     pub occurrence: Occurrence,
 }
 
 impl PublicationKey {
+    /// Pair a subject with its occurrence.
     pub fn new(subject: Subject, occurrence: Occurrence) -> Self {
         Self {
             subject,
@@ -143,6 +187,7 @@ impl PublicationKey {
         }
     }
 
+    /// Compare anchors, workflow and role instances, subjects, then occurrences.
     #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
     pub fn compare(
         &self,

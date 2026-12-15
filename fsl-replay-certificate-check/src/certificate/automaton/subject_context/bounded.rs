@@ -122,6 +122,7 @@ impl Bounded {
     /// each` under a bounded profile, or `context` is not its own;
     /// [`TranslationRefusal::Key`] when the context does not encode.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
+    #[cfg(test)]
     pub(crate) fn clause(
         clause: &CheckedTemporalClause,
         context: &StateContext,

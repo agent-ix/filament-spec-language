@@ -37,6 +37,7 @@ use crate::certificate::zone::LuBounds;
 use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 use crate::shared_wire::DbmBound;
 
+mod arguments;
 mod banks;
 use banks::Names;
 
@@ -89,7 +90,7 @@ fn source_names<'a, 's, 'm, E: From<ZoneCertificateWireError>>(
                 .ok_or(ZoneCertificateWireError::Unspelled)?,
         );
     }
-    Ok(Names::Flat(names))
+    Ok(Names::Flat(names, source))
 }
 
 /// An LU bound is a non-strict DbmBound.
@@ -363,6 +364,7 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
 }
 
 #[implements("FR-277-AC-14")]
+#[implements("FR-244-AC-9")]
 pub(super) fn write_references<O>(
     certificate: &ZoneCertificate<O>,
     identity: Value,
@@ -399,7 +401,7 @@ pub(super) fn write_references<O>(
                 .references
                 .as_deref_mut()
                 .expect("reference context")
-                .resource_suffix(pointer, |r| r.encode_transition(transition))?),
+                .resource_suffix(pointer, |r| r.encode_source_transition(transition))?),
             (None, Some(template)) => Ok(resources
                 .references
                 .as_deref_mut()
@@ -412,6 +414,7 @@ pub(super) fn write_references<O>(
 }
 
 #[implements("FR-230-AC-78")]
+#[implements("FR-244-AC-9", "FSpec-FR-418-AC-23")]
 fn write_wire<O, E: From<ZoneCertificateWireError>>(
     certificate: &ZoneCertificate<O>,
     identity: Value,
@@ -528,7 +531,10 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
             return Err(Unsupported("edges").into());
         }
         let transition_at = resources.child(&at, "transition")?;
-        let transition = transition_wire(resources, edge, &transition_at)?;
+        let mut transition = transition_wire(resources, edge, &transition_at)?;
+        if let Some(names) = source {
+            arguments::write(names.source(), &mut transition, &transition_at, resources)?;
+        }
         let mut map = Map::new();
         resources.put(&mut map, "node", Value::from(edge.from), &at)?;
         resources.put(&mut map, "target", Value::from(edge.to), &at)?;
@@ -591,17 +597,21 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
     resources.put(&mut map, "nodes", Value::Array(nodes), "/nodes")?;
     resources.put_integer(&mut map, "scale", &certificate.scale, "")?;
     if let Some(member) = &certificate.task_product {
-        let wire = match task_product {
+        let mut wire = match task_product {
             Some(wire) => wire,
             None => crate::certificate::task_product::task_product_to_wire(member)
                 .map_err(ZoneCertificateWireError::Transition)?,
         };
+        if let Some(names) = source {
+            arguments::write_subtractions(names.source(), &mut wire, resources)?;
+        }
         resources.put(&mut map, "task_product", wire, "/task_product")?;
     }
     Ok(Value::Object(map))
 }
 
 #[implements("FR-230-AC-78")]
+#[implements("FR-244-AC-9", "FSpec-FR-418-AC-23")]
 fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal>>(
     value: &Value,
     obligation: O,
@@ -764,8 +774,18 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
         };
         let edge = resources.object(edge, &at, &["node", "transition", "target"], optional)?;
         let at_transition = resources.child(&at, "transition")?;
-        let (source_step, task) =
+        let (mut source_step, mut task) =
             transition_read(resources, member(edge, "transition"), &at_transition)?;
+        if let Some(names) = source {
+            arguments::read(
+                names.source(),
+                member(edge, "transition"),
+                source_step.as_mut(),
+                task.as_mut(),
+                &at_transition,
+                resources,
+            )?;
+        }
         let part_at = resources.child(&at, "part")?;
         if source_step.is_none() && task.is_none() && edge.contains_key("part") {
             return refuse(&part_at, TaskProductShapeReason::NotCanonical).map_err(Into::into);
@@ -817,13 +837,21 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
         None => None,
         Some(witness) => Some(read_witness(witness, &edges, resources)?),
     };
-    let task_product = match map.get("task_product") {
+    let mut task_product = match map.get("task_product") {
         None => None,
         Some(member) => Some(match task_product {
             Some(member) => member,
             None => crate::certificate::task_product::task_product_from_wire(member)?,
         }),
     };
+    if let (Some(names), Some(product)) = (source, task_product.as_mut()) {
+        arguments::read_subtractions(
+            names.source(),
+            member(map, "task_product"),
+            product,
+            resources,
+        )?;
+    }
     let identity = resources.json(member(map, "identity"), "/identity")?;
     Ok((
         ZoneCertificate {
@@ -856,20 +884,17 @@ fn read_witness<E: From<TaskProductShapeRefusal>>(
         .map_err(|_| TaskProductShapeRefusal {
             pointer: "/admitted/start".to_owned(),
             reason: TaskProductShapeReason::NotCanonical,
-        })
-        .map_err(Into::into)?;
+        })?;
     let rows = resources.array(member(map, "edges"), "/admitted/edges")?;
     let mut path = resources.vec(rows.len(), "/admitted/edges")?;
     for (index, edge) in rows.iter().enumerate() {
         let at = resources.child("/admitted/edges", index)?;
-        path.push(
-            usize::try_from(resources.count(edge, &at)?)
-                .map_err(|_| TaskProductShapeRefusal {
-                    pointer: at,
-                    reason: TaskProductShapeReason::NotCanonical,
-                })
-                .map_err(Into::into)?,
-        );
+        path.push(usize::try_from(resources.count(edge, &at)?).map_err(|_| {
+            TaskProductShapeRefusal {
+                pointer: at,
+                reason: TaskProductShapeReason::NotCanonical,
+            }
+        })?);
     }
     let Some(&last) = path.last() else {
         return Ok(DivergenceWitness {
@@ -894,8 +919,7 @@ fn read_witness<E: From<TaskProductShapeRefusal>>(
         .ok_or_else(|| TaskProductShapeRefusal {
             pointer: "/admitted/edges".to_owned(),
             reason: TaskProductShapeReason::Inconsistent,
-        })
-        .map_err(Into::into)?;
+        })?;
     for k in (0..path.len()).rev() {
         resources.work("/admitted/edges", 1)?;
         if edges[path[k]].from == end {
