@@ -3,6 +3,44 @@
 
 use super::*;
 
+#[trace("FR-1039-AC-20", "FR-255-AC-71", "FSpec-FR-331-AC-75")]
+#[test]
+fn plan_steps_share_the_existing_spill_admission_and_exact_ceiling() {
+    let declarations = PROGRAM.split("verify Release").next().unwrap();
+    for state_search in [false, true] {
+        let selected = if state_search {
+            "check selected claim Safe method model_check domain M::Counter bound 6;"
+        } else {
+            "check selected claim Scalar method value_check domain M::Counter bound 5;"
+        };
+        let program = format!("{declarations}\npredicate Scalar using v(q: Int[0,1]): Boolean {{ q >= 0 }}\nverify Release using v {{ {selected} }}\n");
+        let directory = fixture_with_program(&program);
+        let root = directory.path();
+        let request = if state_search {
+            plan_request()
+        } else {
+            json!({"verification_plan":{"plan":"Release"}})
+        };
+        let limits = BTreeMap::from([(Setting::ModelCheckSpillMemoryCeilingBytes, 1)]);
+        let expected = run(root, false, request.clone(), &limits);
+        assert_eq!(expected.0, if state_search { 22 } else { 20 }, "{expected:?}");
+        let disposition = &expected.1["verification_plan"]["dispositions"]["selected"];
+        if state_search {
+            assert_eq!(disposition["status"], "incomplete");
+            assert_eq!(disposition["result"]["accounting"]["spill_memory_ceiling_bytes"], 1);
+            assert_eq!(disposition["result"]["record"]["cause"], json!({
+                "kind":"limit-reached", "limit":"spill_memory_bytes", "value":1,
+                "setting":"model_check.spill_memory_ceiling_bytes"
+            }));
+        } else {
+            assert_eq!(disposition["status"], "declined");
+        }
+        std::fs::remove_file(root.join("program.native")).unwrap();
+        let actual = run(root, true, package_plan(request), &limits);
+        assert_run_equal(&actual, &expected);
+    }
+}
+
 pub(super) fn library_fixture() -> tempfile::TempDir {
     library_fixture_for_domain("Counts")
 }

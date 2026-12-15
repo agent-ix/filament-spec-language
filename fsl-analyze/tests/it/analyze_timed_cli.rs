@@ -39,6 +39,87 @@ fn settles(interval: &str) -> String {
     )
 }
 
+#[test]
+#[trace(
+    "TC-3245",
+    "FR-126-AC-33",
+    "FR-126-AC-34",
+    "FR-126-AC-35",
+    "FR-621-AC-37"
+)]
+fn digital_search_keeps_exact_replay_and_only_proves_with_exact_keys() {
+    use crate::analyze_cli_support::native_with_search_controls;
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    let selected = FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed: FingerprintSeed::from_hex(&"32".repeat(32)).unwrap(),
+    };
+    let execute = |fingerprint, spill| {
+        let ws = Workspace::new("digital-search");
+        let unit = rpc_unit(
+            4,
+            &format!(
+                "{}{}",
+                settles("[0 ms, 3 ms]").replace("Settles", "Within"),
+                settles("[0 ms, 2 ms]").replace("Settles", "Early")
+            ),
+        );
+        let path = request_over(
+            &ws,
+            &unit,
+            &crate::zone_search::rpc_document(),
+            &[rpc_snapshot()],
+            json!({"items":[{"claim":"Within","options":{"method":"digital-clocks"}},
+                {"claim":"Early","options":{"method":"digital-clocks"}}]}),
+        );
+        native_with_search_controls(&ws, &path, fingerprint, spill)["items"].clone()
+    };
+    for fp in [None, Some(selected)] {
+        let memory = execute(fp, None);
+        let mut disk = execute(fp, Some(1024));
+        for i in 0..2 {
+            assert_eq!(
+                disk[i]["accounting"]["spill_memory_ceiling_bytes"], 1024,
+                "{disk}"
+            );
+            disk[i]["accounting"]
+                .as_object_mut()
+                .unwrap()
+                .remove("spill_memory_ceiling_bytes");
+        }
+        assert_eq!(disk, memory);
+        assert_eq!(label(&disk[1]), "refuted");
+        assert_eq!(disk[1]["replay"]["reproduced"], true);
+        if fp.is_some() {
+            assert_eq!(label(&disk[0]), "inconclusive");
+            assert_eq!(
+                disk[0]["record"]["cause"]["kind"],
+                "fingerprint-collision-bound"
+            );
+            for item in disk.as_array().unwrap() {
+                assert!(
+                    item["accounting"]["fingerprint"]["key_inputs"]
+                        .as_str()
+                        .unwrap()
+                        .parse::<u64>()
+                        .unwrap()
+                        > 0
+                );
+            }
+        } else {
+            assert_eq!(label(&disk[0]), "proved");
+        }
+    }
+    let denied = execute(Some(selected), Some(37));
+    assert_eq!(label(&denied[0]), "incomplete", "{denied}");
+    assert_eq!(denied[0]["accounting"]["fingerprint"]["key_inputs"], "0");
+    assert_eq!(
+        denied[0]["record"]["cause"],
+        json!({"kind":"limit-reached",
+        "limit":"spill_memory_bytes","setting":"model_check.spill_memory_ceiling_bytes","value":37})
+    );
+}
+
 fn run(name: &str, unit: &str, items: Value) -> (crate::analyze_cli_support::Run, Vec<Value>) {
     run_with_snapshots(name, unit, &[rpc_snapshot()], items)
 }

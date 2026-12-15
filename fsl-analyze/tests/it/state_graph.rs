@@ -2022,6 +2022,111 @@ fn the_explored_graph_is_a_function_of_the_request() {
     assert!(first.graph.nodes.iter().all(|node| !node.labels.is_empty()));
 }
 
+#[test]
+#[trace(
+    "TC-3244",
+    "TC-3245",
+    "FR-126-AC-26",
+    "FR-126-AC-33",
+    "FR-126-AC-34",
+    "FR-126-AC-35",
+    "FR-621-AC-37"
+)]
+fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
+    use fsl_engine_explicit::model_check::check_state_graph_with_accounting;
+    use fsl_engine_kernel::model_check::spill::Resident;
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
+    let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let world = config_world(
+        "always possible ReachThree using v over (c: Config::ConfigVersion) { c.versionNumber = 3 }\n",
+        &[(2, 2), (2, 2)],
+    );
+    let check = |ceiling, max_depth| {
+        let mut output = crate::analyze_cli_support::output_admission_for_limits(&limits);
+        let mut request = world.request(AB, vec![world.item("ReachThree")], no_samples());
+        request.deadlock_freedom = true;
+        request.spill_memory_ceiling_bytes = ceiling;
+        request.max_depth = max_depth;
+        if max_depth == Some(0) {
+            // A repeated recipe still fits after the first fills the distinct budget.
+            request.limits.limits.max_states = 1;
+        }
+        request.fingerprint = Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"ac".repeat(32)).unwrap(),
+        });
+        let mut ledger = ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            AccountingSettlement::Result,
+        );
+        let result = check_state_graph_with_accounting(
+            request,
+            &mut output,
+            &Cancel::new(),
+            Some(&mut ledger),
+        )
+        .expect("the checked config graph admits duplicate declarations");
+        let ledger = ledger.unwrap();
+        assert_eq!(ledger.spill_memory_ceiling_bytes(), ceiling);
+        (result, ledger.fingerprint().unwrap().key_inputs())
+    };
+    let minimum = Resident::minimum();
+    let (denied, inputs) = check(Some(minimum - 1), None);
+    assert!(!denied.exploration_started);
+    assert_eq!(denied.graph.stats.generated_model_initial_states, 0);
+    assert_eq!(inputs, 0);
+    assert!(matches!(denied.deadlock, Some(ModelCheckOutcome::Stopped {
+        cause: IncompleteCause::ResourceExhausted,
+        limit: Some(ReachedLimit { limit: ModelCheckLimit::SpillMemoryBytes, value }),
+        ..
+    }) if value == minimum - 1));
+
+    // Two initial occurrences plus one update per object at each of 3 × 3 states.
+    const INPUTS: u64 = 2 + 2 * 3 * 3;
+    for ceiling in [None, Some(minimum)] {
+        let (roots, inputs) = check(ceiling, Some(0));
+        assert_eq!(roots.graph.stats.generated_model_initial_states, 2);
+        assert_eq!(roots.graph.stats.nodes, 1);
+        assert_eq!(roots.graph.stats.edges, 0);
+        assert_eq!(roots.fingerprint_key_inputs, Some(2));
+        assert_eq!(inputs, 2);
+        let (run, inputs) = check(ceiling, None);
+        assert_eq!(run.graph.stats.nodes, 9);
+        assert_eq!(run.graph.stats.edges, 18);
+        assert_eq!(run.graph.initial().len(), 2);
+        assert!(run.graph.initial().iter().all(|root| root.index() == 0));
+        assert_eq!(
+            run.graph
+                .nodes
+                .iter()
+                .filter(|node| node.depth == 0)
+                .count(),
+            1
+        );
+        assert_eq!(run.items[0].len(), AB.len());
+        for instance in &run.items[0] {
+            let StateGraphOutcome::Trapped { stem } = &instance.outcome else {
+                panic!("neither counter can reach three");
+            };
+            assert_eq!(stem.initial, 0);
+            assert!(stem.steps.is_empty());
+        }
+        assert_eq!(inputs, INPUTS);
+        assert_eq!(run.fingerprint_key_inputs, Some(INPUTS));
+        assert!(matches!(
+            run.deadlock,
+            Some(ModelCheckOutcome::FingerprintComplete {
+                fingerprint_key_inputs: INPUTS,
+                ..
+            })
+        ));
+    }
+}
+
 /// FR-126-AC-34 (TC-3245): spilling frontier and seen identities preserves
 /// discovery order, graph outcomes and certificates in exact and fingerprint
 /// modes.

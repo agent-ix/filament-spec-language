@@ -22,7 +22,29 @@ pub fn check_digital<L: ModelLetters>(
     request: &DigitalRequest<'_, '_, '_, L>,
     cancel: &Cancel,
 ) -> Result<DigitalCheckOutcome, DigitalRefusal> {
-    fsl_engine_explicit::model_check::digital::run_digital(request, cancel, combine_instances)
+    check_digital_with_search(request, cancel, Default::default(), None)
+}
+
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
+pub(crate) fn check_digital_with_search<L: ModelLetters>(
+    request: &DigitalRequest<'_, '_, '_, L>,
+    cancel: &Cancel,
+    search: crate::analyze::ModelCheckSearchOptions,
+    accounting: Option<
+        &mut Result<
+            fsl_replay::outcome::accounting::ItemAccounting,
+            fsl_replay::outcome::accounting::AccountingError,
+        >,
+    >,
+) -> Result<DigitalCheckOutcome, DigitalRefusal> {
+    fsl_engine_explicit::model_check::digital::run_digital(
+        request,
+        cancel,
+        search.fingerprint,
+        search.spill_memory_ceiling_bytes,
+        accounting,
+        combine_instances,
+    )
 }
 
 #[implements("FR-126-AC-30", "FR-126-AC-31", "FSpec-FR-361-AC-10")]

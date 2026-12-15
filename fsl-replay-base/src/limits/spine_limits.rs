@@ -402,6 +402,7 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::ModelCheckMaxLiveInstances
             | Setting::ModelCheckMaxStoreBuffer
             | Setting::ModelCheckMaxMessages
+            | Setting::ModelCheckSpillMemoryCeilingBytes
             | Setting::TemporalEvidenceFormulaNodes
             | Setting::TemporalEvidenceInstances
             | Setting::TemporalEvidencePositions

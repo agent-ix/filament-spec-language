@@ -55,6 +55,9 @@ mod native_points_tests;
 mod over_domain_tests;
 
 #[cfg(test)]
+mod keyed_successor_tests;
+
+#[cfg(test)]
 mod footprint_tests;
 
 #[cfg(test)]

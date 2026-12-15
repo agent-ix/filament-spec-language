@@ -80,6 +80,27 @@ fn capture_stop(accounting: Option<&mut Result<ItemAccounting, AccountingError>>
     });
 }
 
+#[implements("FR-126-AC-35", "FR-621-AC-37")]
+fn capture_initial_limits(
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    budgets: Budgets,
+    ceiling: Option<u64>,
+    fingerprint: Option<super::FingerprintOptions>,
+) {
+    capture_accounting(accounting, |record| {
+        if let Some(bytes) = ceiling {
+            record.set_spill_memory_ceiling(bytes)?;
+            if let Some(options) = fingerprint {
+                record.set_fingerprint(options.bits.get(), &options.seed.bytes(), 0)?;
+            }
+        }
+        record.set_limit(
+            ModelCheckLimit::MaxCandidates.as_str(),
+            budgets.max_candidates,
+        )
+    });
+}
+
 /// One state-graph item of a request: a checked claim. Its instances are
 /// derived from the subject's universes (FR-125 Instancing): one per key of
 /// each population that admits its `over` type, in canonical order; a claim
@@ -673,7 +694,7 @@ fn is_possible(item: &StateGraphItem<'_>) -> bool {
     )
 }
 
-#[implements("FR-126-AC-26", "FR-169-AC-8", "FR-621-AC-37")]
+#[implements("FR-126-AC-26", "FR-126-AC-35", "FR-169-AC-8", "FR-621-AC-37")]
 pub fn check_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
@@ -805,16 +826,14 @@ pub fn check_state_graph_with_accounting(
         .collect();
     let check_closure = !declared_symmetry.is_trivial();
     let sample = request.limits.witness_samples != 0 && !possible.is_empty();
-    capture_accounting(accounting.as_deref_mut(), |record| {
-        record.set_limit(
-            ModelCheckLimit::MaxCandidates.as_str(),
-            budgets.max_candidates,
-        )
-    });
+    let ceiling = request.spill_memory_ceiling_bytes;
+    let fingerprint = request.fingerprint;
+    capture_initial_limits(accounting.as_deref_mut(), budgets, ceiling, fingerprint);
     let initial = match explore::Initial::admit(
         &system,
         &symmetry_group,
         request.limits.limits.max_states,
+        ceiling,
         check_closure || sample,
         budgets,
     )? {
@@ -917,8 +936,8 @@ pub fn check_state_graph_with_accounting(
         symmetry: &symmetry_group,
         retained: &retained,
         workers: request.workers,
-        fingerprint: request.fingerprint,
-        spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
+        fingerprint,
+        spill_memory_ceiling_bytes: ceiling,
     }
     .run(initial, output_owner, accounting)?;
     let items = views

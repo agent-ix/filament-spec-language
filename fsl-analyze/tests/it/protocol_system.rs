@@ -52,6 +52,7 @@ use crate::fill::{
     reachable, sc_system, subject, unit_text_with, universe, v, Reached, PACKAGE, PROTOCOL_PROFILE,
 };
 use crate::model_settle_support::{envelope_at, protocol_anchor, request};
+pub(crate) use crate::protocol_role_support::touch;
 
 mod global_settlement_contracts;
 mod replay_boundary_cases;
@@ -1289,18 +1290,23 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
 
 /// EN-1 identifies the second distinct protocol root before settling it.
 #[test]
-#[trace("TC-521", "FR-126-AC-26")]
+#[trace("TC-521", "TC-3245", "FR-126-AC-26", "FR-126-AC-34")]
 fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
     use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 
-    for (starts, constructed) in [([0, 1, 2, 3], 1), ([0, 0, 1, 2], 1)] {
+    for (starts, spill_memory_ceiling_bytes) in [
+        ([0, 1, 2, 3], None),
+        ([0, 1, 2, 3], Some(1024)),
+        ([0, 0, 1, 2], None),
+        ([0, 0, 1, 2], Some(1024)),
+    ] {
         let case = Case::new(&fill_unit("self.v = 0", ""), &starts);
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = 1;
         let outcome = check_protocol(
             ProtocolCheckRequest {
                 fingerprint: None,
-                spill_memory_ceiling_bytes: None,
+                spill_memory_ceiling_bytes,
                 temporal_clock_selections: &[],
                 subject: case.subject("Fill"),
                 item: ModelCheckItem::DeadlockFreedom,
@@ -1332,8 +1338,8 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
         );
         assert_eq!(
             outcome.stats().constructed_protocol_initial_states,
-            constructed,
-            "{starts:?}"
+            1,
+            "{starts:?}, ceiling {spill_memory_ceiling_bytes:?}"
         );
     }
 }
@@ -1485,11 +1491,6 @@ fn parallel(branches: &[(&str, String)], join: &str) -> String {
         .map(|(label, body)| format!("branch {label} {body} "))
         .collect();
     format!("sequence Main {{ parallel Both {{ {branches}}} {join}; }}")
-}
-
-/// An always-enabled attempt `node`.
-pub(crate) fn touch(node: &str) -> String {
-    attempt(node, "touch", "TouchPre", &node.to_lowercase(), "true")
 }
 
 /// The first state of `reached` with the root at `join Both` and the

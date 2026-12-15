@@ -610,6 +610,7 @@ pub struct NegotiatedItem {
 ///
 /// # Errors
 /// Returns the shared binding or missing-provision refusal before any item runs.
+#[implements("FR-255-AC-71")]
 pub fn analyze(
     package: &fsl_package::CheckedPackage,
     request: &super::AnalyzeRequest<'_>,
@@ -622,6 +623,21 @@ pub fn analyze(
 > {
     let mut analysis = super::RunInput::source(package);
     analysis.invocation = request.invocation.clone();
+    limits
+        .engines
+        .admit_spill(
+            request.items.iter().filter_map(|entry| {
+                entry.disposition.target().map(|target| {
+                    (
+                        &entry.item,
+                        std::slice::from_ref(target),
+                        !request.binding.initial.is_empty(),
+                    )
+                })
+            }),
+            |claim| super::EngineBounds::source_invariant(package, claim),
+        )
+        .map_err(fsl_foundation::diagnostic::StageFailure::Refused)?;
     analyze_bound(
         analysis,
         &request.binding,
