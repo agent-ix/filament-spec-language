@@ -7,6 +7,7 @@
 use crate::command_harness::{compile_file, run_file, Output};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::SourceIdentity;
+use fsl_inspect::{render_outcome, RenderForm};
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::{
     call_site, DependencyEntryWire, DependencyInput, QualifiedName, ReplayLimits, ReplayPackage,
@@ -388,6 +389,190 @@ fn a_replay_request_file_replays_as_the_in_process_request_does() {
     let row = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None).assert_replays_as_in_process();
     assert_eq!(row["arm"], "input", "{row}");
     assert!(row["settlement"].is_string(), "{row}");
+}
+
+/// Replay the predicate's declaration. An application occurrence would
+/// instead ask whether the call completed, which it does even for false.
+fn counterexample_request(directory: &Path) -> PathBuf {
+    use fsl_replay::spine;
+    let program = b"language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        function entry using v(): Boolean pure { false }\n";
+    let limits = fsl_replay::CallerLimits::default();
+    let cancel = filament_exact::Cancel::new();
+    let parsed = spine::parse(
+        &spine::ParseRequest {
+            source: &SourceIdentity::new(AUTHORITY, PROGRAM_ID),
+            path: "unit.native",
+            bytes: program,
+        },
+        limits.spine.source,
+        &cancel,
+    )
+    .expect("entry parses")
+    .into_value();
+    let models = spine::select(&parsed, &Default::default(), limits.spine.model, &cancel)
+        .expect("no model imports")
+        .into_value();
+    let checked = spine::check(
+        &parsed,
+        spine::UnitCheckOptions::new(
+            PROGRAM_ID.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits.spine,
+            &cancel,
+        ),
+    )
+    .expect("entry checks")
+    .into_value();
+    let emitted = spine::package(&checked, limits.spine.package, &cancel)
+        .expect("entry packages")
+        .into_value();
+    let site = fsl_replay::locate_in_checked(&checked, PROGRAM_ID, &entry()).expect("entry site");
+    let invocation = fsl_replay::InvocationDocumentRef {
+        authority: "test".into(),
+        identity: "ix://test/invocation".into(),
+        revision_namespace: "test-revisions".into(),
+        revision: "1".into(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".into(),
+        identity: "ix://test/pre".into(),
+    };
+    let mut documents = crate::support::replay_source_documents::function_source_documents(
+        &invocation,
+        &observation,
+    );
+    let mut call: Value = serde_json::from_slice(&documents[0]).unwrap();
+    call["operation"] = json!("entry");
+    call["self"] = Value::Null;
+    call["result"] = json!(false);
+    documents[0] = serde_json::to_vec(&call).unwrap();
+    let wire = fsl_replay::PluginReplayContext::new(
+        &checked,
+        &emitted,
+        &models,
+        limits,
+        fsl_replay::PluginReplayInvocation::new(
+            invocation.clone(),
+            invocation.clone(),
+            observation.clone(),
+            documents,
+        ),
+    )
+    .request(
+        &site.declaration,
+        &[],
+        &fsl_replay::BackendId::new("fixture"),
+        vec![],
+    )
+    .expect("entry's declaration is replayable");
+    let occurrence = wire
+        .replay_target
+        .occurrence_key
+        .as_ref()
+        .expect("declaration");
+    let obligation = &wire.obligation_identity;
+    let graph = fsl_replay::WireGraph::read_package_bytes(wire.package.bytes()).unwrap();
+    let package: Value = serde_json::from_slice(wire.package.bytes()).unwrap();
+    let [(_, _, unit)] = wire.byte_provision.as_slice() else {
+        panic!("one source")
+    };
+    std::fs::write(directory.join("unit.native"), unit).unwrap();
+    std::fs::write(directory.join("invocation.json"), &wire.documents[0]).unwrap();
+    std::fs::write(directory.join("snapshot.json"), &wire.documents[1]).unwrap();
+    let reference = json!({
+        "authority": invocation.authority, "identity": invocation.identity,
+        "revision_namespace": invocation.revision_namespace, "revision": invocation.revision,
+    });
+    let envelope = replay_request(json!({
+        "package": package,
+        "replay_target": {
+            "members": {"function": "entry"}, "arguments": false, "over": null,
+            "occurrence_key": {
+                "node_id": graph.wire_value(occurrence.node()).unwrap(),
+                "role": occurrence.origin().role().as_str(),
+                "ordinal": occurrence.origin().ordinal().to_string()
+            }
+        },
+        "invocation": reference,
+        "observation": {"authority": observation.authority, "identity": observation.identity},
+        "source": {"kind": "input", "assignments": [], "invocation": reference},
+        "obligation_identity": {
+            "node_id": graph.wire_value(obligation.node()).unwrap(),
+            "model": null, "ordinal": obligation.ordinal()
+        },
+        "backend": wire.backend,
+        "byte_provision": [
+            {"authority": AUTHORITY, "identity": PROGRAM_ID, "bytes_path": "unit.native"},
+            {"authority": invocation.authority, "identity": invocation.identity, "bytes_path": "invocation.json"},
+            {"authority": observation.authority, "identity": observation.identity, "bytes_path": "snapshot.json"}
+        ]
+    }));
+    write(directory, "replay.json", &envelope)
+}
+
+#[test]
+#[trace("FR-862-AC-9", "FR-862-AC-16", "FR-865-AC-6")]
+fn a_reproduced_input_counterexample_is_a_successful_replay() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = counterexample_request(directory.path());
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the command replays the predicate");
+    let row = &result.value.as_value()["results"][0];
+    assert_eq!(row["arm"], "input", "{row}");
+    assert_eq!(row["value"], false, "{row}");
+    let outcome = result.outcome.as_ref().expect("a replay outcome");
+    assert_eq!(
+        (
+            row["settlement"].as_str(),
+            row["category"].as_str(),
+            outcome.category().as_str(),
+            result.exit_code
+        ),
+        (
+            Some("reproduced-without-witness"),
+            Some("violation"),
+            "success",
+            0
+        ),
+        "{row}"
+    );
+    let sources = fsl_command::render_sources(result.sources());
+    let json = render_outcome(
+        outcome,
+        RenderForm::Json,
+        &sources,
+        fsl_replay::RenderLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("public JSON outcome renders");
+    let document: Value = serde_json::from_slice(json.value().bytes()).unwrap();
+    assert_eq!(document["category"], "success", "{document}");
+    assert_eq!(document["result"]["results"][0], *row, "{document}");
+
+    let text = render_outcome(
+        outcome,
+        RenderForm::Text,
+        &sources,
+        fsl_replay::RenderLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("public text outcome renders");
+    let mut lines = text.value().as_str().lines();
+    assert_eq!(
+        lines.next(),
+        Some("replay: success (exit 0) at stage replay")
+    );
+    assert!(
+        lines.any(|line| line == "result 0: input reproduced-without-witness"),
+        "{}",
+        text.value().as_str()
+    );
 }
 
 /// A controlled Witness request exercises the public reader and native
