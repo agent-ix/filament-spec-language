@@ -79,7 +79,7 @@ pub struct NativeRecordingOperations<M: fsl_eval::simulation::protocol::MemoryMo
 }
 
 /// A borrowed, funded projection for one concrete recording value type.
-pub type NativeRecordingProjection<M, T: ?Sized> =
+pub type NativeRecordingProjection<M, T> =
     fn(NativeSubject<'_, '_, M>, &T) -> Result<serde_json::Value, NativeProtocolPrefixRefusal>;
 
 /// Required admission for raw recording reads that retain their original ledger.
@@ -198,6 +198,7 @@ impl RecordingObligation {
         }
     }
 
+    /// Return witnesses when required by the obligation kind or when nonempty.
     #[implements("FR-990-AC-16")]
     #[implements("FR-990-AC-21")]
     pub fn witness_output(&self) -> Option<&[usize]> {
@@ -365,6 +366,7 @@ impl RecordingAssessment {
         }
     }
 
+    /// Return the retained decisive obligation, when its index is present.
     pub fn decisive_obligation(&self) -> Option<&RecordingObligation> {
         self.decisive_obligation
             .and_then(|index| self.obligations.get(index))
@@ -387,6 +389,7 @@ impl RecordingAssessment {
     pub fn native_facts(&self) -> Option<&RecordingNativeFacts> {
         self.native.as_deref()
     }
+    /// Borrow the retained safe conformance output, when available.
     pub fn safe_output(&self) -> Option<&std::sync::Arc<RecordingConformanceOutput>> {
         self.safe_output.as_ref()
     }
@@ -686,6 +689,7 @@ impl RecordingRefusal {
         self.safe_output.take()
     }
 
+    /// Construct a recording refusal with its cause, detail, and observation position.
     pub fn new(cause: &'static str, detail: impl Into<String>, position: Option<usize>) -> Self {
         Self {
             cause,
@@ -801,6 +805,7 @@ impl RecordingRefusal {
         refusal
     }
 
+    /// Construct a refusal for an unavailable assessment operation.
     pub fn unavailable(detail: &'static str) -> Self {
         let mut refusal = Self::new("not-yet-implemented", detail, None);
         refusal.kind = RefusalKind::Unavailable;
@@ -1062,6 +1067,7 @@ impl RecordingRefusal {
         refusal
     }
 
+    /// Retain an original native join budget denial.
     pub fn native_denial(failure: fsl_package_base::NativeJoinFailure) -> Self {
         let mut refusal = Self::limit("native-join-budget", String::new());
         refusal.native = Some(RecordingNativeFailure::Join(failure));
@@ -1141,6 +1147,7 @@ impl RecordingRefusal {
         self.position
     }
 
+    /// Return the assessment limit and its bound, when this refusal names one.
     pub fn reached_limit(
         &self,
     ) -> Option<(fsl_replay_base::result::terminal_data::ModelCheckLimit, u64)> {
@@ -1926,6 +1933,18 @@ fn prepare_native_on_each_candidate<M: fsl_eval::simulation::protocol::MemoryMod
     Ok(())
 }
 
+/// Original recording bytes and the caller's assessment selection.
+pub struct SelectedRecording<'s> {
+    /// Name of the selected checked protocol.
+    pub selected_protocol: &'s str,
+    /// Original recording bytes.
+    pub bytes: &'s [u8],
+    /// Population, capacity, workflow, and monitor selection.
+    pub selection: RecordingSelection<'s>,
+    /// Original observation indices and count for a retained subset.
+    pub original_indices: Option<(&'s [usize], usize)>,
+}
+
 /// Assess raw recording rows, retain their safe projection, then qualify against
 /// the same original native subject exactly once. Native facts never enter from a caller.
 #[implements("FR-895-AC-58", "FR-895-AC-61", "FR-896-AC-6")]
@@ -1935,10 +1954,7 @@ pub fn assess_selected_recording_native<
 >(
     operations: &NativeRecordingOperations<M>,
     input: &CheckedPackage<'a, '_>,
-    selected_protocol: &str,
-    bytes: &[u8],
-    selection: RecordingSelection<'_>,
-    original_indices: Option<(&[usize], usize)>,
+    recording: SelectedRecording<'_>,
     native: NativeSubject<'_, 'a, M>,
     before_prefix: impl FnOnce(
         &RecordingAssessment,
@@ -1946,6 +1962,12 @@ pub fn assess_selected_recording_native<
         Option<&filament_exact::NodeKey>,
     ) -> Result<Arc<RecordingConformanceOutput>, RecordingRefusal>,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
+    let SelectedRecording {
+        selected_protocol,
+        bytes,
+        selection,
+        original_indices,
+    } = recording;
     // The added borrowed RawValue selection scans only these original tokens;
     // admit that work before the raw owner captures any evidence ranges.
     (operations.charge)(
@@ -1957,11 +1979,13 @@ pub fn assess_selected_recording_native<
     let (mut assessment, document, protocol) = assess_with_native_definitions(
         operations,
         input,
-        selected_protocol,
-        bytes,
-        selection,
+        SelectedRecording {
+            selected_protocol,
+            bytes,
+            selection,
+            original_indices,
+        },
         None,
-        original_indices,
         native,
     )?;
     prepare_native_on_each_candidate(operations, &mut assessment, &protocol, native)?;
@@ -1983,10 +2007,12 @@ pub fn assess_selected_recording_native<
     let mut owner = lifecycle::retain_native(
         operations,
         (input, &protocol),
-        assessment,
-        document,
-        retained_indices,
-        selection,
+        lifecycle::NativeRetention {
+            assessment,
+            document,
+            original_indices: retained_indices,
+            selection,
+        },
         native,
         before_prefix,
     )?;
@@ -2029,10 +2055,12 @@ pub fn assess_selected_recording_native_prefixes<
     let (mut assessment, document, protocol) = assess_with_native_definitions(
         operations,
         input,
-        selected_protocol,
-        bytes,
-        selection,
-        None,
+        SelectedRecording {
+            selected_protocol,
+            bytes,
+            selection,
+            original_indices: None,
+        },
         None,
         native,
     )?;
@@ -2041,10 +2069,12 @@ pub fn assess_selected_recording_native_prefixes<
     let mut settled = lifecycle::retain_native(
         operations,
         (input, &protocol),
-        assessment,
-        document,
-        None,
-        selection,
+        lifecycle::NativeRetention {
+            assessment,
+            document,
+            original_indices: None,
+            selection,
+        },
         native,
         &mut before_prefix,
     )?;
@@ -2109,24 +2139,28 @@ pub fn assess_selected_recording_native_prefixes<
             let (mut raw, document, partial_protocol) = assess_with_native_definitions(
                 operations,
                 input,
-                selected_protocol,
-                &prefix_bytes,
-                RecordingSelection {
-                    population: filtered.as_deref(),
-                    ..selection
+                SelectedRecording {
+                    selected_protocol,
+                    bytes: &prefix_bytes,
+                    selection: RecordingSelection {
+                        population: filtered.as_deref(),
+                        ..selection
+                    },
+                    original_indices: Some((&kept, count)),
                 },
                 Some(tables),
-                Some((&kept, count)),
                 native,
             )?;
             prepare_native_on_each_candidate(operations, &mut raw, &partial_protocol, native)?;
             let mut partial = lifecycle::retain_native(
                 operations,
                 (input, &partial_protocol),
-                raw,
-                document,
-                Some((kept, count)),
-                selection,
+                lifecycle::NativeRetention {
+                    assessment: raw,
+                    document,
+                    original_indices: Some((kept, count)),
+                    selection,
+                },
                 native,
                 &mut before_prefix,
             )?;
@@ -2424,13 +2458,16 @@ fn assess_with_input_retained_clock<'a>(
 fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryModel>(
     operations: &NativeRecordingOperations<M>,
     package: &CheckedPackage<'a, '_>,
-    selected_protocol: &str,
-    bytes: &[u8],
-    selection: RecordingSelection<'_>,
+    recording: SelectedRecording<'_>,
     join_tables: Option<&JoinTables>,
-    original_indices: Option<(&[usize], usize)>,
     native: NativeSubject<'_, 'a, M>,
 ) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
+    let SelectedRecording {
+        selected_protocol,
+        bytes,
+        selection,
+        original_indices,
+    } = recording;
     let NativeSubject {
         system,
         original,
@@ -3970,6 +4007,7 @@ fn observation_subject(
     protocol.order_keys.subject(node)
 }
 
+/// Resolve both checked edge endpoints into a publication key for this occurrence.
 #[implements("FR-990-AC-13", "FR-990-AC-14")]
 pub fn edge_publication_key(
     protocol: &CheckedProtocol<'_>,

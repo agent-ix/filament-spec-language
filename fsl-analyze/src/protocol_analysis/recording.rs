@@ -499,10 +499,12 @@ pub fn assess_selected_recording_native<
     producer::assess_selected_recording_native(
         &native_recording_operations(),
         input,
-        selected_protocol,
-        bytes,
-        selection,
-        original_indices,
+        producer::SelectedRecording {
+            selected_protocol,
+            bytes,
+            selection,
+            original_indices,
+        },
         native,
         before_prefix,
     )

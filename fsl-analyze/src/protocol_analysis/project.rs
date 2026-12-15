@@ -159,10 +159,13 @@ impl ProjectionOperations for NativeProjectionOperations {
         role: &CheckedNodeId,
         event_index: usize,
         cases: [&CheckedNodeId; 2],
-        max_depth: u64,
-        calls: &mut u64,
-        cancel: &Cancel,
+        controls: fsl_engine_protocol::protocol_analysis::project::ProjectionMergeControls<'_>,
     ) -> Result<Option<BranchMerge>, CancelCause> {
+        let fsl_engine_protocol::protocol_analysis::project::ProjectionMergeControls {
+            max_depth,
+            calls,
+            cancel,
+        } = controls;
         let Some(event) = structure.events().get(event_index) else {
             return Ok(None);
         };
