@@ -516,6 +516,7 @@ pub(crate) trait PlanRules {
     ///
     /// # Errors
     /// The original time-source selection, accounting or cancellation stop.
+    #[implements("FSpec-FR-808-AC-1")]
     fn policy_elapsed<'step>(
         &mut self,
         _policy: usize,

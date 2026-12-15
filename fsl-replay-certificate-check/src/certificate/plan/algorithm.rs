@@ -615,6 +615,7 @@ struct ProbabilisticSuccessorContext<'a, 's, 'c, R> {
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
+#[implements("FSpec-FR-808-AC-1")]
 fn check_probabilistic_successors<R: PlanRules>(
     context: ProbabilisticSuccessorContext<'_, '_, '_, R>,
 ) -> Result<bool, PlanStopCause> {

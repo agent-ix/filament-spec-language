@@ -183,6 +183,7 @@ pub fn replay<R, O: PlanOperations<R>>(
 /// choices. The recorded final distribution must match this independent run.
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
 #[implements("FR-262-AC-14")]
+#[implements("FSpec-FR-808-AC-1")]
 fn replay_probabilistic<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
     ops: &O,
@@ -550,6 +551,7 @@ fn rejected<E: std::fmt::Debug>() -> PlanSearchError<E> {
 
 /// Re-evaluate every policy and the goal on a replayed plan.
 #[implements("FR-755-AC-4", "FR-1012-AC-15")]
+#[implements("FSpec-FR-808-AC-1")]
 fn check_rules<R, O: PlanOperations<R>>(
     ops: &O,
     rules: &mut R,

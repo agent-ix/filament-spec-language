@@ -253,6 +253,7 @@ impl ModelKeyBudget for Admission<'_, '_> {
     }
 }
 
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 fn stamp_funding(
     budget: &Budget<'_, PolicyStateError>,
     cancel: &Cancel,
@@ -273,6 +274,7 @@ fn stamp_funding(
     )
 }
 
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 fn stamp_native_failure(
     original: filament_exact::ValueFundingError<PolicyStateError>,
 ) -> PolicyStateError {
@@ -293,6 +295,7 @@ fn stamp_native_failure(
 ///
 /// # Errors
 /// Original accounting/cancellation or native capacity/allocation failure.
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub fn append_policy_stamp(
     system: &ModelSystem<'_>,
     stamps: &mut Vec<Rational>,
@@ -311,6 +314,7 @@ pub fn append_policy_stamp(
     Ok(())
 }
 
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 fn compare_policy_stamps(
     budget: &Budget<'_, PolicyStateError>,
     cancel: &Cancel,
@@ -334,6 +338,7 @@ fn compare_policy_stamps(
 ///
 /// # Errors
 /// Original session stop, native copy refusal or unknown monitor identity.
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub fn copy_policy_stamps(
     system: &ModelSystem<'_>,
     policy: usize,

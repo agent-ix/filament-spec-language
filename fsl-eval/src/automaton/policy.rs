@@ -132,6 +132,7 @@ impl PolicyBudgetFailure for PolicyStateError {
 
 impl PolicyStateError {
     /// The stable category, independent of diagnostic wording.
+    #[implements("FR-1012-AC-19")]
     pub const fn code(&self) -> PolicyStateCode {
         match self {
             Self::Accounting(_) => PolicyStateCode::Accounting,
