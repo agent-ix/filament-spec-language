@@ -29,6 +29,7 @@ use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementE
 use fsl_replay_certificate_check::certificate::smt::{
     RefinementSmtCertificate, RefinementSmtRequest,
 };
+use ix_trace_rs::implements;
 
 pub use super::step_input::{StepRecordResult, StepSimulationRecord};
 
@@ -181,6 +182,7 @@ pub enum StepSimulationRefusal {
 /// when `item` does not give one result per record the refinement writes or
 /// one hypothesis item per clause its records list, or when a record's
 /// result has no FR-468 meaning.
+#[implements("FR-146-AC-3", "FR-146-AC-8", "FR-289-AC-3", "FR-1051-AC-43")]
 pub fn settle_step_simulations(
     item: StepSimulationItem<'_>,
     cancel: &Cancel,

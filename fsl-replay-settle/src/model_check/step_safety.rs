@@ -106,6 +106,7 @@ pub enum StepCertificationError {
 }
 
 /// Read the native obligation independently of a result vector's positions.
+#[implements("FR-146-AC-3", "FR-146-AC-8")]
 fn entry_part(entry: &StepSimulationEntry) -> QueryPart {
     match &entry.record().obligation {
         StepObligation::Initial => QueryPart::Base,
@@ -116,6 +117,7 @@ fn entry_part(entry: &StepSimulationEntry) -> QueryPart {
 }
 
 /// Only native query-bearing rejection loci select a per-row output.
+#[implements("FR-146-AC-8")]
 fn rejection_part(locus: &CertificateLocus) -> Option<&QueryPart> {
     match locus {
         CertificateLocus::Query { part } | CertificateLocus::ProofStep { part, .. } => Some(part),
@@ -138,6 +140,7 @@ fn shared_cause_layout_bytes() -> usize {
 
 /// Check the original request's nonempty Initial and ordered query selection.
 /// No caller-supplied count or Verified result can issue this owner.
+#[implements("FR-146-AC-3", "FR-146-AC-7", "FR-146-AC-8", "FR-289-AC-3")]
 pub fn certify_step_records<'r, 'p>(
     request: &'r RefinementSmtRequest<'p>,
     certificate: Option<&RefinementSmtCertificate>,
@@ -290,6 +293,7 @@ pub enum StepSafety {
 
 /// Validate actual captured query identities before evaluating their decisions.
 /// Original values, shared errors and replay leaves stay with issuing parents.
+#[implements("FR-146-AC-3", "FR-146-AC-8", "FR-289-AC-3", "FR-1051-AC-42", "FR-1051-AC-43", "FR-1051-AC-44")]
 pub fn settle_step_records(
     verdicts: &[StepRecordVerdict<'_>],
     mut certification: StepCertification<'_, '_>,
@@ -436,6 +440,7 @@ fn settled(row: Row) -> StepSimulationSettlement {
 
 /// Original FR-468 rule order, with whole-refinement Initial replay kept apart
 /// from the per-query row materialization.
+#[implements("FR-146-AC-8", "FR-1051-AC-43", "FR-1051-AC-44")]
 fn decisive_row(
     verdicts: &[StepRecordVerdict<'_>],
     hypotheses: &[HypothesisVerdict<'_>],

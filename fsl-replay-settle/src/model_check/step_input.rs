@@ -15,6 +15,7 @@ use fsl_route::request::RequirementItem;
 use super::step_settle::StepSimulationSettlement;
 use crate::settle::entry::{ClaimKind, ResultEntry};
 use crate::TerminalRecord;
+use ix_trace_rs::implements;
 use fsl_foundation::BackendId;
 
 /// One actual issued row, or an explicitly supplied/capped request/result pair.
@@ -48,6 +49,7 @@ impl std::fmt::Debug for StepRecordResult {
 impl StepRecordResult {
     /// Retain the actual native row handle, refusing generic or foreign-kind
     /// records without rewriting their original value or cause.
+    #[implements("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
     pub fn from_terminal(record: TerminalRecord) -> Result<Self, TerminalRecord> {
         let valid = record.transfer_context().is_some_and(|context| {
             context.kind == Capability::OperationContract
@@ -69,6 +71,7 @@ impl StepRecordResult {
 
     /// Capture the original emitted request of an empty candidate route.
     /// Its absence of a result never grants proof or refutation standing.
+    #[implements("FR-146-AC-3", "FR-146-AC-8")]
     pub fn no_candidate(request: RequirementItem) -> Result<Self, RequirementItem> {
         let Some(part) = emitted_part(&request) else {
             return Err(request);
@@ -81,6 +84,7 @@ impl StepRecordResult {
     /// Retain an explicitly supplied pair permanently as an observation.
     /// Certification is capped from the record itself, independently of the
     /// caller-visible diagnostic copy of its declared certification.
+    #[implements("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8", "FR-529-AC-12")]
     pub fn supplied(
         request: RequirementItem,
         mut entry: ResultEntry,
@@ -116,6 +120,7 @@ impl StepRecordResult {
         }
     }
 
+    #[implements("FR-289-AC-3", "FR-1051-AC-42")]
     pub(super) fn project(&self) -> StepRecordVerdict<'_> {
         match &self.source {
             Source::Native(record) => {
@@ -172,6 +177,7 @@ impl StepRecordResult {
 
     /// Materialization is private to the parent that holds this exact source.
     /// No replacement handle or caller-selected row can reach this operation.
+    #[implements("FR-289-AC-3", "FR-146-AC-8")]
     pub(super) fn materialize(
         self,
         settlement: Option<StepSimulationSettlement>,
@@ -292,6 +298,7 @@ impl StepSimulationRecord {
     }
 }
 
+#[implements("FR-146-AC-3", "FR-146-AC-8")]
 fn emitted_part(request: &RequirementItem) -> Option<QueryPart> {
     if request.kind() != Capability::OperationContract
         || request.occurrence().origin().role().as_str()
@@ -338,6 +345,7 @@ pub struct HypothesisVerdict<'a> {
 }
 
 impl StepRecordVerdict<'_> {
+    #[implements("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8", "FR-1030-AC-13")]
     pub(super) fn bound_to(
         &self,
         request: &fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest<'_>,
@@ -369,6 +377,7 @@ impl StepRecordVerdict<'_> {
 }
 
 impl HypothesisVerdict<'_> {
+    #[implements("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8", "FR-1030-AC-13")]
     pub(super) fn bound_to(
         &self,
         request: &fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest<'_>,
@@ -388,6 +397,7 @@ impl HypothesisVerdict<'_> {
 
 /// Compare the admitted stored selection; unrelated documents do not enter
 /// this item's binding, and absent selected snapshots never compare equal.
+#[implements("FR-289-AC-3", "FR-146-AC-8", "FR-1030-AC-13")]
 fn bound_subject(
     context: &TransferContextInput,
     request: &fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest<'_>,
@@ -439,6 +449,7 @@ fn bound_subject(
             })
 }
 
+#[implements("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
 pub(super) fn hypothesis(record: &TerminalRecord) -> Option<HypothesisVerdict<'_>> {
     let context = record.transfer_context()?;
     if context.kind != Capability::OperationContract
