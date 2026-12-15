@@ -119,7 +119,7 @@ function Connected using v(x: Integer, t: Text[0,4; nfc]): Boolean pure {
  x >= 0 and size(t) >= 0
 }
 verify Release using v {
- check ready_step claim Good method model_based_test domain M::Node bound 1;
+ check ready_step claim Good method model_based_test domain M::Node bound 4;
  check unsupported_step claim Connected method model_based_test domain M::Node bound 20;
  check blocked_step claim Good method model_based_test domain M::Node depends [unsupported_step] bound 1;
 }
