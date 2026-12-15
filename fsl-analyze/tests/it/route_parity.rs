@@ -424,64 +424,36 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
     });
 }
 
-fn imported_contract(kind: &str) {
-    let mut document: serde_json::Value =
-        serde_json::from_slice(&counter::document(false)).expect("Counter model");
-    let counter = document["types"]
-        .as_array_mut()
-        .expect("model types")
-        .iter_mut()
-        .find(|item| item["identity"] == "ix://test/counter/Counter")
-        .expect("Counter owner");
-    counter["operations"][0][kind] = json!(["Never"]);
-    counter["clauses"] = json!([{
-        "identity": "ix://test/counter/Counter/Never", "clauseId": "Never",
-        "language": "filament", "text": "false",
-        "origin": {"source": {"sourceIdentity": "ix://test/counter/spec",
-            "path": "counter.fspec", "startLine": 3, "startColumn": 1}}
-    }]);
-    let document = serde_json::to_vec(&document).expect("model bytes");
-    let (source, _) = counter::package_with_clauses(&document, CONTRACT, &[]);
-    assert_eq!(source.checked().operation_clauses().len(), 1);
-    let mut documents = ModelDocuments::new(document);
-    let start = documents.start("start", &[("c", 0)]);
-    let subject = counter::subject(&source, &documents, vec![start], &["c"], UNLIMITED);
-    with_package(&source, &documents, |package| {
-        let owned = PackageModelInput::of(
-            package,
-            &documents.packages,
-            ModelNormalizationLimits::default(),
-        )
-        .expect("the package admits the imported contract model");
-        let mut request = subject.simulation.clone();
-        request.input = owned.input();
-        let source = ModelSystem::new(subject.simulation.clone()).expect("source model");
-        let package = ModelSystem::new(request).expect("package model");
-        let successors = |system: &ModelSystem<'_>| {
-            let initial = system.try_initial().expect("initial domain");
-            assert_eq!(initial.len(), 1);
-            system
-                .successors(&initial[0])
-                .expect("engine expands")
-                .successors
-                .len()
-        };
-        assert_eq!(
-            (successors(&source), successors(&package)),
-            (0, 0),
-            "false imported {kind} must block both source and package"
-        );
-    });
-}
+mod imported;
+use filament_semantic_value::location::OperationClauseKind::{Ensures, Requires};
+use imported::Expected::{Advances, Blocked, EmptyResult};
 
-#[trace("FR-940-AC-6")]
+#[trace("FR-940-AC-85")]
 #[test]
 fn imported_requires_are_not_silently_dropped_by_the_package_route() {
-    imported_contract("pre");
+    imported::check(&["false"], &[], Blocked(Requires, 0));
+    imported::check(&["true", "false"], &[], Blocked(Requires, 1));
 }
 
-#[trace("FR-940-AC-6")]
+#[trace("FR-940-AC-85")]
 #[test]
 fn imported_ensures_are_not_silently_dropped_by_the_package_route() {
-    imported_contract("post");
+    imported::check(&[], &["false"], Blocked(Ensures, 0));
+    imported::check(&[], &["true", "false"], Blocked(Ensures, 1));
+}
+
+#[trace("FR-940-AC-85")]
+#[test]
+fn imported_conditions_read_the_actual_pre_and_post_values() {
+    imported::check(
+        &["self.value = 0"],
+        &["self.value > pre(self.value)"],
+        Advances,
+    );
+}
+
+#[trace("FR-940-AC-85")]
+#[test]
+fn imported_ensures_has_no_false_member_for_an_empty_result_domain() {
+    imported::check(&[], &["false"], EmptyResult);
 }
