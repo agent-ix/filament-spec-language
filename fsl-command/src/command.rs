@@ -1343,7 +1343,7 @@ pub enum RunCause {
     AnalyzeAccounting(fsl_replay::outcome::accounting::AccountingError),
     /// The plan's real output owner refused a projected field, value path or
     /// trace materialization charge.
-    #[error("plan output admission failed: {0:?}")]
+    #[error("plan output admission failed: {0}")]
     PlanOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// The operation-owned contextual composition preserved its typed refusal.
     #[error(transparent)]
@@ -1651,17 +1651,21 @@ impl RunCause {
                 fsl_replay::outcome::accounting::AccountingError::WarningStorageOverflow => {
                     Code::ResourceExhausted
                 }
-                fsl_replay::outcome::accounting::AccountingError::OutputAdmission(_) => {
-                    Code::ResourceExhausted
+                fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure) => {
+                    fsl_replay::output_admission_catalog(failure).0
                 }
                 _ => Code::RuntimeInvariant,
             },
-            Self::PlanOutputAdmission(_) => Code::ResourceExhausted,
+            Self::PlanOutputAdmission(failure) => fsl_replay::output_admission_catalog(failure).0,
             Self::AnalyzeFault | Self::MonitorFault | Self::ItemsFault => Code::RuntimeInvariant,
             Self::ReplayRequest(_) => Code::InvalidRequest,
             Self::ReplayBytes { cause, .. } => cause.code(),
             Self::Replay(failure) => failure.refusal.code(),
-            Self::ReplayOutput { .. } => Code::OutputFailure,
+            Self::ReplayOutput { error, .. } => error
+                .output_admission_failure()
+                .map_or(Code::OutputFailure, |failure| {
+                    fsl_replay::output_admission_catalog(failure).0
+                }),
         }
     }
 
@@ -1706,9 +1710,6 @@ impl RunCause {
             Self::ItemsFault => filament_semantic_value::catalog::Category::InternalFailure,
             Self::ReplayBytes { cause, .. } => cause.category(),
             Self::Replay(failure) => failure.outcome.category(),
-            Self::ReplayOutput { .. } => {
-                filament_semantic_value::catalog::Category::InternalFailure
-            }
             _ => self.code().category(),
         }
     }
@@ -2414,6 +2415,16 @@ impl RunError {
                     )]))),
                 ])
             }
+            RunCause::PlanOutputAdmission(failure)
+            | RunCause::AnalyzeAccounting(
+                fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure),
+            ) => {
+                let (code, cause) = fsl_replay::output_admission_catalog(failure);
+                OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "output admission")
+                        .with_output_admission_details(failure),
+                ])
+            }
             RunCause::AnalyzeAccounting(original) => {
                 let cause = match original {
                     fsl_replay::outcome::accounting::AccountingError::WarningStorageOverflow => {
@@ -2503,7 +2514,6 @@ impl RunError {
             | RunCause::ProveRequest { .. }
             | RunCause::AnalyzeUniverse(_)
             | RunCause::AnalyzeEmission(_)
-            | RunCause::PlanOutputAdmission(_)
             | RunCause::AnalyzeFault
             | RunCause::MonitorFault
             | RunCause::ReplayRequest(_)

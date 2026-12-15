@@ -2061,15 +2061,39 @@ impl ItemDetail {
 fn output_retention_document(
     operation: Operation,
     failure: &fsl_foundation::budget::OutputAdmissionFailure,
-    message: String,
 ) -> OutcomeDocument {
     let (code, cause) = fsl_replay::output_admission_catalog(failure);
     OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category()).with_diagnostics(
         vec![
-            OutcomeDiagnostic::new(Some(cause), code.as_str(), None, message)
+            OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "output retention")
                 .with_output_admission_details(failure),
         ],
     )
+}
+
+fn replay_materialization_document(
+    operation: Operation,
+    refusal: &fsl_replay::ReplayRefusal,
+) -> OutcomeDocument {
+    if let Some(failure) = refusal.output_admission_failure() {
+        return output_retention_document(operation, failure);
+    }
+    if let fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } =
+        refusal
+    {
+        return OutcomeDocument::native_allocation(operation, *requested, None);
+    }
+    OutcomeDocument::new(
+        operation,
+        Some(OutcomeStage::S6c),
+        refusal.code().category(),
+    )
+    .with_diagnostics(vec![OutcomeDiagnostic::new(
+        refusal.cause(),
+        refusal.code().as_str(),
+        None,
+        refusal.to_string(),
+    )])
 }
 
 fn retention_invariant_document(operation: Operation, message: String) -> OutcomeDocument {
@@ -2568,20 +2592,6 @@ impl AnalyzeRefusal {
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
                     .with_diagnostics(native.diagnostics().to_vec())
             }
-            Self::ProviderOutputAdmission(failure) => {
-                output_retention_document(operation, failure, self.to_string())
-            }
-            Self::HybridCertificateRetention { failure, .. } => {
-                let (code, cause) = fsl_replay::output_admission_catalog(failure);
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )
-                    .with_output_admission_details(failure)])
-            }
             Self::HybridCertificationPhase(_)
             | Self::ProtocolCertificationPhase(_)
             | Self::FiniteReplaySourcePhase(_)
@@ -2595,7 +2605,9 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
-            Self::ModelMetadataRetention { failure, .. }
+            Self::ProviderOutputAdmission(failure)
+            | Self::HybridCertificateRetention { failure, .. }
+            | Self::ModelMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
             | Self::FiniteReplayRetention { failure, .. }
             | Self::ClosedFormRetention { failure, .. }
@@ -2605,42 +2617,21 @@ impl AnalyzeRefusal {
             | Self::GraphStopRetention { failure, .. }
             | Self::ZoneValueRetention { failure, .. }
             | Self::GraphValueRetention { failure, .. } => {
-                let (code, cause) = fsl_replay::output_admission_catalog(failure);
-                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        Some(cause),
-                        code.as_str(),
-                        None,
-                        self.to_string(),
-                    )])
+                output_retention_document(operation, failure)
             }
-            Self::ReplayMaterialization(error) => match error.as_ref() {
-                fsl_replay::ReplayRefusal::OutputAdmission(failure) => {
-                    output_retention_document(operation, failure, error.to_string())
-                }
-                fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed {
-                    requested,
-                } => OutcomeDocument::native_allocation(operation, *requested, None),
-                original => OutcomeDocument::new(
-                    operation,
-                    Some(OutcomeStage::S6c),
-                    original.code().category(),
-                )
-                .with_diagnostics(vec![OutcomeDiagnostic::new(
-                    original.cause(),
-                    original.code().as_str(),
-                    None,
-                    original.to_string(),
-                )]),
-            },
+            Self::ReplayMaterialization(error) => replay_materialization_document(operation, error),
             Self::HyperTerminalRetention(error) => match error {
-                fsl_replay::HyperTerminalRetentionError::OutputAdmission { failure, .. } => output_retention_document(operation, failure, self.to_string()),
-                fsl_replay::HyperTerminalRetentionError::Terminal { .. } => retention_invariant_document(operation, self.to_string()),
+                fsl_replay::HyperTerminalRetentionError::OutputAdmission { failure, .. } => {
+                    output_retention_document(operation, failure)
+                }
+                fsl_replay::HyperTerminalRetentionError::Terminal { .. } => {
+                    retention_invariant_document(operation, self.to_string())
+                }
             },
             Self::ModelTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
-                } => output_retention_document(operation, failure, self.to_string()),
+                } => output_retention_document(operation, failure),
                 fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
                 }
@@ -2648,7 +2639,7 @@ impl AnalyzeRefusal {
             Self::ProtocolTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
-                } => output_retention_document(operation, failure, self.to_string()),
+                } => output_retention_document(operation, failure),
                 fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
                     retention_invariant_document(operation, self.to_string())
                 }
@@ -2656,23 +2647,12 @@ impl AnalyzeRefusal {
             Self::StateGraphAdmission { refusal, .. } | Self::ModelSettlement(refusal) => {
                 match refusal {
                     fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) => {
-                        match original.as_ref() {
-                            fsl_replay::ReplayRefusal::OutputAdmission(failure) => output_retention_document(operation, failure, original.to_string()),
-                            fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } => OutcomeDocument::native_allocation(operation, *requested, None),
-                            original => OutcomeDocument::new(operation, Some(OutcomeStage::S6c), original.code().category()).with_diagnostics(vec![OutcomeDiagnostic::new(original.cause(), original.code().as_str(), None, original.to_string())]),
-                        }
+                        replay_materialization_document(operation, original)
                     }
                     fsl_replay::ModelCheckSettlementError::OutputAdmission { failure, .. }
                     | fsl_replay::ModelCheckSettlementError::RunEndAdmission { failure }
                     | fsl_replay::ModelCheckSettlementError::ReplayRetention { failure, .. } => {
-                        let (code, cause) = fsl_replay::output_admission_catalog(failure);
-                        OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                                Some(cause),
-                                code.as_str(),
-                                None,
-                                self.to_string(),
-                            )])
+                        output_retention_document(operation, failure)
                     }
                     fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
                         let catalog = if stop.allocation_requested.is_some() {

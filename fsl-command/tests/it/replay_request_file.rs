@@ -616,16 +616,7 @@ fn replay_with_limits_applies_the_callers_settings() {
         .unwrap();
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &accounting)
         .expect_err("zero work refuses before source-observation admission");
-    let envelope = error.value().unwrap();
-    assert_eq!(envelope["code"], "resource_exhausted", "{envelope}");
-    assert_eq!(envelope["cause"], "insufficient-next-charge", "{envelope}");
-    assert!(
-        envelope["message"]
-            .as_str()
-            .unwrap()
-            .contains("Work { limit: 0, consumed: 0, requested: 1 }"),
-        "{envelope}"
-    );
+    assert_replay_output_work(&error);
 
     let mut stage = CommandLimits::replay();
     stage
@@ -725,16 +716,29 @@ fn a_replay_run_applies_or_refuses_each_override() {
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .expect_err("zero work refuses before source-observation admission");
+    assert_replay_output_work(&error);
+}
+
+fn assert_replay_output_work(error: &fsl_command::command::RunError) {
+    assert_eq!(error.category().exit_code(), 22);
     let envelope = error.value().unwrap();
-    assert_eq!(envelope["code"], "resource_exhausted", "{envelope}");
-    assert_eq!(envelope["cause"], "insufficient-next-charge", "{envelope}");
-    assert!(
-        envelope["message"]
-            .as_str()
-            .unwrap()
-            .contains("Work { limit: 0, consumed: 0, requested: 1 }"),
-        "{envelope}"
+    assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
+    assert_eq!(envelope["cause"], "work-budget-exceeded", "{envelope}");
+    assert_eq!(
+        envelope["details"],
+        json!({
+            "setting": "accounting.work_units", "kind": "work-budget-exceeded",
+            "bound": "0", "actual": "1",
+        })
     );
+    let message = envelope["message"].as_str().unwrap();
+    assert!(message.contains("accounting.work_units"), "{message}");
+    assert!(!message.contains("Work {"), "{message}");
+    let bytes =
+        fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
+    let read =
+        fsl_replay::read_outcome_document(&bytes).expect("the replay limit meets the schema");
+    assert_eq!(read.diagnostics()[0]["details"], envelope["details"]);
 }
 
 /// FR-255 Behavior 15: the caller's stage setting replaces the replay

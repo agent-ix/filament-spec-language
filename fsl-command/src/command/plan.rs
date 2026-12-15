@@ -723,10 +723,10 @@ mod tests {
         }
     }
 
-    /// FSpec FR-331-AC-87: a real plan output-owner refusal remains typed at
-    /// the command boundary and retains the resource-exhausted code.
+    /// A real plan output-owner refusal remains typed at
+    /// the command boundary and retains the output owner's stage limit.
     #[test]
-    #[trace("FSpec-FR-331-AC-87")]
+    #[trace("FR-255-AC-68")]
     fn plan_output_admission_refusal_keeps_its_typed_owner_failure() {
         let cause = super::plan_refusal(fsl_foundation::diagnostic::StageFailure::Refused(
             fsl_analyze::plan::PlanRefusal::OutputAdmission(
@@ -737,9 +737,20 @@ mod tests {
                 },
             ),
         ));
-        assert_eq!(cause.code(), Code::ResourceExhausted);
-        assert!(matches!(
+        assert_eq!(cause.code(), Code::StageLimitExceeded);
+        let error = super::super::RunError::new(
+            fsl_replay::Operation::Execute,
             cause,
+            crate::Sources::default(),
+        );
+        assert_eq!(error.category().exit_code(), 22);
+        let envelope = error.value().unwrap();
+        assert_eq!(envelope["cause"], "output-bytes-exceeded");
+        assert_eq!(envelope["details"]["setting"], "emit.output_bytes");
+        assert_eq!(envelope["details"]["bound"], "5");
+        assert_eq!(envelope["details"]["actual"], "6");
+        assert!(matches!(
+            error.cause,
             RunCause::PlanOutputAdmission(
                 fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
                     limit: 5,

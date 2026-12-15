@@ -378,14 +378,10 @@ pub fn kernel_diagnostic_fields(code: &str) -> Option<&'static [&'static str]> {
 pub fn output_admission_catalog(
     failure: &fsl_foundation::budget::OutputAdmissionFailure,
 ) -> (Code, &'static str) {
-    match failure {
-        fsl_foundation::budget::OutputAdmissionFailure::Work { .. } => {
-            (Code::ResourceExhausted, "insufficient-next-charge")
-        }
-        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => {
-            (Code::StageLimitExceeded, "output-bytes-exceeded")
-        }
-    }
+    use filament_semantic_value::catalog::CatalogCoded;
+    let catalog = failure.catalog_code();
+    let code = Code::from_code(catalog.code()).expect("output admission uses a foundation code");
+    (code, catalog.cause())
 }
 
 /// A producer stream shared by the native model record and terminal projection.

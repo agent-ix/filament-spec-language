@@ -367,7 +367,7 @@ verify Release using v {
 /// Inspect the failing model-check step itself. A spelling elsewhere in
 /// the enclosing request or the human-readable message is not evidence.
 #[test]
-#[trace("FR-255-AC-1", "FR-285-AC-3")]
+#[trace("TC-720", "FR-255-AC-68")]
 fn verification_plan_run_end_names_accounting_work() {
     use crate::config_version_spine::spine;
     use fsl_foundation::{AccountingSetting, SettingName};
@@ -423,15 +423,23 @@ verify Release using v {
     let step = &outcome.value["verification_plan"]["dispositions"]["safe"];
     assert_eq!(step["status"], "incomplete", "{}", outcome.value);
     let diagnostic = &step["result"]["diagnostics"][0];
-    assert_eq!(diagnostic["code"], "resource_exhausted", "{step}");
-    assert_eq!(diagnostic["cause"], "insufficient-next-charge", "{step}");
+    assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{step}");
+    assert_eq!(diagnostic["cause"], "work-budget-exceeded", "{step}");
+    let message = diagnostic["message"]
+        .as_str()
+        .expect("output retention message");
+    assert!(message.contains("accounting.work_units"), "{message}");
+    assert!(!message.contains("Work {"), "{message}");
     assert_eq!(
         diagnostic["details"]["setting"], "accounting.work_units",
         "{diagnostic}"
     );
-    let details = &diagnostic["details"];
-    assert_eq!(details["limit_kind"], "work", "{diagnostic}");
-    assert_eq!(details["limit"], 0, "{diagnostic}");
-    assert_eq!(details["consumed"], 0, "{diagnostic}");
-    assert_eq!(details["requested"], 1, "{diagnostic}");
+    assert_eq!(
+        diagnostic["details"],
+        json!({
+            "kind": "work-budget-exceeded", "setting": "accounting.work_units",
+            "bound": "0", "actual": "1",
+        }),
+        "{diagnostic}"
+    );
 }
