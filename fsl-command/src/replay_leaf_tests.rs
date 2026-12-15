@@ -156,7 +156,7 @@ fn corpus_native_record_field_name_keeps_original_row_and_admission_order() {
     )
     .unwrap();
     assert!(
-        matches!(value, WitnessValue::Record { fields, .. } if fields.len() == 2 && fields[0].name == "ok" && fields[1].name == "later" && fields.iter().all(|field| matches!(field.slot, fsl_replay::WitnessSlot::Absent)))
+        matches!(value, WitnessValue::Record { ref fields, .. } if fields.len() == 2 && fields[0].name == "ok" && fields[1].name == "later" && fields.iter().all(|field| matches!(field.slot, fsl_replay::WitnessSlot::Absent)))
     );
 }
 

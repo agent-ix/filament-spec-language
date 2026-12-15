@@ -117,7 +117,7 @@ fn native_record_field_name_refusal_retains_original_row_and_bound_order() {
     );
     let valid = raw.replace("false", "\"later\"");
     assert!(
-        matches!(WitnessValue::from_wire_bytes(valid.as_bytes()), Ok(WitnessValue::Record { fields, .. }) if fields.len() == 2 && fields[1].name == "later" && fields.iter().all(|field| matches!(field.slot, WitnessSlot::Absent)))
+        matches!(WitnessValue::from_wire_bytes(valid.as_bytes()), Ok(WitnessValue::Record { ref fields, .. }) if fields.len() == 2 && fields[1].name == "later" && fields.iter().all(|field| matches!(field.slot, WitnessSlot::Absent)))
     );
 }
 
