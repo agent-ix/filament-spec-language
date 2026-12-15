@@ -100,6 +100,18 @@ pub enum OtherBackendResult {
 ///     });
 /// }
 /// ```
+///
+/// Aggregate Initial replay is not a reusable per-query terminal issuer.
+///
+/// ```compile_fail,E0624
+/// use fsl_replay_settle::model_check::step_settle::StepSimulationSettlement;
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3", "FR-146-AC-8")]
+/// fn reseal(aggregate: StepSimulationSettlement) {
+///     let _ = aggregate.into_terminal(RequestIndex::new(0), BackendId::new("caller"));
+/// }
+/// ```
 #[derive(Debug)]
 pub struct StepSimulationSettlement {
     /// The terminal value.

@@ -15,11 +15,43 @@ use fsl_route::request::RequirementItem;
 use super::step_settle::StepSimulationSettlement;
 use crate::settle::entry::{ClaimKind, ResultEntry};
 use crate::TerminalRecord;
-use ix_trace_rs::implements;
 use fsl_foundation::BackendId;
+use ix_trace_rs::implements;
 
 /// One actual issued row, or an explicitly supplied/capped request/result pair.
 /// Neither a bare verdict nor a caller-selected replacement cause can construct it.
+///
+/// ```compile_fail,E0560
+/// use fsl_replay_settle::model_check::step_records::StepRecordResult;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use fsl_foundation::RequestIndex;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
+/// fn raw(value: TerminalValue) {
+///     let _ = StepRecordResult { request_index: RequestIndex::new(0), result: Some(value) };
+/// }
+/// ```
+///
+/// Decoded results cannot become native rows, even after extraction.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::{model_check::step_records::StepRecordResult, settle::entry::ResultEntry};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn decoded(entry: ResultEntry) { let _ = StepRecordResult::from_terminal(entry.record); }
+/// ```
+///
+/// A genuine supplied pair retains its observational origin instead.
+///
+/// ```
+/// use fsl_replay_settle::{model_check::step_records::StepRecordResult, settle::entry::ResultEntry};
+/// use fsl_route::request::RequirementItem;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3", "FR-529-AC-12")]
+/// fn supplied(request: RequirementItem, entry: ResultEntry) {
+///     let _ = StepRecordResult::supplied(request, entry);
+/// }
+/// ```
 pub struct StepRecordResult {
     source: Source,
 }
@@ -326,6 +358,13 @@ pub(super) enum EffectiveStepDecision {
 }
 
 /// Read-only projection of an actual issued result or supplied route attempt.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::model_check::step_safety::StepRecordVerdict;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
+/// fn caller_holds() { let _ = StepRecordVerdict::Holds; }
+/// ```
 pub struct StepRecordVerdict<'a> {
     pub(super) occurrence: &'a OccurrenceKey,
     pub(super) kind: Capability,

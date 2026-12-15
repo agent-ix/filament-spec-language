@@ -293,7 +293,14 @@ pub enum StepSafety {
 
 /// Validate actual captured query identities before evaluating their decisions.
 /// Original values, shared errors and replay leaves stay with issuing parents.
-#[implements("FR-146-AC-3", "FR-146-AC-8", "FR-289-AC-3", "FR-1051-AC-42", "FR-1051-AC-43", "FR-1051-AC-44")]
+#[implements(
+    "FR-146-AC-3",
+    "FR-146-AC-8",
+    "FR-289-AC-3",
+    "FR-1051-AC-42",
+    "FR-1051-AC-43",
+    "FR-1051-AC-44"
+)]
 pub fn settle_step_records(
     verdicts: &[StepRecordVerdict<'_>],
     mut certification: StepCertification<'_, '_>,
@@ -392,25 +399,12 @@ pub fn settle_step_records(
         Some(row) => StepSafety::Settlement(Box::new(settled(row))),
         None => match records.iter().position(|row| row.certification().is_none()) {
             Some(index) => StepSafety::Record(index),
-            None => {
-                let certified = records
+            None => StepSafety::Settlement(Box::new(settled(proof_row(
+                records
                     .iter()
-                    .all(|row| row.certification() == Some(Certification::Certified))
-                    && hypotheses.iter().all(|hypothesis| {
-                        hypothesis.certification == Some(Certification::Certified)
-                    });
-                StepSafety::Settlement(Box::new(settled(row_proof(
-                    ProofBasis::Inductive {
-                        depth: STEP_INDUCTION_DEPTH,
-                    },
-                    if certified {
-                        Certification::Certified
-                    } else {
-                        Certification::Uncertified
-                    },
-                    SettlementBasis::DecisiveWitness,
-                ))))
-            }
+                    .map(StepRowSettlement::certification)
+                    .chain(hypotheses.iter().map(|hypothesis| hypothesis.certification)),
+            )))),
         },
     };
     let (safety_basis, safety_truth) = match &safety {
@@ -435,6 +429,67 @@ fn settled(row: Row) -> StepSimulationSettlement {
         value: row.value,
         basis: row.basis,
         truth: row.truth,
+    }
+}
+
+/// Fold only after the complete original row and invariant selection passed.
+fn proof_row(certifications: impl Iterator<Item = Option<Certification>>) -> Row {
+    let certified = certifications
+        .into_iter()
+        .all(|certification| certification == Some(Certification::Certified));
+    row_proof(
+        ProofBasis::Inductive {
+            depth: STEP_INDUCTION_DEPTH,
+        },
+        if certified {
+            Certification::Certified
+        } else {
+            Certification::Uncertified
+        },
+        SettlementBasis::DecisiveWitness,
+    )
+}
+
+#[cfg(test)]
+mod folding_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    // Conditional folding data, not a public Certified invariant issuer.
+    #[test]
+    #[trace("FR-146-AC-7", "FR-146-AC-8")]
+    fn every_row_and_own_invariant_standing_bounds_the_private_proof_fold() {
+        for (inputs, expected) in [
+            (
+                [
+                    Some(Certification::Certified),
+                    Some(Certification::Certified),
+                ],
+                Certification::Certified,
+            ),
+            (
+                [
+                    Some(Certification::Certified),
+                    Some(Certification::Uncertified),
+                ],
+                Certification::Uncertified,
+            ),
+            (
+                [Some(Certification::Trusted), Some(Certification::Certified)],
+                Certification::Uncertified,
+            ),
+            (
+                [Some(Certification::Certified), None],
+                Certification::Uncertified,
+            ),
+        ] {
+            let row = proof_row(inputs.into_iter());
+            assert!(
+                matches!(row.value.proof_view(), Some((ProofBasis::Inductive { depth: 1 }, actual)) if actual == expected)
+            );
+            assert_eq!(row.basis, SettlementBasis::DecisiveWitness);
+            assert_eq!(row.truth, Truth::Satisfied);
+        }
     }
 }
 
