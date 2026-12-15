@@ -7,6 +7,8 @@ use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use fsl_engine_protocol::protocol_analysis::recording as producer;
 use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPackage;
 use fsl_engine_protocol::protocol_analysis::recording_request::ActivatedRolePopulation;
+#[cfg(any(test, feature = "test-support"))]
+use fsl_engine_protocol::protocol_analysis::recording_request::RecordingCompensationLimits;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
