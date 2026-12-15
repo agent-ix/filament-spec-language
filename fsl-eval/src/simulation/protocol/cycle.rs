@@ -906,6 +906,7 @@ fn without_delivery(entry: &Entry) -> Enc {
     encoded
 }
 
+#[implements("FSpec-FR-425-AC-15")]
 fn entry_with_labels(
     entry: &Entry,
     message: &MessageOccurrence,

@@ -578,6 +578,7 @@ impl MemoryModel for Sc {
 impl IdentityProjection for MemoryStepId {
     const TAG: Option<&'static str> = Some("memory-step");
 
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -603,6 +604,7 @@ impl Encode for MemoryStepId {
 impl IdentityProjection for MemoryChoice {
     const TAG: Option<&'static str> = None;
 
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,

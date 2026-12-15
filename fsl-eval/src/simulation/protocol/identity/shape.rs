@@ -2,6 +2,7 @@
 //! FR-425 and FR-426 protocol identities. The same fields drive the borrowed
 //! projection, retained keys and the supplied trace reader.
 
+use ix_trace_rs::implements;
 use super::{
     BusinessEffectOccurrence, ChannelIdentity, IdentityProjection, IdentityValue, Members,
     MemoryChoice, MemoryStepId, MessageOccurrence, ProtocolTransition, RecommendationIdentity,
@@ -129,6 +130,7 @@ pub const ENTRY: Object = Object {
     fields: super::send_record::ENTRY_FIELDS,
 };
 
+#[implements("FR-941-AC-10")]
 pub fn send_record(interval: bool) -> Object {
     Object {
         tag: SendRecord::TAG,
@@ -136,6 +138,7 @@ pub fn send_record(interval: bool) -> Object {
     }
 }
 
+#[implements("FR-941-AC-10")]
 pub fn outcome(text: &str) -> bool {
     [
         SendOutcome::Accepted,
@@ -146,6 +149,7 @@ pub fn outcome(text: &str) -> bool {
     .any(|outcome| text == outcome.text())
 }
 
+#[implements("FR-941-AC-10")]
 pub(in crate::simulation::protocol) fn emit_fields<'a, E, const N: usize>(
     fields: &[Field; N],
     values: [Option<IdentityValue<'a>>; N],
@@ -163,12 +167,14 @@ pub const MEMORY_CHOICE_OBJECT: Object = Object {
     tag: MemoryChoice::TAG,
     fields: &CHOICE,
 };
+#[implements("FR-941-AC-10")]
 pub fn path_step(compensation: bool) -> Object {
     Object {
         tag: super::PathStep::TAG,
         fields: if compensation { &COMPENSATION } else { &BRANCH },
     }
 }
+#[implements("FR-941-AC-10")]
 pub fn ordering(text: &str) -> bool {
     use super::AccessOrdering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
     [Relaxed, Acquire, Release, AcqRel, SeqCst]
@@ -176,6 +182,7 @@ pub fn ordering(text: &str) -> bool {
         .any(|o| o.label() == text)
 }
 
+#[implements("FR-941-AC-10")]
 pub(in crate::simulation::protocol) fn queue_entry(
     message: &MessageOccurrence,
     delivery: u64,
@@ -322,6 +329,7 @@ const RECOMMENDATION: Field = F::required(
 )
 .using(|step| Some(V::Recommendation(step)));
 
+#[implements("FR-941-AC-10")]
 pub(super) fn fields(kind: StepKind) -> &'static [Field] {
     match kind {
         StepKind::Attempt => &[
@@ -374,6 +382,7 @@ pub(super) fn fields(kind: StepKind) -> &'static [Field] {
 }
 const OPTIONAL_RECORD: Field = RECORD.optional();
 
+#[implements("FR-941-AC-10")]
 pub(super) fn project<'a, E>(
     step: &'a ProtocolTransition,
     fields: &[Field],
@@ -388,6 +397,7 @@ pub(super) fn project<'a, E>(
 }
 
 /// Look up the projection by its emitted discriminant.
+#[implements("FR-941-AC-10")]
 pub fn transition(text: &str) -> Option<Object> {
     let kind = StepKind::ALL.into_iter().find(|kind| kind.text() == text)?;
     Some(Object {

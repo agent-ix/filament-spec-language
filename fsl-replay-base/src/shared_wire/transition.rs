@@ -327,6 +327,7 @@ fn spell_identities(
 /// Check an FR-181 value of a supplied protocol identity. Object identities
 /// remain text until the replay compares them to re-executed references.
 #[doc(hidden)]
+#[implements("FR-941-AC-10")]
 pub fn validate_protocol_value(value: &Value, pointer: &str) -> Result<(), WireDefect> {
     typed::walk(value, pointer, typed::Domain::Protocol)
 }
@@ -589,6 +590,7 @@ mod typed {
         Ok(())
     }
 
+    #[implements("FR-941-AC-10")]
     fn object<'v>(
         value: &'v Value,
         pointer: &str,
@@ -682,6 +684,7 @@ mod typed {
         Protocol,
     }
 
+    #[implements("FR-941-AC-10")]
     pub(super) fn walk(value: &Value, pointer: &str, domain: Domain) -> Result<(), WireDefect> {
         let mut stack: Vec<Pending<'_>> = Vec::new();
         stack.extend(typed_shallow(value, pointer, domain)?);
@@ -717,6 +720,7 @@ mod typed {
 
     impl<'v> Pending<'v> {
         /// The next nested value and its pointer, after the checks its row needs.
+        #[implements("FR-941-AC-10")]
         fn next_child(&mut self) -> Result<Option<(&'v Value, String)>, WireDefect> {
             match self {
                 Self::One(inner) => Ok(inner.take()),
@@ -761,6 +765,7 @@ mod typed {
 
     /// Checks `value` itself against the schema's `TypedValue` definition (FSpec
     /// FR-181), and returns the nested values it holds, to check in order.
+    #[implements("FR-941-AC-10")]
     fn typed_shallow<'v>(
         value: &'v Value,
         pointer: &str,
@@ -946,6 +951,7 @@ mod typed {
 
     // The shared identity reader records the enclosing maps and the failed
     // rule. Complete the supplied-trace pointer down to its offending leaf.
+    #[implements("FR-941-AC-10")]
     fn protocol_effective_id(value: &Value, pointer: &str) -> Result<(), WireDefect> {
         use crate::identity::FormDefectKind;
         let Err(defect) = crate::identity::read_effective_chain(value) else {

@@ -269,6 +269,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// constraint, unless its queue is at capacity under `block`.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-206-AC-7", "FR-206-AC-12")]
+    #[implements("FSpec-FR-425-AC-15")]
     pub(super) fn send(
         &self,
         state: &ProtocolState<M>,
@@ -537,6 +538,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// the sending thread until a receive frees capacity.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-206-AC-7", "FR-206-AC-12")]
+    #[implements("FSpec-FR-425-AC-15")]
     fn send_interval_count(
         &self,
         state: &ProtocolState<M>,
@@ -976,6 +978,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-5: every `duplicate` and `lose` its channels' delivery premises
     /// admit, over every queue of every live instance.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FSpec-FR-425-AC-15")]
     pub(super) fn channel_steps(
         &self,
         state: &ProtocolState<M>,

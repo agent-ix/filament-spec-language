@@ -160,6 +160,7 @@ pub(crate) fn closed_object<'v>(
 /// Join unchanged pointer bases/literals and, separately, one raw member token.
 /// The token is RFC6901 escaped once; the existing base is never respelled.
 #[doc(hidden)]
+#[implements("FR-941-AC-13")]
 pub fn join_pointer(parts: &[&str], token: Option<&str>) -> String {
     let result: Result<String, std::convert::Infallible> = join_pointer_with(
         parts,

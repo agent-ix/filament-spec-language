@@ -251,6 +251,7 @@ struct ChannelIdentity<'a> {
 
 impl IdentityProjection for ChannelIdentity<'_> {
     const TAG: Option<&'static str> = Some("channel");
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -275,6 +276,7 @@ struct RecommendationIdentity<'a>(&'a ProtocolTransition);
 
 impl IdentityProjection for RecommendationIdentity<'_> {
     const TAG: Option<&'static str> = Some("protocol-recommendation");
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -2409,6 +2411,7 @@ mod send_record_encoding_tests {
 
 impl IdentityProjection for PathStep {
     const TAG: Option<&'static str> = None;
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -2441,6 +2444,7 @@ impl IdentityProjection for PathStep {
 
 impl IdentityProjection for ThreadPath {
     const TAG: Option<&'static str> = Some("thread-path");
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -2458,6 +2462,7 @@ impl IdentityProjection for ThreadPath {
 
 impl IdentityProjection for MessageOccurrence {
     const TAG: Option<&'static str> = Some("message-occurrence");
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -2489,6 +2494,7 @@ impl IdentityProjection for DeliveryIdentity {
 impl IdentityProjection for BusinessEffectOccurrence {
     const TAG: Option<&'static str> = Some("effect-occurrence");
     #[implements("FR-894-AC-10")]
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -2512,6 +2518,7 @@ struct RegistrationIdentity<'a> {
     ordinal: u64,
 }
 
+#[implements("FR-941-AC-10")]
 fn registration_fields<'a, E>(
     template: &'a str,
     thread: &'a ThreadPath,
@@ -2577,6 +2584,7 @@ impl IdentityProjection for ProtocolTransition {
         "FSpec-FR-426-AC-23",
         "FR-893-AC-6"
     )]
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
         emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,

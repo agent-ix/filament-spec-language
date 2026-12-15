@@ -2,12 +2,14 @@
 //! Validate complete FR-433 steps against the projections that wrote them.
 //! State-dependent equality is decided later by replay.
 
+use ix_trace_rs::implements;
 use super::{escape, DefectKind, TraceDefect};
 use fsl_eval::simulation::protocol::wire_shape::{self, Kind, Object};
 use fsl_replay_base::shared_wire::validate_protocol_value;
 use serde_json::Value;
 use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
 
+#[implements("FR-941-AC-10")]
 pub(super) fn transition(position: usize, value: &Value) -> Result<(), TraceDefect> {
     let check = Check(position);
     let step = check.text_member(value, "transition", "step")?;
@@ -16,6 +18,7 @@ pub(super) fn transition(position: usize, value: &Value) -> Result<(), TraceDefe
     check.object(value, "transition", shape)
 }
 
+#[implements("FR-941-AC-10")]
 pub(super) fn send_record(
     position: usize,
     value: &Value,
@@ -27,10 +30,12 @@ pub(super) fn send_record(
 struct Check(usize);
 
 impl Check {
+    #[implements("FR-941-AC-10")]
     fn defect(&self, kind: DefectKind, path: &str) -> TraceDefect {
         TraceDefect::in_step(kind, self.0, path)
     }
 
+    #[implements("FR-941-AC-10")]
     fn text_member<'a>(
         &self,
         value: &'a Value,
@@ -48,6 +53,7 @@ impl Check {
             .ok_or_else(|| self.defect(WrongValueKind, &at()))
     }
 
+    #[implements("FR-941-AC-10")]
     fn object(&self, value: &Value, path: &str, shape: Object) -> Result<(), TraceDefect> {
         let object = value
             .as_object()
@@ -75,11 +81,13 @@ impl Check {
         Ok(())
     }
 
+    #[implements("FR-941-AC-10")]
     fn typed(&self, value: &Value, path: &str) -> Result<(), TraceDefect> {
         validate_protocol_value(value, path)
             .map_err(|defect| self.defect(DefectKind::from(defect.kind), &defect.pointer))
     }
 
+    #[implements("FR-941-AC-10")]
     fn check(&self, value: &Value, path: &str, kind: Kind) -> Result<(), TraceDefect> {
         let wrong = || self.defect(WrongValueKind, path);
         match kind {
