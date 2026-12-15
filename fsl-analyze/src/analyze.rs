@@ -4383,7 +4383,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     /// EN-1's full record, carrying the counterexample of a `refuted` item.
     pub model_check: Option<Box<ModelCheckRecord<ModelTransition, ProtocolDiagnosticSource>>>,
     /// The concrete transition and fairness evidence retained by refinement replay.
-    pub refinement_check:
+    pub(crate) refinement_check:
         Option<Box<ModelCheckRecord<fsl_replay::ConcreteTransition, ProtocolDiagnosticSource>>>,
     /// EN-1's full record over a protocol subject, carrying the
     /// counterexample of a `refuted` item.
@@ -5049,7 +5049,7 @@ impl AnalyzeRecord {
 
     /// The recorded model or protocol trace of a replayed refinement.
     #[implements("FR-630-AC-14")]
-    pub fn refinement_counterexample(
+    pub(crate) fn refinement_counterexample(
         &self,
     ) -> Option<&TemporalCounterexample<fsl_replay::ConcreteTransition>> {
         self.refinement_check
