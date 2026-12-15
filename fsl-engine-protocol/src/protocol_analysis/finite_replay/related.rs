@@ -81,7 +81,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-731-AC-3", "FR-941-AC-3")]
+    #[trace("FSpec-FR-051-AC-9")]
     fn a_shorter_instance_cannot_attribute_a_later_stale_step() {
         let stale = |position, related| ReplayVerdict::StaleStep { position, related };
         let rejected = || stale(0, Some(("Main/Placed".into(), "Owns".into())));

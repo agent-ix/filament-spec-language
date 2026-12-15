@@ -52,7 +52,7 @@ fn compare_package(dir: &Path, expected: &Value, exit: u8) {
 /// unguarded run's actual send witness in both replays, changing only the
 /// annotation. That excludes a stale key as an explanation of the refusal.
 #[test]
-#[trace("FR-731-AC-3", "FSpec-FR-051-AC-9")]
+#[trace("FSpec-FR-051-AC-9")]
 fn prot_007_observed_send_requires_the_declared_relationship() {
     let file = |name: &str| {
         filament_specification::published_file(&format!(
