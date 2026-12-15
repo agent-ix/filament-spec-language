@@ -6750,6 +6750,25 @@ mod tests {
                 if scan_public_surface(root.path()).unwrap().unused.contains_key(&key) == used { failures.push(format!("provider {container}, used={used}, {imports}")); }
             }
         }
+        for alias in ["Vec", "Option", "Result"] {
+            let root = workspace_use_fixture(&format!("use std::slice::Chunks as {alias}; trait UnwrapChunk<'a,T> {{ fn unwrap(self) -> &'a [T]; }} impl<'a,T> UnwrapChunk<'a,T> for std::slice::Chunks<'a,T> {{ fn unwrap(mut self) -> &'a [T] {{ self.next().unwrap_or(&[]) }} }} fn scan(xs: {alias}<'_,provider::Element>) {{ let _ = xs.unwrap().len(); }}"), "");
+            fs::write(
+                root.path().join("provider/src/lib.rs"),
+                "pub struct Element; impl Element { pub fn len(&self) -> usize { 0 } }",
+            )
+            .unwrap();
+            if !scan_public_surface(root.path())
+                .unwrap()
+                .unused
+                .contains_key(&ApiKey {
+                    package: "provider".into(),
+                    kind: "method".into(),
+                    path: "Element::len".into(),
+                })
+            {
+                failures.push(format!("standard non-wrapper renamed {alias}"));
+            }
+        }
         assert!(
             failures.is_empty(),
             "container identity mismatches: {failures:#?}"
