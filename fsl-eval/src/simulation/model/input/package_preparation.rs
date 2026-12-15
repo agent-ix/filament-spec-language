@@ -4,7 +4,7 @@
 use super::*;
 use ix_trace_rs::implements;
 
-#[implements("FR-940-AC-67", "FR-940-AC-39", "FR-940-AC-76", "FR-254-AC-16")]
+#[implements("FR-940-AC-67", "FR-940-AC-39", "FR-940-AC-76")]
 pub(super) fn timed_keys(
     package: &BarePackage<'_>,
     native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
@@ -27,7 +27,7 @@ pub(super) fn timed_keys(
     .map_err(|original| PendingPackageForm::Preparation(original.into()))
 }
 
-#[implements("FR-940-AC-67", "FR-940-AC-39", "FR-940-AC-76")]
+#[implements("FR-940-AC-67", "FR-940-AC-39", "FR-940-AC-76", "FR-254-AC-16")]
 pub(super) fn probability_claim_forms(
     package: &BarePackage<'_>,
     timed_nodes: &[fsl_package_read::TimedModelNodes],
