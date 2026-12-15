@@ -162,6 +162,8 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
             phases.push(Phase::During);
         }
     }
+    // These fixtures stop before any higher-priority result settles.
+    let observes_cancel = phases.contains(&Phase::During);
     let mut failures = Vec::new();
     for phase in phases {
         let label = match phase {
@@ -194,6 +196,9 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
         if broken
             || outcome.exit == 30
             || (stage_limit && outcome.exit != expected_limit_exit)
+            || (observes_cancel
+                && matches!(phase, Phase::Before | Phase::During)
+                && outcome.exit != 22)
             || (phase == Phase::Control && outcome.exit != expected_exit)
         {
             failures.push(format!(
