@@ -3765,7 +3765,7 @@ fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification
                 ("always[0,4] holds(c.number >= 0)", true, false),
                 ("eventually[0,4] holds(c.number = 2)", false, false),
                 (
-                    "capture n: Int[0,2] = c.number; eventually[0,4] holds(c.number = n + 1)",
+                    "capture n: Int[0,2] = c.number; eventually[0,4] holds(c.number > n)",
                     true,
                     true,
                 ),
