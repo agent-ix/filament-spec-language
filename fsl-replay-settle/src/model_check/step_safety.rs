@@ -189,15 +189,7 @@ pub fn certify_step_records<'r, 'p>(
         Some(rejection) => {
             let record = rejection_part(&rejection.at)
                 .and_then(|part| entries.iter().position(|entry| entry_part(entry) == *part));
-            let CertificateRejection { rule, at } = rejection;
-            let at = SharedCertificateLocus::try_new(at, &mut output_owner).map_err(
-                |(at, failure)| StepCertificationError::RejectedLocusAdmission {
-                    rejection: CertificateRejection { rule, at },
-                    record,
-                    failure,
-                },
-            )?;
-            Some((rule, at, record))
+            Some(retain_rejection(rejection, record, &mut output_owner)?)
         }
         None => None,
     };
@@ -209,6 +201,23 @@ pub fn certify_step_records<'r, 'p>(
         entries,
         cancel,
     })
+}
+
+/// Retain the actual rejection only after its native query mapping is known.
+fn retain_rejection(
+    rejection: CertificateRejection,
+    record: Option<usize>,
+    output_owner: &mut OutputAdmission,
+) -> Result<(CertificateRule, SharedCertificateLocus, Option<usize>), StepCertificationError> {
+    let CertificateRejection { rule, at } = rejection;
+    let at = SharedCertificateLocus::try_new(at, output_owner).map_err(|(at, failure)| {
+        StepCertificationError::RejectedLocusAdmission {
+            rejection: CertificateRejection { rule, at },
+            record,
+            failure,
+        }
+    })?;
+    Ok((rule, at, record))
 }
 
 impl StepCertification<'_, '_> {
@@ -455,6 +464,52 @@ fn proof_row(certifications: impl Iterator<Item = Option<Certification>>) -> Row
 mod folding_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87", "FR-146-AC-8")]
+    fn rejected_locus_admission_preserves_the_original_rejection_and_record() {
+        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let error = retain_rejection(
+            CertificateRejection {
+                rule: CertificateRule::ProofStepInvalid,
+                at: CertificateLocus::ProofStep {
+                    part: QueryPart::Step { row: Some(0) },
+                    index: 7,
+                },
+            },
+            Some(1),
+            &mut owner,
+        )
+        .unwrap_err();
+        let StepCertificationError::RejectedLocusAdmission {
+            rejection,
+            record,
+            failure,
+        } = error
+        else {
+            panic!("the original rejection and admission failure must be retained")
+        };
+        assert_eq!(rejection.rule, CertificateRule::ProofStepInvalid);
+        assert_eq!(record, Some(1));
+        assert!(matches!(
+            rejection.at,
+            CertificateLocus::ProofStep {
+                part: QueryPart::Step { row: Some(0) },
+                index: 7,
+            }
+        ));
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::Work {
+                limit: 0,
+                consumed: 0,
+                requested: 1
+            }
+        );
+    }
 
     // Conditional folding data, not a public Certified invariant issuer.
     #[test]
