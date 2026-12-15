@@ -960,6 +960,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     }
 
     #[implements("FR-063-AC-1")]
+    #[implements("FSpec-FR-802-AC-7", "FR-1011-AC-2")]
     fn evaluate_node(&mut self, node: T::Node, plan: Value) -> Result<Evaluated, RuleStop> {
         self.poll_cancellation()?;
         let slots = self.synthesis.frame_slots(node).ok_or_else(|| {
