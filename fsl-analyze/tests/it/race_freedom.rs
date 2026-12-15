@@ -34,9 +34,8 @@ use fsl_replay::node_occurrence;
 use fsl_replay::{
     check_protocol_closure, CertificateRule, CounterexampleKind, DisagreementCause,
     IncompleteCause, MemoryBound, MemoryBoundMember, ModelCheckItem, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceObservation, ProofCertificate,
-    Race, ResultLabel, TemporalCertificateCheck,
-    TemporalCounterexample, TerminalValue,
+    ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceObservation, ProofCertificate, Race,
+    ResultLabel, TemporalCertificateCheck, TemporalCounterexample, TerminalValue,
 };
 use fsl_route::deadlock::{
     ItemObligation, ModelTemporalItem, NoAnchor, ObligationKind, ProtocolTemporalItem,
@@ -335,8 +334,8 @@ fn a_relaxed_flag_refutes_race_freedom_under_ra_and_the_race_replays() {
         counterexample.kind,
         CounterexampleKind::Race(Race {
             location: location_of(&case, "x"),
-            earlier: position_of(&counterexample, "Sx"),
-            later: position_of(&counterexample, "Lx"),
+            earlier: position_of(counterexample, "Sx"),
+            later: position_of(counterexample, "Lx"),
         })
     );
     assert_eq!(
@@ -1097,8 +1096,8 @@ fn a_relaxed_flag_refutes_race_freedom_under_tso_and_the_race_replays() {
         counterexample.kind,
         CounterexampleKind::Race(Race {
             location: location_of_under(&case, "x", &tso()),
-            earlier: position_of(&counterexample, "Sx"),
-            later: position_of(&counterexample, "Lx"),
+            earlier: position_of(counterexample, "Sx"),
+            later: position_of(counterexample, "Lx"),
         })
     );
     let record = case.settle_race(&tso(), outcome, &mut output_owner);
@@ -1388,12 +1387,12 @@ fn a_later_enabled_rmw_creates_the_race_freedom_item_under_ra_and_tso() {
         );
         assert_eq!(
             race.earlier,
-            position_of(&counterexample, "Lx"),
+            position_of(counterexample, "Lx"),
             "{selection:?}"
         );
         assert_eq!(
             race.later,
-            position_of(&counterexample, "Rmw"),
+            position_of(counterexample, "Rmw"),
             "{selection:?}"
         );
         assert_eq!(

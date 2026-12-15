@@ -186,7 +186,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         .map(|alias| {
             ModelSystem::for_hyper_alias_with_package_models(
                 simulation.clone(),
-                &clause,
+                clause,
                 alias.as_str(),
                 package_metadata
                     .subject_models()
@@ -202,7 +202,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         .map(|alias| {
             ModelSystem::for_hyper_alias(
                 source_simulation.clone(),
-                &source_evaluator_clause,
+                source_evaluator_clause,
                 alias.as_str(),
             )
             .expect("source scoped model")
@@ -291,11 +291,11 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         });
     }
     let letters =
-        CheckedHyperLetters::for_evaluator(&bare, &clause, package_systems.iter().collect())
+        CheckedHyperLetters::for_evaluator(&bare, clause, package_systems.iter().collect())
             .expect("package letters");
     let source_letters = CheckedHyperLetters::new(
         source,
-        &source_evaluator_clause,
+        source_evaluator_clause,
         source_systems.iter().collect(),
     )
     .expect("source letters");
@@ -412,13 +412,13 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             parameter.name()
         );
     }
-    let matcher = CheckedStepMatch::for_evaluator(&bare, &clause);
+    let matcher = CheckedStepMatch::for_evaluator(&bare, clause);
     let outcome = check_hyper(
         HyperCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &package_source_clause,
-            evaluator_clause: &clause,
+            evaluator_clause: clause,
             subjects: subjects
                 .iter()
                 .map(|subject| ModelSubject {

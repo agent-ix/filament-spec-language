@@ -1818,7 +1818,7 @@ fn an_undefined_contract_replays_and_settles_refuted() {
             panic!("{clause}: an undefined contract: {:?}", payload.refinement);
         };
         assert_eq!(named, clause);
-        let settlement = replay(&subject, &payload).expect("replays");
+        let settlement = replay(&subject, payload).expect("replays");
         assert!(
             matches!(
                 &settlement,
@@ -1866,7 +1866,7 @@ fn an_undefined_abstract_guard_under_an_any_row_replays_and_settles_refuted() {
         panic!("an undefined contract: {:?}", payload.refinement);
     };
     assert_eq!(clause, "AbsGuard");
-    let settlement = replay(&subject, &payload).expect("replays");
+    let settlement = replay(&subject, payload).expect("replays");
     assert!(
         matches!(
             &settlement,

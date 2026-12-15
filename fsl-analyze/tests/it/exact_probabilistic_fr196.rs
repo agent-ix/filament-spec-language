@@ -529,7 +529,7 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
             .as_ref()
             .expect("the cyclic refutation retains its optimum certificate")
             .as_bytes();
-        let decoded: Value = serde_json::from_slice(&document).expect("proof document");
+        let decoded: Value = serde_json::from_slice(document).expect("proof document");
         let post = decoded["conditional"]["post"]["values"]
             .as_array()
             .expect("post value rows");
@@ -593,7 +593,7 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
             "literal abandon row for {name}"
         );
         assert!(matches!(
-            world.checker().check_document(claims, &item, &document,
+            world.checker().check_document(claims, &item, document,
                 limits,
                 &Cancel::new(),
             )

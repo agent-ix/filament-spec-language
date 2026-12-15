@@ -485,13 +485,13 @@ fn check_universal_atoms_and_certificate<'a>(
     let source_system = ModelSystem::new(source_simulation).expect("source system");
     let package_letters = CheckedHyperLetters::for_evaluator(
         bare,
-        &evaluator_clause,
+        evaluator_clause,
         vec![&package_system, &package_system],
     )
     .expect("package letters");
     let source_letters = CheckedHyperLetters::new(
         source,
-        &source_evaluator_clause,
+        source_evaluator_clause,
         vec![&source_system, &source_system],
     )
     .expect("source letters");
@@ -596,13 +596,13 @@ fn check_universal_atoms_and_certificate<'a>(
         },
         meter: UNLIMITED,
     };
-    let matcher = CheckedStepMatch::for_evaluator(bare, &evaluator_clause);
+    let matcher = CheckedStepMatch::for_evaluator(bare, evaluator_clause);
     let outcome = check_hyper(
         HyperCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
-            evaluator_clause: &evaluator_clause,
+            evaluator_clause: evaluator_clause,
             subjects: subjects
                 .iter()
                 .map(|subject| ModelSubject {
