@@ -103,6 +103,7 @@ pub(crate) fn is_ieee_operand(name: &str) -> bool {
 /// `#[string_edge]`: operation identities are the admitted wire's fixed
 /// operation vocabulary.
 #[ix_trace_rs::string_edge]
+#[implements("FR-390-AC-41", "FR-940-AC-86")]
 fn opening<'t>(identity: Option<&str>, arguments: &'t [CheckedTerm]) -> Opening<'t> {
     use crate::reader_protocol_projection::operation::{resolve, Collection, Operation};
     match (identity, arguments) {
@@ -676,6 +677,7 @@ where
         reading.push((term, shadow));
         Ok(())
     }
+    #[implements("FR-226-AC-13", "FR-940-AC-86")]
     fn read_query(
         &mut self,
         reading: &mut Vec<(Reading<'a>, Rc<Shadow<'a>>)>,

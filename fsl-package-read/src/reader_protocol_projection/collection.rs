@@ -14,7 +14,7 @@ mod slots;
 type Projected = (NodeKind<usize, CheckedLiteral>, Vec<usize>);
 
 impl ReaderBuilder<'_, '_> {
-    #[implements("FR-390-AC-41", "FR-226-AC-13")]
+    #[implements("FR-390-AC-41", "FR-226-AC-13", "FR-940-AC-86")]
     pub(super) fn collection_operation(
         &mut self,
         id: &CheckedNodeId,
@@ -95,7 +95,7 @@ impl ReaderBuilder<'_, '_> {
     }
 
     /// FR-093 fuses the map and flatten. Only the outer term has a wire visit.
-    #[implements("FR-390-AC-41", "FR-226-AC-13")]
+    #[implements("FR-390-AC-41", "FR-226-AC-13", "FR-940-AC-86")]
     fn flat_map(
         &mut self,
         query: NodeKind<usize, CheckedLiteral>,
@@ -133,7 +133,7 @@ impl ReaderBuilder<'_, '_> {
         Ok((NodeKind::Flatten(map), self.copy_indices(&[map])?))
     }
 
-    #[implements("FR-390-AC-41", "FR-226-AC-13")]
+    #[implements("FR-390-AC-41", "FR-226-AC-13", "FR-940-AC-86")]
     fn fold_operation(
         &mut self,
         id: &CheckedNodeId,

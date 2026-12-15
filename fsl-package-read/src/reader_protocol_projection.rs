@@ -3499,7 +3499,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-390-AC-41")]
     fn read_functions(&mut self, root: &CheckedNodeId) -> Result<(), BuildError> {
         let mut reachable = NodeMap::new(self.preparation);
         let mut pending = Vec::new();
