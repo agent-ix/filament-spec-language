@@ -19,6 +19,7 @@ pub(crate) fn admits_subset(document: &Value) -> bool {
         return false;
     };
     selects(document)
+        && request.get("tl_lowering").is_some_and(Value::is_object)
         && envelope
             .keys()
             .all(|key| matches!(key.as_str(), "format" | "request"))

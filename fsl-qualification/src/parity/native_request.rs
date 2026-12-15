@@ -620,6 +620,7 @@ mod corpus_subject_tests {
         for bytes in [
             serde_json::to_vec(&mixed).unwrap(),
             b"{invalid-json".to_vec(),
+            br#"{"format":"native-run/1","request":{"models":[],"program":{"source":{"file":"unit.native"}},"tl_lowering":null}}"#.to_vec(),
         ] {
             std::fs::write(root.path().join("mixed.json"), bytes).unwrap();
             let mut inputs = CaseInputs::default();
