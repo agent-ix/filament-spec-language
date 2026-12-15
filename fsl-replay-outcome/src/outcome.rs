@@ -6700,11 +6700,43 @@ impl OutcomeDocument {
     #[implements("FR-286-AC-43")]
     #[implements("FR-255-AC-1")]
     #[implements("FR-255-AC-68")]
+    #[implements("FR-255-AC-50")]
+    #[implements("FSpec-FR-461-AC-1")]
     pub fn from_replay_refusal_with_context(
         refusal: &ReplayRefusal,
         request_path: Option<&str>,
         artifact_identity: Option<&fsl_foundation::source::provenance::RawSourceRef>,
     ) -> Self {
+        if let ReplayRefusal::Recompile {
+            refusal: compile,
+            pointer,
+        }
+        | ReplayRefusal::RecompileWithProtocolResults {
+            refusal: compile,
+            pointer,
+            ..
+        } = refusal
+        {
+            if compile
+                .limit()
+                .is_some_and(|limit| limit.setting().is_emission_limit())
+            {
+                // Keep the compiler's original region unless the replay request
+                // supplies an authoritative wire pointer in its place.
+                let mut diagnostic = OutcomeDiagnostic::from_compile_refusal(compile);
+                if let Some(pointer) = pointer {
+                    diagnostic =
+                        diagnostic.with_locus(Some(request_document_locus(pointer, request_path)));
+                }
+                diagnostic::set_message(&mut diagnostic, refusal.to_string());
+                return Self::new(
+                    Operation::Replay,
+                    replay_stage(refusal),
+                    refusal.code().category(),
+                )
+                .with_diagnostics(vec![diagnostic]);
+            }
+        }
         let locus = match refusal {
             ReplayRefusal::Request(ReplayRequestRefusal::PackageMember { .. })
             | ReplayRefusal::PackageSources(_)
@@ -10820,6 +10852,11 @@ mod tests {
                 let bytes = fsl_foundation::canonical_json::encode(&wire).unwrap();
                 let read = read_outcome_document(&bytes).expect("replay limit meets the schema");
                 assert_eq!(read.diagnostics()[0]["details"], details);
+                assert_eq!(read.diagnostics()[0]["cause"], kind);
+                assert_eq!(
+                    read.diagnostics()[0]["message"],
+                    format!("replay output admission: {setting} limit {limit} reached ({actual}). Raise it with --limit {setting}=<n>.")
+                );
                 let after = refusal
                     .output_admission_failure()
                     .expect("same native denial");

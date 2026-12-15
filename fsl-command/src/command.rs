@@ -2093,6 +2093,7 @@ impl RunError {
     #[implements("FR-862-AC-3")]
     #[implements("FR-287-AC-15")]
     #[implements("FR-255-AC-68")]
+    #[implements("FSpec-FR-461-AC-1")]
     fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -2180,7 +2181,7 @@ impl RunError {
                 ])
             }
             RunCause::MonitorRefused(refusal) => refusal.document(),
-            RunCause::Replay(failure) => OutcomeDocument::from_replay_refusal(&failure.refusal),
+            RunCause::Replay(failure) => failure.refusal_document(),
             RunCause::ReplayOutput {
                 error,
                 row_position,
