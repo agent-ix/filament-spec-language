@@ -80,6 +80,7 @@
 //! read on concrete steps alone; and `admitted` starts at a positioned
 //! initial node of the certificate's `initials` (FSpec FR-418).
 
+mod bindings;
 mod divergence;
 mod identity;
 pub mod retention;
@@ -1850,6 +1851,7 @@ impl<O> Checker<'_, '_, O> {
         }
         self.initial()?;
         self.reach()?;
+        self.check_unmatched_places()?;
         let divergent = if self.state_graph.is_some() {
             vec![false; self.certificate.nodes.len()]
         } else {
@@ -3775,18 +3777,7 @@ impl<O> Checker<'_, '_, O> {
                     }
                 }
             }
-            for index in self.leaving[node].clone() {
-                // A death edge the recomputation does not derive is not
-                // justified: the checker never takes a candidate's death
-                // from the certificate.
-                if matches!(
-                    certificate.edges[index].silent,
-                    Some(SilentMove::Dies { .. })
-                ) && self.covers[index].is_none()
-                {
-                    return reject(CertificateRule::SuccessorsDiffer, at_edge(index));
-                }
-            }
+            self.check_deaths(node)?;
             self.successors[node] = Some(successors);
         }
         Ok(())

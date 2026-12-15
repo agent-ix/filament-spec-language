@@ -36,7 +36,7 @@ pub use crate::task_transition::{TaskProductShapeReason, TaskProductShapeRefusal
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
 
 /// The byte bound of one transition-identity text.
-const IDENTITY_LIMITS: Limits = Limits::new(1 << 20);
+pub(crate) const IDENTITY_LIMITS: Limits = Limits::new(1 << 20);
 
 /// The certificate rejection of a [`TaskProductShapeRefusal`].
 #[allow(
@@ -205,13 +205,12 @@ pub(crate) fn shared_defect(pointer: &str, defect: WireDefect) -> TaskProductSha
     }
 }
 
-/// A source transition identity, its receiver and arguments checked against
-/// FSpec's `TypedValue`.
+/// A source transition identity. Only direct arguments can bind clock places.
 pub(crate) fn source_transition(
     value: &Value,
     pointer: &str,
 ) -> Result<ModelTransition, TaskProductShapeRefusal> {
-    TransitionIdentity::read_within(value, IDENTITY_LIMITS, true)
+    TransitionIdentity::read_source_within(value, IDENTITY_LIMITS)
         .map(|identity| identity.into_model())
         .map_err(|defect| shared_defect(pointer, defect))
 }

@@ -98,6 +98,7 @@ member forms; the member `lu_bounds` is written `bounds`.
 | The certificate's LU bounds are below the bounds the checker computes | `Malformed` | `CertificateMember("bounds")` |
 | No node of the initial discrete state covers the initial symbolic state; in a refinement form, `initials[i]` does not cover concrete initial state `i`'s symbolic state, for any `i` | `InitialMissing` | `ModelState` of that initial discrete state |
 | A node has no listed edge for an enabled identity, or a successor is not covered by its edge's named target | `SuccessorMissing` | `ZoneNode` of that node |
+| An edge binding a clock place has no matching recomputed successor | `SuccessorsDiffer` | `ZoneEdge` of that edge |
 | A node is bad and not marked `locked`, or a `locked` node reaches (itself included) a quiescent node or a node of a component with a cycle of positive total delay | `BadState` | `ZoneNode` of that node |
 | An edge goes to a node of smaller component index | `BackwardEdge` | `ZoneEdge` of that edge |
 | A component's stated reason does not hold | `WitnessFails` | `ZoneComponent` of that component |
@@ -159,6 +160,9 @@ member forms; the member `lu_bounds` is written `bounds`.
   acceptance set.
 - The checker SHALL check each of the following:
   - the listed edges cover every enabled identity from each node;
+  - every edge binding a clock place matches a recomputed successor,
+    including the complete object, field and resolved slot path in the
+    source state, even when other edges already cover all successors;
   - each successor is covered by its named target under the aLU simulation
     with the certificate's LU bounds;
   - the certificate's LU bounds are at least the bounds the checker
@@ -244,6 +248,7 @@ member forms; the member `lu_bounds` is written `bounds`.
 | FR-245-AC-17 | On both the source and admitted package routes, a deadlock-freedom certificate over FR-239-AC-17's reachable terminal state is rejected `BadState` when a terminal declaration is undefined and none intends the state. An unknown declaration with no true sibling refuses `Undecided`. A terminal-predicate evaluation stopped by its work meter returns its original `NativeConstruction` refusal with the evaluation-meter counter. The corresponding intended-terminal control is accepted. | Test |
 | FR-245-AC-18 | Before exploring any state-graph form, the checker applies FR-125's instance admission order to its own subject: RequiresBound, NoInitialState, conflicting identity, then NoInstance. A claim without an `over` parameter still refuses `Vacuous(NoInitialState)` for an empty initial list. An honest certificate cannot replace an empty request scope. State-graph certificates retain AC-11's exemption from divergence. | Test |
 | FR-245-AC-19 | On both routes, with no source provision on the package route, the checker accepts a time-lock-freedom certificate with valid divergence witnesses. Removing `divergence` rejects it as `Malformed` at that member. Keeping the certificate and expected obligation equal but requesting the other derived kind refuses `IdentityMismatch` naming both kinds. A different expected obligation refuses `ObligationMismatch`. Requesting an absent timed model refuses `TimedSubject(NoTimedModel)`. | Test |
+| FR-245-AC-20 | After reading the nested certificate of FR-244-AC-9, substituting the owner or changing slot `"2"` to `"0"` rejects `SuccessorsDiffer` at the changed edge. Appending the stale edge while leaving every original edge intact rejects at the appended edge. | Test |
 
 ## Dependencies
 

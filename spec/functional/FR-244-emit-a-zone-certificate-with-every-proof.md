@@ -182,6 +182,14 @@ pub struct RefinementPart {                     // FR-430
 - The certificate SHALL be canonical: nodes in discovery order, edges in
   canonical transition order, so equal runs give byte-equal certificates.
 
+For a source operation, the certificate codec SHALL use parameter declaration
+order (FSpec FR-181). Only a direct `Clock` parameter binds a `clock_place`
+(FSpec FR-418-AC-23). The writer and reader SHALL use inverse directions of
+the checked operation's parameter map between this order and the evaluator's
+data arguments followed by places. A `Reference<Clock>` remains a data
+argument. Both the native and reference-bearing codecs preserve the original
+object, field and ordered path.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -194,6 +202,7 @@ pub struct RefinementPart {                     // FR-430
 | FR-244-AC-6 | The certificate of FR-245-AC-9's `Init3` refinement has `initials` of length 3; the initial node of index 1 is a `locked` node with the reserved index and no position, the other two initial nodes carry positions, and two runs give byte-equal certificates. A refinement-form certificate of one initial state lists `initials` of length 1. | Test (TC-699) |
 | FR-244-AC-7 | Over the Zeno-only variant of FR-852's `Rpc` subject (time invariant `x <= 0 ms` at every state, `reply` guarded by `x >= 0 ms`, so no positive delay is ever admissible and the only infinite path is the zero-delay `send`, `reply`, `reset` cycle), `possible Replied` and `always possible BackToIdle` each settle `proved` with a certificate that has no `admitted` member, whose reachability part covers the three reachable phases, and, for `BackToIdle`, a `state_graph` part listing the `EF P` zones; `temporal NoLateReply` over the same subject still settles `inconclusive` `NoAdmittedBehaviour` and emits no certificate. | Test (TC-3030) |
 | FR-244-AC-8 | The certificate of a timed refinement whose `check_step` fails at every point of a source zone, the post-state being a time-locked entry node, writes that edge with `taken` `Taken::Failing` (`{type: "failing"}`) and every edge inside the locked region with `None`; the byte serialization of the two differs, and an emitter that writes `None` for the failing edge into the entry is a defect. Over a timed abstract model with a hidden field whose two candidates of one abstract state have different clock blocks, a position lists both with their blocks in `candidate_blocks`, sorted by (state key, block key); an untimed abstract model carries no `candidate_blocks`. | Test (TC-699) |
+| FR-244-AC-9 | An operation with parameters `Clock`, `Boolean`, `Reference<Clock>` writes a place, a Boolean and a clock reference, in order. Reading restores the original evaluator arguments. Both codecs round-trip a direct field and a nested place with ordered slots `"2"`, `"0"`. The reader refuses data-first order and a place at either data parameter at the first mismatched argument. | Test |
 
 ## Dependencies
 
