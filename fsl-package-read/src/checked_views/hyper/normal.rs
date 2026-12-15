@@ -301,6 +301,7 @@ fn segments<'a>(
     Ok(bytes)
 }
 
+#[implements("FR-940-AC-84")]
 fn combine(
     tag: Vec<u8>,
     children: Vec<Encoded>,
@@ -785,6 +786,7 @@ struct FinishShape {
     opaque: bool,
 }
 
+#[implements("FR-940-AC-84")]
 fn finish_work(
     values: &mut Vec<Encoded>,
     tag: Vec<u8>,
