@@ -7182,7 +7182,7 @@ fn step_identity_carrier_type(
 /// this does not read is unsupported, never widened to its base.
 #[implements("FR-740-AC-6", "FR-940-AC-78")]
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
-#[implements("FR-940-AC-28", "FSpec-FR-610-AC-5")]
+#[implements("FR-940-AC-28")]
 pub(crate) fn declared_value_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,

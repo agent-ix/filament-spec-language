@@ -2893,6 +2893,7 @@ fn resolve_derived(
 }
 
 /// The explicit model selection must name the subject's one read identity.
+#[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
 fn named_model_anchor_refusal<'a>(
     index: RequestIndex,
     name: &str,

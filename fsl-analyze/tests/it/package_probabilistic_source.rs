@@ -160,7 +160,7 @@ fn a_probabilistic_claim_over_a_source_object_package_settles_as_derived() {
 
 /// The source-declared rational parameter retains its exact type on the
 /// package route, preserving the source contract and unrelated probability item.
-#[trace("FR-940-AC-28", "FSpec-FR-610-AC-5")]
+#[trace("FR-940-AC-28")]
 #[test]
 fn a_source_operation_with_a_rational_parameter_preserves_the_contract_item() {
     let declarations = "object O { n: Integer; operation odd(r: Rational[0, 4; 1, 4]) modifies self.n; \

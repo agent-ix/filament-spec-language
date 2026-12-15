@@ -769,7 +769,7 @@ fn a_derived_item_with_max_depth_is_invalid_before_kind_as_the_source_route() {
 }
 
 #[test]
-#[trace("FR-940-AC-6", "FR-850-AC-5")]
+#[trace("FR-850-AC-5")]
 fn a_loop_item_without_a_protocol_resolves_known_names_as_the_source_route() {
     for (name, target, code, cause, exit) in [
         ("model", PACKAGE, "invalid_capability", "inapplicable-kind", 20),
