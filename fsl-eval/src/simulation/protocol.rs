@@ -1704,6 +1704,7 @@ fn over_values(
 }
 
 /// Use the same admitted subject binding for candidate selection and execution.
+#[implements("FR-125-AC-9", "FR-882-AC-3")]
 fn package_over_values(
     model: &ModelSystem<'_>,
     package: &PackageProtocolProgram<'_>,
@@ -1771,7 +1772,7 @@ fn selected_over_population(
 /// application has no footprint; and [`ProtocolRefusal::NodeFootprint`] when
 /// the constraint of an `event`, `effect`, `commit`, `send` or `receive`
 /// node of a weak `parallel` reads through a form with no footprint rule.
-#[implements("FR-220-AC-11", "FR-226-AC-13")]
+#[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8", "FR-226-AC-1")]
 pub fn classify_accesses(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1813,6 +1814,7 @@ pub fn classify_accesses(
 /// # Errors
 ///
 /// As [`classify_accesses`].
+#[implements("FR-226-AC-1")]
 pub fn load_buffering_shapes(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1849,7 +1851,7 @@ pub fn load_buffering_shapes(
 /// FR-220, FR-940: classify weak-memory accesses from an admitted package
 /// protocol program, without a source `CheckedProtocol`.
 #[implements("FR-1048-AC-5", "FR-1048-AC-8")]
-#[implements("FR-220-AC-11", "FR-226-AC-13")]
+#[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8", "FR-882-AC-3")]
 pub fn classify_package_accesses(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -1878,7 +1880,7 @@ pub fn classify_package_accesses(
 /// FR-226, FR-940: load-buffering shapes of an admitted package protocol
 /// under `ra`, preserving the same access and program-order rules as source.
 #[implements("FR-882-AC-3")]
-#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-1")]
 pub fn package_load_buffering_shapes(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -2321,6 +2323,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// cannot pair those products with a different model. Early failure has
     /// no invented Program or role-universe result.
     #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
+    #[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8")]
     pub fn new_with_preparation_recovery<R>(
         model: ModelSystem<'a>,
         subject: &ProtocolSubject<'a>,
@@ -2600,6 +2603,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// cannot pair those products with a different model. Early failure has
     /// no invented Program or role-universe result.
     #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
+    #[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8")]
     pub fn new_package_with_preparation_recovery<R>(
         model: ModelSystem<'a>,
         subject: &'a ProtocolSubject<'a>,
@@ -3356,6 +3360,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Inspect the runtime classification without collapsing observations of
     /// a declaration by distinct protocol instances or thread paths.
     #[cfg(feature = "test-support")]
+    #[implements("FR-220-AC-11")]
     pub fn enabled_accesses_at(
         &self,
         state: &ProtocolState<M>,

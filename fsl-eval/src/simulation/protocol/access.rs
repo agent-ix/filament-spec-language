@@ -476,6 +476,7 @@ impl WeakAccesses {
     /// Unordered load or store candidates for race summaries and item
     /// selection. A single location can remain shared when the other
     /// potential conflicts of a multi-location footprint are disabled.
+    #[implements("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8")]
     pub fn non_atomic(&self) -> BTreeSet<Location> {
         let mut candidates = BTreeSet::new();
         for instance in self
@@ -718,6 +719,7 @@ enum ClassificationSource<'a> {
     },
 }
 
+#[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8", "FR-226-AC-1")]
 fn classify_with(
     model: &ModelSystem<'_>,
     source: ClassificationSource<'_>,
@@ -2102,6 +2104,7 @@ mod tests {
         }
     }
 
+    #[trace("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8")]
     #[test]
     fn candidate_locations_keep_plain_sides_of_a_multi_location_footprint() {
         let location = |field: &str| Location::Field {

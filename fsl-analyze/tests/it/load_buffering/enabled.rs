@@ -11,6 +11,7 @@ use fsl_eval::simulation::protocol::{
     InstanceAccess, ProtocolSystem, Ra as RaMemory, ResolvedMemory, RestKind,
 };
 use fsl_eval::simulation::TransitionSystem;
+use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
 fn both_routes(case: &Case, shared_keys: &[&str], required: &[(&str, &str)], absent: &[&str]) {
@@ -104,6 +105,7 @@ fn both_routes(case: &Case, shared_keys: &[&str], required: &[(&str, &str)], abs
     });
 }
 
+#[trace("FR-220-AC-11")]
 #[test]
 fn writer_constraints_decide_initial_sharing_on_both_routes() {
     let t = [("t", "Both/t/T/Lx"), ("t", "Both/t/T/Sy")];
@@ -118,6 +120,7 @@ fn writer_constraints_decide_initial_sharing_on_both_routes() {
     both_routes(&writer_case(false), &[], &t, &[x, y]);
 }
 
+#[trace("FR-220-AC-11")]
 #[test]
 fn acquire_constraint_reads_the_original_over_on_both_routes() {
     acquire_application_cases(|admitted, case, _| {

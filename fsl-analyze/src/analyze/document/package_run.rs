@@ -5236,6 +5236,7 @@ fn default_selections(
 
 /// Derive protocol obligations from the admitted tree, after authored items.
 #[implements("FR-1048-AC-4")]
+#[implements("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8")]
 fn append_protocol_defaults(
     view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,

@@ -5,6 +5,7 @@ use super::{delayed_rmw_case, load_ordered, put, steps, unit_with};
 use crate::analyze_cli_support::{
     analyze, label, litmus_request, package_selection, zero_diagnostic_grant, Workspace,
 };
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 /// Neither request supplies any items or a reachability answer. Compile the
@@ -63,6 +64,7 @@ fn check_selection(body: &str, formulas: usize, weak_verdict: Option<&str>) {
     }
 }
 
+#[trace("FR-224-AC-7")]
 #[test]
 fn delayed_rmw_document_selection_on_source_and_strict_package() {
     check_selection(&delayed_rmw_case("acquire").body, 1, Some("proved"));
@@ -71,6 +73,7 @@ fn delayed_rmw_document_selection_on_source_and_strict_package() {
 
 /// Both authored formulas select the same subject. The second store passes
 /// the selected operation precondition on x but its attempt always rejects.
+#[trace("FR-224-AC-3", "FR-224-AC-8")]
 #[test]
 fn two_claims_share_one_proved_item_when_the_conflict_cannot_execute() {
     let a = steps("A", &[put("Sa", "x", "")]);
@@ -80,6 +83,7 @@ fn two_claims_share_one_proved_item_when_the_conflict_cannot_execute() {
     check_selection(&body, 2, Some("proved"));
 }
 
+#[trace("FR-224-AC-3")]
 #[test]
 fn ordered_stores_have_no_race_item() {
     let a = steps("A", &[put("Sa", "x", "relaxed")]);
@@ -89,6 +93,7 @@ fn ordered_stores_have_no_race_item() {
 
 /// Reading y stores zero into the register that initially holds three.
 /// After that step both plain writes of x can execute.
+#[trace("FR-224-AC-3")]
 #[test]
 fn a_later_true_attempt_predicate_keeps_the_race_item() {
     let a = steps("A", &[put("Sa", "x", "")]);

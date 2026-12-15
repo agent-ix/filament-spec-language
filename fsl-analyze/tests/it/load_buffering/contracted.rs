@@ -95,6 +95,7 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
     });
 }
 
+#[trace("TC-671", "FR-226-AC-1")]
 #[test]
 fn contracted_shapes_preserve_memory_selection_paths_and_disabled_writers() {
     let lx = load("Lx", "X", "relaxed");
@@ -158,6 +159,7 @@ fn contracted_shapes_preserve_memory_selection_paths_and_disabled_writers() {
     }
 }
 
+#[trace("TC-671", "FR-226-AC-1")]
 #[test]
 fn contracted_shapes_preserve_unsplit_rmw_identities() {
     let lx = load("Lx", "X", "relaxed");
@@ -227,6 +229,7 @@ fn contracted_shapes_preserve_unsplit_rmw_identities() {
     }
 }
 
+#[trace("TC-671", "FR-226-AC-5")]
 #[test]
 fn contracted_shapes_preserve_parent_and_sibling_order() {
     let load = |node| attempt(node, "c", "Core::read1", "relaxed", "Read1");

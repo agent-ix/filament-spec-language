@@ -174,6 +174,7 @@ pub(crate) fn subject_of<'a>(
 /// Whether the protocol subject `protocol` binds has a candidate non-atomic shared
 /// access (ADR-025 MA-2): the condition under which its race-freedom item is
 /// derived (FR-224). A subject EN-1 cannot classify derives none.
+#[implements("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8")]
 pub(super) fn has_non_atomic_access(
     package: &CheckedPackage,
     binding: &SubjectBinding<'_>,
@@ -211,6 +212,7 @@ pub(super) fn has_non_atomic_access(
 
 /// Use the admitted binding and its resolved memory without constructing a
 /// runtime system or applying operation contracts at the first observation.
+#[implements("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8")]
 pub(super) fn package_race_candidate<'a>(
     input: &ModelCheckInput<'a>,
     binding: &SubjectBinding<'a>,

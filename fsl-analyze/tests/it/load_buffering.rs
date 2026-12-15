@@ -1352,7 +1352,7 @@ fn writer_case(admitted: bool) -> Case {
 }
 
 /// Only admitted writers can make the pair eligible in the native warning history.
-#[trace("FR-220-AC-11", "FR-226-AC-4")]
+#[trace("TC-671", "FR-226-AC-4", "FR-226-AC-15")]
 #[test]
 fn load_buffering_attempt_constraints_decide_enabled_sharing() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -1375,8 +1375,13 @@ fn load_buffering_attempt_constraints_decide_enabled_sharing() {
 
 /// The enabled backing store to Z comes last. An admitted no-write acquire
 /// clears the pending load. Rejecting it preserves the pair across the gap.
-#[trace("FR-220-AC-11", "FR-226-AC-4")]
-#[trace("FR-226-AC-12", "FSpec-FR-439-AC-12")]
+#[trace(
+    "TC-671",
+    "FR-226-AC-4",
+    "FR-226-AC-12",
+    "FR-226-AC-15",
+    "FSpec-FR-439-AC-12"
+)]
 #[test]
 fn load_buffering_rejects_acquire_applications_before_their_effects() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
