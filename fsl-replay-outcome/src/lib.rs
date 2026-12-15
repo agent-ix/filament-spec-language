@@ -14,7 +14,7 @@ mod outcome_diagnostic_fixture;
 mod retention_fixtures;
 
 #[cfg(test)]
-#[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
+#[path = "../../tests/support/replay_execution_composition.rs"]
 mod composition_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_execution.rs"]

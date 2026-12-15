@@ -919,7 +919,7 @@ pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 use fsl_package::ObligationIdentity;
 
 #[cfg(test)]
-#[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
+#[path = "../../tests/support/replay_execution_composition.rs"]
 mod composition_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/outcome_diagnostic.rs"]

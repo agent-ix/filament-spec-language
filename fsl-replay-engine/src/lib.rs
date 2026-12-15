@@ -40,7 +40,7 @@ mod package_mutation_fixture;
 #[path = "../../fsl-replay-base/src/result/result_fixtures.rs"]
 mod result_fixtures;
 #[cfg(test)]
-#[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
+#[path = "../../tests/support/replay_execution_composition.rs"]
 mod composition_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_execution.rs"]
