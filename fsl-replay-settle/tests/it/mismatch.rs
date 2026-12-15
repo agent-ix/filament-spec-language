@@ -112,6 +112,52 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
         }
         call_work = Some(consumed);
     }
+    // This temporal result was genuinely issued by its independent model
+    // replay, but its owner and clause are not the selected component.
+    let foreign = crate::native_refutation_fixture::refuted(RequestIndex::new(41), false);
+    let copy = fsl_replay_base::proof_result::TerminalRecord::from_value(
+        foreign.request_index(),
+        foreign.value().clone(),
+    );
+    for decision in [
+        PremiseDecision::observed(&copy),
+        PremiseDecision::native(&foreign),
+    ] {
+        let source = settle_source_component_refutation(
+            RequestIndex::new(0),
+            BackendId::new("native"),
+            &fixture.source,
+            &claim,
+            0,
+            decision,
+            &binding,
+            &mut output(),
+        );
+        let package = settle_package_component_refutation(
+            RequestIndex::new(0),
+            BackendId::new("native"),
+            &bare,
+            &claim,
+            0,
+            decision,
+            &binding,
+            &mut budget,
+            &mut output(),
+        );
+        if decision.transfer_context().is_some() {
+            assert!(matches!(
+                source,
+                Err(ComponentRefutationRefusal::Binding(_))
+            ));
+            assert!(matches!(
+                package,
+                Err(ComponentRefutationRefusal::Binding(_))
+            ));
+        } else {
+            assert!(matches!(source, Err(ComponentRefutationRefusal::Premise)));
+            assert!(matches!(package, Err(ComponentRefutationRefusal::Premise)));
+        }
+    }
     let bound = admitted.work + call_work.expect("actual native read") - 1;
     let mut exhausted = NativeJoinBudget::new(bound, 10_000_000);
     let bare = fixture
