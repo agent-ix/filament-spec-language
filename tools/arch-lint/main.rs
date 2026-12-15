@@ -750,7 +750,7 @@ fn guard_command(
     }
 }
 
-#[implements("FR-064-AC-6")]
+#[implements("FR-064-AC-16")]
 fn select_guard_commands(
     commands: Vec<GuardCommand>,
     selection: Option<&str>,
@@ -804,7 +804,7 @@ fn select_guard_commands(
         .collect())
 }
 
-#[implements("FR-064-AC-6")]
+#[implements("FR-064-AC-16")]
 fn execute_guard_commands<W, F>(
     commands: &[GuardCommand],
     output: &mut W,
@@ -853,6 +853,7 @@ where
     Ok((passed, failure_code.map(|(code, _)| code)))
 }
 
+#[implements("FR-064-AC-16")]
 fn build_guard_commands(
     fsl: &str,
     backend_roots: Option<(&str, &str, &str)>,
@@ -895,7 +896,12 @@ fn build_guard_commands(
         false,
         fsl_args(),
     );
-    push("trusted-base", GuardExecution::NoCargo, true, fsl_args());
+    push(
+        "trusted-base",
+        GuardExecution::CargoMetadata,
+        true,
+        fsl_args(),
+    );
     push(
         "crate-split",
         GuardExecution::NoCargo,
@@ -929,7 +935,7 @@ fn build_guard_commands(
     push("public-surface", GuardExecution::NoCargo, true, fsl_args());
     push(
         "discarded-error-ratchet",
-        GuardExecution::NoCargo,
+        GuardExecution::CargoMetadata,
         true,
         fsl_args(),
     );
@@ -978,7 +984,7 @@ fn build_guard_commands(
     commands
 }
 
-#[implements("FR-064-AC-6")]
+#[implements("FR-064-AC-16")]
 fn run_guards_to<W: Write>(
     mut args: Vec<String>,
     slow: bool,
@@ -1016,6 +1022,7 @@ fn run_guards_to<W: Write>(
     })
 }
 
+#[implements("FR-064-AC-16")]
 fn run_guards(args: Vec<String>, slow: bool) -> Result<(String, bool)> {
     let mut report = Vec::new();
     let (passed, failure_code) = run_guards_to(args, slow, &mut report)?;
@@ -1027,7 +1034,7 @@ fn run_guards(args: Vec<String>, slow: bool) -> Result<(String, bool)> {
     }
 }
 
-#[implements("FR-064-AC-6")]
+#[implements("FR-064-AC-16")]
 fn run_guard_cli(arguments: &[OsString]) -> Option<ExitCode> {
     let mode = arguments.first()?.to_str()?;
     let slow = match mode {
@@ -1106,31 +1113,76 @@ mod tests {
         }
     }
 
-    #[trace("FR-064-AC-6")]
+    #[trace("FR-064-AC-16")]
     #[test]
     fn static_selection_dispatches_no_cargo_class_rules() {
-        let commands = build_guard_commands("/workspace", None, None);
-        let selected = select_guard_commands(commands, Some("static"), false)
-            .expect("the static preset is valid");
-        assert!(!selected.is_empty());
-        assert!(selected
-            .iter()
-            .all(|command| command.execution == GuardExecution::NoCargo));
-        assert!(selected.iter().any(|command| command.name == "string-edge"));
+        for slow in [false, true] {
+            let commands = build_guard_commands("/workspace", None, None);
+            let selected = select_guard_commands(commands, Some("static"), slow)
+                .expect("the static preset is valid");
+            assert!(!selected.is_empty());
+            assert!(selected
+                .iter()
+                .all(|command| command.execution == GuardExecution::NoCargo));
+            if slow {
+                for excluded in [
+                    "test-binary-size",
+                    "trusted-base",
+                    "discarded-error-ratchet",
+                ] {
+                    assert!(!selected.iter().any(|command| command.name == excluded));
+                }
+                assert!(selected.iter().any(|command| command.name == "api-surface"));
+            } else {
+                assert!(selected.iter().any(|command| command.name == "string-edge"));
+            }
 
-        let mut cargo_started = false;
-        let mut output = Vec::new();
-        let (passed, failure) = execute_guard_commands(&selected, &mut output, |command| {
-            cargo_started |= command.execution == GuardExecution::CargoMetadata;
-            Ok(("PASS\n".to_owned(), true))
-        })
-        .expect("the injected guard dispatcher completes");
-        assert!(passed);
-        assert_eq!(failure, None);
-        assert!(!cargo_started, "static selection dispatched Cargo metadata");
+            let mut cargo_started = false;
+            let mut output = Vec::new();
+            let (passed, failure) = execute_guard_commands(&selected, &mut output, |command| {
+                cargo_started |= command.execution == GuardExecution::CargoMetadata;
+                Ok(("PASS\n".to_owned(), true))
+            })
+            .expect("the injected guard dispatcher completes");
+            assert!(passed);
+            assert_eq!(failure, None);
+            assert!(!cargo_started, "static selection dispatched Cargo metadata");
+        }
     }
 
-    #[trace("FR-064-AC-6")]
+    #[trace("FR-064-AC-16")]
+    #[test]
+    fn slow_metadata_rules_remain_available_to_all_and_named_selections() {
+        let all = select_guard_commands(
+            build_guard_commands("/workspace", None, None),
+            Some("all"),
+            true,
+        )
+        .expect("the slow all preset is valid");
+        for name in ["trusted-base", "discarded-error-ratchet"] {
+            assert!(all.iter().any(|command| command.name == name
+                && command.execution == GuardExecution::CargoMetadata));
+        }
+
+        let named = select_guard_commands(
+            build_guard_commands("/workspace", None, None),
+            Some("trusted-base,discarded-error-ratchet"),
+            true,
+        )
+        .expect("the two slow named rules are valid");
+        assert_eq!(
+            named
+                .iter()
+                .map(|command| command.name.as_str())
+                .collect::<Vec<_>>(),
+            ["trusted-base", "discarded-error-ratchet"]
+        );
+        assert!(named
+            .iter()
+            .all(|command| command.execution == GuardExecution::CargoMetadata));
+    }
+
+    #[trace("FR-064-AC-16")]
     #[test]
     fn each_guard_result_is_flushed_before_the_next_rule_starts() {
         let events = Rc::new(RefCell::new(Vec::new()));

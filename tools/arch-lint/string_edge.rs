@@ -158,7 +158,7 @@ mod tests {
 
     /// FR-064-AC-6: the real `Makefile` names `arch-lint-guards` as a
     /// prerequisite of `ci`; that command includes the string-edge guard.
-    #[trace("TC-162", "FR-064-AC-6")]
+    #[trace("TC-162", "FR-064-AC-6", "FR-059-AC-22")]
     #[test]
     fn the_real_makefile_wires_string_edge_guard_into_ci() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))

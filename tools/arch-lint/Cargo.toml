@@ -21,6 +21,10 @@ path = "lib.rs"
 name = "arch-lint"
 path = "main.rs"
 
+[[bin]]
+name = "cargo-sentinel"
+path = "tests/support/cargo_sentinel.rs"
+
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
