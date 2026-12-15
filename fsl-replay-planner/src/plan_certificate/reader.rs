@@ -1345,6 +1345,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         result.map_err(|error| self.policy_stop(error))
     }
 
+    #[implements("FR-1012-AC-15", "FR-1012-AC-19", "FR-1011-AC-2")]
     fn history_reading(
         &mut self,
         policy: usize,

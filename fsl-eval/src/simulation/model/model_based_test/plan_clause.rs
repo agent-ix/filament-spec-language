@@ -41,6 +41,7 @@ pub fn read_plan_clause(
 ///
 /// # Errors
 /// The original temporal refusal, including native construction and faults.
+#[implements("FR-1012-AC-15", "FR-1012-AC-19")]
 pub fn read_prepared_plan_clause(
     node: &CheckedTemporalClauseNode,
     prepared: &crate::simulation::model::PreparedClauseLetters<'_, '_>,
@@ -211,6 +212,7 @@ impl ModelTemporalLetters<'_, '_, '_> {
 }
 
 impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn atom(
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,
@@ -259,6 +261,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         .map_err(Into::into)
     }
 
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn captures(
         &mut self,
         position: crate::temporal::TemporalPosition,

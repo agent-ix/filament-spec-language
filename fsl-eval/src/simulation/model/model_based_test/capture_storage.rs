@@ -4,6 +4,7 @@
 use crate::temporal::LetterStop;
 use filament_exact::{Charge, ChargePoint, Integer, Meter, Value};
 use filament_semantic_value::catalog::InternalFault;
+use ix_trace_rs::implements;
 
 fn size_failure() -> LetterStop {
     LetterStop::Fault(InternalFault::new(
@@ -13,6 +14,7 @@ fn size_failure() -> LetterStop {
 }
 
 /// Find the actual activation identity, charging each inspected position.
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub(super) fn find_capture(
     values: &[(u64, Vec<Value>)],
     position: u64,
@@ -35,6 +37,7 @@ pub(super) fn find_capture(
 /// Retain an original fixed capture vector under its actual activation key.
 /// The native value owner has already admitted `captured`; this admits only
 /// this reader's new position slots, growth and movement before retaining it.
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub(super) fn retain_capture(
     values: &mut Vec<(u64, Vec<Value>)>,
     position: u64,
