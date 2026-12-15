@@ -1071,6 +1071,7 @@ impl EngineBounds {
         Ok(())
     }
 
+    #[implements("FR-255-AC-69")]
     fn admit_resolved_spill(
         &self,
         resolved: &[document::ResolvedItem],
@@ -1092,6 +1093,7 @@ impl EngineBounds {
     /// A caller ceiling needs at least one search. The resolved candidates
     /// already reflect the timing and invariant tie rules. A recording checks
     /// a supplied history, even when it has the same protocol binding.
+    #[implements("FR-255-AC-69")]
     fn admit_spill<'a>(
         &self,
         mut items: impl Iterator<Item = (&'a ClaimItem, &'a [Candidate], bool)>,
@@ -1114,6 +1116,7 @@ impl EngineBounds {
         }
     }
 
+    #[implements("FR-255-AC-69", "FSpec-FR-331-AC-75")]
     fn state_search(
         item: &ClaimItem,
         candidate: &Candidate,
@@ -1143,6 +1146,7 @@ impl EngineBounds {
         candidate.id().as_str() == backend
     }
 
+    #[implements("FSpec-FR-331-AC-75")]
     fn source_invariant(package: &CheckedPackage, claim: &OccurrenceKey) -> bool {
         package.checked().state_clauses().iter().any(|clause| {
             clause.is_invariant()
@@ -1158,6 +1162,7 @@ impl EngineBounds {
     ///
     /// As [`EngineBounds::admit_items`], plus [`AnalyzeRefusal::UnsupportedSpill`]
     /// when a caller ceiling has no search.
+    #[implements("FR-255-AC-69")]
     pub fn admit_source_items(
         &self,
         package: &CheckedPackage,

@@ -5148,6 +5148,7 @@ pub fn with_admitted_analyze<'a, R>(
 #[implements("FR-620-AC-22")]
 #[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-290-AC-16")]
+#[implements("FR-255-AC-69", "FSpec-FR-331-AC-75")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,

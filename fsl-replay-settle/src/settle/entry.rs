@@ -527,6 +527,7 @@ pub fn read_result_entry(
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-34")]
 #[implements("FR-621-AC-33", "FR-255-AC-12")]
+#[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 pub fn read_analyze_record(
     record: &Value,
     request_index: u64,
@@ -1080,6 +1081,7 @@ fn check_not_stochastic(members: &Map<String, Value>) -> Result<(), Defect> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-77")]
 fn read_cause(result: ResultValue, value: &Value) -> Result<CauseValue, Defect> {
     match result {
         ResultValue::Inconclusive => read_inconclusive(value).map(CauseValue::Inconclusive),
@@ -1124,6 +1126,7 @@ fn read_cause(result: ResultValue, value: &Value) -> Result<CauseValue, Defect> 
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-76")]
 fn read_inconclusive(value: &Value) -> Result<InconclusiveCause, Defect> {
     // A first-party cause the plugin reader's table leaves out. Every one is
     // read here, before the plugin reader, because that reader refuses the
@@ -1680,6 +1683,7 @@ fn read_diagnostic(value: &Value, pointer: &str) -> Result<Diagnostic, Defect> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 fn assemble(
     result: ResultValue,
     origin: ProviderParty,

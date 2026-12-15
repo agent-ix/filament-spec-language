@@ -1937,6 +1937,7 @@ fn read_slot_result(
 /// Read a premise result `{request, result}` with FR-331's strict readers.
 #[ix_trace_rs::string_edge]
 #[implements("FR-530-AC-12")]
+#[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 pub(super) fn read_premise_parts(
     value: &Value,
     pointer: &str,

@@ -664,6 +664,7 @@ pub enum AnalyzeFinishError {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-34", "FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 fn validate_search_accounting(
     options: fsl_analyze::analyze::ModelCheckSearchOptions,
     search: bool,
@@ -1318,6 +1319,7 @@ impl<'a> AnalyzeReadContext<'a> {
     #[implements("FR-621-AC-34")]
     #[implements("FR-621-AC-33", "FR-621-AC-36")]
     #[implements("FR-621-AC-38")]
+    #[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
     fn validate(
         &self,
         bytes: &[u8],

@@ -7,6 +7,7 @@
 //! candidates, options, ...) is skipped, and a malformed slot-key member is
 //! refused.
 
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::json::{count, object, require, string, Fault};
@@ -66,6 +67,7 @@ pub fn read_premise_item(item: &Value) -> Result<PremiseItem, Fault> {
 /// Bind FR-331 state-search options at the request/result join. Options
 /// themselves never become part of FR-492's slot key.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-75", "FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 pub(super) fn bind_search(
     request: &Value,
     item: &PremiseItem,
