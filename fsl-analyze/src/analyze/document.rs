@@ -5340,29 +5340,9 @@ fn with_settlement<'a, R>(
             }
         }
     }
-    let selected = negotiated
-        .iter()
-        .filter_map(|item| {
-            item.disposition.target().map(|target| {
-                let index = item.item.request_index;
-                let search = !unrouted_items.contains(&index)
-                    && super::EngineBounds::state_search(&item.item, target, |claim| {
-                        !binding.initial.is_empty()
-                            && super::EngineBounds::source_invariant(package, claim)
-                    });
-                (index, target.id().clone(), search)
-            })
-        })
-        .collect();
-    let requests = echoes.values().map(|echo| echo.request.clone()).collect();
-    let required = echoes
-        .iter()
-        .map(|(index, echo)| (*index, echo.required))
-        .collect();
-    let claim_names = echoes
-        .values()
-        .map(|echo| echo.claim_name.clone())
-        .collect();
+    let facts = admitted::selection_facts(&negotiated, &echoes, |claim| {
+        !binding.initial.is_empty() && super::EngineBounds::source_invariant(package, claim)
+    });
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
     // FR-1044: each component item runs over the checked package of its
     // component, a dependency of the request's package.
@@ -5758,11 +5738,11 @@ fn with_settlement<'a, R>(
                 )
             });
             visit(
-                selected,
-                requests,
-                claim_names,
+                facts.selected,
+                facts.requests,
+                facts.claim_names,
                 admitted_routes,
-                required,
+                facts.required,
                 emission,
                 reference_budget,
                 execute,

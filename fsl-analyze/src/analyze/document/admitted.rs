@@ -10,6 +10,41 @@ use serde_json::Value;
 
 use super::SettledRun;
 
+/// Preserve the negotiated route alongside its original request echo.
+pub(super) struct SelectionFacts {
+    pub(super) selected: Vec<(RequestIndex, BackendId, bool)>,
+    pub(super) requests: Vec<Value>,
+    pub(super) claim_names: Vec<String>,
+    pub(super) required: BTreeMap<RequestIndex, bool>,
+}
+
+pub(super) fn selection_facts(
+    negotiated: &[super::NegotiatedItem],
+    echoes: &BTreeMap<RequestIndex, super::Echo>,
+    invariant: impl Fn(&filament_semantic_value::provenance::OccurrenceKey) -> bool,
+) -> SelectionFacts {
+    let selected = negotiated
+        .iter()
+        .filter_map(|item| {
+            let target = item.disposition.target()?;
+            let search = super::super::EngineBounds::state_search(&item.item, target, &invariant);
+            Some((item.item.request_index, target.id().clone(), search))
+        })
+        .collect();
+    SelectionFacts {
+        selected,
+        requests: echoes.values().map(|echo| echo.request.clone()).collect(),
+        claim_names: echoes
+            .values()
+            .map(|echo| echo.claim_name.clone())
+            .collect(),
+        required: echoes
+            .iter()
+            .map(|(index, echo)| (*index, echo.required))
+            .collect(),
+    }
+}
+
 /// A contextual composition's original admission or settlement refusal.
 #[derive(Debug, thiserror::Error)]
 pub enum CompositionSettlementRefusal {
