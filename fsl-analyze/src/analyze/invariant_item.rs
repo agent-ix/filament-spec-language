@@ -18,7 +18,6 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     CertificateRequest, ModelCheckItem, QualifiedName, ReplayTargetMembers, RequestTargetWire,
-    TemporalCounterexample,
 };
 use ix_trace_rs::implements;
 
@@ -311,66 +310,6 @@ impl<'a> PackageInvariantSubject<'a> {
             en1::BACKEND_ID,
             None,
             None,
-        )
-    }
-
-    /// FR-128's replay of `payload` over the package bytes and the handoff
-    /// supply, naming the invariant as its `state_clause` target.
-    #[implements("FR-128-AC-20")]
-    fn replay(
-        &self,
-        payload: &TemporalCounterexample,
-        cancel: &filament_exact::Cancel,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
-        super::clause_item::poll_replay_cancel(cancel)?;
-        let fault = |cause: &'static str| {
-            fsl_replay::ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "analyze", cause,
-            ))
-        };
-        let identifier = filament_exact::Identifier::new(&self.clause.name)
-            .map_err(|_| fault("invariant-name"))?;
-        let name = QualifiedName::new(vec![identifier]).map_err(|_| fault("invariant-name"))?;
-        let package = super::clause_item::read_package(self.package_bytes, &self.limits)?;
-        let (wire, envelope) = super::clause_item::request_and_envelope(
-            super::clause_item::WireParts {
-                package,
-                dependencies: Vec::new(),
-                binding: &self.binding,
-                limits: &self.limits,
-                byte_provision: Vec::new(),
-                backend: en1::BACKEND_ID,
-                invocation: None,
-                source_observation: None,
-            },
-            ReplayShape {
-                target: RequestTargetWire::state_clause(name.clone()),
-                members: ReplayTargetMembers::state_clause(name),
-                node: self.claim.node().clone(),
-                occurrence: self.claim.clone(),
-                transcript: CLAUSE_TRANSCRIPT,
-            },
-            payload,
-            output_owner,
-        )?;
-        fsl_replay::replay_model_trace_from_package(
-            wire,
-            self.binding.packages,
-            self.supply,
-            &fsl_replay::ModelTraceSubject {
-                timed: None,
-                initial: self.binding.initial.clone(),
-                universes: self.binding.universes.clone(),
-                expansion: ExpansionLimits {
-                    max_candidates: self.form.max_candidates,
-                },
-                stutter_closure: false,
-            },
-            &envelope,
-            super::clause_item::replay_budget(&self.owner.input()),
-            self.limits.replay,
-            cancel,
         )
     }
 }

@@ -1733,10 +1733,6 @@ impl<'a> PackageClauseSubject<'a> {
         self.replay_with_timing(payload, self.replay_timing(), cancel, output_owner)
     }
 
-    fn settlement_clocks(&self) -> fsl_replay::SettlementClockSelection {
-        fsl_replay::SettlementClockSelection::RetainedNative
-    }
-
     fn replay_timing(&self) -> Option<fsl_replay::TimedReplay> {
         self.facts
             .time_binding()
@@ -1781,19 +1777,6 @@ impl<'a> PackageClauseSubject<'a> {
             self.invocation.as_ref(),
             None,
         )
-    }
-
-    /// FR-128's replay of `payload` over the package bytes and the handoff
-    /// supply: the request carries the package and the subject's documents
-    /// and no source provision.
-    #[implements("FR-128-AC-20")]
-    fn replay(
-        &self,
-        payload: &TemporalCounterexample,
-        cancel: &filament_exact::Cancel,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        self.replay_with_timing(payload, None, cancel, output_owner)
     }
 
     #[implements("FR-940-AC-6", "FR-850-AC-2")]

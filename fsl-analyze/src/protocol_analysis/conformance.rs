@@ -33,6 +33,7 @@ use ix_trace_rs::implements;
 use super::recording::{NativeSubject, RecordingCounterexampleOwner, RecordingSelection};
 
 /// The execution instance and workflow bindings an invocation selected.
+#[cfg(any(test, feature = "test-support"))]
 type SelectedWorkflowRefs<'a> = (
     Option<&'a fsl_foundation::WorkflowInstanceKey>,
     Option<&'a super::recording_workflow_bindings::RecordingWorkflowBindings>,
@@ -3111,7 +3112,6 @@ pub struct ConformanceReplayRefusal {
     bound: Option<Box<fsl_replay::BoundExceeded>>,
     recording: Option<super::recording::RecordingRefusal>,
     checker: Option<std::sync::Arc<fsl_replay::ReplayRefusal>>,
-    checker_result: Option<std::sync::Arc<fsl_replay::ModelTraceReplayResult>>,
 }
 
 impl std::fmt::Display for ConformanceReplayRefusal {
@@ -3167,6 +3167,7 @@ fn global_replay_limit(
 
 impl ConformanceReplayRefusal {
     #[implements("FR-991-AC-3", "FR-991-AC-5")]
+    #[cfg(any(test, feature = "test-support"))]
     fn checker(refusal: fsl_replay::ReplayRefusal) -> Self {
         use fsl_replay::{ModelTraceRefusal, ReplayRefusal};
         use fsl_semantics::model::observation::AdmissionFailure;
@@ -3213,21 +3214,21 @@ impl ConformanceReplayRefusal {
             bound: None,
             recording: None,
             checker: Some(std::sync::Arc::new(refusal)),
-            checker_result: None,
         }
     }
 
-    fn checker_observation(result: fsl_replay::ModelTraceReplayResult) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    fn checker_observation(_result: fsl_replay::ModelTraceReplayResult) -> Self {
         let mut refusal = Self::invalid(
             "global checker returned no decisive replay observation",
             None,
         );
         refusal.code = CatalogCode::new("runtime_invariant", "established-invariant-broken");
         refusal.cause = refusal.code.cause().to_owned();
-        refusal.checker_result = Some(std::sync::Arc::new(result));
         refusal
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn invalid(detail: impl Into<String>, position: Option<usize>) -> Self {
         Self {
             code: CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -3237,11 +3238,11 @@ impl ConformanceReplayRefusal {
             bound: None,
             recording: None,
             checker: None,
-            checker_result: None,
         }
     }
 
     #[implements("FR-255-AC-4")]
+    #[cfg(any(test, feature = "test-support"))]
     fn limit(bound: fsl_replay::BoundExceeded) -> Self {
         let code = bound.catalog_code();
         Self {
@@ -3252,11 +3253,11 @@ impl ConformanceReplayRefusal {
             bound: Some(Box::new(bound)),
             recording: None,
             checker: None,
-            checker_result: None,
         }
     }
 
     #[implements("FR-531-AC-30")]
+    #[cfg(any(test, feature = "test-support"))]
     fn recording(refusal: super::recording::RecordingRefusal) -> Self {
         let native = refusal.native_join();
         let code = native
@@ -3276,7 +3277,6 @@ impl ConformanceReplayRefusal {
             bound: None,
             recording: Some(refusal),
             checker: None,
-            checker_result: None,
         }
     }
 
@@ -3464,6 +3464,7 @@ pub enum ConformanceReplaySelection<'a, 'p, 'r> {
 
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-991-AC-4")]
+#[cfg(any(test, feature = "test-support"))]
 fn replay_counterexample_in(
     subject: &ProtocolSubject<'_>,
     counterexample: &ConformanceCounterexample,
@@ -3526,6 +3527,7 @@ fn replay_counterexample_in(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn replay_parity_detail(
     assessment: &str,
     assessment_position: Option<usize>,

@@ -19,15 +19,11 @@ use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubjec
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSimulationRequest};
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::RequestIndex;
-use fsl_replay::{
-    CertificateRequest, ModelCheckItem, ModelTraceSubject, QualifiedName, ReplayRefusal,
-    TemporalCounterexample,
-};
+use fsl_replay::{CertificateRequest, ModelCheckItem, QualifiedName};
 use fsl_route::request::ItemKind;
 use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 use ix_trace_rs::implements;
 
-use super::clause_item::{request_and_envelope_model_subject, ReplayInputs, WireParts};
 use super::items::{joined_replay, run_model_item, ModelItem};
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
 use crate::claim_family::claim_family;
@@ -193,60 +189,6 @@ pub fn deadlock_model_item<'a>(
         engines: limits.engines,
         replay,
     })
-}
-
-/// FR-128's replay of a derived deadlock-freedom counterexample, in the
-/// envelope that names the item by its anchor.
-#[implements("FR-071-AC-34", "FR-128-AC-19")]
-fn replay_derived(
-    inputs: &ReplayInputs<'_, '_>,
-    claim: &OccurrenceKey,
-    payload: &TemporalCounterexample,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
-    super::clause_item::poll_replay_cancel(inputs.cancel)?;
-    let emission = crate::provider::emit_selected(
-        inputs.package,
-        &super::clause_item::clock_selections(inputs.package, inputs.provision),
-        inputs.limits.subject.emit,
-    )
-    .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission")))?;
-    let package = super::clause_item::read_package(emission.package().bytes(), inputs.limits)?;
-    let (wire, target, envelope) = request_and_envelope_model_subject(
-        WireParts {
-            package,
-            dependencies: super::request::dependency_wires(inputs.package),
-            binding: inputs.binding,
-            limits: inputs.limits,
-            byte_provision: inputs.provision.wire_entries(),
-            backend: inputs.backend,
-            invocation: None,
-            source_observation: None,
-        },
-        claim,
-        payload,
-        output_owner,
-    )?;
-    fsl_replay::replay_model_subject(
-        wire,
-        inputs.binding.packages,
-        fsl_replay::ModelSubjectReplayEvidence {
-            target,
-            subject: &ModelTraceSubject {
-                timed: inputs.timed.clone(),
-                initial: inputs.binding.initial.clone(),
-                universes: inputs.binding.universes.clone(),
-                expansion: ExpansionLimits {
-                    max_candidates: inputs.max_candidates,
-                },
-                stutter_closure: inputs.stutter_closure,
-            },
-            envelope: &envelope,
-        },
-        inputs.reference_budget.clone(),
-        inputs.limits.replay,
-        inputs.cancel,
-    )
 }
 
 /// FR-850, FR-940: the derived deadlock-freedom item anchored at a model
@@ -426,54 +368,5 @@ impl<'a> PackageDeadlockSubject<'a> {
                 emit: self.limits.subject.emit,
             },
         }
-    }
-
-    /// FR-128's replay of `payload` over the package bytes and the handoff
-    /// supply, in the envelope that names the item by its anchor: the request
-    /// carries the package and the subject's documents and no source
-    /// provision.
-    #[implements("FR-128-AC-20")]
-    fn replay(
-        &self,
-        payload: &TemporalCounterexample,
-        cancel: &filament_exact::Cancel,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
-        super::clause_item::poll_replay_cancel(cancel)?;
-        let package = super::clause_item::read_package(self.package_bytes, &self.limits)?;
-        let (wire, target, envelope) = request_and_envelope_model_subject(
-            WireParts {
-                package,
-                dependencies: Vec::new(),
-                binding: &self.binding,
-                limits: &self.limits,
-                byte_provision: Vec::new(),
-                backend: en1::BACKEND_ID,
-                invocation: self.invocation.as_ref(),
-                source_observation: None,
-            },
-            &self.claim,
-            payload,
-            output_owner,
-        )?;
-        fsl_replay::replay_model_subject_from_package(
-            wire,
-            self.binding.packages,
-            target,
-            self.supply,
-            &fsl_replay::ModelTraceSubject {
-                timed: None,
-                initial: self.binding.initial.clone(),
-                universes: self.binding.universes.clone(),
-                expansion: ExpansionLimits {
-                    max_candidates: self.form.max_candidates,
-                },
-                stutter_closure: false,
-            },
-            &envelope,
-            super::clause_item::replay_budget(&self.owner.input()),
-            self.limits.replay,
-            cancel,
-        )
     }
 }
