@@ -1626,9 +1626,12 @@ impl<'a> AnalyzeReadContext<'a> {
             .counterexample
             .as_ref()
             .ok_or(AnalyzeReadError::Context("/items/counterexample"))?;
-        let structural = graph
+        let mut structural = graph
             .structural_value(found)
             .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?;
+        if let Some(obligation) = target.induction() {
+            induction::resolve_enum_names(obligation, &mut structural)?;
+        }
         let assignments = fsl_replay::read_assignment_counterexample(&structural)?;
         if let Some(obligation) = target.induction() {
             return induction::replay(&target, obligation, assignments, self.cancel, remaining);
