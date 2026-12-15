@@ -86,7 +86,7 @@ fn paid_plan_tail_counts_optional_clocks_on_the_original_session() {
     }
     let stopped = policy_plan_tail_diverges(&timed, &initial[0]);
     assert!(
-        matches!(stopped, Err(PolicyStateError::Accounting(original))
+        matches!(&stopped, Err(PolicyStateError::Accounting(original))
             if original.limit_kind == LimitKind::WorkUnits && original.limit == METER.work_units),
         "{stopped:?}",
     );
