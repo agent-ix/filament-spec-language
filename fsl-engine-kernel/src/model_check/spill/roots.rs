@@ -30,6 +30,25 @@ struct Order<'a> {
 }
 
 impl SeenSet {
+    /// Root ordering destroys the old hash layout. Reuse both files for
+    /// the retained graph without holding another directory or open index.
+    #[implements("FR-126-AC-34", "FR-126-AC-35")]
+    pub(crate) fn reset_root_index(&mut self) -> Result<()> {
+        if let (Some(keys), Some(index)) = (&mut self.key_segment, &mut self.index_segment) {
+            let segment = self.next_index_segment - 1;
+            for (file, number) in [(keys, 0), (&mut *index, segment)] {
+                inject("seen-set", "write", Some(number))?;
+                file.set_len(0)
+                    .map_err(|error| failure("seen-set", "write", error, Some(number)))?;
+            }
+            super::prepare_seen_index(index, self.slots, segment)?;
+            self.entries = 0;
+        } else {
+            self.memory.clear();
+        }
+        Ok(())
+    }
+
     /// Measure a live bounded root store, including the actual scratch path
     /// capacity and the larger of the sorting and resize workspaces.
     #[cfg(feature = "test-support")]
@@ -44,7 +63,7 @@ impl SeenSet {
     }
 
     /// Finish initial coalescing by ordering original evaluator payloads by
-    /// canonical key. This consumes the disk hash layout. Only close may follow.
+    /// canonical key. Reset the hash layout or close before any further use.
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
     pub fn order_roots<T>(&mut self, roots: &mut [(usize, T)]) -> Result<()> {
         if !self.memory.is_empty() || self.entries != roots.len() as u64 {
