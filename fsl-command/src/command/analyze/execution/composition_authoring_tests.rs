@@ -44,12 +44,17 @@ fn composition_paths(
     certified: bool,
 ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let directory = tempfile::tempdir().unwrap();
-    let prefix = "proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/";
-    for (path, bytes) in filament_specification::published_files(prefix) {
-        let name = path.strip_prefix(prefix).unwrap();
-        if name.starts_with("composition-") {
-            std::fs::write(directory.path().join(name), bytes).unwrap();
-        }
+    let prefix = "proposals/conformance-corpus-v1/fixtures/inputs/";
+    for name in [
+        "composition-context-analyze.json",
+        "composition-model.json",
+        "composition-part-a.native",
+        "composition-part-b.native",
+        "composition-start.json",
+        "composition-system.native",
+    ] {
+        let bytes = filament_specification::published_file(&format!("{prefix}{name}")).unwrap();
+        std::fs::write(directory.path().join(name), bytes).unwrap();
     }
     let source_path = directory.path().join("composition-context-analyze.json");
     let mut request: Value = serde_json::from_slice(&std::fs::read(&source_path).unwrap()).unwrap();

@@ -125,8 +125,13 @@ fn fixture(request: &str) -> (Vec<InputFile>, Vec<Vec<u8>>) {
     let family = request.split('-').next().unwrap();
     let mut files = Vec::new();
     let mut bytes = Vec::new();
-    for (path, content) in filament_specification::published_files(&prefix) {
-        let name = path.strip_prefix(&prefix).unwrap();
+    // Composition inputs are published fixtures; settlement alternatives and
+    // the other families remain in the draft.
+    let composition = "proposals/conformance-corpus-v1/fixtures/inputs/composition-";
+    let inputs = filament_specification::published_files(&prefix)
+        .chain(filament_specification::published_files(composition));
+    for (path, content) in inputs {
+        let name = path.rsplit('/').next().unwrap();
         if !name.starts_with(family)
             || ((name.ends_with("-analyze.json") || name.ends_with("-compile.json"))
                 && name != request)
