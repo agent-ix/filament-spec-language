@@ -1691,6 +1691,7 @@ fn constant_offset(mut node: CheckedNode<'_>) -> bool {
 
 impl PlanRules for CheckedPlanReader<'_> {
     type StepKey = (
+        Option<Rational>,
         usize,
         Option<filament_exact::ObjectReference>,
         Vec<ArgumentKey>,
@@ -1709,6 +1710,16 @@ impl PlanRules for CheckedPlanReader<'_> {
     }
 
     fn step_key(&mut self, step: &PlanStep) -> Result<Self::StepKey, RuleStop> {
+        let delay = if self.timed.is_some() {
+            let copied = fsl_eval::automaton::copy_policy_delay(
+                self.system,
+                step.delay(),
+                &mut self.system.evaluation_meter(),
+            );
+            Some(copied.map_err(|error| self.policy_stop(error))?)
+        } else {
+            None
+        };
         let operation = self.operations.get(step.operation()).copied();
         let values = match step.scheduled_identity() {
             Some(identity) => Some((&identity.receiver, identity.arguments.as_slice())),
@@ -1718,6 +1729,7 @@ impl PlanRules for CheckedPlanReader<'_> {
             .zip(values)
             .and_then(|(operation, (receiver, arguments))| {
                 Some((
+                    delay,
                     operation,
                     Some(receiver.clone()),
                     arguments
