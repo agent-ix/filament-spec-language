@@ -38,7 +38,7 @@ pub(crate) enum Halt {
     /// A kernel stop, at the node that made the call.
     Stop(Stop, ExpressionLocation),
     /// A semantic incomplete result from a collection operation.
-    FamilyIncomplete(UnavailableObservation, ExpressionLocation),
+    FamilyIncomplete(Box<UnavailableObservation>, ExpressionLocation),
     /// A backend invariant broke.
     Fault(&'static str),
 }
@@ -115,6 +115,21 @@ impl<'a> EntryFrame<'a> {
     /// Why the run stopped, if it did.
     pub(crate) fn into_halt(self) -> Option<Halt> {
         self.halt
+    }
+
+    fn finish_entry(&mut self, status: u32) -> Result<Status, EntryRefusal> {
+        let exit_frame_depth = self.state.frame_depth;
+        if let Err(invariant) = self.state.unwind_calls() {
+            self.halt = Some(Halt::Fault(invariant.invariant()));
+            self.failed = 1;
+            return Err(EntryRefusal::Status);
+        }
+        self.exit_frame_depth = exit_frame_depth;
+        match status {
+            0 => Ok(Status::Completed),
+            1 => Ok(Status::Stopped),
+            _ => Err(EntryRefusal::Status),
+        }
     }
 
     pub(crate) fn peak_live_occurrences(&self) -> u64 {
@@ -435,17 +450,184 @@ impl Entry {
         let function: extern "C" fn(*const c_void) -> u32 =
             unsafe { std::mem::transmute(self.address) };
         let status = function(std::ptr::from_mut(frame).cast_const().cast());
-        let exit_frame_depth = frame.state.frame_depth;
-        if let Err(invariant) = frame.state.unwind_calls() {
-            frame.halt = Some(Halt::Fault(invariant.invariant()));
+        frame.finish_entry(status)
+    }
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::*;
+    use crate::translate::{OpKind, Repr};
+    use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
+    use filament_exact::{Cancel, CancelCause, ScalarLimits};
+    use filament_semantic_value::catalog::InternalFault;
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use filament_semantic_value::location::ExpressionOwner;
+    use filament_semantic_value::value_path::{
+        InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
+        ValuePathStep, ValuePathSubject,
+    };
+    use fsl_eval::value::S6aRewardEvaluator;
+    use fsl_semantics::check::PackageDeclarations;
+
+    fn package() -> fsl_package::CheckedPackage {
+        let context = fsl_cst::ParserContext::new();
+        let parsed = fsl_cst::parse(
+            &context,
+            fsl_foundation::SourceIdentity::new("fixture", "exit"),
+            "exit.native",
+            b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction f using v(): Boolean pure { true }",
+            fsl_cst::SyntaxLimits::default(),
+        )
+        .expect("exit fixture parses");
+        assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+        let unit = fsl_forms::build_unit(&parsed).expect("exit fixture forms");
+        let declarations = PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "fixture".to_owned(),
+            unit,
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("exit fixture assembles");
+        fsl_package::CheckedPackage::link(
+            declarations
+                .check(
+                    CheckMode::Linked,
+                    CheckingLimits::default(),
+                    &S6aRewardEvaluator,
+                )
+                .expect("exit fixture checks"),
+        )
+    }
+
+    // Seeded private handoff coverage, not an end-to-end unavailable source evaluation.
+    #[test]
+    fn pending_family_incomplete_keeps_actual_unwind_and_exit_precedence() {
+        let package = package();
+        for (broken_unwind, cancelled) in [(true, true), (false, true), (false, false)] {
+            let mut meter = Meter::new(ScalarLimits {
+                integer_bits: 1024,
+                decimal_digits: 1024,
+                scale_expansion: 1024,
+                text_input_bytes: 1024,
+                text_scalars: 1024,
+                normalized_scalars: 1024,
+                unit_edges: 1024,
+                value_occurrences: 1024,
+                work_units: 1024,
+                result_units: 1024,
+                projection_bytes: 1024,
+            });
+            let mut frame = EntryFrame::new(&mut meter, &[], package.checker_record(), None, 0, 16);
+            let location = ExpressionLocation::at(ExpressionOwner::Expression, &[2, 1]);
+            let op = |kind| Op {
+                kind,
+                operands: [Repr::Register; 2],
+                location: location.clone(),
+            };
+            let index = match kernel::run(&op(OpKind::FrameStart), 0, 0, &mut frame.state) {
+                Ok(index) => index,
+                Err(_) => panic!("real frame start succeeds"),
+            };
+            assert!(kernel::run(&op(OpKind::FrameEnter), index, 0, &mut frame.state).is_ok());
+            assert_eq!(frame.state.frame_depth, 1);
+
+            let observation = ObservationIdentity {
+                authority: "fixture".to_owned(),
+                identity: "selected-observation".to_owned(),
+            };
+            let path = RuntimeValuePath {
+                observation: observation.clone(),
+                subject: ValuePathSubject::Invocation {
+                    invocation: InvocationIdentity::Observation(observation.clone()),
+                    binding: InvocationBinding::Parameter("values".to_owned()),
+                },
+                steps: vec![ValuePathStep::Field("items".to_owned())],
+            };
+            let cause = UnavailableObservation::new(3)
+                .attach_value_path::<std::convert::Infallible>(path, 7, &mut |_| Ok(()))
+                .unwrap_or_else(|_| panic!("fixture path is funded"));
+            let cause = Box::new(cause);
+            let original_pointer = cause.as_ref() as *const UnavailableObservation;
+            frame.halt = Some(Halt::FamilyIncomplete(cause, location.clone()));
             frame.failed = 1;
-            return Err(EntryRefusal::Status);
-        }
-        frame.exit_frame_depth = exit_frame_depth;
-        match status {
-            0 => Ok(Status::Completed),
-            1 => Ok(Status::Stopped),
-            _ => Err(EntryRefusal::Status),
+            if broken_unwind {
+                // Keep the real live frame, breaking only the depth it must decrement.
+                frame.state.frame_depth = 0;
+            }
+            let cancel = Cancel::new();
+            if cancelled {
+                cancel.cancel(CancelCause::Requested);
+                assert!(cancel.poll());
+            }
+            let status = frame.finish_entry(1);
+            if broken_unwind {
+                assert_eq!(status, Err(EntryRefusal::Status));
+                assert!(matches!(
+                    frame.halt.as_ref(),
+                    Some(Halt::Fault("jit-frame-depth-does-not-underflow"))
+                ));
+            } else {
+                assert_eq!(status, Ok(Status::Stopped));
+                assert_eq!(
+                    frame.state.frame_depth, 0,
+                    "actual unwind releases the activation"
+                );
+            }
+            let losses = frame.losses().to_vec();
+            let peak = frame.peak_live_occurrences();
+            let depth = frame.frame_depth();
+            let halt = frame.into_halt();
+            let result = crate::prepared::finish_evaluation(
+                None,
+                losses,
+                peak,
+                depth,
+                (status, halt),
+                &cancel,
+            );
+            match (broken_unwind, cancelled, result) {
+                (true, true, Err(CallFailure::Fault(fault))) => assert_eq!(
+                    fault,
+                    InternalFault::new("FR-568", "jit-entry-status-out-of-range"),
+                    "actual unwind fault wins over both pending family and tripped cancellation",
+                ),
+                (false, true, Err(CallFailure::Cancelled(cause))) => {
+                    assert_eq!(cause, CancelCause::Requested);
+                }
+                (false, false, Ok(evaluation)) => {
+                    assert_eq!(evaluation.location, Some(location));
+                    assert_eq!(
+                        evaluation.frame_depth, 1,
+                        "retains depth at the actual exit"
+                    );
+                    assert_eq!(evaluation.peak_live_occurrences, 1);
+                    assert!(evaluation.losses.is_empty());
+                    let FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) =
+                        evaluation.outcome
+                    else {
+                        panic!("ordinary handoff retains the typed family incomplete");
+                    };
+                    assert!(
+                        std::ptr::eq(cause.as_ref(), original_pointer),
+                        "the same box reaches the result"
+                    );
+                    assert_eq!(cause.index(), 3);
+                    let path = cause.value_path().expect("original source path retained");
+                    assert_eq!(path.observation, observation);
+                    assert!(matches!(&path.subject, ValuePathSubject::Invocation {
+                        invocation: InvocationIdentity::Observation(found),
+                        binding: InvocationBinding::Parameter(name),
+                    } if found == &observation && name == "values"));
+                    assert!(
+                        matches!(&path.steps[..], [ValuePathStep::Field(name), ValuePathStep::Index(7)] if name == "items")
+                    );
+                }
+                _ => {
+                    panic!("exit precedence differs for seeded case ({broken_unwind}, {cancelled})")
+                }
+            }
         }
     }
 }
