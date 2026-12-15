@@ -18,6 +18,12 @@ const PICK: &str = "language \"ix:native\" edition \"1-draft\";\n\
      type Digit = Int[0, 9];\n\
      synthesis Pick using v grammar Digit domain Digit satisfies { Pick * Pick = 49 };\n";
 
+const CONTEXT_BOUND: &str = "language \"ix:native\" edition \"1-draft\";\n\
+     profile v = \"filament.model.complete/v1\";\n\
+     model Config = \"example/config-version\";\n\
+     bound HistoryBound on Config::config_history [2]\n\
+     invariant ContextBound using v on Config::ConfigVersion at current { true }\n";
+
 #[path = "../../examples/config-version/spine_unit.rs"]
 mod config_version_seed;
 
@@ -158,6 +164,72 @@ fn a_config_version_file_call_preserves_the_source_refusal() {
     );
     assert_eq!(
         package_value["details"]["parameter"], source_value["details"]["parameter"],
+        "{package_value}"
+    );
+}
+
+/// FR-380-AC-7: the authored bound applies to a clause's context population
+/// even when its body has no `reaches`. Source and emitted, strictly read
+/// package routes must both refuse three objects against the maximum of two.
+#[test]
+#[trace("TC-1054", "FR-380-AC-7")]
+fn a_context_population_bound_is_preserved_without_reachability() {
+    use crate::support::config_version_spine::{spine, Case};
+
+    let directory = tempfile::tempdir().unwrap();
+    spine::write(directory.path(), Case::Healthy).unwrap();
+    let snapshot_path = directory.path().join("spine-snapshot.json");
+    let mut snapshot: Value =
+        serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+    let objects = snapshot["populations"][0]["objects"]
+        .as_array_mut()
+        .unwrap();
+    let mut third = objects[0].clone();
+    third["key"] = json!("third");
+    third["fields"]["versionNumber"] = json!({"integer": "3"});
+    objects.push(third);
+    std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+
+    let models = json!([{"format": "semantic-ir/2.0.0", "source": {
+        "file": "spine-model.semantic-ir.json", "authority": "agent-ix",
+        "identity": "ix://example/config-version/spine/model", "document": "ConfigVersion",
+        "formal_revision": 1
+    }}]);
+    let clause = json!({
+        "selection": {"clause": {"name": "ContextBound", "observation": "current",
+            "self": {"population": "ix://example/config-version/config_history", "key": "root"},
+            "anchor": {"kind": "handler", "name": "validate"}}},
+        "observations": {"current": "spine-snapshot.json"}
+    });
+    let source_request = json!({"models": models, "program": {"source": source("unit.native")},
+        "clause": clause});
+    std::fs::write(directory.path().join("unit.native"), CONTEXT_BOUND).unwrap();
+    let (source_exit, source_value) = run(directory.path(), source_request);
+    assert_eq!(source_exit, 20, "source route: {source_value}");
+    assert_eq!(
+        source_value["disposition"]["outcome"]["code"],
+        "cardinality_out_of_bound",
+        "{source_value}"
+    );
+    assert_eq!(
+        source_value["disposition"]["outcome"]["cause"],
+        "above-maximum",
+        "{source_value}"
+    );
+
+    compile(directory.path(), CONTEXT_BOUND, json!({"models": models}));
+    let package_request = json!({"models": models, "package": {"directory": "handoff"},
+        "clause": clause});
+    let (package_exit, package_value) = run(directory.path(), package_request);
+    assert_eq!(package_exit, source_exit, "package route: {package_value}");
+    assert_eq!(
+        package_value["disposition"]["outcome"]["code"],
+        source_value["disposition"]["outcome"]["code"],
+        "{package_value}"
+    );
+    assert_eq!(
+        package_value["disposition"]["outcome"]["cause"],
+        source_value["disposition"]["outcome"]["cause"],
         "{package_value}"
     );
 }
