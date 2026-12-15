@@ -1366,7 +1366,6 @@ fn a_partial_order_run_a_limit_stops_settles_as_incomplete() {
 /// none is without it.
 #[trace("TC-576")]
 #[test]
-#[ignore = "QSL-4351: post-alpha partial-order visibility qualification remains deferred"]
 fn a_state_constraint_makes_the_transitions_it_reads_visible() {
     let shape = Shape {
         symmetric: false,
@@ -1428,21 +1427,40 @@ fn a_state_constraint_makes_the_transitions_it_reads_visible() {
     };
     let with_partial_order = constrained(true);
     let without_partial_order = constrained(false);
-    let (
-        ModelCheckOutcome::HoldsReduced {
-            reductions: with_reductions,
-            stats: with_stats,
-        },
-        ModelCheckOutcome::HoldsReduced {
-            reductions: without_reductions,
-            stats: without_stats,
-        },
-    ) = (with_partial_order, without_partial_order)
-    else {
-        panic!("the all-visible constrained runs both complete without a counterexample");
+    for outcome in [&with_partial_order, &without_partial_order] {
+        let ModelCheckOutcome::Reduction {
+            cause:
+                ReductionCause::ConstraintReached {
+                    boundary_states: 12,
+                },
+            stats,
+        } = outcome
+        else {
+            panic!("expected the twelve-state constraint boundary, got {outcome:?}");
+        };
+        assert_eq!((stats.product_states, stats.product_edges), (20, 24));
+    }
+    assert_eq!(with_partial_order.stats(), without_partial_order.stats());
+
+    // The frontier excludes the real deadlock, which takes all nine bumps.
+    let plain = world
+        .run(
+            None,
+            vec![],
+            Reductions::default(),
+            None,
+            ModelCheckLimits::default(),
+        )
+        .expect("checks");
+    let ModelCheckOutcome::Violated { counterexample, .. } = &plain else {
+        panic!("expected the unconstrained deadlock, got {plain:?}");
     };
-    assert_eq!(with_reductions, without_reductions);
-    assert_eq!(with_stats, without_stats);
+    assert_eq!(counterexample.kind, CounterexampleKind::Deadlock);
+    assert_eq!(counterexample.prefix.len(), 9);
+    assert_eq!(
+        world.positions(counterexample).last().map(values),
+        Some((3, 3, 3))
+    );
 }
 
 /// FSpec FR-383's pure-call rule reads the arguments and callee body. `Noop`
