@@ -14,7 +14,7 @@ Verify FR-345's comparison as a pure function over every (`R`, `C`) class
 pair, and its report for a regression and a prohibited parent, over compile
 results produced by spine `compile`.
 
-Scope: FR-345-AC-1 to FR-345-AC-3.
+Scope: FR-345-AC-1 to FR-345-AC-3 and FR-345-AC-16.
 
 ## Test Procedure
 
@@ -29,6 +29,11 @@ Scope: FR-345-AC-1 to FR-345-AC-3.
 3. Take as the parent side a refusal whose every cause is
    `unsupported_construct`/`declaration-form` (`prohibited`) and as the
    child an admitted compile. Compare.
+4. At the class-comparison seam, check these four controls: typed-refused
+   parent with prohibited child; typed-refused parent with implementation-gap
+   child; implementation-gap parent with admitted child; and
+   profile-prohibited parent with admitted child. Derive the implementation-gap
+   class from FR-341's `not-yet-implemented` or `unsupported_projection` causes.
 
 Tag the tests `#[trace("TC-867", "FR-345-AC-n")]`.
 
@@ -38,3 +43,6 @@ Tag the tests `#[trace("TC-867", "FR-345-AC-n")]`.
 - Step 2: `regression` naming both `RawSourceRef`s, both edge identities and
   the parent's `ill_typed` code; verdict violation, exit 10.
 - Step 3: `not applicable`.
+- Step 4: the four results are `regression` (exit 10),
+  `unresolved (unsupported)` (exit 21), `unresolved (unsupported)` (exit 21),
+  and `not applicable` (exit 0), respectively.

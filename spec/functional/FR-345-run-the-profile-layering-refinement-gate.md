@@ -104,12 +104,20 @@ entry or empty corpus, all passed to FR-344's report.
 | --- | --- | --- |
 | `tool failure` | any | `tool failure` |
 | any | `tool failure` | `tool failure` |
+| `unsupported` | any | `unresolved (unsupported)` |
 | `refused` | `refused` | `holds`, reporting both sides' codes |
 | `refused` | `admitted` or `prohibited` | `regression` |
 | `refused` | `unsupported` | `unresolved (unsupported)` |
 | `refused` | `incomplete` | `unresolved (incomplete)` |
 | `incomplete` | any | `unresolved (incomplete)` |
 | otherwise | any | `not applicable` |
+
+A parent implementation gap (`not-yet-implemented` or
+`unsupported_projection`, classified by FR-341 as `unsupported`) leaves the
+parent refusal unknown, so the case is `unresolved (unsupported)`, with the
+unsupported verdict and exit 21. A child implementation gap under a typed
+parent refusal has the same unresolved result. Only a profile prohibition is
+not applicable; it is a decided parent refusal that the child need not preserve.
 
 - For each `witness` entry the unit admits, the gate SHALL take the
   registry's FSpec FR-290 candidate set for the layer's `witness_request`
@@ -226,6 +234,7 @@ entry or empty corpus, all passed to FR-344's report.
 | FR-345-AC-13 | The make target's test-only CLI seam rejects a child result unless its exit code is 21 and its report satisfies AC-9; it rejects a report with a missing layer result and child exit codes 0, 1 and 10. | Test (TC-868) |
 | FR-345-AC-14 | Given the bytes of `examples/config-version/model.semantic-ir.json`, `fsl_qualification::refinement::layering::generate_corpus` writes the whole real corpus, and every unit over that model names the model's package identity and version; after the model file's package version is edited, generating the corpus again from the edited bytes, through `xtask refinement generate-layering`, gives units that carry the edited version. Neither run reads another file. | Test (TC-868) |
 | FR-345-AC-15 | The Makefile's `CI_CHECKS` list contains `refinement-layering`, and `make refinement-layering` exits 0 over the generated real corpus when the CLI exits 21 with the FR-345-AC-9 report. | Test (TC-2108) |
+| FR-345-AC-16 | The comparison returns `regression` (exit 10) for a typed-refused parent and prohibited child; `unresolved (unsupported)` (exit 21) for a typed-refused parent and implementation-gap child; `unresolved (unsupported)` (exit 21) for an implementation-gap parent and admitted child; and `not applicable` (exit 0) for a profile-prohibited parent and admitted child. | Test (TC-867) |
 
 ## Dependencies
 
