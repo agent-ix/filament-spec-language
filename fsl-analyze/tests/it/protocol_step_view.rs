@@ -4,7 +4,9 @@
 
 use crate::fill::CellStarts as _;
 use filament_semantic_value::memory::MemoryModelName;
-use fsl_analyze::protocol_analysis::protocol_step_view;
+use fsl_analyze::protocol_analysis::{
+    protocol_refinement_view, protocol_step_view, ProtocolRefinementView,
+};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{StepKind, Unsupported};
 use fsl_replay::protocol_analysis::{AssessedRoot, RealizabilityCounterexample};
@@ -23,6 +25,8 @@ use crate::fill;
 use crate::protocol_projection::{admitted, clause, root as assessed_root};
 use crate::protocol_realizability::{refuted, worked, Fixture, CANCELLED, PICK};
 use crate::weak_memory_support::{load, select, store, Case};
+
+mod refinement;
 
 const LIMIT: usize = 4096;
 
@@ -67,10 +71,23 @@ fn steps(fixture: &Fixture) -> ProtocolSteps {
 }
 
 fn unsupported(fixture: &Fixture) -> Vec<UnsteppedConstruct> {
-    match view(fixture, LIMIT).expect("the view is built") {
+    let exact = match view(fixture, LIMIT).expect("the view is built") {
         ProtocolStepView::Unsupported(found) => found,
         ProtocolStepView::Steps(steps) => panic!("expected unsupported: {steps:?}"),
-    }
+    };
+    let projected = protocol_refinement_view(
+        &fixture.admitted,
+        &clause(&fixture.admitted),
+        &fixture.subject(),
+        &[],
+        LIMIT,
+    )
+    .expect("the unsupported constructs are returned");
+    let ProtocolRefinementView::Unsupported(found) = projected else {
+        panic!("an unsupported protocol returned a graph");
+    };
+    assert_eq!(found, exact);
+    exact
 }
 
 /// TC-1422 step 1: each step is labelled with its kind, control node,
@@ -175,7 +192,7 @@ fn the_view_carries_final_states_and_assumptions() {
 
 /// TC-1422 step 3: a protocol `fsl-eval` steps only up to a bound, or not at
 /// all, is returned as its constructs with no steps.
-#[trace("TC-1422", "FR-578-AC-3")]
+#[trace("TC-1422", "FR-578-AC-3", "FR-578-AC-8")]
 #[test]
 fn unsupported_and_dynamic_protocols_have_no_steps() {
     let each = Fixture::activated(
@@ -334,7 +351,7 @@ fn the_refinement_witness_reader_refuses_repairs() {
 
 /// TC-1422 step 5: a reached state with an undetermined finding, a state a
 /// method bound cut, and a step whose control shares its name are refused.
-#[trace("TC-1422", "FR-578-AC-7")]
+#[trace("TC-1422", "FR-578-AC-7", "FR-578-AC-8")]
 #[test]
 fn undetermined_cut_and_unnamed_steps_refuse_the_view() {
     // The attempt's binder constraint divides by zero at `c.v = 2`.
@@ -358,6 +375,10 @@ fn undetermined_cut_and_unnamed_steps_refuse_the_view() {
         matches!(undefined, Err(StepViewRefusal::Undetermined(StateIndex(0)))),
         "{undefined:?}"
     );
+    assert!(matches!(
+        protocol_refinement_view(&package, &clause(&package), &subject, &[], LIMIT),
+        Err(StepViewRefusal::Undetermined(StateIndex(0)))
+    ));
 
     // Five relaxed stores in one thread overflow the default store buffer
     // of four under `tso`.
@@ -365,6 +386,10 @@ fn undetermined_cut_and_unnamed_steps_refuse_the_view() {
     let tso = [select("SB::Both", MemoryModelName::Tso)];
     let cut = protocol_step_view(&package, &clause(&package), &case.subject(&tso), LIMIT);
     assert!(matches!(cut, Err(StepViewRefusal::Cut(_))), "{cut:?}");
+    assert!(matches!(
+        protocol_refinement_view(&package, &clause(&package), &case.subject(&tso), &[], LIMIT),
+        Err(StepViewRefusal::Cut(_))
+    ));
 
     let twin = worked(
         "exactly-once-premise",
@@ -378,4 +403,8 @@ fn undetermined_cut_and_unnamed_steps_refuse_the_view() {
         matches!(&unnamed, Err(StepViewRefusal::UnnamedNode(path)) if path.ends_with("Twin")),
         "{unnamed:?}"
     );
+    assert!(matches!(
+        protocol_refinement_view(&twin.admitted, &clause(&twin.admitted), &twin.subject(), &[], LIMIT),
+        Err(StepViewRefusal::UnnamedNode(path)) if path.ends_with("Twin")
+    ));
 }

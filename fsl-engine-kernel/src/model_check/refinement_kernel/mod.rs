@@ -34,6 +34,10 @@ pub use step::{
     check_protocol_state_relations, check_protocol_step_with_transition_limit, check_step,
     check_step_for_model, ClosureSearch,
 };
+pub use step_view::projected::{
+    refinement_view_over, ConcreteRefinementRun, ProtocolRefinementGraph, ProtocolRefinementView,
+    RefinementEdge, RefinementLabel, RefinementPathError,
+};
 pub use step_view::step_view_over;
 #[cfg(feature = "test-support")]
 pub use subject::open_protocol_systems;
