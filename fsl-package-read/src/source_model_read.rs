@@ -623,6 +623,7 @@ impl BarePackage<'_> {
         self.source_model_inputs_native(budget, cancel, keys)
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     #[cfg(not(feature = "test-support"))]
     pub(crate) fn source_model_inputs_with_native_budget(
         &self,
@@ -633,6 +634,7 @@ impl BarePackage<'_> {
         self.source_model_inputs_native(budget, cancel, keys)
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn source_model_inputs_native(
         &self,
         budget: Option<&mut NativeJoinBudget>,
