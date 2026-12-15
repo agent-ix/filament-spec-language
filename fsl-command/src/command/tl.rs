@@ -348,14 +348,16 @@ pub(super) fn lower_over_package(
             }
         };
     fsl_analyze::tl_adapter::lower_package_clause(
-        bare,
-        &lowering.clause,
-        profile,
-        observed.positions.as_ref(),
-        observed.behaviours.as_ref(),
-        lowering.correspondence,
-        &AtomMapping::default(),
-        trace_form(lowering),
+        fsl_analyze::tl_adapter::LowerPackageClauseRequest {
+            bare,
+            name: &lowering.clause,
+            profile,
+            positions: observed.positions.as_ref(),
+            behaviours: observed.behaviours.as_ref(),
+            named: lowering.correspondence,
+            mapping: &AtomMapping::default(),
+            form: trace_form(lowering),
+        },
     )
     .map_err(tl_cause)
     .map(PackageLowered::Record)
