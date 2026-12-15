@@ -315,8 +315,8 @@ pub(crate) struct EnabledReader {
 /// EN-1's enabled classification for one reachable protocol state.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StateWeakAccesses {
-    attempts: BTreeMap<ThreadAttempt, WeakAttempt>,
-    shared: BTreeSet<Location>,
+    pub(super) attempts: BTreeMap<ThreadAttempt, WeakAttempt>,
+    pub(super) shared: BTreeSet<Location>,
     cells: BTreeMap<Location, Cell>,
     readers: Vec<(String, BTreeSet<Location>)>,
 }
@@ -473,23 +473,44 @@ impl WeakAccesses {
         self.cells.get(location)
     }
 
-    /// The shared locations some attempt of a weak `parallel` loads or
-    /// stores with no `ordering`, a non-atomic access (ADR-025 MA-2): the
-    /// locations that carry a race summary (DR-3). A subject with none has
-    /// no race-freedom item (DR-4).
+    /// Unordered load or store candidates for race summaries and item
+    /// selection. A single location can remain shared when the other
+    /// potential conflicts of a multi-location footprint are disabled.
     pub fn non_atomic(&self) -> BTreeSet<Location> {
-        self.attempts
+        let mut candidates = BTreeSet::new();
+        for instance in self
+            .attempts
             .values()
             .filter(|attempt| attempt.ordering.is_none())
             .flat_map(|attempt| &attempt.instances)
-            .filter_map(|instance| match &instance.access {
+        {
+            match &instance.access {
                 InstanceAccess::Access {
                     class: AccessClass::Load | AccessClass::Store,
                     location: Some(location),
-                } => Some(location.clone()),
-                _ => None,
-            })
-            .collect()
+                } => {
+                    candidates.insert(location.clone());
+                }
+                InstanceAccess::Shape {
+                    locations,
+                    reads,
+                    writes,
+                } => {
+                    // classify_instance projects both sorted lists from the same
+                    // ordered location set. A read and write together stay RMW.
+                    for location in locations {
+                        if matches!(location, Location::Field { .. })
+                            && (reads.binary_search(location).is_ok()
+                                != writes.binary_search(location).is_ok())
+                        {
+                            candidates.insert(location.clone());
+                        }
+                    }
+                }
+                InstanceAccess::Access { .. } => {}
+            }
+        }
+        candidates
     }
 }
 
@@ -615,11 +636,12 @@ pub(super) fn cell_unchanged(
 
 /// Which EN-1 footprint set to derive (ADR-025 MA-1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ClassificationMode {
-    /// Guard-agnostic footprints that reserve memory-model backing.
+pub enum ClassificationMode {
+    /// All candidate footprints for item selection and memory-model backing.
     Potential,
-    /// Applications enabled in the supplied model observation.
-    Enabled,
+    /// Initial applications satisfying selected operation contracts, for
+    /// legacy warning advice. This does not test protocol predicates.
+    Contracted,
 }
 
 /// The refusal a stop of EN-1's classification over an initial state is: a
@@ -839,7 +861,7 @@ fn classify_with(
             ClassificationMode::Potential => model
                 .attempt_identities(initial, &operation)
                 .map_err(classification_stop)?,
-            ClassificationMode::Enabled => {
+            ClassificationMode::Contracted => {
                 let selected = |clause| attempt.contracts.contains(&clause);
                 model
                     .apply_operation(initial, &operation, &selected, &mut model.budget())
@@ -2078,6 +2100,47 @@ mod tests {
                 node: format!("f{location}"),
             },
         }
+    }
+
+    #[test]
+    fn candidate_locations_keep_plain_sides_of_a_multi_location_footprint() {
+        let location = |field: &str| Location::Field {
+            object: filament_exact::ObjectReference::new(
+                crate::test_ids::universe_id(b"cells"),
+                crate::test_ids::effective_id(b"Cell"),
+                filament_exact::ObjectId::new("x").expect("object key"),
+            ),
+            field: DeclarationKey {
+                package: "cells".to_owned(),
+                node: field.to_owned(),
+            },
+        };
+        let (load, store, rmw) = (location("a"), location("b"), location("c"));
+        let mut tree = Tree::default();
+        let node = tree.attempt(None, &[(AccessClass::Rmw, Some(0))]);
+        assert!(tree.accesses.non_atomic().is_empty());
+        for (ordering, expected) in [
+            (None, BTreeSet::from([load.clone(), store.clone()])),
+            (Some(AccessOrdering::Relaxed), BTreeSet::new()),
+        ] {
+            let attempt = tree.accesses.attempts.get_mut(&node).unwrap();
+            attempt.ordering = ordering;
+            attempt.instances[0].access = InstanceAccess::Shape {
+                locations: vec![load.clone(), store.clone(), rmw.clone()],
+                reads: vec![load.clone(), rmw.clone()],
+                writes: vec![store.clone(), rmw.clone()],
+            };
+            assert_eq!(tree.accesses.non_atomic(), expected);
+        }
+        let attempt = tree.accesses.attempts.get_mut(&node).unwrap();
+        attempt.ordering = None;
+        let both = vec![load, store];
+        attempt.instances[0].access = InstanceAccess::Shape {
+            locations: both.clone(),
+            reads: both.clone(),
+            writes: both,
+        };
+        assert!(tree.accesses.non_atomic().is_empty());
     }
 
     struct Rng(u64);

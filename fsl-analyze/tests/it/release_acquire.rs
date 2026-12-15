@@ -1759,16 +1759,6 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                                     &selected,
                                 )
                                 .expect("the same admitted package protocol");
-                            let filament_exact::ValueType::Reference(object_type) =
-                                &program.over_type
-                            else {
-                                panic!("the native fixture has reference over input");
-                            };
-                            let over = Value::Reference(
-                                retained
-                                    .written_reference(object_type.clone(), &subject.over)
-                                    .expect("the original admitted over reference"),
-                            );
                             let capacities =
                                 fsl_eval::simulation::protocol::Capacities::admit_input(
                                     &package_input,
@@ -1779,8 +1769,8 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                             fsl_eval::simulation::protocol::classify_package_accesses(
                                 retained,
                                 &program,
-                                &over,
-                                false,
+                                &subject.over,
+                                fsl_eval::simulation::protocol::ClassificationMode::Contracted,
                                 &capacities,
                             )
                             .expect("repeat the same native package classification")
@@ -1791,6 +1781,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                                 &subject.memory,
                                 &subject.over,
                                 &subject.capacities,
+                                fsl_eval::simulation::protocol::ClassificationMode::Contracted,
                             )
                             .expect("repeat the same native source classification")
                         };

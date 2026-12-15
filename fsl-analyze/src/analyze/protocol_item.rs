@@ -19,7 +19,7 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
 };
-use fsl_eval::simulation::protocol::{classify_accesses, ResolvedMemory};
+use fsl_eval::simulation::protocol::{classify_accesses, ClassificationMode, ResolvedMemory};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -171,7 +171,7 @@ pub(crate) fn subject_of<'a>(
     )
 }
 
-/// Whether the protocol subject `protocol` binds has a non-atomic shared
+/// Whether the protocol subject `protocol` binds has a candidate non-atomic shared
 /// access (ADR-025 MA-2): the condition under which its race-freedom item is
 /// derived (FR-224). A subject EN-1 cannot classify derives none.
 pub(super) fn has_non_atomic_access(
@@ -198,8 +198,59 @@ pub(super) fn has_non_atomic_access(
     )) else {
         return false;
     };
-    classify_accesses(&model, checked, &memory, &over, &protocol.capacities)
-        .is_ok_and(|accesses| !accesses.non_atomic().is_empty())
+    classify_accesses(
+        &model,
+        checked,
+        &memory,
+        &over,
+        &protocol.capacities,
+        ClassificationMode::Potential,
+    )
+    .is_ok_and(|accesses| !accesses.non_atomic().is_empty())
+}
+
+/// Use the admitted binding and its resolved memory without constructing a
+/// runtime system or applying operation contracts at the first observation.
+pub(super) fn package_race_candidate<'a>(
+    input: &ModelCheckInput<'a>,
+    binding: &SubjectBinding<'a>,
+    limits: &AnalyzeLimits,
+    protocol: &ProtocolBinding,
+) -> Option<bool> {
+    use fsl_eval::simulation::model::ProtocolDefinition;
+    use fsl_eval::simulation::protocol::{Capacities, PackageProtocolProgram};
+
+    if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
+        return Some(false);
+    }
+    let over = over_instance(binding, protocol.over.as_ref()?);
+    let selected = subject_of(
+        input,
+        binding,
+        limits,
+        super::DEFAULT_CLAUSE_MAX_CANDIDATES,
+        protocol,
+        &over,
+    )
+    .ok()?;
+    let model = ModelSystem::new(selected.model.simulation.clone()).ok()?;
+    let input = &selected.model.simulation.input;
+    let ProtocolDefinition::Package(form) = input.protocol_definition(&selected.protocol)? else {
+        return None;
+    };
+    let program =
+        PackageProtocolProgram::with_memory(input, *form, selected.memory.clone()).ok()?;
+    let capacities =
+        Capacities::admit_input(input, &selected.protocol, &selected.capacities).ok()?;
+    let candidates = fsl_eval::simulation::protocol::classify_package_accesses(
+        &model,
+        &program,
+        &selected.over,
+        ClassificationMode::Potential,
+        &capacities,
+    )
+    .ok()?;
+    Some(!candidates.non_atomic().is_empty())
 }
 
 /// The `temporal-satisfaction` item that decides the claim at `claim` over

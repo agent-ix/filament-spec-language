@@ -72,22 +72,8 @@ impl Case {
     /// fixture chooses an explicit diagnostic grant separate from verdict work.
     pub(crate) fn diagnostic_terminal<'s>(
         &'s self,
-        subject: impl FnMut() -> ProtocolSubject<'s>,
-        work_units: u64,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> (
-        fsl_replay::TerminalRecord,
-        fsl_foundation::budget::DiagnosticGrant,
-        bool,
-    ) {
-        self.diagnostic_terminal_with_limits(subject, work_units, 1_073_741_824, output_owner)
-    }
-
-    pub(crate) fn diagnostic_terminal_with_limits<'s>(
-        &'s self,
         mut subject: impl FnMut() -> ProtocolSubject<'s>,
         work_units: u64,
-        retained_bytes: u64,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> (
         fsl_replay::TerminalRecord,
@@ -114,7 +100,7 @@ impl Case {
             .any(|parallel| parallel.model == MemoryModelName::Ra);
         let cancel = Cancel::new();
         let grant = DiagnosticGrant {
-            retained_bytes,
+            retained_bytes: 1_073_741_824,
             scalar_limits: filament_exact::ScalarLimits {
                 integer_bits: 1_048_576,
                 decimal_digits: 1_048_576,
@@ -417,7 +403,7 @@ impl Case {
         subject
     }
 
-    /// EN-1's classification of `SB` under `selection`.
+    /// The applications selected by the operation contracts of `SB`.
     pub(crate) fn accesses(&self, selection: &[MemorySelection]) -> WeakAccesses {
         let subject = self.subject(selection);
         let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
@@ -428,6 +414,7 @@ impl Case {
             &subject.memory,
             &subject.over,
             &subject.capacities,
+            fsl_eval::simulation::protocol::ClassificationMode::Contracted,
         )
         .expect("classifies")
     }

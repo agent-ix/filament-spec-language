@@ -495,7 +495,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                         path: child,
                                         node: reader,
                                         locations: self
-                                            .initial_enabled
+                                            .potential
                                             .node_reads(self.program.text(reader)?)
                                             .iter()
                                             .cloned()
@@ -684,7 +684,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             path: path.clone(),
                             node,
                             locations: self
-                                .initial_enabled
+                                .potential
                                 .node_reads(self.program.text(node)?)
                                 .iter()
                                 .cloned()

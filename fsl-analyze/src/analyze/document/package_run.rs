@@ -5282,7 +5282,18 @@ fn append_protocol_defaults(
             super::ItemKindSelection::DeadlockFreedom,
         ));
     }
-    if package_non_atomic_access(view, binding, subject, limits) {
+    let has_race_candidate = || {
+        let input =
+            PackageModelInput::of(view, binding.packages, limits.subject.normalization).ok()?;
+        let protocol = protocol_binding(subject, &input).ok()??;
+        super::super::protocol_item::package_race_candidate(
+            &input.input(),
+            binding,
+            limits,
+            &protocol,
+        )
+    };
+    if has_race_candidate().unwrap_or(false) {
         items.push(derived(
             protocol.to_owned(),
             super::ItemKindSelection::RaceFreedom,
@@ -5310,56 +5321,6 @@ fn append_protocol_defaults(
         }
     }
     Ok(())
-}
-
-/// Use the same enabled-access classifier that decides native protocol items.
-fn package_non_atomic_access(
-    view: &BarePackage<'_>,
-    binding: &SubjectBinding<'_>,
-    subject: &SubjectSelection,
-    limits: &AnalyzeLimits,
-) -> bool {
-    use fsl_eval::simulation::model::ModelSystem;
-    use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, SubjectMemory};
-
-    let classify = || {
-        let input =
-            PackageModelInput::of(view, binding.packages, limits.subject.normalization).ok()?;
-        let protocol = protocol_binding(subject, &input).ok()??;
-        if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
-            return Some(false);
-        }
-        let over = super::super::protocol_item::over_instance(binding, protocol.over.as_ref()?);
-        let selected = super::super::protocol_item::subject_of(
-            &input.input(),
-            binding,
-            limits,
-            super::super::DEFAULT_CLAUSE_MAX_CANDIDATES,
-            &protocol,
-            &over,
-        )
-        .ok()?;
-        let model = ModelSystem::new(selected.model.simulation.clone()).ok()?;
-        let non_atomic = match SubjectMemory::of(&selected.memory, None, None) {
-            SubjectMemory::Sc => !ProtocolSystem::new_package(model, &selected, Sc)
-                .ok()?
-                .weak_accesses()
-                .non_atomic()
-                .is_empty(),
-            SubjectMemory::Tso(memory) => !ProtocolSystem::new_package(model, &selected, memory)
-                .ok()?
-                .weak_accesses()
-                .non_atomic()
-                .is_empty(),
-            SubjectMemory::Ra(memory) => !ProtocolSystem::new_package(model, &selected, memory)
-                .ok()?
-                .weak_accesses()
-                .non_atomic()
-                .is_empty(),
-        };
-        Some(non_atomic)
-    };
-    classify().unwrap_or(false)
 }
 
 /// Whether the model `identity` declares `terminal any`, which opts its
