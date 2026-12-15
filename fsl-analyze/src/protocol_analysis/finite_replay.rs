@@ -419,6 +419,14 @@ pub(crate) fn replay_trace(
     })
 }
 
+/// Original output, cancellation, acquisition and fallback letters for replay.
+struct PackageRefutationInputs<'output, 'cancel, 'acquisition, 'source, 'letters> {
+    output_owner: &'output mut fsl_foundation::budget::OutputAdmission,
+    cancel: &'cancel filament_exact::Cancel,
+    acquisition: &'acquisition FiniteReplayAcquisition<'source>,
+    no_letters: &'letters dyn ModelLetters,
+}
+
 #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-941-AC-8", "FR-850-AC-2")]
 #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 fn refute_package<'a>(
@@ -426,11 +434,14 @@ fn refute_package<'a>(
     subject: ProtocolSubject<'a>,
     required: Option<&RequiredClause<'_>>,
     payload: TemporalCounterexample<ProtocolTransition>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &filament_exact::Cancel,
-    acquisition: &FiniteReplayAcquisition<'_>,
-    no_letters: &dyn ModelLetters,
+    inputs: PackageRefutationInputs<'_, '_, '_, '_, '_>,
 ) -> Result<RefutedClaim<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>> {
+    let PackageRefutationInputs {
+        output_owner,
+        cancel,
+        acquisition,
+        no_letters,
+    } = inputs;
     let model = ModelSystem::new_with_cancel(run.simulation(), cancel)
         .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?
         .with_identity_limits(run.limits.model_check.identity);
@@ -628,10 +639,12 @@ pub(crate) fn package_replay_trace<'a>(
                 subject,
                 None,
                 step.counterexample,
-                output_owner,
-                cancel,
-                acquisition,
-                no_letters,
+                PackageRefutationInputs {
+                    output_owner,
+                    cancel,
+                    acquisition,
+                    no_letters,
+                },
             )?;
             FiniteReplayReport::UndefinedStep {
                 refuted: Box::new(refuted),
@@ -647,10 +660,12 @@ pub(crate) fn package_replay_trace<'a>(
                         .deciding
                         .and_then(|index| finding.required.get(index)),
                     payload,
-                    output_owner,
-                    cancel,
-                    acquisition,
-                    no_letters,
+                    PackageRefutationInputs {
+                        output_owner,
+                        cancel,
+                        acquisition,
+                        no_letters,
+                    },
                 )?),
                 None => None,
             };

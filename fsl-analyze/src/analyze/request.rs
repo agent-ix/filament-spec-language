@@ -871,10 +871,28 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .iter()
         .map(|item| match component_runs.get(&item.item.request_index) {
             Some(component) => work(
-                component, binding, provision, item, engines, limits, None, cancel,
+                WorkEvidence {
+                    analysis: component,
+                    binding,
+                    provision,
+                    negotiated: item,
+                },
+                engines,
+                limits,
+                None,
+                cancel,
             ),
             None => work(
-                &own_run, binding, provision, item, engines, limits, shared, cancel,
+                WorkEvidence {
+                    analysis: &own_run,
+                    binding,
+                    provision,
+                    negotiated: item,
+                },
+                engines,
+                limits,
+                shared,
+                cancel,
             ),
         })
         .collect::<Vec<_>>();
@@ -1403,6 +1421,14 @@ pub(super) fn protocol_analysis_item<'a>(
     crate::protocol_analysis::realizability_item_owned(item.request_index, v2, request)
 }
 
+/// Retained request evidence used to build one negotiated work item.
+struct WorkEvidence<'a> {
+    analysis: &'a super::RunInput<'a>,
+    binding: &'a super::SubjectBinding<'a>,
+    provision: &'a SourceProvision,
+    negotiated: &'a NegotiatedItem,
+}
+
 #[implements("FSpec-FR-348-AC-3")]
 #[implements("FSpec-FR-290-AC-14")]
 #[implements("FR-940-AC-54")]
@@ -1414,15 +1440,18 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FR-1051-AC-43")]
 #[implements("FR-941-AC-15")]
 fn work<'a>(
-    analysis: &'a super::RunInput<'a>,
-    binding: &'a super::SubjectBinding<'a>,
-    provision: &'a SourceProvision,
-    negotiated: &'a NegotiatedItem,
+    evidence: WorkEvidence<'a>,
     engines: &super::Engines,
     limits: &super::AnalyzeLimits,
     shared: Option<crate::provider::Shared<'a>>,
     cancel: &filament_exact::Cancel,
 ) -> super::AnalyzeItem<'a> {
+    let WorkEvidence {
+        analysis,
+        binding,
+        provision,
+        negotiated,
+    } = evidence;
     let (package, input) = (analysis.package, &analysis.model);
     use super::AnalyzeItem;
     let item = &negotiated.item;
@@ -2428,10 +2457,12 @@ mod tests {
                     diagnostic: None,
                 };
                 let built = super::work(
-                    &analysis,
-                    &binding,
-                    &sources,
-                    &negotiated,
+                    super::WorkEvidence {
+                        analysis: &analysis,
+                        binding: &binding,
+                        provision: &sources,
+                        negotiated: &negotiated,
+                    },
                     &engines,
                     &limits,
                     None,

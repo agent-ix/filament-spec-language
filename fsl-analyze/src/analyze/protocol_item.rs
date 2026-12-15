@@ -437,10 +437,12 @@ pub(super) fn protocol_clause_item<'a>(
                 };
                 let search = limits.effective_model_check_search();
                 super::items::settle_protocol_item_with_diagnostics(
-                    index,
-                    Capability::TemporalSatisfaction,
-                    engine,
-                    actual_claim,
+                    super::items::ProtocolSettlementTarget {
+                        index,
+                        kind: Capability::TemporalSatisfaction,
+                        engine,
+                        claim: actual_claim,
+                    },
                     ProtocolItem {
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request: ProtocolCheckRequest {
@@ -462,10 +464,12 @@ pub(super) fn protocol_clause_item<'a>(
                         engines: limits.engines,
                         replay,
                     },
-                    None,
-                    &form.reductions,
-                    output_owner,
-                    cancel,
+                    super::items::ProtocolSettlementInputs {
+                        constraint: None,
+                        reductions: &form.reductions,
+                        owner: output_owner,
+                        cancel,
+                    },
                     diagnostic,
                     |report| report,
                 )

@@ -411,15 +411,19 @@ pub(super) fn run_protocol_item(
         en1::BACKEND_ID,
         move |cancel, engine, claim, diagnostic, owner| {
             settle_protocol_item_with_diagnostics(
-                index,
-                Capability::TemporalSatisfaction,
-                engine,
-                claim,
+                ProtocolSettlementTarget {
+                    index,
+                    kind: Capability::TemporalSatisfaction,
+                    engine,
+                    claim,
+                },
                 item,
-                None,
-                &fsl_route::reductions::Reductions::default(),
-                owner,
-                cancel,
+                ProtocolSettlementInputs {
+                    constraint: None,
+                    reductions: &fsl_route::reductions::Reductions::default(),
+                    owner,
+                    cancel,
+                },
                 diagnostic,
                 std::convert::identity,
             )
@@ -488,35 +492,59 @@ pub(super) fn settle_protocol_item(
     Ok(report.with_accounting(accounting))
 }
 
+/// Identity and claim borrowed by one protocol settlement.
+pub(super) struct ProtocolSettlementTarget<'engine, 'claim> {
+    pub(super) index: RequestIndex,
+    pub(super) kind: Capability,
+    pub(super) engine: &'engine super::Engine,
+    pub(super) claim: Option<&'claim OccurrenceKey>,
+}
+
+/// Borrowed selection and original controls for one protocol settlement.
+pub(crate) struct ProtocolSettlementInputs<'constraint, 'reductions, 'owner, 'cancel> {
+    pub(crate) constraint: Option<&'constraint str>,
+    pub(crate) reductions: &'reductions fsl_route::reductions::Reductions,
+    pub(crate) owner: &'owner mut OutputAdmission,
+    pub(crate) cancel: &'cancel Cancel,
+}
+
 /// Settle a protocol item through the request-wide native producer when its
 /// admitted route requires diagnostics; otherwise keep the legacy result path.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn settle_protocol_item_with_diagnostics<T>(
-    index: RequestIndex,
-    kind: Capability,
-    engine: &super::Engine,
-    claim: Option<&OccurrenceKey>,
+    target: ProtocolSettlementTarget<'_, '_>,
     item: ProtocolItem<'_>,
-    constraint: Option<&str>,
-    reductions: &fsl_route::reductions::Reductions,
-    owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    inputs: ProtocolSettlementInputs<'_, '_, '_, '_>,
     diagnostic: Option<super::DiagnosticExecution<'_>>,
     transform: T,
 ) -> Result<EngineReport, AnalyzeRefusal>
 where
     T: FnOnce(EngineReport) -> EngineReport,
 {
+    let ProtocolSettlementTarget {
+        index,
+        kind,
+        engine,
+        claim,
+    } = target;
+    let ProtocolSettlementInputs {
+        constraint,
+        reductions,
+        owner,
+        cancel,
+    } = inputs;
     let Some(diagnostic) = diagnostic else {
         return settle_protocol_item(index, item, constraint, reductions, owner, cancel)
             .map(transform);
     };
     let original = settle_protocol_item_retaining_native_with(
         item,
-        constraint,
-        reductions,
-        owner,
-        cancel,
+        ProtocolSettlementInputs {
+            constraint,
+            reductions,
+            owner,
+            cancel,
+        },
         (index, kind, engine, claim.cloned()),
         diagnostic.load_buffering,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -725,10 +753,12 @@ pub fn settle_protocol_item_retaining_native(
 ) -> Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal> {
     settle_protocol_item_retaining_native_with(
         item,
-        constraint,
-        reductions,
-        owner,
-        cancel,
+        ProtocolSettlementInputs {
+            constraint,
+            reductions,
+            owner,
+            cancel,
+        },
         context,
         diagnostics,
         identity,
@@ -742,10 +772,7 @@ pub fn settle_protocol_item_retaining_native(
 #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-621-AC-37")]
 pub(crate) fn settle_protocol_item_retaining_native_with<T>(
     item: ProtocolItem<'_>,
-    constraint: Option<&str>,
-    reductions: &fsl_route::reductions::Reductions,
-    owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    inputs: ProtocolSettlementInputs<'_, '_, '_, '_>,
     context: (
         RequestIndex,
         Capability,
@@ -759,6 +786,12 @@ pub(crate) fn settle_protocol_item_retaining_native_with<T>(
 where
     T: FnOnce(EngineReport) -> EngineReport,
 {
+    let ProtocolSettlementInputs {
+        constraint,
+        reductions,
+        owner,
+        cancel,
+    } = inputs;
     let applicable = super::diagnostics::uses_ra(&item.request.subject.memory);
     let spill = item.request.spill_memory_ceiling_bytes;
     let constraint_node = constraint.or(item.request.constraint).and_then(|name| {

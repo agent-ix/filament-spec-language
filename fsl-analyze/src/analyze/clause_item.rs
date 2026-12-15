@@ -2207,10 +2207,12 @@ impl<'a> PackageProtocolWork<'a> {
                     None => report,
                 };
                 super::items::settle_protocol_item_with_diagnostics(
-                    index,
-                    Capability::TemporalSatisfaction,
-                    engine,
-                    claim,
+                    super::items::ProtocolSettlementTarget {
+                        index,
+                        kind: Capability::TemporalSatisfaction,
+                        engine,
+                        claim,
+                    },
                     ProtocolItem {
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request,
@@ -2218,10 +2220,12 @@ impl<'a> PackageProtocolWork<'a> {
                         engines: self.limits.engines,
                         replay,
                     },
-                    None,
-                    &self.form.reductions,
-                    output_owner,
-                    cancel,
+                    super::items::ProtocolSettlementInputs {
+                        constraint: None,
+                        reductions: &self.form.reductions,
+                        owner: output_owner,
+                        cancel,
+                    },
                     diagnostic,
                     transform,
                 )
