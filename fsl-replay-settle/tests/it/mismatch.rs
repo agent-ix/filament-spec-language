@@ -8,6 +8,167 @@ use fsl_replay_settle::settle::mismatch::interface_mismatch;
 use ix_trace_rs::trace;
 
 #[test]
+#[trace("FR-289-AC-3", "FR-1030-AC-13", "FR-1051-AC-43")]
+fn component_refutation_requires_native_temporal_custody_on_both_routes() {
+    use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
+    use filament_exact::{Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::certificate::subject::vocabulary::SubjectBinding;
+    use fsl_replay_base::proof_result::TerminalValue;
+    use fsl_replay_settle::settle::composition::{
+        settle_package_component_refutation, settle_source_component_refutation,
+        ComponentRefutationRefusal,
+    };
+    use fsl_replay_settle::settle::mismatch::{
+        settle_source_declared_mismatch, PackageMismatchRefusal,
+    };
+    use fsl_replay_settle::settle::premise::PremiseDecision;
+
+    let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
+    let [composition] = fixture.source.checker_record().compositions() else {
+        panic!("one actual composition");
+    };
+    let claim = OccurrenceKey::new(
+        composition.node().clone(),
+        Origin::new(Role::new("claim"), 0),
+    );
+    let snapshots = Default::default();
+    let binding = SubjectBinding {
+        packages: &fixture.documents,
+        snapshots: &snapshots,
+        initial: Vec::new(),
+        universe_selectors: Vec::new(),
+        universes: Vec::new(),
+    };
+    let output = || {
+        OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_000_000,
+        })
+    };
+    let observed = fsl_replay_base::proof_result::TerminalRecord::from_value(
+        RequestIndex::new(37),
+        TerminalValue::Refuted,
+    );
+    let mismatch = AdmittedCompositionFixture::new(CompositionCase::MissingInterface);
+    let [declaration] = mismatch.source.checker_record().compositions() else {
+        panic!("one native mismatch");
+    };
+    let mismatch_claim = OccurrenceKey::new(
+        declaration.node().clone(),
+        Origin::new(Role::new("claim"), 0),
+    );
+    let (wrong_kind, _) = settle_source_declared_mismatch(
+        RequestIndex::new(19),
+        BackendId::new("native"),
+        &mismatch.source,
+        &mismatch_claim,
+        &mut output(),
+    )
+    .expect("genuine native declaration refutation");
+    let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
+    let bare = fixture
+        .bare(&mut budget)
+        .expect("actual original package handoff");
+    let admitted = budget.consumed();
+    for decision in [
+        PremiseDecision::observed(&observed),
+        PremiseDecision::native(&wrong_kind),
+    ] {
+        assert!(matches!(
+            settle_source_component_refutation(
+                RequestIndex::new(0),
+                BackendId::new("native"),
+                &fixture.source,
+                &claim,
+                0,
+                decision,
+                &binding,
+                &mut output()
+            ),
+            Err(ComponentRefutationRefusal::Premise)
+        ));
+        assert!(matches!(
+            settle_package_component_refutation(
+                RequestIndex::new(0),
+                BackendId::new("native"),
+                &bare,
+                &claim,
+                0,
+                decision,
+                &binding,
+                &mut budget,
+                &mut output()
+            ),
+            Err(ComponentRefutationRefusal::Premise)
+        ));
+    }
+    let mut exhausted = NativeJoinBudget::new(admitted.work, 10_000_000);
+    let bare = fixture
+        .bare(&mut exhausted)
+        .expect("the same authentic handoff fits exactly");
+    assert_eq!(exhausted.consumed().work, admitted.work);
+    assert!(exhausted.first_unpaid().is_none());
+    let mut owner = output();
+    let refused = settle_package_component_refutation(
+        RequestIndex::new(0),
+        BackendId::new("native"),
+        &bare,
+        &claim,
+        0,
+        PremiseDecision::observed(&observed),
+        &binding,
+        &mut exhausted,
+        &mut owner,
+    )
+    .unwrap_err();
+    let ComponentRefutationRefusal::Package(PackageMismatchRefusal::Native {
+        denied,
+        configured_bound,
+        locus,
+    }) = refused
+    else {
+        panic!("the actual first native read denial precedes the premise decision");
+    };
+    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+    assert_eq!(denied.amount, 1);
+    assert_eq!(configured_bound, admitted.work);
+    assert_eq!(Some(denied), exhausted.first_unpaid());
+    assert_eq!(locus, exhausted.first_unpaid_locus());
+    assert_eq!(owner.work_units(), 0);
+    assert_eq!(owner.output_bytes(), 0);
+
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 7,
+        output_bytes: 1_000_000,
+    });
+    owner.admit_work(7).unwrap();
+    assert!(matches!(
+        settle_source_component_refutation(
+            RequestIndex::new(0),
+            BackendId::new("native"),
+            &fixture.source,
+            &claim,
+            0,
+            PremiseDecision::observed(&observed),
+            &binding,
+            &mut owner
+        ),
+        Err(ComponentRefutationRefusal::Output(
+            OutputAdmissionFailure::Work {
+                limit: 7,
+                consumed: 7,
+                requested: 1
+            }
+        ))
+    ));
+    assert_eq!(owner.work_units(), 7);
+    assert_eq!(owner.output_bytes(), 0);
+}
+
+#[test]
 #[trace("FR-289-AC-3", "FR-1051-AC-43", "FSpec-FR-492-AC-13", "FR-1030-AC-13")]
 fn source_mismatch_terminal_retains_its_actual_selection_and_first_denial() {
     use filament_exact::{Origin, Role};
