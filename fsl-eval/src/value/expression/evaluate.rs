@@ -6100,6 +6100,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Population navigation and queries, and dispatch.
     #[implements("FR-063-AC-7")]
+    #[implements("FR-390-AC-11", "FR-390-AC-15", "FR-940-AC-86")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_population_and_dispatch(&mut self, node: N) -> Result<Applied, Halt> {
         let result_origins = ReferenceOrigins::default();

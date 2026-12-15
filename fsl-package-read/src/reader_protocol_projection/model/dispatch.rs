@@ -32,7 +32,7 @@ impl ReaderProtocolProjection {
     ///
     /// # Errors
     /// Returns the caller's first refused dispatch charge.
-    #[implements("FR-390-AC-41")]
+    #[implements("FR-390-AC-41", "FR-940-AC-86")]
     pub fn dispatch_selection<E>(
         &self,
         index: usize,

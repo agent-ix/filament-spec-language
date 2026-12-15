@@ -96,7 +96,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         })
     }
 
-    #[implements("FR-390-AC-41")]
+    #[implements("FR-390-AC-41", "FR-940-AC-86")]
     pub(super) fn model_operation(
         &mut self,
         id: &CheckedNodeId,
