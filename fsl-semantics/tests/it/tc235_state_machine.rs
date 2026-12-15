@@ -667,6 +667,65 @@ fn tc235_m11_state_machine_supertype_meaning_rules() {
     }
 }
 
+/// A value-type constraint named `supertypes` is a typed declaration refusal,
+/// not a reader-stopping supertype member; intake still reports unrelated
+/// declaration refusals alongside it (FR-056-AC-5).
+#[trace("FR-056-AC-5")]
+#[test]
+fn value_type_supertypes_constraint_keeps_other_intake_refusals() {
+    let document = mutate_k2(|document| {
+        for (type_name, constraint_identity, keyword, operand) in [
+            (
+                "SupertypeNumber",
+                "SupertypeNumber/constraint/supertypes",
+                "supertypes",
+                "1",
+            ),
+            (
+                "OtherNumber",
+                "OtherNumber/constraint/unsupported",
+                "unsupportedBound",
+                "2",
+            ),
+        ] {
+            document["types"].as_array_mut().unwrap().push(declaration(
+                type_name,
+                "value",
+                json!({
+                    "scalar": "integer",
+                    "constraints": [{
+                        "identity": id(constraint_identity),
+                        "keyword": keyword,
+                        "operands": {"value": operand},
+                        "appliesTo": "ix://filament/native/Integer",
+                        "diagnosticCode": format!("constraint.{keyword}"),
+                        "origin": origin(constraint_identity),
+                    }],
+                }),
+            ));
+        }
+    });
+
+    let refusals = intake_refusals(&document);
+    assert_eq!(refusals.len(), 2, "{refusals:?}");
+    assert!(
+        refusals
+            .iter()
+            .all(|refusal| refusal.code == fsl_foundation::Code::UnsupportedConstruct),
+        "expected two unsupported-construct refusals, got {refusals:?}"
+    );
+    assert_unsupported_at(
+        &refusals[0],
+        &id("SupertypeNumber/constraint/supertypes"),
+        "TypeDefinition.constraints[0]",
+    );
+    assert_unsupported_at(
+        &refusals[1],
+        &id("OtherNumber/constraint/unsupported"),
+        "TypeDefinition.constraints[0]",
+    );
+}
+
 /// M12: the explicit construct meaning is authoritative over a lifecycle or
 /// saga kind name and shape.
 #[test]
