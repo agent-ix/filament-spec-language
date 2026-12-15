@@ -534,7 +534,7 @@ impl<'p> BarePackage<'p> {
     /// Resolve both clause members and quantifier tails through the admitted
     /// structural declaration and its joined exact object identity.
     #[implements("FR-212-AC-3", "FR-940-AC-74", "FR-940-AC-82")]
-    pub(crate) fn read_fairness_members<'a, W: FairnessWork, T>(
+    pub(crate) fn read_fairness_members<'a, W: FairnessWork, T, E>(
         &'a self,
         declaration: &CheckedNodeId,
         members: &[CheckedTerm],
@@ -547,8 +547,11 @@ impl<'p> BarePackage<'p> {
             &'a EffectiveId,
             FairnessConstraint,
             &mut W,
-        ) -> Result<T, W::Error>,
-    ) -> Result<Vec<T>, W::Error> {
+        ) -> Result<T, E>,
+    ) -> Result<Vec<T>, E>
+    where
+        E: From<BareClauseRefusal> + From<W::Error>,
+    {
         let malformed = || BareClauseRefusal::from(fault("fairness-member-is-admitted"));
         let (_, identities) = self.witness().map_err(BareClauseRefusal::from)?;
         work.items(members.len())?;

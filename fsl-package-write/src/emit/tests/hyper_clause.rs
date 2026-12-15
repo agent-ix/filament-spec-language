@@ -2675,6 +2675,10 @@ fn package_hyper_fairness_refuses_a_foreign_owner_non_operation_or_missing_name(
 #[trace("FR-940-AC-82")]
 #[test]
 fn package_hyper_fairness_keeps_order_and_only_swaps_equal_sets_before_reduction() {
+    use filament_semantic_value::fairness::{
+        FairnessConstraint, FairnessGranularity, FairnessKind,
+    };
+
     let x = "fair weak V::ConfigVersion::step;";
     let y = "fair strong each V::ConfigVersion::attemptUpdate;";
     let whole = "fair strong whole V::ConfigVersion::attemptUpdate;";
@@ -2696,7 +2700,24 @@ fn package_hyper_fairness_keeps_order_and_only_swaps_equal_sets_before_reduction
                 .expect("ordered quantifiers");
             if symmetric && !a.is_empty() {
                 let mut stale = form.clone();
-                stale.quantifiers[1].fairness.pop().expect("nonempty set");
+                // Keep both two-member sets and the supplied swap intact.
+                // Change only b's strong each Y to strong whole.
+                assert_eq!(stale.copy_group.classes().len(), 1);
+                assert_eq!(stale.copy_group.generators().len(), 1);
+                assert_eq!(stale.quantifiers[0].fairness.len(), 2);
+                assert_eq!(stale.quantifiers[1].fairness.len(), 2);
+                let member = stale.quantifiers[1]
+                    .fairness
+                    .iter_mut()
+                    .find(|constraint| constraint.operation().name() == "attemptUpdate")
+                    .expect("Y in b's set");
+                assert_eq!(member.kind(), FairnessKind::Strong);
+                assert_eq!(member.granularity(), FairnessGranularity::Each);
+                *member = FairnessConstraint::new(
+                    member.kind(),
+                    member.operation().clone(),
+                    FairnessGranularity::Whole,
+                );
                 assert!(matches!(
                     fsl_semantics::source::package_hyper_clause(stale, &built.types, 1_000_000),
                     Err(fsl_semantics::check::PackageClauseRefusal::Shape)

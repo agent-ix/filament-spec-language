@@ -335,19 +335,20 @@ impl BarePackage<'_> {
     /// Propagates the form reader's refusals and the check's first refusal.
     #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
     #[ix_trace_rs::string_edge]
-    pub fn hyper_clause_form_with_owner_check(
+    pub fn hyper_clause_form_with_owner_check<E: From<BareClauseRefusal>>(
         &self,
         claim: &OccurrenceKey,
         mut check: impl FnMut(
             filament_exact::EffectiveId,
             &str,
             &mut dyn FnMut(usize, usize) -> Result<(), BareClauseRefusal>,
-        ) -> Result<(), BareClauseRefusal>,
-    ) -> Result<PackageHyperForm, BareClauseRefusal> {
+        ) -> Result<(), E>,
+    ) -> Result<PackageHyperForm, E> {
         let package = self.package();
         let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
         let node = self
-            .node_by_key(claim.node())?
+            .node_by_key(claim.node())
+            .map_err(BareClauseRefusal::from)?
             .ok_or_else(|| malformed(claim))?;
         let row = package
             .claim_names()
@@ -367,20 +368,21 @@ impl BarePackage<'_> {
             .collect();
         let wrapper_key = root.body().ok_or_else(|| malformed(claim))?;
         let wrapper = self
-            .node_by_key(wrapper_key)?
+            .node_by_key(wrapper_key)
+            .map_err(BareClauseRefusal::from)?
             .ok_or_else(|| malformed(claim))?;
         let CheckedTerm::Application { arguments, .. } = &wrapper.body else {
-            return Err(malformed(claim));
+            return Err(malformed(claim).into());
         };
         let profile = self.hyper_clause_profile(claim)?;
         if !matches!(
             profile,
             TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
         ) {
-            return Err(pending(&node.node_id, "hyper-profile"));
+            return Err(pending(&node.node_id, "hyper-profile").into());
         }
         let [over, _, _, _, _, formula] = arguments.as_slice() else {
-            return Err(malformed(claim));
+            return Err(malformed(claim).into());
         };
         let formula_root = reference(formula).ok_or_else(|| malformed(claim))?;
         let (aliases, subject_models) = self.hyper_subjects(claim, node, &nodes)?;
@@ -400,7 +402,7 @@ impl BarePackage<'_> {
             let kind = match group_member(entry, "quantifier").and_then(text) {
                 Some("forall") => fsl_semantics::check::QuantifierKind::Forall,
                 Some("exists") => fsl_semantics::check::QuantifierKind::Exists,
-                _ => return Err(pending(&node.node_id, "hyper-quantifier-form")),
+                _ => return Err(pending(&node.node_id, "hyper-quantifier-form").into()),
             };
             let tail = members(entry)
                 .and_then(|members| members.get(3..))
@@ -413,10 +415,10 @@ impl BarePackage<'_> {
                     tail,
                     &mut budget,
                     false,
-                    |_, document, name, owner, constraint, budget| {
+                    |_, document, name, owner, constraint, budget| -> Result<_, E> {
                         budget.charge(1 + selected.len().min(document.len()), 0)?;
                         if document != selected.as_ref() {
-                            return Err(malformed(claim));
+                            return Err(malformed(claim).into());
                         }
                         budget.effective(owner)?;
                         check(owner.clone(), name, &mut |work, storage| {
@@ -441,7 +443,12 @@ impl BarePackage<'_> {
         for entry in parameter_terms {
             let (name, model) = binding(entry).ok_or_else(|| malformed(claim))?;
             let model = reference(model).ok_or_else(|| malformed(claim))?;
-            declared_parameters.push((name.to_owned(), model, self.protocol_role_model(model)?));
+            declared_parameters.push((
+                name.to_owned(),
+                model,
+                self.protocol_role_model(model)
+                    .map_err(BareClauseRefusal::from)?,
+            ));
         }
         let body = HyperBody {
             declared_parameters,
@@ -460,7 +467,7 @@ impl BarePackage<'_> {
             subject_models,
             quantifiers,
         };
-        self.hyper_body(claim, body, &mut budget)
+        self.hyper_body(claim, body, &mut budget).map_err(E::from)
     }
 
     #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]

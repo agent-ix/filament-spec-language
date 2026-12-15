@@ -825,6 +825,12 @@ pub enum PendingClauseForm {
     Build(fsl_semantics::source::PackageClauseRefusal),
 }
 
+impl From<fsl_package_read::BareClauseRefusal> for PendingClauseForm {
+    fn from(error: fsl_package_read::BareClauseRefusal) -> Self {
+        Self::Read(error)
+    }
+}
+
 impl PendingClauseForm {
     /// The fact the clause carries that its package form does not read yet,
     /// with the node that carries it, when that is why no form was built
@@ -2119,10 +2125,9 @@ impl<'p> PackageModelInput<'p> {
     > {
         // Strict admission checks visibility, which includes inherited names.
         // The fairness key must name the declaring owner itself.
-        let mut exact = true;
-        let mut form = self
-            .package
-            .hyper_clause_form_with_owner_check(claim, |owner, name, charge| {
+        let mut form = self.package.hyper_clause_form_with_owner_check(
+            claim,
+            |owner, name, charge| -> Result<(), PendingClauseForm> {
                 charge(1, 0)?;
                 let mut matches = 0_usize;
                 for row in self.operations.declared_by(owner) {
@@ -2131,15 +2136,14 @@ impl<'p> PackageModelInput<'p> {
                         matches += 1;
                     }
                 }
-                exact &= matches == 1;
+                if matches != 1 {
+                    return Err(PendingClauseForm::Build(
+                        fsl_semantics::source::PackageClauseRefusal::Shape,
+                    ));
+                }
                 Ok(())
-            })
-            .map_err(PendingClauseForm::Read)?;
-        if !exact {
-            return Err(PendingClauseForm::Build(
-                fsl_semantics::source::PackageClauseRefusal::Shape,
-            ));
-        }
+            },
+        )?;
         form.bind_populations(&self.model);
         fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
             .map_err(PendingClauseForm::Build)

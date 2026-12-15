@@ -45,23 +45,40 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("fair clause emits");
-    let mut wire: Json = serde_json::from_slice(emission.package().bytes()).expect("wire");
-    let fairness = wire["semantic_graph"]["nodes"]
-        .as_array_mut()
-        .expect("nodes")
-        .iter_mut()
-        .find(|node| node["semantic_form"] == "fairness")
-        .expect("fairness node");
-    let name = &mut fairness["body"]["operation"]["member"]["target"]["name"];
-    assert_eq!(*name, "tick");
-    *name = json!("inc");
-    let inherited = serde_json::to_vec(&wire).expect("inherited operation");
-    for (bytes, inherited_only) in [
-        (emission.package().bytes(), false),
-        (inherited.as_slice(), true),
-    ] {
+    // The slot is read after the fairness declaration. The combined defect
+    // must keep the same first refusal as the inherited-only case.
+    for (inherited_only, unknown_trace) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let mut wire: Json = serde_json::from_slice(emission.package().bytes()).expect("wire");
+        let nodes = wire["semantic_graph"]["nodes"]
+            .as_array_mut()
+            .expect("nodes");
+        if inherited_only {
+            let fairness = nodes
+                .iter_mut()
+                .find(|node| node["semantic_form"] == "fairness")
+                .expect("fairness node");
+            let name = &mut fairness["body"]["operation"]["member"]["target"]["name"];
+            assert_eq!(*name, "tick");
+            *name = json!("inc");
+        }
+        if unknown_trace {
+            let slot = nodes
+                .iter_mut()
+                .filter(|node| node["semantic_form"] == "parameter")
+                .flat_map(|node| {
+                    node["body"]["members"]
+                        .as_array_mut()
+                        .expect("parameter members")
+                })
+                .find(|member| member["name"] == "name" && member["value"]["value"] == "slot_sc_sb")
+                .expect("slot for trace b");
+            slot["value"]["value"] = json!("slot_sc_sz");
+        }
+        let bytes = serde_json::to_vec(&wire).expect("package bytes");
         let limits = fsl_package::V2ReadLimits::fixture();
-        let admitted = fsl_package::admit_checked_package(bytes, &packages, limits)
+        let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
             .expect("both names are visible in Child");
         let mut budget = limits.native_join_budget();
         let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
@@ -79,6 +96,23 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
             .expect("supply joins");
         let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
             .expect("model input");
+        // An unpaid owner check must propagate its charge refusal immediately.
+        let denied = bare.hyper_clause_form_with_owner_check(
+            claim,
+            |_, _, charge| -> Result<(), PendingClauseForm> {
+                charge(usize::MAX, 0)?;
+                Ok(())
+            },
+        );
+        assert!(matches!(
+            denied,
+            Err(PendingClauseForm::Read(
+                fsl_package::BareClauseRefusal::Pending {
+                    fact: "hyper-normal-form-work",
+                    ..
+                }
+            ))
+        ));
         for result in [
             input.hyper_clause(claim, 10_000),
             input
@@ -92,6 +126,19 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
                         Err(PendingClauseForm::Build(PackageClauseRefusal::Shape))
                     ),
                     "unexpected reconstruction error: {:?}",
+                    result.err()
+                );
+            } else if unknown_trace {
+                assert!(
+                    matches!(
+                        &result,
+                        Err(PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(
+                            fsl_package::BareSelectionFailure::Slot(
+                                fsl_package::SlotSelectionFailure::MalformedNode(node)
+                            )
+                        ))) if node == claim.node()
+                    ),
+                    "unexpected slot error: {:?}",
                     result.err()
                 );
             } else {
