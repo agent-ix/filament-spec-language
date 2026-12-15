@@ -419,7 +419,9 @@ fn duplicate_model_comparison_uses_the_original_native_allowance() {
             paid,
             NativeJoinCharge {
                 work: setup.work + 1,
-                storage: setup.storage
+                // The original order index owns three headers and one scratch
+                // header before its first fallible work charge.
+                storage: setup.storage + 4
             }
         );
         assert_eq!(original.consumed(), paid);
