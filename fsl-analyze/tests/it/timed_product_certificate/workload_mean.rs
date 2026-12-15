@@ -26,13 +26,21 @@ fn offer_infinity(world: &World) -> Value {
     .expect("digital race builds") else {
         panic!("expected a complete race");
     };
-    let targets = product
-        .states
+    // Only send changes late from false to true. The flag stays true during
+    // subsequent idle steps, whose keys do not belong to the first-hit set.
+    let mut targets = product
+        .edges
         .iter()
-        .zip(&product.labels)
-        .filter(|(_, labels)| labels[0])
-        .map(|(state, _)| state.certificate_state.clone().expect("timed key"))
+        .filter(|edge| !product.labels[edge.from.index()][0] && product.labels[edge.to.index()][0])
+        .map(|edge| {
+            product.states[edge.to.index()]
+                .certificate_state
+                .clone()
+                .expect("timed key")
+        })
         .collect::<Vec<_>>();
+    targets.sort();
+    targets.dedup();
     assert_eq!(targets.len(), 1);
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("timed race");
