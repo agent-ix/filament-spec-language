@@ -537,6 +537,7 @@ test_support_public!(pub(crate),
 /// Collect the composite declaration keys reachable through one admitted
 /// signature and its nested record, tuple and union members. Any broken link
 /// in the checked owner's own descriptor makes the result inconsistent.
+#[implements("FR-485-AC-13", "FR-485-AC-14")]
 fn reachable_composites(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     signature: &Signature,
