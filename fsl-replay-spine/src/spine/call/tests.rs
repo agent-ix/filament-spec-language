@@ -2598,6 +2598,7 @@ fn counter_is_the_denied_size_for_a_high_water_limit_and_the_sum_for_a_cumulativ
 /// A membership query that reserved no storage is the `resource_exhausted`
 /// run refusal at its argument position, with its own cause, never
 /// `WrongValueKind`.
+#[trace("FR-277-AC-4")]
 #[test]
 fn storage_failure_converts_to_the_resource_exhausted_run_refusal() {
     use filament_semantic_value::declaration::{EnvironmentFailure, StorageRequest, StorageUnit};
@@ -2606,6 +2607,14 @@ fn storage_failure_converts_to_the_resource_exhausted_run_refusal() {
         parameter: 2,
         failure: EnvironmentFailure::Allocation(request),
     });
+    let message = refusal.to_string();
+    assert!(message.contains("position 2"), "{message}");
+    assert!(message.contains("storage was unavailable"), "{message}");
+    assert!(!message.contains("Allocation"), "{message}");
+    assert!(
+        !message.contains('{') && !message.contains('}'),
+        "{message}"
+    );
     assert_eq!(refusal.code(), Code::ResourceExhausted);
     assert_eq!(refusal.category(), Category::Incomplete);
     assert_eq!(refusal.stage(), Some("call"));

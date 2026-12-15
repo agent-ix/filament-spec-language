@@ -13,6 +13,8 @@ pub mod canonical_types;
 pub mod checked_input;
 /// FR-060-AC-13: the checker names no wire type.
 pub mod checker_wire_imports;
+/// Per-crate ratchet for debug text embedded in messages.
+pub mod debug_text;
 /// Per-package default-feature library compile guard.
 pub mod default_feature_lib;
 /// Per-crate ratchet for ignored `map_err` sources.

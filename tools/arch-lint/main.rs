@@ -65,6 +65,7 @@ fn usage() -> Error {
          arch-lint duplicate-limits --fsl <path>\n\
          arch-lint public-surface --fsl <path> [--snapshot]\n\
          arch-lint discarded-error-ratchet --fsl <path>\n\
+         arch-lint debug-text --fsl <path>\n\
          arch-lint trace-ids --fsl <path>\n\
          arch-lint route-lint --fsl <path>\n\
          arch-lint limit-literals --fsl <path>\n\
@@ -643,6 +644,15 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             arch_lint::discarded_error_ratchet::run(&root)
                 .map_err(|message| Error::new(Code::SizeRatchet, message))
         }
+        "debug-text" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::debug_text::run(&root)
+                .map_err(|message| Error::new(Code::SizeRatchet, message))
+        }
         "duplicate-limits" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -941,6 +951,12 @@ fn build_guard_commands(
         true,
         fsl_args(),
     );
+    push(
+        "debug-text",
+        GuardExecution::CargoMetadata,
+        true,
+        fsl_args(),
+    );
     push("trace-ids", GuardExecution::NoCargo, false, fsl_args());
     push("route-lint", GuardExecution::NoCargo, false, fsl_args());
     push("limit-literals", GuardExecution::NoCargo, false, fsl_args());
@@ -1161,14 +1177,14 @@ mod tests {
             true,
         )
         .expect("the slow all preset is valid");
-        for name in ["trusted-base", "discarded-error-ratchet"] {
+        for name in ["trusted-base", "discarded-error-ratchet", "debug-text"] {
             assert!(all.iter().any(|command| command.name == name
                 && command.execution == GuardExecution::CargoMetadata));
         }
 
         let named = select_guard_commands(
             build_guard_commands("/workspace", None, None),
-            Some("trusted-base,discarded-error-ratchet"),
+            Some("trusted-base,discarded-error-ratchet,debug-text"),
             true,
         )
         .expect("the two slow named rules are valid");
@@ -1177,7 +1193,7 @@ mod tests {
                 .iter()
                 .map(|command| command.name.as_str())
                 .collect::<Vec<_>>(),
-            ["trusted-base", "discarded-error-ratchet"]
+            ["trusted-base", "discarded-error-ratchet", "debug-text"]
         );
         assert!(named
             .iter()

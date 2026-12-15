@@ -35,6 +35,7 @@ pub mod ident;
 pub mod identity_limits;
 pub mod intake_limits;
 pub mod json_number;
+pub mod message_text;
 pub mod native_allocation;
 pub mod node_identity;
 pub mod node_wire;
