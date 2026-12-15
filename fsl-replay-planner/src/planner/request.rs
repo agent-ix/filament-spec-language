@@ -1970,6 +1970,7 @@ pub(super) fn read_premise_parts(
     if entry.kind != item.key.kind {
         return Err(Fault::invalid(child(&entry_pointer, "kind")).into());
     }
+    super::item::bind_search(&members["request"], &item, &entry, pointer)?;
     let refuted = matches!(entry.record.value(), TerminalValue::Refuted);
     if refuted != members.contains_key("counterexamples") {
         return Err(Fault::invalid(child(pointer, "counterexamples")).into());

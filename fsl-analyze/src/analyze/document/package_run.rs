@@ -1346,6 +1346,16 @@ fn with_package_settlement<R>(
         .engines
         .admit_items(items, &resolved, |_| timed)
         .map_err(AnalyzeDocumentError::from)?;
+    let is_invariant = |claim: &OccurrenceKey| {
+        input
+            .as_ref()
+            .and_then(|model| model.state_clause(claim.node(), claim.origin()))
+            .is_some_and(|clause| clause.invariant)
+    };
+    limits
+        .engines
+        .admit_resolved_spill(&resolved, is_invariant)
+        .map_err(AnalyzeDocumentError::from)?;
     let admit = |item: &mut ClaimItem| match &model_input {
         Some(model) => super::admit_reductions(model, &binding, &limits, item),
         None => Ok(()),
@@ -1427,9 +1437,14 @@ fn with_package_settlement<R>(
     let selected = negotiated
         .iter()
         .filter_map(|item| {
-            item.disposition
-                .target()
-                .map(|target| (item.item.request_index, target.id().clone()))
+            item.disposition.target().map(|target| {
+                let index = item.item.request_index;
+                let search = !unrouted_items.contains(&index)
+                    && super::super::EngineBounds::state_search(&item.item, target, |claim| {
+                        !binding.initial.is_empty() && is_invariant(claim)
+                    });
+                (index, target.id().clone(), search)
+            })
         })
         .collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();

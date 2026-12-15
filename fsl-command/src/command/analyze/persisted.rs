@@ -663,6 +663,77 @@ pub enum AnalyzeFinishError {
     Operation(Box<RunError>),
 }
 
+#[ix_trace_rs::string_edge]
+fn validate_search_accounting(
+    options: fsl_analyze::analyze::ModelCheckSearchOptions,
+    search: bool,
+    terminal: &TerminalValue,
+    wire: &Value,
+    accounting: Option<&fsl_replay::outcome::accounting::ItemAccounting>,
+) -> Result<(), AnalyzeReadError> {
+    let spill = accounting.and_then(|record| record.spill_memory_ceiling_bytes());
+    let fingerprint = accounting.and_then(|record| record.fingerprint());
+    let stopped = matches!(
+        terminal,
+        TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+                ..
+            })
+    );
+    let collision = match terminal {
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        }) => Some((
+            *fingerprint_bits,
+            *fingerprint_seed,
+            *fingerprint_key_inputs,
+        )),
+        _ => None,
+    };
+    if !search {
+        return if stopped || collision.is_some() || spill.is_some() || fingerprint.is_some() {
+            Err(AnalyzeReadError::Context("/items/request"))
+        } else {
+            Ok(())
+        };
+    }
+    if (spill.is_some() || stopped || collision.is_some())
+        && (spill != options.spill_memory_ceiling_bytes || (stopped && spill.is_none()))
+    {
+        return Err(AnalyzeReadError::Context(
+            "/items/accounting/spill_memory_ceiling_bytes",
+        ));
+    }
+    let mismatch = AnalyzeReadError::Context("/items/accounting/fingerprint");
+    if options.fingerprint.is_some() && matches!(terminal, TerminalValue::Proved { .. }) {
+        return Err(mismatch);
+    }
+    match (options.fingerprint, fingerprint) {
+        (Some(requested), Some(actual)) => {
+            if wire["fingerprint"]["bits"] != requested.bits.get()
+                || wire["fingerprint"]["seed"] != requested.seed.to_hex()
+                || collision.is_some_and(|reported| {
+                    reported
+                        != (
+                            requested.bits.get(),
+                            requested.seed.bytes(),
+                            actual.key_inputs(),
+                        )
+                })
+            {
+                return Err(mismatch);
+            }
+        }
+        (None, None) if collision.is_none() => {}
+        (Some(_), None) if collision.is_none() && !stopped => {}
+        _ => return Err(mismatch),
+    }
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredAnalyze {
@@ -1354,11 +1425,19 @@ impl<'a> AnalyzeReadContext<'a> {
                 party,
                 read.counterexample.is_some(),
             )?;
+            let search = self.selection.is_state_search(entry.record.request_index());
             if let Some(reached) = &entry.limit_reached {
                 self.inputs
-                    .validate_reached_limit(expected, reached, provider)?;
+                    .validate_reached_limit(expected, reached, provider, search)?;
             }
             let record = entry.record;
+            validate_search_accounting(
+                self.inputs.limits.effective_model_check_search(),
+                search,
+                record.value(),
+                &item["accounting"],
+                document.accounting(position),
+            )?;
             if record.value().category().as_str() != read.category {
                 return Err(AnalyzeReadError::Context("/items/category"));
             }
