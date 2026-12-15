@@ -59,6 +59,17 @@ pub(super) const COMMAND_IT_ROOTS: &[(&str, &str)] = &[
     ("it", "fsl-command/tests/it/main.rs"),
     ("it_run", "fsl-command/tests/it/run_binary.rs"),
     ("it_export", "fsl-command/tests/it/export_binary.rs"),
+    (
+        "replay_leaf_facade",
+        "fsl-command/tests/it/replay_leaf_facade_main.rs",
+    ),
+];
+pub(super) const REPLAY_IT_ROOTS: &[(&str, &str)] = &[
+    ("it", "fsl-replay/tests/it/main.rs"),
+    (
+        "frame_preparation",
+        "fsl-replay/tests/it/frame_preparation_main.rs",
+    ),
 ];
 
 use super::{

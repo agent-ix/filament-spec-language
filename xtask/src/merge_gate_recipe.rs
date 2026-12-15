@@ -23,7 +23,7 @@ use owners::RULES;
 
 use roots::{
     add_exact_integration, add_integration, ANALYZE_IT_ROOTS, COMMAND_IT_ROOTS, EVAL_IT_ROOTS,
-    ROOT_IT_ROOTS, SEMANTICS_IT_ROOTS,
+    REPLAY_IT_ROOTS, ROOT_IT_ROOTS, SEMANTICS_IT_ROOTS,
 };
 
 #[cfg(test)]
@@ -1654,6 +1654,7 @@ fn integration_roots(package: &str) -> Vec<(String, String)> {
         "fsl-eval" => Some(EVAL_IT_ROOTS),
         "fsl-semantics" => Some(SEMANTICS_IT_ROOTS),
         "fsl-command" => Some(COMMAND_IT_ROOTS),
+        "fsl-replay" => Some(REPLAY_IT_ROOTS),
         "filament-spec-language" => Some(ROOT_IT_ROOTS),
         _ => None,
     };
