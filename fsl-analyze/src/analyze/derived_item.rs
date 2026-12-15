@@ -208,7 +208,6 @@ pub struct PackageDeadlockSubject<'a> {
     form: TemporalItem,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
-    invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 impl<'a> PackageDeadlockSubject<'a> {
@@ -240,8 +239,7 @@ impl<'a> PackageDeadlockSubject<'a> {
         )
     }
 
-    /// The package route's deadlock-freedom subject with the caller-selected
-    /// function invocation identity for counterexample replay.
+    /// The package route's deadlock-freedom subject from the original item inputs.
     pub fn new_with_invocation(
         inputs: super::PackageItemInputs<'a>,
         claim: &OccurrenceKey,
@@ -253,7 +251,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             supply,
             binding,
             limits,
-            invocation,
+            invocation: _invocation,
             source_observation: _,
         } = inputs;
         Self {
@@ -265,7 +263,6 @@ impl<'a> PackageDeadlockSubject<'a> {
             form: form.clone(),
             package_bytes,
             supply,
-            invocation,
         }
     }
 
