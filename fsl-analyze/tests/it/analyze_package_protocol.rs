@@ -4470,7 +4470,6 @@ fn source_records_a_complete_ra_stream_when_there_are_no_endpoints() {
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-520-AC-12")]
 #[test]
-#[ignore = "QSL-4723: package input exhausts i2.work_units before dispatch"]
 fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() {
     let ws = Workspace::new("native-diagnostic-no-endpoints");
     let body = sb_unit(
