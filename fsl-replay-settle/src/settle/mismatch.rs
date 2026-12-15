@@ -70,6 +70,7 @@ pub fn settle_source_interface_mismatch(
     .map(|(record, _)| record)
 }
 
+#[implements("FR-289-AC-3", "FSpec-FR-492-AC-13")]
 pub(super) fn source_composition<'a>(
     package: &'a fsl_package::CheckedPackage,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -91,6 +92,7 @@ pub(super) fn source_composition<'a>(
 
 /// Issue the native planner's declaration-only mismatch from its checked
 /// source selection, returning the actual computed witness for publication.
+#[implements("FR-289-AC-3", "FR-1051-AC-43", "FSpec-FR-492-AC-13")]
 pub fn settle_source_declared_mismatch(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
@@ -145,6 +147,7 @@ pub fn settle_package_interface_mismatch(
 
 /// Issue the native planner's declaration-only mismatch from the actual byte
 /// owner and cumulative native ledger, returning its computed witness.
+#[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
 pub fn settle_package_declared_mismatch(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,

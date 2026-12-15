@@ -13,6 +13,7 @@ use fsl_replay_base::proof_result::subject_universes::SubjectDocuments;
 use fsl_replay_base::proof_result::transfer_context::{TransferContextInput, TransferOwner};
 use fsl_replay_base::proof_result::TerminalValue;
 use fsl_semantics::check::CompositionRule;
+use ix_trace_rs::implements;
 
 use super::mismatch::{interface_mismatch, InterfaceMismatch};
 use super::premise::{PremiseDecision, TransferPremiseValue};
@@ -42,6 +43,7 @@ pub enum ComponentRefutationRefusal {
     clippy::too_many_arguments,
     reason = "original parent, prior obligation and distinct native/output owners"
 )]
+#[implements("FR-289-AC-3", "FR-1030-AC-13", "FR-1051-AC-43")]
 pub fn settle_package_component_refutation(
     index: RequestIndex,
     backend: BackendId,
@@ -122,6 +124,7 @@ impl From<OutputAdmissionFailure> for ComponentRefutationRefusal {
     clippy::too_many_arguments,
     reason = "checked parent, selected prior obligation and original subject/output owner"
 )]
+#[implements("FR-289-AC-3", "FR-1030-AC-13", "FR-1051-AC-43")]
 pub fn settle_source_component_refutation(
     index: RequestIndex,
     backend: BackendId,
@@ -231,6 +234,7 @@ pub fn settle_source_component_refutation(
     ))
 }
 
+#[implements("FR-289-AC-3", "FR-1030-AC-13")]
 fn native_refutation(
     premise: PremiseDecision<'_>,
 ) -> Result<&TransferContextInput, ComponentRefutationRefusal> {
@@ -250,6 +254,7 @@ fn native_refutation(
     Ok(context)
 }
 
+#[implements("FR-1051-AC-43")]
 fn same_bytes(
     left: &[u8],
     right: &[u8],
@@ -268,6 +273,7 @@ fn same_bytes(
     Ok(true)
 }
 
+#[implements("FR-289-AC-3", "FR-1030-AC-13", "FR-1051-AC-43")]
 fn same_subject(
     context: &TransferContextInput,
     binding: &SubjectBinding<'_>,

@@ -67,6 +67,7 @@ impl NativePlan {
     }
 
     /// Keep the actual selected occurrence without copying its owned role.
+    #[implements("FR-289-AC-3", "FR-1030-AC-13")]
     pub(super) fn bind_claim(&mut self, claim: filament_semantic_value::provenance::OccurrenceKey) {
         self.claim = Some(claim);
     }

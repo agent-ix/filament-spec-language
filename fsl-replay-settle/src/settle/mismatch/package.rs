@@ -91,6 +91,7 @@ impl Work<'_> {
     fn visit(&mut self) -> Result<(), PackageMismatchRefusal> {
         self.charge(NativeJoinChargeKind::Work, 1)
     }
+    #[implements("FR-1051-AC-43")]
     fn equal_text(&mut self, left: &str, right: &str) -> Result<bool, PackageMismatchRefusal> {
         let (mut left, mut right) = (left.bytes(), right.bytes());
         loop {
@@ -243,6 +244,7 @@ struct Read<'a> {
     component: Option<ComponentFacts<'a>>,
 }
 
+#[implements("FR-289-AC-3", "FR-1030-AC-13", "FR-1051-AC-43")]
 pub(in crate::settle) fn component<'a, 'p>(
     root: &'a BarePackage<'p>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -259,6 +261,7 @@ pub(in crate::settle) fn component<'a, 'p>(
     }
 }
 
+#[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
 fn read<'a, 'p>(
     root: &'a BarePackage<'p>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
