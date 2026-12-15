@@ -303,6 +303,7 @@ impl BarePackage<'_> {
     #[implements("FR-940-AC-29")]
     #[implements("FR-940-AC-80")]
     #[implements("FR-940-AC-67")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn direct_dense_tables(
         &self,
         state: &StateModel,

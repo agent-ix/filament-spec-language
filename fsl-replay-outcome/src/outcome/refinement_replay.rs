@@ -117,7 +117,19 @@ impl RefinementReplayOutput {
     /// # Errors
     /// Rejects a cause or limit outside the refinement vocabulary.
     #[implements("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+    #[cfg(feature = "test-support")]
     pub fn replay_row(&self) -> Result<Value, CauseCodecError> {
+        self.replay_row_value()
+    }
+
+    #[implements("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) fn replay_row(&self) -> Result<Value, CauseCodecError> {
+        self.replay_row_value()
+    }
+
+    #[implements("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+    fn replay_row_value(&self) -> Result<Value, CauseCodecError> {
         self.validate_shape()?;
         Ok(match self {
             Self::ReproducedWithEvaluatedWitness { target } => json!({
@@ -145,7 +157,7 @@ impl RefinementReplayOutput {
     /// # Errors
     /// Rejects unknown or contradictory members, including equal failures.
     #[implements("FR-630-AC-15", "FSpec-FR-323-AC-53")]
-    pub fn read_row(row: &Value) -> Result<Self, CauseCodecError> {
+    pub(crate) fn read_row(row: &Value) -> Result<Self, CauseCodecError> {
         let invalid = || CauseCodecError::Shape("refinement result");
         let target: RefinementReplayTarget = serde_json::from_value(row["target"].clone())?;
         let output = match row["settlement"].as_str() {
