@@ -3,6 +3,7 @@
 
 use filament_exact::{Cancel, Identifier};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, QualifiedName, RequestIndex};
 use fsl_replay_base::certificate::closure::vocabulary::CertificateRequest;

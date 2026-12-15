@@ -115,14 +115,8 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
     // This temporal result was genuinely issued by its independent model
     // replay, but its owner and clause are not the selected component.
     let foreign = crate::native_refutation_fixture::refuted(RequestIndex::new(41), false);
-    let copy = fsl_replay_base::proof_result::TerminalRecord::from_value(
-        foreign.request_index(),
-        foreign.value().clone(),
-    );
-    for decision in [
-        PremiseDecision::observed(&copy),
-        PremiseDecision::native(&foreign),
-    ] {
+    {
+        let decision = PremiseDecision::native(&foreign);
         let source = settle_source_component_refutation(
             RequestIndex::new(0),
             BackendId::new("native"),
@@ -144,19 +138,42 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             &mut budget,
             &mut output(),
         );
-        if decision.transfer_context().is_some() {
-            assert!(matches!(
-                source,
-                Err(ComponentRefutationRefusal::Binding(_))
-            ));
-            assert!(matches!(
-                package,
-                Err(ComponentRefutationRefusal::Binding(_))
-            ));
-        } else {
-            assert!(matches!(source, Err(ComponentRefutationRefusal::Premise)));
-            assert!(matches!(package, Err(ComponentRefutationRefusal::Premise)));
-        }
+        assert!(matches!(
+            source,
+            Err(ComponentRefutationRefusal::Binding(_))
+        ));
+        assert!(matches!(
+            package,
+            Err(ComponentRefutationRefusal::Binding(_))
+        ));
+    }
+    let index = foreign.request_index();
+    let copy =
+        fsl_replay_base::proof_result::TerminalRecord::from_value(index, foreign.into_value());
+    for refusal in [
+        settle_source_component_refutation(
+            RequestIndex::new(0),
+            BackendId::new("native"),
+            &fixture.source,
+            &claim,
+            0,
+            PremiseDecision::observed(&copy),
+            &binding,
+            &mut output(),
+        ),
+        settle_package_component_refutation(
+            RequestIndex::new(0),
+            BackendId::new("native"),
+            &bare,
+            &claim,
+            0,
+            PremiseDecision::observed(&copy),
+            &binding,
+            &mut budget,
+            &mut output(),
+        ),
+    ] {
+        assert!(matches!(refusal, Err(ComponentRefutationRefusal::Premise)));
     }
     // This is a genuine closure-stutter liveness refutation. It cannot be
     // used by an ordinary component slot, regardless of the property form.
