@@ -9,6 +9,7 @@ use filament_exact::{Cancel, CancelCause, ChargePoint, Integer, LimitKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::budget::BudgetStop;
 use fsl_foundation::diagnostic::LoadBufferingWarning;
+use ix_trace_rs::trace;
 
 fn budget(bytes: u64, work: u64) -> DiagnosticBudget {
     let mut limits = LIMITS;
@@ -16,6 +17,7 @@ fn budget(bytes: u64, work: u64) -> DiagnosticBudget {
     DiagnosticBudget::new(bytes, limits, &Cancel::new())
 }
 
+#[trace("FR-226-AC-12", "FR-226-AC-16")]
 #[test]
 fn seed_and_diamond_wait_for_a_real_cross_edge_return() {
     let owner = budget(10_000, 1_000);
@@ -53,6 +55,7 @@ fn seed_and_diamond_wait_for_a_real_cross_edge_return() {
     );
 }
 
+#[trace("FR-226-AC-16")]
 #[test]
 fn first_intermediate_dependency_excludes_incoming_and_outgoing_tails() {
     let owner = budget(10_000, 1_000);
@@ -89,6 +92,7 @@ fn triangle(owner: &DiagnosticBudget) -> Result<Graph, ProjectionStop> {
     Ok(graph)
 }
 
+#[trace("FR-226-AC-13")]
 #[test]
 fn original_graph_grants_admit_exactly_the_initialized_slots_and_walks() {
     for (bytes, work) in [(RETAINED, WORK), (RETAINED + 1, WORK), (RETAINED, WORK + 1)] {
@@ -113,6 +117,7 @@ fn original_graph_grants_admit_exactly_the_initialized_slots_and_walks() {
     assert_eq!(owner.usage().retained_bytes, RETAINED - 8);
 }
 
+#[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn a_late_graph_denial_keeps_the_projected_pair_and_the_first_stop() {
     let transition = |operation: &str| {
@@ -148,6 +153,7 @@ fn a_late_graph_denial_keeps_the_projected_pair_and_the_first_stop() {
     );
 }
 
+#[trace("FR-226-AC-13")]
 #[test]
 fn cancellation_after_projection_stops_before_scanning_for_debt() {
     let owner = budget(RETAINED, WORK);

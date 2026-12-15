@@ -1363,6 +1363,7 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
 
 /// This TC-671 fixture keeps the backing store to Z last. Its footprint determines
 /// whether the intervening no-write RMW is an acquire load on shared storage.
+#[trace("FR-226-AC-12", "FSpec-FR-439-AC-12")]
 #[test]
 fn source_acquire_application_clears_pending_only_when_admitted() {
     use fsl_foundation::budget::DiagnosticWarningStream;

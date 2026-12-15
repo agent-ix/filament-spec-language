@@ -3,6 +3,7 @@
 //! proves a recurrence only when there is also a path back to its source.
 
 use super::{capacity, overflow, push_ready, work, DiagnosticBudget, ProjectionStop};
+use ix_trace_rs::implements;
 
 const FORWARD: usize = 0;
 const REVERSE: usize = 1;
@@ -20,6 +21,7 @@ pub(super) struct Graph {
 }
 
 impl Graph {
+    #[implements("FR-226-AC-13")]
     pub(super) fn new(owner: &DiagnosticBudget) -> Result<Self, ProjectionStop> {
         Ok(Self {
             rows: capacity(0, owner)?,
@@ -27,6 +29,7 @@ impl Graph {
         })
     }
 
+    #[implements("FR-226-AC-12", "FR-226-AC-13")]
     pub(super) fn discover(
         &mut self,
         source: Option<usize>,
@@ -45,6 +48,7 @@ impl Graph {
         Ok(target)
     }
 
+    #[implements("FR-226-AC-13")]
     fn link(
         &mut self,
         source: usize,
@@ -55,6 +59,7 @@ impl Graph {
         push_ready(&mut self.rows[target].edges[REVERSE], source, 8, owner)
     }
 
+    #[implements("FR-226-AC-12", "FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn terminal(
         &self,
         source: usize,
@@ -66,6 +71,7 @@ impl Graph {
 
     /// Retain nonclosing cross edges too. Adding source -> target cannot
     /// create a first path from target to source.
+    #[implements("FR-226-AC-4", "FR-226-AC-12", "FR-226-AC-13", "FR-226-AC-14")]
     pub(super) fn revisit(
         &mut self,
         source: Option<usize>,
@@ -83,6 +89,7 @@ impl Graph {
     /// Keep the proven pairs even if funding stops during debt lookup.
     /// The intersection includes every visit on some closed walk using the
     /// new edge. Visit order decides the first debt.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn finish_cycle(
         &mut self,
         source: usize,
@@ -101,6 +108,7 @@ impl Graph {
         Ok(None)
     }
 
+    #[implements("FR-226-AC-12", "FR-226-AC-13", "FR-226-AC-16")]
     fn walk(
         &mut self,
         start: usize,

@@ -3,6 +3,7 @@
 
 use super::driver::probe::{observe, Event};
 use super::{complete, produce_with_candidate_limit, with_finite_systems, CALIBRATION_CEILING};
+use ix_trace_rs::trace;
 
 const SEND: &str = "send S1 via ch as (s1: Boolean) { not s1 };";
 
@@ -50,6 +51,7 @@ protocol Flow using p over (input: Boolean) on origin {{
     });
 }
 
+#[trace("FR-226-AC-11")]
 #[test]
 fn duplicate_then_loss_closes_a_cycle_while_finish_is_enabled() {
     check("unknown", "", SEND, true, |events| {
@@ -84,6 +86,7 @@ fn duplicate_then_loss_closes_a_cycle_while_finish_is_enabled() {
     });
 }
 
+#[trace("FR-226-AC-11")]
 #[test]
 fn losing_distinct_messages_in_either_order_joins_the_pending_empty_queue() {
     let steps = format!("{SEND} send S2 via ch as (s2: Boolean) {{ not s2 }};");
@@ -120,6 +123,7 @@ fn losing_distinct_messages_in_either_order_joins_the_pending_empty_queue() {
     });
 }
 
+#[trace("FR-226-AC-11", "FR-226-AC-16")]
 #[test]
 fn concrete_labels_prevent_a_fifo_hit_from_certifying_recurrence() {
     // The unused unordered channel makes global identity concrete. The
@@ -155,6 +159,7 @@ fn concrete_labels_prevent_a_fifo_hit_from_certifying_recurrence() {
     });
 }
 
+#[trace("FR-226-AC-11", "FR-226-AC-16")]
 #[test]
 fn queue_probes_leave_the_rejected_sender_continuation_available() {
     let steps = format!(

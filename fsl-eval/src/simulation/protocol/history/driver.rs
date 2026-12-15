@@ -304,6 +304,13 @@ fn dependency_unvisited(stop: &Stop) -> bool {
 
 // Only a canonical return closes a recurrence. A local queue projection
 // merely suppresses re-expansion; the actual successor still reaches here.
+#[implements(
+    "FR-226-AC-4",
+    "FR-226-AC-12",
+    "FR-226-AC-13",
+    "FR-226-AC-14",
+    "FR-226-AC-16"
+)]
 fn resolve(
     entry: &Entry,
     target: Option<usize>,
@@ -357,7 +364,15 @@ fn resolve(
     Ok(())
 }
 
-#[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
+#[implements(
+    "FR-226-AC-4",
+    "FR-226-AC-9",
+    "FR-226-AC-11",
+    "FR-226-AC-12",
+    "FR-226-AC-13",
+    "FR-226-AC-14",
+    "FR-226-AC-16"
+)]
 pub(super) fn run_into<'program>(
     native: &super::native::Native<'_, 'program, '_>,
     initial: Vec<Configuration>,
@@ -1032,6 +1047,7 @@ pub(super) fn append_trace(
     trace.push(event);
     Ok(())
 }
+#[implements("FR-226-AC-10", "FR-226-AC-13", "FR-226-AC-16")]
 fn continue_blocked(
     native: &super::native::Native<'_, '_, '_>,
     configuration: &Configuration,
@@ -1075,6 +1091,7 @@ fn continue_blocked(
 
 /// A saved projection is either already visited or ahead of its probe in
 /// the FIFO. Only new projections constitute ordinary queue progress.
+#[implements("FR-226-AC-11", "FR-226-AC-12", "FR-226-AC-13", "FR-226-AC-16")]
 fn queue_steps(
     native: &super::native::Native<'_, '_, '_>,
     configuration: &Configuration,
@@ -1124,6 +1141,7 @@ fn queue_steps(
 impl Frontier {
     /// Only called after ordinary steps and rejected-sender continuations
     /// have been exhausted. The last probe then decides terminal fallback.
+    #[implements("FR-226-AC-12", "FR-226-AC-16")]
     fn defer_terminal(&mut self, visit: usize) -> bool {
         if let Some(last) = self.entries.back_mut() {
             if last.source == Some(visit) && last.kind == EntryKind::Probe {
@@ -1135,6 +1153,7 @@ impl Frontier {
     }
 }
 
+#[implements("FR-226-AC-11", "FR-226-AC-13")]
 fn push(
     frontier: &mut Frontier,
     mut configuration: Configuration,
@@ -1167,6 +1186,7 @@ fn push(
     }
     enqueue(frontier, configuration, EntryKind::Ordinary, owner)
 }
+#[implements("FR-226-AC-12", "FR-226-AC-13")]
 fn enqueue(
     frontier: &mut Frontier,
     configuration: Configuration,
