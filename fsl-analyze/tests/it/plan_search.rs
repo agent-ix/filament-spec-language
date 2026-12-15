@@ -3913,6 +3913,44 @@ pre SettleJoined using v on M::Counter::settle { self.number = 3 }
 post SettleNext using v on M::Counter::settle { self.number = 4 }
 "#;
 
+/// Each plan retains its selected source after all operation anchors are keyed.
+#[test]
+#[trace("FR-400-AC-74")]
+fn plan_time_references_keep_each_original_source_after_lowering() {
+    let world = native_plan_world_with_profile(
+        POLICY_DIAMOND_MODEL,
+        r#"model N = "test/native-plan";
+dimension Time; unit ms : Time = rational(1,1);
+time M tick M::Counter::right period 5 ms unit ms;
+time N tick N::Counter::right period 7 ms unit ms;
+type Lengths = Int[0,0];
+synthesis First using t grammar M::Counter domain Lengths satisfies { true };
+synthesis Second using t grammar N::Counter domain Lengths satisfies { true };"#,
+        "filament.temporal.complete/v1",
+        &[],
+        &[("c", json!({"number":{"integer":"0"}}))],
+    );
+    for (name, model) in [("First", "M"), ("Second", "N")] {
+        let synthesis = world
+            .package
+            .checker_record()
+            .syntheses()
+            .iter()
+            .find(|synthesis| synthesis.name() == name)
+            .expect("the original synthesis is present");
+        let time = synthesis.plan_facts().unwrap().time_source().unwrap();
+        let native = world
+            .package
+            .checked()
+            .time_sources()
+            .iter()
+            .find(|native| native.model() == model)
+            .expect("the selected native model time source is present");
+        assert_eq!(time, native);
+        assert!(time.tick_operation_anchor().is_some());
+    }
+}
+
 /// Tick elapsed preparation uses its original full operation identity and
 /// funded exact period; other native operations retain zero elapsed.
 #[test]
