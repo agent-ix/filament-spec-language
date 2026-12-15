@@ -943,6 +943,7 @@ impl<'ast> Visit<'ast> for ModuleReferences<'_> {
 /// excludes `#[cfg(test)]` items; and resolves each site's enclosing function.
 /// Tags each site the same way [`scan_file`] does (`forbidden_patterns` vs.
 /// `call_patterns`).
+#[implements("FR-060-AC-3", "FR-060-AC-10")]
 fn scan_shipped_file(
     path: &Path,
     crate_src: &str,
@@ -1165,6 +1166,7 @@ impl<'ast> Visit<'ast> for ConstructorReferences<'_> {
 /// it, is test-only even though the file itself carries no `#[cfg(test)]`.
 /// A declaration with a `#[path]` attribute is not resolved, so its file is
 /// still scanned.
+#[implements("FR-060-AC-10")]
 pub(crate) fn cfg_test_module_declarations(
     modules: &[(PathBuf, String)],
 ) -> Result<BTreeSet<String>> {

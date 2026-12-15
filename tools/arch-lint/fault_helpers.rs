@@ -219,6 +219,7 @@ fn source_module(path: &Path) -> Vec<String> {
     modules
 }
 
+#[implements("FR-059-AC-16")]
 fn parse_helpers(source: &str, path: &Path) -> Result<Vec<Helper>> {
     let parsed = match arch_lint::workspace::shared_syntax_path(path) {
         Some(parsed) => parsed?,
@@ -254,6 +255,7 @@ fn collect_fault_modules(items: &[Item], module: &mut Vec<String>, out: &mut BTr
     }
 }
 
+#[implements("FR-059-AC-16")]
 fn parse_fault_modules(source: &str, path: &Path) -> Result<BTreeSet<String>> {
     let parsed = match arch_lint::workspace::shared_syntax_path(path) {
         Some(parsed) => parsed?,
