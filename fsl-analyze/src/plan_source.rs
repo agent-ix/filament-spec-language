@@ -422,7 +422,7 @@ mod tests {
                 let mut meter = Meter::new(ScalarLimits {
                     work_units: 5,
                     result_units: 7,
-                    ..ScalarLimits::default()
+                    ..crate::test_support::scalar_limits()
                 });
                 meter
                     .charge(
