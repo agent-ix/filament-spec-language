@@ -108,11 +108,13 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = Recorded
 impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
     /// Move only the diagnostic link, retaining this exact record's verdict,
     /// evidence and identity. Returning the previous field allocates nothing.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
     pub fn replace_diagnostics(&mut self, replacement: Option<D>) -> Option<D> {
         std::mem::replace(&mut self.load_buffering_diagnostics, replacement)
     }
     /// Consume the original canonical failure instead of cloning its native
     /// fields or giving a caller mutable access to this record.
+    #[implements("FR-289-AC-3")]
     pub fn into_canonical(mut self) -> Result<Self, fsl_foundation::diagnostic::EncodingRefusal> {
         match self.canonical_refusal.take() {
             Some(original) => Err(original),
@@ -121,6 +123,7 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
     }
     /// Consume this owner into its original reproduced counterexample.
     /// The emptied record cannot subsequently be reused for terminal promotion.
+    #[implements("FR-289-AC-3")]
     pub fn into_counterexample(self) -> Option<Box<TemporalCounterexample<T>>> {
         self.counterexample
     }
