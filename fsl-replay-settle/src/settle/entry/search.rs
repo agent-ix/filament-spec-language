@@ -177,7 +177,8 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
     fn provider_search_counters_require_canonical_u64_and_report_the_member() {
-        let read = |entry| read_result_entry(entry, 7, ProviderParty::FirstParty);
+        let read =
+            |entry: &serde_json::Value| read_result_entry(entry, 7, ProviderParty::FirstParty);
         for (result, member, cause) in [
             (
                 "inconclusive",
