@@ -1772,7 +1772,7 @@ fn timed_empty_policy_world(activation: &str, formula: &str, invariant: &str) ->
     )
     .expect("FSpec publishes the native timed model")
     .to_vec();
-    World::new(
+    World::with_profiles(
         Domain {
             package: "example/plan-timed-go",
             object: "Machine",
@@ -1781,14 +1781,15 @@ fn timed_empty_policy_world(activation: &str, formula: &str, invariant: &str) ->
         },
         &format!(
             "dimension Time; unit s : Time = rational(1,1); time M dense unit s;\n\
-             pre CanGo using v on M::Machine::go {{ self.x >= 2 s and not self.done }}\n\
-             post Go using v on M::Machine::go {{ self.done }}\n\
+             pre CanGo using p on M::Machine::go {{ self.x >= 2 s and not self.done }}\n\
+             post Go using p on M::Machine::go {{ self.done }}\n\
              {invariant}\n\
              type Lengths = Int[0,0];\n\
              synthesis Reach using t grammar M::Machine domain Lengths satisfies {{ true }};\n\
-             temporal Keep using t over (c: M::Machine) clock \"model-time\" {activation} {{ {formula} }}\n"
+             temporal Keep using timedPolicy over (c: M::Machine) clock \"model-time\" {activation} {{ {formula} }}\n"
         ),
-        "filament.temporal.timed/v1",
+        "filament.temporal.complete/v1",
+        "profile p = \"filament.model.complete/v1\";\nprofile timedPolicy = \"filament.temporal.timed/v1\";",
         &[],
         &[("c", json!({"done":{"boolean":false}}))],
     )
