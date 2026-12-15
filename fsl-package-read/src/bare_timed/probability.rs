@@ -121,6 +121,7 @@ impl TimedReadContext<'_, '_> {
             })
     }
 
+    #[ix_trace_rs::string_edge]
     fn text_equal(&self, left: &str, right: &str) -> Result<bool, ProbabilityReadFailure> {
         let work = (left.len() as u128)
             .checked_add(right.len() as u128)
