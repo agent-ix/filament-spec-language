@@ -2,6 +2,7 @@
 //! Native source identity, effective certification, and byte-read cap refusal.
 
 use super::*;
+use crate::proof_result::TerminalRecord;
 use crate::model_check::outcome::AppliedReduction;
 use crate::proof_result::retention::RetainedUncertifiedProofExt as _;
 use crate::proof_result::InconclusiveCause;
