@@ -13,7 +13,9 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, RwLock};
+#[cfg(any(test, feature = "engine-probe"))]
+use std::sync::Arc;
+use std::sync::{Mutex, RwLock};
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{
@@ -34,7 +36,7 @@ pub(in crate::simulation) mod bounded;
 pub(crate) use bounded::write_value_into;
 use fsl_eval_kernel::EncCompareBudget;
 pub(crate) use fsl_eval_kernel::{
-    sort_admitted, Canonicalizer, DeclarationRecord, Enc, EncodeAdmission, SharedEnc,
+    sort_admitted, Canonicalizer, DeclarationRecord, Enc, EncodeAdmission,
 };
 
 mod projection;
