@@ -646,10 +646,22 @@ pub fn read_analyze_record(
                 },
             )
         })?;
-        // FR-126: an absent ceiling selects in-memory search. Zero cannot
-        // be the configured ceiling of an admitted EN-1 spill stop.
-        if limit == ModelCheckLimit::SpillMemoryBytes && reached.value == 0 {
-            return Err(fault("/cause/value", EntryCause::InvalidValue));
+        if limit == ModelCheckLimit::SpillMemoryBytes {
+            // The caller also binds the claim to a search, rejecting recording
+            // conformance and operation contracts outside EN-1's invariant route.
+            if !matches!(
+                result.kind,
+                ClaimKind::TemporalSatisfaction
+                    | ClaimKind::OperationContract
+                    | ClaimKind::GlobalConformance
+            ) {
+                return Err(fault("/cause/limit", EntryCause::InvalidValue));
+            }
+            // FR-126: an absent ceiling selects in-memory search. Zero cannot
+            // be the configured ceiling of an admitted spill stop.
+            if reached.value == 0 {
+                return Err(fault("/cause/value", EntryCause::InvalidValue));
+            }
         }
         result.record = TerminalRecord::incomplete(
             fsl_foundation::RequestIndex::new(index),
@@ -1834,6 +1846,39 @@ mod analyze_spill {
                 required: None
             })
         ));
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34", "FSpec-FR-331-AC-77")]
+    fn refuses_spill_for_unrelated_claim_kinds() {
+        for kind in ["value-validity", "finite-replay", "refinement"] {
+            let refusal = read_analyze_record(&record(), 7, kind, ProviderParty::FirstParty, false)
+                .unwrap_err();
+            assert_eq!(refusal.item_index, 7);
+            assert_eq!(refusal.pointer, "/cause/limit", "{kind}");
+            assert_eq!(refusal.cause, EntryCause::InvalidValue, "{kind}");
+        }
+        let contract = read_analyze_record(
+            &record(),
+            7,
+            "operation-contract",
+            ProviderParty::FirstParty,
+            false,
+        )
+        .expect("caller binds the operation contract to the invariant route");
+        assert_eq!(contract.kind, ClaimKind::OperationContract);
+        let mut global = record();
+        global["backend"] = json!("protocol-analysis");
+        let protocol = read_analyze_record(
+            &global,
+            7,
+            "global-conformance",
+            ProviderParty::FirstParty,
+            false,
+        )
+        .expect("caller binds the global claim to the protocol search");
+        assert_eq!(protocol.kind, ClaimKind::GlobalConformance);
+        assert_eq!(protocol.limit_reached.unwrap().value, 1024);
     }
 
     #[test]

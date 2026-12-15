@@ -191,8 +191,8 @@ fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_
 /// Preserve the genuine EN-1 stop and change only the meaning it claims.
 /// A 37-byte ceiling stops at the minimum resident size before spill I/O.
 #[test]
-#[trace("FR-620-AC-19", "FR-621-AC-34", "FR-255-AC-49")]
-fn spill_ceiling_binds_the_persisted_stop_to_the_effective_search() {
+#[trace("FR-620-AC-19", "FR-621-AC-36", "FR-255-AC-49")]
+fn spill_ceiling_preserves_fresh_evidence_when_persistence_is_unsupported() {
     use fsl_command::command::{self, AnalyzeReadError, AnalyzeReadLimits, CommandLimits};
     use fsl_foundation::setting::parse_operands;
 
@@ -205,7 +205,6 @@ fn spill_ceiling_binds_the_persisted_stop_to_the_effective_search() {
         items: 10,
         replay_cases: 100,
     };
-    let mut original: Option<Value> = None;
     for ceiling in [Some(37), Some(1024), None] {
         let mut caller = CommandLimits::analyze();
         if let Some(bytes) = ceiling {
@@ -231,24 +230,37 @@ fn spill_ceiling_binds_the_persisted_stop_to_the_effective_search() {
                 assert!(key["settings"]
                     .get("model_check.spill_memory_ceiling_bytes")
                     .is_none());
-                let (reader, compute) = execution.into_parts();
-                if let Some(stored) = &original {
-                    let mut wrong = stored.clone();
-                    assert_ne!(wrong["meaning"], json!(meaning));
-                    wrong["meaning"] = json!(meaning);
-                    let read = reader.read(&serde_json::to_vec(&wrong).unwrap(), limits);
-                    match read {
-                        Err(AnalyzeReadError::Context("/items/record/cause/value")) => {}
-                        Err(error) => panic!("wrong refusal under {ceiling:?}: {error}"),
-                        Ok(_) => panic!("accepted a 37-byte stop under {ceiling:?}"),
-                    }
-                } else {
-                    let result = compute.execute().unwrap();
+                if ceiling == Some(37) {
+                    let (reader, compute) = execution.into_parts();
+                    let (result, facts) = compute.execute_with_facts().unwrap();
                     assert_eq!(result.exit_code, 22, "{}", result.value.as_value());
-                    let encoded = reader.encode(&result, limits).unwrap();
-                    reader.read(&encoded, limits).unwrap();
-                    let stored: Value = serde_json::from_slice(&encoded).unwrap();
-                    let item = &stored["outcome"]["items"][0];
+                    // The reader cannot reconstruct temporal axes or exploration.
+                    // Both must survive on the original native result.
+                    assert!(matches!(
+                        reader.encode(&result, limits),
+                        Err(AnalyzeReadError::Unsupported("/items/evidence"))
+                    ));
+                    assert!(matches!(
+                        reader.validate_fresh(&result, limits),
+                        Err(AnalyzeReadError::Unsupported("/items/evidence"))
+                    ));
+                    assert_eq!(facts.origins, [Some(fsl_route::ProviderOrigin::Linked)]);
+                    assert!(!facts.contains_wall_time);
+                    assert_eq!(facts.category, facts.records[0].value().category());
+                    assert!(matches!(
+                        facts.records[0].value(),
+                        fsl_replay::TerminalValue::Incomplete(
+                            fsl_replay::IncompleteCause::LimitReached {
+                                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+                                value: 37,
+                                required: None,
+                            }
+                        )
+                    ));
+                    let item = &result.value.as_value()["items"][0];
+                    assert!(item["axes"].is_object());
+                    assert!(item["exploration"].is_object());
+                    assert_eq!(item["record"]["backend"], "en-1");
                     assert_eq!(
                         item["record"]["cause"],
                         json!({
@@ -257,7 +269,6 @@ fn spill_ceiling_binds_the_persisted_stop_to_the_effective_search() {
                         })
                     );
                     assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], 37);
-                    original = Some(stored);
                 }
             },
         )

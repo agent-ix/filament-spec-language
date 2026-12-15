@@ -173,8 +173,14 @@ pub(super) mod outcome_read_tests {
     #[trace("FSpec-FR-833-AC-20")]
     fn normalize_keeps_the_typed_missing_stream_from_an_applicable_result() {
         let mut run = actual_missing_stream_run();
-        assert_eq!(run.document["items"][0]["result"], "proved", "{}", run.document);
-        assert!(run.document["items"][0].get("load_buffering_diagnostics").is_some());
+        assert_eq!(
+            run.document["items"][0]["result"], "proved",
+            "{}",
+            run.document
+        );
+        assert!(run.document["items"][0]
+            .get("load_buffering_diagnostics")
+            .is_some());
         run.document["items"][0]
             .as_object_mut()
             .unwrap()
@@ -354,6 +360,14 @@ impl<'a> AnalyzeInputs<'a> {
         reached: &fsl_replay::planner::LimitFacts,
         provider: &fsl_route::BackendDescriptor,
     ) -> Result<(), super::persisted::AnalyzeReadError> {
+        if reached.setting == Setting::ModelCheckSpillMemoryCeilingBytes.name() {
+            return validate_spill_ceiling(
+                &self.limits,
+                request,
+                provider.id().as_str(),
+                reached.value,
+            );
+        }
         let expected = ["check", "temporal", "hybrid", "probabilistic"]
             .iter()
             .find_map(|family| {
@@ -373,11 +387,7 @@ impl<'a> AnalyzeInputs<'a> {
                     .then(|| provider.max_cases().map(std::num::NonZeroU64::get))
                     .flatten()
             });
-        // In-memory search has no spill limit that could have been reached.
-        if expected.is_some_and(|expected| expected != reached.value)
-            || (expected.is_none()
-                && reached.setting == Setting::ModelCheckSpillMemoryCeilingBytes.name())
-        {
+        if expected.is_some_and(|expected| expected != reached.value) {
             return Err(super::persisted::AnalyzeReadError::Context(
                 "/items/record/cause/value",
             ));
@@ -799,6 +809,50 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
     settings
 }
 
+/// Check the admitted request echo, never a backend name alone. A selection
+/// that cannot establish an invariant or a protocol binding stays unsupported.
+#[ix_trace_rs::string_edge]
+fn validate_spill_ceiling(
+    limits: &AnalyzeLimits,
+    request: &serde_json::Value,
+    backend: &str,
+    reached: u64,
+) -> Result<(), super::persisted::AnalyzeReadError> {
+    use super::persisted::AnalyzeReadError;
+    use filament_checked::model::capability::Capability;
+    use fsl_route::request::ItemKind;
+
+    let temporal = &request["temporal"];
+    let temporal_search = backend == fsl_route::tie::EN1
+        && request["kind"] == super::capability_wire(Capability::TemporalSatisfaction)
+        && ItemKind::ALL.iter().any(|kind| {
+            *kind != ItemKind::TimeLockFreedom && temporal["item_kind"] == kind.to_wire()
+        });
+    let protocol_search = backend == fsl_analyze::protocol_analysis::manifest::BACKEND_ID
+        && request["kind"] == super::capability_wire(Capability::GlobalConformance)
+        && [ItemKind::Formula, ItemKind::DeadlockFreedom]
+            .iter()
+            .any(|kind| temporal["item_kind"] == kind.to_wire())
+        && temporal["subject"]["protocol"]["protocol"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty());
+    if !temporal["subject"].is_object()
+        || request.get("recording").is_some()
+        || !(temporal_search || protocol_search)
+    {
+        return Err(AnalyzeReadError::Unsupported("/items/request"));
+    }
+    // Spill is caller-owned. In-memory search cannot reach a spill ceiling.
+    if limits
+        .effective_model_check_search()
+        .spill_memory_ceiling_bytes
+        != Some(reached)
+    {
+        return Err(AnalyzeReadError::Context("/items/record/cause/value"));
+    }
+    Ok(())
+}
+
 impl Encode for DeclaredMeaning<'_> {
     #[implements("FR-620-AC-19", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
@@ -874,6 +928,81 @@ impl Encode for Meaning<'_> {
         }
         writer.end_array()?;
         writer.end_object()
+    }
+}
+
+#[cfg(test)]
+mod spill_ceiling_tests {
+    use super::super::persisted::AnalyzeReadError;
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    fn formula() -> Value {
+        json!({
+            "kind": "temporal-satisfaction",
+            "temporal": {"item_kind": "formula", "subject": {
+                "initial_states": [], "universes": [], "proof_bounds": []
+            }}
+        })
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34")]
+    fn spill_ceiling_must_match_the_effective_search_even_when_absent() {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let check = |limits: &AnalyzeLimits, value| {
+            validate_spill_ceiling(limits, &formula(), "en-1", value)
+        };
+        assert!(matches!(
+            check(&limits, 37),
+            Err(AnalyzeReadError::Context("/items/record/cause/value"))
+        ));
+        limits.model_check_search.spill_memory_ceiling_bytes = Some(37);
+        check(&limits, 37).unwrap();
+        assert!(limits
+            .engines
+            .set(Setting::ModelCheckSpillMemoryCeilingBytes, 1024));
+        assert!(matches!(
+            check(&limits, 37),
+            Err(AnalyzeReadError::Context("/items/record/cause/value"))
+        ));
+        check(&limits, 1024).unwrap();
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34", "FSpec-FR-331-AC-77")]
+    fn spill_ceiling_requires_an_admitted_state_search() {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.model_check_search.spill_memory_ceiling_bytes = Some(37);
+        let mut contract = formula();
+        contract["kind"] = json!("operation-contract");
+        let mut derived = formula();
+        derived["temporal"]["item_kind"] = json!("time-lock-freedom");
+        let mut protocol = formula();
+        protocol["kind"] = json!("global-conformance");
+        protocol["temporal"]["subject"]["protocol"] = json!({"protocol":"Review"});
+        let backend = fsl_analyze::protocol_analysis::manifest::BACKEND_ID;
+        validate_spill_ceiling(&limits, &protocol, backend, 37).unwrap();
+        protocol["temporal"]["item_kind"] = json!("deadlock-freedom");
+        validate_spill_ceiling(&limits, &protocol, backend, 37).unwrap();
+        let mut recording = protocol.clone();
+        recording["recording"] = json!({"authority":"test","identity":"history"});
+        let mut compensation = protocol.clone();
+        compensation["temporal"] = json!({"limits":{}});
+        for (request, backend) in [
+            (formula(), "en-2"),
+            (contract, "en-1"),
+            (derived, "en-1"),
+            (protocol, "en-1"),
+            (recording, backend),
+            (compensation, backend),
+        ] {
+            assert!(matches!(
+                validate_spill_ceiling(&limits, &request, backend, 37),
+                Err(AnalyzeReadError::Unsupported("/items/request"))
+            ));
+        }
     }
 }
 

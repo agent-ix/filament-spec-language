@@ -81,6 +81,11 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
     `hybrid.*` bound to 0, 9007199254740991 and 9007199254740992; and find and
     replay a conformance counterexample under `model_check.max_live_instances`
     5.
+15. Run `examples/protocol-recommendation/analyze.json` without a ceiling,
+    then with `model_check.spill_memory_ceiling_bytes=1`. Its `Review` item
+    requests `global-conformance` with `deadlock-freedom`. Repeat with
+    TC-3245's `Bounded` temporal search before `Review`.
+    Trace this step to TC-721 and FR-255-AC-69.
 
 Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`.
 
@@ -130,3 +135,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   limit and setting, the twice-stated bound refuses naming item and setting,
   and the timed item's `max_states` does not conflict with
   `model_check.max_states`.
+- Step 15: without the ceiling the protocol produces a replayable deadlock.
+  With the ceiling each search stops as `incomplete`, exit 22. Each stop
+  names `spill_memory_bytes`, `model_check.spill_memory_ceiling_bytes` and
+  the caller's value 1.

@@ -5,6 +5,8 @@ type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-126
     type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-255
+    type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-625
     type: verifies
   - target: ix://agent-ix/filament-spec-language/NFR-139
@@ -17,7 +19,7 @@ relationships:
 Verify that an explicit resident-memory ceiling spills EN-1's frontier and
 seen set without changing a successful result, and that spill storage failures
 return a typed refusal without a model verdict. It verifies FR-126-AC-34,
-FR-126-AC-35, FR-127-AC-19, FR-625-AC-6 and NFR-139-AC-3.
+FR-126-AC-35, FR-127-AC-19, FR-255-AC-69, FR-625-AC-6 and NFR-139-AC-3.
 
 ## Test Procedure
 
@@ -29,6 +31,14 @@ Inject each supported scratch-store failure at create, read, write, flush,
 verify, close and remove; run with a ceiling that cannot be met even after
 spilling; and submit a zero ceiling. Inspect the in-memory/spilled outcomes,
 scratch-directory lifecycle, incomplete terminal record and refusal fields.
+
+Run the `Counter` temporal claim `Bounded` through `analyze` with
+`model_check.spill_memory_ceiling_bytes` set to 1 and 37. At one byte,
+repeat with the `Small` value-validity item before `Bounded`. Also at one
+byte, run `Bounded` followed by two model deadlock-freedom searches over
+both source and package inputs, then run `Small` alone on both routes.
+Compare each request with its control
+without a ceiling.
 
 ## Expected Results
 
@@ -46,3 +56,13 @@ certificate. A positive ceiling that prevents further progress settles
 refused before exploration. Scratch is removed before a successful return; a
 cleanup failure returns the typed refusal and identifies the affected segment
 without leaking a caller input or output path.
+
+Both small ceilings stop `Bounded` alone as `incomplete`, exit 22, with
+`spill_memory_bytes`, the caller's setting and exact value. With `Small`
+first, its `proved` result is unchanged and `Bounded` stops at one byte,
+exit 22. Without a ceiling the three-item request proves `Bounded` and
+refutes both deadlock-freedom claims. With the ceiling, all three searches
+stop at one byte on both routes. The `Small` item alone proves without a
+ceiling. With a ceiling, both routes refuse that request before negotiation,
+exit 20, with no item results. The `invalid-request` message names
+`model_check.spill_memory_ceiling_bytes`.
