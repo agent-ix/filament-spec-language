@@ -32,6 +32,7 @@ use ix_trace_rs::implements;
 /// witness (start, path and divergent target: the wire carries no target, so
 /// a changed one shows only in the decoded value) or respelling. Transitions
 /// are equal by wire spelling, never structurally.
+#[cfg(test)]
 #[implements("FSpec-FR-418-AC-14")]
 pub(crate) fn read_back_unchanged(
     built: &StoredZoneCertificate<OccurrenceKey>,
@@ -44,7 +45,7 @@ pub(crate) fn read_back_unchanged(
 /// Reads the emitted task certificate with genuine source clock identities.
 /// Its LU bounds, guard fragments, delay edges and admission witness must all
 /// survive the round trip unchanged before the independent check runs.
-#[implements("FSpec-FR-418-AC-14")]
+#[implements("FSpec-FR-418-AC-14", "FSpec-FR-418-AC-23")]
 pub(crate) fn read_back_unchanged_with_source(
     built: &StoredZoneCertificate<OccurrenceKey>,
     identity: serde_json::Value,
