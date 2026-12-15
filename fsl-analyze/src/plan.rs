@@ -1303,6 +1303,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::HybridTerminalRetention { .. }
         | crate::analyze::AnalyzeRefusal::InterfaceMismatchRetention { .. }
         | crate::analyze::AnalyzeRefusal::InterfaceMismatchPackage { .. }
+        | crate::analyze::AnalyzeRefusal::ComponentRefutation(_)
         | crate::analyze::AnalyzeRefusal::InterfaceMismatchLedger
         | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }
         | crate::analyze::AnalyzeRefusal::GraphStopRetention { .. }

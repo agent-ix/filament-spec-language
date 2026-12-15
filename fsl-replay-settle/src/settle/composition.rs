@@ -30,7 +30,7 @@ pub enum ComponentRefutationRefusal {
     /// The effective decision has no unchanged native refutation custody.
     Premise,
     /// The earlier checked owner, kind, occurrence or selected scope differs.
-    Binding,
+    Binding(&'static str),
     /// The original invocation refused checking or retaining new metadata.
     Output(OutputAdmissionFailure),
     /// The actual admitted declaration or its cumulative native read refused.
@@ -64,7 +64,7 @@ pub fn settle_package_component_refutation(
         package: actual_name,
     } = context.owner()
     else {
-        return Err(ComponentRefutationRefusal::Binding);
+        return Err(ComponentRefutationRefusal::Binding("admitted owner form"));
     };
     output.admit_work(1)?;
     if *actual != selected.owner.admission_binding()
@@ -77,7 +77,9 @@ pub fn settle_package_component_refutation(
         || context.claim().origin() != &Origin::new(Role::new("claim"), 0)
         || context.stutter_closure() != selected.stutter_closure
     {
-        return Err(ComponentRefutationRefusal::Binding);
+        return Err(ComponentRefutationRefusal::Binding(
+            "admitted owner, clause or mode",
+        ));
     }
     same_subject(context, binding, output)?;
     crate::settling::admit_transfer_context(
@@ -173,28 +175,32 @@ pub fn settle_source_component_refutation(
             output,
         )? {
             if owner.is_some() {
-                return Err(ComponentRefutationRefusal::Binding);
+                return Err(ComponentRefutationRefusal::Binding(
+                    "ambiguous source owner",
+                ));
             }
             owner = Some(candidate.as_ref());
         }
     }
-    let owner = owner.ok_or(ComponentRefutationRefusal::Binding)?;
+    let owner = owner.ok_or(ComponentRefutationRefusal::Binding("missing source owner"))?;
     let context = native_refutation(premise)?;
     let TransferOwner::Source(actual) = context.owner() else {
-        return Err(ComponentRefutationRefusal::Binding);
+        return Err(ComponentRefutationRefusal::Binding("source owner form"));
     };
     if !std::sync::Arc::ptr_eq(actual, &owner.shared_graph())
         || context.claim().node() != &selected.node
         || context.claim().origin() != &Origin::new(Role::new("claim"), 0)
     {
-        return Err(ComponentRefutationRefusal::Binding);
+        return Err(ComponentRefutationRefusal::Binding(
+            "source owner or clause",
+        ));
     }
     let model = owner
         .checker_record()
         .owning_model(&selected.node)
-        .ok_or(ComponentRefutationRefusal::Binding)?;
+        .ok_or(ComponentRefutationRefusal::Binding("source owning model"))?;
     if !same_bytes(model.as_bytes(), component.subject.model.as_bytes(), output)? {
-        return Err(ComponentRefutationRefusal::Binding);
+        return Err(ComponentRefutationRefusal::Binding("source selected model"));
     }
     let clause = composition
         .clauses()
@@ -204,7 +210,7 @@ pub fn settle_source_component_refutation(
     if context.stutter_closure()
         != (clause.form == filament_semantic_value::fairness::PropertyForm::Liveness)
     {
-        return Err(ComponentRefutationRefusal::Binding);
+        return Err(ComponentRefutationRefusal::Binding("source property mode"));
     }
     same_subject(context, binding, output)?;
     crate::settling::admit_transfer_context(
@@ -288,7 +294,9 @@ fn same_subject(
     ] {
         output.admit_work(1)?;
         if actual.len() != expected.len() {
-            return Err(ComponentRefutationRefusal::Binding);
+            return Err(ComponentRefutationRefusal::Binding(
+                "subject selection count",
+            ));
         }
         for (actual, expected) in actual.iter().zip(expected) {
             if !same_bytes(
@@ -300,23 +308,31 @@ fn same_subject(
                 expected.identity.as_bytes(),
                 output,
             )? {
-                return Err(ComponentRefutationRefusal::Binding);
+                return Err(ComponentRefutationRefusal::Binding(
+                    "subject selection identity",
+                ));
             }
             output.admit_work(1)?;
-            let actual = SubjectDocuments::get(&context.documents(), actual)
-                .ok_or(ComponentRefutationRefusal::Binding)?;
-            let expected = binding
-                .snapshots
-                .get(expected)
-                .ok_or(ComponentRefutationRefusal::Binding)?;
+            let actual = SubjectDocuments::get(&context.documents(), actual).ok_or(
+                ComponentRefutationRefusal::Binding("retained subject document"),
+            )?;
+            let expected =
+                binding
+                    .snapshots
+                    .get(expected)
+                    .ok_or(ComponentRefutationRefusal::Binding(
+                        "selected subject document",
+                    ))?;
             if !same_bytes(actual, expected, output)? {
-                return Err(ComponentRefutationRefusal::Binding);
+                return Err(ComponentRefutationRefusal::Binding(
+                    "subject document content",
+                ));
             }
         }
     }
     output.admit_work(1)?;
     if context.universes().len() != binding.universes.len() {
-        return Err(ComponentRefutationRefusal::Binding);
+        return Err(ComponentRefutationRefusal::Binding("population count"));
     }
     for (actual, expected) in context.universes().iter().zip(&binding.universes) {
         if !same_bytes(
@@ -328,15 +344,15 @@ fn same_subject(
             expected.population.node.as_bytes(),
             output,
         )? {
-            return Err(ComponentRefutationRefusal::Binding);
+            return Err(ComponentRefutationRefusal::Binding("population identity"));
         }
         output.admit_work(1)?;
         if actual.keys.len() != expected.keys.len() {
-            return Err(ComponentRefutationRefusal::Binding);
+            return Err(ComponentRefutationRefusal::Binding("population key count"));
         }
         for (actual, expected) in actual.keys.iter().zip(&expected.keys) {
             if !same_bytes(actual.as_bytes(), expected.as_bytes(), output)? {
-                return Err(ComponentRefutationRefusal::Binding);
+                return Err(ComponentRefutationRefusal::Binding("population key order"));
             }
         }
     }

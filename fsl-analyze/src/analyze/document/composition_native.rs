@@ -543,15 +543,10 @@ fn native_record(
                         Err(ComponentRefutationRefusal::Output(failure)) => {
                             return Err(AnalyzeDocumentError::OutputAdmission(failure))
                         }
-                        Err(
-                            ComponentRefutationRefusal::Selection
-                            | ComponentRefutationRefusal::DeclaredMismatch(_)
-                            | ComponentRefutationRefusal::Slot
-                            | ComponentRefutationRefusal::Premise
-                            | ComponentRefutationRefusal::Binding,
-                        ) => return Err(AnalyzeDocumentError::Fault),
-                        Err(ComponentRefutationRefusal::Package(_)) => {
-                            return Err(AnalyzeDocumentError::Fault)
+                        Err(original) => {
+                            return Err(
+                                super::super::AnalyzeRefusal::ComponentRefutation(original).into()
+                            )
                         }
                     }
                 }
@@ -590,13 +585,11 @@ fn native_record(
                             }
                             .into());
                         }
-                        Err(
-                            ComponentRefutationRefusal::Selection
-                            | ComponentRefutationRefusal::DeclaredMismatch(_)
-                            | ComponentRefutationRefusal::Slot
-                            | ComponentRefutationRefusal::Premise
-                            | ComponentRefutationRefusal::Binding,
-                        ) => return Err(AnalyzeDocumentError::Fault),
+                        Err(original) => {
+                            return Err(
+                                super::super::AnalyzeRefusal::ComponentRefutation(original).into()
+                            )
+                        }
                     }
                 }
             };

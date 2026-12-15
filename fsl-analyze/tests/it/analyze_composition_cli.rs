@@ -2433,7 +2433,13 @@ fn a_real_liveness_refutation_refutes_the_composition() {
     let path = scope_request(&ws, json!([composition("SysAGLive")]));
     let source = analyze(&path);
     let package = analyze(&package_handoff(&ws, &path));
-    assert_eq!(source.document()["items"], package.document()["items"]);
+    assert_eq!(
+        source.document()["items"],
+        package.document()["items"],
+        "source: {}; package: {}",
+        source.document(),
+        package.document()
+    );
     for run in [source, package] {
         let document = run.document();
         let items = document["items"].as_array().expect("items");

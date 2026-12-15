@@ -2156,6 +2156,9 @@ pub enum AnalyzeRefusal {
     /// The existing shared invocation ledger cannot be borrowed after poisoning.
     #[error("the original composition native ledger is poisoned")]
     InterfaceMismatchLedger,
+    /// Preserve the native component issuer's exact selection or custody refusal.
+    #[error("native component refutation refused: {0:?}")]
+    ComponentRefutation(fsl_replay_settle::settle::composition::ComponentRefutationRefusal),
     /// The original invocation refused preparing a new native contract input.
     #[error("native contract output admission refused: {0}")]
     ContractOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
@@ -2694,6 +2697,7 @@ impl AnalyzeRefusal {
                     .with_diagnostics(native.diagnostics().to_vec())
             }
             Self::HybridCertificationPhase(_)
+            | Self::ComponentRefutation(_)
             | Self::ProtocolCertificationPhase(_)
             | Self::FiniteReplaySourcePhase(_)
             | Self::ClosedFormClaim(_)
