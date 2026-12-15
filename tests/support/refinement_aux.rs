@@ -102,6 +102,8 @@ pub enum Shape {
     Subtype,
     /// Also a non-mutating `peek` operation, for an infinite stutter loop.
     Peeker,
+    /// Also a heap-backed Integer read from the initial snapshot and held by the frame.
+    Heap,
 }
 
 /// The operations of the concrete `Register`.
@@ -188,6 +190,15 @@ impl Unit {
         };
         let concrete = {
             let package = REGISTER_IMPL;
+            let mut fields = vec![single(package, "Register", "value", &bit(package))];
+            if shape == Shape::Heap {
+                fields.push(single(
+                    package,
+                    "Register",
+                    "payload",
+                    "ix://filament/native/Integer",
+                ));
+            }
             document(
                 package,
                 vec![
@@ -195,7 +206,7 @@ impl Unit {
                     object_type(
                         package,
                         "Register",
-                        vec![single(package, "Register", "value", &bit(package))],
+                        fields,
                         concrete_register_operations(package, shape),
                     ),
                     // A type no refinement row names, for a clause about a
@@ -224,6 +235,11 @@ impl Unit {
                 }],
             )
         };
+        let mut concrete_initial = json!({"value": integer_field(0)});
+        if shape == Shape::Heap {
+            concrete_initial["payload"] =
+                json!({"integer":"340282366920938463463374607431768211456"});
+        }
         Self {
             kernel: false,
             keys: keys.to_vec(),
@@ -237,7 +253,7 @@ impl Unit {
                         post ImplWrite using v on Impl::Register::write { self.value = x }\n"
                 .to_owned(),
             abstract_fields: json!({"value": integer_field(0), "prev": integer_field(0)}),
-            concrete_initials: vec![json!({"value": integer_field(0)})],
+            concrete_initials: vec![concrete_initial],
             abstract_extra: Vec::new(),
         }
     }
