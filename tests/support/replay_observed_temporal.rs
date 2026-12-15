@@ -2,9 +2,9 @@
 #![cfg(test)]
 //! Original private observed-temporal source and packet fixtures.
 use crate::temporal_fixture::fixture;
-use crate::clause_request_fixture::document_ref_and_bytes;
 use crate::temporal_fixture::{
-    counter, snapshot, temporal_clock_selections, unit_and_packages, TEMPORAL_MOD_UNDEFINED,
+    counter, document_ref_and_bytes, snapshot, temporal_clock_selections, unit_and_packages,
+    TEMPORAL_MOD_UNDEFINED,
 };
 use crate::temporal_input_fixture::Unit;
 use filament_exact::Identifier;

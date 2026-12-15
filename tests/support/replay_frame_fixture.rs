@@ -3,11 +3,11 @@
 //! Original private Frame request inputs shared by clause and facade tests.
 use crate::clause_request_fixture::{
     config_version_invocation_bytes, config_version_request, document_identity_json,
-    document_ref_and_bytes,
 };
 use crate::config_version_fixture::{
     config_version_population_identity, config_version_type, CONFIG_VERSION_PACKAGE_IDENTITY,
 };
+use crate::temporal_fixture::document_ref_and_bytes;
 use filament_exact::Identifier;
 use fsl_replay_clause::spine::clause::{run_clause, ClauseDisposition, ClauseRunReport};
 use fsl_replay_spine::spine::{ClauseRunRequest, ClauseRunSelection, OperationName};

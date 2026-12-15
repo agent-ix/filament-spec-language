@@ -42,10 +42,11 @@ use crate::clause_compile_fixture::{compose, compiled};
 use crate::composition_fixture::ComposedUnit;
 use crate::nodes_fixture::{PACKAGE_IDENTITY, node_type, population_identity, domain_document,
     unit_and_packages, model_header_json, snapshot_bytes, no_cycle_selection, request, no_cycle_request};
-use crate::clause_request_fixture::{config_version_invocation_bytes, document_ref_and_bytes};
+use crate::clause_request_fixture::config_version_invocation_bytes;
 use crate::clause_request_fixture::{source, document_identity_json,
-    config_version_request_for, config_version_request, config_version_document_ref,
+    config_version_request_for, config_version_request,
     config_version_objects, config_version_snapshot, config_version_current_selection};
+use crate::temporal_fixture::{config_version_document_ref, document_ref_and_bytes};
 use crate::config_version_fixture::{
     CONFIG_VERSION_PACKAGE_IDENTITY, config_version_type, config_version_population_identity,
     version_number_type, config_version_domain_document, config_version_domain_document_with_operations,

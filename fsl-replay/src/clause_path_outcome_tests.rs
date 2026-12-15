@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole typed clause halt assertions spanning clause and outcome owners.
 use crate::clause_compile_fixture::compiled;
-use crate::clause_request_fixture::{
-    at_most_one, config_version_document_ref, config_version_request_for,
-};
+use crate::clause_request_fixture::{at_most_one, config_version_request_for};
+use crate::temporal_fixture::config_version_document_ref;
 use filament_eval::FamilyOutcome;
 use filament_exact::Outcome;
 use fsl_replay_clause::spine::clause::{

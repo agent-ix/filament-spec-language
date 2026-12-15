@@ -5,10 +5,7 @@ use crate::config_version_fixture::{
     config_version_population_identity, config_version_type, config_version_unit_and_packages,
     CONFIG_VERSION_PACKAGE_IDENTITY,
 };
-pub(crate) use crate::temporal_fixture::{
-    config_version_document_ref, config_version_request_for, document_identity_json,
-    document_ref_and_bytes, source,
-};
+pub(crate) use crate::temporal_fixture::{config_version_request_for, document_identity_json, source};
 use fsl_replay_spine::spine::{
     ClauseRunRequest, ClauseRunSelection,
 };

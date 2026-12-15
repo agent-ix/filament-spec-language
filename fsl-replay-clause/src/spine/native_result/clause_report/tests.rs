@@ -39,9 +39,8 @@ mod family_incomplete_call_wire_tests {
     #[test]
     #[trace("FR-710-AC-16", "FR-109-AC-2")]
     fn missing_name_guidance_is_selection_aware_and_round_trips() {
-        use crate::clause_request_fixture::{
-            config_version_current_selection, config_version_document_ref,
-        };
+        use crate::clause_request_fixture::config_version_current_selection;
+        use crate::temporal_fixture::config_version_document_ref;
         use fsl_replay_spine::spine::{
             native_result::wire::ClauseRunDocument, write_clause_run_result_for,
             ClauseRunSelection, TraceInput,

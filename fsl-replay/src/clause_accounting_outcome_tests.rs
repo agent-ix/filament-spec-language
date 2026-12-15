@@ -3,9 +3,9 @@
 
 use super::*;
 use crate::clause_request_fixture::{
-    config_version_current_selection, config_version_document_ref, config_version_request,
-    config_version_snapshot,
+    config_version_current_selection, config_version_request, config_version_snapshot,
 };
+use crate::temporal_fixture::config_version_document_ref;
 use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
 use fsl_replay_clause::spine::clause::{run_clause, ClauseDisposition};
 use fsl_replay_spine::spine::default_accounting;

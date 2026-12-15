@@ -3,13 +3,13 @@
 //! Original private witness source and snapshots shared by owner tests.
 use crate::clause_request_fixture::{
     config_version_current_selection, config_version_request_for, document_identity_json,
-    document_ref_and_bytes,
 };
 use crate::config_version_fixture::{
     config_version_domain_document, config_version_population_identity,
     CONFIG_VERSION_PACKAGE_IDENTITY,
 };
 use crate::frame_fixture::object;
+use crate::temporal_fixture::document_ref_and_bytes;
 use fsl_replay_clause::spine::clause::{run_clause, ClauseRunReport};
 use fsl_replay_spine::spine::{default_accounting, ClauseRunRequest, ClauseRunSelection};
 use fsl_semantics::model::observation::{ClauseSelection, DocumentRef};
