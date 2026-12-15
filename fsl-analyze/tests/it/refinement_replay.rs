@@ -148,7 +148,6 @@ fn settle(subject: &Subject<'_>, outcome: SafetyOutcome) -> ModelCheckRecord<Con
             subject: certified(subject),
             limits,
             cancel: &Cancel::new(),
-            abstract_protocol_binding: None,
             retained: None,
         },
         &mut output_admission,
@@ -500,7 +499,6 @@ fn settle_item(subject: &Subject<'_>, outcome: RefinementOutcome) -> RefinementR
             subject: certified(subject),
             limits,
             cancel: &Cancel::new(),
-            abstract_protocol_binding: None,
             retained: None,
         },
         &mut output_admission,
@@ -536,11 +534,8 @@ fn protocol_refinement_replay_disagreement_retains_target_assumptions_and_failur
             safety,
             liveness: None,
         },
-        &request.limits,
-        &request.subject,
+        &request,
         &mut owner,
-        request.cancel,
-        |payload| replay_refinement_trace(&request, payload),
     )
     .expect("the original settlement is retained");
     assert_eq!(record.record.label, ResultLabel::Inconclusive);

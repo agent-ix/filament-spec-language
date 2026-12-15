@@ -232,7 +232,6 @@ fn a_run_over_the_budget_stops_and_settles_incomplete() {
             subject: certified(&world, b),
             limits,
             cancel: &Cancel::new(),
-            abstract_protocol_binding: None,
             retained: None,
         },
         &mut output_admission,

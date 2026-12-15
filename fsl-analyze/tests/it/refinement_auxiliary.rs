@@ -105,7 +105,6 @@ fn settle(
             subject: certified,
             limits: ModelCheckLimits::default(),
             cancel: &Cancel::new(),
-            abstract_protocol_binding: None,
             retained: None,
         },
         &mut output_admission,
