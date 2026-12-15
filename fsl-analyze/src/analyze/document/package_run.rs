@@ -4746,7 +4746,7 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
         PendingPackageForm::SourceModel(fault) if fault.operation_effect_cause().is_some() => {
             PackageRunError::SourceOperationEffect(fault)
         }
-        refusal @ (PendingPackageForm::World(_)
+        refusal @ (PendingPackageForm::World(_) | PendingPackageForm::ImportedUse(_)
         | PendingPackageForm::Task(_)
         | PendingPackageForm::Preparation(_)
         | PendingPackageForm::Model(_)

@@ -14,6 +14,9 @@ pub(in crate::command) fn package_input_refusal(
     use fsl_eval::simulation::model::PendingPackageForm;
     let message = refusal.to_string();
     match refusal {
+        PendingPackageForm::ImportedUse(failure) => reference_output_cause(Box::new(
+            fsl_replay::ReferenceOutputError::UseSource(failure),
+        )),
         PendingPackageForm::Preparation(failure) => preparation_cause(*failure),
         PendingPackageForm::Task(failure) => match *failure {
             fsl_package::TaskInputRefusal::Preparation(failure) => {

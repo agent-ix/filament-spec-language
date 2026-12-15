@@ -433,6 +433,7 @@ pub(crate) fn package_model_input<'p>(
         guard.as_deref_mut(),
     )
     .map_err(|failure| match failure {
+        PendingPackageForm::ImportedUse(failure) => ReplayRefusal::ConsumingUse { failure },
         PendingPackageForm::Model(original) => ReplayRefusal::Admission(original),
         PendingPackageForm::Operations(original) => match &original.errors()[0].cause {
             fsl_semantics::check::AssemblyCause::TypeLimit(limit)
