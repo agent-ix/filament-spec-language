@@ -104,6 +104,8 @@ pub use fairness::{
 pub use footprint::{
     visible, AnchorName, ClaimReads, ParallelInstance, ProtocolFootprintError, ProtocolLocation,
 };
+#[doc(hidden)]
+pub use identity::shape as wire_shape;
 pub use identity::{
     Actor, BlockedThread, BusinessEffectOccurrence, CarriedComponent, DeliveryIdentity,
     MessageOccurrence, PathStep, PositionAnchor, ProtocolRecommendation, ProtocolTransition,
