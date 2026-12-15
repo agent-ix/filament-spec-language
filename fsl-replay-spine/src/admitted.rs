@@ -202,6 +202,7 @@ impl AdmittedComposite {
 
     /// The checked display segments. A model artifact can contain a hyphen
     /// even though a source identifier cannot. Use [`Self::node`] for lookup.
+    #[implements("FR-396-AC-11")]
     pub fn qualified_name(&self) -> &[String] {
         &self.qualified_name
     }
