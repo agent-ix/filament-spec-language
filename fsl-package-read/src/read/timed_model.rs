@@ -639,7 +639,22 @@ impl TimedModelNodes {
 
     /// Project once on the caller's original native allowance and cancellation.
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    #[cfg(feature = "test-support")]
     pub fn from_admitted_funded(
+        package: &CheckedPackageV2,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+    ) -> Result<Vec<Self>, TimedModelReadFailure> {
+        let funding = funding::Funding::new(preparation);
+        let result = Self::project_admitted(package.resolved_graph().nodes.iter(), &funding);
+        match funding.take_failure() {
+            Some(failure) => Err(failure),
+            None => result.map_err(TimedModelReadFailure::Shape),
+        }
+    }
+
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) fn from_admitted_funded(
         package: &CheckedPackageV2,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
     ) -> Result<Vec<Self>, TimedModelReadFailure> {

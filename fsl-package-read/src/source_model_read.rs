@@ -200,7 +200,7 @@ pub struct SourceModel {
     /// ([`source_identity`]).
     pub packages: Vec<DomainPackage>,
     /// The parameters of operations left out of those packages.
-    pub unread: Vec<UnreadSourceParameter>,
+    pub(crate) unread: Vec<UnreadSourceParameter>,
 }
 
 /// One original source unit's model availability, without replacing missing facts.
@@ -610,7 +610,7 @@ impl BarePackage<'_> {
     /// Shared fact faults and the original first preparation stop remain
     /// distinct; model-local fact faults stay beside their own unit.
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    pub fn source_model_inputs_with_native_budget(
+    pub(crate) fn source_model_inputs_with_native_budget(
         &self,
         budget: Option<&mut NativeJoinBudget>,
         cancel: &Cancel,
