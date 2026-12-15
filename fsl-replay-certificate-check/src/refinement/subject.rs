@@ -98,20 +98,28 @@ pub(crate) fn with_refinement_abstract_world<R>(
                 )
                 .map_err(|refusal| {
                     ProtocolSystemsRefusal::Package(Box::new(match refusal {
-                        fsl_eval::simulation::model::PendingPackageForm::World(
-                            fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(failure),
-                        ) => fsl_eval::simulation::model::PendingPackageForm::World(
-                            fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
-                                failure.with_budget(&budget),
-                            ),
-                        ),
-                        fsl_eval::simulation::model::PendingPackageForm::Reward(
-                            fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(failure),
-                        ) => fsl_eval::simulation::model::PendingPackageForm::Reward(
-                            fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
-                                failure.with_budget(&budget),
-                            ),
-                        ),
+                        fsl_eval::simulation::model::PendingPackageForm::World(mut failure) => {
+                            *failure = match *failure {
+                                fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
+                                    original,
+                                ) => fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
+                                    original.with_budget(&budget),
+                                ),
+                                original => original,
+                            };
+                            fsl_eval::simulation::model::PendingPackageForm::World(failure)
+                        }
+                        fsl_eval::simulation::model::PendingPackageForm::Reward(mut failure) => {
+                            *failure = match *failure {
+                                fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
+                                    original,
+                                ) => fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
+                                    original.with_budget(&budget),
+                                ),
+                                original => original,
+                            };
+                            fsl_eval::simulation::model::PendingPackageForm::Reward(failure)
+                        }
                         original => original,
                     }))
                 })?

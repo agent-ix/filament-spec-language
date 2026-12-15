@@ -157,33 +157,8 @@ fn refinement_package_catalog(
     use fsl_eval::simulation::model::PendingPackageForm as Input;
     use fsl_package_read::bare_slot::BareSelectionFailure as Selection;
     use fsl_package_read::protocol_selection::SlotSelectionFailure as Slot;
-    match refusal {
-        Input::Preparation(failure) => failure.catalog(),
-        Input::Task(fsl_package_read::TaskInputRefusal::Preparation(stop))
-        | Input::Task(fsl_package_read::TaskInputRefusal::Graph(
-            fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
-        )) => fsl_package_read::input_preparation::InputPreparationFailure::Stop(*stop).catalog(),
-        Input::Task(
-            fsl_package_read::TaskInputRefusal::Graph(_)
-            | fsl_package_read::TaskInputRefusal::Codec(_),
-        ) => (Code::RuntimeInvariant, Some("established-invariant-broken")),
-
-        Input::Task(fsl_package_read::TaskInputRefusal::Cancelled(cause)) => (
-            Code::Cancelled,
-            Some(match cause {
-                filament_exact::CancelCause::Requested => "requested",
-                filament_exact::CancelCause::Deadline => "deadline",
-            }),
-        ),
-        Input::Task(
-            fsl_package_read::TaskInputRefusal::Task(_)
-            | fsl_package_read::TaskInputRefusal::Operation(_)
-            | fsl_package_read::TaskInputRefusal::Missing(_)
-            | fsl_package_read::TaskInputRefusal::ModelIdentity,
-        ) => (Code::InvalidRuntimeInput, Some("invalid-value")),
-        Input::Task(fsl_package_read::TaskInputRefusal::Native(failure))
-        | Input::World(Selection::NativeJoin(failure))
-        | Input::Reward(Selection::NativeJoin(failure)) => failure.limit().map_or(
+    let native_catalog = |failure: &fsl_package_base::NativeJoinFailure| {
+        failure.limit().map_or(
             (Code::RuntimeInvariant, Some("established-invariant-broken")),
             |limit| {
                 (
@@ -191,7 +166,37 @@ fn refinement_package_catalog(
                     Some(limit.catalog_code().cause()),
                 )
             },
-        ),
+        )
+    };
+    match refusal {
+        Input::Preparation(failure) => failure.catalog(),
+        Input::Task(failure) => match failure.as_ref() {
+            fsl_package_read::TaskInputRefusal::Preparation(stop)
+            | fsl_package_read::TaskInputRefusal::Graph(
+                fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
+            ) => {
+                fsl_package_read::input_preparation::InputPreparationFailure::Stop(*stop).catalog()
+            }
+            fsl_package_read::TaskInputRefusal::Graph(_)
+            | fsl_package_read::TaskInputRefusal::Codec(_) => {
+                (Code::RuntimeInvariant, Some("established-invariant-broken"))
+            }
+
+            fsl_package_read::TaskInputRefusal::Cancelled(cause) => (
+                Code::Cancelled,
+                Some(match cause {
+                    filament_exact::CancelCause::Requested => "requested",
+                    filament_exact::CancelCause::Deadline => "deadline",
+                }),
+            ),
+            fsl_package_read::TaskInputRefusal::Task(_)
+            | fsl_package_read::TaskInputRefusal::Operation(_)
+            | fsl_package_read::TaskInputRefusal::Missing(_)
+            | fsl_package_read::TaskInputRefusal::ModelIdentity => {
+                (Code::InvalidRuntimeInput, Some("invalid-value"))
+            }
+            fsl_package_read::TaskInputRefusal::Native(failure) => native_catalog(failure),
+        },
         Input::Model(AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record)) => (
             Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
             Some(record.catalog.cause()),
@@ -212,40 +217,31 @@ fn refinement_package_catalog(
                 Some(catalog.cause()),
             )
         }
-        Input::World(
+        Input::World(failure) | Input::Reward(failure) => match failure.as_ref() {
+            Selection::NativeJoin(failure) => native_catalog(failure),
             Selection::Unsupported(view)
             | Selection::FunctionParameterType { view, .. }
-            | Selection::FunctionResultType { view, .. },
-        )
-        | Input::Reward(
-            Selection::Unsupported(view)
-            | Selection::FunctionParameterType { view, .. }
-            | Selection::FunctionResultType { view, .. },
-        ) => {
-            let (code, cause) = view.catalog();
-            (
-                Code::from_code(code).unwrap_or(Code::RuntimeInvariant),
-                Some(cause),
-            )
-        }
-        Input::World(Selection::Identity(_) | Selection::Equality(_))
-        | Input::Reward(Selection::Identity(_) | Selection::Equality(_)) => {
-            (Code::UnknownRequiredFeature, Some("unsupported-feature"))
-        }
-        Input::World(Selection::Slot(Slot::Fault(fault)))
-        | Input::Reward(Selection::Slot(Slot::Fault(fault))) => {
-            let catalog = fault.catalog_code();
-            (
-                Code::from_code(catalog.code()).unwrap_or(Code::RuntimeInvariant),
-                Some(catalog.cause()),
-            )
-        }
-        Input::World(Selection::Slot(
-            Slot::MissingNode(_) | Slot::MalformedNode(_) | Slot::MissingMember { .. },
-        ))
-        | Input::Reward(Selection::Slot(
-            Slot::MissingNode(_) | Slot::MalformedNode(_) | Slot::MissingMember { .. },
-        )) => (Code::InvalidRuntimeInput, Some("invalid-value")),
+            | Selection::FunctionResultType { view, .. } => {
+                let (code, cause) = view.catalog();
+                (
+                    Code::from_code(code).unwrap_or(Code::RuntimeInvariant),
+                    Some(cause),
+                )
+            }
+            Selection::Identity(_) | Selection::Equality(_) => {
+                (Code::UnknownRequiredFeature, Some("unsupported-feature"))
+            }
+            Selection::Slot(Slot::Fault(fault)) => {
+                let catalog = fault.catalog_code();
+                (
+                    Code::from_code(catalog.code()).unwrap_or(Code::RuntimeInvariant),
+                    Some(catalog.cause()),
+                )
+            }
+            Selection::Slot(
+                Slot::MissingNode(_) | Slot::MalformedNode(_) | Slot::MissingMember { .. },
+            ) => (Code::InvalidRuntimeInput, Some("invalid-value")),
+        },
         Input::Form { .. }
         | Input::MultipleTimedPreconditions { .. }
         | Input::MultipleTimedPostconditions { .. }

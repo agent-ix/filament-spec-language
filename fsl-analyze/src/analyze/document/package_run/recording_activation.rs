@@ -8,7 +8,7 @@ pub(super) fn recording_activation(
     view: &BarePackage<'_>,
     name: &str,
 ) -> Result<Option<bool>, PackageRunError> {
-    let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
+    let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
     let Some(protocol) = view.protocol_execution_named(name).map_err(|_| fault())? else {
         return Ok(None);
     };

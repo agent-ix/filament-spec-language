@@ -680,7 +680,7 @@ fn run_package_with<R>(
 pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
-        PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
+        PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, *refusal),
         PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
             cause: refusal.operation_effect_cause().map(str::to_owned),
@@ -693,7 +693,7 @@ pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunC
             locus: pending.locus(),
             item: pending.item.map(Box::new),
         },
-        PackageRunError::Document(error) => document_cause(error),
+        PackageRunError::Document(error) => document_cause(*error),
         PackageRunError::Composition { node, refusal } => {
             package_composition_cause(&node, &refusal)
         }
@@ -771,7 +771,9 @@ mod package_intake_tests {
         ));
         let original = format!("{failure:?}");
         let cause = package_input_refusal(
-            PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure)),
+            PendingPackageForm::World(Box::new(fsl_package::BareSelectionFailure::NativeJoin(
+                failure,
+            ))),
             "test",
         );
 
@@ -801,7 +803,10 @@ mod package_intake_tests {
             kernel: None,
         };
         let failures = [
-            (PendingPackageForm::World(slot()), "runtime_invariant"),
+            (
+                PendingPackageForm::World(Box::new(slot())),
+                "runtime_invariant",
+            ),
             (
                 PendingPackageForm::Model(AdmissionFailure::Refused(Box::new(record()))),
                 "invalid_model_binding",
@@ -836,7 +841,10 @@ mod package_intake_tests {
                 ),
                 "runtime_invariant",
             ),
-            (PendingPackageForm::Reward(slot()), "runtime_invariant"),
+            (
+                PendingPackageForm::Reward(Box::new(slot())),
+                "runtime_invariant",
+            ),
         ];
         for (failure, code) in failures {
             let cause = package_input_refusal(failure, "test");
@@ -2455,9 +2463,8 @@ fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
         PackageRunError::Pending(_) => true,
         PackageRunError::Input(form) => !matches!(
             form,
-            fsl_eval::simulation::model::PendingPackageForm::World(
-                fsl_package::BareSelectionFailure::NativeJoin(_)
-            )
+            fsl_eval::simulation::model::PendingPackageForm::World(failure)
+                if matches!(failure.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(_))
         ),
         _ => false,
     }
@@ -3850,8 +3857,9 @@ fn package_loop_proofs_unreadable(
                     match loop_proof_projection_requires_fallback(failure) {
                         Ok(()) => unreadable = true,
                         Err(failure) => {
-                            let refusal =
-                                fsl_eval::simulation::model::PendingPackageForm::World(failure);
+                            let refusal = fsl_eval::simulation::model::PendingPackageForm::World(
+                                Box::new(failure),
+                            );
                             return Err(package_input_refusal(refusal, bare.package().name()));
                         }
                     }
