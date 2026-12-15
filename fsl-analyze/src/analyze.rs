@@ -62,6 +62,7 @@ use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, term
 mod task_product_item;
 pub use task_product_item::TaskProductReport;
 mod operation_contract_item;
+pub(crate) use operation_contract_item::read_item as read_contract_item;
 pub(crate) mod simulation_item;
 mod state_graph_item;
 mod timed_item;
@@ -2144,7 +2145,7 @@ pub enum AnalyzeRefusal {
             fsl_replay::contract_check::ReproducedContractViolation,
         >, crate::contract_check::ContractRefusal>>,
         /// The selected native operation-contract claim.
-        selected: crate::contract_check::ContractClaim,
+        selected: fsl_replay::contract_check::ContractClaim,
         /// The actual executed simulation query part, when present.
         query: Option<fsl_replay_base::proof_result::certificate_locus::QueryPart>,
         /// The original owner's first refusal.
@@ -2242,7 +2243,7 @@ pub enum AnalyzeRefusal {
     },
     /// A checked closed-form result belongs to a different selected occurrence.
     #[error("closed-form settlement belongs to another claim")]
-    ClosedFormClaim(Box<fsl_replay_certificate_check::certificate::closed_form::settle::ClosedFormSettlement>),
+    ClosedFormClaim(Box<fsl_replay::certificate::closed_form::settle::ClosedFormSettlement>),
     /// A provider returned a shared proof before the trust policy's owning phase.
     #[error("hybrid trust certification encountered a prematurely shared proof")]
     HybridCertificationPhase(Box<fsl_replay::HybridSettlement>),
@@ -5971,7 +5972,7 @@ fn run(
             output_admission,
         )?,
         ItemWork::Provider(work) => {
-            crate::provider::finish(*work, settled.remove(&index), cancel, engine)
+            crate::provider::finish(*work, settled.remove(&index), cancel, engine, output_admission)?
         }
     };
     let report = match report {

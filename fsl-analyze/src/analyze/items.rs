@@ -1113,7 +1113,7 @@ pub fn statistical_item<'a>(
                                 limit,
                                 value,
                                 ..
-                            }) = record.value.incomplete_cause()
+                            }) = record.value().incomplete_cause()
                             {
                                 super::accounting::reached(
                                     &mut accounting,

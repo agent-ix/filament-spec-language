@@ -1279,6 +1279,8 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::TaskReplay(_)
         | crate::analyze::AnalyzeRefusal::TaskCounterexampleWire(_)
         | crate::analyze::AnalyzeRefusal::ProviderOutputAdmission(_)
+        | crate::analyze::AnalyzeRefusal::ContractOutputAdmission(_)
+        | crate::analyze::AnalyzeRefusal::ContractTerminalRetention { .. }
         | crate::analyze::AnalyzeRefusal::ReplayMaterialization(_)
         | crate::analyze::AnalyzeRefusal::ModelMetadataRetention { .. }
         | crate::analyze::AnalyzeRefusal::RefinementMetadataRetention { .. }
@@ -1289,6 +1291,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::FiniteReplayRetention { .. }
         | crate::analyze::AnalyzeRefusal::FiniteReplaySourcePhase(_)
         | crate::analyze::AnalyzeRefusal::ClosedFormRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ClosedFormClaim(_)
         | crate::analyze::AnalyzeRefusal::ClosedFormRetentionInvariant { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificationPhase(_)
         | crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(_)

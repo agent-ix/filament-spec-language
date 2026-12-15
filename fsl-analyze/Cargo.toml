@@ -41,6 +41,8 @@ fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }
 fsl-package-base = { workspace = true, features = ["std"] }
 fsl-replay = { path = "../fsl-replay" }
+fsl-replay-engine = { workspace = true }
+fsl-replay-base = { workspace = true }
 # EN-1 reads the checked temporal clause and the subject's admission
 # failure (layer 3), and the fairness set and property form (SV).
 fsl-semantics = { path = "../fsl-semantics" }

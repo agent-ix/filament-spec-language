@@ -25,10 +25,10 @@
 //! `fsl-analyze::analyze::contract_item` is the only constructor of the arm's work.
 
 mod derive;
-mod selection;
 pub mod refinement_kernel;
 mod report;
-pub use report::{check_contract_record, ContractReport};
+mod selection;
+pub use report::{check_contract_record, read_contract_record, ContractReport};
 pub mod package_input;
 pub use derive::ContractTarget;
 pub use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
@@ -167,7 +167,8 @@ fn evaluate_contract<E>(
     cancel: &Cancel,
     original_replay: Option<&ContractReplayRequest<'_>>,
     replay_violation: impl FnOnce(
-        &ContractReplayRequest<'_>, &ContractCounterexample,
+        &ContractReplayRequest<'_>,
+        &ContractCounterexample,
         &dyn Fn(&ContractCounterexample) -> ContractWire,
     ) -> Result<Option<(E, ContractWire)>, ContractRefusal>,
 ) -> Result<ContractOutcome<E>, ContractRefusal> {
@@ -337,6 +338,19 @@ pub fn read_received<E>(
     ) -> Result<ReceivedContract<E>, ContractRefusal>,
 ) -> Result<ReceivedContract<E>, ContractRefusal> {
     authenticate_claim(&request)?;
+    read_received_inner(&request, received, None, read_document)
+}
+
+fn read_received_inner<E>(
+    request: &ContractRequest<'_>,
+    received: &ContractCounterexampleDocument,
+    original_replay: Option<&ContractReplayRequest<'_>>,
+    read_document: impl FnOnce(
+        &ContractReplayRequest<'_>,
+        &ContractCounterexampleDocument,
+        &dyn Fn(&ContractCounterexample) -> ContractWire,
+    ) -> Result<ReceivedContract<E>, ContractRefusal>,
+) -> Result<ReceivedContract<E>, ContractRefusal> {
     let form = request.claim.form();
     if let Some(reason) = refusal(&request.claim) {
         return Err(ContractRefusal::Unsupported(form, reason));
@@ -349,7 +363,14 @@ pub fn read_received<E>(
         _ => source_data.as_ref(),
     };
     let (concrete, abstract_system) = open(&request, package, simulation)?;
-    let replay = replay_request(&request)?;
+    let replay_storage;
+    let replay = match original_replay {
+        Some(original) => original,
+        None => {
+            replay_storage = replay_request(request)?;
+            &replay_storage
+        }
+    };
     let target = match if let Some(simulation) = simulation {
         simulation_target(
             request.claim.clone(),
@@ -372,7 +393,7 @@ pub fn read_received<E>(
         Ok(target) => target,
         Err(reason) => return Err(ContractRefusal::Unsupported(form, reason)),
     };
-    read_document(&replay, received, &|counterexample| {
+    read_document(replay, received, &|counterexample| {
         target.wire(counterexample)
     })
 }
@@ -608,7 +629,11 @@ fn replay_request<'a>(
     request: &ContractRequest<'a>,
 ) -> Result<fsl_replay_base::contract_check::vocabulary::ContractReplayRequest<'a>, ContractRefusal>
 {
-    let mut subject = fsl_replay_certificate_check::certificate::subject::checked_subject(&request.subject, Vec::new()).ok_or_else(|| {
+    let mut subject = fsl_replay_certificate_check::certificate::subject::checked_subject(
+        &request.subject,
+        Vec::new(),
+    )
+    .ok_or_else(|| {
         ContractRefusal::Fault(InternalFault::new(
             "contract-check",
             "source-package-input-is-admitted",

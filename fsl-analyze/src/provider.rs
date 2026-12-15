@@ -2066,12 +2066,6 @@ pub(crate) enum ProviderReport {
     TimedOut,
     /// The provider's counterexample, confirmed by replay or not.
     Replayed(ValueReport),
-    /// The provider's contract counterexample, read by FSpec FR-485 "Replay".
-    Contract(
-        crate::contract_check::ContractReport<
-            fsl_replay::contract_check::ReproducedContractViolation,
-        >,
-    ),
     /// A composition's interface mismatch the checked declaration gives.
     Mismatch(InterfaceMismatch),
 }
@@ -2345,6 +2339,7 @@ enum ProviderSelection<'a> {
             Box<crate::contract_check::ContractRequest<'a>>,
             fsl_replay::contract_check::ContractSelection,
         >,
+        &'a [fsl_semantics::model::observation::DocumentRef],
     ),
 }
 
@@ -2353,7 +2348,7 @@ impl ProviderSelection<'_> {
         match self {
             Self::Composition(_) => false,
             Self::Value(selection) => selection.is_err(),
-            Self::Contract(selection) => selection.is_err(),
+            Self::Contract(selection, _) => selection.is_err(),
         }
     }
 
@@ -2500,6 +2495,7 @@ pub(crate) fn contract_provider_item_over<'a>(
     >,
     shared: Option<Shared<'a>>,
     claim: &OccurrenceKey,
+    universe_selectors: &'a [fsl_semantics::model::observation::DocumentRef],
 ) -> AnalyzeItem<'a> {
     let family = claim_family(package, ItemKind::Formula, claim);
     AnalyzeItem::new_with_provider(
@@ -2514,7 +2510,7 @@ pub(crate) fn contract_provider_item_over<'a>(
             routed,
             emit,
             read,
-            selection: ProviderSelection::Contract(selection.map(Box::new)),
+            selection: ProviderSelection::Contract(selection.map(Box::new), universe_selectors),
         },
     )
 }
@@ -2943,7 +2939,8 @@ pub(crate) fn finish(
     settled: Option<Result<ProviderAnswer, Refusal>>,
     cancel: &Cancel,
     engine: &Engine,
-) -> EngineReport {
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
     let composition = matches!(work.selection, ProviderSelection::Composition(_));
     let declared = match &work.selection {
         ProviderSelection::Composition(target) => match &work.package {
@@ -2958,53 +2955,61 @@ pub(crate) fn finish(
         _ => None,
     };
     let mut contract = None;
+    let mut universe_selectors = &[][..];
     let target = match work.selection {
         ProviderSelection::Value(Ok(target)) => Some(*target),
         ProviderSelection::Value(Err(ValueCheckSelection::NoForm))
-        | ProviderSelection::Contract(Err(fsl_replay::contract_check::ContractSelection::NoForm)) =>
-        {
-            return EngineReport::Refused(crate::analyze::invalid_input());
+        | ProviderSelection::Contract(
+            Err(fsl_replay::contract_check::ContractSelection::NoForm),
+            _,
+        ) => {
+            return Ok(EngineReport::Refused(crate::analyze::invalid_input()));
         }
         ProviderSelection::Value(Err(ValueCheckSelection::MissingNode))
-        | ProviderSelection::Contract(Err(
-            fsl_replay::contract_check::ContractSelection::MissingNode
-            | fsl_replay::contract_check::ContractSelection::Unbound(_),
-        )) => return EngineReport::Refused(crate::analyze::incomplete_input()),
+        | ProviderSelection::Contract(
+            Err(
+                fsl_replay::contract_check::ContractSelection::MissingNode
+                | fsl_replay::contract_check::ContractSelection::Unbound(_),
+            ),
+            _,
+        ) => return Ok(EngineReport::Refused(crate::analyze::incomplete_input())),
         ProviderSelection::Value(Err(ValueCheckSelection::Fault(fault)))
-        | ProviderSelection::Contract(Err(fsl_replay::contract_check::ContractSelection::Fault(
-            fault,
-        ))) => return EngineReport::Refused(Refusal::Failed(fault.catalog_code())),
+        | ProviderSelection::Contract(
+            Err(fsl_replay::contract_check::ContractSelection::Fault(fault)),
+            _,
+        ) => return Ok(EngineReport::Refused(Refusal::Failed(fault.catalog_code()))),
         // A contract and a composition have no value target to replay a
         // counterexample at: a `refuted` verdict is never accepted for them.
-        ProviderSelection::Contract(Ok(request)) => {
+        ProviderSelection::Contract(Ok(request), selectors) => {
             contract = Some(*request);
+            universe_selectors = selectors;
             None
         }
         ProviderSelection::Composition(_) => None,
     };
     let answer = match settled {
         Some(Ok(answer)) => answer,
-        Some(Err(refusal)) => return EngineReport::Refused(refusal),
+        Some(Err(refusal)) => return Ok(EngineReport::Refused(refusal)),
         None => {
-            return EngineReport::Refused(Refusal::Failed(
+            return Ok(EngineReport::Refused(Refusal::Failed(
                 InternalFault::new("external-provider", "engine-holds-provider").catalog_code(),
-            ));
+            )));
         }
     };
     let index = match work.routed.as_ref() {
         Some(item) => item.index(),
         None => {
-            return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+            return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                 "invalid_result",
                 "invalid-value",
-            )));
+            ))));
         }
     };
     let verdict = answer.verdict;
     let accounting = answer.accounting;
     let cross_check = answer.cross_check;
     if let Some(plugin) = answer.plugin {
-        return match plugin {
+        return Ok(match plugin {
             ProviderPluginInput::Terminal { value, diagnostic } => {
                 match settle_plugin_terminal(
                     *value,
@@ -3025,7 +3030,10 @@ pub(crate) fn finish(
                     contract,
                     declared,
                     composition,
-                ) {
+                    index,
+                    universe_selectors,
+                    output,
+                )? {
                     EngineReport::Provider(report) => account_report(
                         ProviderReport::Reported {
                             report,
@@ -3052,7 +3060,7 @@ pub(crate) fn finish(
                     Err(refusal) => EngineReport::Refused(*refusal),
                 }
             }
-        };
+        });
     }
     let report = finish_supported(
         verdict,
@@ -3062,8 +3070,14 @@ pub(crate) fn finish(
         contract,
         declared,
         composition,
-    );
-    account_engine_report(with_cross_check(report, cross_check), accounting)
+        index,
+        universe_selectors,
+        output,
+    )?;
+    Ok(account_engine_report(
+        with_cross_check(report, cross_check),
+        accounting,
+    ))
 }
 
 fn account_report(
@@ -3240,12 +3254,15 @@ fn finish_supported(
     contract: Option<crate::contract_check::ContractRequest<'_>>,
     declared: Option<InterfaceMismatch>,
     composition: bool,
-) -> EngineReport {
+    index: RequestIndex,
+    universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
     let budget = engine
         .max_cases()
         .unwrap_or(manifest::DEFAULT_MAX_CASES)
         .get();
-    match target {
+    Ok(match target {
         Some(target) => report(&target, verdict, cancel, budget),
         None => match verdict {
             ProviderVerdict::Proved => EngineReport::Provider(Box::new(ProviderReport::Proved)),
@@ -3284,7 +3301,15 @@ fn finish_supported(
                 EngineReport::Provider(Box::new(ProviderReport::ReplayParity))
             }
             ProviderVerdict::RefutedContract { counterexample } => match contract {
-                Some(request) => read_contract(request, &counterexample),
+                Some(request) => crate::analyze::read_contract_item(
+                    index,
+                    engine.id().clone(),
+                    request,
+                    universe_selectors,
+                    &counterexample,
+                    cancel,
+                    output,
+                )?,
                 // A `contract-counterexample` belongs to an `operation-contract`
                 // item only (FR-968 "Verdicts").
                 None => EngineReport::Provider(Box::new(ProviderReport::ReplayParity)),
@@ -3293,7 +3318,7 @@ fn finish_supported(
                 EngineReport::Provider(Box::new(ProviderReport::Unusable(reason)))
             }
         },
-    }
+    })
 }
 
 /// The provider's verdict as the arm's report: a counterexample is replayed
@@ -3456,18 +3481,6 @@ pub(crate) fn settle_record(
             TerminalRecord::refuted_by_interface_mismatch(index, backend),
             Some(ProviderCounterexample::Mismatch(Box::new(found))),
         ),
-        ProviderReport::Contract(report) => {
-            let (record, found) = crate::analyze::settlement::contract(report, index, backend);
-            (
-                record,
-                found.map(|(found, wire)| {
-                    ProviderCounterexample::Contract(crate::analyze::Spelled {
-                        found: Box::new(found),
-                        wire,
-                    })
-                }),
-            )
-        }
     }
 }
 
@@ -3508,65 +3521,6 @@ fn component_premises(
             Ok(premise)
         })
         .collect()
-}
-
-/// A provider's `contract-counterexample` read by FSpec FR-485 "Replay"
-/// over the item's own subject: a reproduced violation settles `refuted`, a
-/// bound one `replay-refused`, any other `replay-parity` (FR-968 "Verdicts").
-#[implements("FR-262-AC-14")]
-#[implements("FR-968-AC-3")]
-#[implements("FSpec-FR-483-AC-3")]
-fn read_contract(
-    request: crate::contract_check::ContractRequest<'_>,
-    received: &fsl_replay::contract_check::ContractCounterexampleDocument,
-) -> EngineReport {
-    use crate::contract_check::ContractOutcome;
-    use crate::contract_check::ContractRefusal;
-    use crate::contract_check::{read_received, ContractReport, ReceivedContract};
-    let found = |outcome| EngineReport::Provider(Box::new(ProviderReport::Contract(outcome)));
-    match read_received(request, received, |request, received, wire| {
-        Ok(
-            match fsl_replay::contract_check::read_contract_counterexample_document(
-                request, received,
-            )? {
-                fsl_replay::contract_check::ReadDocument::Reproduced(reproduced) => {
-                    let wire = wire(reproduced.counterexample());
-                    ReceivedContract::Reproduced(reproduced, Box::new(wire))
-                }
-                fsl_replay::contract_check::ReadDocument::NotReproduced(_) => {
-                    ReceivedContract::NotReproduced
-                }
-                fsl_replay::contract_check::ReadDocument::ReplayRefused => {
-                    ReceivedContract::ReplayRefused
-                }
-            },
-        )
-    }) {
-        Ok(ReceivedContract::Reproduced(reproduced, wire)) => found(ContractReport::Found(
-            ContractOutcome::Refuted(reproduced, wire),
-        )),
-        Ok(ReceivedContract::NotReproduced) => {
-            EngineReport::Provider(Box::new(ProviderReport::ReplayParity))
-        }
-        Ok(ReceivedContract::ReplayRefused) => EngineReport::Provider(Box::new(
-            ProviderReport::ReplayRefused(fsl_foundation::Code::UnsupportedProjection),
-        )),
-        Err(ContractRefusal::Unsupported(form, reason)) => {
-            found(ContractReport::Unsupported(form, reason))
-        }
-        Err(ContractRefusal::CrossModelState(form, models)) => {
-            found(ContractReport::CrossModelState(form, models))
-        }
-        Err(ContractRefusal::Expansion(stop)) => {
-            EngineReport::Refused(crate::analyze::items::native_construction(stop))
-        }
-        Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
-            CatalogCode::new("invalid_runtime_input", "invalid-value"),
-        )),
-        Err(ContractRefusal::Fault(fault)) => {
-            EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
-        }
-    }
 }
 
 #[cfg(test)]

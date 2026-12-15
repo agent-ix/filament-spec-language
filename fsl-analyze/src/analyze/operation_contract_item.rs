@@ -299,7 +299,54 @@ fn check_item(
     cancel: &Cancel,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
-    let accounting = case_accounting(index, case_budget(&request));
+    complete_item(
+        index,
+        request,
+        simulation,
+        universe_selectors,
+        None,
+        fsl_foundation::BackendId::new(contract_check::manifest::BACKEND_ID),
+        cancel,
+        output,
+    )
+}
+
+pub(crate) fn read_item(
+    index: RequestIndex,
+    backend: fsl_foundation::BackendId,
+    request: ContractRequest<'_>,
+    universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
+    received: &fsl_replay::contract_check::ContractCounterexampleDocument,
+    cancel: &Cancel,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<EngineReport, AnalyzeRefusal> {
+    complete_item(
+        index,
+        request,
+        None,
+        universe_selectors,
+        Some(received),
+        backend,
+        cancel,
+        output,
+    )
+}
+
+fn complete_item(
+    index: RequestIndex,
+    request: ContractRequest<'_>,
+    simulation: Option<
+        &fsl_replay_engine::contract_execution::package_input::PackageSimulationInput<'_, '_>,
+    >,
+    universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
+    received: Option<&fsl_replay::contract_check::ContractCounterexampleDocument>,
+    backend: fsl_foundation::BackendId,
+    cancel: &Cancel,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<EngineReport, AnalyzeRefusal> {
+    let accounting = received
+        .is_none()
+        .then(|| case_accounting(index, case_budget(&request)));
     let max_cases = request
         .max_cases
         .unwrap_or(contract_check::manifest::DEFAULT_MAX_CASES);
@@ -349,43 +396,58 @@ fn check_item(
         claim: request.claim.claim,
         abstract_initial,
     };
-    let report = match fsl_replay_engine::contract_execution::check_contract_record(
-        &replay, simulation, max_cases, cancel, output,
-    ) {
+    let completed = match received {
+        Some(received) => fsl_replay_engine::contract_execution::read_contract_record(
+            &replay, simulation, received, max_cases, cancel, output,
+        ),
+        None => fsl_replay_engine::contract_execution::check_contract_record(
+            &replay, simulation, max_cases, cancel, output,
+        ),
+    };
+    let report = match completed {
         Ok(report) => report,
         Err(ContractRefusal::OutputAdmission(failure)) => {
             return Err(AnalyzeRefusal::ContractOutputAdmission(failure))
         }
-        Err(refusal) => return Ok(contract_refused(index, refusal).with_accounting(accounting)),
+        Err(refusal) => {
+            let report = contract_refused(index, backend, refusal);
+            return Ok(match accounting {
+                Some(accounting) => report.with_accounting(accounting),
+                None => report,
+            });
+        }
     };
     let outcome = report.outcome();
-    let accounting = accounting.and_then(|mut record| {
-        let reached = match outcome {
-            Ok(ContractOutcome::MaxCases(value)) => {
-                Some((ModelCheckLimit::ContractCheckMaxCases, *value))
+    let accounting = accounting.map(|accounting| {
+        accounting.and_then(|mut record| {
+            let reached = match outcome {
+                Ok(ContractOutcome::MaxCases(value)) => {
+                    Some((ModelCheckLimit::ContractCheckMaxCases, *value))
+                }
+                Ok(ContractOutcome::Stopped {
+                    stop,
+                    max_candidates,
+                    ..
+                }) if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) => {
+                    Some((ModelCheckLimit::MaxCandidates, *max_candidates))
+                }
+                _ => None,
+            };
+            if let Some((limit, value)) = reached {
+                record.set_limit(limit.as_str(), value)?;
+                record.mark_reached(limit.as_str())?;
             }
-            Ok(ContractOutcome::Stopped {
-                stop,
-                max_candidates,
-                ..
-            }) if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) => {
-                Some((ModelCheckLimit::MaxCandidates, *max_candidates))
-            }
-            _ => None,
-        };
-        if let Some((limit, value)) = reached {
-            record.set_limit(limit.as_str(), value)?;
-            record.mark_reached(limit.as_str())?;
-        }
-        Ok(record)
+            Ok(record)
+        })
     });
-    match fsl_replay::settle_contract_report(
-        index,
-        fsl_foundation::BackendId::new(contract_check::manifest::BACKEND_ID),
-        report,
-        output,
-    ) {
-        Ok(report) => Ok(EngineReport::Contract(Box::new(report)).with_accounting(accounting)),
+    match fsl_replay::settle::settle_contract_report(index, backend, report, output) {
+        Ok(report) => {
+            let report = EngineReport::Contract(Box::new(report));
+            Ok(match accounting {
+                Some(accounting) => report.with_accounting(accounting),
+                None => report,
+            })
+        }
         Err(refused) => {
             let (outcome, _, selected, query) = refused.original.into_parts();
             Err(AnalyzeRefusal::ContractTerminalRetention {
@@ -417,8 +479,11 @@ fn admit_document_copy(
         .map_err(AnalyzeRefusal::ContractOutputAdmission)
 }
 
-fn contract_refused(index: RequestIndex, refusal: ContractRefusal) -> EngineReport {
-    let backend = fsl_foundation::BackendId::new(contract_check::manifest::BACKEND_ID);
+fn contract_refused(
+    index: RequestIndex,
+    backend: fsl_foundation::BackendId,
+    refusal: ContractRefusal,
+) -> EngineReport {
     let terminal = match &refusal {
         ContractRefusal::OutputAdmission(failure) => {
             let (code, cause) = fsl_replay::output_admission_catalog(failure);

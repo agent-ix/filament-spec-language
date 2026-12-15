@@ -188,6 +188,14 @@ pub(super) fn settle_contract_outcome(
         )
     };
     match outcome {
+        ContractOutcome::ReplayRefused => (
+            TerminalRecord::inconclusive(
+                index,
+                backend,
+                InconclusiveCause::ReplayRefused(fsl_foundation::Code::UnsupportedProjection),
+            ),
+            None,
+        ),
         ContractOutcome::Proved { .. } => (TerminalRecord::exhaustive(index, backend), None),
         ContractOutcome::Refuted(reproduced, wire) => (
             refuted_by_contract(index, backend, &reproduced),

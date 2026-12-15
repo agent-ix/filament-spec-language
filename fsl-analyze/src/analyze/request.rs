@@ -1906,6 +1906,7 @@ fn work<'a>(
                 selection,
                 shared,
                 &item.claim,
+                &binding.universe_selectors,
             )
         }
         Some(ItemForm::Temporal(_)) | None if item.kind == Capability::OperationContract => {

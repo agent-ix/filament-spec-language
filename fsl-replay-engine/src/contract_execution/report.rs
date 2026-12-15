@@ -86,6 +86,37 @@ pub fn check_contract_record<'r, 'p>(
     cancel: &Cancel,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
+    native_record(request, simulation, None, max_cases, cancel, output)
+}
+
+/// Read one supplied contract counterexample through the same native selected
+/// query and original subject. The caller supplies data, never replay behavior.
+pub fn read_contract_record<'r, 'p>(
+    request: &'r ContractReplayRequest<'p>,
+    simulation: Option<&PackageSimulationInput<'_, 'p>>,
+    received: &fsl_replay_base::contract_check::vocabulary::ContractCounterexampleDocument,
+    max_cases: std::num::NonZeroU64,
+    cancel: &Cancel,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
+    native_record(
+        request,
+        simulation,
+        Some(received),
+        max_cases,
+        cancel,
+        output,
+    )
+}
+
+fn native_record<'r, 'p>(
+    request: &'r ContractReplayRequest<'p>,
+    simulation: Option<&PackageSimulationInput<'_, 'p>>,
+    received: Option<&fsl_replay_base::contract_check::vocabulary::ContractCounterexampleDocument>,
+    max_cases: std::num::NonZeroU64,
+    cancel: &Cancel,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
     let run = |native: super::ContractRequest<'_>| {
         let query = match &native.claim.target {
             fsl_replay_base::contract_check::vocabulary::ContractSubject::Simulation { row } => {
@@ -98,7 +129,24 @@ pub fn check_contract_record<'r, 'p>(
             }
             _ => None,
         };
-        let outcome =
+        let outcome = if let Some(received) = received {
+            super::read_received_inner(&native, received, Some(request), |replay, candidate, wire| {
+                use fsl_replay_certificate_check::contract_check::ReadDocument;
+                fsl_replay_certificate_check::contract_check::read_contract_counterexample_document(replay, candidate)
+                    .map(|read| match read {
+                        ReadDocument::Reproduced(found) => {
+                            let document = wire(found.counterexample());
+                            super::ReceivedContract::Reproduced(found, Box::new(document))
+                        },
+                        ReadDocument::NotReproduced(_) => super::ReceivedContract::NotReproduced,
+                        ReadDocument::ReplayRefused => super::ReceivedContract::ReplayRefused,
+                    })
+            }).map(|read| match read {
+                super::ReceivedContract::Reproduced(found, wire) => ContractOutcome::Refuted(found, wire),
+                super::ReceivedContract::NotReproduced => ContractOutcome::ReplayParity,
+                super::ReceivedContract::ReplayRefused => ContractOutcome::ReplayRefused,
+            })
+        } else {
             super::evaluate_contract(&native, cancel, Some(request), |replay, candidate, wire| {
                 fsl_replay_certificate_check::contract_check::replay_contract_counterexample(
                     replay, candidate,
@@ -109,7 +157,8 @@ pub fn check_contract_record<'r, 'p>(
                         (found, document)
                     })
                 })
-            });
+            })
+        };
         let selected = native.claim;
         Ok(ContractReport {
             outcome,
