@@ -542,7 +542,7 @@ fn a_reproduced_input_counterexample_is_a_successful_replay() {
         ),
         "{row}"
     );
-    let sources = crate::render_sources(result.sources());
+    let sources = fsl_command::render_sources(result.sources());
     let json = render_outcome(
         outcome,
         RenderForm::Json,
@@ -563,17 +563,13 @@ fn a_reproduced_input_counterexample_is_a_successful_replay() {
         &filament_exact::Cancel::new(),
     )
     .expect("public text outcome renders");
-    assert!(
-        text.value()
-            .as_str()
-            .starts_with("replay: success (exit 0) at stage replay\n"),
-        "{}",
-        text.value().as_str()
+    let mut lines = text.value().as_str().lines();
+    assert_eq!(
+        lines.next(),
+        Some("replay: success (exit 0) at stage replay")
     );
     assert!(
-        text.value()
-            .as_str()
-            .contains("result 0: input reproduced-without-witness"),
+        lines.any(|line| line == "result 0: input reproduced-without-witness"),
         "{}",
         text.value().as_str()
     );
