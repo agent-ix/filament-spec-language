@@ -234,6 +234,10 @@ pub use fsl_package_read::protocol_occurrence_key::{
 pub use fsl_package_read::protocol_selection::{ProtocolSlotDescriptor, SlotSelectionFailure};
 #[cfg(feature = "std")]
 pub use fsl_package_read::reader_protocol_projection::admit_exact_type_copy;
+#[cfg(feature = "test-support")]
+pub use fsl_package_read::reader_protocol_projection::{
+    projected_operation_identities, projects_operation,
+};
 #[cfg(feature = "std")]
 pub use fsl_package_read::reader_protocol_projection::{
     MissingLocation, ReaderFunctionBody, ReaderProtocolFunction, ReaderProtocolParameter,
