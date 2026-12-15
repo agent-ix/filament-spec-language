@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Function replay selects a state-v1 document pair on either intake route.
 
-use super::{request, ReplayLimits, ReplayRefusal, ReplayRequestWire, SOURCE};
+use super::{request, ReplayLimits, ReplayRefusal, ReplayRequestWire};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{
     EvaluatedValue, InputSettlement, InvocationIdentityCause, ReplayJob, ReplayRequestRefusal,
@@ -11,6 +11,9 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn fixture() -> ReplayRequestWire {
+    const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        function p using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
     let wire = request(SOURCE, "p", 7);
     let reference = wire.source_invocation.as_ref().unwrap();
     assert_eq!(wire.invocation.as_ref(), Some(reference));
