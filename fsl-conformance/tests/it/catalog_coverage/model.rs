@@ -31,10 +31,19 @@ fn with_model(
 ) {
     let case = CASES.iter().find(|case| case.name == name).unwrap();
     let source = source(case.source);
+    with_domain(case, &source, &pool_with(case.documents), run);
+}
+
+fn with_domain(
+    case: &Case,
+    source: &str,
+    inputs: &ModelPackageInput,
+    run: impl FnOnce(&CheckedPackage, &BarePackage<'_>),
+) {
     with_checked_emission(
-        name,
-        &source,
-        &pool_with(case.documents),
+        case.name,
+        source,
+        inputs,
         case.supplies,
         |checked, emission, admitted| {
             let mut budget = V2ReadLimits::bounded(16_777_216).native_join_budget();
@@ -160,6 +169,8 @@ fn model_key(path: &str) -> DeclarationKey {
         node: format!("ix://catalog/relationships/{path}"),
     }
 }
+
+mod bounds;
 
 struct Orders(Option<PopulationEntry<DeclarationKey>>);
 
