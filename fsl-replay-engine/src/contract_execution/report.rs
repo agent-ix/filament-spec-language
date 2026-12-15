@@ -8,6 +8,7 @@ use fsl_replay_base::proof_result::certificate_locus::QueryPart;
 use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
 use fsl_replay_certificate_check::contract_check::ReproducedContractViolation;
 use fsl_package::AnalysisView;
+use ix_trace_rs::implements;
 
 use super::{ContractOutcome, ContractRefusal};
 
@@ -47,11 +48,13 @@ pub struct ContractReport<'r, 'p> {
 
 impl<'r, 'p> ContractReport<'r, 'p> {
     /// Read the native outcome without replacing it.
+    #[implements("FR-289-AC-3")]
     pub fn outcome(&self) -> &ContractOutcome<ReproducedContractViolation> {
         &self.outcome
     }
 
     /// Consume observations together with their actual original request.
+    #[implements("FR-289-AC-3", "FR-146-AC-8")]
     pub fn into_parts(self) -> (
         ContractOutcome<ReproducedContractViolation>, &'r ContractReplayRequest<'p>,
         ContractClaim, Option<QueryPart>,
@@ -62,6 +65,7 @@ impl<'r, 'p> ContractReport<'r, 'p> {
 
 /// Execute the native kernel against the independently selected checked
 /// request. No caller replay result, builder or semantic callback is accepted.
+#[implements("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
 pub fn check_contract_record<'r, 'p>(
     request: &'r ContractReplayRequest<'p>,
     max_cases: std::num::NonZeroU64,
@@ -117,6 +121,7 @@ fn selection_refusal(selection: super::ContractSelection) -> ContractRefusal {
     }
 }
 
+#[implements("FR-146-AC-8", "FR-940-AC-54")]
 fn package_record<'r, 'p>(
     request: &'r ContractReplayRequest<'p>,
     owner: &fsl_eval::simulation::model::PackageModelInput<'p>,
