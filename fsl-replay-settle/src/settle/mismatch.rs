@@ -54,23 +54,52 @@ pub fn settle_source_interface_mismatch(
     candidate: &InterfaceMismatch,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<crate::TerminalRecord, MismatchSettlementRefusal> {
+    let composition = source_composition(package, claim)?;
+    let original = interface_mismatch(composition).ok_or(MismatchSettlementRefusal::Witness)?;
+    if &original != candidate {
+        return Err(MismatchSettlementRefusal::Witness);
+    }
+    seal_mismatch(
+        index,
+        backend,
+        Owner::Source(package),
+        claim,
+        original,
+        output,
+    )
+    .map(|(record, _)| record)
+}
+
+pub(super) fn source_composition<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> Result<&'a CheckedComposition, MismatchSettlementRefusal> {
     // Composition queries use the original claim occurrence, independently of
     // the declaration occurrence used by package emission.
     let expected = filament_exact::Origin::new(filament_exact::Role::new("claim"), 0);
     if claim.origin() != &expected {
         return Err(MismatchSettlementRefusal::Selection);
     }
-    let graph = package.checker_record();
-    let composition = graph
+    package
+        .checker_record()
         .compositions()
         .iter()
         .find(|composition| composition.node() == claim.node())
         .filter(|composition| composition.cycles().is_empty())
-        .ok_or(MismatchSettlementRefusal::Selection)?;
-    let original = interface_mismatch(composition).ok_or(MismatchSettlementRefusal::Witness)?;
-    if &original != candidate {
-        return Err(MismatchSettlementRefusal::Witness);
-    }
+        .ok_or(MismatchSettlementRefusal::Selection)
+}
+
+/// Issue the native planner's declaration-only mismatch from its checked
+/// source selection, returning the actual computed witness for publication.
+pub fn settle_source_declared_mismatch(
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+    package: &fsl_package::CheckedPackage,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<(crate::TerminalRecord, InterfaceMismatch), MismatchSettlementRefusal> {
+    let original = interface_mismatch(source_composition(package, claim)?)
+        .ok_or(MismatchSettlementRefusal::Witness)?;
     seal_mismatch(
         index,
         backend,
@@ -111,6 +140,30 @@ pub fn settle_package_interface_mismatch(
         original,
         output,
     )
+    .map(|(record, _)| record)
+}
+
+/// Issue the native planner's declaration-only mismatch from the actual byte
+/// owner and cumulative native ledger, returning its computed witness.
+pub fn settle_package_declared_mismatch(
+    index: fsl_foundation::RequestIndex,
+    backend: fsl_foundation::BackendId,
+    package: &fsl_package::BarePackage<'_>,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    budget: &mut NativeJoinBudget,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<(crate::TerminalRecord, InterfaceMismatch), MismatchSettlementRefusal> {
+    let original = package::check(package, claim, budget)
+        .map_err(MismatchSettlementRefusal::Package)?
+        .ok_or(MismatchSettlementRefusal::Witness)?;
+    seal_mismatch(
+        index,
+        backend,
+        Owner::Admitted(package.package()),
+        claim,
+        original,
+        output,
+    )
 }
 
 enum Owner<'a> {
@@ -126,7 +179,7 @@ fn seal_mismatch(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     original: InterfaceMismatch,
     output: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<crate::TerminalRecord, MismatchSettlementRefusal> {
+) -> Result<(crate::TerminalRecord, InterfaceMismatch), MismatchSettlementRefusal> {
     use fsl_replay_base::proof_result::transfer_context::{TransferContextInput, TransferOwner};
     let package_bytes = match owner {
         Owner::Source(_) => 0,
@@ -164,9 +217,12 @@ fn seal_mismatch(
         label: fsl_replay_base::outcome::label::ItemLabel::Refuted,
         certification: None,
     });
-    Ok(crate::settling::retain_transfer_context(
-        crate::settling::refuted_record(index, backend, None),
-        Some(context),
+    Ok((
+        crate::settling::retain_transfer_context(
+            crate::settling::refuted_record(index, backend, None),
+            Some(context),
+        ),
+        original,
     ))
 }
 

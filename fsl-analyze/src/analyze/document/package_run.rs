@@ -1634,6 +1634,9 @@ fn with_package_settlement<R>(
             engines,
             operation,
             &limits,
+            input.as_ref().map(|input| (
+                fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Package(input), &binding,
+            )),
             model_input
                 .as_ref()
                 .and_then(|input| input.reference_budget())

@@ -14,10 +14,9 @@ use std::collections::BTreeMap;
 
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::planner::{
-    read_premise_item, scope_of, settle_native, DocumentDigest, NativePremise, PlannerCause,
-    PlannerDeclaration, PlannerResult, PlannerValue, RunBinding, SlotValue,
-    NATIVE_COMPOSITION_BACKEND,
-    InterfaceMismatchWire,
+    read_premise_item, scope_of, settle_native, DocumentDigest, InterfaceMismatchWire,
+    NativePremise, PlannerCause, PlannerDeclaration, PlannerResult, PlannerValue, RunBinding,
+    SlotValue, NATIVE_COMPOSITION_BACKEND,
 };
 use fsl_replay::{
     CertificationPolicy, IncompleteCause, InconclusiveCause, ItemLabel, SettlementBasis,
@@ -33,6 +32,8 @@ use crate::analyze::{Counterexample, ItemCounterexample};
 
 /// What the native settlement of one composition item reads.
 pub(super) struct NativePlan {
+    /// Original admitted query, moved here after its request echo is written.
+    claim: Option<filament_semantic_value::provenance::OccurrenceKey>,
     /// The checked declaration's planner declaration.
     declaration: PlannerDeclaration,
     /// The content digests of the default subject's documents.
@@ -56,12 +57,18 @@ impl NativePlan {
         names: Vec<Option<String>>,
     ) -> Self {
         Self {
+            claim: None,
             declaration,
             documents,
             names,
             premises: Vec::new(),
             policy: CertificationPolicy::default(),
         }
+    }
+
+    /// Keep the actual selected occurrence without copying its owned role.
+    pub(super) fn bind_claim(&mut self, claim: filament_semantic_value::provenance::OccurrenceKey) {
+        self.claim = Some(claim);
     }
 
     /// Bind the premise items, as `premise_items` numbered them.
@@ -145,6 +152,12 @@ pub(super) fn settle_natives(
     records: &mut [TerminalRecord],
     counterexamples: &mut Vec<ItemCounterexample>,
     echoes: &BTreeMap<RequestIndex, Echo>,
+    subject: Option<(
+        fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,
+        &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
+    )>,
+    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
+    output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<BTreeMap<RequestIndex, NativeMembers>, AnalyzeDocumentError> {
     let mut written = BTreeMap::new();
     for (index, echo) in echoes {
@@ -208,7 +221,18 @@ pub(super) fn settle_natives(
             ),
             None => {
                 let deciding = deciding_record(&result, &plan.premises, records);
-                native_record(*index, &result, deciding, counterexamples, echoes)?
+                native_record(
+                    *index,
+                    &result,
+                    deciding,
+                    counterexamples,
+                    echoes,
+                    subject.ok_or(AnalyzeDocumentError::Fault)?,
+                    original,
+                    output,
+                    plan,
+                    records,
+                )?
             }
         };
         let position = position_of(records, *index).ok_or(AnalyzeDocumentError::Fault)?;
@@ -372,6 +396,14 @@ fn native_record(
     deciding: Option<&TerminalRecord>,
     counterexamples: &mut Vec<ItemCounterexample>,
     echoes: &BTreeMap<RequestIndex, Echo>,
+    subject: (
+        fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,
+        &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
+    ),
+    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+    plan: &NativePlan,
+    records: &[TerminalRecord],
 ) -> Result<(TerminalRecord, NativeMembers), AnalyzeDocumentError> {
     let backend = BackendId::new(NATIVE_COMPOSITION_BACKEND);
     let mut members = NativeMembers {
@@ -381,13 +413,63 @@ fn native_record(
         cause: Map::new(),
         settlement: Some(result.value.basis()),
     };
-    if let Some(mismatch) = &result.mismatch {
+    let claim = plan.claim.as_ref().ok_or(AnalyzeDocumentError::Fault)?;
+    if result.mismatch.is_some() {
+        use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
+        use fsl_replay_settle::settle::mismatch::{
+            settle_package_declared_mismatch, settle_source_declared_mismatch,
+            MismatchSettlementRefusal,
+        };
+        let mut native_denial = None;
+        let issued = match subject.0 {
+            SubjectPackage::Source { package, .. } => {
+                settle_source_declared_mismatch(index, backend.clone(), package, claim, output)
+            }
+            SubjectPackage::Package(input) => {
+                let mut ledger = original
+                    .ok_or(AnalyzeDocumentError::Fault)?
+                    .0
+                    .lock()
+                    .map_err(|_| AnalyzeDocumentError::Fault)?;
+                let issued = settle_package_declared_mismatch(
+                    index,
+                    backend.clone(),
+                    input.package(),
+                    claim,
+                    &mut ledger,
+                    output,
+                );
+                if issued.is_err() {
+                    native_denial = fsl_package_base::NativeRowError::from_budget(&ledger);
+                }
+                issued
+            }
+        };
+        let (record, mismatch) = match issued {
+            Ok(issued) => issued,
+            Err(MismatchSettlementRefusal::Selection | MismatchSettlementRefusal::Witness) => {
+                return Err(AnalyzeDocumentError::Fault)
+            }
+            Err(MismatchSettlementRefusal::Retention { original, failure }) => {
+                return Err(super::super::AnalyzeRefusal::InterfaceMismatchRetention {
+                    original,
+                    failure,
+                }
+                .into())
+            }
+            Err(MismatchSettlementRefusal::Package(original)) => {
+                return Err(super::super::AnalyzeRefusal::InterfaceMismatchPackage {
+                    original,
+                    denial: native_denial,
+                }
+                .into())
+            }
+        };
         // A declared interface mismatch is built, not replayed, and carries
         // no discharge record.
         counterexamples.push(ItemCounterexample {
             request_index: index,
             backend: backend.clone(),
-            counterexample: Counterexample::InterfaceMismatch(Box::new(mismatch.clone())),
             wire: mismatch
                 .to_wire()
                 .map(|wire| {
@@ -398,11 +480,9 @@ fn native_record(
                     })
                 })
                 .map_err(|_| fsl_replay::CounterexampleWireError::Unspelled("interface mismatch")),
+            counterexample: Counterexample::InterfaceMismatch(Box::new(mismatch)),
         });
-        return Ok((
-            TerminalRecord::refuted_by_interface_mismatch(index, backend),
-            members,
-        ));
+        return Ok((record, members));
     }
     let wire = result.to_wire().map_err(|_| AnalyzeDocumentError::Fault)?;
     for member in ["discharge", "conditional_on"] {
@@ -422,7 +502,7 @@ fn native_record(
             TerminalRecord::proved_by_provider(index, backend, certification)
         }
         PlannerValue::Refuted => {
-            let premise = result
+            let selected = result
                 .counterexamples
                 .as_ref()
                 .and_then(|entry| entry.get("request_index"))
@@ -430,6 +510,52 @@ fn native_record(
                 .and_then(|at| usize::try_from(at).ok())
                 .map(RequestIndex::new)
                 .ok_or(AnalyzeDocumentError::Fault)?;
+            let row = records
+                .iter()
+                .find(|record| record.request_index() == selected)
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            let slot = plan
+                .premises
+                .iter()
+                .find(|premise| premise.item == selected)
+                .and_then(|premise| usize::try_from(premise.premise).ok())
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            let (record, premise) = match subject.0 {
+                fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
+                    package,
+                    ..
+                } => {
+                    use fsl_replay_settle::settle::composition::{
+                        settle_source_component_refutation, ComponentRefutationRefusal,
+                    };
+                    match settle_source_component_refutation(
+                        index,
+                        backend.clone(),
+                        package,
+                        claim,
+                        slot,
+                        fsl_replay_settle::settle::premise::PremiseDecision::native(row),
+                        subject.1,
+                        output,
+                    ) {
+                        Ok(issued) => issued,
+                        Err(ComponentRefutationRefusal::Output(failure)) => {
+                            return Err(AnalyzeDocumentError::OutputAdmission(failure))
+                        }
+                        Err(
+                            ComponentRefutationRefusal::Selection
+                            | ComponentRefutationRefusal::DeclaredMismatch(_)
+                            | ComponentRefutationRefusal::Slot
+                            | ComponentRefutationRefusal::Premise
+                            | ComponentRefutationRefusal::Binding,
+                        ) => return Err(AnalyzeDocumentError::Fault),
+                    }
+                }
+                fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Package(_) => (
+                    TerminalRecord::refuted_by_component(index, backend.clone()),
+                    selected,
+                ),
+            };
             let found = counterexamples
                 .iter()
                 .find(|found| found.request_index == premise)
@@ -457,7 +583,7 @@ fn native_record(
             };
             counterexamples.push(copy);
             members.replay = echoes.get(&premise).map(|echo| echo.claim_name.clone());
-            TerminalRecord::refuted_by_component(index, backend)
+            record
         }
         PlannerValue::Inconclusive => {
             if let Some(cause) = wire.get("cause").and_then(Value::as_object) {
@@ -670,7 +796,10 @@ mod tests {
             Some(&unsupported(None))
         ));
         assert!(!scope_answered(PlannerValue::Unsupported, None));
-        assert!(!scope_answered(PlannerValue::Inconclusive, Some(&diagnosed)));
+        assert!(!scope_answered(
+            PlannerValue::Inconclusive,
+            Some(&diagnosed)
+        ));
 
         let names = [
             Some("PA::Bounded".to_owned()),
