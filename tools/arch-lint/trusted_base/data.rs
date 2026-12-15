@@ -829,6 +829,7 @@ pub(crate) const FSL: Policy = Policy {
         "fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety_with_assumption_replay",
         "fsl_replay_settle::settle::zone_check::settle_zone_check",
         "fsl_replay_settle::model_check::task_settle::settle_task_counterexample",
+        "fsl_replay_settle::settle::plugin::plugin_counterexample_record",
         "fsl_replay_settle::settle::zone_check::settle_timed_refinement",
         "fsl_replay_settle::model_check::step_safety::settle_step_records",
         "fsl_replay_settle::model_check::settle::settle_smt_proof",
