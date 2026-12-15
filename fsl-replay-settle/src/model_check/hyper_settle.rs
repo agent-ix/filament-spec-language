@@ -99,6 +99,7 @@ pub struct UsedLimit {
 /// fn observe(record: &HyperRecord) -> &TerminalValue { record.value() }
 /// ```
 #[derive(Debug)]
+#[implements("FR-289-AC-3")]
 pub struct HyperRecord {
     /// The product certificates accepted for a certified proof.
     pub(crate) certificates: Vec<fsl_replay_base::model_check::outcome::ProductClosureCertificate>,
@@ -143,6 +144,7 @@ impl HyperRecord {
         self.exploration
     }
     /// The unchanged native terminal value.
+    #[implements("FR-289-AC-3")]
     pub fn value(&self) -> &TerminalValue {
         &self.value
     }
@@ -187,10 +189,12 @@ impl HyperRecord {
         self.count
     }
     /// The counterexample independently reproduced for this result.
+    #[implements("FR-289-AC-3")]
     pub fn counterexample(&self) -> Option<&HyperCounterexample> {
         self.counterexample.as_ref()
     }
     /// Move the original counterexample, consuming its native result owner.
+    #[implements("FR-289-AC-3")]
     pub fn into_counterexample(self) -> Option<HyperCounterexample> {
         self.counterexample
     }
