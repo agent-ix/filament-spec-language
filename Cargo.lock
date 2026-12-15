@@ -1230,6 +1230,7 @@ dependencies = [
  "fsl-package-base",
  "fsl-proptest-policy",
  "fsl-replay",
+ "fsl-replay-certificate-check",
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs 0.1.3",
