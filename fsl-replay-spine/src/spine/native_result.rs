@@ -46,8 +46,6 @@ pub use protocol_entry::{
     UnsupportedDiagnostic,
 };
 pub mod temporal;
-pub(crate) use temporal::undefined_cause;
-pub(crate) use temporal::{fairness_wire, replay_locus_wire, replay_outcome_wire};
 pub use temporal::{
     ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
     FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead,
@@ -2441,7 +2439,6 @@ pub fn read_native_run_result_bounded(
     }
 }
 
-pub(crate) use temporal::ReasonWire;
 
 /// The members of FR-283's record a monitor item carries besides its label
 /// and cause (FR-286 "Monitor documents from clause runs"), each written by

@@ -6,7 +6,6 @@ use fsl_eval::simulation::model::ModelKeyError;
 
 use crate::reference_budget::{NormalizationReferenceBudget, PhysicalReferenceBudget};
 use crate::reference_codec::ReferenceCodecError;
-use ix_trace_rs::implements;
 
 pub(crate) fn catalog_refusal(
     cause: fsl_package_read::reference_catalog::ReferenceCatalogError,
@@ -189,6 +188,22 @@ pub(crate) fn take_normalization_refusal(
             fsl_semantics::model::observation::normalization_limit_record(&cause),
         )))
     })
+}
+
+#[doc(hidden)]
+pub fn reference_helper_details(
+    error: &ReferenceCodecError,
+) -> Option<(&'static str, &'static str)> {
+    let ReferenceCodecError::HelperUnavailable {
+        helper, tracking, ..
+    } = error
+    else {
+        return None;
+    };
+    let helper = match helper {
+        crate::ReferenceHelper::RationalConstruction => "rational-construction",
+    };
+    Some((helper, *tracking))
 }
 
 #[cfg(test)]

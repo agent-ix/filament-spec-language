@@ -8,7 +8,7 @@ use fsl_replay_base::result::wire::temporal::CallLocationExt as _;
 use fsl_replay_base::result::wire::fairness::FairnessReadExt as _;
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::wire::{present, Category, Disposition, Outcome, Stage};
