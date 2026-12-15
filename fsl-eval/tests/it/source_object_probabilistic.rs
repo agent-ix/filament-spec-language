@@ -10,8 +10,7 @@ use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_package::{
-    BarePackage, BareSupply, CheckedPackage, EmitLimits, SourceModelFault, UnreadModelForm,
-    V2ReadLimits,
+    BarePackage, BareSupply, CheckedPackage, EmitLimits, SourceModelFault, V2ReadLimits,
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -384,7 +383,18 @@ fn the_model_check_input_retains_source_object_population_and_effects() {
         );
         let step = &steps[0];
         assert_eq!(step.name(), "step");
-        assert_eq!(step.key().node, format!("{}/step", object.node));
+        let step_key = filament_checked::key::DeclarationKey {
+            package: object.package.clone(),
+            node: format!("{}/step", object.node),
+        };
+        let Some(fsl_semantics::model::domain_package::DomainPackageRecord::OperationMember(
+            declared,
+        )) = table.records.get(&step_key)
+        else {
+            panic!("the exact original step declaration is retained");
+        };
+        assert_eq!(&declared.owner, *object);
+        assert_eq!(step.effect(), &declared.effect);
         assert_eq!(
             step.effect().modifies,
             vec![filament_checked::key::DeclarationKey {
