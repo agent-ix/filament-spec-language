@@ -318,7 +318,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         }
         _ => None,
     };
-    let diagnostic = match &error.cause {
+    let owner_diagnostic = match &error.cause {
         RunCause::Replay(failure) if failure.refusal.output_admission_failure().is_some() => {
             failure.outcome.diagnostics().first()
         }
@@ -380,7 +380,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 )),
             )
         }
-        RunCause::ClauseOutput(_) if diagnostic.is_some() => {
+        RunCause::ClauseOutput(_) if owner_diagnostic.is_some() => {
             (types::Stage::Output, types::Details::Empty {})
         }
         RunCause::ClauseOutput(_) if let Some(original) = error.cause.codec_failure() => {
@@ -849,7 +849,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         stage,
         code: error.cause.code().as_str(),
         cause: match &error.cause {
-            _ if let Some(owner) = diagnostic => owner.cause(),
+            _ if let Some(owner) = owner_diagnostic => owner.cause(),
             // FSpec FR-500 "One edition": every route's edition refusal has
             // this one cause, whichever layer found it.
             _ if error.cause.code() == fsl_foundation::Code::UnknownEdition => {
@@ -951,8 +951,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
             _ => None,
         },
-        message: diagnostic.map_or_else(|| error.to_string(), |owner| owner.message().to_owned()),
-        details: diagnostic
+        message: owner_diagnostic
+            .map_or_else(|| error.to_string(), |owner| owner.message().to_owned()),
+        details: owner_diagnostic
             .and_then(|owner| owner.details())
             .cloned()
             .map_or(details, types::Details::Object),
