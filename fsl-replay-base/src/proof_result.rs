@@ -4036,10 +4036,5 @@ pub use read_proof_cap::tests as read_proof_cap_fixtures;
 #[cfg(any(test, feature = "test-support"))]
 pub use warning_retention::tests as warning_retention_fixtures;
 
-#[cfg(feature = "test-support")]
-impl<A> TerminalStorage<A> {
-    /// Select the backend presence for a settlement test fixture.
-    pub fn set_fixture_backend(&mut self, backend: Option<BackendId>) {
-        self.backend = backend;
-    }
-}
+#[cfg(test)]
+mod verdict_cancellation_tests;

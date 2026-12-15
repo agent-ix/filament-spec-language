@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Diagnostic custody when an owning verdict is cancelled or cross-checked.
 
-use crate::settle::cross_check::TerminalRecordCrossCheck;
-use fsl_replay_base::proof_result::diagnostic_transport_tests::grant;
-use fsl_replay_base::proof_result::*;
-use crate::TerminalRecord;
-use fsl_replay_base::result::terminal_data::IncompleteCause;
+use super::diagnostic_transport_tests::grant;
+use super::*;
+use crate::result::terminal_data::IncompleteCause;
 use filament_exact::CancelCause;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_foundation::budget::{
@@ -32,7 +30,7 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
                 )
                 .unwrap();
         let mut grant = grant();
-        grant.retained_bytes = fsl_replay_base::shared_wire::diagnostic::DiagnosticStreamReservation::retained_bytes()
+        grant.retained_bytes = crate::shared_wire::diagnostic::DiagnosticStreamReservation::retained_bytes()
             .checked_add(pair_bytes)
             .unwrap();
         let request = filament_exact::Cancel::new();
@@ -40,7 +38,7 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
         let owner = grant.budget(&request);
         let diagnostic_cancel = owner.cancellation_token();
         let _diagnostic_count = diagnostic_cancel.count_charges();
-        let reservation = fsl_replay_base::shared_wire::diagnostic::DiagnosticStreamReservation::new(&owner).unwrap();
+        let reservation = crate::shared_wire::diagnostic::DiagnosticStreamReservation::new(&owner).unwrap();
         owner.retain(pair_bytes).unwrap();
         let warnings = vec![LoadBufferingWarning::LoadBufferingShape { load, store }];
         let diagnostic_cause = DiagnosticCause::from_native(
@@ -64,14 +62,12 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
                 certification: Certification::Uncertified,
             },
         );
-        original.set_fixture_backend(has_backend.then(|| BackendId::new("cvc5")));
-        let mut original = original
-            .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+        original.backend = has_backend.then(|| BackendId::new("cvc5"));
+        original.cross_check = Some(CrossCheckRun::Ran(CrossCheck {
                 tool: "z3".into(),
                 verdict: CrossCheckVerdict::Proved,
-            }))
-            .unwrap()
-            .with_load_buffering_diagnostics(stream);
+            }));
+        let mut original = original.with_load_buffering_diagnostics(stream);
         assert!(
             original.cross_check().is_some(),
             "the prior proof actually carries cross-check evidence"

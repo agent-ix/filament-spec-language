@@ -39,6 +39,13 @@ pub use settling::hybrid_plugin_proof_record;
 ///
 /// ```compile_fail,E0599
 /// use fsl_replay_settle::TerminalRecord;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn change_backend(mut record: TerminalRecord) { record.set_fixture_backend(None); }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
 /// use fsl_replay_base::proof_result::TerminalValue;
 /// use fsl_foundation::RequestIndex;
 /// use ix_trace_rs::trace;
