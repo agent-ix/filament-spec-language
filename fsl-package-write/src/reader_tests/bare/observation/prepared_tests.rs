@@ -431,6 +431,11 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
         .expect("the actual admitted dense tables");
         let timed: Vec<_> = timed.into_iter().map(|(model, _facts)| model).collect();
         assert_eq!(timed.len(), 1);
+        assert_eq!(
+            sources.len(),
+            1,
+            "the cold dense restoration has an actual time source"
+        );
         let declared = bare
             .supply()
             .expect("native supply")
