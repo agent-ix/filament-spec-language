@@ -251,7 +251,9 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
 /// The `incomplete` cause of a stopped rule evaluation.
 fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
-        RuleStop::Fault(fault) => PlanStopCause::NativeFailure(Box::new(PlanSearchError::Fault(fault))),
+        RuleStop::Fault(fault) => {
+            PlanStopCause::NativeFailure(Box::new(PlanSearchError::Fault(fault)))
+        }
         RuleStop::NativeConstruction(stop) => {
             PlanStopCause::NativeFailure(Box::new(PlanSearchError::Expansion(Box::new(*stop))))
         }
@@ -1546,7 +1548,19 @@ fn source_policy_reads_share_the_request_work_counter() {
         let stopped = match next {
             "other-policy" => rules.policy_start(1, &state).map(|_| ()),
             "advance" => rules.policy_advance(0, &monitor, &state).map(|_| ()),
-            "terminal" => rules.policy_accepts(0, &monitor, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state).map(|_| ()),
+            "terminal" => rules
+                .policy_accepts(
+                    0,
+                    &monitor,
+                    &PlanView {
+                        states: std::slice::from_ref(&state),
+                        steps: &[],
+                        scenarios: &[],
+                        probability: None,
+                    },
+                    &state,
+                )
+                .map(|_| ()),
             _ => unreachable!("the listed read modes are exhaustive"),
         };
         assert!(
@@ -1661,7 +1675,17 @@ fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
         };
         assert_eq!(
             rules
-                .policy_accepts(0, &monitor, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state)
+                .policy_accepts(
+                    0,
+                    &monitor,
+                    &PlanView {
+                        states: std::slice::from_ref(&state),
+                        steps: &[],
+                        scenarios: &[],
+                        probability: None
+                    },
+                    &state
+                )
                 .expect("the closed policy reads"),
             empty
         );
@@ -3284,30 +3308,55 @@ fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
     let foreign = lambda_objective_world("", "");
     let system = world_system(&world);
     let synthesis = &world.package.checker_record().syntheses()[0];
-    let initial = system.try_initial().expect("the genuine native initial state").remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the genuine native initial state")
+        .remove(0);
     {
-        let mut rules = CheckedPlanReader::new(
-            &world.package, synthesis, &system, vec![], UNLIMITED,
-        ).expect("the original plan owner admits");
-        assert!(!rules.goal(&PlanView {
-            states: std::slice::from_ref(&initial), steps: &[], scenarios: &[], probability: None,
-        }).expect("the same goal has a native Boolean under its actual owner"));
+        let mut rules =
+            CheckedPlanReader::new(&world.package, synthesis, &system, vec![], UNLIMITED)
+                .expect("the original plan owner admits");
+        assert!(!rules
+            .goal(&PlanView {
+                states: std::slice::from_ref(&initial),
+                steps: &[],
+                scenarios: &[],
+                probability: None,
+            })
+            .expect("the same goal has a native Boolean under its actual owner"));
     }
     let subject = world.subject(&["c"], UNLIMITED);
     let mut checker = CheckedPackagePlanCertificateChecker::new(
-        fsl_replay::checked_subject(&subject.simulation, Vec::new()).expect("the original checker subject"),
-        synthesis, vec![], checker_stop_cause, fsl_replay::check_plan_certificate,
+        fsl_replay::checked_subject(&subject.simulation, Vec::new())
+            .expect("the original checker subject"),
+        synthesis,
+        vec![],
+        checker_stop_cause,
+        fsl_replay::check_plan_certificate,
     );
     let cancel = Cancel::new();
-    let result = search_plan(PlanAdapterInput::new(
-        &foreign.package, synthesis, &system, vec![],
-        PlanLengths::new(0, 3).unwrap(), UNLIMITED, PlanSearchLimits::default(), &cancel, None,
-    ), &mut checker);
+    let result = search_plan(
+        PlanAdapterInput::new(
+            &foreign.package,
+            synthesis,
+            &system,
+            vec![],
+            PlanLengths::new(0, 3).unwrap(),
+            UNLIMITED,
+            PlanSearchLimits::default(),
+            &cancel,
+            None,
+        ),
+        &mut checker,
+    );
     let Err(PlanAdapterError::Search(PlanSearchError::Fault(fault))) = result else {
         panic!("a foreign original owner is a native contract fault, never a cancellation or plan result");
     };
     assert_eq!(fault.stage(), "plan-terms");
-    assert_eq!(fault.invariant(), "source-node-belongs-to-selected-synthesis");
+    assert_eq!(
+        fault.invariant(),
+        "source-node-belongs-to-selected-synthesis"
+    );
     assert_eq!(cancel.tripped(), None);
 }
 
@@ -4584,7 +4633,19 @@ fn positive_source_policy_instances_preserve_order_and_original_denials() {
         let MonitorStep::Continue(bytes) = rules.policy_start(0, &state).unwrap() else {
             panic!("all admitted instances are safe")
         };
-        assert!(rules.policy_accepts(0, &bytes, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state).unwrap());
+        assert!(rules
+            .policy_accepts(
+                0,
+                &bytes,
+                &PlanView {
+                    states: std::slice::from_ref(&state),
+                    steps: &[],
+                    scenarios: &[],
+                    probability: None
+                },
+                &state
+            )
+            .unwrap());
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
@@ -4827,7 +4888,19 @@ fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
     );
     assert!(intervals[1].0 > 0, "warm reads still pay atom/monitor work");
     let end = preparation_totals(&system);
-    assert!(rules.policy_accepts(0, &before, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state).unwrap());
+    assert!(rules
+        .policy_accepts(
+            0,
+            &before,
+            &PlanView {
+                states: std::slice::from_ref(&state),
+                steps: &[],
+                scenarios: &[],
+                probability: None
+            },
+            &state
+        )
+        .unwrap());
     let closed = preparation_totals(&system);
     assert!(closed.0 > end.0, "terminal/admission visits are paid");
     assert!(
@@ -5191,7 +5264,19 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
     for _ in 0..2 {
         let start = preparation_totals(&system);
         assert!(
-            rules.policy_accepts(0, &before, &PlanView { states: std::slice::from_ref(&state), steps: &[], scenarios: &[], probability: None }, &state).unwrap(),
+            rules
+                .policy_accepts(
+                    0,
+                    &before,
+                    &PlanView {
+                        states: std::slice::from_ref(&state),
+                        steps: &[],
+                        scenarios: &[],
+                        probability: None
+                    },
+                    &state
+                )
+                .unwrap(),
             "valid empty close retains its checked preparation"
         );
         close_work.push(preparation_totals(&system).0 - start.0);

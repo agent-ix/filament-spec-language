@@ -14,11 +14,11 @@ use filament_semantic_value::location::ExpressionOwner;
 use std::cell::RefCell;
 
 use super::{BareSynthesis, BareSynthesisObjective};
-use ix_trace_rs::implements;
 use crate::bare::BarePackage;
 use crate::bare_slot::{BareProtocolPreparationError, SlotAdmission, SlotFailure};
 use crate::internal::plan_candidate::reference;
 use crate::protocol_selection::SlotSelectionFailure;
+use ix_trace_rs::implements;
 
 use crate::reader_protocol_projection::{
     BareWalker, LookupPreparation, ReaderProtocolProjection, ReaderProvision,

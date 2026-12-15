@@ -14,8 +14,8 @@ use filament_contract_model::{
 use filament_exact::{
     EffectiveId, IntegerDecimalBudget, Meter, NodeKey, Reservation, UnitId, ValueType,
 };
-use std::cell::RefCell;
 use ix_trace_rs::implements;
+use std::cell::RefCell;
 
 /// A primitive loan, with the first original failure retained across the
 /// existing reader's unwinding marker. This owns no allowance or backing ledger.

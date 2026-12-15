@@ -203,7 +203,9 @@ impl PlanStep {
             .map(|native| (&native.0, native.1.as_slice()))
     }
     /// Move a producer step into the replay-owned data-only certificate form.
-    pub fn into_certificate_step(self) -> fsl_replay_base::plan_certificate_transport::CertificateStep {
+    pub fn into_certificate_step(
+        self,
+    ) -> fsl_replay_base::plan_certificate_transport::CertificateStep {
         fsl_replay_base::plan_certificate_transport::CertificateStep {
             invocation: self.invocation,
             outcome_ordinal: self.outcome_ordinal,

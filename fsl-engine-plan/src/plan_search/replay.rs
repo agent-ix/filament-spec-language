@@ -569,7 +569,13 @@ fn check_rules<R, O: PlanOperations<R>>(
             for outcome in &scenario.outcomes {
                 for policy in 0..ops.policy_count(rules) {
                     if !ops
-                        .policy_accepts(rules, policy, &outcome.monitors[policy], view, &outcome.state)
+                        .policy_accepts(
+                            rules,
+                            policy,
+                            &outcome.monitors[policy],
+                            view,
+                            &outcome.state,
+                        )
                         .map_err(PlanSearchError::rule_stopped)?
                     {
                         return Err(rejected());
