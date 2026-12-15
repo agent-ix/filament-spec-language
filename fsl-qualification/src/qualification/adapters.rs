@@ -25,6 +25,7 @@ mod composition_analysis;
 mod corpus_subject_tests;
 mod decided_contracts;
 mod export;
+mod export_bindings;
 mod library_subjects;
 mod linked_protocol;
 mod native_analyze;

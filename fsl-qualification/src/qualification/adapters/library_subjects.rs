@@ -14,6 +14,7 @@ pub(in crate::qualification) enum Adapter {
     Analyze,
     Prove,
     Export,
+    ExportBindings,
     ReadResult,
     RefinementGate,
     QualifyCorpus,
@@ -35,6 +36,11 @@ pub(in crate::qualification) const SUBJECTS: &[(ConsumerType, &str, Adapter)] = 
     (ConsumerType::Tool, "analyze", Adapter::Analyze),
     (ConsumerType::Tool, "prove", Adapter::Prove),
     (ConsumerType::Language, "export", Adapter::Export),
+    (
+        ConsumerType::Tool,
+        "export-bindings",
+        Adapter::ExportBindings,
+    ),
     (ConsumerType::Tool, "read-result", Adapter::ReadResult),
     (
         ConsumerType::Tool,
@@ -123,6 +129,7 @@ pub(super) fn execute(
         Adapter::Analyze => analyze(inputs, overrides, analysis),
         Adapter::Prove => prove(inputs, overrides),
         Adapter::Export => super::export::execute(inputs, overrides),
+        Adapter::ExportBindings => super::export_bindings::execute(inputs, limits),
         Adapter::ReadResult => super::read_result::execute(inputs),
         Adapter::RefinementGate => super::refinement_gate::request(inputs)
             .and_then(|(file, bytes)| super::refinement_gate::execute(inputs, file, bytes)),
