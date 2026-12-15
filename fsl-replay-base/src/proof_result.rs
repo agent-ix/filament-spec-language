@@ -2265,6 +2265,13 @@ impl RecordingObservationStorage {
 }
 
 impl TerminalStorage<std::convert::Infallible> {
+    test_support_public!(pub(crate),
+    /// Build fixture observations without granting settlement authority.
+    fn from_value(request_index: RequestIndex, value: TerminalValue) -> Self {
+        Self::without_backend(request_index, value)
+    }
+    );
+
     /// Store a decoded result as an observation. This storage cannot carry the
     /// settlement owner's authority, even when the bytes describe a refutation.
     #[implements("FR-289-AC-3")]
@@ -2841,7 +2848,7 @@ impl<A> TerminalStorage<A> {
     /// was observed only during diagnostics.
     #[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
     pub fn into_cancelled(self, source: CancelCause) -> Self {
-        let mut cancelled = Self::from_value(
+        let mut cancelled = Self::without_backend(
             self.request_index,
             TerminalValue::Incomplete(IncompleteCause::Cancelled { source }),
         );
@@ -3207,15 +3214,9 @@ impl<A> TerminalStorage<A> {
         }
     }
 
-    test_support_public!(pub(crate),
-    /// Build an internally settled value.  Provider-facing callers must use
-    /// [`Self::new`] so a `refuted` value is tied to replay evidence and a
-    /// producing backend.
-    #[allow(
-        dead_code,
-        reason = "used by fsl-replay's crate-local outcome fixtures"
-    )]
-    fn from_value(request_index: RequestIndex, value: TerminalValue) -> Self {
+    /// Assemble the owner's backend-free storage without exposing a raw
+    /// native constructor. Public callers use the nondecisive constructors.
+    fn without_backend(request_index: RequestIndex, value: TerminalValue) -> Self {
         let invalid_not_markov = value.invalid_not_markov();
         Self {
             authority: std::marker::PhantomData,
@@ -3249,8 +3250,6 @@ impl<A> TerminalStorage<A> {
             verdict_cancellation: None,
         }
     }
-    );
-
     /// The `request_index` of the item this record was read for.
     pub fn request_index(&self) -> RequestIndex {
         self.request_index

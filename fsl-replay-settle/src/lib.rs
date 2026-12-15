@@ -34,6 +34,29 @@ pub use settling::hybrid_plugin_proof_record;
 ///     let _ = record.map_value(|_| TerminalValue::Refuted);
 /// }
 /// ```
+///
+/// Raw fixture values cannot mint the native owner, including with test support.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use fsl_foundation::RequestIndex;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn raw() { let _ = TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Refuted); }
+/// ```
+///
+/// Raw observations have a different, non-promotable owner.
+///
+/// ```
+/// use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue};
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observation() {
+///     let _ = TerminalRecord::decoded_observation(RequestIndex::new(0), BackendId::new("reader"), TerminalValue::Refuted);
+/// }
+/// ```
 pub type TerminalRecord<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> = fsl_replay_base::proof_result::TerminalStorage<settling::Authority, D>;
 /// Non-value fields preserving the settlement authority.
 pub type TerminalRecordParts<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> = fsl_replay_base::proof_result::TerminalStorageParts<settling::Authority, D>;
