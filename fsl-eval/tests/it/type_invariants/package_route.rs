@@ -445,10 +445,10 @@ fn restore_state_object_types(
     Ok(())
 }
 
-/// FR-940-AC-67: the state-machine and process object types the package model
-/// declares are paid from the model's original normalization allowance and
+/// FR-940-AC-67: ordinary, state-machine and process types are restored from
+/// the package model's original normalization allowance and
 /// stop on the request's Cancel; no allowance is granted afresh. The exact
-/// allowance builds the input; one unit short refuses typed at the first
+/// allowance restores the attributes; one unit short refuses typed at the first
 /// unpaid charge; a tripped Cancel stops the declaration.
 #[trace("FR-056-AC-43", "FR-940-AC-67")]
 #[test]
@@ -516,9 +516,9 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
     });
 }
 
-/// FR-940-AC-67: the state-machine and process object types are charged to
+/// FR-940-AC-67: the restored object types are charged to
 /// the invocation's cumulative native ledger before they are admitted. The
-/// exact native allowance builds the input; one unit short refuses as the
+/// exact native allowance restores the attributes; one unit short refuses as the
 /// world's native-join denial, whose first unpaid charge is the state-object
 /// type environment.
 #[trace("FR-056-AC-43", "FR-940-AC-67", "FR-1044-AC-16")]
