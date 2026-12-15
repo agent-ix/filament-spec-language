@@ -252,14 +252,18 @@ fn finite_replay_charges_each_evaluation_and_shortening_to_the_same_prefix() {
 #[trace("FR-941-AC-16")]
 #[test]
 fn finite_replay_denied_initial_guard_precedes_selected_and_missing_roots() {
-    let protocol = order_protocol(true).replace(
-        "run sequence Main {",
-        "run sequence Main {
-         choice Pick by Buyer visible () {
-            case a when { true } sequence A { }
-            case b when { false } sequence B { }
-         }",
-    );
+    // The two roots capture 3 and 2. Each guard compares the captured
+    // integer on the item meter after the capture itself has succeeded.
+    let protocol = order_protocol(true)
+        .replace("role Buyer", "capture saved: Int[0, 3] = k.r1;\nrole Buyer")
+        .replace(
+            "run sequence Main {",
+            "run sequence Main {
+             choice Pick by Buyer visible (saved = 3) {
+                case a when { saved = 3 } sequence A { }
+                case b when { not (saved = 3) } sequence B { }
+             }",
+        );
     both_inputs("replay-roots", &protocol, |ws, members, _| {
         let mut request = members.clone();
         let mut second: Value =
