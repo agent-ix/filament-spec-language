@@ -174,10 +174,10 @@ pub fn read_package_refinement<'a>(
     let PreparedPackageHistory {
         histories,
         fields,
-        receivers,
+        steps: prepared_steps,
     } = prepare_package_history(view, package, input)?;
     let mut prepared_fields = fields.into_iter();
-    let mut prepared_receivers = receivers.into_iter();
+    let mut prepared_steps = prepared_steps.into_iter();
     let mut populations = Vec::new();
     for row in view.populations() {
         let (abstract_owner, abstract_node) = selected(package, &row.r#abstract)?;
@@ -256,7 +256,17 @@ pub fn read_package_refinement<'a>(
     let (concrete_protocol, concrete_protocol_name) = concrete_clause(package, view)?.unzip();
     let mut steps = Vec::new();
     for (ordinal, row) in view.steps().iter().enumerate() {
-        let receiver_projection = prepared_receivers.next().flatten();
+        let (step_region, receiver_projection) = if histories.is_empty() {
+            (
+                view.step_region(ordinal)
+                    .ok_or_else(|| unsupported("authored step source"))?,
+                None,
+            )
+        } else {
+            prepared_steps
+                .next()
+                .ok_or_else(|| unsupported("prepared refinement step"))?
+        };
         let concrete = match &row.source_node {
             Some(node)
                 if matches!(
@@ -269,9 +279,6 @@ pub fn read_package_refinement<'a>(
             None if row.source_class.starts_with("memory ") => None,
             _ => Some(source_operation(view, package, input, row)?),
         };
-        let step_region = view
-            .step_region(ordinal)
-            .ok_or_else(|| unsupported("authored step source"))?;
         let target = match &row.target {
             RefinementStepTarget::Operation {
                 operation: target,
