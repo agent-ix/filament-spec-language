@@ -606,7 +606,11 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     .map_err(|failure| {
         locate_dependency_clock_refusal(
             request.package(),
-            locate_refinement_internals(request, failure),
+            locate_supplied_refinement_internals(
+                request.dependencies(),
+                request.refinement_internals(),
+                failure,
+            ),
         )
     })?;
     // Rule 6: every entry names a selection of the recompiled closure.
@@ -645,11 +649,23 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     Ok((compiled, proved))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 test_support_public!(pub(super),
 /// Compose the request location only when the genuine compiler owner path
 /// identifies an explicitly supplied list. Ordinary compile failures stay intact.
 fn locate_refinement_internals(
-    request: &RecompileInput<'_>,
+    request: &ReplayRequest,
+    failure: ReplayRefusal,
+) -> ReplayRefusal {
+    locate_supplied_refinement_internals(
+        request.dependencies(), request.refinement_internals(), failure,
+    )
+}
+);
+
+fn locate_supplied_refinement_internals(
+    dependencies: &[crate::request::DependencyEntry],
+    root_internals: Option<&[filament_contract_model::CheckedRefinementInternal]>,
     failure: ReplayRefusal,
 ) -> ReplayRefusal {
     let (refusal, protocol_results) = match failure {
@@ -661,7 +677,7 @@ fn locate_refinement_internals(
         } => (refusal, Some(protocol_results)),
         other => return other,
     };
-    let pointer = refinement_internals_pointer(request, &refusal);
+    let pointer = refinement_internals_pointer(dependencies, root_internals, &refusal);
     match pointer {
         Some(pointer) => ReplayRefusal::RefinementInternals {
             refusal,
@@ -681,7 +697,6 @@ fn locate_refinement_internals(
         },
     }
 }
-);
 
 fn locate_dependency_clock_refusal(
     package: &ReplayPackage,
@@ -747,7 +762,8 @@ fn locate_dependency_clock_refusal(
 }
 
 fn refinement_internals_pointer(
-    request: &RecompileInput<'_>,
+    dependencies: &[crate::request::DependencyEntry],
+    root_internals: Option<&[filament_contract_model::CheckedRefinementInternal]>,
     refusal: &CompileRefusal,
 ) -> Option<String> {
     let (owner, refusal) = match refusal {
@@ -768,8 +784,7 @@ fn refinement_internals_pointer(
         Some(owner) => {
             // ADR-015 rule 1 has already rejected duplicate identities. The
             // compiler's actual dependency path names this unique supplied row.
-            let (index, entry) = request
-                .dependencies()
+            let (index, entry) = dependencies
                 .iter()
                 .enumerate()
                 .find(|(_, entry)| entry.identity() == owner)?;
@@ -777,7 +792,7 @@ fn refinement_internals_pointer(
             format!("/dependencies/{index}/refinement_internals")
         }
         None => {
-            request.refinement_internals()?;
+            root_internals?;
             "/package/lock/refinement_internals".to_owned()
         }
     };

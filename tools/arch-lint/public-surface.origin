@@ -13319,7 +13319,7 @@ origin	fsl-command	variant	replay_request::ReplayLeafReadError::Cancelled
 origin	fsl-command	variant	replay_request::ReplayLeafReadError::Request
 # QSL-4792 exact native FSL consumer facts; scanner classifies these as test-only.
 # The following are internal native services, not additional downstream APIs.
-# Actual foreign caller: fsl-replay-certificate-check/src/execute/recompile.rs:629.
+# Actual foreign caller: fsl-replay-certificate-check/src/execute/recompile.rs:633.
 origin	fsl-replay-base	method	request::package::ReplayPackage::admit_bounded
 # Actual foreign caller: fsl-replay-certificate-check/src/request/decoder.rs:307.
 origin	fsl-replay-base	trait-item	result::ReplaySourceExt::measured_bytes_with
