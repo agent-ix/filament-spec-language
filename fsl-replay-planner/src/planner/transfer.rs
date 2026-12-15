@@ -26,9 +26,8 @@ use super::{
     settle::{fairness_value, fold_certifications, label_str},
     Budget, PlannerCause, PlannerValue,
 };
-use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{
-    Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome, TerminalValue,
+    Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome,
     TransferReason,
 };
 
@@ -89,27 +88,7 @@ pub(crate) struct TransferFacts {
     pub(crate) liveness: bool,
 }
 
-/// The result value and certification of one already admitted transfer slot.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TransferPremiseValue {
-    /// A proved result, retaining its in-process or byte-reader certification.
-    Proved(Certification),
-    /// Any result that is not proved, by its result label.
-    Other(ItemLabel),
-}
-
-impl TransferPremiseValue {
-    /// The slot value a settled premise `value` gives: `proved` keeps its
-    /// certification, every other label is the premise's unproved result.
-    #[implements("FSpec-FR-820-AC-1", "FR-1030-AC-13", "FSpec-FR-820-AC-4")]
-    pub(crate) fn of(value: &TerminalValue) -> Self {
-        let raw = value.native_value();
-        match (ItemLabel::of(raw), raw.certification()) {
-            (ItemLabel::Proved, Some(certification)) => Self::Proved(certification),
-            (label, _) => Self::Other(label),
-        }
-    }
-}
+use fsl_replay_settle::settle::premise::TransferPremiseValue;
 
 /// The two admitted premise slots and checked transfer facts.
 #[derive(Clone, Debug)]
@@ -418,11 +397,11 @@ pub fn settle_transfer(
         [
             (
                 facts.refinement_identity.clone(),
-                refinement_record.value,
+                refinement_record.value(),
             ),
             (
                 facts.abstract_claim_identity.clone(),
-                claim_record.value,
+                claim_record.value(),
             ),
         ],
     );
@@ -509,7 +488,7 @@ fn admit_record(
             if context.claim() != &key.claim {
                 return Err(TransferSettlementRefusal::Binding("checked obligation"));
             }
-            if !record.matches_original {
+            if !record.matches_original() {
                 return Err(TransferSettlementRefusal::Binding(
                     "proof verdict and certification",
                 ));
@@ -578,7 +557,7 @@ fn admit_record(
             Ok((context.stutter_closure(), original_subject))
         }
         None if matches!(
-            record.value,
+            record.value(),
             TransferPremiseValue::Other(_)
         ) =>
         {

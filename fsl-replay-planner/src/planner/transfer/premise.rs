@@ -4,6 +4,7 @@
 use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::implements;
 use serde_json::Value;
+use fsl_replay_settle::settle::premise::PremiseDecision;
 
 use super::super::{
     read_premise_item, read_result_entry, Fault, ItemKey, ProviderParty, RequestRefusal,
@@ -17,19 +18,6 @@ pub struct TransferPremise<'a> {
     supplied: bool,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct PremiseDecision<'a> {
-    pub(super) value: super::TransferPremiseValue,
-    context: Option<&'a fsl_replay_base::proof_result::transfer_context::TransferContextInput>,
-    pub(super) matches_original: bool,
-}
-
-impl<'a> PremiseDecision<'a> {
-    pub(super) fn transfer_context(self) -> Option<&'a fsl_replay_base::proof_result::transfer_context::TransferContextInput> {
-        self.context
-    }
-}
-
 impl<'a> TransferPremise<'a> {
     /// Select an original native record. This grants no custody: settlement
     /// checks the record's retained origin and complete selected key.
@@ -37,12 +25,7 @@ impl<'a> TransferPremise<'a> {
     pub fn native(key: &'a ItemKey, record: &'a TerminalRecord) -> Self {
         Self {
             key,
-            decision: PremiseDecision {
-                value: super::TransferPremiseValue::of(record.value()),
-                context: record.transfer_context().map(|context| &***context),
-                matches_original: record.transfer_context()
-                    .is_some_and(|context| context.matches_value(record.value())),
-            },
+            decision: PremiseDecision::native(record),
             supplied: false,
         }
     }
@@ -85,11 +68,7 @@ impl SuppliedTransferPremise {
     pub fn as_premise(&self) -> TransferPremise<'_> {
         TransferPremise {
             key: &self.key,
-            decision: PremiseDecision {
-                value: super::TransferPremiseValue::of(self.record.value()),
-                context: None,
-                matches_original: false,
-            },
+            decision: PremiseDecision::observed(&self.record),
             supplied: true,
         }
     }

@@ -8,7 +8,7 @@ use fsl_replay_settle::settle::mismatch::interface_mismatch;
 use ix_trace_rs::trace;
 
 #[test]
-#[trace("FR-289-AC-3", "FR-1051-AC-43", "FSpec-FR-492-AC-13")]
+#[trace("FR-289-AC-3", "FR-1051-AC-43", "FSpec-FR-492-AC-13", "FR-1030-AC-13")]
 fn source_mismatch_terminal_retains_its_actual_selection_and_first_denial() {
     use filament_exact::{Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
@@ -62,6 +62,19 @@ fn source_mismatch_terminal_retains_its_actual_selection_and_first_denial() {
         assert!(std::sync::Arc::ptr_eq(
             graph,
             &fixture.source.shared_graph()
+        ));
+        let decision = fsl_replay_settle::settle::premise::PremiseDecision::native(&terminal);
+        assert_eq!(decision.request_index(), terminal.request_index());
+        assert!(matches!(
+            decision.value(),
+            fsl_replay_settle::settle::premise::TransferPremiseValue::Other(
+                fsl_replay_base::outcome::label::ItemLabel::Refuted
+            )
+        ));
+        assert!(decision.matches_original());
+        assert!(std::ptr::eq(
+            decision.transfer_context().unwrap(),
+            &***context
         ));
 
         let mut denied = OutputAdmission::new(OutputAdmissionLimits {
@@ -415,5 +428,55 @@ fn package_mismatch_terminal_preserves_source_parity_and_cumulative_native_owner
             1,
             "neither refused item reaches new output retention"
         );
+    }
+}
+
+#[test]
+#[trace("FR-289-AC-3", "FR-1030-AC-13", "FR-529-AC-13")]
+fn both_strict_reader_decisions_remain_observational_after_extraction() {
+    use fsl_replay_base::outcome::label::ItemLabel;
+    use fsl_replay_settle::settle::entry::{read_analyze_record, read_result_entry, ProviderParty};
+    use fsl_replay_settle::settle::premise::{PremiseDecision, TransferPremiseValue};
+
+    let provider = read_result_entry(
+        &serde_json::json!({
+            "request_index": 4, "backend": "en-1", "kind": "temporal-satisfaction",
+            "result": "refuted", "counterexample": 0,
+        }),
+        0,
+        ProviderParty::FirstParty,
+    )
+    .expect("legitimate first-party stored observation");
+    let analyze = read_analyze_record(
+        &serde_json::json!({
+            "backend": "en-1", "result": "refuted", "cause": null,
+        }),
+        4,
+        "temporal-satisfaction",
+        ProviderParty::FirstParty,
+        true,
+    )
+    .expect("legitimate analyzer stored observation with claimed counterexample bytes");
+    for record in [provider.record, analyze.record] {
+        let decision = PremiseDecision::observed(&record);
+        assert_eq!(decision.request_index().get(), 4);
+        assert_eq!(
+            decision.value(),
+            TransferPremiseValue::Other(ItemLabel::Refuted)
+        );
+        assert!(decision.transfer_context().is_none());
+        assert!(!decision.matches_original());
+        let extracted = record.into_value();
+        let reparsed = fsl_replay_base::proof_result::TerminalRecord::from_value(
+            fsl_foundation::RequestIndex::new(4),
+            extracted,
+        );
+        let decision = PremiseDecision::observed(&reparsed);
+        assert_eq!(
+            decision.value(),
+            TransferPremiseValue::Other(ItemLabel::Refuted)
+        );
+        assert!(decision.transfer_context().is_none());
+        assert!(!decision.matches_original());
     }
 }
