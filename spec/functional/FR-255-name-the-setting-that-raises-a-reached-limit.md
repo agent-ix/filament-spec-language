@@ -919,6 +919,12 @@ evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
     stage limits and SHALL refuse a `clocks` override and an `output`
     override.
 
+    A caller's `model_check.spill_memory_ceiling_bytes` SHALL apply to every
+    FR-126 exact state-key search in the request. Other items SHALL run
+    unchanged and receive no spill option. If no item requests such a search,
+    the command SHALL refuse the whole request before dispatch with
+    `invalid-request`, exit 20, naming the setting.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -991,6 +997,7 @@ evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
 | FR-255-AC-66 | For each native operation above, the system enforces the route's measured work and storage boundaries through its `NativeJoinBudget` alone, with no corresponding charge or size admission in the shared item `Budget`. | Test |
 | FR-255-AC-67 | When a package recording's original result is read back one unit below its measured storage need, the system reports the denial with `i2.native_join_storage`, its configured bound and a positive consumed storage count from that read-back's `NativeJoinBudget`. | Test |
 | FR-255-AC-68 | For both work and output-byte denials, the typed output failure retains the original limit, consumed count and requested amount. The diagnostic's wire `details` contain exactly `kind`, `bound`, `actual` and `setting`, with the bound and the sum of consumed and requested amounts as decimal strings. With `accounting.work_units=0`, the first one-unit charge to retain the run-end result of TC-720's verification plan leaves step `safe` `incomplete`, exit 22. Its `stage_limit_exceeded` diagnostic has cause `work-budget-exceeded` and details `{"kind":"work-budget-exceeded","bound":"0","actual":"1","setting":"accounting.work_units"}`. | Test (TC-720) |
+| FR-255-AC-69 | An `analyze` request with a caller's `model_check.spill_memory_ceiling_bytes` applies it to every FR-126 exact state-key search. With a one-byte ceiling, the protocol `global-conformance` deadlock-freedom search in TC-721 step 15 and the temporal search in TC-3245 each stop as `incomplete` naming `spill_memory_bytes`, the setting and value 1. A value-validity item alongside a search runs unchanged without the option. With no search item, the request refuses before dispatch at stage `request`, exit 20, with `invalid-request` naming the setting. | Test (TC-721, TC-3245) |
 
 ## Status
 

@@ -3291,6 +3291,10 @@ fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
             engine_conflict((position, setting))
         }
         AnalyzeRefusal::CallerBound { setting, .. } => invalid(setting.name(), refusal.to_string()),
+        AnalyzeRefusal::UnsupportedSpill => invalid(
+            fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+            refusal.to_string(),
+        ),
         other => RunCause::AnalyzeRefused(Box::new(other)),
     }
 }

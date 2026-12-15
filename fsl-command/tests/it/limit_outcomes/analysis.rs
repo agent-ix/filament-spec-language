@@ -43,7 +43,9 @@ fn analyze(path: &Path, phase: Phase) -> Outcome {
 
 #[test]
 #[trace("FR-285-AC-3")]
+#[trace("TC-721", "FR-255-AC-69")]
 fn analyze_protocol_limits() {
+    use fsl_foundation::{Setting, SettingName};
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../examples/protocol-recommendation/analyze.json");
     guard(RunRoute::Analyze, 10, |phase| {
@@ -56,6 +58,23 @@ fn analyze_protocol_limits() {
                 outcome.value
             );
             assert_eq!(item["replay"]["reproduced"], true, "{item}");
+        }
+        let spill = Setting::ModelCheckSpillMemoryCeilingBytes;
+        if phase == Phase::Limit(SettingName::Stage(spill), 1) {
+            assert_eq!(outcome.exit, 22, "{}", outcome.value);
+            let item = &outcome.value["items"][0];
+            assert_eq!(
+                item["accounting"]["spill_memory_ceiling_bytes"], 1,
+                "{item}"
+            );
+            assert_eq!(
+                item["record"]["cause"],
+                json!({
+                    "kind":"limit-reached","limit":"spill_memory_bytes",
+                    "setting":spill.name(),"value":1
+                }),
+                "{item}"
+            );
         }
         if matches!(phase, Phase::Before | Phase::During) {
             assert_eq!(outcome.exit, 22, "{}", outcome.value);

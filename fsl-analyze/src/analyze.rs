@@ -1053,7 +1053,8 @@ impl EngineBounds {
     ///
     /// # Errors
     ///
-    /// [`AnalyzeRefusal::EngineConflict`] or [`AnalyzeRefusal::CallerBound`].
+    /// [`AnalyzeRefusal::EngineConflict`], [`AnalyzeRefusal::CallerBound`] or
+    /// [`AnalyzeRefusal::UnsupportedSpill`].
     #[implements("FR-255-AC-25", "FR-255-AC-49")]
     pub fn admit_items(
         &self,
@@ -1062,12 +1063,60 @@ impl EngineBounds {
         timed: impl Fn(&OccurrenceKey) -> bool,
     ) -> Result<(), AnalyzeRefusal> {
         self.admit_bounds()?;
-        match self
+        if let Some((position, setting)) = self
             .conflict(selections)
             .or_else(|| self.resolved_conflict(selections, resolved, timed))
         {
-            Some((position, setting)) => Err(AnalyzeRefusal::EngineConflict { position, setting }),
-            None => Ok(()),
+            return Err(AnalyzeRefusal::EngineConflict { position, setting });
+        }
+        self.admit_spill(resolved.iter().filter_map(|resolved| match resolved {
+            document::ResolvedItem::Claim(claim) if !claim.unrouted => {
+                Some((&claim.item, claim.item.candidates.as_slice()))
+            }
+            _ => None,
+        }))
+    }
+
+    /// A caller ceiling needs at least one search. The resolved candidates
+    /// already reflect the timing and invariant tie rules. A recording checks
+    /// a supplied history, even when it has the same protocol binding.
+    fn admit_spill<'a>(
+        &self,
+        mut items: impl Iterator<Item = (&'a ClaimItem, &'a [Candidate])>,
+    ) -> Result<(), AnalyzeRefusal> {
+        use fsl_route::request::ItemKind;
+        if self
+            .get(Setting::ModelCheckSpillMemoryCeilingBytes)
+            .is_none()
+        {
+            return Ok(());
+        }
+        if items.any(|(item, candidates)| {
+            let backend = match (item.kind, &item.form) {
+                (Capability::GlobalConformance, Some(ItemForm::Temporal(form)))
+                    if item.options.recording.is_none()
+                        && matches!(
+                            form.item_kind,
+                            ItemKind::Formula | ItemKind::DeadlockFreedom
+                        ) =>
+                {
+                    crate::protocol_analysis::manifest::BACKEND_ID
+                }
+                (Capability::TemporalSatisfaction, Some(ItemForm::Temporal(form)))
+                    if form.item_kind != ItemKind::TimeLockFreedom =>
+                {
+                    crate::model_check::manifest::BACKEND_ID
+                }
+                (Capability::OperationContract, _) => crate::model_check::manifest::BACKEND_ID,
+                _ => return false,
+            };
+            candidates
+                .iter()
+                .any(|candidate| candidate.id().as_str() == backend)
+        }) {
+            Ok(())
+        } else {
+            Err(AnalyzeRefusal::UnsupportedSpill)
         }
     }
 
@@ -2396,6 +2445,9 @@ pub enum AnalyzeRefusal {
         /// The setting both the item and the caller state.
         setting: Setting,
     },
+    /// No item runs a state search under the caller's spill ceiling.
+    #[error("`--limit {}` requires a state search", Setting::ModelCheckSpillMemoryCeilingBytes.name())]
+    UnsupportedSpill,
     /// FR-255-AC-49: the caller's bound is one no item budget can carry; the
     /// run ends before any item runs.
     #[error("`--limit {}` must be from {} to 9007199254740991", .setting.name(), u8::from(.setting.is_positive_count()))]
@@ -2843,6 +2895,7 @@ impl AnalyzeRefusal {
             }
             Self::DiagnosticGrantRequired { .. }
             | Self::EngineConflict { .. }
+            | Self::UnsupportedSpill
             | Self::CallerBound { .. }
             | Self::InvocationInvalid
             | Self::InvocationRequired
