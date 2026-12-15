@@ -1359,15 +1359,7 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
     use filament_checked::model::protocol::AccessClass;
     use fsl_eval::simulation::protocol::InstanceAccess;
 
-    for admitted in [true, false] {
-        let predicate = if admitted {
-            "{ k.r2 = 3 }"
-        } else {
-            "{ k.r2 = 0 }"
-        };
-        let read = rmw("F", "Z", "acquire", "Keep").replace("{ true }", predicate);
-        let body = format!("{} {read} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
-        let case = Case::with_three_cells(&rmw_unit(&body));
+    acquire_application_cases(|admitted, case, expected| {
         let accesses = case.accesses(&selection(Ra));
         let instances = &accesses.attempt("Both/t/T/F").unwrap().instances;
         if admitted {
@@ -1384,12 +1376,70 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
         } else {
             assert!(instances.is_empty());
         }
+        assert_source_and_package_shapes(case, Ra, expected, &mut output_admission);
+    });
+}
+
+/// This TC-671 fixture keeps the backing store to Z last. Its footprint determines
+/// whether the intervening no-write RMW is an acquire load on shared storage.
+#[trace("FR-226-AC-12", "FSpec-FR-439-AC-12")]
+#[test]
+fn source_acquire_application_clears_pending_only_when_admitted() {
+    use fsl_foundation::budget::DiagnosticWarningStream;
+
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let selected = selection(Ra);
+    acquire_application_cases(|_, case, expected| {
+        let (terminal, _, applicable) = case.diagnostic_terminal_with_limits(
+            || case.subject(&selected),
+            1_000_000_000_000,
+            1_073_741_824,
+            &mut output_admission,
+        );
+        assert!(applicable);
+        let stream = terminal
+            .load_buffering_diagnostics()
+            .expect("RA diagnostics");
+        let DiagnosticWarningStream::Complete { warnings, .. } = stream.native() else {
+            panic!("the source diagnostic frontier must complete");
+        };
+        let accesses = case.accesses(&selected);
+        let transition = |node: &str| {
+            let attempt = accesses.attempt(&format!("Both/t/T/{node}")).unwrap();
+            let [instance] = attempt.instances.as_slice() else {
+                panic!("one enabled application of {node}");
+            };
+            instance.transition.clone()
+        };
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(load, store)| RecordWarning::LoadBufferingShape {
+                load: transition(load),
+                store: transition(store),
+            })
+            .collect();
+        assert_native_warnings(warnings, &expected, &mut output_admission);
+    });
+}
+
+fn acquire_application_cases(mut check: impl FnMut(bool, &Case, &[(&str, &str)])) {
+    for admitted in [true, false] {
+        let predicate = if admitted {
+            "{ k.r2 = 3 }"
+        } else {
+            "{ k.r2 = 0 }"
+        };
+        let read = rmw("F", "Z", "acquire", "Keep").replace("{ true }", predicate);
+        let body = format!("{} {read} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
+        let case = Case::with_three_cells(&rmw_unit(&body));
         let expected = if admitted {
             &[][..]
         } else {
             &[("Lx", "Sy")][..]
         };
-        assert_source_and_package_shapes(&case, Ra, expected, &mut output_admission);
+        check(admitted, &case, expected);
     }
 }
 
