@@ -75,6 +75,33 @@ model M = "test/workflows";
 function Connected using v(x: Integer, a: M::Node, b: M::Node): Boolean pure {
  x >= 0 and reaches(deref(a), deref(b), next)
 }
+verify Release using v {
+ check tested claim Connected method model_based_test domain M::Node bound 20;
+}
+"#;
+    let directory = fixture_with_model_and_program(model, program);
+    let root = directory.path();
+    let document = emitted_plan(root);
+    let identity = document["nodes"][0]["claim"]["node"].clone();
+    let direct = json!({"model_based_test":{"clause":identity,"seed":7,"max_cases":20}});
+    let plan = json!({"verification_plan":{"plan":"Release","seed":7}});
+    let expected: Vec<_> = [direct.clone(), plan.clone()]
+        .into_iter()
+        .map(|request| {
+            let result = run(root, false, request, &BTreeMap::new());
+            assert_eq!(
+                result.0, 20,
+                "the genuine source requires the integer generation bound first"
+            );
+            assert!(result.1.to_string().contains("max_value_bits"));
+            result
+        })
+        .collect();
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    for (request, expected) in [direct, package_plan(plan)].into_iter().zip(expected) {
+        assert_run_equal(&run(root, true, request, &BTreeMap::new()), &expected);
+    }
+}
 
 #[trace("FR-753-AC-11", "FR-1039-AC-20")]
 #[test]
@@ -102,47 +129,40 @@ verify Release using v {
     let document = emitted_plan(root);
     let identity = document["nodes"][1]["claim"]["node"].clone();
     std::fs::remove_file(root.join("program.native")).unwrap();
-    let direct = run(root, true,
+    let direct = run(
+        root,
+        true,
         json!({"model_based_test":{"clause":identity,"seed":7,"max_cases":20,"max_value_bits":7}}),
-        &BTreeMap::new());
+        &BTreeMap::new(),
+    );
     assert_eq!(direct.0, 21);
     assert_eq!(direct.1["code"], "unknown_required_feature");
     assert_eq!(direct.1["cause"], "unsupported-feature");
-    let plan = run(root, true, package_plan(json!({"verification_plan":{
-        "plan":"Release","seed":7,"max_value_bits":7}})), &BTreeMap::new());
+    let plan = run(
+        root,
+        true,
+        package_plan(json!({"verification_plan":{
+        "plan":"Release","seed":7,"max_value_bits":7}})),
+        &BTreeMap::new(),
+    );
     assert_eq!(plan.0, 21);
     let dispositions = &plan.1["verification_plan"]["dispositions"];
     assert_eq!(dispositions["ready_step"]["status"], "tested");
     assert_eq!(dispositions["unsupported_step"]["status"], "unsupported");
-    assert_eq!(dispositions["unsupported_step"]["result"]["code"], direct.1["code"]);
-    assert_eq!(dispositions["unsupported_step"]["result"]["cause"], direct.1["cause"]);
-    assert_eq!(dispositions["unsupported_step"]["result"]["details"]["request_index"], 1);
-    assert_eq!(dispositions["blocked_step"]["blocked_by"], "unsupported_step");
-}
-verify Release using v {
- check tested claim Connected method model_based_test domain M::Node bound 20;
-}
-"#;
-    let directory = fixture_with_model_and_program(model, program);
-    let root = directory.path();
-    let document = emitted_plan(root);
-    let identity = document["nodes"][0]["claim"]["node"].clone();
-    let direct = json!({"model_based_test":{"clause":identity,"seed":7,"max_cases":20}});
-    let plan = json!({"verification_plan":{"plan":"Release","seed":7}});
-    let expected: Vec<_> = [direct.clone(), plan.clone()]
-        .into_iter()
-        .map(|request| {
-            let result = run(root, false, request, &BTreeMap::new());
-            assert_eq!(
-                result.0, 20,
-                "the genuine source requires the integer generation bound first"
-            );
-            assert!(result.1.to_string().contains("max_value_bits"));
-            result
-        })
-        .collect();
-    std::fs::remove_file(root.join("program.native")).unwrap();
-    for (request, expected) in [direct, package_plan(plan)].into_iter().zip(expected) {
-        assert_run_equal(&run(root, true, request, &BTreeMap::new()), &expected);
-    }
+    assert_eq!(
+        dispositions["unsupported_step"]["result"]["code"],
+        direct.1["code"]
+    );
+    assert_eq!(
+        dispositions["unsupported_step"]["result"]["cause"],
+        direct.1["cause"]
+    );
+    assert_eq!(
+        dispositions["unsupported_step"]["result"]["details"]["request_index"],
+        1
+    );
+    assert_eq!(
+        dispositions["blocked_step"]["blocked_by"],
+        "unsupported_step"
+    );
 }
