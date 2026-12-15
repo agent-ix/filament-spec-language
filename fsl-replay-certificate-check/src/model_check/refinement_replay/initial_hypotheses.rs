@@ -174,12 +174,13 @@ mod tests {
     #[test]
     fn a_keyed_hypothesis_retains_its_original_undefined_reading() {
         use crate::refinement_cas::{cas_refines_counter, Variant, World, UNLIMITED};
-        let world = World::with(
+        let world = World::with_mode(
             Variant::CAS,
             &format!(
-                "{}\ninvariant UndefinedH using v on Impl::Counter at current {{ 1 div 0 = 0 }}",
+                "profile d = \"filament.value.integer-division.euclidean/v1\";\n{}\ninvariant UndefinedH using v on Impl::Counter at current {{ 1 div 0 = 0 }}",
                 cas_refines_counter()
             ),
+            filament_semantic_value::checking::CheckMode::Kernel,
         );
         let clause = world
             .package()

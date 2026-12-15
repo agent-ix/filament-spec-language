@@ -288,15 +288,16 @@ fn an_initial_query_retains_its_native_scalar_ceiling() {
 }
 
 fn with_hypothesis(body: &str) -> World {
-    World::with(
+    World::with_mode(
         Variant {
             concrete_value: 1,
             ..Variant::CAS
         },
         &format!(
-            "{}\ninvariant Hypothesis using v on Impl::Counter at current {{ {body} }}\n",
+            "profile d = \"filament.value.integer-division.euclidean/v1\";\n{}\ninvariant Hypothesis using v on Impl::Counter at current {{ {body} }}\n",
             cas_refines_counter()
         ),
+        filament_semantic_value::checking::CheckMode::Kernel,
     )
 }
 
