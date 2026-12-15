@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Contextual exact first-activation evidence on the original General chain.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
 

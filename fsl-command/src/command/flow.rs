@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
-use ix_trace_rs::implements;
 #[cfg(test)]
 use fsl_route::CandidateOutcome;
+use ix_trace_rs::implements;
 #[cfg(test)]
 use serde_json::Value;
 

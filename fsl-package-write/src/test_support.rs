@@ -214,17 +214,20 @@ pub(crate) fn fspec_directory() -> tempfile::TempDir {
     directory
 }
 
+#[cfg(test)]
 pub(crate) fn source_use_owner_for_test(
     package: &fsl_package_base::CheckedPackage,
 ) -> Option<&std::sync::Arc<std::sync::Mutex<fsl_package_base::UseEmissionBudgetState>>> {
     fsl_package_base::internal::checked_package::source_use_owner(package)
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SourceUseTestSupportError {
     Poisoned,
 }
 
+#[cfg(test)]
 pub(crate) fn source_use_cancel_for_test(
     owner: &std::sync::Arc<std::sync::Mutex<fsl_package_base::UseEmissionBudgetState>>,
 ) -> Result<filament_exact::Cancel, SourceUseTestSupportError> {
@@ -234,6 +237,7 @@ pub(crate) fn source_use_cancel_for_test(
         .map_err(|_| SourceUseTestSupportError::Poisoned)
 }
 
+#[cfg(test)]
 pub(crate) fn source_use_consumed_for_test(
     owner: &std::sync::Arc<std::sync::Mutex<fsl_package_base::UseEmissionBudgetState>>,
 ) -> Result<(u64, u64), SourceUseTestSupportError> {

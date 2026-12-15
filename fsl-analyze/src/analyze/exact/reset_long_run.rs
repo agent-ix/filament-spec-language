@@ -700,7 +700,7 @@ fn product_key(
             .map_err(|_| ProbabilityDocumentError::Malformed)?,
         unit: json!([
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node())
+            fsl_foundation::node_wire::node_key_to_json(timed.source().unit_node())
                 .map_err(|_| ProbabilityDocumentError::Malformed)?
         ]),
         scale: source.scale,

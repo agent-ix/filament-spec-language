@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native plan reading without a recursive Serde owner traversal.
 
-use core::{convert::Infallible, marker::PhantomData};
+use core::marker::PhantomData;
 
 use filament_canonical::{Items, Members, Node, NodeRef};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};

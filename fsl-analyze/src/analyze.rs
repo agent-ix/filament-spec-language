@@ -2207,7 +2207,9 @@ pub enum AnalyzeRefusal {
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// Retention returned a terminal value that cannot represent a closed-form stop.
-    #[error("closed-form source retention returned a non-stop terminal: {terminal:?}")]
+    #[error(
+        "closed-form source retention returned a terminal outcome that does not represent a stop"
+    )]
     ClosedFormRetentionInvariant {
         /// Original checked scheduling subject.
         subject: Box<fsl_replay::ScheduleSubject>,
@@ -2256,7 +2258,7 @@ pub enum AnalyzeRefusal {
         >,
     },
     /// The original typed source-key refusal and its checker-selected classification.
-    #[error("zone certificate source key refused ({code:?}): {original:?}")]
+    #[error("zone certificate source key refused ({})", .code.as_str())]
     ZoneSourceKey {
         /// The original native key refusal; no data is replaced by rendered text.
         original: fsl_eval::simulation::model::ModelKeyError,
@@ -2600,23 +2602,40 @@ impl AnalyzeRefusal {
                 let code = fsl_replay::outcome::TaskProductTraceReplayRefusal::code(error);
                 let mut detail = serde_json::Map::new();
                 match error.as_ref() {
-                    fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed } => {
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
+                        pointer,
+                        supplied,
+                        recomputed,
+                    } => {
                         detail.insert("pointer".to_owned(), serde_json::json!(pointer));
                         detail.insert("supplied".to_owned(), serde_json::json!(supplied));
                         detail.insert("recomputed".to_owned(), serde_json::json!(recomputed));
                     }
-                    fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer } => {
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet {
+                        pointer,
+                    } => {
                         detail.insert("pointer".to_owned(), serde_json::json!(pointer));
                     }
                     _ => {}
                 }
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string()).with_details(Some(detail))])
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        None,
+                        code.as_str(),
+                        None,
+                        error.to_string(),
+                    )
+                    .with_details(Some(detail))])
             }
             Self::TaskCounterexampleWire(error) => {
                 let code = fsl_foundation::Code::InvalidRuntimeInput;
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string())])
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        None,
+                        code.as_str(),
+                        None,
+                        error.to_string(),
+                    )])
             }
             Self::ProtocolComparison(refusal) => {
                 let native = OutcomeDocument::from_replay_refusal(refusal);
@@ -2773,10 +2792,8 @@ impl AnalyzeRefusal {
                 let (_, diagnostic) = admission_refusal(failure, failure.to_string());
                 OutcomeDocument::new(operation, None, category).with_diagnostics(vec![diagnostic])
             }
-            Self::Binding(failure) => {
-                admission_document(operation, failure, failure.to_string())
-                    .with_last_stage(Some(OutcomeStage::S4))
-            }
+            Self::Binding(failure) => admission_document(operation, failure, failure.to_string())
+                .with_last_stage(Some(OutcomeStage::S4)),
             Self::Package(refusal) => {
                 let mut diagnostic = OutcomeDiagnostic::new(
                     if refusal.code == fsl_foundation::Code::MissingImport {
@@ -4919,7 +4936,11 @@ impl AnalyzeRecord {
             );
         }
         if let Some(found) = self.counterexample() {
-            return Some(fsl_replay::temporal_wire(found, self.over_reference.as_ref(), claim));
+            return Some(fsl_replay::temporal_wire(
+                found,
+                self.over_reference.as_ref(),
+                claim,
+            ));
         }
         if let Some(found) = self.protocol_counterexample() {
             return Some(match &self.protocol_subject {
@@ -5400,11 +5421,10 @@ pub fn analyze_items_with_diagnostics(
     let load_buffering = owned.as_ref().map(|(budget, grant)| {
         fsl_eval::simulation::protocol::LoadBufferingDiagnostics::new(budget, grant)
     });
-    let context =
-        owned
-            .as_ref()
-            .zip(load_buffering.as_ref())
-            .map(|((_, _), load_buffering)| DiagnosticExecution { load_buffering });
+    let context = owned
+        .as_ref()
+        .zip(load_buffering.as_ref())
+        .map(|((_, _), load_buffering)| DiagnosticExecution { load_buffering });
     analyze_items_with_context(
         engines,
         items,
@@ -6469,15 +6489,16 @@ fn settle(
         })?,
         EngineReport::Refinement(model, steps, wire, replay) => fallible_arm(|| {
             let (settled, refinement) =
-                retain_model_record(model, index, backend, output_admission)
-                    .map_err(|error| match error {
+                retain_model_record(model, index, backend, output_admission).map_err(|error| {
+                    match error {
                         NativeModelRetention::Metadata { original, failure } => {
                             AnalyzeRefusal::RefinementMetadataRetention { original, failure }
                         }
                         NativeModelRetention::Terminal(error) => {
                             AnalyzeRefusal::RefinementTerminalRetention(error)
                         }
-                    })?;
+                    }
+                })?;
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 refinement_check: Some(refinement),
                 refinement_steps: steps,

@@ -17,10 +17,7 @@ use serde_json::Value;
 /// Construction stays inside the output adapter; callers can inspect or serialize it.
 #[derive(Debug, serde::Serialize)]
 #[serde(transparent)]
-pub struct NativeResult(
-    NativeResultDocument,
-    #[serde(skip)] Option<std::rc::Rc<()>>,
-);
+pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<()>>);
 
 /// Storage allocated under the original read owner before computation begins.
 /// Its unique preparation handle cannot be cloned or publicly constructed.
@@ -252,10 +249,7 @@ impl NativeResult {
         document: std::rc::Rc<OriginalAnalyzeDocument>,
         session: std::rc::Rc<()>,
     ) -> Self {
-        Self(
-            NativeResultDocument::Original(document),
-            Some(session),
-        )
+        Self(NativeResultDocument::Original(document), Some(session))
     }
 
     #[implements("FR-621-AC-42")]

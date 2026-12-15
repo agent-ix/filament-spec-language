@@ -244,6 +244,14 @@ pub struct HyperCheckRequest<'a> {
     pub retained: Option<&'a Budget>,
 }
 
+type CombineHyperInstances = fn(
+    NonZeroUsize,
+    &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
+) -> Result<
+    Option<Combined<Option<HyperOutcome>>>,
+    ModelCheckRefusal,
+>;
+
 /// Decide an HP-2 (FR-176), HP-3 (FR-177) or HP-6 (FR-178) item.
 ///
 /// The caller supplies faithful producer instance combination: pull native
@@ -265,10 +273,7 @@ pub struct HyperCheckRequest<'a> {
 pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
-    combine_instances: fn(
-        NonZeroUsize,
-        &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
-    ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>,
+    combine_instances: CombineHyperInstances,
     encode_product_key: fn(
         &fsl_eval::hyper::HyperKey,
         IdentityLimits,
@@ -293,10 +298,7 @@ pub fn check_hyper_capturing_reductions(
     cancel: &Cancel,
     used: &std::cell::Cell<bool>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
-    combine_instances: fn(
-        NonZeroUsize,
-        &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
-    ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>,
+    combine_instances: CombineHyperInstances,
     encode_product_key: fn(
         &fsl_eval::hyper::HyperKey,
         IdentityLimits,

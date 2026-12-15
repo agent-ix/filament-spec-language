@@ -80,7 +80,7 @@ fn quantity(
             );
             if !from_zero
                 || !to_horizon
-                || !matches!(nodes[operand.index()], FormulaNode::Holds { .. })
+                || !matches!(nodes[operand.index()], FormulaNode::Holds)
             {
                 return Err(refuse(WINDOW));
             }
@@ -163,7 +163,7 @@ pub fn export_prism(
         objects,
         operations,
         initial,
-        &claim.scheduler(),
+        claim.scheduler(),
         reward,
     )?;
     let states = explored.states();

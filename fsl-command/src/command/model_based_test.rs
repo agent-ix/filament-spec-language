@@ -261,7 +261,7 @@ pub(super) fn model_input_error(original: fsl_eval::simulation::model::ModelBase
             }, node.package()),
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(original)) => super::analyze::package_input_refusal(PendingPackageForm::World(original), node.package()),
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending { fact, node: selected }) => super::analyze::package_run_cause(PackageRunError::Pending(PendingPackageFamily {
-                request_index: None, family: PendingFamily::ClauseFact(fact), node: Some(selected), note: None,
+                item: None, family: PendingFamily::ClauseFact(fact), node: Some(selected), note: None,
             }), node.package()),
         },
         _ => RunCause::AnalyzeFault,

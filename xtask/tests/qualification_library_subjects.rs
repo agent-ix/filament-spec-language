@@ -258,6 +258,7 @@ fn every_pinned_fixture_subject_is_claimed_or_out_of_scope() {
     for (consumer, operation) in [
         ("tool", "prove"),
         ("tool", "analyze"),
+        ("tool", "export-bindings"),
         ("language", "export"),
     ] {
         assert_eq!(subject_scope(consumer, operation), SubjectScope::Handled);

@@ -293,7 +293,11 @@ fn assert_refused(directory: &Path, code: &str, member: &str) {
     assert_eq!(exit, 20, "{outcome}");
     assert_eq!(outcome["operation"], "inspect", "{outcome}");
     assert_eq!(outcome["category"], "refusal", "{outcome}");
-    assert_eq!(outcome["diagnostics"].as_array().unwrap().len(), 1, "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"].as_array().unwrap().len(),
+        1,
+        "{outcome}"
+    );
     assert_eq!(outcome["diagnostics"][0]["code"], code, "{outcome}");
     assert_input_locus(&outcome, "handoff", Some(member), None);
 }
@@ -307,7 +311,11 @@ fn assert_verified(directory: &Path) {
 
 fn edit(file: &Path, from: &str, to: &str) {
     let text = std::fs::read_to_string(file).expect("copied source");
-    assert_eq!(text.matches(from).count(), 1, "{from} occurs once in {file:?}");
+    assert_eq!(
+        text.matches(from).count(),
+        1,
+        "{from} occurs once in {file:?}"
+    );
     std::fs::write(file, text.replace(from, to)).expect("edit the copied source");
 }
 
@@ -315,7 +323,10 @@ fn sidecar_file(handoff: &Path, member: &str) -> PathBuf {
     let selection: Value =
         serde_json::from_slice(&std::fs::read(handoff.join("selection.json")).unwrap()).unwrap();
     let relative = match member {
-        "unit" => selection["package"]["unit"].as_str().expect("unit file").to_owned(),
+        "unit" => selection["package"]["unit"]
+            .as_str()
+            .expect("unit file")
+            .to_owned(),
         _ => selection["package"]["evidence"]["libraries"][0]["file"]
             .as_str()
             .expect("library file")
@@ -402,7 +413,11 @@ fn inspect_refuses_package_from_other_source_identity() {
     let foreign = std::fs::read(other.join("checked-package.json")).unwrap();
     assert_ne!(foreign, original, "only the unit's source identity differs");
     std::fs::write(&package, foreign).unwrap();
-    assert_refused(&handoff, "handoff-source-identity-differs", "checked-package.json");
+    assert_refused(
+        &handoff,
+        "handoff-source-identity-differs",
+        "checked-package.json",
+    );
 
     let mut moved: Value = serde_json::from_slice(&original).unwrap();
     let end = moved.pointer_mut("/source_map/0/regions/0/end").unwrap();

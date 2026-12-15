@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked claim bindings for independent hyper counterexample reading.
 
-use std::borrow::Cow;
-
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_exact::ValueType;
 use fsl_eval::hyper::ParameterBinding;
 use fsl_eval::simulation::model::ModelSystem;
 use ix_trace_rs::implements;
 
-use crate::certificate::subject::{CheckedProductSubject, SubjectPackage};
+use crate::certificate::subject::CheckedProductSubject;
 use crate::execute::refusal::ReplayRefusal;
 
 use super::{shape_error, HyperReplay};
@@ -29,7 +27,6 @@ pub(super) fn with_replay<T>(
         read_instance(request, clause, owned, read)
     })
 }
-
 
 /// Reconstruct the authored clause and its alias systems before instance admission.
 #[implements("FR-1051-AC-4")]
@@ -159,12 +156,11 @@ fn read_instance<T>(
         input.evaluator,
         evaluator_clause,
         systems.clone(),
-        request.cancel,
     )
     .map_err(|_| shape_error("checked hyper atom bindings do not admit"))?;
     let matcher = super::matcher::MatchReader::new(&package, evaluator_clause, request.cancel);
     read(&HyperReplay {
-        clause: clause,
+        clause,
         evaluator_clause: evaluator_clause.clone(),
         systems,
         instance: &instance,
@@ -177,7 +173,6 @@ fn read_instance<T>(
         cancel: request.cancel,
     })
 }
-
 
 /// Build the execution descriptor and systems from the checked HP-1 occurrence.
 #[implements("FR-1051-AC-4", "FR-179-AC-2")]

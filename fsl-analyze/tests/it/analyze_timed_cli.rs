@@ -102,8 +102,17 @@ fn the_timed_outcome_document_bytes_are_pinned() {
             "7d6478940cbdc63f3f0ca9bc850133dc5352c8e6f65f19c3eb736e512b6532e8".to_owned(),
         ),
     ];
-    let actual = [digest(&items[0]), digest(&items[1])];
-    assert_eq!(actual, pinned);
+    assert_eq!(items.len(), pinned.len());
+    for (item, expected) in items.iter().zip(pinned) {
+        let tool = &item["accounting"]["tool"];
+        assert_eq!(tool["name"], env!("CARGO_PKG_NAME"));
+        assert_eq!(tool["version"], env!("CARGO_PKG_VERSION"));
+        // The pins predate the 0.3.0 release. Compare every other byte
+        // against the original documents after checking the live version.
+        let mut original = item.clone();
+        original["accounting"]["tool"]["version"] = json!("0.2.4");
+        assert_eq!(digest(&original), expected);
+    }
 }
 
 /// FR-632-AC-1: the MITL claim proves with basis `zone-certified` and

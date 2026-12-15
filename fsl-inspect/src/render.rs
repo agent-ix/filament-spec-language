@@ -1665,7 +1665,7 @@ where
             for transition in &graph.transitions {
                 writer.unit(|| format!("Transition: {transition:?}\n"))?;
             }
-            writer.unit(|| format!("Completion: {:?}\n", graph.outcome))
+            writer.unit(|| format!("Completion: {}\n", completion_json(&graph.outcome).kind))
         }
         View::ModelCheckStateGraph(graph) => {
             writer.unit(|| format!("State graph (partial: {})\n", graph.partial))?;
@@ -2522,6 +2522,22 @@ mod tests {
         );
         assert!(text.contains("n0 -> n1") && text.contains("n2 -> n3"));
         assert_eq!(first, render_default(&view, RenderForm::Dot));
+    }
+
+    #[trace("TC-783", "FR-298-AC-10")]
+    #[test]
+    fn state_graph_text_names_completion_without_debug_formatting() {
+        let exploration = explore_chain(3);
+        let view = graph_view(&exploration);
+        let rendered = render_default(&view, RenderForm::Text);
+        let completion = rendered
+            .as_str()
+            .lines()
+            .find(|line| line.starts_with("Completion:"))
+            .expect("text rendering has a completion line");
+        assert_eq!(completion, "Completion: exhaustive");
+        assert!(!completion.contains('{'));
+        assert!(!completion.contains("Exhaustive"));
     }
 
     #[trace("TC-783", "FR-298-AC-7", "FR-298-AC-10")]

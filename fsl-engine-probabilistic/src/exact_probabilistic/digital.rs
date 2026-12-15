@@ -117,8 +117,7 @@ pub(super) fn build<'s, 'a, N: ProbabilityOperations>(
         system,
         timed,
         claim,
-        limits,
-        cancel,
+        super::ExactProbabilityControls { limits, cancel },
         decided,
         StartSeed::default(),
         operations,
@@ -189,15 +188,16 @@ pub(super) fn build_with_starts<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
+    controls: super::ExactProbabilityControls<'_, '_>,
     decided: Option<bool>,
     seed: StartSeed,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
+    let limits = controls.limits;
+    let cancel = controls.cancel;
     let activation_frontier = seed.activation_frontier;
     let builder = configured_with_starts(
-        system, timed, claim, limits, cancel, decided, seed, operations,
+        system, timed, claim, controls, decided, seed, operations,
     )?;
     if activation_frontier {
         return builder.run_activation_frontier();
@@ -313,8 +313,7 @@ fn configured<'s, 'a, 'c, N: ProbabilityOperations>(
         system,
         timed,
         claim,
-        limits,
-        cancel,
+        super::ExactProbabilityControls { limits, cancel },
         decided,
         StartSeed::default(),
         operations,
@@ -335,12 +334,12 @@ fn configured_with_starts<'s, 'a, 'c, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_semantics::source::ClaimRef<'c>,
-    limits: &ExactProbLimits,
-    cancel: &'s Cancel,
+    controls: super::ExactProbabilityControls<'_, 's>,
     decided: Option<bool>,
     seed: StartSeed,
     operations: N,
 ) -> Result<Builder<'s, 'a, 'c, 's, N>, ProductRefusal> {
+    let super::ExactProbabilityControls { limits, cancel } = controls;
     let StartSeed {
         states: start_states,
         binding: binding_override,
@@ -1933,7 +1932,6 @@ fn scale_of_in(
     let mut denominators: Vec<BigInt> = Vec::new();
     let mut note = |value: &Rational| -> Result<(), ProductRefusal> {
         if let Some(budget) = admission.as_deref_mut() {
-            use fsl_eval::simulation::model::ModelKeyBudget;
             budget
                 .integer(value.denominator())
                 .map_err(|_| source_admission_refusal(budget.refusal(ModelKeyError::Denied)))?;

@@ -330,6 +330,7 @@ pub(super) fn run(
 /// Open the stream over the admitted run's model input, stream the records,
 /// then settle: through the run's recording item unless a retention limit
 /// settled the stream or it was cancelled.
+#[implements("FR-644-AC-34", "FR-644-AC-35")]
 fn stream_admitted(
     admitted: AdmittedProtocolMonitor<'_>,
     protocol: &wire::MonitorProtocolWire,
@@ -346,21 +347,17 @@ fn stream_admitted(
         )
     })?;
     let fresh = Cancel::new();
-    let open = |under| {
-        ProtocolMonitor::open(
-            input,
-            ProtocolMonitorOpen {
-                protocol: name,
-                execution_instance: protocol.execution_instance.clone(),
-                limits,
-            },
-            under,
-        )
+    let request = || ProtocolMonitorOpen {
+        protocol: name,
+        execution_instance: protocol.execution_instance.clone(),
+        limits,
     };
     // FR-853: a tripped handle still opens the stream, so an open refusal
     // wins over the cancellation; no record is then read.
-    let mut monitor = match open(cancel) {
-        Err(refusal) if refusal.native_prefix().is_some() => open(&fresh),
+    let mut monitor = match ProtocolMonitor::open(input, request(), cancel) {
+        Err(refusal) if refusal.native_prefix().is_some() => {
+            ProtocolMonitor::open(input, request(), &fresh)
+        }
         opened => opened,
     }
     .map_err(|refusal| invalid("protocol", refusal.to_string()))?;

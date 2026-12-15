@@ -40,6 +40,7 @@ impl ReferenceOutputError {
     /// The shared run boundary's existing code and cause for this refusal.
     #[implements("FR-531-AC-69")]
     #[implements("FR-753-AC-11")]
+    #[implements("FR-230-AC-78")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         if let Self::UseSource(cause) = self {
             return cause.catalog_code();
@@ -59,6 +60,17 @@ impl ReferenceOutputError {
                 super::refusal::reference_error_code(cause),
                 super::refusal::reference_error_cause(cause),
             ),
+            Self::ZoneWire(ZoneCertificateWireError::ClockLayout { source, .. }) => {
+                match source.as_ref() {
+                    fsl_eval::simulation::model::ModelRestoreError::Key(
+                        fsl_eval::simulation::model::ModelKeyError::Cancelled(_),
+                    ) => (fsl_foundation::Code::Cancelled, None),
+                    _ => (
+                        fsl_foundation::Code::ResourceExhausted,
+                        Some("insufficient-next-charge"),
+                    ),
+                }
+            }
             Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => (
                 fsl_foundation::Code::InvalidRuntimeInput,
                 Some("invalid-value"),
@@ -69,6 +81,7 @@ impl ReferenceOutputError {
 
     /// The shared codec's full member pointer, empty for catalog admission.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-230-AC-78")]
     pub fn pointer(&self) -> &str {
         match self {
             Self::Catalog(_) | Self::BudgetUnavailable => "",
@@ -78,18 +91,28 @@ impl ReferenceOutputError {
             Self::ZoneWire(ZoneCertificateWireError::Shape(cause)) | Self::TaskShape(cause) => {
                 &cause.pointer
             }
+            Self::ZoneWire(ZoneCertificateWireError::ClockLayout { pointer, .. }) => pointer,
             Self::ZoneWire(_) | Self::TaskWire(_) => "",
         }
     }
 
     /// The original caller cancellation, without replacement or display parsing.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-230-AC-78")]
     pub fn cancellation(&self) -> Option<filament_exact::CancelCause> {
         match self {
             Self::Catalog(_) | Self::UseSource(_) | Self::UseForm(_) | Self::BudgetUnavailable => {
                 None
             }
             Self::Codec(cause) => super::refusal::reference_cancel_cause(cause),
+            Self::ZoneWire(ZoneCertificateWireError::ClockLayout { source, .. }) => {
+                match source.as_ref() {
+                    fsl_eval::simulation::model::ModelRestoreError::Key(
+                        fsl_eval::simulation::model::ModelKeyError::Cancelled(cause),
+                    ) => Some(*cause),
+                    _ => None,
+                }
+            }
             Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => None,
         }
     }
@@ -258,6 +281,14 @@ pub enum TaskProductReferenceError {
 /// Why a certificate has no wire, or a wire no certificate.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ZoneCertificateWireError {
+    /// Recovering a node's physical clock layout exhausted its caller's resources.
+    #[error("clock layout at {pointer}: {source}")]
+    ClockLayout {
+        /// The node's original state member.
+        pointer: String,
+        /// The original key, cancellation or accounting failure.
+        source: Box<fsl_eval::simulation::model::ModelRestoreError>,
+    },
     /// The certificate carries a member the task-product wire does not.
     #[error("the certificate carries a member outside the task-product form: {0}")]
     Unsupported(&'static str),

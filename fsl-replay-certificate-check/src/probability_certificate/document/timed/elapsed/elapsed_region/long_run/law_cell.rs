@@ -269,13 +269,14 @@ impl Budget<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        let scope = crate::probability_certificate::ModelKeyScope::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut admission,
-            self.cancel,
-        );
-        let result = scope.vector(capacity);
-        drop(scope);
+        let result = {
+            let scope = crate::probability_certificate::ModelKeyScope::new(
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            );
+            scope.vector(capacity)
+        };
         result.map_err(|error| admission.refusal(error))
     }
 
@@ -315,18 +316,19 @@ impl Budget<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        let scope = crate::probability_certificate::ModelKeyScope::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut admission,
-            self.cancel,
-        );
-        let result = (|| {
-            scope.work(source.len())?;
-            let mut output = scope.vector(source.len())?;
-            output.extend_from_slice(source);
-            Ok(output)
-        })();
-        drop(scope);
+        let result = {
+            let scope = crate::probability_certificate::ModelKeyScope::new(
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            );
+            (|| {
+                scope.work(source.len())?;
+                let mut output = scope.vector(source.len())?;
+                output.extend_from_slice(source);
+                Ok(output)
+            })()
+        };
         result.map_err(|error| admission.refusal(error))
     }
 
@@ -446,7 +448,9 @@ impl Budget<'_> {
         )?;
         let mut live = Vec::new();
         live.try_reserve_exact(len).map_err(|_| {
-            Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: len })
+            Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: len,
+            })
         })?;
         for place in timed.places() {
             live.push(self.live(timed, place, state)?);
@@ -518,30 +522,31 @@ impl Age {
             budget.limits.storage_bytes,
             budget.cancel,
         );
-        let scope = crate::probability_certificate::ModelKeyScope::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut admission,
-            budget.cancel,
-        );
-        let result = (|| {
-            scope.integer(value)?;
-            let footprint = value.copy_footprint();
-            scope.work(
-                footprint
-                    .limbs
-                    .checked_add(1)
-                    .ok_or(ModelKeyError::SizeOverflow)?,
-            )?;
-            scope.reserve(footprint.bytes)?;
-            value.try_clone().map_err(|error| match error {
-                filament_exact::IntegerCopyError::Allocation { requested } => {
-                    ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                        requested,
-                    })
-                }
-            })
-        })();
-        drop(scope);
+        let result = {
+            let scope = crate::probability_certificate::ModelKeyScope::new(
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                budget.cancel,
+            );
+            (|| {
+                scope.integer(value)?;
+                let footprint = value.copy_footprint();
+                scope.work(
+                    footprint
+                        .limbs
+                        .checked_add(1)
+                        .ok_or(ModelKeyError::SizeOverflow)?,
+                )?;
+                scope.reserve(footprint.bytes)?;
+                value.try_clone().map_err(|error| match error {
+                    filament_exact::IntegerCopyError::Allocation { requested } => {
+                        ModelKeyError::Encoding(
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                        )
+                    }
+                })
+            })()
+        };
         result.map_err(|error| admission.refusal(error))
     }
 }
@@ -931,6 +936,7 @@ impl LawCell {
         "FSpec-FR-725-AC-16",
         "FSpec-FR-725-AC-18"
     )]
+    #[cfg(test)]
     pub(super) fn proposal_order(
         &mut self,
         left: usize,
@@ -1167,6 +1173,7 @@ impl LawCell {
     /// two disjoint strict cells; no branch is relaxed to recover feasibility.
     /// The source tree supplies EVERY atom before it reads the resulting law.
     #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FR-204-AC-45")]
+    #[cfg(test)]
     pub(super) fn split_atom(
         &self,
         racer: Option<usize>,
@@ -1256,6 +1263,7 @@ impl LawCell {
         "FSpec-FR-725-AC-20",
         "FR-204-AC-45"
     )]
+    #[cfg(test)]
     pub(super) fn split_age_equality(
         &self,
         left: &Age,

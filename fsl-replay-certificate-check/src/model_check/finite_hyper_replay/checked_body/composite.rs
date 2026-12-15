@@ -6,7 +6,7 @@ use fsl_eval::value::composite::{ConstructionSite, FieldRead};
 use ix_trace_rs::implements;
 
 use filament_checked::node::{RecordField, RecordSlot};
-use filament_exact::{CompositeValue, FieldValue, NodeKey, OptionValue, Value, ValueType};
+use filament_exact::{FieldValue, NodeKey, OptionValue, Value, ValueType};
 use filament_semantic_value::declaration::{
     CompositeShape, ConstructionCause, ConstructionRefusal, EnvironmentFailure, TypeEnvironment,
 };

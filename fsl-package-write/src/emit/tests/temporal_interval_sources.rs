@@ -287,9 +287,9 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
         "interval-owner",
     );
     let owner = crate::test_support::source_use_owner_for_test(&fixture.package).unwrap();
-    let original = crate::test_support::source_use_cancel_for_test(&owner)
+    let original = crate::test_support::source_use_cancel_for_test(owner)
         .expect("source-use owner is not poisoned");
-    let prefix = crate::test_support::source_use_consumed_for_test(&owner)
+    let prefix = crate::test_support::source_use_consumed_for_test(owner)
         .expect("source-use owner is not poisoned");
     assert!(
         prefix.0 > 0 && prefix.1 > 0,
@@ -314,7 +314,7 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
         Err(crate::EmitRefusal::SourceUseContextChanged)
     ));
     assert_eq!(
-        crate::test_support::source_use_consumed_for_test(&owner)
+        crate::test_support::source_use_consumed_for_test(owner)
             .expect("source-use owner is not poisoned"),
         prefix,
         "context refusals neither reset nor spend"
@@ -325,7 +325,7 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
             ..crate::EmitRequest::new(crate::EmitLimits::fixture())
         })
         .unwrap();
-    let after_first = crate::test_support::source_use_consumed_for_test(&owner)
+    let after_first = crate::test_support::source_use_consumed_for_test(owner)
         .expect("source-use owner is not poisoned");
     assert!(after_first.0 > prefix.0 && after_first.1 > prefix.1);
     let second = operation(&fixture)
@@ -334,7 +334,7 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
             ..crate::EmitRequest::new(crate::EmitLimits::fixture())
         })
         .unwrap();
-    let after_second = crate::test_support::source_use_consumed_for_test(&owner)
+    let after_second = crate::test_support::source_use_consumed_for_test(owner)
         .expect("source-use owner is not poisoned");
     assert_eq!(first.package().bytes(), second.package().bytes());
     assert!(
@@ -352,7 +352,7 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
         })
     ));
     assert_eq!(
-        crate::test_support::source_use_consumed_for_test(&owner)
+        crate::test_support::source_use_consumed_for_test(owner)
             .expect("source-use owner is not poisoned"),
         after_second
     );

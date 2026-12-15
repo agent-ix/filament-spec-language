@@ -98,7 +98,7 @@ impl SourceGraph {
                 &model_bytes,
                 &self.clock_identities,
                 None,
-                &timed.source().unit_node(),
+                timed.source().unit_node(),
                 IdentityLimits::default(),
                 cancel,
             )

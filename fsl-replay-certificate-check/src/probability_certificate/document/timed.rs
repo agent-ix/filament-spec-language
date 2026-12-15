@@ -5,7 +5,6 @@ use super::measure;
 use super::*;
 use crate::probability_certificate::region_key::NativeRegionKey;
 use crate::timed::clock_constraints;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive};
@@ -36,10 +35,10 @@ pub(in crate::probability_certificate) use run::timed_prefix_without_operation;
 mod tail;
 mod window;
 mod workload_input;
-use workload_input::{admit_workload, workload_weight};
 #[cfg(feature = "test-support")]
 pub(crate) use admission::timed_certificate_route;
 pub(in crate::probability_certificate) use window::activation_members;
+use workload_input::{admit_workload, workload_weight};
 
 #[implements(
     "FR-921-AC-3",
@@ -279,7 +278,6 @@ pub(super) fn check(
     };
     // FR-920: a window monitor's document states `bounded-window` on the
     // region route, every other bounded form `deadline`.
-    let window = matches!(watch, Watch::Residual { .. });
     if !bounded_form_matches(&watch, objective.form, route) {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
@@ -2172,7 +2170,13 @@ struct MeanRegionState {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-1042-AC-11", "FR-201-AC-81", "FR-201-AC-82", "FR-201-AC-88", "FR-922-AC-16")]
+#[implements(
+    "FR-1042-AC-11",
+    "FR-201-AC-81",
+    "FR-201-AC-82",
+    "FR-201-AC-88",
+    "FR-922-AC-16"
+)]
 fn enumerate_region_mean_time(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -2264,8 +2268,8 @@ fn enumerate_region_mean_time(
     let mut scheduler_actions = BTreeMap::new();
     let mut edges = 0_u64;
     let mut quiescent = false;
-    let given = admission::delays_of(system, claim)?
-        == fsl_eval::simulation::model::DelayClass::Given;
+    let given =
+        admission::delays_of(system, claim)? == fsl_eval::simulation::model::DelayClass::Given;
     while let Some(key) = pending.pop_front() {
         charge_work(meter, cancel, 1)?;
         poll(cancel)?;
@@ -3169,11 +3173,7 @@ fn mean_given_choice(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if track_goals {
-        reserve_storage(
-            context.storage,
-            std::mem::size_of::<Vec<bool>>(),
-            limits,
-        )?;
+        reserve_storage(context.storage, std::mem::size_of::<Vec<bool>>(), limits)?;
     }
     let mut edges: Vec<ProbabilityEdge> = Vec::new();
     let mut costs: Vec<Rational> = Vec::new();
@@ -3189,7 +3189,15 @@ fn mean_given_choice(
                 corner,
             };
             let key = mean_region_key(
-                system, timed, binding, &target, caps, base_scale, subdivisions, scale, route,
+                system,
+                timed,
+                binding,
+                &target,
+                caps,
+                base_scale,
+                subdivisions,
+                scale,
+                route,
             )?;
             let goal = target.target;
             admit_mean_region_state(

@@ -183,7 +183,7 @@ pub(crate) fn settle_plan_step(
     };
     let records = super::super::super::analyze_items_with_diagnostics(
         engines,
-        vec![work.item(route, &negotiated)],
+        vec![work.item(route, &negotiated, cancel)],
         cancel,
         certification,
         limits.diagnostics,
@@ -327,7 +327,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         } else {
             let function_name = function_name.as_deref().ok_or_else(|| {
                 PackageRunError::Pending(PendingPackageFamily {
-                    request_index: Some(index),
+                    item: Some(PendingPackageItem::new(index, name, Capability::ValueValidity)),
                     note: Some("callable-declaration-name".to_owned()),
                     family: PendingFamily::Declaration,
                     node: None,

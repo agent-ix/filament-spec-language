@@ -173,8 +173,14 @@ pub(super) mod outcome_read_tests {
     #[trace("FSpec-FR-833-AC-20")]
     fn normalize_keeps_the_typed_missing_stream_from_an_applicable_result() {
         let mut run = actual_missing_stream_run();
-        assert_eq!(run.document["items"][0]["result"], "proved", "{}", run.document);
-        assert!(run.document["items"][0].get("load_buffering_diagnostics").is_some());
+        assert_eq!(
+            run.document["items"][0]["result"], "proved",
+            "{}",
+            run.document
+        );
+        assert!(run.document["items"][0]
+            .get("load_buffering_diagnostics")
+            .is_some());
         run.document["items"][0]
             .as_object_mut()
             .unwrap()

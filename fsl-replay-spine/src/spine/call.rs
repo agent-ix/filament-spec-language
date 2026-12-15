@@ -374,7 +374,7 @@ pub enum RunRefusal {
     /// An argument's membership in its parameter's declared type was not
     /// decided because the type environment could not reserve storage
     /// (`resource_exhausted`): never a wrong-value-kind refusal.
-    #[error("the argument at position {position} was not decided: {failure:?}")]
+    #[error("the argument at position {position} was not decided because storage was unavailable")]
     Storage {
         /// The parameter's zero-based declared position.
         position: usize,

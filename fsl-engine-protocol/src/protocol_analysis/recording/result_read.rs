@@ -162,6 +162,7 @@ fn workflow_key(
     Ok(())
 }
 
+/// Check a wire entry against its original assessment and retained publication owners.
 #[implements("FR-621-AC-34", "FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
 pub fn read_original_entry<'p>(
     assessment: &RecordingAssessment,

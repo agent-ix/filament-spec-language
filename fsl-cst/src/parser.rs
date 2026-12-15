@@ -316,9 +316,11 @@ pub(super) fn parse(
             significant,
             &diagnostics,
             reserved_words,
-            limits,
-            cancel,
-            &work,
+            RecoveryBudget {
+                limits,
+                cancel,
+                work: &work,
+            },
         )?;
     // A lexical refusal fails the parse as a parser diagnostic does: the
     // declarations behind it never matched, so the selections they hold are
@@ -551,6 +553,12 @@ type DeclarationRecovery = (
     Vec<Recovery>,
 );
 
+struct RecoveryBudget<'a> {
+    limits: SyntaxLimits,
+    cancel: &'a Cancel,
+    work: &'a Rc<Cell<ParserWork>>,
+}
+
 #[implements(
     "FR-762-AC-1",
     "FR-762-AC-2",
@@ -570,10 +578,13 @@ fn parse_with_declaration_recovery(
     significant: Vec<Significant>,
     scanned: &[CompleteDiagnostic],
     reserved_words: &std::collections::BTreeSet<&'static str>,
-    limits: SyntaxLimits,
-    cancel: &Cancel,
-    work: &Rc<Cell<ParserWork>>,
+    budget: RecoveryBudget<'_>,
 ) -> Result<DeclarationRecovery, Box<CompleteDiagnostic>> {
+    let RecoveryBudget {
+        limits,
+        cancel,
+        work,
+    } = budget;
     let lexical_spans: Vec<_> = scanned
         .iter()
         .filter(|diagnostic| diagnostic.phase == Phase::Lex)

@@ -1115,9 +1115,8 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
 }
 
 /// The independent checker keeps its own tuple allowance through the port.
-#[trace("FR-163-AC-10", "FR-184-AC-4")]
+#[trace("FR-163-AC-10", "FR-163-AC-13", "FR-184-AC-4")]
 #[test]
-#[ignore = "QSL-4351: post-alpha relation certificate and budget qualification remains deferred"]
 fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
     use fsl_replay::{check_model_relation_closure, ModelRelationClosureRequest};
 
@@ -1139,29 +1138,27 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
             assert!(matches!(check, ProductClosureCheck::Accepted));
             assert!(matches!(adapted, ProductClosureCheck::Accepted));
         } else {
-            let ProductClosureCheck::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                tuple: Some(stop),
-                ..
-            } = check
-            else {
-                panic!("expected complete first unpaid tuple, got {check:?}");
-            };
-            let ProductClosureCheck::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                tuple: Some(adapted_stop),
-                ..
-            } = adapted
-            else {
-                panic!("source adapter did not report the same typed stop: {adapted:?}");
-            };
-            assert_eq!(stop.count, 64);
-            assert_eq!(stop.count, adapted_stop.count);
-            assert_eq!(
-                stop.first_unpaid.transitions,
-                adapted_stop.first_unpaid.transitions
-            );
-            assert_eq!(stop.first_unpaid.transitions.len(), 2);
+            let executions = &closure(&proof)[0].executions;
+            let expected = [
+                executions[0].transitions[7].clone(),
+                executions[1].transitions[7].clone(),
+            ];
+            for outcome in [check, adapted] {
+                let ProductClosureCheck::Stopped {
+                    cause:
+                        IncompleteCause::LimitReached {
+                            limit: ModelCheckLimit::MaxRelationTuples,
+                            value: 63,
+                            required: None,
+                        },
+                    tuple: Some(stop),
+                } = outcome
+                else {
+                    panic!("expected a tuple-limit stop at 63, got {outcome:?}");
+                };
+                assert_eq!(stop.count, 64);
+                assert_eq!(stop.first_unpaid.transitions, expected);
+            }
         }
     }
     let mut tampered = proof;

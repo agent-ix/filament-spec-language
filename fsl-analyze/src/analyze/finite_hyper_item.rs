@@ -188,7 +188,7 @@ pub(super) fn item<'a>(
                             )));
                         }
                         Err(fsl_replay::spine::CanonicalValueReadError::Refusal(refusal)) => {
-                            return EngineReport::Refused(canonical_read_refusal(refusal));
+                            return EngineReport::Refused(canonical_read_refusal(*refusal));
                         }
                     };
                     let Some(fields) = canonical_record
@@ -502,7 +502,7 @@ fn finite_quantifiers(form: &FiniteHyperItem) -> Vec<(FiniteQuantifier, String)>
 }
 
 #[implements("FR-898-AC-8")]
-fn canonical_read_refusal(refusal: Box<fsl_replay::spine::RunRefusal>) -> Refusal {
+fn canonical_read_refusal(refusal: fsl_replay::spine::RunRefusal) -> Refusal {
     use filament_semantic_value::catalog::Category;
     use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause};
 
@@ -524,7 +524,7 @@ fn canonical_read_refusal(refusal: Box<fsl_replay::spine::RunRefusal>) -> Refusa
 
     match category {
         Category::Incomplete => Refusal::Incomplete(IncompleteCause::ResourceExhausted),
-        Category::InternalFailure => match *refusal {
+        Category::InternalFailure => match refusal {
             fsl_replay::spine::RunRefusal::Fault(fault) => Refusal::Failed(fault.catalog_code()),
             _ => Refusal::Failed(catalog),
         },
@@ -545,9 +545,9 @@ mod refusal_tests {
     #[test]
     #[trace("FR-898-AC-8")]
     fn canonical_value_cancel_refusal_stays_incomplete() {
-        let report = canonical_read_refusal(Box::new(fsl_replay::spine::RunRefusal::Cancelled(
+        let report = canonical_read_refusal(fsl_replay::spine::RunRefusal::Cancelled(
             filament_exact::CancelCause::Requested,
-        )));
+        ));
         assert!(matches!(
             report,
             Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled {

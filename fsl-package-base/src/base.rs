@@ -9,7 +9,6 @@ use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageHostAllocationFailed, CheckedPackageRefusal,
     CheckedPackageRefusalCode, CheckedRational, CheckedSourceMapEntry,
 };
-use filament_exact::Cancel;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -21,7 +20,7 @@ use fsl_semantics::check::{AbstractionNodeRefusal, NodeTag};
 use fsl_semantics::library::{LibraryName, LibraryRefusal};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The declaration kind of a retained source identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1017,58 +1016,92 @@ pub struct EqualityFactWitnessRow {
 pub enum EqualityFactWitness {
     /// A quantity operand's source or conversion target type.
     OperandType {
+        /// The operand's position in the producer application.
         position: usize,
+        /// The role of this operand type in the equality.
         role: EqualityOperandTypeRole,
     },
     /// A resolved unit paired to its quantity type and role.
     Unit {
+        /// The resolved unit identity.
         unit_id: filament_exact::UnitId,
+        /// The checked-package node of the quantity type.
         quantity_type: CheckedNodeId,
+        /// The operand's position in the producer application.
         operand_position: usize,
+        /// The role of this unit in the equality.
         role: EqualityUnitRole,
     },
     /// A dimension declaration's role and stable position within its unit.
     DimensionDeclaration {
+        /// The unit containing the dimension declaration.
         unit_id: filament_exact::UnitId,
+        /// The operand's position in the producer application.
         operand_position: usize,
+        /// The role attached to this dimension declaration.
         role: fsl_semantics::check::EqualityDimensionRole,
+        /// The declaration's retained position within the unit.
         ordinal: usize,
     },
     /// An ordered direct dimension term, retaining both structural endpoints.
     DimensionTerm {
+        /// The unit containing the dimension term.
         unit_id: filament_exact::UnitId,
+        /// The operand's position in the producer application.
         operand_position: usize,
+        /// The retained order of this term.
         ordinal: usize,
+        /// The base dimension's structural key.
         base: NodeKey,
+        /// The base dimension's checked-package node.
         base_node: CheckedNodeId,
+        /// The exponent text retained for this term.
         exponent: Box<str>,
     },
     /// An ordered conversion edge, retaining source and target structural IDs.
     ConversionEdge {
+        /// The unit containing the conversion edge.
         unit_id: filament_exact::UnitId,
+        /// The operand's position in the producer application.
         operand_position: usize,
+        /// The retained order of this edge.
         ordinal: usize,
+        /// The target unit's structural key.
         target: NodeKey,
+        /// The target unit's checked-package node.
         target_node: CheckedNodeId,
+        /// The conversion's retained scale.
         scale: CheckedRational,
+        /// The conversion's retained offset.
         offset: CheckedRational,
     },
     /// A selected Text/Plan operand type and its comparison role.
     TextPlanType {
+        /// The operand's position in the producer application.
         position: usize,
+        /// The role of this operand type in the equality.
         role: EqualityOperandTypeRole,
     },
     /// One selected enum member, joined to its exact source and lowered
     /// declarations and the member's checked-package node.
     EnumMember {
+        /// The original source declaration's structural key.
         source_declaration: NodeKey,
+        /// The original source declaration's checked-package node.
         source_declaration_node: CheckedNodeId,
+        /// The selected lowered declaration's structural key.
         declaration: NodeKey,
+        /// The selected lowered declaration's checked-package node.
         declaration_node: CheckedNodeId,
+        /// The member's structural key.
         member: NodeKey,
+        /// The member's checked-package node.
         member_node: CheckedNodeId,
+        /// The retained case name.
         case: Box<str>,
+        /// The member's retained ordinal.
         ordinal: usize,
+        /// Whether the enum members have an ordering.
         ordered: bool,
     },
 }
@@ -1076,14 +1109,18 @@ pub enum EqualityFactWitness {
 /// The operand role attached to a retained type identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EqualityOperandTypeRole {
+    /// The original operand's type.
     Source,
+    /// A quantity conversion's target type.
     ConversionTarget,
 }
 
 /// Why a resolved UnitId is present in this equality's unit table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EqualityUnitRole {
+    /// A unit used by the original operand.
     Source,
+    /// A unit selected as a conversion target.
     ConversionTarget,
 }
 
@@ -1560,16 +1597,6 @@ impl TemporalBindingRows {
             .iter()
             .find(|(key, ordinal, _)| key == declaration && *ordinal == occurrence)
             .map(|(_, _, checked)| checked)
-    }
-
-    /// The number of keyed rows.
-    pub fn len(&self) -> usize {
-        self.rows.len()
-    }
-
-    /// Whether no clause has a row.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.rows.is_empty()
     }
 }
 

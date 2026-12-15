@@ -13,18 +13,18 @@ use serde_json::Value;
 
 /// Map a checked source compilation after the edge has admitted its emitted
 /// checked package and dependent model documents.
+/// `source` holds its text, authority and identity, in that order.
 #[implements("FR-1015-AC-7", "FR-1015-AC-8", "FSpec-FR-121-AC-1")]
 pub fn map_compiled_package(
     checked: &CheckedUnit,
     admitted: &CheckedPackageV2,
-    source_text: &str,
-    source_authority: &str,
-    source_identity: &str,
+    source: (&str, &str, &str),
     models: &[Vec<u8>],
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
     limits: &EffectiveLimits,
 ) -> Result<Mapped> {
+    let (source_text, source_authority, source_identity) = source;
     let graph = checked.package().checker_record();
     let clauses = graph
         .checked()
@@ -114,9 +114,7 @@ pub fn produce_compiled_source_export(
     let mapped = map_compiled_package(
         &checked,
         admitted,
-        source_text,
-        source_authority,
-        &package_identity,
+        (source_text, source_authority, &package_identity),
         models,
         initial.as_ref().map(InitialSnapshot::document),
         selection,

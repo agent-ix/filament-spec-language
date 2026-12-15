@@ -169,14 +169,15 @@ type ClosureInput = (
     Object<BoundaryFields>,
     Word<authority::OpenClosed>,
 );
+type CompletenessFactInput = (
+    String,
+    Option<String>,
+    Word<authority::completeness::FactStatus>,
+);
 type CompletenessInput = (
     String,
     Object<BoundaryFields>,
-    Vec<(
-        String,
-        Option<String>,
-        Word<authority::completeness::FactStatus>,
-    )>,
+    Vec<CompletenessFactInput>,
 );
 type PositionInput = (String, String, String, Vec<(u64, String)>);
 type PartialInput = (
