@@ -205,9 +205,21 @@ struct Inputs<'a> {
 
 impl<'a> Inputs<'a> {
     fn read(vector: &'a Vector, root: &Path) -> Result<Self, Failure> {
+        Self::read_files(
+            &vector.input.files,
+            root,
+            vector.subject.operation == Operation::Replay,
+        )
+    }
+
+    fn read_files(
+        files: &'a [InputFile],
+        root: &Path,
+        allow_unreadable_bytes: bool,
+    ) -> Result<Self, Failure> {
         let mut inputs = Vec::new();
         let mut unreadable_bytes = Vec::new();
-        for file in &vector.input.files {
+        for file in files {
             let read = || -> Result<Vec<u8>, Failure> {
                 let path = fs::canonicalize(root.join(&file.path))
                     .map_err(|error| Failure::io(&file.path, error.to_string()))?;
@@ -221,10 +233,7 @@ impl<'a> Inputs<'a> {
             };
             match read() {
                 Ok(bytes) => inputs.push((file, bytes)),
-                Err(error)
-                    if file.kind == InputKind::Bytes
-                        && vector.subject.operation == Operation::Replay =>
-                {
+                Err(error) if file.kind == InputKind::Bytes && allow_unreadable_bytes => {
                     unreadable_bytes.push((file.path.as_str(), error.message))
                 }
                 Err(error) => return Err(error),
@@ -284,6 +293,21 @@ impl<'a> Inputs<'a> {
             .filter(|(file, _)| file.kind == InputKind::Model)
             .map(|(_, bytes)| bytes.as_slice())
     }
+}
+
+pub(super) fn admits_monitor_batch(
+    root: &Path,
+    input: &super::Input,
+) -> Result<bool, crate::UnbuildableCause> {
+    for file in &input.files {
+        safe_input_path(&file.path, "/input/files")
+            .map_err(|_| crate::UnbuildableCause::UnsafePath(file.path.clone()))?;
+    }
+    let root = fs::canonicalize(root)
+        .map_err(|_| crate::UnbuildableCause::UnreadableFile(root.display().to_string()))?;
+    let inputs = Inputs::read_files(&input.files, &root, false)
+        .map_err(|failure| crate::UnbuildableCause::UnreadableFile(failure.pointer))?;
+    Ok(native_monitor::is_valid_batch(&inputs))
 }
 
 /// Execute a corpus native-compile request through the public command route.
@@ -1459,6 +1483,7 @@ fn panic_to_tool<T>(run: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failu
 
 /// Owner-native values outlive the callback that constructs the full report.
 #[implements("FR-1062-AC-3", "FR-1063-AC-2", "FR-1063-AC-3")]
+#[implements("FR-563-AC-22")]
 pub(super) fn with_settlement<R>(
     vector: &Vector,
     root: &Path,
@@ -1475,6 +1500,17 @@ pub(super) fn with_settlement<R>(
     if vector.subject.consumer_type == ConsumerType::Runtime
         && vector.subject.operation == Operation::Run
     {
+        // The monitor owner identifies JSON Lines and snapshot auxiliaries
+        // before a different request owner tries to decode them as envelopes.
+        match panic_to_tool(|| native_monitor::request(&inputs)) {
+            Err(failure) => return settle(Err(failure)),
+            Ok(Some(_)) => {
+                return settle(panic_to_tool(|| {
+                    execute(vector, root, limits, overrides, schemas, analysis, &inputs)
+                }));
+            }
+            Ok(None) => {}
+        }
         match panic_to_tool(|| runtime_authority::request(&inputs)) {
             Err(failure) => return settle(Err(failure)),
             Ok(Some((file, bytes))) => {
