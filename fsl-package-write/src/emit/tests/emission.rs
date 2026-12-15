@@ -50,8 +50,8 @@ pub(super) fn emit_checked_with_limits(
     package: &CheckedPackage,
     limits: crate::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    if crate::has_original_source_operation(&package) {
-        crate::original_source_operation(&package)?
+    if crate::has_original_source_operation(package) {
+        crate::original_source_operation(package)?
             .emit(&crate::EmitRequest::new(limits))
     } else {
         crate::emit(package, &crate::EmitRequest::new(limits))
@@ -73,8 +73,8 @@ pub(super) fn emit_package(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
 ) -> Result<Emission, EmitRefusal> {
-    if crate::has_original_source_operation(&package) {
-        crate::original_source_operation(&package)?
+    if crate::has_original_source_operation(package) {
+        crate::original_source_operation(package)?
             .emit(&crate::EmitRequest::new(ceiling()).regions(&regions))
     } else {
         crate::emit(

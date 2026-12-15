@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native source metadata for the existing General region-key owner.
 
-use filament_exact::{Cancel, IntegerDecimalBudget, ObjectReference, Reservation};
+use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
@@ -161,7 +161,7 @@ impl<'a> NativeKeys<'a> {
                 &model,
                 &self.identities,
                 self.binding,
-                &timed.source().unit_node(),
+                timed.source().unit_node(),
                 self.identity_limits,
             )
             .map_err(|error| budget.refusal(error))?;

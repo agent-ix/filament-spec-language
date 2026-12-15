@@ -48,7 +48,6 @@ pub struct EmissionGraph {
 struct IdentityRow {
     occurrence: OccurrenceKey,
     identity: EmissionIdentity,
-    holder: usize,
 }
 
 impl EmissionGraph {
@@ -62,10 +61,9 @@ impl EmissionGraph {
             unavailable,
             identities: identities
                 .into_iter()
-                .map(|(occurrence, identity, holder)| IdentityRow {
+                .map(|(occurrence, identity, _)| IdentityRow {
                     occurrence,
                     identity,
-                    holder,
                 })
                 .collect(),
         }

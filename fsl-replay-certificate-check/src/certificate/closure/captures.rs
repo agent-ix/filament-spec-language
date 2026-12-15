@@ -70,6 +70,10 @@ impl<S: ClauseConstraints> Check<'_, S> {
     /// Capture initializers run once at its own activation; no supplied key
     /// or producer monitor state is used to evaluate a letter.
     #[implements("FR-337-AC-12", "FR-338-AC-27")]
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "ProductStateRef Eq/Ord derives from immutable StateKey and automaton bytes; StateKey's lazy OnceLock cache is excluded from Eq/Ord"
+    )]
     pub(super) fn run_capture_lanes(
         &mut self,
         binding: Option<&fsl_eval::model_subject::ModelInstance>,
@@ -556,6 +560,10 @@ impl<S: ClauseConstraints> Check<'_, S> {
 
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-338-AC-27")]
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "ProductStateRef Eq/Ord derives from immutable StateKey and automaton bytes; StateKey's lazy OnceLock cache is excluded from Eq/Ord"
+    )]
     fn reach_captures(
         &mut self,
         keys: &SafetyStates,

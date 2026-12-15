@@ -6,22 +6,12 @@
 //! (`replay_state_clause`) both call [`derive_separating_witness`],
 //! so producer and replay derive the record the same way.
 
-use ix_trace_rs::implements;
 
-use filament_checked::model::state_clause::CheckedStateClause;
-use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind, Visit};
-use filament_checked::CheckedNode;
-use filament_eval::FamilyOutcome;
-use filament_exact::{Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
-use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::intake::ModelPackageInput;
 
-use fsl_eval::value::{ClauseEvaluation, StopReport};
 
-use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_engine::execute::separation_refusal;

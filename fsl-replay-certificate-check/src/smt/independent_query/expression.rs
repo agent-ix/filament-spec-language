@@ -233,14 +233,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
     }
 
-    /// The reader reads each model read in the component `components` names
-    /// for it.
-    #[must_use]
-    pub(super) fn in_components(mut self, components: Components<'r, 'a>) -> Self {
-        self.components = Some(components);
-        self
-    }
-
     /// The Boolean `node` denotes and its definedness.
     ///
     /// # Errors

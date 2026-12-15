@@ -33,8 +33,8 @@ use ix_trace_rs::implements;
 
 use super::{
     settle_state_clause_report, state_clause_failure, undecided_report, ClauseDisposition,
-    ClauseRunReport, ClauseRunUsage, ConsequentEventRefusal, ConsequentSourceEvent,
-    ConsequentSourceEvents, ConsequentState, PackageSelectionNotRead, RunBinding, RunRefusal,
+    ClauseRunReport, ClauseRunUsage,
+    ConsequentSourceEvents, PackageSelectionNotRead, RunBinding, RunRefusal,
     StateClauseSettlement,
 };
 
@@ -327,10 +327,7 @@ impl super::ConsequentNodes for ProjectionConsequentNodes<'_, '_> {
     fn children(&self, node: usize) -> Vec<usize> {
         self.projection
             .children(node)
-            .unwrap_or_default()
-            .iter()
-            .copied()
-            .collect()
+            .unwrap_or_default().to_vec()
     }
 
     fn implication_regions(

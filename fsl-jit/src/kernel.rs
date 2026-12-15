@@ -176,6 +176,10 @@ pub(crate) struct KernelState<'a> {
     call_argument_occurrences: Vec<Vec<Integer>>,
     call_slots: Vec<Vec<i64>>,
     call_frames: Vec<(usize, u64)>,
+    #[expect(
+        clippy::vec_box,
+        reason = "continuation addresses escape to generated code and remain stable as the vector grows"
+    )]
     continuations: Vec<Box<ContinuationRecord>>,
     /// The calls entered and not yet left.
     pub(crate) frame_depth: u32,

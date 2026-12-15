@@ -706,10 +706,8 @@ impl BarePackage<'_> {
         let mut selected = None;
         for root in context.roots {
             context.work(1)?;
-            if context.equal(&root.model, subject)? {
-                if selected.replace(root).is_some() {
-                    return Ok(None);
-                }
+            if context.equal(&root.model, subject)? && selected.replace(root).is_some() {
+                return Ok(None);
             }
         }
         let Some(root) = selected else {

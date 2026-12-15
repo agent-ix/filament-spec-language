@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer selection metadata retained by the writer.
 
-use ix_trace_rs::implements;
 
 use super::{CheckedSemanticNodeV2, Emission};
 

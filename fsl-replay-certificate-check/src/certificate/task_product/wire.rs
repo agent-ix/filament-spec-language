@@ -8,10 +8,10 @@
 //! certificate's `malformed` rule at the `task_product` member. It checks
 //! wire shape only; recomputing the product is the checker's work.
 
-use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use filament_canonical::Limits;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -22,11 +22,10 @@ use super::{
 };
 use crate::certificate::closure::CertificateRejection;
 use crate::certificate::{CertificateLocus, CertificateRule};
-use fsl_replay_base::reference_codec::TaskProductWireError;
 use crate::reference_codec::TaskProductReferenceError;
 use crate::shared_wire::{RationalObject, TransitionIdentity, WireDefect, WireDefectKind};
 use crate::task_transition::{action_name, ACTIONS};
-use crate::TaskTransitionAction;
+use fsl_replay_base::reference_codec::TaskProductWireError;
 
 mod resources;
 pub(crate) use resources::WireResources;
@@ -147,14 +146,6 @@ pub(crate) fn integer(value: &Value, pointer: &str) -> Result<Integer, TaskProdu
     spelling
         .parse()
         .or_else(|_| refuse(pointer, TaskProductShapeReason::NotCanonical))
-}
-
-fn positive_integer(value: &Value, pointer: &str) -> Result<Integer, TaskProductShapeRefusal> {
-    let value = integer(value, pointer)?;
-    if value.is_zero() || value.is_negative() {
-        return refuse(pointer, TaskProductShapeReason::NotCanonical);
-    }
-    Ok(value)
 }
 
 /// Whether two source transitions have one wire spelling. The FR-331 wire

@@ -10,25 +10,30 @@ use filament_exact::Rational;
 use fsl_eval::simulation::model::{TimedState, TimedSystem};
 use ix_trace_rs::implements;
 
+type CompletedCells = (Vec<law_cell::LawCell>, Vec<law_cell::Age>, Vec<u64>);
+
 pub(super) struct Plan {
     /// Numerical plans retain an abstract Fire target. Actual-point plans
-    /// retain their original Ready; `actual_ready` supplies its exact clocks.
+    /// retain their original Ready; `_actual_ready` supplies its exact clocks.
     pub(super) frame: Frame,
     pub(super) tie: Vec<Schedule>,
     pub(super) choices: Vec<PhysicalChoice>,
     pub(super) cell: law_cell::LawCell,
-    pub(super) alternatives: Vec<law_cell::LawCell>,
-    pub(super) given_probability: Rational,
-    pub(super) actual_ready: Option<fsl_eval::simulation::model::ClockValuation>,
-    pub(super) given: Vec<(Schedule, u64)>,
-    pub(super) inventory: Vec<PhysicalChoice>,
-    pub(super) remaining: Vec<Schedule>,
-    pub(super) elapsed: Option<Rational>,
-    pub(super) current_ages: Vec<law_cell::Age>,
+    // Retained original-law payload: production keeps its ownership and charges;
+    // the adversarial controls also inspect these fields directly.
+    pub(super) _alternatives: Vec<law_cell::LawCell>,
+    pub(super) _given_probability: Rational,
+    pub(super) _actual_ready: Option<fsl_eval::simulation::model::ClockValuation>,
+    pub(super) _given: Vec<(Schedule, u64)>,
+    pub(super) _inventory: Vec<PhysicalChoice>,
+    pub(super) _remaining: Vec<Schedule>,
+    pub(super) _elapsed: Option<Rational>,
+    pub(super) _current_ages: Vec<law_cell::Age>,
 }
 
 /// Authenticate the native live order and region using the actual clock tuple.
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+#[cfg(test)]
 pub(super) fn authenticate_ready(
     ready: &Frame,
     actual: &TimedState,
@@ -234,6 +239,7 @@ pub(super) fn free_racer_legal_at(
     "FSpec-FR-725-AC-16",
     "FSpec-FR-725-AC-20"
 )]
+#[cfg(test)]
 pub(super) fn eligible_racers_at_point(
     ready: &Frame,
     actual: &TimedState,
@@ -334,13 +340,14 @@ fn complete_cells(
     eligible: &[PhysicalChoice],
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
-) -> Result<(Vec<law_cell::LawCell>, Vec<law_cell::Age>, Vec<u64>), Error> {
+) -> Result<CompletedCells, Error> {
     complete_cells_with(ready, given, eligible, false, source, budget)
 }
 
 /// The same original windows, retaining signed saturated source origins for
 /// the exact authenticated Ready fiber instead of forgetting their identity.
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+#[cfg(test)]
 pub(super) fn complete_cells_at_ready(
     ready: &Frame,
     actual: &TimedState,
@@ -348,7 +355,7 @@ pub(super) fn complete_cells_at_ready(
     eligible: &[PhysicalChoice],
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
-) -> Result<(Vec<law_cell::LawCell>, Vec<law_cell::Age>, Vec<u64>), Error> {
+) -> Result<CompletedCells, Error> {
     authenticate_ready(ready, actual, source, budget)?;
     complete_cells_with(ready, given, eligible, true, source, budget)
 }
@@ -361,7 +368,7 @@ fn complete_cells_with(
     actual: bool,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
-) -> Result<(Vec<law_cell::LawCell>, Vec<law_cell::Age>, Vec<u64>), Error> {
+) -> Result<CompletedCells, Error> {
     let caps = source.caps;
     let live_caps = ready
         .live_slots
@@ -404,6 +411,7 @@ fn complete_cells_with(
 /// Retain existential laws for one original Given/minimum history at an exact
 /// physical point. These alternatives carry no additional probability mass.
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+#[cfg(test)]
 pub(super) fn laws_at_fire(
     ready: &Frame,
     actual_ready: &TimedState,
@@ -538,24 +546,24 @@ pub(super) fn laws_at_fire(
         tie,
         choices,
         cell,
-        alternatives,
-        given_probability,
-        actual_ready: Some(fsl_eval::simulation::model::ClockValuation::new(clocks)),
-        given: saved_given,
-        inventory: eligible,
-        remaining,
-        elapsed: Some(budget.rational_copy(source.timed, elapsed)?),
-        current_ages: ages,
+        _alternatives: alternatives,
+        _given_probability: given_probability,
+        _actual_ready: Some(fsl_eval::simulation::model::ClockValuation::new(clocks)),
+        _given: saved_given,
+        _inventory: eligible,
+        _remaining: remaining,
+        _elapsed: Some(budget.rational_copy(source.timed, elapsed)?),
+        _current_ages: ages,
     });
     Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use filament_exact::Integer;
     use fsl_eval::simulation::model::ClockValuation;
+    use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use ix_trace_rs::trace;
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {
@@ -631,7 +639,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             1,
             "a physical fractional winner has a complete original law"
         );
-        assert_eq!(valid[0].given_probability, fraction(1, 1));
+        assert_eq!(valid[0]._given_probability, fraction(1, 1));
         assert!(
             laws_at_fire(
                 &frame,
@@ -757,7 +765,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         .unwrap();
         assert_eq!(plans.len(), 1);
         assert_eq!(
-            plans[0].given_probability,
+            plans[0]._given_probability,
             fraction(3, 8),
             "A's later legal support keeps its whole-window conditioned mass when B fires first"
         );
@@ -879,11 +887,11 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                     );
                 }
                 assert_eq!(
-                    plans[0].given_probability,
+                    plans[0]._given_probability,
                     fraction(1, 1),
                     "post/law alternatives introduce no probability"
                 );
-                assert!(!plans[0].alternatives.is_empty(),"all legal causal post completions remain existential alternatives in the same history");
+                assert!(!plans[0]._alternatives.is_empty(),"all legal causal post completions remain existential alternatives in the same history");
             } else {
                 let half = timed.delay(&initial, &fraction(1, 2)).unwrap().unwrap();
                 assert!(
@@ -1301,10 +1309,10 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         )
         .unwrap();
         assert_eq!(plans.len(), 1);
-        assert_eq!(plans[0].given_probability, fraction(3, 4));
-        assert!(plans[0].current_ages.iter().all(|age| matches!(age, law_cell::Age::Origin(_))),
+        assert_eq!(plans[0]._given_probability, fraction(3, 4));
+        assert!(plans[0]._current_ages.iter().all(|age| matches!(age, law_cell::Age::Origin(_))),
             "actual-only conditioning and complete-cell construction retain every old saturated source origin");
-        assert_eq!(plans[0].actual_ready.as_ref().unwrap().get(0), Some(&age));
+        assert_eq!(plans[0]._actual_ready.as_ref().unwrap().get(0), Some(&age));
         assert!(plans[0]
             .cell
             .contains_ready_fire(actual.clocks(), &fraction(1, 1), grid.scale, &mut budget)
@@ -1882,14 +1890,16 @@ pub(super) fn enumerate(
                     tie,
                     choices,
                     cell,
-                    alternatives: Vec::new(),
-                    given_probability: Rational::from_integer(filament_exact::Integer::from(1_u64)),
-                    actual_ready: None,
-                    given: Vec::new(),
-                    inventory: Vec::new(),
-                    remaining: Vec::new(),
-                    elapsed: None,
-                    current_ages: Vec::new(),
+                    _alternatives: Vec::new(),
+                    _given_probability: Rational::from_integer(filament_exact::Integer::from(
+                        1_u64,
+                    )),
+                    _actual_ready: None,
+                    _given: Vec::new(),
+                    _inventory: Vec::new(),
+                    _remaining: Vec::new(),
+                    _elapsed: None,
+                    _current_ages: Vec::new(),
                 });
             }
         }

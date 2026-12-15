@@ -22,7 +22,7 @@ use fsl_replay_base::result::terminal_data::ReachedLimit;
 use fsl_replay_base::model_check::counterexample::ObservedTemporalKind;
 use fsl_replay_base::result::{
     HybridReplayResult, HybridReplaySettlement, ObservedTemporalResult,
-    ObservedTemporalSettlement, ReplayResult,
+    ObservedTemporalSettlement,
 };
 
 const REPRODUCED: &str = "reproduced-with-evaluated-witness";

@@ -82,38 +82,41 @@ pub mod source_inventory;
 pub mod spine;
 pub mod spine_eval_api;
 
+/// Execution helpers for scalar application sites.
 pub mod execute {
+    /// Traversal of scalar application sites.
     pub mod scalar_site {
         pub mod walk;
     }
 }
 
+/// Scalar operators shared by replay execution.
 pub mod scalar {
     pub mod operator;
 }
 
-use bounds::ReplayLimits;
 use filament_checked::integer_division::AdmittedIntegerDivision;
-use fsl_foundation::QualifiedName;
-use fsl_replay_base::target::RequestTargetWire;
+#[cfg(test)]
+use bounds::ReplayLimits;
+#[cfg(test)]
+use fsl_semantics::check::admit_integer_division;
+#[cfg(test)]
+use limits::spine_limits::StageLimits;
+#[cfg(test)]
+use spine::compile::CompileUnit;
+#[cfg(test)]
+use spine::{ClauseRunStage, RunRequest};
 use fsl_replay_base::{
     bounds, fault, id_text, identity, limits, model_check, outcome, proof_result, reference_budget,
     reference_codec, refinement, request, result, shared_wire, witness,
 };
-use fsl_semantics::check::admit_integer_division;
-use limits::spine_limits::StageLimits;
 use model_check::counterexample::{ClauseRunCounterexample, ModelClauseCounterexample, ModelStep};
 use outcome::label::undefined_reason;
 use proof_result::axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 use reference_budget::NormalizationReferenceBudget;
 use reference_codec::ReferenceHelper;
 use replay_model_input::PackageWindowEvaluation;
-use request::package::ReplayPackage;
-use result::{runtime_value_path_json, CauseCodecError};
-use shared_wire::request_clocks::RequestClocks;
-use spine::call_site::{call_site, CallSiteUnit};
-use spine::compile::{CompileRequest, CompileUnit};
-use spine::{ClauseRunStage, RunRequest};
+use result::runtime_value_path_json;
 use witness::FrameOperation;
 #[cfg(any(test, feature = "test-support"))]
 use fsl_replay_base::test_support;

@@ -69,11 +69,16 @@ pub type RequirementMonitor =
 pub struct RecordingSelection<'s> {
     /// Run the genuine higher temporal monitor over the original samples.
     pub monitor_requirement: RequirementMonitor,
+    /// Selected activated role populations, when supplied.
     pub population: Option<&'s [ActivatedRolePopulation]>,
+    /// Selected channel capacity bindings.
     pub capacities: &'s [CapacityBinding],
+    /// Compensation accounting limits.
     pub compensation_limits: &'s RecordingCompensationLimits,
+    /// Workflow execution instance associated with this selection.
     pub execution_instance:
         Option<&'s fsl_foundation::WorkflowInstanceKey>,
+    /// Workflow bindings associated with this selection.
     pub workflow_bindings: Option<&'s RecordingWorkflowBindings>,
     /// The caller's cancellation handle, which a requirement clause's meter observes.
     pub cancel: &'s filament_exact::Cancel,
@@ -84,9 +89,13 @@ pub struct RecordingSelection<'s> {
 /// The original native protocol subject, with the allowance, cancellation and
 /// locus that every native charge against it names.
 pub struct NativeSubject<'s, 'a, M: MemoryModel> {
+    /// Original native protocol system.
     pub system: &'s ProtocolSystem<'a, M>,
+    /// Original reference budget and limits.
     pub original: &'s ReferenceBudget,
+    /// Original cancellation handle.
     pub cancel: &'s filament_exact::Cancel,
+    /// Locus named by native charges.
     pub locus: filament_contract_model::NativeJoinLocus,
 }
 

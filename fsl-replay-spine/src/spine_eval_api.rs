@@ -60,8 +60,6 @@ pub type SpineEvalTapeEntry = fsl_eval::temporal::TapeEntry;
 /// The carried finite-window state of a temporal evaluation.
 #[doc(hidden)]
 pub type SpineEvalCarriedWindow = fsl_eval::temporal::CarriedWindow;
-/// The evaluator's covered-position set.
-pub(crate) type SpineEvalCoveredList = fsl_eval::temporal::CoveredList;
 /// An interval stamp used by late temporal inputs.
 pub type SpineEvalStampInterval = fsl_eval::temporal::StampInterval;
 /// A cutoff used by late temporal inputs.

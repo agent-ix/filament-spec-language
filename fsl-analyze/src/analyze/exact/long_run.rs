@@ -20,6 +20,13 @@ use ix_trace_rs::implements;
 mod general;
 pub(super) use general::run_in_scope as run_delay_general_in_scope;
 
+type LongRunSolution = (
+    Vec<ExtRational>,
+    Option<Vec<Option<usize>>>,
+    Option<LongRunResult>,
+    Option<FairRandomizedWitness>,
+);
+
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-203-AC-25")]
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
@@ -613,12 +620,7 @@ fn every_scheduler(
         } => Some(name.as_str()),
         _ => None,
     };
-    let (values, policy, solution, fair_witness): (
-        Vec<ExtRational>,
-        Option<Vec<Option<usize>>>,
-        Option<LongRunResult>,
-        Option<FairRandomizedWitness>,
-    ) = if claim.fairness().is_empty() {
+    let (values, policy, solution, fair_witness): LongRunSolution = if claim.fairness().is_empty() {
         match crate::exact_probabilistic::decide_long_run_mdp_with_budget_and_meter(
             product,
             predicate,

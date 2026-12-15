@@ -84,14 +84,13 @@ pub(super) fn execute(
         }
         let offered = fsl_foundation::unique_json::read(content)
             .map_err(|error| Failure::decode(&listed.path, error))?;
-        if offered["format"] == fsl_replay::planner::FORMAT {
-            if settlement.replace(content.as_slice()).is_some() {
+        if offered["format"] == fsl_replay::planner::FORMAT
+            && settlement.replace(content.as_slice()).is_some() {
                 return Err(Failure::decode(
                     "/input/files",
                     "multiple full planner-settlement requests",
                 ));
             }
-        }
     }
     let settlement = settlement.ok_or_else(|| {
         Failure::decode(

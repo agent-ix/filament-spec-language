@@ -1197,7 +1197,7 @@ fn package_call_disposition(failure: filament_eval::CallFailure) -> ClauseDispos
 
 fn package_refused_disposition(
     evaluation: filament_eval::Evaluation,
-    meter: &mut Meter,
+    _meter: &mut Meter,
 ) -> ClauseDisposition {
     match fsl_replay_spine::spine::call::convert_outcome_resolving(evaluation, |_| None, &[]) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
@@ -1912,9 +1912,9 @@ fn run_temporal_meter(
         } => {
             let assertion = fsl_eval::temporal::SampleProgress {
                 watermark: progress.watermark,
-                completeness: progress.completeness.into(),
-                scope: progress.scope.into(),
-                execution: progress.execution.into(),
+                completeness: progress.completeness,
+                scope: progress.scope,
+                execution: progress.execution,
                 lower_boundary: match lower_boundary {
                     ProgressLowerBoundary::AuthoritativeOrigin => {
                         fsl_eval::temporal::LowerBoundary::AuthoritativeOrigin
@@ -2698,7 +2698,7 @@ pub(super) fn refused_disposition(
     evaluation: filament_eval::Evaluation,
     graph: &SourceCheckedGraph,
     sources: &[Source],
-    meter: &mut Meter,
+    _meter: &mut Meter,
 ) -> ClauseDisposition {
     match convert_outcome(evaluation, graph, sources) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
@@ -2798,9 +2798,9 @@ fn run_finite_window_core<E>(
     };
     let progress = WindowProgress {
         watermark: Watermark::Inclusive(input.progress.watermark),
-        completeness: input.progress.completeness.into(),
-        scope: input.progress.scope.into(),
-        execution: input.progress.execution.into(),
+        completeness: input.progress.completeness,
+        scope: input.progress.scope,
+        execution: input.progress.execution,
         lower_boundary: if input.window.authoritative_origin {
             LowerBoundary::AuthoritativeOrigin
         } else {
@@ -3745,13 +3745,13 @@ fn finite_window_report_named<E>(
             })
             .collect::<Result<_, E>>()?,
         premises: FiniteWindowPremises {
-            scope: premises.scope.into(),
-            execution: premises.execution.into(),
+            scope: premises.scope,
+            execution: premises.execution,
             assessment: match premises.assessment {
                 Assessment::Completed => FiniteWindowAssessment::Completed,
                 Assessment::Failed => FiniteWindowAssessment::Failed,
             },
-            completeness: premises.completeness.into(),
+            completeness: premises.completeness,
             watermark: premises.watermark,
             authoritative_origin: premises.lower_boundary == LowerBoundary::AuthoritativeOrigin,
             cover: match premises.cover {

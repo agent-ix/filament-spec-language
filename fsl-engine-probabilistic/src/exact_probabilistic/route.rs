@@ -22,7 +22,7 @@ use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
-use filament_exact::{Cancel, IntegerDecimalBudget, ValueType};
+use filament_exact::{Cancel, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelKeyError;
 use fsl_eval::simulation::model::{

@@ -641,7 +641,7 @@ fn run_model(
                 max_candidates: *max_candidates,
             },
             meter: accounting,
-            emit: emit,
+            emit,
         },
     }) {
         Ok(system) => system,

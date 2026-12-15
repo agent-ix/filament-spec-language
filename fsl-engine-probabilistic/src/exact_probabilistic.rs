@@ -86,6 +86,14 @@ pub struct TimedRoots {
     ),
 }
 
+/// Original resource limits and cancellation token for exact probability work.
+pub struct ExactProbabilityControls<'limits, 'cancel> {
+    /// The caller's original resource limits.
+    pub limits: &'limits ExactProbLimits,
+    /// The caller's original cancellation token.
+    pub cancel: &'cancel filament_exact::Cancel,
+}
+
 /// Build a digital timed product from activation roots already discovered by
 /// the exact on-each adapter. This deliberately takes the admitted system and
 /// timed view so the activation-prefix traversal and each inner window product
@@ -95,8 +103,7 @@ pub fn build_digital_from_timed_roots<N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    limits: &ExactProbLimits,
-    cancel: &filament_exact::Cancel,
+    controls: ExactProbabilityControls<'_, '_>,
     decided: Option<bool>,
     roots: TimedRoots,
     operations: N,
@@ -105,8 +112,7 @@ pub fn build_digital_from_timed_roots<N: route::ProbabilityOperations>(
         system,
         timed,
         claim,
-        limits,
-        cancel,
+        controls,
         decided,
         digital::StartSeed {
             states: Some(roots.states),
@@ -124,8 +130,7 @@ pub fn build_activation_frontier<N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    limits: &ExactProbLimits,
-    cancel: &filament_exact::Cancel,
+    controls: ExactProbabilityControls<'_, '_>,
     starts: Vec<fsl_eval::simulation::model::TimedState>,
     binding: (ModelInstance, filament_exact::ObjectReference),
     operations: N,
@@ -134,8 +139,7 @@ pub fn build_activation_frontier<N: route::ProbabilityOperations>(
         system,
         timed,
         claim,
-        limits,
-        cancel,
+        controls,
         Some(false),
         digital::StartSeed {
             states: Some(starts),

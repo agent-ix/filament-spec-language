@@ -10,6 +10,16 @@ use filament_exact::{ObjectReference, Value, ValueType};
 use fsl_eval::simulation::model::{ModelSystem, PredicateReading, TimedState, TimedSystem};
 use ix_trace_rs::implements;
 
+type ActivationReading = (
+    Option<(ObjectReference, ActivationPhase)>,
+    Option<PredicateReading>,
+);
+#[cfg(test)]
+type ObservationReading = (
+    Option<(ObjectReference, ActivationPhase)>,
+    Option<(UndefinedLocus, PredicateReading)>,
+);
+
 /// Resolve through the original ModelSystem instance owner. The original
 /// NoInitial/NoInstance outcome is retained instead of inventing a binding.
 #[implements("FR-125-AC-9", "FR-875-AC-9", "FR-921-AC-33")]
@@ -117,13 +127,7 @@ fn activation_at_state(
     over: Option<&ObjectReference>,
     current: Option<&(ObjectReference, ActivationPhase)>,
     budget: &mut Budget<'_>,
-) -> Result<
-    (
-        Option<(ObjectReference, ActivationPhase)>,
-        Option<PredicateReading>,
-    ),
-    Error,
-> {
+) -> Result<ActivationReading, Error> {
     let ProbForm::LongRunFraction {
         weight: Some(Weighting::Delay),
         ..
@@ -218,6 +222,7 @@ fn target_at_point(
 /// Evaluate only a genuine actual observation. Failure retains its original
 /// reading and the phase at the guard or target boundary.
 #[implements("FR-875-AC-9", "FR-875-AC-10", "FR-196-AC-13", "FR-921-AC-33")]
+#[cfg(test)]
 pub(super) fn observation_at_point(
     point: &TimedState,
     timed: &TimedSystem<'_, '_>,
@@ -225,13 +230,7 @@ pub(super) fn observation_at_point(
     over: Option<&ObjectReference>,
     current: Option<&(ObjectReference, ActivationPhase)>,
     budget: &mut Budget<'_>,
-) -> Result<
-    (
-        Option<(ObjectReference, ActivationPhase)>,
-        Option<(UndefinedLocus, PredicateReading)>,
-    ),
-    Error,
-> {
+) -> Result<ObservationReading, Error> {
     let (next, failed) =
         activation_at_state(point.discrete(), timed, claim, over, current, budget)?;
     if let Some(failed) = failed {
@@ -255,9 +254,9 @@ pub(super) fn observation_at_point(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use filament_exact::{Integer, Rational};
+    use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use ix_trace_rs::trace;
 
     fn fraction(n: u64, d: u64) -> Rational {

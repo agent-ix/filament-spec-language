@@ -738,8 +738,8 @@ fn emit_monitor_plan(
 }
 
 fn rename_record_fields(
-    nodes: &mut Vec<CheckedSemanticNodeV2>,
-    source_map: &mut Vec<CheckedSourceMapEntry>,
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &mut [CheckedSourceMapEntry],
     plan: &MonitorPlanWire<'_>,
 ) -> Result<Vec<(CheckedNodeId, CheckedNodeId)>, EmitRefusal> {
     let mut renamed_types: BTreeSet<CheckedNodeId> = BTreeSet::new();

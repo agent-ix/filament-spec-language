@@ -55,6 +55,7 @@ impl BuchiKeys {
     /// clause does not have (`"origin"` is the bounded monitor's);
     /// [`TranslationRefusal::Key`] when the context does not encode.
     #[implements("FR-338-AC-5")]
+    #[cfg(test)]
     pub(crate) fn clause(
         clause: &CheckedTemporalClause,
         context: &StateContext,

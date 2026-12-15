@@ -252,7 +252,7 @@ impl<'a> CheckedClosure for Closure<'a> {
         _environment: &ObjectEnvironment,
     ) -> Result<Self::Task, InternalFault> {
         Ok(Activation::Expression {
-            expression: *expression,
+            expression,
             arguments,
         })
     }
