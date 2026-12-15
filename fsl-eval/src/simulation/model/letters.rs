@@ -538,11 +538,13 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
 impl ClauseLetters<'_, '_> {
     /// Take the original checked-package call failure after the letter engine
     /// stops. Its admission diagnostic and package locus are kept intact.
+    #[implements("FR-1012-AC-19")]
     pub fn take_call_failure(&self) -> Option<filament_eval::CallFailure> {
         self.call_failure.borrow_mut().take()
     }
 
     /// Take the original consuming-use refusal before the engine stop is interpreted.
+    #[implements("FR-1012-AC-19")]
     pub fn take_use_failure(
         &self,
     ) -> Option<fsl_package_read::occurrence_source::UseSourceRefusal> {
