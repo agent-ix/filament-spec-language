@@ -1327,6 +1327,7 @@ dependencies = [
  "fsl-package",
  "fsl-package-base",
  "fsl-replay",
+ "fsl-replay-base",
  "fsl-route",
  "fsl-semantics",
  "fsl-source",
