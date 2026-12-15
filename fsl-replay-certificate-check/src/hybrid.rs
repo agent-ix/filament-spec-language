@@ -748,7 +748,7 @@ impl HybridSettlement {
                                     certificate,
                                     HybridCertificateRule::WorkLimit,
                                     at,
-                                    output_owner.as_deref_mut().expect(
+                                    output_owner.expect(
                                         "a certificate record retains through its request owner",
                                     ),
                                 )

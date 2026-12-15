@@ -90,14 +90,18 @@ where
 {
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_model_trace_from_package(
-        wire,
-        &packages,
+        fsl_replay::ReplayRequestInput {
+            wire,
+            packages: &packages,
+        },
         supply,
         subject,
         envelope,
-        reference_budget,
-        limits,
-        cancel,
+        fsl_replay::ReplayControls {
+            reference_budget,
+            replay_limits: limits,
+            cancel,
+        },
     )
 }
 
@@ -155,15 +159,19 @@ pub(crate) fn replay_model_graph_from_package(
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_model_graph_from_package(
-        wire,
-        &packages,
+        fsl_replay::ReplayRequestInput {
+            wire,
+            packages: &packages,
+        },
         supply,
         subject,
         None,
-        None,
-        fsl_replay::ModelCheckLimits::default().identity,
-        limits,
-        &filament_exact::Cancel::new(),
+        fsl_replay::GraphReplayControls {
+            reference_budget: None,
+            identity: fsl_replay::ModelCheckLimits::default().identity,
+            replay_limits: limits,
+            cancel: &filament_exact::Cancel::new(),
+        },
     )
 }
 

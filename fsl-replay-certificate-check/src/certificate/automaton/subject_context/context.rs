@@ -4,6 +4,7 @@
 use super::algebra::{FormulaShape, Polarity};
 use filament_canonical::{Limits, Node, NodeRef};
 use filament_checked::model::protocol::ProtocolNodeId;
+#[cfg(test)]
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::fairness::PropertyForm;
@@ -54,6 +55,7 @@ pub(crate) fn clause(
 }
 
 #[implements("FR-338-AC-4", "FR-338-AC-5")]
+#[cfg(test)]
 pub(crate) fn clause_from_source(
     node: &CheckedTemporalClauseNode,
     occurrence: OccurrenceKey,

@@ -160,7 +160,7 @@ pub(crate) use crate::product_action::key_scope::ModelKeyScope;
 pub(super) use key::admit_general_node_with_scope;
 pub(super) use key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
-    model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
+    model_product_key, model_product_key_with_budget,
     reset_product_key_with_budget,
 };
 

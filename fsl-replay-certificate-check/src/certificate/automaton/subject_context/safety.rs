@@ -344,11 +344,6 @@ pub(crate) fn is_safety_translated(clause: &CheckedTemporalClause) -> bool {
     safety_shape(clause).is_some()
 }
 
-pub(crate) fn is_safety_translated_from_source(node: &CheckedTemporalClauseNode) -> bool {
-    let clause = node.clause();
-    safety_shape_with_property_form(clause, node.clause().property_form()).is_some()
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct SafetyKeys {
     context: filament_canonical::Document,

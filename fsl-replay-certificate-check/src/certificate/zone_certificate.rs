@@ -86,7 +86,6 @@ pub mod retention;
 pub(crate) use fsl_replay_base::certificate::zone_certificate::vocabulary;
 mod wire;
 pub(crate) use crate::limits::CertificateCheckLimits;
-pub(crate) use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 pub use wire::ZoneCertificateWire;
 mod product;
 mod state_graph;
@@ -143,12 +142,10 @@ use ix_trace_rs::implements;
 use super::closure::CertificateRejection;
 use super::simulation::{
     evaluation_meter_counter, evaluation_of_undetermined, failed_step_of, position_matches,
-    CertifiedPosition,
 };
 use super::subject::{own_clause, CheckedSubject};
 use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
-use crate::refinement::read::vocabulary::RefinementRead;
 use crate::refinement::{
     check_initial, check_step, open_systems, CandidateStep, ConcreteStep, RefinementPosition,
     StepVerdict, SubjectRefusal, Taken,
@@ -245,7 +242,7 @@ pub fn read_stored_certificate<O: Clone + ZoneObligation>(
                     node.zone.bounds().iter().cloned(),
                 )?,
                 locked: node.locked,
-                product: node.product.clone(),
+                product: node.product,
             })
         })
         .collect::<Result<Vec<_>, ZoneError>>()?;
@@ -257,7 +254,7 @@ pub fn read_stored_certificate<O: Clone + ZoneObligation>(
         edges: certificate.edges.clone(),
         initials: certificate.initials.clone(),
         components: certificate.components.clone(),
-        non_zeno: certificate.non_zeno.clone(),
+        non_zeno: certificate.non_zeno,
         divergence: certificate.divergence.clone(),
         admitted: certificate.admitted.clone(),
         state_graph: certificate.state_graph.clone(),

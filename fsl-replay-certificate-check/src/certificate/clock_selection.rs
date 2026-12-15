@@ -4,7 +4,6 @@
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::TemporalClockSelection;
-use fsl_package_read::analysis_view::AnalysisView;
 use ix_trace_rs::implements;
 
 use super::subject::{CheckedSubject, SettlementClockSelection, SubjectPackage};

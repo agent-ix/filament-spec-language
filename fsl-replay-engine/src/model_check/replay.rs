@@ -324,14 +324,18 @@ fn prepare_protocol_trace<
         cancel,
     } = controls;
     let subject = replay::preflight_protocol_trace(
-        wire,
-        packages,
+        fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
+            wire,
+            packages,
+        },
         selection,
         subject,
         envelope,
-        reference_budget,
-        replay_limits,
-        cancel,
+        fsl_replay_certificate_check::model_check::replay::ReplayControls {
+            reference_budget,
+            replay_limits,
+            cancel,
+        },
     )?;
     Ok(SourceRequest {
         packages,

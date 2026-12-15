@@ -395,9 +395,9 @@ fn check_model(
 }
 
 #[implements("FR-1051-AC-4")]
-fn package_provision_for_clause<'a>(
-    provision: &'a Result<Option<PackageProvision>, fsl_package_read::ImportViewRefusal>,
-) -> Result<Option<&'a PackageProvision>, ClauseRootRefusal> {
+fn package_provision_for_clause(
+    provision: &Result<Option<PackageProvision>, fsl_package_read::ImportViewRefusal>,
+) -> Result<Option<&PackageProvision>, ClauseRootRefusal> {
     match provision {
         Ok(provision) => Ok(provision.as_ref()),
         Err(_) => Err(ClauseRootRefusal::MissingProvision),
@@ -1866,7 +1866,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             filament_checked::model::temporal::Activation::Origin => initial,
             filament_checked::model::temporal::Activation::Each { .. } => active,
         };
-        if captures_at_position && clause.captures().len() > 0 {
+        if captures_at_position && !clause.captures().is_empty() {
             self.poll()?;
             let mut meter = Meter::new(self.meter);
             match letters.captures(binding, state, &mut meter) {
@@ -2649,7 +2649,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             filament_checked::model::temporal::Activation::Origin => initial,
             filament_checked::model::temporal::Activation::Each { .. } => true,
         };
-        if !fixes || clause.captures().len() == 0 {
+        if !fixes || clause.captures().is_empty() {
             return Ok(true);
         }
         self.poll()?;

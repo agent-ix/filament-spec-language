@@ -1822,8 +1822,10 @@ impl<'a> PackageClauseSubject<'a> {
             output_owner,
         )?;
         fsl_replay::replay_model_trace_from_package(
-            wire,
-            self.binding.packages,
+            fsl_replay::ReplayRequestInput {
+                wire,
+                packages: self.binding.packages,
+            },
             self.supply,
             &ModelTraceSubject {
                 timed,
@@ -1835,9 +1837,11 @@ impl<'a> PackageClauseSubject<'a> {
                 stutter_closure: selects_stutter_closure(self.temporal.as_ref()),
             },
             &envelope,
-            replay_budget(&self.input),
-            self.limits.replay,
-            cancel,
+            fsl_replay::ReplayControls {
+                reference_budget: replay_budget(&self.input),
+                replay_limits: self.limits.replay,
+                cancel,
+            },
         )
     }
 }

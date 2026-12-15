@@ -111,7 +111,7 @@ pub(crate) fn over_for_run(
             ));
         }
         AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
-            return Err(ClauseRootRefusal::Cancelled(cause.clone()));
+            return Err(ClauseRootRefusal::Cancelled(*cause));
         }
         AnalysisEmission::Refused(other) => {
             return Err(ClauseRootRefusal::Package(other.to_string()));

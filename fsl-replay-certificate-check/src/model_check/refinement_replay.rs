@@ -26,7 +26,6 @@
 //! belong to the separate request facade.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use crate::refinement::protocol_system::{
     protocol_charge_replay, protocol_initial, protocol_model, protocol_model_state,

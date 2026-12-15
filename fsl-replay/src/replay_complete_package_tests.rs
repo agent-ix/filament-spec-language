@@ -411,15 +411,19 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
     .model_check
     .identity;
     let admitted = preflight_graph(
-        wire.clone(),
-        &packages,
+        crate::ReplayRequestInput {
+            wire: wire.clone(),
+            packages: &packages,
+        },
         &subject,
         &provision,
         None,
-        None,
-        identity,
-        limits,
-        &cancel,
+        crate::GraphReplayControls {
+            reference_budget: None,
+            identity,
+            replay_limits: limits,
+            cancel: &cancel,
+        },
     )
     .expect("graph envelope passes preflight");
     let second = decoder::decode(small(4), limits).expect("second genuine request");
@@ -439,7 +443,19 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
     );
 
     let original = preflight_graph(
-        wire, &packages, &subject, &provision, None, None, identity, limits, &cancel,
+        crate::ReplayRequestInput {
+            wire,
+            packages: &packages,
+        },
+        &subject,
+        &provision,
+        None,
+        crate::GraphReplayControls {
+            reference_budget: None,
+            identity,
+            replay_limits: limits,
+            cancel: &cancel,
+        },
     )
     .expect("original graph");
     let (request, limits) = original.as_ref();
@@ -560,7 +576,18 @@ fn trace_preflights_refuse_a_second_genuine_compilation_before_reading_the_claim
     };
     let envelope = trace_envelope::<fsl_eval::simulation::protocol::ProtocolTransition>(&wire);
     let input = preflight_protocol_trace(
-        wire, &packages, None, &protocol, &envelope, None, limits, &cancel,
+        crate::ReplayRequestInput {
+            wire,
+            packages: &packages,
+        },
+        None,
+        &protocol,
+        &envelope,
+        crate::ReplayControls {
+            reference_budget: None,
+            replay_limits: limits,
+            cancel: &cancel,
+        },
     )
     .expect("protocol preflight");
     assert!(matches!(

@@ -43,7 +43,21 @@ fn prepare_model_graph<'a>(
         expected,
     } = evidence;
     let subject =
-        graph_replay::preflight_graph(wire, packages, subject, provision, expected, reference_budget, identity, replay_limits, cancel)?;
+        graph_replay::preflight_graph(
+            fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
+                wire,
+                packages,
+            },
+            subject,
+            provision,
+            expected,
+            fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls {
+                reference_budget,
+                identity,
+                replay_limits,
+                cancel,
+            },
+        )?;
     Ok(SourceRequest {
         packages,
         selections: temporal_clock_selections,

@@ -1246,7 +1246,7 @@ pub use model_check::finite_hyper_replay::{
     FiniteHyperReplayRequest, PopulationDocument, PopulationTrace, ReproducedFiniteHyperRefutation,
 };
 pub use model_check::graph_evidence_read::{read_item_evidence, ItemEvidenceSubject, ItemOutcome};
-pub use model_check::graph_replay::replay_model_graph_from_package;
+pub use model_check::graph_replay::{replay_model_graph_from_package, GraphReplayControls};
 pub use model_check::graph_settle::{
     settle_state_graph, GraphReplayData, GraphSettlementRequest, StateGraphMethod,
     StateGraphRecord, StateGraphSettlementContext,
@@ -1331,6 +1331,7 @@ pub use model_check::replay::{
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
     HandoffSupply, ModelSubjectReplayEvidence, ModelTraceEnd, ModelTraceEvidence,
+    ReplayControls, ReplayRequestInput,
     ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
     ModelTraceSettlement, ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd,
     ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint,

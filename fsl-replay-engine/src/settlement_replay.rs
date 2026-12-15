@@ -512,25 +512,33 @@ impl<'a> TraceReplayData<'a> {
                             )
                         }
                         (Some(supply), Some(target)) => replay::replay_model_subject_from_package(
-                            wire,
-                            selected.subject.binding.packages,
+                            fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
+                                wire,
+                                packages: selected.subject.binding.packages,
+                            },
                             target,
                             supply,
                             &subject,
                             &envelope,
-                            selected.subject.reference_budget.clone(),
-                            limits,
-                            cancel,
+                            fsl_replay_certificate_check::model_check::replay::ReplayControls {
+                                reference_budget: selected.subject.reference_budget.clone(),
+                                replay_limits: limits,
+                                cancel,
+                            },
                         ),
                         (Some(supply), None) => replay::replay_model_trace_from_package(
-                            wire,
-                            selected.subject.binding.packages,
+                            fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
+                                wire,
+                                packages: selected.subject.binding.packages,
+                            },
                             supply,
                             &subject,
                             &envelope,
-                            selected.subject.reference_budget.clone(),
-                            limits,
-                            cancel,
+                            fsl_replay_certificate_check::model_check::replay::ReplayControls {
+                                reference_budget: selected.subject.reference_budget.clone(),
+                                replay_limits: limits,
+                                cancel,
+                            },
                         ),
                     }?
                 }
@@ -666,16 +674,20 @@ impl<'a> TraceReplayData<'a> {
                     )
                 }
                 Some(supply) => replay::replay_protocol_model_subject_from_package(
-                    wire,
-                    native.model.binding.packages,
+                    fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
+                        wire,
+                        packages: native.model.binding.packages,
+                    },
                     target.clone(),
                     occurrence,
                     supply,
                     &subject,
                     &envelope,
-                    native.model.reference_budget.clone(),
-                    replay_limits,
-                    cancel,
+                    fsl_replay_certificate_check::model_check::replay::ReplayControls {
+                        reference_budget: native.model.reference_budget.clone(),
+                        replay_limits,
+                        cancel,
+                    },
                 ),
             }
         } else {
@@ -710,26 +722,34 @@ impl<'a> TraceReplayData<'a> {
                 }
                 (Some(supply), Some(target)) => {
                     replay::replay_protocol_trace_from_model_subject_package(
-                        wire,
-                        native.model.binding.packages,
+                        fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
+                            wire,
+                            packages: native.model.binding.packages,
+                        },
                         target,
                         supply,
                         &subject,
                         &envelope,
-                        native.model.reference_budget.clone(),
-                        replay_limits,
-                        cancel,
+                        fsl_replay_certificate_check::model_check::replay::ReplayControls {
+                            reference_budget: native.model.reference_budget.clone(),
+                            replay_limits,
+                            cancel,
+                        },
                     )
                 }
                 (Some(supply), None) => replay::replay_protocol_trace_from_package(
-                    wire,
-                    native.model.binding.packages,
+                    fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
+                        wire,
+                        packages: native.model.binding.packages,
+                    },
                     supply,
                     &subject,
                     &envelope,
-                    native.model.reference_budget.clone(),
-                    replay_limits,
-                    cancel,
+                    fsl_replay_certificate_check::model_check::replay::ReplayControls {
+                        reference_budget: native.model.reference_budget.clone(),
+                        replay_limits,
+                        cancel,
+                    },
                 ),
             }
         }?;

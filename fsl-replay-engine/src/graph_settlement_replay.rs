@@ -179,9 +179,19 @@ impl GraphReplayData<'_> {
                 selected.reference_budget.clone(), model_limits.identity, self.limits, cancel,
             )?,
             Some((_, supply)) => fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_from_package(
-                wire, selected.binding.packages, supply, &subject,
+                fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
+                    wire,
+                    packages: selected.binding.packages,
+                },
+                supply,
+                &subject,
                 instance,
-                selected.reference_budget.clone(), model_limits.identity, self.limits, cancel,
+                fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls {
+                    reference_budget: selected.reference_budget.clone(),
+                    identity: model_limits.identity,
+                    replay_limits: self.limits,
+                    cancel,
+                },
             )?,
         };
         match result {
