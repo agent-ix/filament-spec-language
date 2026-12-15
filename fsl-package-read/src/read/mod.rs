@@ -46,7 +46,7 @@ mod state_graph_root;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use crate::source_read::tests as test_support;
 #[cfg(test)]
-pub mod tests;
+pub(crate) mod tests;
 mod timed_model;
 
 /// Packages admitted by prior I2 reads, keyed by their declared library name.
