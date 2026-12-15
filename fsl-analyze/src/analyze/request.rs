@@ -869,31 +869,18 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .collect();
     let items = requested
         .iter()
-        .map(|item| match component_runs.get(&item.item.request_index) {
-            Some(component) => work(
-                WorkEvidence {
-                    analysis: component,
-                    binding,
-                    provision,
-                    negotiated: item,
-                },
-                engines,
-                limits,
-                None,
-                cancel,
-            ),
-            None => work(
-                WorkEvidence {
-                    analysis: &own_run,
-                    binding,
-                    provision,
-                    negotiated: item,
-                },
-                engines,
-                limits,
-                shared,
-                cancel,
-            ),
+        .map(|item| {
+            let (analysis, shared) = match component_runs.get(&item.item.request_index) {
+                Some(component) => (component, None),
+                None => (&own_run, shared),
+            };
+            let evidence = WorkEvidence {
+                analysis,
+                binding,
+                provision,
+                negotiated: item,
+            };
+            work(evidence, engines, limits, shared, cancel)
         })
         .collect::<Vec<_>>();
     let requirements = items

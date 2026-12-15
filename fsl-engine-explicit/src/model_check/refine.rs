@@ -3247,17 +3247,15 @@ impl Run<'_, '_> {
                 })
                 .collect::<Vec<_>>();
             fsl_eval::simulation::protocol::protocol_constraints(&members, &steps, |transition| {
-                let index = transitions
+                transitions
                     .binary_search_by(|known| match known {
                         ConcreteTransition::Model(_) => std::cmp::Ordering::Less,
                         ConcreteTransition::Protocol(known) => known.as_ref().cmp(transition),
                     })
+                    .map(|index| Identity::new(widen(index)))
                     .map_err(|_| {
                         InternalFault::new("refinement-check", "protocol-edge-is-numbered")
-                    })?;
-                identity(&transitions[index]).map_err(|_| {
-                    InternalFault::new("refinement-check", "protocol-edge-is-numbered")
-                })
+                    })
             })
             .map_err(|_| fault("concrete-protocol-classes-resolve"))?
             .into_iter()

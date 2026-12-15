@@ -5,6 +5,8 @@ use super::accounting;
 use crate::analyze::exact::candidate::CandidateBudget;
 use crate::analyze::exact::*;
 use crate::exact_probabilistic::elapsed_region::long_run as kernel;
+use crate::exact_probabilistic::elapsed_region::long_run::SourceError;
+use crate::exact_probabilistic::reset_long_run::BuildError;
 use crate::exact_probabilistic::{
     decide_general_delay_long_run_mdp, ExactProbLimits, ExtRational, Graph, LongRunResult,
     UnboundedObjective,
@@ -12,6 +14,8 @@ use crate::exact_probabilistic::{
 use crate::exact_probabilistic::{ProbProduct, ProductAction};
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_eval::simulation::model::RegionCause;
+use fsl_eval::simulation::model::TimedStop::{Undecided, Undefined};
+use fsl_replay::ProbabilityDocumentError::UndefinedPredicate;
 use fsl_replay::{subsystem_from_bytes, write_general_long_run_probability_certificate};
 use ix_trace_rs::implements;
 
@@ -246,16 +250,11 @@ pub(in crate::analyze::exact) fn run_in_scope(
             Err(error)
                 if matches!(
                     &error,
-                    kernel::SourceError::Document(ProbabilityDocumentError::UndefinedPredicate(_))
-                        | kernel::SourceError::Timed(
-                            fsl_eval::simulation::model::TimedStop::Undefined(_)
-                                | fsl_eval::simulation::model::TimedStop::Undecided(_)
-                        )
-                ) || matches!(
-                    &error,
-                    kernel::SourceError::Kernel(error)
-                        if matches!(error.as_ref(), crate::exact_probabilistic::reset_long_run::BuildError::UndefinedReplay)
-                ) => {
+                    SourceError::Document(UndefinedPredicate(_))
+                        | SourceError::Timed(Undefined(_) | Undecided(_))
+                ) || matches!(&error, SourceError::Kernel(error)
+                        if matches!(error.as_ref(), BuildError::UndefinedReplay)) =>
+            {
                 return super::run_in_scope(
                     request,
                     cancel,
