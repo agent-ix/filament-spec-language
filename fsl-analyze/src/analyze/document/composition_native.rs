@@ -549,12 +549,55 @@ fn native_record(
                             | ComponentRefutationRefusal::Premise
                             | ComponentRefutationRefusal::Binding,
                         ) => return Err(AnalyzeDocumentError::Fault),
+                        Err(ComponentRefutationRefusal::Package(_)) => {
+                            return Err(AnalyzeDocumentError::Fault)
+                        }
                     }
                 }
-                fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Package(_) => (
-                    TerminalRecord::refuted_by_component(index, backend.clone()),
-                    selected,
-                ),
+                fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Package(
+                    input,
+                ) => {
+                    use fsl_replay_settle::settle::composition::{
+                        settle_package_component_refutation, ComponentRefutationRefusal,
+                    };
+                    let mut ledger = original
+                        .ok_or(AnalyzeDocumentError::Fault)?
+                        .0
+                        .lock()
+                        .map_err(|_| AnalyzeDocumentError::Fault)?;
+                    let issued = settle_package_component_refutation(
+                        index,
+                        backend.clone(),
+                        input.package(),
+                        claim,
+                        slot,
+                        fsl_replay_settle::settle::premise::PremiseDecision::native(row),
+                        subject.1,
+                        &mut ledger,
+                        output,
+                    );
+                    match issued {
+                        Ok(issued) => issued,
+                        Err(ComponentRefutationRefusal::Output(failure)) => {
+                            return Err(AnalyzeDocumentError::OutputAdmission(failure))
+                        }
+                        Err(ComponentRefutationRefusal::Package(original)) => {
+                            let denial = fsl_package_base::NativeRowError::from_budget(&ledger);
+                            return Err(super::super::AnalyzeRefusal::InterfaceMismatchPackage {
+                                original,
+                                denial,
+                            }
+                            .into());
+                        }
+                        Err(
+                            ComponentRefutationRefusal::Selection
+                            | ComponentRefutationRefusal::DeclaredMismatch(_)
+                            | ComponentRefutationRefusal::Slot
+                            | ComponentRefutationRefusal::Premise
+                            | ComponentRefutationRefusal::Binding,
+                        ) => return Err(AnalyzeDocumentError::Fault),
+                    }
+                }
             };
             let found = counterexamples
                 .iter()

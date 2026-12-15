@@ -12,7 +12,7 @@ use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::subject_universes::SubjectDocuments;
 use fsl_replay_base::proof_result::transfer_context::{TransferContextInput, TransferOwner};
 use fsl_replay_base::proof_result::TerminalValue;
-use fsl_semantics::check::{CompositionRule, SlotRole};
+use fsl_semantics::check::CompositionRule;
 
 use super::mismatch::{interface_mismatch, InterfaceMismatch};
 use super::premise::{PremiseDecision, TransferPremiseValue};
@@ -32,6 +32,80 @@ pub enum ComponentRefutationRefusal {
     Binding,
     /// The original invocation refused checking or retaining new metadata.
     Output(OutputAdmissionFailure),
+    /// The actual admitted declaration or its cumulative native read refused.
+    Package(super::mismatch::PackageMismatchRefusal),
+}
+
+/// Validate the actual admitted component slot and the original prior record
+/// projection before publishing the parent composition's native refutation.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "original parent, prior obligation and distinct native/output owners"
+)]
+pub fn settle_package_component_refutation(
+    index: RequestIndex,
+    backend: BackendId,
+    package: &fsl_package::BarePackage<'_>,
+    claim: &OccurrenceKey,
+    slot: usize,
+    premise: PremiseDecision<'_>,
+    binding: &SubjectBinding<'_>,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+    output: &mut OutputAdmission,
+) -> Result<(crate::TerminalRecord, RequestIndex), ComponentRefutationRefusal> {
+    let selected = super::mismatch::package::component(package, claim, slot, budget)
+        .map_err(ComponentRefutationRefusal::Package)?
+        .map_err(ComponentRefutationRefusal::DeclaredMismatch)?;
+    let context = native_refutation(premise)?;
+    let TransferOwner::Admitted {
+        binding: actual,
+        package: actual_name,
+    } = context.owner()
+    else {
+        return Err(ComponentRefutationRefusal::Binding);
+    };
+    output.admit_work(1)?;
+    if *actual != selected.owner.package().admission_binding()
+        || !same_bytes(
+            actual_name.as_bytes(),
+            selected.owner.package().name().as_bytes(),
+            output,
+        )?
+        || context.claim().node() != &selected.node
+        || context.claim().origin() != &Origin::new(Role::new("claim"), 0)
+        || context.stutter_closure() != selected.stutter_closure
+    {
+        return Err(ComponentRefutationRefusal::Binding);
+    }
+    same_subject(context, binding, output)?;
+    crate::settling::admit_transfer_context(
+        package.package().name(),
+        claim,
+        binding,
+        None,
+        output,
+    )?;
+    let context = crate::settling::transfer_context(
+        TransferOwner::Admitted {
+            binding: package.package().admission_binding(),
+            package: package.package().name().to_owned(),
+        },
+        claim,
+        binding,
+        None,
+        false,
+        &TerminalValue::Refuted,
+        Capability::Composition,
+        None,
+        None,
+    );
+    Ok((
+        crate::settling::retain_transfer_context(
+            crate::settling::refuted_record(index, backend, None),
+            Some(context),
+        ),
+        premise.request_index(),
+    ))
 }
 
 impl From<OutputAdmissionFailure> for ComponentRefutationRefusal {
@@ -75,12 +149,13 @@ pub fn settle_source_component_refutation(
     if let Some(mismatch) = interface_mismatch(composition) {
         return Err(ComponentRefutationRefusal::DeclaredMismatch(mismatch));
     }
-    let selected = composition
-        .slots()
+    // Component-guarantee slots are the declaration's guarantees in their
+    // original order. Borrow that row instead of rebuilding every slot key.
+    let selected = &composition
+        .guarantees()
         .get(slot)
-        .filter(|selected| selected.role == SlotRole::ComponentGuarantee)
-        .and_then(|selected| selected.guarantee.as_ref())
-        .ok_or(ComponentRefutationRefusal::Slot)?;
+        .ok_or(ComponentRefutationRefusal::Slot)?
+        .reference;
     let component = composition
         .components()
         .iter()

@@ -21,7 +21,7 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_semantics::check::{CheckedComposition, ClauseConstraint, ClauseRef, SlotRole};
 use ix_trace_rs::implements;
 
-mod package;
+pub(super) mod package;
 pub use package::PackageMismatchRefusal;
 
 /// The original declaration or output owner refused native mismatch issuance.

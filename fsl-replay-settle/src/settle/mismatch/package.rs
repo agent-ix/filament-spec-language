@@ -29,6 +29,15 @@ pub enum PackageMismatchRefusal {
     /// The original owning clause's complete fairness read refused.
     #[error(transparent)]
     Fairness(#[from] fsl_package::BareFairnessRefusal),
+    /// The selected clause's existing admitted form read refused.
+    #[error(transparent)]
+    Form(#[from] fsl_package::BareClauseFormRefusal),
+    /// The selected clause's existing property classification refused.
+    #[error(transparent)]
+    Property(#[from] fsl_semantics::check::PackagePropertyRefusal),
+    /// The existing exact comparison retained its native funding refusal.
+    #[error("composition identity comparison refused: {0:?}")]
+    Comparison(filament_exact::ValueFundingError<filament_contract_model::NativeJoinDeniedCharge>),
     /// The original context's native owner/identity read refused.
     #[error(transparent)]
     Context(#[from] fsl_package::CompositionModelContextRefusal),
@@ -82,6 +91,17 @@ impl Work<'_> {
     fn visit(&mut self) -> Result<(), PackageMismatchRefusal> {
         self.charge(NativeJoinChargeKind::Work, 1)
     }
+    fn equal_text(&mut self, left: &str, right: &str) -> Result<bool, PackageMismatchRefusal> {
+        let (mut left, mut right) = (left.bytes(), right.bytes());
+        loop {
+            self.visit()?;
+            match (left.next(), right.next()) {
+                (Some(left), Some(right)) if left == right => {}
+                (None, None) => return Ok(true),
+                _ => return Ok(false),
+            }
+        }
+    }
     #[implements("FR-1051-AC-43")]
     fn room<T>(&mut self, rows: &mut Vec<T>) -> Result<(), PackageMismatchRefusal> {
         if rows.len() == rows.capacity() {
@@ -133,9 +153,11 @@ impl Work<'_> {
     }
 }
 
-struct Clause<'a> {
+struct Clause<'a, 'p> {
     reference: ClauseRef,
     fairness: fsl_package::BareClauseConstraints<'a>,
+    owner: &'a BarePackage<'p>,
+    name: &'p filament_contract_model::TemporalClauseName,
 }
 
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
@@ -143,7 +165,7 @@ fn clause<'a, 'p>(
     root: &'a BarePackage<'p>,
     view: &CompositionView<'p>,
     target: &'p CheckedComponentClause,
-    rows: &mut Vec<Clause<'a>>,
+    rows: &mut Vec<Clause<'a, 'p>>,
     keys: &mut StructuralKeys,
     work: &mut Work<'_>,
 ) -> Result<usize, PackageMismatchRefusal> {
@@ -181,6 +203,8 @@ fn clause<'a, 'p>(
             node,
         },
         fairness,
+        owner,
+        name,
     });
     Ok(position)
 }
@@ -205,6 +229,42 @@ pub(super) fn check(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     budget: &mut NativeJoinBudget,
 ) -> Result<Option<InterfaceMismatch>, PackageMismatchRefusal> {
+    read(root, claim, budget, None).map(|read| read.mismatch)
+}
+
+pub(in crate::settle) struct ComponentFacts<'a, 'p> {
+    pub(in crate::settle) owner: &'a BarePackage<'p>,
+    pub(in crate::settle) node: NodeKey,
+    pub(in crate::settle) stutter_closure: bool,
+}
+
+struct Read<'a, 'p> {
+    mismatch: Option<InterfaceMismatch>,
+    component: Option<ComponentFacts<'a, 'p>>,
+}
+
+pub(in crate::settle) fn component<'a, 'p>(
+    root: &'a BarePackage<'p>,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    slot: usize,
+    budget: &mut NativeJoinBudget,
+) -> Result<Result<ComponentFacts<'a, 'p>, InterfaceMismatch>, PackageMismatchRefusal> {
+    let read = read(root, claim, budget, Some(slot))?;
+    match read.mismatch {
+        Some(mismatch) => Ok(Err(mismatch)),
+        None => read
+            .component
+            .map(Ok)
+            .ok_or(PackageMismatchRefusal::Selection),
+    }
+}
+
+fn read<'a, 'p>(
+    root: &'a BarePackage<'p>,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    budget: &mut NativeJoinBudget,
+    selected_slot: Option<usize>,
+) -> Result<Read<'a, 'p>, PackageMismatchRefusal> {
     let mut work = Work {
         budget,
         locus: NativeJoinLocus {
@@ -409,7 +469,7 @@ pub(super) fn check(
             granularity: supply.granularity,
         });
     }
-    Ok(interface_mismatch_over(
+    let mismatch = interface_mismatch_over(
         MismatchFacts {
             needs: &need_refs,
             declared: &declared_refs,
@@ -417,5 +477,105 @@ pub(super) fn check(
             supplies: &supply_refs,
         },
         work.budget,
-    )?)
+    )?;
+    let component = if mismatch.is_none() {
+        if let Some(slot) = selected_slot {
+            if CompositionRule::from_spelling(view.rule()) != Some(CompositionRule::AssumeGuarantee)
+            {
+                return Err(PackageMismatchRefusal::Selection);
+            }
+            work.visit()?;
+            let at = *declared
+                .get(slot)
+                .ok_or(PackageMismatchRefusal::Selection)?;
+            let selected = clauses.swap_remove(at);
+            let target =
+                view.component_subject_with_budget(&selected.reference.component, work.budget)?;
+            if target.owner().admission_binding() != selected.owner.package().admission_binding() {
+                return Err(PackageMismatchRefusal::Selection);
+            }
+            let model =
+                root.model_context_with_budget(std::slice::from_ref(&target), work.budget)?;
+            let mut forms = selected
+                .owner
+                .temporal_clause_forms_with_budget(&[selected.name], work.budget)?;
+            if forms.len() != 1 {
+                return Err(PackageMismatchRefusal::Selection);
+            }
+            let form = forms.pop().ok_or(PackageMismatchRefusal::Selection)?;
+            work.visit()?;
+            let same_model = match &form.over.1 {
+                filament_exact::ValueType::Reference(actual) => {
+                    let expected = model.identity();
+                    if actual.owner_chain().len() != expected.owner_chain().len() {
+                        false
+                    } else {
+                        let mut same = true;
+                        for (actual, expected) in
+                            actual.owner_chain().iter().zip(expected.owner_chain())
+                        {
+                            if !work.equal_text(actual.package(), expected.package())?
+                                || !work.equal_text(actual.node(), expected.node())?
+                            {
+                                same = false;
+                                break;
+                            }
+                        }
+                        same
+                    }
+                }
+                filament_exact::ValueType::Composite(actual) => {
+                    let locus = work.locus;
+                    actual
+                        .compare_with_funding(model.node(), &mut |request| {
+                            let (kind, amount) = match request {
+                                filament_exact::ValueFundingRequest::Work { units } => {
+                                    (NativeJoinChargeKind::Work, u128::from(units))
+                                }
+                                filament_exact::ValueFundingRequest::InitializeInteger {
+                                    previous_limbs32,
+                                    initialized_limbs32,
+                                } => (
+                                    NativeJoinChargeKind::Storage,
+                                    ((previous_limbs32 as u128 + initialized_limbs32 as u128)
+                                        .div_ceil(2)
+                                        - (previous_limbs32 as u128).div_ceil(2))
+                                        * 8,
+                                ),
+                                filament_exact::ValueFundingRequest::InitializePayload {
+                                    initialized_bytes,
+                                } => (NativeJoinChargeKind::Storage, initialized_bytes as u128),
+                                filament_exact::ValueFundingRequest::Reserve { bytes } => {
+                                    (NativeJoinChargeKind::Storage, bytes as u128)
+                                }
+                            };
+                            work.budget.accounted_charge(kind, amount, locus)
+                        })
+                        .map_err(PackageMismatchRefusal::Comparison)?
+                        .is_eq()
+                }
+                _ => false,
+            };
+            if !same_model {
+                return Err(PackageMismatchRefusal::Selection);
+            }
+            let property = form
+                .property_form_with_budget(work.budget)?
+                .ok_or(PackageMismatchRefusal::Selection)?;
+            Some(ComponentFacts {
+                owner: selected.owner,
+                node: selected.reference.node,
+                stutter_closure: property
+                    == filament_semantic_value::fairness::PropertyForm::Liveness,
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Ok(Read {
+        mismatch,
+        component,
+    })
 }
