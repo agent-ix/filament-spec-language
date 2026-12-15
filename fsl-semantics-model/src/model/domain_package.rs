@@ -834,6 +834,9 @@ pub struct RelationshipRecord {
     pub target: RelationshipEnd,
     /// The producer's `semantics.direction`.
     pub direction: RelationshipDirection,
+    /// Whether this inline relationship is a composite ownership edge.
+    /// Systems connections have no ownership declaration and are always false.
+    pub composite: bool,
 }
 
 /// FR-152's Allocation candidate (`model-complete.md`:335,

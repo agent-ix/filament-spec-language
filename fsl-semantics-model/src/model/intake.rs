@@ -3288,6 +3288,7 @@ fn read_connection(
             multiplicity: Some(target_multiplicity),
         },
         direction,
+        composite: false,
     })
 }
 
@@ -3393,6 +3394,10 @@ fn read_relationship(
             ));
         }
     };
+    let composite = relationship
+        .get("composite")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| ctx.malformed_in("composite", "missing or not a Boolean"))?;
     Ok(RelationshipRecord {
         key: declaration_key(package, node),
         declared_at: Some(DeclaredSlot {
@@ -3402,6 +3407,7 @@ fn read_relationship(
         source,
         target,
         direction,
+        composite,
     })
 }
 
@@ -5103,8 +5109,9 @@ pub fn read_domain_package(
     }
     let mut intake_refusals = Vec::new();
     let semantic = document.semantic.as_ref();
-    let (records, reader_refusals) =
+    let (records, reader_refusals, type_positions) =
         read_nodes_partial(&selection.identity, &document.tree, semantic, true);
+    let reader_clean = reader_refusals.is_empty();
     let mut reported = std::collections::BTreeSet::new();
     let mut reader_stopping_refusals = semantic_ir_preflight(&document.tree, &records);
     for refusal in reader_refusals {
@@ -5134,6 +5141,11 @@ pub fn read_domain_package(
     let reader_stopping_refusals = unique_reader_stopping;
     if !reader_stopping_refusals.is_empty() {
         return Err(reader_stopping_refusals);
+    }
+    if reader_clean {
+        if let Some(refusal) = validate_composite_cycles(&document.tree, &records, &type_positions) {
+            return Err(vec![refusal]);
+        }
     }
     sort_constraint_refusals_in_document_order(&document.tree, &mut intake_refusals);
     let refused_nodes: std::collections::BTreeSet<String> = intake_refusals
@@ -5517,6 +5529,235 @@ fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value)
         }
         _ => false,
     }
+}
+
+#[derive(Clone, Copy)]
+struct CompositeEdge {
+    owner: usize,
+    target: usize,
+    record: usize,
+    next: usize,
+}
+
+#[derive(Clone, Copy)]
+struct CompositeFrame {
+    vertex: usize,
+    next_edge: usize,
+}
+
+fn allocation_refusal(requested: usize, detail: &'static str) -> ModelRefusal {
+    ModelRefusal {
+        code: Code::ResourceExhausted,
+        cause: ModelRefusalCause::AllocationFailed { requested },
+        detail: detail.to_owned(),
+    }
+}
+
+fn checked_buffer_bytes<T>(count: usize) -> Result<usize, ModelRefusal> {
+    count.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
+        allocation_refusal(usize::MAX, "composite cycle validation size overflow")
+    })
+}
+
+fn reserve_composite<T>(buffer: &mut Vec<T>, count: usize) -> Result<(), ModelRefusal> {
+    let bytes = checked_buffer_bytes::<T>(count)?;
+    buffer.try_reserve_exact(count).map_err(|_| {
+        allocation_refusal(bytes, "composite cycle validation could not reserve graph storage")
+    })
+}
+
+#[implements("FR-260-AC-3")]
+fn validate_composite_cycles(
+    document: &Value,
+    records: &[DomainPackageRecord],
+    type_positions: &HashMap<String, usize>,
+) -> Option<ModelRefusal> {
+    let types = document.get("types")?.as_array()?;
+    let edge_count = records.iter().try_fold(0usize, |count, record| {
+        let is_edge = matches!(record, DomainPackageRecord::Relationship(value) if value.composite && value.declared_at.is_some());
+        if is_edge { count.checked_add(1) } else { Some(count) }
+    });
+    let Some(edge_count) = edge_count else {
+        return Some(allocation_refusal(usize::MAX, "composite edge count overflow"));
+    };
+    if edge_count == 0 {
+        return None;
+    }
+
+    let mut heads = Vec::new();
+    if let Err(refusal) = reserve_composite(&mut heads, types.len()) {
+        return Some(refusal);
+    }
+    heads.resize(types.len(), usize::MAX);
+    let mut edges = Vec::new();
+    if let Err(refusal) = reserve_composite(&mut edges, edge_count) {
+        return Some(refusal);
+    }
+    for (record_index, record) in records.iter().enumerate().rev() {
+        let DomainPackageRecord::Relationship(relationship) = record else {
+            continue;
+        };
+        if !relationship.composite {
+            continue;
+        }
+        let Some(slot) = relationship.declared_at.as_ref() else {
+            continue;
+        };
+        let (Some(&owner), Some(&target)) = (
+            type_positions.get(&slot.owner.node),
+            type_positions.get(&relationship.target.type_identity.node),
+        ) else {
+            // Reference admission owns missing endpoints; this path is only
+            // reachable for malformed internal records, which are not an edge.
+            continue;
+        };
+        let next = heads[owner];
+        edges.push(CompositeEdge {
+            owner,
+            target,
+            record: record_index,
+            next,
+        });
+        heads[owner] = edges.len() - 1;
+    }
+
+    let mut colors = Vec::new();
+    if let Err(refusal) = reserve_composite(&mut colors, types.len()) {
+        return Some(refusal);
+    }
+    colors.resize(types.len(), 0u8);
+    let mut stack = Vec::new();
+    if let Err(refusal) = reserve_composite(&mut stack, types.len()) {
+        return Some(refusal);
+    }
+
+    for root in 0..types.len() {
+        if colors[root] != 0 {
+            continue;
+        }
+        colors[root] = 1;
+        stack.push(CompositeFrame {
+            vertex: root,
+            next_edge: heads[root],
+        });
+        while let Some(frame) = stack.last_mut() {
+            if frame.next_edge == usize::MAX {
+                colors[frame.vertex] = 2;
+                stack.pop();
+                continue;
+            }
+            let edge_index = frame.next_edge;
+            let edge = edges[edge_index];
+            frame.next_edge = edge.next;
+            match colors[edge.target] {
+                0 => {
+                    colors[edge.target] = 1;
+                    stack.push(CompositeFrame {
+                        vertex: edge.target,
+                        next_edge: heads[edge.target],
+                    });
+                }
+                1 => {
+                    let cycle_start = stack
+                        .iter()
+                        .position(|active| active.vertex == edge.target)
+                        .expect("on-path composite vertex is on the DFS stack");
+                    return Some(composite_cycle_refusal(
+                        types,
+                        records,
+                        &stack,
+                        cycle_start,
+                        edge,
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn composite_cycle_refusal(
+    types: &[Value],
+    records: &[DomainPackageRecord],
+    stack: &[CompositeFrame],
+    cycle_start: usize,
+    closing_edge: CompositeEdge,
+) -> ModelRefusal {
+    let DomainPackageRecord::Relationship(relationship) = &records[closing_edge.record] else {
+        unreachable!("composite edge refers to a relationship record");
+    };
+    let slot = relationship
+        .declared_at
+        .as_ref()
+        .expect("composite inline edge retains its declaration slot");
+    let type_position = closing_edge.owner;
+    let raw_relationship = types[type_position]
+        .get("relationships")
+        .and_then(Value::as_array)
+        .and_then(|values| values.get(slot.index))
+        .expect("the typed declaration slot identifies the original relationship");
+    let locus = format!("$.types[{type_position}].relationships[{}]", slot.index);
+    let prefix = ": composite cycle: ";
+    let identity = |position: usize| {
+        types[position]
+            .get("identity")
+            .and_then(Value::as_str)
+            .expect("admitted type has an identity")
+    };
+    let cycle_len = stack.len() - cycle_start + 1;
+    let mut detail_len = locus
+        .len()
+        .checked_add(prefix.len())
+        .unwrap_or(usize::MAX);
+    let mut add = |bytes: usize| {
+        detail_len = detail_len.checked_add(bytes).unwrap_or(usize::MAX);
+    };
+    for offset in 0..cycle_len {
+        if offset > 0 {
+            add(4); // " -> "
+        }
+        let position = if offset + 1 == cycle_len {
+            closing_edge.target
+        } else {
+            stack[cycle_start + offset].vertex
+        };
+        add(identity(position).len());
+    }
+    if detail_len == usize::MAX {
+        return allocation_refusal(usize::MAX, "composite cycle diagnostic size overflow");
+    }
+    let mut detail = String::new();
+    if detail.try_reserve_exact(detail_len).is_err() {
+        return allocation_refusal(detail_len, "composite cycle diagnostic could not be reserved");
+    }
+    detail.push_str(&locus);
+    detail.push_str(prefix);
+    for offset in 0..cycle_len {
+        if offset > 0 {
+            detail.push_str(" -> ");
+        }
+        let position = if offset + 1 == cycle_len {
+            closing_edge.target
+        } else {
+            stack[cycle_start + offset].vertex
+        };
+        detail.push_str(identity(position));
+    }
+    debug_assert_eq!(detail.len(), detail_len);
+    let member = MemberPath::type_definition()
+        .name("relationships")
+        .index(slot.index)
+        .name("targetEnd")
+        .name("type");
+    let (artifact, span) = node_span(raw_relationship);
+    malformed_declaration(
+        node_identity_label(raw_relationship, &locus),
+        artifact,
+        span,
+        member,
+        detail,
+    )
 }
 
 /// Validate the typed semantic relationships FR-208 requires before a
@@ -6081,9 +6322,14 @@ fn read_nodes_with_semantic(
     document: &Value,
     semantic: Option<&SemanticReadIndex>,
 ) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
-    let (records, refusals) = read_nodes_partial(package_identity, document, semantic, true);
+    let (records, refusals, type_positions) =
+        read_nodes_partial(package_identity, document, semantic, true);
     if refusals.is_empty() {
-        Ok(records)
+        if let Some(refusal) = validate_composite_cycles(document, &records, &type_positions) {
+            Err(vec![refusal])
+        } else {
+            Ok(records)
+        }
     } else {
         Err(refusals)
     }
@@ -6094,10 +6340,10 @@ fn read_nodes_partial(
     document: &Value,
     semantic: Option<&SemanticReadIndex>,
     resolve_frames: bool,
-) -> (Vec<DomainPackageRecord>, Vec<ModelRefusal>) {
+) -> (Vec<DomainPackageRecord>, Vec<ModelRefusal>, HashMap<String, usize>) {
     let meanings = match meaning_index(document) {
         Ok(meanings) => meanings,
-        Err(refusal) => return (Vec::new(), vec![refusal]),
+        Err(refusal) => return (Vec::new(), vec![refusal], HashMap::new()),
     };
     let shapes = shape_index(document);
     // `agent-ix-semantic-ir`'s own `IR_MEMBERS` requires `types` present and
@@ -6108,11 +6354,12 @@ fn read_nodes_partial(
         return (
             Vec::new(),
             vec![root.malformed_in("types", "missing or not an array")],
+            HashMap::new(),
         );
     };
     let populations = match root.array_field("populations") {
         Ok(populations) => populations,
-        Err(refusal) => return (Vec::new(), vec![refusal]),
+            Err(refusal) => return (Vec::new(), vec![refusal], HashMap::new()),
     };
 
     // Each type identity -> the meaning its `kind` resolves to, for the
@@ -6293,7 +6540,7 @@ fn read_nodes_partial(
     if refusals.is_empty() && resolve_frames {
         resolve_pending_frames(package_identity, &pending, &mut records, &mut refusals);
     }
-    (records, refusals)
+    (records, refusals, type_reader.type_positions)
 }
 
 #[implements("FSpec-FR-208-AC-5", "FR-056-AC-5", "FSpec-FR-154-AC-41")]
