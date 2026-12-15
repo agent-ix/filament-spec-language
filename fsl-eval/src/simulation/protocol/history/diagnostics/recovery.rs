@@ -113,6 +113,16 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                     ))),
                 };
             }
+            if matches!(preparation.model.prepared_precheck_context(), Some(Ok(None))) {
+                return Ok((context_unavailable(), None));
+            }
+            // Route, real endpoints/OVER domain and any published context
+            // eligibility are known. Admit the shared stream envelope before
+            // fallible native model/universe setup, then carry this same token
+            // through either factory and every later early stop.
+            output = Some(prepare_output(self.owner).map_err(|original| {
+                before(native::Stop::Projection(ProjectionStop::Owned(original)))
+            })?);
             let (model, fields) = self
                 .prepare_native_factory_model(preparation.model, &mut producers, session)
                 .map_err(before)?;
@@ -171,7 +181,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                     identity,
                     session,
                     project,
-                    (prepare_output, &mut output),
                     |data, universes, _| data.produced_universe_roots(universes),
                 )
             } else {
@@ -182,7 +191,6 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                     identity,
                     session,
                     project,
-                    (prepare_output, &mut output),
                     |data, universes, _| data.produced_universe_roots(universes),
                 )
             }

@@ -3,6 +3,7 @@
 
 use super::*;
 use filament_exact::CancelCause;
+use fsl_foundation::budget::DiagnosticBudget;
 use fsl_foundation::budget::{BudgetStop, DiagnosticStop, DiagnosticWarningStream};
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
@@ -222,6 +223,184 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     );
     assert_eq!(owner.usage().retained_bytes, 0);
     assert_eq!(owner.usage().work_units, 0);
+}
+
+#[trace("FR-226-AC-13", "FR-1052-AC-8", "FSpec-FR-331-AC-87")]
+#[test]
+fn certification_refreshes_the_precomputed_item_and_moves_its_stream_once() {
+    use fsl_foundation::budget::{DiagnosticUsage, DiagnosticWarningStream};
+    use fsl_replay::{Certification, ItemLabel, ProofBasis, TerminalValue};
+
+    let index = RequestIndex::new(2);
+    let mut terminal = TerminalRecord::from_value(
+        index,
+        TerminalValue::Proved {
+            basis: ProofBasis::Checks { success_checks: 1 },
+            certification: Certification::Uncertified,
+        },
+    );
+    let stream =
+        fsl_replay::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Complete {
+            warnings: Vec::new(),
+            usage: DiagnosticUsage {
+                work_units: 3,
+                retained_bytes: 0,
+            },
+        })
+        .expect("the empty completed stream is inline-safe");
+    terminal = terminal.with_load_buffering_diagnostics(stream);
+    let item = OutcomeItem::from_terminal(&mut terminal);
+    assert_eq!(item.result(), ItemLabel::Proved);
+    let mut record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
+    record.precomputed_outcome = Some(Ok(item));
+    let mut output = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000,
+            output_bytes: 1_000_000,
+        },
+    );
+
+    let record = record
+        .require_certified(&mut output)
+        .expect("the caller's proof-retention allowance admits the policy settlement");
+    let terminal = record.terminal_holder().expect("same terminal owner");
+    assert!(terminal.load_buffering_diagnostics().is_none());
+    let item = record
+        .precomputed_outcome
+        .as_ref()
+        .expect("the one admitted item remains cached")
+        .as_ref()
+        .expect("the original result was already admitted");
+    assert_eq!(item.result(), ItemLabel::Inconclusive);
+    let DiagnosticWarningStream::Complete { warnings, usage } =
+        item.load_buffering_diagnostics().unwrap().native()
+    else {
+        panic!("the refreshed result keeps its complete diagnostic stream");
+    };
+    assert!(warnings.is_empty());
+    assert_eq!(usage.work_units, 3);
+    assert_eq!(usage.retained_bytes, 0);
+    let wire = serde_json::to_value(item).expect("the refreshed item serializes");
+    assert_eq!(wire["cause"]["kind"], "proof-not-certified");
+}
+
+#[trace("FR-226-AC-13", "FSpec-FR-331-AC-87")]
+#[test]
+fn direct_outcome_item_consumption_keeps_complete_and_incomplete_streams() {
+    use filament_exact::{Cancel, ScalarLimits};
+    use fsl_foundation::budget::{
+        DiagnosticCause, DiagnosticGrant, DiagnosticUsage, DiagnosticWarningStream,
+        OutputAdmission, OutputAdmissionLimits,
+    };
+    use fsl_replay::{Certification, ProofBasis, TerminalValue};
+
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    let documents = crate::shared_world::ModelDocuments::without_models();
+    let graph = crate::shared_world::declarations(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         function noop using v(): Boolean pure { true }",
+        &crate::shared_world::UnitSource {
+            authority: "test",
+            identity: "diagnostic-outcome-item",
+            path: "diagnostic-outcome-item.native",
+        },
+        "diagnostic-outcome-item",
+        &documents.packages,
+        crate::shared_world::OperationClauses::Unparsed,
+        Vec::new(),
+    )
+    .expect("the empty model package fixture assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the empty model package fixture checks");
+    let package = fsl_package::CheckedPackage::link(graph);
+
+    let index = RequestIndex::new(3);
+    let limits = ScalarLimits {
+        integer_bits: 0,
+        decimal_digits: 0,
+        scale_expansion: 0,
+        text_input_bytes: 0,
+        text_scalars: 0,
+        normalized_scalars: 0,
+        unit_edges: 0,
+        value_occurrences: 0,
+        work_units: 0,
+        result_units: 0,
+        projection_bytes: 0,
+    };
+    let grant = DiagnosticGrant {
+        retained_bytes: 0,
+        scalar_limits: limits,
+        max_candidates: 0,
+    };
+    let cancel = Cancel::new();
+    let budget = DiagnosticBudget::new(0, limits, &cancel);
+    let stop = budget.retain(1).expect_err("the exact zero-byte refusal");
+    let incomplete_cause = DiagnosticCause::from_budget_preserving(stop, None, &grant)
+        .expect("the typed retained-byte stop is wire representable");
+
+    let streams = [
+        fsl_replay::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Complete {
+            warnings: Vec::new(),
+            usage: DiagnosticUsage {
+                work_units: 2,
+                retained_bytes: 0,
+            },
+        })
+        .expect("the complete stream is inline-safe"),
+        fsl_replay::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
+            warnings: Vec::new(),
+            cause: incomplete_cause,
+            usage: DiagnosticUsage {
+                work_units: 0,
+                retained_bytes: 0,
+            },
+        })
+        .expect("the fixed typed stop is inline-safe"),
+    ];
+    let verdicts = [
+        TerminalValue::Proved {
+            basis: ProofBasis::Checks { success_checks: 1 },
+            certification: Certification::Certified,
+        },
+        TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked),
+    ];
+    for (stream, verdict) in streams.into_iter().zip(verdicts) {
+        let expected_stream = serde_json::to_value(&stream).expect("stream wire form");
+        let mut terminal = TerminalRecord::from_value(index, verdict);
+        let prepared = OutcomeItem::from_terminal(&mut terminal);
+        terminal = terminal.with_load_buffering_diagnostics(stream);
+        let (terminal, item, previous) =
+            fsl_replay::outcome::move_load_buffering_diagnostics_to_outcome(terminal, prepared);
+        assert!(previous.is_none());
+        assert!(terminal.load_buffering_diagnostics().is_none());
+        let expected_result = item.result();
+        let mut record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
+        record.precomputed_outcome = Some(Ok(item));
+        let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+
+        let returned = record
+            .outcome_item(&package, &mut output_owner)
+            .expect("the direct consuming API returns the admitted item")
+            .expect("the original admitted item remains valid");
+        assert_eq!(returned.result(), expected_result);
+        assert_eq!(
+            serde_json::to_value(returned.load_buffering_diagnostics().unwrap())
+                .expect("returned stream wire form"),
+            expected_stream,
+            "the terminal-to-outcome move transfers the final stream exactly once"
+        );
+        assert_eq!(output_owner.work_units(), 0);
+        assert_eq!(output_owner.output_bytes(), 0);
+    }
 }
 
 #[trace("FR-226-AC-6", "FSpec-FR-331-AC-81")]

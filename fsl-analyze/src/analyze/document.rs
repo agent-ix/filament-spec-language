@@ -2493,8 +2493,9 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    settle_package_call, settle_package_run, settle_prove_package_run,
-    with_admitted_package_analyze, admitted_analysis_read, with_admitted_package_protocol_monitor, with_admitted_package_prove, AdmittedProtocolMonitor, PackageRun, PackageRunError,
+    admitted_analysis_read, settle_package_call, settle_package_run, settle_prove_package_run,
+    with_admitted_package_analyze, with_admitted_package_protocol_monitor,
+    with_admitted_package_prove, AdmittedProtocolMonitor, PackageRun, PackageRunError,
     PendingFamily, PendingPackageFamily,
 };
 
@@ -4666,6 +4667,9 @@ pub enum AnalyzeDocumentError {
     /// The original typed failure from request-funded item, cause or path projection.
     #[error(transparent)]
     CauseCodec(#[from] fsl_replay::CauseCodecError),
+    /// The strict outcome reader's original typed refusal.
+    #[error(transparent)]
+    OutcomeRead(#[from] fsl_replay::OutcomeReadError),
     /// A semantic-incomplete result reached output without its owner projection.
     #[error("semantic-incomplete projection is unavailable: {0:?}")]
     IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
@@ -5654,6 +5658,8 @@ fn with_settlement<'a, R>(
                         diagnostics: outcome.diagnostics,
                         item_diagnostics: outcome.item_diagnostics,
                         protocol_conformance: outcome.protocol_conformance,
+                        precomputed_outcomes: outcome.precomputed_outcomes,
+                        diagnostic_item_level: true,
                         graphs: outcome.graphs,
                     },
                     settled,
@@ -6315,6 +6321,11 @@ struct SettledParts {
     diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
     item_diagnostics: BTreeMap<RequestIndex, Vec<fsl_replay::OutcomeDiagnostic>>,
     protocol_conformance: BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
+    precomputed_outcomes:
+        BTreeMap<RequestIndex, Result<fsl_replay::OutcomeItem, super::OutcomeItemError>>,
+    /// Source-native diagnostics are item members; package-native consuming-use
+    /// diagnostics retain the package record's nested member shape.
+    diagnostic_item_level: bool,
     graphs: super::DocumentGraphs,
 }
 
@@ -6505,10 +6516,11 @@ fn write_run(
         })
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
-    let base = super::analyze_document_routed_with_conformance(
+    let base = super::analyze_document_routed_with_precomputed(
         &mut records,
         &outcome.counterexamples,
         routes,
+        &mut outcome.precomputed_outcomes,
         BTreeMap::new(),
         &outcome.shared_recording_outputs,
         &outcome.item_diagnostics,
@@ -6637,6 +6649,7 @@ fn write_run(
                     .map(|backend| backend.as_str().to_owned()),
                 disposed,
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
+                diagnostic_item_level: outcome.diagnostic_item_level,
             },
             Some(&mut output_admission),
         )?;
@@ -6917,6 +6930,7 @@ fn unavailable_graph_item(
             producer: None,
             disposed: true,
             smt_cross_check_disagreement: None,
+            diagnostic_item_level: true,
         },
         None,
     )
@@ -7095,6 +7109,7 @@ struct ItemMembers {
     /// The solver parity evidence not representable on an FR-331
     /// `certificate-rejected` record.
     smt_cross_check_disagreement: Option<Value>,
+    diagnostic_item_level: bool,
 }
 
 /// FR-621's note for the cvc5 proof claim and a disagreeing Z3 result when the
@@ -7380,6 +7395,7 @@ fn item_document(
         producer,
         disposed,
         smt_cross_check_disagreement,
+        diagnostic_item_level,
     } = members;
     let Value::Object(mut record) = written else {
         return Err(AnalyzeDocumentError::Fault);
@@ -7413,6 +7429,9 @@ fn item_document(
     notes.extend(smt_cross_check_disagreement);
     notes.sort_by(|a, b| a["code"].as_str().cmp(&b["code"].as_str()));
     let mut item = Map::new();
+    let item_level_diagnostics = diagnostic_item_level
+        .then(|| record.remove("load_buffering_diagnostics"))
+        .flatten();
     item.insert(
         "accounting".to_owned(),
         serde_json::to_value(accounting).map_err(|_| AnalyzeDocumentError::Fault)?,
@@ -7674,6 +7693,9 @@ fn item_document(
         record.insert("backend".to_owned(), json!(backend));
     }
     item.insert("record".to_owned(), Value::Object(record));
+    if let Some(diagnostics) = item_level_diagnostics {
+        item.insert("load_buffering_diagnostics".to_owned(), diagnostics);
+    }
     if !notes.is_empty() {
         item.insert("notes".to_owned(), Value::Array(notes));
     }
@@ -7718,6 +7740,7 @@ pub fn test_support_prove_item(
                 .map(|backend| backend.as_str().to_owned()),
             disposed,
             smt_cross_check_disagreement: None,
+            diagnostic_item_level: true,
         },
         None,
     )?;

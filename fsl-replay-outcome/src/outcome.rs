@@ -151,12 +151,10 @@ use fsl_replay_base::outcome::spine_stage::SpineStage;
 use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_base::proof_result::settling::{proof_source, take_load_buffering_diagnostics};
 use fsl_replay_base::proof_result::verdict_label::ResultLabel;
-use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, CrossCheck, CrossCheckVerdict, DeclineCode, InconclusiveCause, InstanceBound,
     ProofBasis, ReportedInconclusiveCause, SettlementBasis, StaleIdentity, SymmetryBrokenCause,
-    TerminalValue, UnavailabilityCause, WeakAccessFailure,
-    PROOF_NOT_CERTIFIED_KIND,
+    TerminalValue, UnavailabilityCause, WeakAccessFailure, PROOF_NOT_CERTIFIED_KIND,
 };
 use fsl_replay_base::result::wire::temporal::ReasonWire;
 use fsl_replay_base::result::{DisagreementCause, ReplayResult};
@@ -164,6 +162,7 @@ use fsl_replay_base::shared_wire::{LocatedReason, StateLocus, TransitionIdentity
 use fsl_replay_base::statistical::verdict::StatisticalVerdict;
 use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRunReport};
 use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_replay_settle::TerminalRecord;
 use fsl_replay_spine::spine::front_end_report::{
     cancelled_diagnostic, fault_diagnostic, front_end_failure_report, FrontEndReport,
 };
@@ -3787,6 +3786,47 @@ pub fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
 }
 
 impl OutcomeItem {
+    /// Withhold conformance proof labels under RequireCertified while keeping
+    /// the final item in sync with its settled terminal record.
+    #[doc(hidden)]
+    #[implements("FR-1052-AC-9")]
+    pub fn withhold_conformance_proofs(&mut self) {
+        if let Some(output) = &mut self.protocol_conformance {
+            WithholdConformanceProofs::withhold_proofs(output);
+        }
+    }
+
+    /// Refresh an already-admitted result after certification changes its
+    /// terminal settlement. The original diagnostic stream and route-owned
+    /// output move to the refreshed item; no second output admission runs.
+    #[doc(hidden)]
+    #[implements("FSpec-FR-331-AC-87", "FR-1052-AC-8")]
+    pub fn refresh_after_certification(
+        mut self,
+        terminal: TerminalRecord,
+    ) -> (Self, TerminalRecord) {
+        let mut diagnostic = self.load_buffering_diagnostics.take();
+        let mut terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
+            if original.is_some() {
+                Err((original, ()))
+            } else {
+                Ok(diagnostic.take())
+            }
+        }) {
+            Ok(terminal) => terminal,
+            Err((terminal, ())) => {
+                self.load_buffering_diagnostics = diagnostic;
+                return (self, terminal);
+            }
+        };
+        let mut refreshed = Self::from_terminal(&mut terminal);
+        refreshed.diagnostics = std::mem::replace(&mut self.diagnostics, ItemDiagnostics::empty());
+        refreshed.notes = std::mem::take(&mut self.notes);
+        refreshed.protocol_conformance = self.protocol_conformance.take();
+        refreshed.shared_recording_output = self.shared_recording_output.take();
+        (refreshed, terminal)
+    }
+
     /// Whether the item's cause is a `certificate-rejected` whose rule FSpec
     /// FR-331 does not list at its locus.
     fn has_unlisted_rejection_pair(&self) -> bool {
@@ -8164,9 +8204,9 @@ mod tests {
         let read = <WireNode as serde::Deserialize>::deserialize(&mut deserializer).expect("reads");
         assert_eq!(read.into_key(), key);
     }
+    use fsl_package::UseEmissionBudget;
     use fsl_replay_base::proof_result::{ProofRefusalCause, UnavailabilityCause};
     use fsl_replay_base::result::terminal_data::IncompleteCause;
-    use fsl_package::UseEmissionBudget;
     use fsl_replay_base::result::{
         DisagreementCause, EvaluatedValue, InputArmResult, ReplayResultVerdict, WitnessCheck,
     };
@@ -8225,10 +8265,9 @@ mod tests {
                 &cancel,
             ),
         );
-        let emitted = checked
-            .as_ref()
-            .ok()
-            .map(|staged| package::<UseEmissionBudget>(staged.value(), PackageEmissionLimits::default(), &cancel));
+        let emitted = checked.as_ref().ok().map(|staged| {
+            package::<UseEmissionBudget>(staged.value(), PackageEmissionLimits::default(), &cancel)
+        });
         (checked, emitted)
     }
 
@@ -8362,7 +8401,8 @@ mod tests {
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )).map(|execution| execution.outcome)
+        ))
+        .map(|execution| execution.outcome)
         .expect("the bounded call returns an incomplete outcome");
         let document = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -10424,16 +10464,18 @@ mod tests {
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
             };
-            let mut outcome = run::<UseEmissionBudget>(fsl_replay_spine::spine::call::RunRequest::new(
-                fixture_unit(FIXTURE),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                SpineLimits::default(),
-                &call,
-                &ObjectEnvironment::default(),
-                &Cancel::new(),
-            )).map(|execution| execution.outcome)
-            .expect("seven runs");
+            let mut outcome =
+                run::<UseEmissionBudget>(fsl_replay_spine::spine::call::RunRequest::new(
+                    fixture_unit(FIXTURE),
+                    &fsl_semantics::model::intake::ModelPackageInput::new(),
+                    &DependencyInput::default(),
+                    SpineLimits::default(),
+                    &call,
+                    &ObjectEnvironment::default(),
+                    &Cancel::new(),
+                ))
+                .map(|execution| execution.outcome)
+                .expect("seven runs");
             result_value_of(
                 &OutcomeDocument::from_call(&mut outcome, None)
                     .expect("non-semantic call outcome serializes"),
@@ -10477,7 +10519,8 @@ mod tests {
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )).map(|execution| execution.outcome)
+        ))
+        .map(|execution| execution.outcome)
         .expect("seven runs");
         let completed = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -10502,7 +10545,8 @@ mod tests {
             &starved,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )).map(|execution| execution.outcome)
+        ))
+        .map(|execution| execution.outcome)
         .expect("seven runs");
         let incomplete = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -11056,7 +11100,8 @@ mod tests {
             },
             &ObjectEnvironment::default(),
             cancel,
-        )).map(|execution| execution.outcome)
+        ))
+        .map(|execution| execution.outcome)
     }
 
     /// FR-286-AC-6: `from_run` over each arm of `spine::run`'s result.

@@ -935,12 +935,13 @@ pub(crate) fn with_analyze_bound<'a, R>(
         } else {
             Vec::new()
         };
-        let (records, counterexamples, recording_settlements) =
-            super::split_records_retaining(settled, package);
+        let (records, counterexamples, recording_settlements, precomputed_outcomes) =
+            super::split_records_over_retaining_with_precomputed(settled, Some(package));
         Ok(Staged::new(super::AnalyzeOutcome {
             recording_settlements,
             shared_recording_outputs,
             records,
+            precomputed_outcomes,
             diagnostic_items,
             counterexamples,
             diagnostics,
