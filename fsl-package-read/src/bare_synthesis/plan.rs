@@ -14,6 +14,7 @@ use filament_semantic_value::location::ExpressionOwner;
 use std::cell::RefCell;
 
 use super::{BareSynthesis, BareSynthesisObjective};
+use ix_trace_rs::implements;
 use crate::bare::BarePackage;
 use crate::bare_slot::{BareProtocolPreparationError, SlotAdmission, SlotFailure};
 use crate::internal::plan_candidate::reference;
@@ -31,6 +32,7 @@ impl BarePackage<'_> {
     ///
     /// # Errors
     /// Original selection, world, structural preparation or literal failures.
+    #[implements("FR-533-AC-6", "FR-226-AC-9", "FR-940-AC-67")]
     pub(crate) fn project_plan_synthesis_with(
         &self,
         declaration: &CheckedNodeId,
