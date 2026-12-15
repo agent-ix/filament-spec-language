@@ -145,7 +145,7 @@ impl ExecutionBackend for RecordingBackend {
             entries
                 .iter()
                 .map(|entry| match entry {
-                    EntrySelection::Named { name, .. } => name.to_string(),
+                    EntrySelection::Named { name, .. } => name.render_double_colon(),
                     EntrySelection::Expression { .. } => "expression".into(),
                 })
                 .collect(),
@@ -301,6 +301,91 @@ fn outside_i11_descriptor_does_not_require_its_caller() {
         json!({"disposition":"value","value":{}}),
     );
     assert_host_scope(&fixture, QualificationCause::MissingI11Caller);
+}
+
+struct ForbiddenCaller;
+
+impl fsl_qualification::qualification::runtime_i11::NativeI11Caller for ForbiddenCaller {
+    type PreparedInput = ();
+    type InputError = String;
+    type Success = ();
+    type Refusal = ();
+    type Fault = String;
+    type Observation = Value;
+    type ProjectionError = String;
+
+    fn prepare(&self, _: &[u8], _: &Cancel) -> Result<(), String> {
+        panic!("an outside I11 descriptor must not be prepared")
+    }
+    fn references<'a>(&self, _: &'a ()) -> &'a [String] {
+        panic!("an outside I11 descriptor must not be probed")
+    }
+    fn invoke(
+        &self,
+        _: &(),
+        _: &std::path::Path,
+        _: &std::path::Path,
+        _: &Cancel,
+    ) -> Result<Result<(), ()>, String> {
+        panic!("an outside I11 descriptor must not execute")
+    }
+    fn observation(&self, _: &Result<(), ()>) -> Result<Value, String> {
+        panic!("an outside I11 result must not be projected")
+    }
+}
+
+#[test]
+#[trace("FR-563-AC-21", "FR-1061-AC-5")]
+fn i11_assembly_and_reference_override_share_the_resolved_selection() {
+    let mut fixture = Fixture::new();
+    fixture.file("manifest-selection.txt", b"refund-fixture/1\n");
+    fixture.file(
+        "descriptor.json",
+        include_bytes!(
+            "../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/descriptor.json"
+        ),
+    );
+    fixture.replace_b(
+        json!({"consumer_type":"runtime","operation":"run"}),
+        json!([{"kind":"input","path":"descriptor.json"},{"kind":"bytes","path":"manifest-selection.txt"}]),
+        json!({"disposition":"value","value":{}}),
+    );
+    let backend = RecordingBackend::default();
+    let mut inputs = fixture.inputs(&[A]);
+    inputs.parity = Some(qualify::ParityTestOverride {
+        reference: &Interpreter,
+        backends: vec![(ExecutionBackendChoice::Jit, &backend, None)],
+    });
+    let execution = qualify::execute_with_i11(&inputs, None, &ForbiddenCaller).unwrap();
+    assert_eq!(execution.outcome.code, 0, "{}", execution.outcome.stdout);
+    assert_eq!(backend.0.borrow().len(), 3);
+}
+
+#[test]
+#[trace("FR-563-AC-21", "FR-563-AC-19")]
+fn selected_native_mismatch_is_restored_in_both_qualification_parity_paths() {
+    let mut fixture = Fixture::new();
+    fixture.file("native.json", br#"{"format":"native-run/1","request":{"program":{"source":{"file":"good.native","authority":"test","identity":"native","document":"Native","formal_revision":1}},"models":[],"call":{"function":"Keep","arguments":[],"accounting":{"work_units":0}}}}"#);
+    fixture.replace_b(
+        json!({"consumer_type":"runtime","operation":"run"}),
+        json!([{"kind":"input","path":"native.json"},{"kind":"source","path":"good.native"}]),
+        json!({"disposition":"value","value":{"format":"filament-outcome/1","category":"incomplete","operation":"execute","last_stage":"S6a","artifacts":[],"diagnostics":[],"items":[],"result":{"kind":"incomplete","limit":{"kind":"work_units","field":"work_units","setting":"accounting.work_units","bound":"0","counter":"1"}}}}),
+    );
+    fixture.document["vectors"][2]["id"] = json!("b-native");
+    fixture.write();
+    for reference_override in [false, true] {
+        let (code, report, _) = run(&fixture, &[A], reference_override);
+        assert_eq!(code, 0, "{report}");
+        let (code, report, _) = run(&fixture, &[A, B], reference_override);
+        assert_eq!(code, 1, "{report}");
+        assert_eq!(part(&report, "corpus")["result"], "passed", "the complete native expected document is an independent matching corpus oracle: {report}");
+        let failures = part(&report, "parity")["failures"].as_array().unwrap();
+        assert_eq!(failures.len(), 1, "{report}");
+        assert!(failures[0]
+            .as_str()
+            .unwrap()
+            .contains("parity/native-outcome: vector=b-native"));
+    }
 }
 
 #[test]

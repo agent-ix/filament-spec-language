@@ -193,6 +193,7 @@ fn malformed_mixed_and_unlisted_monitor_inputs_remain_named_failures() {
         "mixed",
         "unlisted",
         "unlisted-state",
+        "unlisted-ledger",
         "malformed-envelope",
     ] {
         let mut fixture = fixture();
@@ -231,6 +232,9 @@ fn malformed_mixed_and_unlisted_monitor_inputs_remain_named_failures() {
             }
             "unlisted-state" => {
                 request["request"]["state"] = json!("unlisted-state.json");
+            }
+            "unlisted-ledger" => {
+                request["request"]["ledger"] = json!("unlisted-ledger.json");
             }
             _ => unreachable!(),
         }
