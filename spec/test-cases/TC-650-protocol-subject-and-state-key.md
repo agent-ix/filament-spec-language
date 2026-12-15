@@ -12,7 +12,7 @@ relationships:
 
 Verify the protocol subject's construction and refusals, the thread paths and ordinals, binder removal and the canonical state key.
 
-Scope: FR-205-AC-1 to FR-205-AC-18.
+Scope: FR-205-AC-1 to FR-205-AC-19.
 
 ## Test Procedure
 
@@ -102,6 +102,16 @@ Use ADR-027 §7's `Fill` unit (universe `{c}`, `c.v = 0`).
     state, with `k` bound to `c` and to `d`; then with an empty initial list
     and `k` bound to `d`.
 
+20. Repeat AC-14's blocking `[3,3]` send and receive in two unbounded
+    parallel branches on a capacity-two FIFO. From empty, send partially,
+    receive once, continue, receive twice and send partially again. Compare
+    both partial states and continue from each after draining both copies.
+    In a separate run, begin the next send with one completed copy still
+    queued, then remove that older copy. Repeat with message and delivery
+    reads. Lift the cycle from the first partial send through the second.
+    With concrete ordinal 0 drained and ordinal 1 pending at rank 0, drain
+    both of its queued copies before resuming.
+
 Tag the tests `#[trace("TC-650", "FR-205-AC-n")]`.
 
 ## Expected Results
@@ -190,3 +200,13 @@ Tag the tests `#[trace("TC-650", "FR-205-AC-n")]`.
   `invalid_runtime_input`/`invalid-value` as a loop that does not close. The
   `Charge3` variant settles `Holds` (`proved`).
 - Step 19: builds; refuses `invalid_runtime_input`/`invalid-value` naming `k` and `d`; not refused, and the item settles `inconclusive` `NoInitialState`.
+- Step 20: the partial sends have concrete ordinals 0 and 1 but one
+  unread cycle key. Both retain deliveries 0 and 1 and next index 2.
+  Draining both leaves rank 0 pending with next index 2. Each continuation
+  dispatches delivery 2 of its original concrete message. With an older
+  live message the pending rank and ordinal bound are 1. Removing its last
+  older copy reduces the rank to 0 and removes the bound without losing the
+  pending progress. Either identity read distinguishes the two rounds.
+  The lifted cycle closes with the second partial send of ordinal 1.
+  Its pending rank 0 keeps next index 2 despite the drained ordinal-0
+  history with next index 3. Resumption uses ordinal 1, delivery 2.

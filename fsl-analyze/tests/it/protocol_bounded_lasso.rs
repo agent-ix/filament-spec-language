@@ -23,7 +23,9 @@ use filament_exact::Meter;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::ExpansionLimits;
-use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
+use fsl_eval::simulation::protocol::{
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
+};
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_eval::temporal::{
     evaluate_at, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
@@ -1271,7 +1273,7 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
         stats.product_states < 100,
         "the unread delivery history is finite: {stats:?}"
     );
-    let request = fsl_analyze::model_check::protocol_certificate_request(
+    let mut request = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("Echo"),
         &case.temporal_clock_selections,
         ModelCheckItem::Clause {
@@ -1284,6 +1286,10 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
         None,
     )
     .expect("the protocol item names its package");
+    request.package_provision = Ok(Some(crate::model_intake_support::package_provision(
+        &case.checked,
+        &case.temporal_clock_selections,
+    )));
     let check = |certificate: &fsl_replay::ClosureCertificate| {
         check_protocol_closure(
             &request,
@@ -1343,7 +1349,7 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
         matches!(certificate, fsl_replay::ProofCertificate::Component(_)),
         "{certificate:?}"
     );
-    let request = fsl_analyze::model_check::protocol_certificate_request(
+    let mut request = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("Echo"),
         &case.temporal_clock_selections,
         fsl_replay::ModelCheckItem::Clause {
@@ -1356,6 +1362,10 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
         None,
     )
     .expect("the protocol item names its package");
+    request.package_provision = Ok(Some(crate::model_intake_support::package_provision(
+        &case.checked,
+        &case.temporal_clock_selections,
+    )));
     let fsl_replay::ProofCertificate::Component(certificate) = certificate else {
         unreachable!()
     };
@@ -1595,6 +1605,261 @@ fn fr205_ac14_blocked_count_three_send_continues_same_message() {
     assert_eq!(
         map_value_for_tag(&completed_key, "bounds", "message-ordinal"),
         Some("1".into())
+    );
+}
+
+fn repeated_interval_sends() -> Case {
+    let original = echo_infinite("scheduling adversarial;", "always holds(k.v = 0)");
+    let concurrent = "parallel Main { \
+        branch sending repeat Sends by w visible () while { true } sequence Writer { \
+            send Snd via ch as (s: Boolean) { s }; } \
+        branch receiving repeat Reads by w visible () while { true } sequence Reader { \
+            receive Rcv via ch of sending::Sends::Writer::Snd as (r: Boolean) { r }; } \
+        } join all [sending, receiving];";
+    Case::new(
+        &original
+            .body
+            .replace("delivery unknown", "delivery [3,3]")
+            .replace(ECHO_RUN, concurrent),
+    )
+}
+
+fn interval_step(
+    system: &ProtocolSystem<'_, Sc>,
+    state: &ProtocolState<Sc>,
+    kind: StepKind,
+) -> (ProtocolTransition, ProtocolState<Sc>) {
+    system
+        .successors(state)
+        .unwrap()
+        .successors
+        .into_iter()
+        .find(|(step, _)| step.kind() == kind)
+        .expect("the scheduled step is enabled")
+}
+
+fn assert_pending_progress(
+    key: &fsl_eval::simulation::StateKey,
+    ordinal: &str,
+    next: &str,
+    remaining: &str,
+) {
+    let pending = tagged_key_members(key, "pending-send-state");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["message"]["ordinal"], ordinal);
+    assert_eq!(pending[0]["next_delivery"], next);
+    assert_eq!(pending[0]["remaining"], remaining);
+    let value: serde_json::Value = serde_json::from_slice(key.as_bytes()).unwrap();
+    let rows: Vec<_> = value["bounds"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| {
+            row["key"]["type"] == "next-delivery" && row["key"]["message"] == pending[0]["message"]
+        })
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["value"]["value"], next);
+}
+
+#[trace("TC-650", "FR-205-AC-14", "FR-205-AC-19")]
+#[test]
+fn pending_interval_send_lifts_a_full_cycle_across_concrete_ordinals() {
+    let case = repeated_interval_sends();
+    let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
+    let advance = |state: &_, kind| interval_step(&system, state, kind);
+    let (_, empty0) = advance(&system.try_initial().unwrap()[0], StepKind::Fork);
+    let (first, pending0) = advance(&empty0, StepKind::Send);
+    let (receive0, freed) = advance(&pending0, StepKind::Receive);
+    let (continuation, completed) = advance(&freed, StepKind::Send);
+    let (receive1, last) = advance(&completed, StepKind::Receive);
+    let (receive2, empty1) = advance(&last, StepKind::Receive);
+    let (second, pending1) = advance(&empty1, StepKind::Send);
+    let a = first.message().unwrap();
+    let b = second.message().unwrap();
+    assert_eq!(continuation.message(), Some(a));
+    for (index, step) in [&receive0, &receive1, &receive2].iter().enumerate() {
+        let delivery = step.delivery().unwrap();
+        assert_eq!(delivery.message(), a);
+        assert_eq!(delivery.index(), index as u64);
+    }
+    assert_eq!(
+        (a.node(), a.path(), a.instance()),
+        (b.node(), b.path(), b.instance())
+    );
+    assert_eq!((a.ordinal(), b.ordinal()), (0, 1));
+    let full = |state: &_| system.canonical_state_key(state).unwrap();
+    let cycle = |state: &_| system.loop_state_key(state).unwrap();
+    assert!(queue_delivery_indices(&full(&empty0)).is_empty());
+    assert!(queue_delivery_indices(&full(&empty1)).is_empty());
+    assert_ne!(full(&empty0), full(&empty1));
+    assert_eq!(cycle(&empty0), cycle(&empty1));
+    assert_eq!(queue_delivery_indices(&full(&pending0)), [0, 1]);
+    assert_eq!(queue_delivery_indices(&full(&pending1)), [0, 1]);
+    assert_ne!(full(&pending0), full(&pending1));
+    assert_eq!(cycle(&pending0), cycle(&pending1));
+    for state in [&pending0, &pending1] {
+        assert_pending_progress(&cycle(state), "0", "2", "1");
+        assert_eq!(queue_delivery_indices(&cycle(state)), [0, 1]);
+    }
+    let channel = BTreeSet::from(["Echo::ch".to_owned()]);
+    let none = BTreeSet::new();
+    for (messages, deliveries) in [(&channel, &none), (&none, &channel)] {
+        let read = |state| {
+            system
+                .cycle_key_with_reads(state, messages, deliveries)
+                .unwrap()
+        };
+        assert_ne!(read(&empty0), read(&empty1));
+        assert_ne!(read(&pending0), read(&pending1));
+        assert_pending_progress(&read(&pending1), "1", "2", "1");
+    }
+
+    let canonical = crate::fill::sc_system(&case.subject("Echo"));
+    let (edge, target) = canonical
+        .successors(&empty0)
+        .unwrap()
+        .successors
+        .into_iter()
+        .find(|(step, _)| step.kind() == StepKind::Send)
+        .expect("the first partial send is retained");
+    assert_eq!(edge.message(), Some(a));
+    assert_eq!(full(&target), full(&pending0));
+    let (lifted, next) = SubjectSystem::concrete_cycle_step(&canonical, &empty0, &edge, &target)
+        .unwrap()
+        .expect("the original concrete source lifts");
+    assert_eq!(lifted.message(), Some(a));
+    assert_eq!(full(&next), full(&pending0));
+    let mut representative = target;
+    let mut concrete = next;
+    for (expected, post) in [
+        (&receive0, &freed),
+        (&continuation, &completed),
+        (&receive1, &last),
+        (&receive2, &empty1),
+        (&second, &pending1),
+    ] {
+        let (retained, target) = interval_step(&canonical, &representative, expected.kind());
+        if expected == &second {
+            assert_eq!(full(&representative), full(&empty0));
+            assert_eq!(retained, edge);
+            assert_eq!(full(&target), full(&pending0));
+        }
+        let (actual, next) =
+            SubjectSystem::concrete_cycle_step(&canonical, &concrete, &retained, &target)
+                .unwrap()
+                .expect("the retained cycle edge lifts from its concrete source");
+        assert_eq!(&actual, expected);
+        assert_eq!(full(&next), full(post));
+        representative = target;
+        concrete = next;
+    }
+    assert_eq!(cycle(&concrete), cycle(&pending0));
+    assert_pending_progress(&full(&concrete), "1", "2", "1");
+}
+
+#[trace("TC-650", "FR-205-AC-19")]
+#[test]
+fn pending_interval_send_keeps_progress_without_copies_despite_drained_history() {
+    let case = repeated_interval_sends();
+    let raw = crate::fill::concrete_sc_system(&case.subject("Echo"));
+    let canonical = crate::fill::sc_system(&case.subject("Echo"));
+    let advance = |state: &_, kind| interval_step(&raw, state, kind);
+    let (_, mut empty) = advance(&raw.try_initial().unwrap()[0], StepKind::Fork);
+    let mut drained_keys = BTreeSet::new();
+    for ordinal in [0, 1] {
+        let (send, partial) = advance(&empty, StepKind::Send);
+        let message = send.message().unwrap();
+        assert_eq!(message.ordinal(), ordinal);
+        let (_, one) = advance(&partial, StepKind::Receive);
+        let (_, drained) = advance(&one, StepKind::Receive);
+        let full = raw.canonical_state_key(&drained).unwrap();
+        assert!(queue_delivery_indices(&full).is_empty());
+        assert_pending_progress(&full, &ordinal.to_string(), "2", "1");
+        if ordinal == 1 {
+            // The drained ordinal 0 once reached index 3. It must not
+            // overwrite the next index of the active message at rank 0.
+            let value: serde_json::Value = serde_json::from_slice(full.as_bytes()).unwrap();
+            assert!(value["bounds"]["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| {
+                    row["key"]["type"] == "next-delivery"
+                        && row["key"]["message"]["ordinal"] == "0"
+                        && row["value"]["value"] == "3"
+                }));
+        }
+        let key = raw.loop_state_key(&drained).unwrap();
+        assert_pending_progress(&key, "0", "2", "1");
+        assert_eq!(tagged_key_members(&key, "next-delivery").len(), 1);
+        assert_eq!(map_value_for_tag(&key, "bounds", "message-ordinal"), None);
+        drained_keys.insert(key);
+
+        let source = raw
+            .delivery_canonical_state(&drained, &BTreeSet::new())
+            .unwrap();
+        let (edge, target) = interval_step(&canonical, &source, StepKind::Send);
+        assert_eq!(edge.message().unwrap().ordinal(), 0);
+        let (continuation, completed) =
+            SubjectSystem::concrete_cycle_step(&canonical, &drained, &edge, &target)
+                .unwrap()
+                .expect("the continuation of the active occurrence lifts");
+        assert_eq!(continuation.message(), Some(message));
+        let completed_key = raw.canonical_state_key(&completed).unwrap();
+        assert_eq!(queue_delivery_indices(&completed_key), [2]);
+        let (received, next) = advance(&completed, StepKind::Receive);
+        let delivery = received.delivery().unwrap();
+        assert_eq!(delivery.message(), message);
+        assert_eq!(delivery.index(), 2);
+        empty = next;
+    }
+    assert_eq!(drained_keys.len(), 1);
+}
+
+#[trace("TC-650", "FR-205-AC-19")]
+#[test]
+fn pending_interval_send_rank_tracks_the_last_older_live_copy() {
+    let case = repeated_interval_sends();
+    let raw = crate::fill::concrete_sc_system(&case.subject("Echo"));
+    let advance = |state: &_, kind| interval_step(&raw, state, kind);
+    let (_, empty) = advance(&raw.try_initial().unwrap()[0], StepKind::Fork);
+    let (first, partial) = advance(&empty, StepKind::Send);
+    let (_, freed) = advance(&partial, StepKind::Receive);
+    let (_, completed) = advance(&freed, StepKind::Send);
+    let (_, older) = advance(&completed, StepKind::Receive);
+    let (second, both) = advance(&older, StepKind::Send);
+    assert_eq!(first.message().unwrap().ordinal(), 0);
+    assert_eq!(second.message().unwrap().ordinal(), 1);
+    assert_eq!(
+        queue_delivery_indices(&raw.canonical_state_key(&both).unwrap()),
+        [2, 0]
+    );
+    let key = raw.loop_state_key(&both).unwrap();
+    assert_pending_progress(&key, "1", "1", "2");
+    assert_eq!(
+        map_value_for_tag(&key, "bounds", "message-ordinal").as_deref(),
+        Some("1")
+    );
+    let entries = tagged_key_members(&key, "queue-entry");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["message"]["ordinal"], "0");
+    assert_eq!(entries[1]["message"]["ordinal"], "1");
+    assert_eq!(queue_delivery_indices(&key), [0, 0]);
+
+    let (receive, alone) = advance(&both, StepKind::Receive);
+    let old = receive.delivery().unwrap();
+    assert_eq!(Some(old.message()), first.message());
+    assert_eq!(old.index(), 2);
+    assert_pending_progress(&raw.canonical_state_key(&alone).unwrap(), "1", "1", "2");
+    let key = raw.loop_state_key(&alone).unwrap();
+    assert_pending_progress(&key, "0", "1", "2");
+    assert_eq!(map_value_for_tag(&key, "bounds", "message-ordinal"), None);
+    assert_eq!(tagged_key_members(&key, "next-delivery").len(), 1);
+    assert_eq!(queue_delivery_indices(&key), [0]);
+    assert_eq!(
+        tagged_key_members(&key, "queue-entry")[0]["message"]["ordinal"],
+        "0"
     );
 }
 
@@ -1842,25 +2107,13 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = certificate.states.len() - 1;
     crate::protocol_counted_steps::assert_protocol_certificate_fields(
-        fsl_replay::check_protocol_closure(
-            &fsl_analyze::model_check::protocol_certificate_request(
-                fair.subject("Echo"),
-                &fair.temporal_clock_selections,
-                fsl_replay::ModelCheckItem::Clause {
-                    clause: fair.clause(),
-                    letters: &letters,
-                },
-                None,
-                None,
-                None,
-                None,
-            )
-            .expect("the protocol item names its package"),
+        crate::protocol_counted_steps::closure_check_with(
+            &fair,
+            "Echo",
+            &letters,
             certificate,
             &limits,
-            &filament_exact::Cancel::new(),
-        )
-        .expect("checked"),
+        ),
         TemporalCertificateCheck::Stopped(fsl_replay::IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: u64::try_from(certificate.states.len() - 1).expect("a small closure"),

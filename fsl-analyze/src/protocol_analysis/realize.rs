@@ -72,6 +72,31 @@ pub fn protocol_step_view(
     )
 }
 
+/// Project the linked protocol onto sends and receives on the selected
+/// checked channels. All other steps are internal. Only this observer,
+/// which reads no occurrence identities, may use the returned graph.
+///
+/// # Errors
+/// Returns the exact view's refusals, counting FR-205 classes for the limit.
+#[implements("FR-578-AC-8")]
+pub fn protocol_refinement_view<'a>(
+    package: &CheckedPackageV2,
+    protocol: &filament_contract_model::CheckedNodeId,
+    subject: &fsl_eval::model_subject::ProtocolSubject<'a>,
+    visible_channels: &[filament_contract_model::CheckedNodeId],
+    max_states: usize,
+) -> Result<super::ProtocolRefinementView<'a>, fsl_replay::StepViewRefusal> {
+    let unstepped = dynamic_constructs(package, protocol)?;
+    let names = fsl_replay::spine::arena_names(package, protocol, &ProtocolPremises::default())?;
+    fsl_engine_protocol::protocol_analysis::step_view::protocol_refinement_view(
+        unstepped,
+        names,
+        subject,
+        visible_channels,
+        max_states,
+    )
+}
+
 /// The analyzer owns every binding from the protocol engine to the replay
 /// arena and its request-funded errors.
 struct ProtocolRealizabilityOperations;
