@@ -135,7 +135,7 @@ fn protocol_scc_adversarial_scheduler_returns_violation() {
     ));
 }
 
-#[trace("FR-143-AC-5", "FR-145-AC-4")]
+#[trace("FR-143-AC-5")]
 #[test]
 fn protocol_unfair_trace_is_refused_by_replay() {
     let unit = unit();

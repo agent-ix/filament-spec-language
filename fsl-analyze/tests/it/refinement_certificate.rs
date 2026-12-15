@@ -436,7 +436,7 @@ fn protocol_certificate_taken_changed_to_fallback_where_override_applies() {
 }
 
 #[test]
-#[trace("FR-149-AC-14", "FR-214-AC-8")]
+#[trace("FR-214-AC-8")]
 fn protocol_history_updates_on_both_override_and_fallback() {
     for target in ["stutter", "any"] {
         let world = commit_protocol(target);
@@ -454,7 +454,7 @@ fn protocol_history_updates_on_both_override_and_fallback() {
 
 /// A genuine send returns to the same model value with a new queue.
 #[test]
-#[trace("FR-145-AC-4", "FR-141-AC-18")]
+#[trace("FR-141-AC-18")]
 fn protocol_lasso_with_drifting_queue_does_not_close() {
     use fsl_replay::{
         replay_refinement_trace, CounterexampleKind, Lasso, ModelStep, ModelTraceRefusal,
