@@ -4,13 +4,13 @@
 use super::{RefinementRowRefusal, RefinementView, RefinementViewCode, RefinementViewRefusal};
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::reader_protocol_projection::{
-    parameter_level, parameter_name, BareWalker, LookupPreparation, ReaderProtocolProjection,
-    ReaderProvision,
+    BareWalker, LookupPreparation, ReaderProtocolProjection, ReaderProvision,
 };
 use crate::wire_id::WireGraph;
 use crate::{BarePackage, BareProtocolPreparationError, BareWorld};
 use filament_contract_model::{
-    CheckedNodeId, CheckedTerm, NativeJoinLocus, NativeJoinLocusSource, RefinementHistory,
+    CheckedNodeId, CheckedRefinementStepRowRegion, CheckedSourceRegion, CheckedTerm,
+    NativeJoinLocus, NativeJoinLocusSource, RefinementHistory, RefinementStepTarget,
     SelectedExactIdentities,
 };
 use filament_exact::{EffectiveId, Value, ValueType};
@@ -21,6 +21,14 @@ const LOCUS: NativeJoinLocus = NativeJoinLocus {
     source: NativeJoinLocusSource::Package,
     form: "refinement-history",
 };
+
+const STEP_SOURCE: NativeJoinLocus = NativeJoinLocus {
+    source: NativeJoinLocusSource::Package,
+    form: "refinement-history-step-source",
+};
+
+/// The original step sidecar region and its prepared operation receiver, if present.
+pub type PreparedRefinementStep<'a> = (&'a CheckedSourceRegion, Option<ReaderProtocolProjection>);
 
 /// A short loan of the package's original world and native input preparation.
 pub struct RefinementProjector<'a> {
@@ -35,19 +43,20 @@ pub struct RefinementProjector<'a> {
 
 impl BarePackage<'_> {
     /// Read selected refinement rows with one admitted walker and the original
-    /// model input preparation. Every returned row is independent of the loan.
+    /// model input preparation. Project the step receivers after reading the
+    /// callback's rows. Every returned row is independent of the loan.
     ///
     /// # Errors
     /// Returns the original source of a preparation denial or projection failure.
     #[implements("FR-142-AC-4", "FR-149-AC-11")]
-    pub fn read_refinement_rows<T, E>(
+    pub fn read_refinement_rows<'p, T, E>(
         &self,
-        view: RefinementView<'_>,
+        view: RefinementView<'p>,
         graph: &WireGraph,
         world: &BareWorld,
         preparation: &mut InputPreparation<'_>,
         read: impl FnOnce(&RefinementProjector<'_>) -> Result<T, E>,
-    ) -> Result<T, E>
+    ) -> Result<(T, Vec<PreparedRefinementStep<'p>>), E>
     where
         E: From<RefinementRowRefusal>,
     {
@@ -73,7 +82,7 @@ impl BarePackage<'_> {
             &context,
             LOCUS,
             |caller| {
-                Ok(read(&RefinementProjector {
+                let reader = RefinementProjector {
                     graph,
                     refinement: view.node(),
                     package: self,
@@ -81,6 +90,12 @@ impl BarePackage<'_> {
                     world,
                     walker: &walker,
                     caller,
+                };
+                Ok(read(&reader).and_then(|rows| {
+                    reader
+                        .steps(view, &context)
+                        .map(|steps| (rows, steps))
+                        .map_err(E::from)
                 }))
             },
         );
@@ -219,6 +234,16 @@ impl<'a> RefinementProjector<'a> {
         parameters: &[(String, ValueType)],
         owner: ExpressionOwner,
     ) -> Result<(ReaderProtocolProjection, Vec<usize>), RefinementRowRefusal> {
+        self.project_with_scope(term, Some(receiver), parameters, owner)
+    }
+
+    fn project_with_scope(
+        &self,
+        term: &CheckedTerm,
+        receiver: Option<&EffectiveId>,
+        parameters: &[(String, ValueType)],
+        owner: ExpressionOwner,
+    ) -> Result<(ReaderProtocolProjection, Vec<usize>), RefinementRowRefusal> {
         let caller = self.caller;
         let stopped = |_| RefinementRowRefusal::from(caller.stopped());
         let CheckedTerm::Reference { target } = term else {
@@ -245,18 +270,15 @@ impl<'a> RefinementProjector<'a> {
             .map_err(stopped)?
         {
             self.work(1)?;
-            let level = parameter_level(&node.body)
-                .and_then(|level| usize::try_from(level).ok())
-                .ok_or_else(|| unsupported("refinement expression binder level"))?;
+            let (name, level) = self.walker.refinement_binder(&node.body, caller)?;
             let binder = selected
                 .get_mut(level)
                 .ok_or_else(|| unsupported("refinement expression binder scope"))?;
-            let name = parameter_name(&node.body)
-                .ok_or_else(|| unsupported("refinement expression binder name"))?;
             let value_type = self.walker.refinement_type(&node.node_id, caller)?;
             let matches = if level == 0 {
-                name == "self"
-                    && matches!(&value_type, ValueType::Reference(actual) if actual == receiver)
+                self.compare_text(name, "self")?.is_eq()
+                    && matches!(&value_type, ValueType::Reference(actual)
+                        if receiver.is_none_or(|expected| actual == expected))
             } else {
                 let (expected_name, expected_type) = &parameters[level - 1];
                 self.work(name.len())?;
@@ -286,6 +308,92 @@ impl<'a> RefinementProjector<'a> {
         }
         Ok((projection, inputs))
     }
+
+    fn steps<'p>(
+        &self,
+        view: RefinementView<'p>,
+        context: &std::cell::RefCell<&mut InputPreparation<'_>>,
+    ) -> Result<Vec<PreparedRefinementStep<'p>>, RefinementRowRefusal> {
+        if view.steps().is_empty() {
+            return Ok(Vec::new());
+        }
+        let sources = self.at_locus(context, STEP_SOURCE, |reader| reader.step_sources(view))?;
+        let mut prepared = Vec::new();
+        for (ordinal, (step, source)) in view.steps().iter().zip(sources).enumerate() {
+            let locus = match &step.target {
+                RefinementStepTarget::Operation { .. } => NativeJoinLocus {
+                    source: NativeJoinLocusSource::ReachedRow(ordinal),
+                    form: "refinement-history-step-receiver",
+                },
+                _ => STEP_SOURCE,
+            };
+            self.at_locus(context, locus, |reader| {
+                reader.work(1)?;
+                if u64::try_from(ordinal).ok() != Some(source.ordinal) {
+                    return Err(step_source_refusal());
+                }
+                let receiver =
+                    if let RefinementStepTarget::Operation { receiver, .. } = &step.target {
+                        let owner = reader.owner(format_args!(
+                            "refinement {} step {ordinal} ({}) receiver",
+                            view.name(),
+                            step.source_class,
+                        ))?;
+                        Some(reader.project_with_scope(receiver, None, &[], owner)?.0)
+                    } else {
+                        None
+                    };
+                reader.push(&mut prepared, (&source.region, receiver))
+            })?;
+        }
+        Ok(prepared)
+    }
+
+    fn step_sources<'p>(
+        &self,
+        view: RefinementView<'p>,
+    ) -> Result<&'p [CheckedRefinementStepRowRegion], RefinementRowRefusal> {
+        let rows = view
+            .package()
+            .refinement_step_rows()
+            .ok_or_else(step_source_refusal)?;
+        for (index, row) in rows.iter().enumerate() {
+            self.work(1)?;
+            if self
+                .caller
+                .compare_ids(&row.node_id, view.node())
+                .map_err(|_| self.caller.stopped())?
+                .is_eq()
+            {
+                // Strict admission gives this node one contiguous sidecar row per ordinal.
+                let end = index
+                    .checked_add(view.steps().len())
+                    .ok_or_else(step_source_refusal)?;
+                return rows.get(index..end).ok_or_else(step_source_refusal);
+            }
+        }
+        Err(step_source_refusal())
+    }
+
+    fn at_locus<T>(
+        &self,
+        context: &std::cell::RefCell<&mut InputPreparation<'_>>,
+        locus: NativeJoinLocus,
+        read: impl FnOnce(&RefinementProjector<'_>) -> Result<T, RefinementRowRefusal>,
+    ) -> Result<T, RefinementRowRefusal> {
+        let previous = context.borrow_mut().replace_locus(locus);
+        let result = crate::reader_protocol_projection::preparation::caller::with_input(
+            context,
+            locus,
+            |caller| Ok(read(&RefinementProjector { caller, ..*self })),
+        );
+        context.borrow_mut().replace_locus(previous);
+        result?
+    }
+}
+
+fn step_source_refusal() -> RefinementRowRefusal {
+    RefinementViewRefusal::new(RefinementViewCode::RowSource, "authored step source").into()
 }
 
 pub(crate) fn push<T>(

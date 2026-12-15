@@ -7284,7 +7284,7 @@ pub(crate) fn parameter_name(term: &CheckedTerm) -> Option<&str> {
 /// form.
 #[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
-pub(crate) fn parameter_level(term: &CheckedTerm) -> Option<u64> {
+fn parameter_level(term: &CheckedTerm) -> Option<u64> {
     let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };

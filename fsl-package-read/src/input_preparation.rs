@@ -219,6 +219,11 @@ impl<'a> InputPreparation<'a> {
     pub(crate) fn first_stop(&self) -> Option<InputPreparationStop> {
         self.stopped
     }
+
+    /// Select a coordinate within the same invocation and return its previous coordinate.
+    pub(crate) fn replace_locus(&mut self, locus: NativeJoinLocus) -> NativeJoinLocus {
+        std::mem::replace(&mut self.locus, locus)
+    }
 }
 
 impl CheckedTraversalBudget for InputPreparation<'_> {

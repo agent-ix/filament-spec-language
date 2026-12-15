@@ -10,17 +10,21 @@ use filament_exact::EffectiveId;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
-use fsl_package_read::refinement_view::{RefinementProjector, RefinementView};
+use fsl_package_read::refinement_view::{
+    PreparedRefinementStep, RefinementProjector, RefinementView,
+};
 use fsl_package_read::BarePackage;
 use ix_trace_rs::implements;
 use std::cmp::Ordering;
 
-/// History and object expressions read in one invocation of the admitted walker.
+/// History, object expressions and step receivers read with one admitted walker.
 pub struct PreparedPackageHistory<'a> {
     /// The type and field ordered execution rows.
     pub histories: Vec<PackageHistory<'a>>,
     /// Object projections in the admitted object and field table order.
     pub fields: Vec<ReaderProtocolProjection>,
+    /// Original step regions and projected operation receivers in admitted step order.
+    pub steps: Vec<PreparedRefinementStep<'a>>,
 }
 
 /// Read the history fields and their containing object's mapping expressions.
@@ -38,35 +42,42 @@ pub fn prepare_package_history<'a>(
         return Ok(PreparedPackageHistory {
             histories: Vec::new(),
             fields: Vec::new(),
+            steps: Vec::new(),
         });
     }
     let world = input.refinement_world();
     input.with_refinement_history_preparation(|graph, operations, preparation| {
-        package.read_refinement_rows(view, graph, world, preparation, |reader| {
-            let mut histories = Vec::new();
-            for row in view.histories() {
-                let history = history_row(view.name(), row, reader, operations, input)?;
-                reader.push(&mut histories, history)?;
-            }
-            order_histories(&mut histories, reader)?;
-            let mut fields = Vec::new();
-            for row in view.objects() {
-                let (concrete, receiver) = reader.object(&row.concrete_type)?;
-                for field in &row.fields {
-                    let owner = reader.owner(format_args!(
-                        "refinement {} object {:?} from {}::{} field {}",
-                        view.name(),
-                        row.abstract_type,
-                        concrete.package,
-                        concrete.node,
-                        field.name,
-                    ))?;
-                    let (projection, _) =
-                        reader.project(&field.expression, &receiver, &[], owner)?;
-                    reader.push(&mut fields, projection)?;
+        let ((histories, fields), steps) =
+            package.read_refinement_rows(view, graph, world, preparation, |reader| {
+                let mut histories = Vec::new();
+                for row in view.histories() {
+                    let history = history_row(view.name(), row, reader, operations, input)?;
+                    reader.push(&mut histories, history)?;
                 }
-            }
-            Ok(PreparedPackageHistory { histories, fields })
+                order_histories(&mut histories, reader)?;
+                let mut fields = Vec::new();
+                for row in view.objects() {
+                    let (concrete, receiver) = reader.object(&row.concrete_type)?;
+                    for field in &row.fields {
+                        let owner = reader.owner(format_args!(
+                            "refinement {} object {:?} from {}::{} field {}",
+                            view.name(),
+                            row.abstract_type,
+                            concrete.package,
+                            concrete.node,
+                            field.name,
+                        ))?;
+                        let (projection, _) =
+                            reader.project(&field.expression, &receiver, &[], owner)?;
+                        reader.push(&mut fields, projection)?;
+                    }
+                }
+                Ok::<_, PackageRefinementRefusal>((histories, fields))
+            })?;
+        Ok(PreparedPackageHistory {
+            histories,
+            fields,
+            steps,
         })
     })
 }

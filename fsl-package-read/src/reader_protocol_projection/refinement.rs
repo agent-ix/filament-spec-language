@@ -8,6 +8,41 @@ use filament_contract_model::{CheckedLiteralValue, RefinementHistory};
 use filament_exact::{IdentityCopyError, OptionValue, ValueFundingRequest};
 
 impl BareWalker<'_> {
+    #[ix_trace_rs::string_edge]
+    pub(crate) fn refinement_binder<'a>(
+        &self,
+        body: &'a CheckedTerm,
+        caller: &dyn ReaderProvision,
+    ) -> Result<(&'a str, usize), RefinementRowRefusal> {
+        let malformed = || unsupported("refinement expression binder scope");
+        let CheckedTerm::Aggregate { members, .. } = body else {
+            return Err(malformed());
+        };
+        let literal = |key| {
+            let member = crate::protocol_view::binding_member_with(members, key, &mut |units| {
+                caller.work(units)
+            })
+            .map_err(|_| caller.stopped())?
+            .ok_or_else(malformed)?;
+            caller
+                .literal_read(member)
+                .map_err(|_| caller.stopped())?
+                .ok_or_else(malformed)
+        };
+        let CheckedLiteralValue::Text(name) = literal("name")?.value else {
+            return Err(malformed());
+        };
+        let CheckedLiteralValue::Integer(level) = literal("level")?.value else {
+            return Err(malformed());
+        };
+        let level = caller
+            .integer_u64(&level)
+            .map_err(|_| caller.stopped())?
+            .and_then(|level| usize::try_from(level).ok())
+            .ok_or_else(malformed)?;
+        Ok((name, level))
+    }
+
     pub(crate) fn refinement_compare_text(
         &self,
         left: &str,
