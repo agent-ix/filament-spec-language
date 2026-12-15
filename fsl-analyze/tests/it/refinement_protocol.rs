@@ -573,9 +573,10 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
                     1354,
                     "56969593facd33e7c8bec23335ec16e0e6c4f9d96f68cf3a32517f7128859c98"
                 ),
+                // Done's identity excludes the wrapper's recovery_summary (FR-217).
                 (
-                    193,
-                    "c356c788915c2dfcb1a3fda8a1d2fc659bf2ad0d7747c059751f4a73a9a13309"
+                    160,
+                    "b1793ffa2bbd0ae9c61b441fb91ff02beaaadb675267ee8fa76fbc73e37a57e9"
                 ),
                 (
                     939,
