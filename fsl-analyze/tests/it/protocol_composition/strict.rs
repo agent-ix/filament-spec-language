@@ -119,7 +119,7 @@ fn interval_send_requires_the_count_and_a_complete_entry() {
     let package = crate::litmus::package_called("analyze-unit", &body);
     let steps = super::order_steps_over(&package, &[StepKind::Send]);
     let trace = trace_document("interval", &steps);
-    let replay = |trace| super::replay_item_over("interval", &body, trace).item(0);
+    let replay = |trace: &Value| super::replay_item_over("interval", &body, trace).item(0);
     let emitted = replay(&trace);
     assert_eq!(label(&emitted), "proved", "{emitted}");
     for (parent, member) in [
