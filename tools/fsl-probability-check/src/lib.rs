@@ -108,6 +108,7 @@ struct Request {
     limits: ProbabilityCheckLimits,
 }
 
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
 fn checker_package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<ModelPackageInput, Box<ModelRefusal>> {
