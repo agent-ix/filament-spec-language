@@ -30,10 +30,11 @@ fn assert_json_equal(actual: &Value, expected: &Value) {
         }
     }
     let difference = mismatch(actual, expected, "");
-    let settlements = actual.get("dispositions").and_then(Value::as_object).map(|steps| steps.iter().map(|(name, step)|
+    let settlements = actual.get("dispositions").or_else(|| actual.get("verification_plan").and_then(|plan| plan.get("dispositions")))
+        .and_then(Value::as_object).map(|steps| steps.iter().map(|(name, step)|
         format!("{name}: {}", json!({"status":step["status"], "code":step["result"]["code"],
             "cause":step["result"]["cause"], "diagnostic":step["result"]["diagnostic"],
-            "outcome":step["result"]["outcome"]}).to_string().chars().take(600).collect::<String>()))
+            "outcome":step["result"]["outcome"], "result":step["result"]["result"]}).to_string().chars().take(600).collect::<String>()))
         .collect::<Vec<_>>());
     assert!(difference.is_none(), "{}; actual settlements: {settlements:?}", difference.unwrap_or_default());
 }
