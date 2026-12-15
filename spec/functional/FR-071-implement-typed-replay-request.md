@@ -343,7 +343,6 @@ before measurement and through measured rows, retaining its original cause.
 | FR-071-AC-30 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-31 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-32 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
-
 | FR-071-AC-35 | A request whose separate document-channel bytes make its native measured size exceed `caller.replay.input_bytes` refuses before parsing an oversized malformed document. Its exact measured ceiling passes byte admission and one byte below refuses with the original `replay.input_bytes` bound payload; byte-provision bytes still contribute independently. A supplied cancellation before or during measured rows returns its original cause. | Test |
 
 ## Dependencies
