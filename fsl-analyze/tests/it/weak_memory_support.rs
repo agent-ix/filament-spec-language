@@ -977,6 +977,12 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
             ModelCheckOutcome<ProtocolTransition>,
             fsl_analyze::model_check::ModelCheckRefusal,
         >,
+        _accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
         match result {
             Err(original) => Err(DiagnosticFinalizerError::Check(original)),
@@ -991,8 +997,14 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
             fsl_analyze::model_check::ModelCheckRefusal,
         >,
         model: ModelSystem<'_>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
-        let output = self.unprepared(result);
+        let output = self.unprepared(result, accounting);
         drop(model);
         output
     }

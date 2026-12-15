@@ -1617,6 +1617,11 @@ pub struct AnalyzeExecution<'a> {
 
 pub(super) mod deadline;
 mod execution;
+
+#[cfg(test)]
+pub(crate) fn actual_missing_stream_prove_run() -> SettledRun {
+    execution::outcome_read_tests::actual_missing_stream_run()
+}
 pub(super) mod persisted;
 pub use execution::AnalyzeMeaningError;
 pub use persisted::{

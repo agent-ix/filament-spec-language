@@ -4497,6 +4497,8 @@ pub enum ProtocolDiagnosticSource<Stream = Box<fsl_replay::RecordedDiagnosticStr
     Owned(Stream),
     /// The canonical stream owned by this same analyze record's terminal.
     Terminal,
+    /// The final stream was moved into this record's precomputed outcome item.
+    Outcome,
 }
 
 /// A protocol record names terminal diagnostic storage its parent does not hold.
@@ -4778,7 +4780,7 @@ impl AnalyzeRecord {
     ) -> Result<Self, (Box<Self>, fsl_foundation::budget::OutputAdmissionFailure)> {
         let certified = match self.settlement {
             AnalysisSettlement::Terminal(record) => {
-                let record = match record.require_certified(output_owner) {
+                let mut record = match record.require_certified(output_owner) {
                     Ok(record) => record,
                     Err((original, failure)) => {
                         self.settlement = AnalysisSettlement::Terminal(original);
@@ -4792,6 +4794,18 @@ impl AnalyzeRecord {
                         ..
                     }
                 );
+                let cached_proof = self.precomputed_outcome.as_ref().is_some_and(|outcome| {
+                    outcome
+                        .as_ref()
+                        .is_ok_and(|item| item.result() == fsl_replay::ItemLabel::Proved)
+                });
+                if !certified && cached_proof {
+                    if let Some(Ok(item)) = self.precomputed_outcome.take() {
+                        let (item, terminal) = item.refresh_after_certification(*record);
+                        record = Box::new(terminal);
+                        self.precomputed_outcome = Some(Ok(item));
+                    }
+                }
                 self.settlement = AnalysisSettlement::Terminal(record);
                 certified
             }
@@ -4806,6 +4820,9 @@ impl AnalyzeRecord {
             }
             if let Some(output) = &mut self.protocol_conformance {
                 fsl_replay::outcome::WithholdConformanceProofs::withhold_proofs(&mut **output);
+            }
+            if let Some(Ok(item)) = &mut self.precomputed_outcome {
+                item.withhold_conformance_proofs();
             }
         }
         Ok(self)
@@ -5144,6 +5161,15 @@ impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
         match source {
             None => Ok(None),
             Some(ProtocolDiagnosticSource::Owned(stream)) => Ok(Some(stream)),
+            Some(ProtocolDiagnosticSource::Outcome) => self
+                .precomputed_outcome
+                .as_ref()
+                .and_then(|outcome| outcome.as_ref().ok())
+                .and_then(OutcomeItem::load_buffering_diagnostics)
+                .map(Some)
+                .ok_or(MissingTerminalDiagnostic {
+                    request_index: self.request_index,
+                }),
             Some(ProtocolDiagnosticSource::Terminal) => self
                 .terminal_holder()
                 .map(|terminal| -> &TerminalRecord { terminal.borrow() })

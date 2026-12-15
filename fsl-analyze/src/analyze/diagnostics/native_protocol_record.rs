@@ -195,6 +195,13 @@ pub(in crate::analyze) fn finish_native_protocol_record(
 ) -> Result<AnalyzeRecord, super::super::AnalyzeRefusal> {
     let projected = try_project_native_protocol_record(original)
         .map_err(|_| super::super::AnalyzeRefusal::NativeProtocolDiagnostic("projection"))?;
+    finish_projected_native_protocol_record(projected)
+}
+
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn finish_projected_native_protocol_record(
+    projected: NativeCauseProtocolRecord,
+) -> Result<AnalyzeRecord, super::super::AnalyzeRefusal> {
     let (record, outcome, _, _) =
         match try_record_native_protocol_record_with_inline_denial(projected, true) {
             Ok(record) => record,
@@ -242,14 +249,26 @@ pub(in crate::analyze) fn finish_native_protocol_record(
             let mut moved = None;
             record = match record.try_map_terminal(|terminal| {
                 let (terminal, item, _) =
-                    fsl_replay::outcome::move_load_buffering_diagnostics_to_outcome(*terminal, item);
+                    fsl_replay::outcome::move_load_buffering_diagnostics_to_outcome(
+                        *terminal, item,
+                    );
                 moved = Some(item);
                 Ok::<_, (Box<TerminalRecord>, core::convert::Infallible)>(Box::new(terminal))
             }) {
                 Ok(record) => record,
                 Err((_, never)) => match never {},
             };
-            moved.map(Ok)
+            let outcome = moved.map(Ok);
+            if outcome
+                .as_ref()
+                .and_then(|outcome| outcome.as_ref().ok())
+                .is_some_and(|item| item.load_buffering_diagnostics().is_some())
+            {
+                if let Some(protocol) = record.protocol_check.as_mut() {
+                    protocol.load_buffering_diagnostics = Some(ProtocolDiagnosticSource::Outcome);
+                }
+            }
+            outcome
         }
         outcome => outcome,
     };
@@ -420,4 +439,77 @@ fn consume_prepared_record(
         Err((_, never)) => match never {},
     };
     (record, outcome, previous, output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analyze::AnalysisSettlement;
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_foundation::budget::{DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream};
+    use fsl_foundation::RequestIndex;
+    use fsl_replay::{IncompleteCause, TerminalValue};
+    use fsl_semantics::model::observation::AdmissionRecord;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    #[test]
+    fn cached_observation_admission_stops_keep_the_typed_finalizer_refusal() {
+        let index = RequestIndex::new(0);
+        let grant = fsl_foundation::budget::DiagnosticGrant {
+            retained_bytes: 0,
+            scalar_limits: fsl_replay::spine::default_accounting(0),
+            max_candidates: 0,
+        };
+        for incomplete in [false, true] {
+            let admission = AdmissionRecord {
+                catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                fields: BTreeMap::new(),
+                path: Vec::new(),
+                kernel: None,
+            };
+            let stop = if incomplete {
+                DiagnosticStop::AdmissionIncomplete(Box::new(admission))
+            } else {
+                DiagnosticStop::AdmissionRefused(Box::new(admission))
+            };
+            let cause = fsl_foundation::budget::DiagnosticCause::from_native(stop, None, &grant)
+                .expect("the fixture preserves its native admission stop");
+            let stream = DiagnosticWarningStream::Incomplete {
+                warnings: Vec::new(),
+                cause,
+                usage: DiagnosticUsage {
+                    work_units: 0,
+                    retained_bytes: 0,
+                },
+            };
+            let terminal = TerminalRecord::from_value(
+                index,
+                TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked),
+            );
+            let record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
+            let original = record
+                .try_map_terminal(|terminal| {
+                    let terminal = (*terminal)
+                        .try_map_load_buffering_diagnostics(|original| {
+                            assert!(original.is_none());
+                            Ok::<_, (Option<fsl_replay::RecordedDiagnosticStream>, ())>(Some(
+                                stream,
+                            ))
+                        })
+                        .expect("the typed cause takes the canonical terminal field");
+                    Ok::<_, (Box<_>, core::convert::Infallible)>(terminal)
+                })
+                .expect("the original terminal keeps its concrete diagnostic cause");
+            let refusal = finish_projected_native_protocol_record((original, None, None, None))
+                .expect_err("dynamic admission payloads require shared storage");
+            assert!(matches!(
+                refusal,
+                crate::analyze::AnalyzeRefusal::NativeProtocolDiagnostic(
+                    "stream-needs-shared-storage"
+                )
+            ));
+        }
+    }
 }

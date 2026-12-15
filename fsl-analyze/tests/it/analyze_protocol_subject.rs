@@ -338,12 +338,8 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
         (control_ws, control_path)
     };
     let (controlled_ws, controlled_path) = native_workspace("protocol-constraint-controls");
-    let controlled = native_with_search_controls(
-        &controlled_ws,
-        &controlled_path,
-        None,
-        Some(1024),
-    );
+    let controlled =
+        native_with_search_controls(&controlled_ws, &controlled_path, None, Some(1024));
     let accounting = &controlled["items"][0]["accounting"];
     assert!(accounting.get("constraint").is_some(), "{accounting}");
     assert_eq!(
@@ -351,9 +347,8 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
         "{accounting}"
     );
     assert_eq!(accounting["limits"]["max_store_buffer"], 2, "{accounting}");
-    let cancellation_slot = std::sync::Arc::new(std::sync::Mutex::new(
-        None::<filament_exact::Cancel>,
-    ));
+    let cancellation_slot =
+        std::sync::Arc::new(std::sync::Mutex::new(None::<filament_exact::Cancel>));
     let cancellation_polls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observer_slot = cancellation_slot.clone();
     let observed_polls = cancellation_polls.clone();
@@ -395,10 +390,11 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
     assert!(cancellation_polls.load(std::sync::atomic::Ordering::Relaxed) > 16);
     let cancelled_item = &cancelled_document["items"][0];
     assert_eq!(
-        cancelled_item["record"]["result"],
-        "incomplete",
+        cancelled_item["record"]["result"], "incomplete",
         "{cancelled_item}"
     );
+    assert_eq!(cancelled_item["record"]["cause"]["kind"], "cancelled");
+    assert_eq!(cancelled_item["record"]["cause"]["source"], "requested");
     let cancelled_accounting = &cancelled_item["accounting"];
     assert!(
         cancelled_accounting.get("constraint").is_some(),
@@ -406,12 +402,14 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
     );
     assert_eq!(cancelled_accounting["spill_memory_ceiling_bytes"], 1024);
     assert_eq!(cancelled_accounting["limits"]["max_states"], 10_000_000);
-    assert_eq!(cancelled_accounting["limits"]["max_transitions"], 100_000_000);
+    assert_eq!(
+        cancelled_accounting["limits"]["max_transitions"],
+        100_000_000
+    );
     assert_eq!(cancelled_accounting["limits"]["max_candidates"], 1_000_000);
     assert_eq!(cancelled_accounting["limits"]["max_messages"], 4);
     assert_eq!(
-        cancelled_item["load_buffering_diagnostics"]["cause"]["type"],
-        "cancelled",
+        cancelled_item["load_buffering_diagnostics"]["cause"]["type"], "cancelled",
         "diagnostic cancellation retains the verdict cancellation authority: {cancelled_item}"
     );
     assert_eq!(

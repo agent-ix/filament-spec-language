@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use filament_exact::Cancel;
-use fsl_analyze::analyze::document::Negotiate;
+use fsl_analyze::analyze::document::{Negotiate, SettledRun};
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_replay::OutcomeDocumentRead;
@@ -152,14 +152,22 @@ pub fn prove_with_providers_and_limits_and_certification(
             sources: sources.clone(),
         })
     })?;
-    let outcome = run
-        .read_outcome(&bytes)
-        .map_err(|error| prove_outcome_read_error(error, sources.clone()))?;
+    let outcome = read_prove_outcome(&run, &bytes, sources.clone())?;
     Ok(ProveResult {
         exit_code: run.exit_code,
         outcome,
         sources,
     })
+}
+
+#[implements("FSpec-FR-833-AC-20")]
+fn read_prove_outcome(
+    run: &SettledRun,
+    bytes: &[u8],
+    sources: crate::Sources,
+) -> Result<OutcomeDocumentRead, Box<RunError>> {
+    run.read_outcome(bytes)
+        .map_err(|error| prove_outcome_read_error(error, sources))
 }
 
 #[implements("FSpec-FR-833-AC-20")]
@@ -191,44 +199,6 @@ mod tests {
     use super::*;
     use fsl_replay::read_outcome_document;
     use ix_trace_rs::trace;
-
-    fn actual_missing_stream() -> fsl_replay::OutcomeReadError {
-        let document = serde_json::json!({
-            "format": "filament-outcome/1",
-            "operation": "prove",
-            "last_stage": "S4",
-            "category": "success",
-            "items": [{
-                "request_index": 7,
-                "category": "success",
-                "result": "proved",
-                "record": {"settled_by": "result", "result": "proved"},
-                "accounting": {"request_index": 7, "settled_by": "result"}
-            }],
-            "diagnostics": [], "artifacts": [], "result": null,
-            "registry": [], "aggregate": {"status": "complete", "gaps": []}
-        });
-        let bytes = serde_json::to_vec(&document).unwrap();
-        let grant = fsl_foundation::budget::DiagnosticGrant {
-            retained_bytes: 1_000_000,
-            scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
-            max_candidates: 1_000_000,
-        };
-        let items = [fsl_replay::DiagnosticItemContext {
-            request_index: fsl_foundation::RequestIndex::new(7),
-            applicable: true,
-            disposition_settled: false,
-        }];
-        fsl_replay::read_outcome_document_with_diagnostics(
-            &bytes,
-            fsl_replay::ReplayLimits::default(),
-            &fsl_replay::DiagnosticReadContext {
-                grant: Some(&grant),
-                items: &items,
-            },
-        )
-        .expect_err("an applicable Prove result with its stream removed is rejected")
-    }
 
     #[test]
     #[trace("FSpec-FR-833-AC-20")]
@@ -335,8 +305,19 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-833-AC-20")]
     fn a_prove_reread_keeps_missing_stream_index_and_writes_a_canonical_refusal() {
-        let read_error = actual_missing_stream();
-        let error = prove_outcome_read_error(read_error, crate::Sources::default());
+        let mut run = super::super::analyze::actual_missing_stream_prove_run();
+        assert_eq!(run.document["items"][0]["result"], "proved");
+        assert!(run.document["items"][0]
+            .get("load_buffering_diagnostics")
+            .is_some());
+        run.document["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("load_buffering_diagnostics");
+        let bytes = crate::outcome_format::settled_run_bytes(&run)
+            .expect("the mutated actual Prove run encodes canonically");
+        let error = read_prove_outcome(&run, &bytes, crate::Sources::default())
+            .expect_err("the final Prove reader rejects the missing native stream");
         assert!(matches!(
             error.cause,
             super::super::RunCause::AnalyzeOutcomeRead(
@@ -345,7 +326,7 @@ mod tests {
                         fsl_replay::DiagnosticReadError::MissingStream(index)
                     )
                 )
-            ) if index == fsl_foundation::RequestIndex::new(7)
+            ) if index == fsl_foundation::RequestIndex::new(0)
         ));
         assert_eq!(error.cause.code(), fsl_foundation::Code::InvalidResult);
         let document = error.outcome_document(fsl_replay::Operation::Prove);

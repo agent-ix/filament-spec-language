@@ -685,6 +685,12 @@ where
     fn unprepared(
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        _accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
         // Before successful construction, the native result is a refusal,
         // memory finding or typed stop, each of which carries no trace subject.
@@ -696,8 +702,14 @@ where
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         model: ModelSystem<'_>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
-        let output = self.unprepared(result);
+        let output = self.unprepared(result, accounting);
         drop(model);
         output
     }
@@ -937,8 +949,14 @@ where
     fn unprepared(
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
-        let record = self.main_record(result, None, None)?;
+        let record = self.main_record(result, None, accounting)?;
         Ok(super::diagnostics::consume_unprepared_protocol(
             record,
             self.session,
@@ -954,8 +972,14 @@ where
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         model: ModelSystem<'_>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
-        let record = self.main_record(result, None, None)?;
+        let record = self.main_record(result, None, accounting)?;
         Ok(super::diagnostics::consume_model_prepared_protocol(
             record,
             model,
@@ -972,8 +996,14 @@ where
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         preparation: fsl_eval::simulation::protocol::ProtocolPreparation<'_>,
         max_live_instances: u64,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
-        let record = self.main_record(result, None, None)?;
+        let record = self.main_record(result, None, accounting)?;
         Ok(super::diagnostics::consume_protocol_preparation(
             record,
             preparation,

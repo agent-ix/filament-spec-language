@@ -4230,8 +4230,19 @@ fn prove_reads_native_diagnostics_on_route(route: &str) {
     )
     .unwrap_or_else(|error| panic!("{route} validates its originally granted outcome: {error:?}"));
     let item = &result.outcome.items()[0];
+    assert_eq!(item["result"], "refuted", "{route}: {item}");
+    assert_eq!(item["category"], "violation", "{route}: {item}");
     assert_eq!(item["record"]["settled_by"], "result");
-    assert!(result.outcome.accounting(0).is_some());
+    let accounting = result
+        .outcome
+        .accounting(0)
+        .expect("the applicable result retains its accounting");
+    assert_eq!(accounting.request_index(), 0);
+    assert_eq!(
+        accounting.settled_by(),
+        fsl_replay::outcome::accounting::AccountingSettlement::Result
+    );
+    assert!(item["accounting"].is_object(), "{route}: {item}");
     let stream_value = if route == "package" {
         assert!(item.get("load_buffering_diagnostics").is_none());
         &item["record"]["load_buffering_diagnostics"]
@@ -4354,7 +4365,9 @@ fn source_protocol_items_read_cumulative_diagnostics_from_one_request_arena() {
                 assert_eq!(encoded["setting"], "accounting.work_units", "{encoded}");
                 assert_eq!(encoded["charge_point"], "graph.edge", "{encoded}");
                 assert_eq!(
-                    encoded["consumed"].as_str().and_then(|value| value.parse::<u64>().ok()),
+                    encoded["consumed"]
+                        .as_str()
+                        .and_then(|value| value.parse::<u64>().ok()),
                     Some(usage.work_units),
                     "typed cause and usage share the actual cumulative snapshot: {item}"
                 );
@@ -4454,14 +4467,22 @@ fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() 
 
     let source = analyze(&source_request);
     let package = package_run(&ws, &source_request);
-    assert_eq!(source.item(0), package.item(0));
+    assert_eq!(label(&source.item(0)), label(&package.item(0)));
     assert_eq!(source.exit, package.exit);
-    for run in [source, package] {
+    for (route, run) in [("source", source), ("package", package)] {
         let item = run.item(0);
         assert_eq!(label(&item), "proved", "{item}");
         assert_eq!(item["record"]["settled_by"], "result", "{item}");
+        let diagnostic_value = if route == "package" {
+            assert!(item.get("load_buffering_diagnostics").is_none());
+            &item["record"]["load_buffering_diagnostics"]
+        } else {
+            assert!(item.get("load_buffering_diagnostics").is_some());
+            assert!(item["record"].get("load_buffering_diagnostics").is_none());
+            &item["load_buffering_diagnostics"]
+        };
         let stream = serde_json::from_value::<fsl_replay::RecordedDiagnosticStream>(
-            item["load_buffering_diagnostics"].clone(),
+            diagnostic_value.clone(),
         )
         .unwrap_or_else(|error| {
             panic!("the native RA result item retains its stream: {error}: {item}")

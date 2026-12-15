@@ -63,63 +63,131 @@ pub(super) fn normalize_then_bind(
 mod composition_authoring_tests;
 
 #[cfg(test)]
-mod outcome_read_tests {
+pub(super) mod outcome_read_tests {
     use super::*;
-    use fsl_foundation::budget::DiagnosticGrant;
     use fsl_foundation::RequestIndex;
-    use fsl_replay::{
-        DiagnosticItemContext, DiagnosticReadContext, DiagnosticReadError, OutcomeReadError,
-        ReplayLimits,
-    };
+    use fsl_replay::{DiagnosticReadError, OutcomeReadError};
     use ix_trace_rs::trace;
 
-    fn actual_missing_stream() -> OutcomeReadError {
-        let document = serde_json::json!({
-            "format": "filament-outcome/1",
-            "operation": "analyze",
-            "last_stage": "S4",
-            "category": "success",
-            "items": [{
-                "request_index": 4,
-                "category": "success",
-                "result": "proved",
-                "record": {"settled_by": "result", "result": "proved"},
-                "accounting": {"request_index": 4, "settled_by": "result"}
-            }],
-            "diagnostics": [], "artifacts": [], "result": null,
-            "registry": [], "aggregate": {"status": "complete", "gaps": []}
-        });
-        let bytes = serde_json::to_vec(&document).unwrap();
+    struct NativeOnly;
+
+    impl fsl_analyze::analyze::document::Negotiate for NativeOnly {
+        fn negotiate(
+            &self,
+            item: &fsl_analyze::analyze::ClaimItem,
+            candidates: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ) {
+            if item.kind != filament_checked::model::capability::Capability::TemporalSatisfaction {
+                return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
+            }
+            let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
+                panic!("the native temporal claim has a candidate");
+            };
+            let [candidate] = set.candidates() else {
+                panic!("the native temporal claim has one candidate");
+            };
+            (
+                fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
+                None,
+            )
+        }
+    }
+
+    pub(crate) fn actual_missing_stream_run() -> fsl_analyze::analyze::document::SettledRun {
+        use fsl_analyze::provider::ProviderOptions;
+        use fsl_foundation::budget::DiagnosticGrant;
+        use serde_json::json;
+        use std::fs;
+
+        const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
+            profile values = \"filament.value.complete/v1\";\n\
+            profile paths = \"filament.temporal.infinite-trace/v1\";\n\
+            profile protocols = \"filament.protocol.finite-global/v1\";\n\
+            model Queue = \"test/counter\";\n\
+            protocol P using protocols over (q: Queue::Counter) on origin {\n\
+              role c on Queue::Counter;\n\
+              run parallel Both {\n\
+                branch left sequence Left { }\n\
+                branch right sequence Right { }\n\
+              } join all [left, right];\n\
+              finish Done as (d: Boolean) { d };\n\
+            }\n\
+            temporal WithinCapacity using paths over (q: Queue::Counter) clock \"model-steps\" on origin {\n\
+              always holds(q.value <= 3)\n\
+            }\n";
+        let directory = tempfile::tempdir().expect("temporary prove workspace");
+        fs::write(directory.path().join("workflow.fsl"), SOURCE).unwrap();
+        fs::write(
+            directory.path().join("counter.json"),
+            include_bytes!("../../../tests/fixtures/cli-contract/counter.semantic-ir.json"),
+        )
+        .unwrap();
+        let model = json!({"format":"semantic-ir/2.0.0","source":{"file":"counter.json",
+            "authority":"contracts","identity":"counter-reference",
+            "document":"CounterInput","formal_revision":1}});
+        let source = json!({"file":"workflow.fsl","authority":"contracts","identity":"qsl-4546-run",
+            "document":"ProveWorkflow","formal_revision":1});
+        let snapshot = json!({"format":"filament.state.snapshot/v1",
+            "identity":{"authority":"contracts","identity":"queue-start"},
+            "observation":"current","model":{"identity":"test/counter"},
+            "anchor":{"kind":"initialization","name":"queue-start"},
+            "populations":[{"population":"ix://test/counter/counters","complete":true,
+                "objects":[{"key":"queue-east","type":"ix://test/counter/Counter",
+                    "fields":{"value":{"integer":"0"}}}]}]});
+        fs::write(directory.path().join("start.json"), snapshot.to_string()).unwrap();
         let grant = DiagnosticGrant {
             retained_bytes: 1_000_000,
             scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
             max_candidates: 1_000_000,
         };
-        let items = [DiagnosticItemContext {
-            request_index: RequestIndex::new(4),
-            applicable: true,
-            disposition_settled: false,
-        }];
-        fsl_replay::read_outcome_document_with_diagnostics(
-            &bytes,
-            ReplayLimits::default(),
-            &DiagnosticReadContext {
-                grant: Some(&grant),
-                items: &items,
-            },
+        let request = json!({"format":"native-prove/1","request":{
+            "models":[model],"documents":[{"file":"start.json"}],
+            "program":{"source":source},
+            "subject":{"protocol":{"protocol":"P",
+                "over":{"reference":{"population":"ix://test/counter/counters","key":"queue-east"}},
+                "roles":{"c":{"type":"model-binding","selection":"test/counter"}}}},
+            "memory":[{"parallel":"P::Both","model":"ra"}],
+            "items":[{"claim":"WithinCapacity"}],
+            "diagnostics":{"load_buffering":grant}
+        }});
+        let path = directory.path().join("prove.json");
+        fs::write(&path, request.to_string()).unwrap();
+        let (run, _) = super::super::run_prove(
+            &path,
+            crate::command::RunLimits::default(),
+            &crate::command::CommandLimits::prove(),
+            &NativeOnly,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &filament_exact::Cancel::new(),
+            None,
         )
-        .expect_err("an applicable native result with its stream removed is rejected")
+        .expect("the source Prove request settles through production intake");
+        run
     }
 
     #[test]
     #[trace("FSpec-FR-833-AC-20")]
     fn normalize_keeps_the_typed_missing_stream_from_an_applicable_result() {
-        let error = outcome_read_error(actual_missing_stream());
+        let mut run = actual_missing_stream_run();
+        assert_eq!(run.document["items"][0]["result"], "proved", "{}", run.document);
+        assert!(run.document["items"][0].get("load_buffering_diagnostics").is_some());
+        run.document["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("load_buffering_diagnostics");
+        let error = match normalize(run) {
+            Err(error) => error,
+            Ok(_) => panic!("the real applicable run lost its stream"),
+        };
         assert!(matches!(
             error,
             fsl_analyze::analyze::document::AnalyzeDocumentError::OutcomeRead(
                 OutcomeReadError::Diagnostics(DiagnosticReadError::MissingStream(index))
-            ) if index == RequestIndex::new(4)
+            ) if index == RequestIndex::new(0)
         ));
     }
 }
