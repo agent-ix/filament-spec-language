@@ -648,7 +648,7 @@ fn execute(
             {
                 let document = fsl_foundation::unique_json::read(bytes)
                     .map_err(|message| Failure::decode("/input/files", message))?;
-                if specialized_run::selects(&document) {
+                if specialized_run::selects(&document) || crate::lowering_run_input::selects(&document) {
                     return specialized_run::execute(inputs, file, bytes, overrides, analysis);
                 }
                 native_run::execute(inputs, file, bytes, overrides)

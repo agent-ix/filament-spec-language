@@ -105,6 +105,7 @@ pub(super) fn build(
     let invalid = || UnbuildableCause::InvalidCall(path.to_owned());
     if crate::runtime_owner_input::selects(&document)
         || crate::specialized_run_input::admits_subset(&document)
+        || crate::lowering_run_input::admits_subset(&document)
     {
         return Ok(NativeCase::NotSelected);
     }
