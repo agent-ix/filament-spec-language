@@ -429,7 +429,7 @@ fn value_check_negotiates_value_validity_without_generation_inputs() {
 #[trace("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 fn a_bounded_plan_cannot_enumerate_an_induction_through_a_named_value_checker() {
     let world = value_world_with(
-        "predicate Subject using v(x: Integer): Boolean { true }
+        "predicate Subject using v(x: Integer): Boolean { x = x }
          predicate Base using v(x: Integer): Boolean { true }
          predicate Step using v(x: Integer, y: Integer): Boolean { false }
          function Rank using v(x: Integer): Integer pure { 0 }
