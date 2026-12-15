@@ -267,6 +267,7 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// The original clause admission, accounting, cancellation or storage refusal.
     #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn prepare_clause_letters_with_meter<'s>(
         &'s self,
         node: &'s CheckedTemporalClauseNode,
