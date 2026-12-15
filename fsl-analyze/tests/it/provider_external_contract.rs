@@ -203,6 +203,7 @@ enum PluginFactory {
     Failed,
     FailedWithDiagnostic { message: String },
     Diagnostic { message: String },
+    NoInstanceInconclusive,
     ResultRefusal { spelling: String },
     EntryRefusal { feature: String },
 }
@@ -228,6 +229,10 @@ impl PluginFactory {
             Self::Diagnostic { message } => {
                 ProviderPluginInput::Diagnostic(Box::new(invalid_runtime_diagnostic(message)))
             }
+            Self::NoInstanceInconclusive => ProviderPluginInput::Terminal {
+                value: Box::new(TerminalValue::Inconclusive(InconclusiveCause::NoInstance)),
+                diagnostic: None,
+            },
             Self::ResultRefusal { spelling } => ProviderPluginInput::ResultRefusal {
                 refusal: fsl_replay::read_plugin_inconclusive_cause(&serde_json::json!({
                     "type": spelling,
@@ -1223,6 +1228,104 @@ fn plugin_result_refusals_keep_the_owner_readers_typed_diagnostic() {
             .as_str()
             .is_some_and(|message| message.contains(spelling)));
     }
+}
+
+/// A plugin cause admitted by FR-290-AC-8 remains its native terminal through
+/// the shared external-provider settlement path.
+#[trace("FR-290-AC-8", "FR-281-AC-27")]
+#[test]
+fn plugin_no_instance_inconclusive_keeps_the_owner_cause() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let engines = engines_for(
+        Box::new(SequenceProvider {
+            answers: vec![(
+                ProviderVerdict::Unknown,
+                Some(PluginFactory::NoInstanceInconclusive),
+            )],
+        }),
+        false,
+        ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+    );
+    let (outcome, served) = both_entries(
+        &fixture,
+        &engines,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+    );
+
+    assert_eq!(outcome.records.len(), 1);
+    assert!(matches!(
+        outcome.records[0].value(),
+        TerminalValue::Inconclusive(InconclusiveCause::NoInstance)
+    ));
+    assert_same_terminal_records(&outcome.records, &served.records);
+}
+
+/// A result-array offset is not the provider-local request position. The first
+/// answer has no result and remains on its existing unknown path; the second
+/// item's refusal points to result-array element zero.
+#[trace("FR-290-AC-11", "FR-281-AC-27", "FR-968-AC-5")]
+#[test]
+fn sparse_plugin_result_refusal_keeps_array_offset_and_other_item() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let engines = engines_for(
+        Box::new(SequenceProvider {
+            answers: vec![
+                (ProviderVerdict::Unknown, None),
+                (
+                    ProviderVerdict::Unknown,
+                    Some(PluginFactory::ResultRefusal {
+                        spelling: "replay-parity".to_owned(),
+                    }),
+                ),
+            ],
+        }),
+        false,
+        ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+    );
+    let extent = ExtentClassification::Unbounded {
+        finite_bound_available: false,
+    };
+    let (mut outcome, served) = both_entries_with_items(
+        &fixture,
+        &engines,
+        extent,
+        false,
+        vec![
+            fixture.item_at(&engines, extent, RequestIndex::new(7)),
+            fixture.item_at(&engines, extent, RequestIndex::new(8)),
+        ],
+    );
+
+    assert_same_terminal_records(&outcome.records, &served.records);
+    assert!(matches!(
+        outcome.records[0].value(),
+        TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
+    ));
+    assert!(matches!(outcome.records[1].value(), TerminalValue::Failed));
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(outcome.diagnostics[0].0, RequestIndex::new(8));
+    let message = outcome.diagnostics[0].1.message();
+    assert!(message.contains("result item 0"), "{message}");
+    assert!(message.contains("/cause/type"), "{message}");
+
+    let document: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &outcome.document().expect("analyze document"),
+        )
+        .expect("document writes"),
+    )
+    .expect("document serializes");
+    assert_eq!(document["diagnostics"].as_array().map(Vec::len), Some(1));
+    assert_eq!(document["diagnostics"][0]["code"], "invalid_result");
+    assert_eq!(document["diagnostics"][0]["cause"], "unknown-cause");
+    assert!(document["diagnostics"][0]["message"]
+        .as_str()
+        .is_some_and(|message| message.contains("/cause/type")));
 }
 
 /// FR-281-AC-27: free-form provider detail changes only the diagnostic, never
