@@ -220,7 +220,7 @@ fn replay_limits() {
 /// Exercise the recording evaluator with a temporal requirement over the
 /// recovery sample. A malformed observation must stop at recording intake.
 #[test]
-#[trace("FR-895-AC-53", "FR-283-AC-13")]
+#[trace("FR-895-AC-53")]
 fn recording_requirement_limits() {
     use fsl_foundation::{AccountingSetting, SettingName};
     let case = Case::new();
@@ -273,6 +273,14 @@ fn recording_requirement_limits() {
         );
     case.write("program.fsl", live.as_bytes());
     let profile = analyze(&path, Phase::Control);
+    let detail = &profile.value["items"][0]["record"]["diagnostic"]["detail"]["detail"];
+    assert!(
+        detail
+            .as_str()
+            .is_some_and(|text| text.contains("Recovered")),
+        "{}",
+        profile.value
+    );
     case.write("program.fsl", source.as_bytes());
     let mut recording: Value =
         serde_json::from_slice(&std::fs::read(case.path("recording.json")).unwrap()).unwrap();
