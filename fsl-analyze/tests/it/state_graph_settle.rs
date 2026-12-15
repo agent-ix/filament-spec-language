@@ -1297,7 +1297,7 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
             classes: vec![vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]],
         });
 
-    let symmetric_result: fsl_analyze::model_check::graph_settlement::SettledStateGraphRun =
+    let symmetric_result: fsl_analyze::model_check::SettledStateGraphRun =
         symmetric
             .settle_requested_graph(symmetric_request, &mut graph_output_owner, &Cancel::new())
             .expect("symmetry engine and settlement complete");
