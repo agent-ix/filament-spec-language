@@ -3812,6 +3812,70 @@ fn step_profile_plan_tails_preserve_certificate_demotion_and_named_limits() {
     }
 }
 
+/// A natively valid, independently certified one-step candidate still fails
+/// replay when the requested policy excludes its post-state.
+#[test]
+fn step_profile_plan_tails_reject_a_policy_breaking_reported_candidate() {
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+
+    for profile in [model_world::INFINITE, model_world::BOUNDED] {
+        let world = native_plan_world_with_profile(
+            POLICY_DIAMOND_MODEL,
+            "type Lengths = Int[1,1]; synthesis Reach using t grammar M::Counter domain Lengths maximize Reach.final.number satisfies { true };",
+            profile,
+            &[model_world::Clause { activation: "on origin", formula: "always[0,4] holds(c.number != 2)" }],
+            &[("c", json!({"number":{"integer":"0"}}))],
+        );
+        let system = world_system(&world);
+        let synthesis = &world.package.checker_record().syntheses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
+        let mut unrestricted =
+            CheckedPlanReader::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
+        let candidate = search_source(
+            &world,
+            &system,
+            &mut unrestricted,
+            PlanSearchRequest {
+                lengths: PlanLengths::new(1, 1).unwrap(),
+                limits: PlanSearchLimits::default(),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(candidate.status, PlanStatus::Optimal);
+        assert!(candidate.certified);
+        assert_eq!(candidate.objective, Some(integer(2)));
+        let steps = candidate
+            .plan
+            .expect("the unrestricted candidate replays")
+            .steps;
+        assert_eq!(steps.len(), 1);
+        let fault = PlanFault::ReportPlan(steps);
+        let mut restricted =
+            CheckedPlanReader::new(&world.package, synthesis, &system, vec![node], UNLIMITED)
+                .unwrap();
+        let error = search_source_with(
+            &world,
+            &system,
+            &mut restricted,
+            vec![node],
+            UNLIMITED,
+            PlanSearchRequest {
+                lengths: PlanLengths::new(1, 1).unwrap(),
+                limits: PlanSearchLimits::default(),
+                cancel: &Cancel::new(),
+                fault: Some(&fault),
+            },
+        )
+        .expect_err("the requested policy rejects the substituted candidate");
+        assert!(
+            matches!(error, PlanSearchError::ReplayRejected(_)),
+            "{error:?}"
+        );
+    }
+}
+
 fn policy_diamond_world(formula: &str, unit_contracts: bool) -> World {
     let contracts = if unit_contracts {
         POLICY_DIAMOND_CONTRACTS
