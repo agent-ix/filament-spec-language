@@ -5,7 +5,7 @@ use filament_checked::node::{Arithmetic, CheckedNode, NodeKind, Visit};
 use filament_checked::CheckedBody;
 use filament_exact::{NodeKey, Value, ValueType};
 
-use super::node_source::NodeSource;
+use super::plan_nodes::PlanNode;
 use ix_trace_rs::implements;
 
 /// Whether an original checked body reads a field of this exact plan record.
@@ -25,7 +25,7 @@ pub fn plan_step_sum_node(root: CheckedNode<'_>) -> CheckedNode<'_> {
     step_sum_node(root)
 }
 
-pub(super) fn reads_field<'a, N: NodeSource<'a>>(root: N, record: &NodeKey, field: &str) -> bool {
+pub fn reads_field<'a, N: PlanNode<'a>>(root: N, record: &NodeKey, field: &str) -> bool {
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         if matches!(node.kind(), NodeKind::Field { field: read, .. }
@@ -39,7 +39,7 @@ pub(super) fn reads_field<'a, N: NodeSource<'a>>(root: N, record: &NodeKey, fiel
 }
 
 #[implements("FSpec-FR-802-AC-7")]
-pub(super) fn is_step_sum<'a, N: NodeSource<'a>>(root: N, plan: &NodeKey) -> bool {
+pub fn is_step_sum<'a, N: PlanNode<'a>>(root: N, plan: &NodeKey) -> bool {
     let root = step_sum_node(root);
     if !matches!(
         root.value_type(),
@@ -82,7 +82,7 @@ pub(super) fn is_step_sum<'a, N: NodeSource<'a>>(root: N, plan: &NodeKey) -> boo
 }
 
 #[implements("FSpec-FR-802-AC-7")]
-pub(super) fn step_sum_node<'a, N: NodeSource<'a>>(root: N) -> N {
+pub fn step_sum_node<'a, N: PlanNode<'a>>(root: N) -> N {
     let (left, right) = match root.kind() {
         NodeKind::Arithmetic(Arithmetic::Add, left, right)
         | NodeKind::Rational {
@@ -114,7 +114,7 @@ pub(super) fn step_sum_node<'a, N: NodeSource<'a>>(root: N) -> N {
 }
 
 #[implements("FSpec-FR-802-AC-7")]
-fn constant_offset<'a, N: NodeSource<'a>>(mut node: N) -> bool {
+fn constant_offset<'a, N: PlanNode<'a>>(mut node: N) -> bool {
     loop {
         match node.kind() {
             NodeKind::Literal(literal) => {
