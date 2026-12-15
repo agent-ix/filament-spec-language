@@ -393,6 +393,14 @@ pub fn replay_global_conformance(
     request: &GlobalConformanceRequest<'_, '_>,
     payload: &TemporalCounterexample<ProtocolTransition>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    replay_original_global(request, payload)
+        .map_err(|error| original_cancellation(request.cancel, error))
+}
+
+fn replay_original_global(
+    request: &GlobalConformanceRequest<'_, '_>,
+    payload: &TemporalCounterexample<ProtocolTransition>,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     request.bind()?;
     if payload
         .over_binding
@@ -448,7 +456,6 @@ pub fn replay_global_conformance(
             )
         }
     }
-    .map_err(|error| original_cancellation(request.cancel, error))
 }
 
 #[implements("FR-991-AC-5")]

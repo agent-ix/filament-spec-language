@@ -68,11 +68,13 @@ fn witness(
 #[test]
 #[trace("FR-991-AC-5", "FR-1051-AC-43")]
 fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_both_routes() {
-    let case = pending_case();
+    let case = Case::new(&pending_case().body, &[0, 0]);
     let selected = selection(&case);
     let foreign = Case::new(
-        &(contracts("self.v = 0") + &protocol("Other", "", "sequence Main { }", "d")),
-        &[0],
+        &case
+            .body
+            .replace("protocol P using", "protocol Other using"),
+        &[0, 0],
     );
     crate::package_protocol_forms::with_routes(
         &case.checked,
@@ -160,7 +162,15 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                 )
                 .is_err());
                 let mut other_instance = certificate.subject.clone();
-                other_instance.over.key = "other-instance".to_owned();
+                other_instance.over.key = route
+                    .model
+                    .simulation
+                    .universes
+                    .iter()
+                    .find(|universe| universe.population == route.over.population)
+                    .and_then(|universe| universe.keys.iter().find(|key| *key != &route.over.key))
+                    .expect("the other instance is genuinely in the original admitted universe")
+                    .clone();
                 request.subject = &other_instance;
                 assert!(replay_counterexample(
                     ConformanceReplaySelection::Protocol(&request),
@@ -240,9 +250,11 @@ fn diagnostic_global_replay_keeps_send_shape_and_untimed_delay_positions_on_both
                 shape.prefix[send].transition =
                     shape.prefix[send].transition.clone().carrying(None);
                 let mut delay = original.clone();
-                delay.prefix[send].delay = Some(filament_exact::Rational::from_integer(0.into()));
+                delay.prefix[send].delay =
+                    Some(filament_exact::Rational::from_integer(0_i64.into()));
                 let mut final_delay = original;
-                final_delay.final_delay = Some(filament_exact::Rational::from_integer(0.into()));
+                final_delay.final_delay =
+                    Some(filament_exact::Rational::from_integer(0_i64.into()));
                 for (payload, position) in [
                     (shape, Some(send)),
                     (delay, Some(send)),
@@ -307,9 +319,12 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
                 ] {
                     let cancelled = Cancel::new();
                     cancelled.cancel(cause);
-                    request.cancel = &cancelled;
+                    let cancelled_request = GlobalConformanceRequest {
+                        cancel: &cancelled,
+                        ..request
+                    };
                     let refusal = replay_counterexample(
-                        ConformanceReplaySelection::Protocol(&request),
+                        ConformanceReplaySelection::Protocol(&cancelled_request),
                         &payload,
                     )
                     .expect_err("the original handle remains interrupted");
@@ -321,7 +336,6 @@ fn diagnostic_global_replay_preserves_original_cancellation_and_byte_ceiling_on_
                             filament_exact::CancelCause::Deadline => "deadline",
                         }
                     );
-                    request.cancel = &original_cancel;
                 }
             }
         },
@@ -539,6 +553,34 @@ fn every_original_pending_scan_poll_retains_its_cancel_cause_on_both_routes() {
                         &ConformanceCounterexample::Protocol(evidence.clone()),
                     )
                     .expect_err("the same original cancellation remains latched at replay");
+                    assert_eq!(refusal.code().code(), "cancelled");
+                    assert_eq!(refusal.catalog_fields().unwrap()["source"], "requested");
+                }
+                let (live, replay_polls) =
+                    crate::protocol_projection::cancel_after_polls(usize::MAX);
+                let live_request = request(&checked.subject, &selected, &limits, &live);
+                let evidence = ConformanceCounterexample::Protocol(evidence);
+                assert!(matches!(
+                    replay_counterexample(
+                        ConformanceReplaySelection::Protocol(&live_request),
+                        &evidence
+                    ),
+                    Ok(ConformanceReplay::Reproduced)
+                ));
+                let complete_replay_polls = replay_polls.load(Ordering::Relaxed);
+                assert!(complete_replay_polls > 1);
+                for threshold in 1..=complete_replay_polls {
+                    let (cancel, observed) =
+                        crate::protocol_projection::cancel_after_polls(threshold);
+                    let replay_request = request(&checked.subject, &selected, &limits, &cancel);
+                    let refusal = replay_counterexample(
+                        ConformanceReplaySelection::Protocol(&replay_request),
+                        &evidence,
+                    )
+                    .expect_err(
+                        "each original reconstruction or native replay poll preserves interruption",
+                    );
+                    assert!(observed.load(Ordering::Relaxed) >= threshold);
                     assert_eq!(refusal.code().code(), "cancelled");
                     assert_eq!(refusal.catalog_fields().unwrap()["source"], "requested");
                 }
