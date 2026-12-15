@@ -6474,6 +6474,95 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    #[trace("FR-060-AC-10", "FR-060-AC-11")]
+    fn qsl4755_review_fnd001_support_and_arm_syntax_is_test_only() {
+        let root = workspace_use_fixture("#[cfg(feature = \"test-support\")] fn support() { provider::inline_only(); } #[cfg(feature = \"test-support\")] mod support_file; fn run(n: usize) { match n { #[cfg(test)] 0 => provider::arm_only(), _ => provider::shipped() } } fn inspect(_: provider::Cause) {}", "");
+        fs::write(root.path().join("consumer/src/support_file.rs"), "fn call() { provider::file_only(); }").unwrap();
+        fs::write(root.path().join("provider/src/lib.rs"), "pub fn inline_only() {} pub fn file_only() {} pub fn arm_only() {} pub fn shipped() {} pub enum Cause { Dormant } #[cfg(feature = \"test-support\")] fn helper() -> Cause { Cause::Dormant }").unwrap();
+        let scan = scan_public_surface(root.path()).unwrap();
+        for path in ["inline_only", "file_only", "arm_only"] {
+            let key = ApiKey { package: "provider".into(), kind: "function".into(), path: path.into() };
+            assert!(scan.unused.contains_key(&key), "test-only {path} must remain reported");
+            assert_eq!(scan.unused[&key], super::TEST_ONLY_REASON, "test reference retained for {path}");
+        }
+        assert!(scan.unused.contains_key(&ApiKey { package: "provider".into(), kind: "variant".into(), path: "Cause::Dormant".into() }), "support helper cannot construct a shipped variant");
+        assert!(!scan.unused.contains_key(&ApiKey { package: "provider".into(), kind: "function".into(), path: "shipped".into() }));
+    }
+
+    #[test]
+    #[trace("FR-060-AC-10", "FR-060-AC-11")]
+    fn qsl4755_review_fnd002_reachable_src_tests_and_orphans() {
+        for gated in [true, false] {
+            let root = workspace_use_fixture("#[cfg(test)] mod tests;", "");
+            fs::create_dir_all(root.path().join("consumer/src/tests")).unwrap();
+            fs::write(root.path().join("consumer/src/tests/mod.rs"), "fn call() { provider::fixture(); }").unwrap();
+            fs::write(root.path().join("consumer/src/tests/orphan.rs"), "fn call() { provider::orphan(); }").unwrap();
+            fs::write(root.path().join("provider/src/lib.rs"), format!("{} pub fn fixture() {{}} #[cfg(feature = \"test-support\")] pub fn orphan() {{}}", if gated { "#[cfg(feature = \"test-support\")]" } else { "" })).unwrap();
+            let scan = scan_public_surface(root.path()).unwrap();
+            let key = ApiKey { package: "provider".into(), kind: "function".into(), path: "fixture".into() };
+            assert_eq!(scan.unused.contains_key(&key), !gated, "reachable src/tests use, gated={gated}");
+            assert!(scan.unused.contains_key(&ApiKey { path: "orphan".into(), ..key }), "unmounted sibling never qualifies");
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_review_fnd003_block_local_enum_cannot_credit_public_variant() {
+        for (construction, used) in [("Cause::Dormant", false), ("crate::Cause::Dormant", true)] {
+            let root = workspace_use_fixture("fn inspect(_: provider::Cause) {}", "");
+            fs::write(root.path().join("provider/src/lib.rs"), format!("pub enum Cause {{ Dormant }} fn unrelated() {{ enum Cause {{ Dormant }} let _ = {construction}; }}")).unwrap();
+            let scan = scan_public_surface(root.path()).unwrap();
+            assert_eq!(scan.unused.contains_key(&ApiKey { package: "provider".into(), kind: "variant".into(), path: "Cause::Dormant".into() }), !used, "local shadowing for {construction}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_review_fnd004_std_rename_is_not_vector_identity() {
+        for (import, ty, used) in [("use std::slice::Chunks as Vec;", "Vec<'_, provider::Element>", false), ("use std::vec::Vec;", "Vec<provider::Element>", true)] {
+            let root = workspace_use_fixture(&format!("{import} fn scan(xs: {ty}) {{ for row in xs {{ let _ = row.len(); }} }}"), "");
+            fs::write(root.path().join("provider/src/lib.rs"), "pub struct Element; impl Element { pub fn len(&self) -> usize { 0 } }").unwrap();
+            let scan = scan_public_surface(root.path()).unwrap();
+            assert_eq!(scan.unused.contains_key(&ApiKey { package: "provider".into(), kind: "method".into(), path: "Element::len".into() }), !used, "exact Vec identity for {import}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_review_fnd005_excluded_tool_tests_do_not_qualify() {
+        for included in [false, true] {
+            let root = workspace_use_fixture("", "");
+            fs::write(root.path().join("Cargo.toml"), if included { "[workspace]\nmembers=[\"provider\",\"consumer\",\"tools/decoy\"]\nresolver=\"2\"\n" } else { "[workspace]\nmembers=[\"provider\",\"consumer\"]\nexclude=[\"tools/decoy\"]\nresolver=\"2\"\n" }).unwrap();
+            fs::create_dir_all(root.path().join("tools/decoy/tests")).unwrap();
+            fs::write(root.path().join("tools/decoy/Cargo.toml"), "[package]\nname=\"decoy\"\nversion=\"0.1.0\"\n[dev-dependencies]\nprovider={path=\"../../provider\",features=[\"test-support\"]}\n").unwrap();
+            fs::write(root.path().join("tools/decoy/tests/probe.rs"), "fn call() { provider::support(); }").unwrap();
+            fs::write(root.path().join("provider/src/lib.rs"), "#[cfg(feature=\"test-support\")] pub fn support() {}").unwrap();
+            let scan = scan_public_surface(root.path()).unwrap();
+            assert_eq!(scan.unused.contains_key(&ApiKey { package: "provider".into(), kind: "function".into(), path: "support".into() }), !included, "workspace tool membership included={included}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_review_fnd006_frozen_inventory_refuses_growth_and_substitution() {
+        for replacement in ["pub struct Original; pub struct Fresh;", "pub struct Replacement;"] {
+            let root = workspace_use_fixture("", "");
+            fs::write(root.path().join("provider/src/lib.rs"), "pub struct Original;").unwrap();
+            let metadata = root.path().join("tools/arch-lint");
+            fs::create_dir_all(&metadata).unwrap();
+            fs::write(metadata.join("public-surface.baseline"), "").unwrap();
+            fs::write(metadata.join("public-surface.origin"), "").unwrap();
+            super::refreeze(root.path()).unwrap();
+            let before = fs::read(metadata.join("public-surface.baseline")).unwrap();
+            let origin = fs::read(metadata.join("public-surface.origin")).unwrap();
+            fs::write(root.path().join("provider/src/lib.rs"), replacement).unwrap();
+            assert!(super::refreeze(root.path()).is_err(), "changed frozen inventory refused: {replacement}");
+            assert_eq!(fs::read(metadata.join("public-surface.baseline")).unwrap(), before);
+            assert_eq!(fs::read(metadata.join("public-surface.origin")).unwrap(), origin);
+        }
+    }
+
+    #[test]
     #[trace("FR-060-AC-11")]
     fn corrected_refreeze_uses_one_inventory_and_preserves_provenance_idempotently() {
         let root = workspace_use_fixture(
