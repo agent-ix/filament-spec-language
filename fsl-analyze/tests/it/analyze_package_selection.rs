@@ -281,6 +281,40 @@ fn an_unknown_claim_over_a_package_settles_unknown_claim() {
     assert_eq!(run.exit, 20);
 }
 
+/// The same unpublished option prevents either request from being echoed.
+/// Only the inferred temporal capability has an activation scope.
+#[trace("FR-622-AC-3", "FSpec-FR-521-AC-2", "FR-850-AC-2")]
+#[test]
+fn unknown_option_preserves_the_resolved_claim_scope_on_both_routes() {
+    let ws = Workspace::new("package-option-axes");
+    let items = json!([
+        {"claim": "Bounded", "backend": "en-1", "options": {"alpha": "2"}},
+        {"claim": "CanInc", "kind": "operation-contract",
+            "backend": "en-1", "options": {"alpha": "2"}}
+    ]);
+    let source = analyze(&counter_request(&ws, &bounded(), items.clone()));
+    let (members, _) = package_request(&ws, &bounded(), items);
+    let package = analyze_members(&ws, "analyze-option.json", &members);
+    for run in [&source, &package] {
+        let temporal = run.item(0);
+        let contract = run.item(1);
+        for item in [&temporal, &contract] {
+            assert_eq!(
+                item["record"]["diagnostic"]["cause"], "unknown-option",
+                "{item}"
+            );
+            assert!(item["request"].is_null(), "{item}");
+        }
+        assert_eq!(
+            temporal["axes"],
+            json!({"activation": "unavailable", "execution": null,
+                "truth": null, "settlement": "unavailable"}),
+            "{temporal}"
+        );
+        assert!(contract.get("axes").is_none(), "{contract}");
+    }
+}
+
 /// FR-940-AC-1 and AC-3: the package route's `BarePackage` reads the same
 /// facts through `AnalysisView` as the source route's `AdmittedPackageRead`
 /// of the compiled package, so a `package` request is no longer

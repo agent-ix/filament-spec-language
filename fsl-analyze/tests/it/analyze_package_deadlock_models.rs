@@ -196,6 +196,36 @@ fn a_deadlock_free_model_of_two_proves_as_the_source_route() {
     assert_equal(&source, &package);
 }
 
+/// Reading both models leaves no anchor for the temporal claim. Resolution
+/// settles it before negotiation, so there is no echoed request to supply scope.
+#[trace("FR-124-AC-12", "FR-850-AC-2", "FR-622-AC-3", "FSpec-FR-521-AC-2")]
+#[test]
+fn a_settled_unsupported_temporal_item_carries_unavailable_axes() {
+    let (source, package) = both_routes(
+        "package-derived-unsupported-axes",
+        Vault::Terminal,
+        Reads::Both,
+        "",
+        &json!([deadlock_item(PACKAGE)]),
+    );
+    for run in [&source, &package] {
+        let item = run.item(0);
+        assert_eq!(label(&item), "unsupported", "{item}");
+        assert_eq!(
+            item["record"]["diagnostic"]["cause"], "unsupported-requested-capability",
+            "{item}"
+        );
+        assert!(item["request"].is_null(), "{item}");
+        assert_eq!(
+            item["axes"],
+            json!({"activation": "unavailable", "execution": null,
+                "truth": null, "settlement": "unavailable"}),
+            "{item}"
+        );
+    }
+    assert_equal(&source, &package);
+}
+
 /// FR-124-AC-12, FSpec FR-368-AC-22: a subject that reads both models has no
 /// anchor, so its item settles `unsupported` on both routes with equal results,
 /// and the items beside it settle as they do.
@@ -650,6 +680,7 @@ fn untimed_derived_kinds_settle_inapplicable_as_the_source_route() {
 /// `invalid-request` before the anchor or the kind is considered, on both routes.
 #[trace("TC-519", "FR-124-AC-12")]
 #[trace("TC-2410", "FR-850-AC-2")]
+#[trace("FSpec-FR-521-AC-2")]
 #[test]
 fn a_derived_item_with_max_depth_is_invalid_before_kind_as_the_source_route() {
     let mut item = derived_item(PACKAGE, "time-lock-freedom");
@@ -666,6 +697,11 @@ fn a_derived_item_with_max_depth_is_invalid_before_kind_as_the_source_route() {
         "invalid-value",
         "{}",
         source.document()
+    );
+    assert_eq!(
+        source.item(0)["axes"],
+        json!({"activation": "unavailable", "execution": null,
+            "truth": null, "settlement": "unavailable"})
     );
     assert_equal(&source, &package);
 }
