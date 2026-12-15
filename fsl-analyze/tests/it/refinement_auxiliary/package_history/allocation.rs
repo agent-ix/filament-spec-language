@@ -12,7 +12,7 @@ use fsl_replay::{
     check_simulation_certificate, settle_refinement_safety, CertificateLocus, CertificateRule,
     EvalFailure, EvaluationOutcome, FailedStep, InconclusiveCause, ModelCheckLimits,
     RefinementReplayRequest, ResultLabel, SafetyOutcome, SafetyUndecided, SimulationCertificate,
-    TerminalValue, Undetermined,
+    TemporalCertificateCheck, TerminalValue, Undetermined,
 };
 use ix_trace_rs::trace;
 

@@ -3,7 +3,7 @@
 
 mod allocation;
 
-use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, Integer, LimitKind, ScalarLimits, Value};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSimulationRequest, PackageModelInput};
@@ -316,14 +316,19 @@ fn assert_replayed(
     assert_eq!(Some(&failure), counterexample.refinement.as_ref());
     let fields = |state: &fsl_semantics::model::state::ModelState| {
         let object = &state.populations[&unit.abstract_key("regs")]["r"];
-        (
-            object.fields[&unit.abstract_key("Register/value")].clone(),
-            object.fields[&unit.abstract_key("Register/prev")].clone(),
-        )
+        ["Register/value", "Register/prev"].map(|field| {
+            let Value::Integer(value) = &object.fields[&unit.abstract_key(field)] else {
+                panic!("mapped Register field {field} is an integer");
+            };
+            value.clone()
+        })
     };
     assert_eq!(
         mapped.iter().map(fields).collect::<Vec<_>>(),
-        [(int(0), int(0)), (int(1), int(1))]
+        [
+            [Integer::from(0), Integer::from(0)],
+            [Integer::from(1), Integer::from(1)]
+        ]
     );
 }
 
@@ -450,7 +455,7 @@ fn register_history_retains_the_exact_denied_charge_in_either_authored_order() {
         assert_eq!(denial.limit_kind, LimitKind::WorkUnits);
         assert_eq!(denial.limit, WORK);
         assert!(denial.consumed <= WORK);
-        assert!(denial.next_charge > filament_exact::Integer::from(WORK - denial.consumed));
+        assert!(denial.next_charge > Integer::from(WORK - denial.consumed));
         (denial, stats)
     };
     let mut canonical_denial = None;
