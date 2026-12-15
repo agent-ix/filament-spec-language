@@ -25,7 +25,6 @@ pub(crate) struct PlanStep<'a> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-1039-AC-20", "FR-753-AC-9", "FR-753-AC-10", "FR-753-AC-11")]
 #[implements("FR-941-AC-15")]
-#[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
 pub(crate) fn settle_plan_step(
     step: PlanStep<'_>,
     engines: &Engines,
