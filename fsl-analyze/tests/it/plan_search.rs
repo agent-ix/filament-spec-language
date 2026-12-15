@@ -1780,17 +1780,15 @@ fn timed_empty_policy_world(activation: &str, formula: &str, invariant: &str) ->
             document,
         },
         &format!(
-            "profile p = \"filament.model.complete/v1\";\n\
-             profile timedPolicy = \"filament.temporal.timed/v1\";\n\
-             dimension Time; unit s : Time = rational(1,1); time M dense unit s;\n\
-             pre CanGo using p on M::Machine::go {{ self.x >= 2 s and not self.done }}\n\
-             post Go using p on M::Machine::go {{ self.done }}\n\
+            "dimension Time; unit s : Time = rational(1,1); time M dense unit s;\n\
+             pre CanGo using v on M::Machine::go {{ self.x >= 2 s and not self.done }}\n\
+             post Go using v on M::Machine::go {{ self.done }}\n\
              {invariant}\n\
              type Lengths = Int[0,0];\n\
              synthesis Reach using t grammar M::Machine domain Lengths satisfies {{ true }};\n\
-             temporal Keep using timedPolicy over (c: M::Machine) clock \"model-time\" {activation} {{ {formula} }}\n"
+             temporal Keep using t over (c: M::Machine) clock \"model-time\" {activation} {{ {formula} }}\n"
         ),
-        "filament.temporal.complete/v1",
+        "filament.temporal.timed/v1",
         &[],
         &[("c", json!({"done":{"boolean":false}}))],
     )
@@ -5901,5 +5899,66 @@ fn native_policy_timestamps_keep_distinct_times_and_original_stops() {
             Err(PolicyStateError::Cancelled(actual)) if actual == cause,
         ));
         assert_eq!(preparation_totals(&system), (0, 0));
+    }
+}
+/// Native initial/tail operations borrow the original session only for each
+/// primitive admission and retain its first denial and cancellation cause.
+#[test]
+#[trace("FR-1011-AC-2", "FR-1012-AC-19")]
+fn native_timed_policy_tail_keeps_original_session_stops() {
+    use fsl_eval::automaton::{policy_plan_tail_diverges, policy_timed_initial, PolicyStateError};
+    use fsl_eval::simulation::model::TimedSystem;
+    let world = timed_empty_policy_world(
+        "on origin",
+        "always[0 s,4 s] holds(not c.done)",
+        "time invariant Inactive when { false } { self.x <= 0 s }",
+    );
+    let system = world_system(&world);
+    system.share_evaluation_meter(UNLIMITED);
+    let timed = TimedSystem::new(&system, "M").expect("the original timed subject");
+    let state = timed
+        .initial()
+        .expect("original native initial state")
+        .remove(0);
+    assert_eq!(
+        policy_plan_tail_diverges(&timed, &state).unwrap().unwrap(),
+        true
+    );
+    for (limits, counter) in [
+        (
+            ScalarLimits {
+                work_units: 0,
+                ..UNLIMITED
+            },
+            "work_units",
+        ),
+        (
+            ScalarLimits {
+                result_units: 0,
+                ..UNLIMITED
+            },
+            "result_units",
+        ),
+    ] {
+        system.share_evaluation_meter(limits);
+        assert!(
+            matches!(policy_timed_initial(&timed), Err(PolicyStateError::Accounting(original)) if original.limit_kind.as_str() == counter)
+        );
+        system.share_evaluation_meter(limits);
+        assert!(
+            matches!(policy_plan_tail_diverges(&timed, &state), Err(PolicyStateError::Accounting(original)) if original.limit_kind.as_str() == counter)
+        );
+    }
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        system.share_evaluation_meter(UNLIMITED);
+        let cancel = Cancel::new();
+        system.cancel_plan_with(&cancel);
+        cancel.cancel(cause);
+        assert!(
+            matches!(policy_timed_initial(&timed), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+        );
+        assert!(
+            matches!(policy_plan_tail_diverges(&timed, &state), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+        );
     }
 }
