@@ -73,7 +73,7 @@ pub enum ProtocolEvent {
     /// A row that is new or changed.
     Row {
         /// The FR-895 row.
-        row: RecordingObligation,
+        row: Box<RecordingObligation>,
         /// Whether the row is final.
         settled: bool,
         /// False for a typed publication-rank update with unchanged wire evidence.
