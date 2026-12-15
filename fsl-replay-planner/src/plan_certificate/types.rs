@@ -263,6 +263,8 @@ impl PlanView<'_> {
 pub enum RuleStop {
     /// The original temporal refusal, without string projection or cancellation.
     Temporal(fsl_eval::temporal::TemporalRefusal),
+    /// The original native atom refusal, without reducing it to policy false.
+    NativeEvaluation(Box<fsl_eval::simulation::model::ClauseOutcome>),
     /// Original checked call or consuming-use preparation, kept whole.
     NativeUse(fsl_eval::value::TemporalUseFailure),
     /// Original native numeric capacity/allocation failure, retained whole.

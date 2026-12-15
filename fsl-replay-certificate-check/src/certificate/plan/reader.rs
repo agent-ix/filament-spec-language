@@ -1319,12 +1319,24 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                         policy.reads(old)
                     };
                     let holds = if needs_atom {
-                        match letters.get_or_insert_with(|| prepared.reader()).atom(
+                        let reader = letters.get_or_insert_with(|| prepared.reader());
+                        let reading = reader.atom(
                             policy.atom(),
                             instance,
                             state,
                             &mut self.system.evaluation_meter(),
-                        ) {
+                        );
+                        if let Some(original) = reader.take_use_failure() {
+                            return Err(RuleStop::NativeUse(
+                                fsl_eval::value::TemporalUseFailure::Use(original),
+                            ));
+                        }
+                        if let Some(original) = reader.take_call_failure() {
+                            return Err(RuleStop::NativeUse(
+                                fsl_eval::value::TemporalUseFailure::Call(original),
+                            ));
+                        }
+                        match reading {
                             Ok(AtomReading::True) => true,
                             Ok(AtomReading::False) => false,
                             Ok(AtomReading::Undefined(_)) => return Ok(MonitorStep::Reject),
@@ -1333,9 +1345,22 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                                     self.policy_stop(PolicyStateError::Accounting(incomplete))
                                 )
                             }
-                            Err(error) => {
-                                self.fault.get_or_insert_with(|| format!("{error:?}"));
-                                return Ok(MonitorStep::Reject);
+                            Err(AtomStop::Encoding(original)) => {
+                                return Err(RuleStop::Temporal(
+                                    fsl_eval::temporal::TemporalRefusal::Encoding(original),
+                                ));
+                            }
+                            Err(AtomStop::FamilyIncomplete(original)) => {
+                                return Err(RuleStop::FamilyIncomplete(original));
+                            }
+                            Err(AtomStop::Refused(original)) => {
+                                return Err(RuleStop::NativeEvaluation(original));
+                            }
+                            Err(AtomStop::Unobservable(original)) => {
+                                return Err(RuleStop::NativeConstruction(original));
+                            }
+                            Err(AtomStop::Fault(original)) => {
+                                return Err(RuleStop::Fault(original))
                             }
                         }
                     } else {
