@@ -2,7 +2,7 @@
 //! Finite MDP reward evidence checked in an analyzer-free process.
 use super::bounded::{
     alter_keys, check_kernel_document, document, mutate, replace_kernel_source_and_rebind,
-    request_with, run,
+    request_with, request_with_accounting, run,
 };
 use fsl_analyze::analyze::{
     exact_work_checkpoints, reset_exact_work_checkpoints, AnalysisSettlement,
@@ -12,6 +12,9 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 const DOMAIN: &[u8] = include_bytes!("../fixtures/reward.semantic-ir.json");
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
+// This forgery fixture pays for production and the in-process certificate
+// check. The separate default-bound control retains the published allowance.
+const MIXED_INFINITE_WORK: u64 = 10_000_000;
 fn source(wait: bool, a: &str, b: &str, bound: &str, target: &str) -> String {
     let apost = if wait {
         "self.attempts = 0 and not self.delivered"
@@ -222,12 +225,29 @@ fn mixed_infinite_base_preserves_the_default_work_limit() {
     );
 }
 
+fn mixed_request(source: &str, label: &str) -> (Option<Value>, AnalysisSettlement) {
+    let mut accounting = fsl_replay::AccountingLimits::default().0;
+    accounting.work_units = MIXED_INFINITE_WORK;
+    reset_exact_work_checkpoints();
+    let result = request_with_accounting(
+        source,
+        SNAPSHOT,
+        ExactProbLimits::default(),
+        DOMAIN,
+        accounting,
+        false,
+    );
+    eprintln!("{label}: {:?}", exact_work_checkpoints());
+    result
+}
+
 fn assert_mixed_native_proof(
     request: &Value,
     settlement: &AnalysisSettlement,
     trap: &Value,
     label: &str,
 ) {
+    assert_eq!(request["limits"]["stages"], json!({}));
     let AnalysisSettlement::Terminal(record) = settlement else {
         panic!("a mixed-infinity minimum has a checked proof: {settlement:?}");
     };
@@ -266,7 +286,9 @@ fn assert_mixed_native_proof(
 #[test]
 fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs() {
     let base = mixed_infinite_base();
-    let request = proof(&base);
+    let (request, settlement) = mixed_request(&base, "finite base");
+    let request = request.unwrap_or_else(|| panic!("expected finite reward proof: {settlement:?}"));
+    assert_eq!(request["limits"]["stages"], json!({}));
     assert_eq!(document(&request)["values"].as_array().unwrap().len(), 3);
     let trap = document(&request)["values"]
         .as_array()
@@ -290,7 +312,7 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
         } else {
             "zero-cost self trap"
         };
-        let (native, settlement) = request_with(&src, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
+        let (native, settlement) = mixed_request(&src, label);
         let native =
             native.unwrap_or_else(|| panic!("expected mixed-infinity proof: {settlement:?}"));
         assert_mixed_native_proof(&native, &settlement, &trap, label);
