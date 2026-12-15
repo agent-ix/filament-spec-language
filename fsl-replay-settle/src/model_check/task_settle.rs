@@ -15,7 +15,7 @@ use fsl_replay_certificate_check::certificate::zone_certificate::TaskReplayResou
 use fsl_replay_certificate_check::model_check::replay::{
     replay_task_product_counterexample, ModelTraceObservation,
 };
-use fsl_replay_certificate_check::TaskProductTransition;
+use fsl_foundation::task_transition::TaskProductTransition;
 use ix_trace_rs::implements;
 
 /// The original independent replay or terminal-retention refusal.
@@ -25,8 +25,8 @@ pub enum TaskTerminalRefusal {
     #[error(transparent)]
     Replay(#[from] TaskProductTraceReplayRefusal),
     /// The original invocation refused retaining its newly checked context.
-    #[error(transparent)]
-    OutputAdmission(#[from] OutputAdmissionFailure),
+    #[error("task terminal retention refused: {0}")]
+    OutputAdmission(OutputAdmissionFailure),
 }
 
 /// Independently replay the request data and seal its refutation immediately.
@@ -56,7 +56,8 @@ pub fn settle_task_counterexample(
         SubjectPackage::Source { package, .. } => package.checked().package_name(),
         SubjectPackage::Package(input) => input.package().package().name(),
     };
-    crate::settling::admit_transfer_context(package, claim, &subject.binding, None, output)?;
+    crate::settling::admit_transfer_context(package, claim, &subject.binding, None, output)
+        .map_err(TaskTerminalRefusal::OutputAdmission)?;
     let owner = match subject.package {
         SubjectPackage::Source { package, .. } => TransferOwner::Source(package.shared_graph()),
         SubjectPackage::Package(input) => TransferOwner::Admitted {
