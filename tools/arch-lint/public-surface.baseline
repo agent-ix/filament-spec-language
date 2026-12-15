@@ -10544,7 +10544,6 @@ baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope:
 baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope::zone_certificate
 baseline	fsl-replay-base	method	model_check::subject_identity::SubjectIdentity::universe
 baseline	fsl-replay-base	method	outcome::accounting::AccountingCount::get
-baseline	fsl-replay-base	method	outcome::accounting::AccountingCount::new
 baseline	fsl-replay-base	method	outcome::accounting::AccountingDiagnostics::new
 baseline	fsl-replay-base	method	outcome::accounting::AccountingDiagnostics::stream
 baseline	fsl-replay-base	method	outcome::accounting::AccountingRecord::add_fingerprint_key_inputs
