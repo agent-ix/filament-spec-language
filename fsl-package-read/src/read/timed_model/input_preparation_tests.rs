@@ -11,9 +11,502 @@ use filament_contract_model::{
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, OnceLock,
 };
+
+// Reuse the already emitted, strictly read source/imported-model fixture.
+// No producer model or identity is reconstructed by the selector tests.
+fn membership_fixture<R>(
+    original: &mut NativeJoinBudget,
+    check: impl FnOnce(&BarePackage<'_>, &mut NativeJoinBudget) -> R,
+) -> R {
+    let packages = fsl_model_intake::package_input([include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../examples/config-version/model.semantic-ir.json"
+    ))
+    .as_slice()])
+    .unwrap();
+    let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24);
+    let admitted = crate::package_admission::admit_checked_package(
+        include_bytes!("../../source_model_availability/timed/fixtures/package.json"),
+        &packages,
+        limits,
+    )
+    .unwrap();
+    let identities = crate::ReadIdentityRows::read(
+        include_bytes!("../../source_model_availability/timed/fixtures/identities.json"),
+        &admitted,
+        original,
+    )
+    .unwrap();
+    let equality = crate::ReadEqualityRows::read(
+        include_bytes!("../../source_model_availability/timed/fixtures/equality.json"),
+        &admitted,
+    )
+    .unwrap();
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            original,
+        )
+        .unwrap();
+    check(&bare, original)
+}
+
+fn package_subject(bare: &BarePackage<'_>) -> CheckedNodeId {
+    bare.package()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| matches!(&node.owner, Some(CheckedNodeOwner::ModelRoot { .. })))
+        .expect("the original selected package root")
+        .node_id
+        .clone()
+}
+
+fn select_repeated(
+    bare: &BarePackage<'_>,
+    original: &mut NativeJoinBudget,
+    cancel: &Cancel,
+) -> Result<usize, ProbabilityReadFailure> {
+    let subject = package_subject(bare);
+    let mut preparation = InputPreparation::new(Some(original), cancel, locus());
+    let keys = keys(bare.package(), &mut preparation);
+    let models = projection(bare.package(), &mut preparation).unwrap();
+    let expected = models
+        .iter()
+        .find(|root| {
+            bare.package().node_kind(&root.model)
+                == Some(filament_contract_model::CheckedNodeKind::Model(
+                    filament_contract_model::ModelForm::ObjectType,
+                ))
+                && bare.package().resolved_graph().nodes.iter().any(|node| {
+                    keys.key(&node.node_id).unwrap() == keys.key(&root.model).unwrap()
+                        && matches!(&node.owner, Some(CheckedNodeOwner::Model { .. }))
+                })
+        })
+        .expect("the real imported timed model");
+    let context = TimedReadContext {
+        roots: &models,
+        keys: &keys,
+        preparation: std::cell::RefCell::new(&mut preparation),
+    };
+    for _ in 0..3 {
+        let actual = bare
+            .probability_timed_root(&subject, &context)?
+            .expect("one selected owner");
+        assert_eq!(actual, expected);
+        assert_ne!(
+            keys.key(&actual.model).unwrap(),
+            keys.key(&subject).unwrap()
+        );
+    }
+    Ok(3)
+}
+
+#[trace("FR-940-AC-39", "FR-940-AC-67", "FR-230-AC-38")]
+#[test]
+fn probability_time_owner_selection_preserves_original_work_and_storage() {
+    let cancel = Cancel::new();
+    let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    membership_fixture(&mut original, |bare, original| {
+        assert_eq!(select_repeated(bare, original, &cancel).unwrap(), 3);
+    });
+    let required = original.consumed();
+    assert!(required.work > 0 && required.storage > 0);
+    for (work, storage, kind) in [
+        (required.work, required.storage, None),
+        (
+            required.work - 1,
+            required.storage,
+            Some(filament_contract_model::NativeJoinChargeKind::Work),
+        ),
+        (
+            required.work,
+            required.storage - 1,
+            Some(filament_contract_model::NativeJoinChargeKind::Storage),
+        ),
+    ] {
+        let mut original = NativeJoinBudget::new(work, storage);
+        membership_fixture(&mut original, |bare, original| {
+            let result = select_repeated(bare, original, &cancel);
+            if let Some(kind) = kind {
+                let InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+                    paid,
+                    denied,
+                    bound,
+                    locus: actual_locus,
+                }) = original_stop(result.expect_err("the exact first unpaid selector charge"))
+                else {
+                    panic!("original typed exhaustion")
+                };
+                assert_eq!(denied.kind, kind);
+                assert_eq!(paid, original.consumed());
+                assert_eq!(original.first_unpaid(), Some(denied));
+                assert_eq!(original.first_unpaid_locus(), Some(actual_locus));
+                // The canonical graph owns its comparisons and working allocation.
+                assert_eq!(
+                    actual_locus,
+                    NativeJoinLocus {
+                        source: NativeJoinLocusSource::Package,
+                        form: "model-input-graph",
+                    }
+                );
+                let paid_amount = match kind {
+                    filament_contract_model::NativeJoinChargeKind::Work => paid.work,
+                    filament_contract_model::NativeJoinChargeKind::Storage => paid.storage,
+                };
+                assert_eq!(
+                    bound,
+                    match kind {
+                        filament_contract_model::NativeJoinChargeKind::Work => work,
+                        filament_contract_model::NativeJoinChargeKind::Storage => storage,
+                    }
+                );
+                assert!(u128::from(paid_amount) + denied.amount > u128::from(bound));
+            } else {
+                assert_eq!(result.unwrap(), 3);
+                assert_eq!(original.consumed(), required);
+            }
+        });
+    }
+}
+
+#[trace("FR-940-AC-39", "FR-940-AC-67")]
+#[test]
+fn package_time_owner_membership_observes_the_original_seventeenth_poll() {
+    let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    membership_fixture(&mut original, |bare, original| {
+        let retained = Arc::new(OnceLock::<Cancel>::new());
+        let weak = Arc::downgrade(&retained);
+        let polls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&polls);
+        let armed = Arc::new(AtomicBool::new(false));
+        let active = Arc::clone(&armed);
+        let cancel = Cancel::observing(move || {
+            if active.load(Ordering::SeqCst) && seen.fetch_add(1, Ordering::SeqCst) + 1 == 17 {
+                weak.upgrade()
+                    .unwrap()
+                    .get()
+                    .unwrap()
+                    .cancel(CancelCause::Deadline);
+            }
+        });
+        retained.set(cancel.clone()).unwrap();
+        let before = original.consumed();
+        let mut preparation = InputPreparation::new(Some(original), &cancel, locus());
+        let keys = keys(bare.package(), &mut preparation);
+        let models = projection(bare.package(), &mut preparation).unwrap();
+        armed.store(true, Ordering::SeqCst);
+        let context = TimedReadContext {
+            roots: &models,
+            keys: &keys,
+            preparation: std::cell::RefCell::new(&mut preparation),
+        };
+        let subject = package_subject(bare);
+        let mut first = None;
+        for _ in 0..2 {
+            let failure = bare.probability_timed_root(&subject, &context).unwrap_err();
+            let stop = original_stop(failure);
+            let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+                cause: CancelCause::Deadline,
+                ..
+            }) = stop
+            else {
+                panic!("the original deadline")
+            };
+            assert_eq!(*first.get_or_insert(stop), stop);
+            assert_eq!(
+                polls.load(Ordering::SeqCst),
+                17,
+                "no eighteenth poll or fallback"
+            );
+        }
+        drop(context);
+        drop(preparation);
+        let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled { paid, .. }) =
+            first.unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(original.consumed(), paid);
+        assert!(original.consumed().work > before.work);
+        assert_eq!(original.first_unpaid(), None);
+    });
+}
+
+#[trace("FR-940-AC-6", "FR-940-AC-39", "FR-940-AC-67", "FR-230-AC-38")]
+#[test]
+fn package_time_owner_membership_rejects_foreign_ambiguous_and_missing_witnesses() {
+    let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    membership_fixture(&mut original, |bare, original| {
+        let cancel = Cancel::new();
+        let mut preparation = InputPreparation::new(Some(original), &cancel, locus());
+        let keys = keys(bare.package(), &mut preparation);
+        let models = projection(bare.package(), &mut preparation).unwrap();
+        let subject = package_subject(bare);
+        let context = TimedReadContext {
+            roots: &models,
+            keys: &keys,
+            preparation: std::cell::RefCell::new(&mut preparation),
+        };
+        let selected = bare
+            .probability_timed_root(&subject, &context)
+            .unwrap()
+            .unwrap();
+        let selected = selected.clone();
+        let without = BarePackage::new(bare.package());
+        assert!(matches!(
+            without.probability_timed_root(&subject, &context),
+            Err(ProbabilityReadFailure::Form(
+                crate::BareClauseRefusal::Selection(crate::BareSelectionFailure::Identity(
+                    crate::IdentityWitnessRefusal::Missing
+                ))
+            ))
+        ));
+        assert_eq!(
+            without
+                .probability_timed_root(&selected.model, &context)
+                .unwrap(),
+            Some(&selected)
+        );
+        drop(context);
+
+        let mut reversed = models.clone();
+        reversed.reverse();
+        let context = TimedReadContext {
+            roots: &reversed,
+            keys: &keys,
+            preparation: std::cell::RefCell::new(&mut preparation),
+        };
+        assert_eq!(
+            bare.probability_timed_root(&subject, &context).unwrap(),
+            Some(&selected)
+        );
+        drop(context);
+
+        let foreign: Vec<_> = models
+            .iter()
+            .filter(|root| root.model != selected.model)
+            .cloned()
+            .collect();
+        assert!(
+            !foreign.is_empty(),
+            "a distinct authenticated source owner exists"
+        );
+        let context = TimedReadContext {
+            roots: &foreign,
+            keys: &keys,
+            preparation: std::cell::RefCell::new(&mut preparation),
+        };
+        assert!(bare
+            .probability_timed_root(&subject, &context)
+            .unwrap()
+            .is_none());
+        assert!(matches!(
+            without.probability_timed_root(&selected.model, &context),
+            Err(ProbabilityReadFailure::Form(
+                crate::BareClauseRefusal::Selection(crate::BareSelectionFailure::Identity(
+                    crate::IdentityWitnessRefusal::Missing
+                ))
+            ))
+        ));
+        drop(context);
+
+        // Duplicate offered projections are an internal seam, not a newly admitted wire.
+        let duplicate = [selected.clone(), selected.clone()];
+        let context = TimedReadContext {
+            roots: &duplicate,
+            keys: &keys,
+            preparation: std::cell::RefCell::new(&mut preparation),
+        };
+        assert!(bare
+            .probability_timed_root(&subject, &context)
+            .unwrap()
+            .is_none());
+        assert!(without
+            .probability_timed_root(&selected.model, &context)
+            .unwrap()
+            .is_none());
+        drop(context);
+        let context = TimedReadContext {
+            roots: &[],
+            keys: &keys,
+            preparation: std::cell::RefCell::new(&mut preparation),
+        };
+        assert!(bare
+            .probability_timed_root(&subject, &context)
+            .unwrap()
+            .is_none());
+        drop(context);
+        drop(preparation);
+
+        // Untrusted in-process rows must fail their join, never become authority.
+        let supplied = bare.supply().unwrap().identities;
+        let mut declarations = supplied.declarations().to_vec();
+        declarations[0].selected_document = "example/not-selected".into();
+        let invalid_rows = crate::ReadIdentityRows::of_rows(
+            bare.package(),
+            declarations,
+            supplied.fields().to_vec(),
+            supplied.source_records().to_vec(),
+            supplied.source_unions().to_vec(),
+        );
+        let invalid = BarePackage::new(bare.package())
+            .with_supply(
+                crate::BareSupply {
+                    identities: &invalid_rows,
+                    equality: None,
+                },
+                original,
+            )
+            .unwrap();
+        let mut preparation = InputPreparation::new(Some(original), &cancel, locus());
+        let context = TimedReadContext {
+            roots: &models,
+            keys: &keys,
+            preparation: std::cell::RefCell::new(&mut preparation),
+        };
+        assert!(matches!(
+            invalid.probability_timed_root(&subject, &context),
+            Err(ProbabilityReadFailure::Form(
+                crate::BareClauseRefusal::Selection(crate::BareSelectionFailure::Identity(
+                    crate::IdentityWitnessRefusal::Unknown
+                ))
+            ))
+        ));
+        assert_eq!(
+            invalid
+                .probability_timed_root(&selected.model, &context)
+                .unwrap(),
+            Some(&selected)
+        );
+    });
+}
+
+#[trace("FR-940-AC-39", "FR-940-AC-67", "FR-230-AC-32")]
+#[test]
+fn probability_constraints_preserve_over_slots_and_collection_boundaries() {
+    let package = package();
+    let bare = BarePackage::new(&package);
+    let cancel = Cancel::new();
+    let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus());
+    let keys = keys(&package, &mut preparation);
+    let models = projection(&package, &mut preparation).unwrap();
+    assert!(read_constraints(&bare, &models, &keys, &mut preparation).unwrap() >= 3);
+    let (root_index, constraint_index) = models
+        .iter()
+        .enumerate()
+        .find_map(|(root_index, root)| {
+            root.constraints
+                .iter()
+                .enumerate()
+                .find_map(|(constraint_index, constraint)| {
+                    let CheckedConstraintTarget::Place { place, slots, .. } = &constraint.target
+                    else {
+                        return None;
+                    };
+                    (slots.is_empty()
+                        && root.clock_places.iter().any(|entry| {
+                            entry.metadata.node_id == *place
+                                && !entry
+                                    .path
+                                    .iter()
+                                    .any(|step| matches!(step, ClockPathStep::Slot { .. }))
+                        }))
+                    .then_some((root_index, constraint_index))
+                })
+        })
+        .expect("a real scalar clock constraint");
+    let root = &models[root_index];
+    let constraint = &root.constraints[constraint_index];
+    let CheckedConstraintTarget::Place { owner, .. } = &constraint.target else {
+        unreachable!()
+    };
+    let context = TimedReadContext {
+        roots: &models,
+        keys: &keys,
+        preparation: std::cell::RefCell::new(&mut preparation),
+    };
+    let assert_pending = |failure: ProbabilityReadFailure| {
+        let ProbabilityReadFailure::Form(crate::BareClauseRefusal::Pending { fact, node }) =
+            failure
+        else {
+            panic!("an unsupported original clock target")
+        };
+        assert_eq!(fact, "probabilistic-clock-predicate");
+        assert_eq!(node, constraint.metadata.node_id);
+    };
+    assert_pending(
+        bare.probability_clock_constraint(
+            &root.model,
+            &root.model,
+            &constraint.metadata.node_id,
+            &context,
+        )
+        .unwrap_err(),
+    );
+    drop(context);
+    let mut with_slots = models.clone();
+    let CheckedConstraintTarget::Place { slots, .. } =
+        &mut with_slots[root_index].constraints[constraint_index].target
+    else {
+        unreachable!()
+    };
+    slots.push(owner.clone());
+    let context = TimedReadContext {
+        roots: &with_slots,
+        keys: &keys,
+        preparation: std::cell::RefCell::new(&mut preparation),
+    };
+    assert_pending(
+        bare.probability_clock_constraint(
+            &root.model,
+            owner,
+            &constraint.metadata.node_id,
+            &context,
+        )
+        .unwrap_err(),
+    );
+    drop(context);
+    let collection = root
+        .clock_places
+        .iter()
+        .find(|place| {
+            place
+                .path
+                .iter()
+                .any(|step| matches!(step, ClockPathStep::Slot { .. }))
+        })
+        .expect("the admitted root has a collection place");
+    // Offered projection seams retain rejection; these edits are not admitted wires.
+    let mut with_collection = models.clone();
+    let CheckedConstraintTarget::Place { place, .. } =
+        &mut with_collection[root_index].constraints[constraint_index].target
+    else {
+        unreachable!()
+    };
+    *place = collection.metadata.node_id.clone();
+    let context = TimedReadContext {
+        roots: &with_collection,
+        keys: &keys,
+        preparation: std::cell::RefCell::new(&mut preparation),
+    };
+    assert_pending(
+        bare.probability_clock_constraint(
+            &root.model,
+            owner,
+            &constraint.metadata.node_id,
+            &context,
+        )
+        .unwrap_err(),
+    );
+}
 
 fn package() -> Arc<CheckedPackageV2> {
     let directory = crate::read::tests::fspec_directory();
