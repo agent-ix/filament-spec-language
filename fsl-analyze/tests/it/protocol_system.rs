@@ -52,6 +52,7 @@ use crate::fill::{
     reachable, sc_system, subject, unit_text_with, universe, v, Reached, PACKAGE, PROTOCOL_PROFILE,
 };
 use crate::model_settle_support::{envelope_at, protocol_anchor, request};
+pub(crate) use crate::protocol_role_support::touch;
 
 mod global_settlement_contracts;
 mod replay_boundary_cases;
@@ -1490,11 +1491,6 @@ fn parallel(branches: &[(&str, String)], join: &str) -> String {
         .map(|(label, body)| format!("branch {label} {body} "))
         .collect();
     format!("sequence Main {{ parallel Both {{ {branches}}} {join}; }}")
-}
-
-/// An always-enabled attempt `node`.
-pub(crate) fn touch(node: &str) -> String {
-    attempt(node, "touch", "TouchPre", &node.to_lowercase(), "true")
 }
 
 /// The first state of `reached` with the root at `join Both` and the

@@ -54,6 +54,7 @@ use crate::fill::{
 };
 use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 use crate::protocol_compensation::{pay_run, refund, REFUND};
+pub(crate) use crate::protocol_role_support::{unit, EACH};
 use crate::protocol_system::touch;
 
 /// The checked protocol `name` of `graph` with the facts the checker keeps
@@ -76,27 +77,6 @@ fn protocol_of<'g>(
 
 /// `activation on origin`.
 pub(crate) const ORIGIN: &str = "on origin";
-
-/// `activation on each` over the four trigger values of `M::Level`.
-pub(crate) const EACH: &str = "on each (x: M::Level) when (true)";
-
-/// A unit of protocol `R` over `k: M::Cell`, activated `activation`, with
-/// the role declarations `roles`, the members `members` and the control
-/// `run`. `bump` has a precondition that is false in every state.
-pub(crate) fn unit(activation: &str, roles: &str, members: &str, run: &str) -> String {
-    let body = contracts("self.v = 0")
-        + "pre StuckPre using v on M::Cell::bump { false }\n"
-        + &format!(
-            "protocol R using p over (k: M::Cell) {activation} {{\n\
-             role w on M::Cell;\n\
-             {roles}\n\
-             {members}\n\
-             run {run}\n\
-             finish Done as (d: Boolean) {{ true }};\n\
-             }}\n"
-        );
-    body
-}
 
 /// A role `r` with `max` live instances and `lifetime`.
 pub(crate) fn role(max: u64, lifetime: &str) -> String {
