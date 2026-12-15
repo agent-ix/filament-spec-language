@@ -308,6 +308,7 @@ mod tests {
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package_base::{EmitLimits, V2ReadLimits};
+    use fsl_package_read::analysis_view::AnalysisView;
     use fsl_package_read::bare::{BarePackage, BareSupply};
     use fsl_package_write::EmitRequest;
     use ix_trace_rs::trace;
