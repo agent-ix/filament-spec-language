@@ -329,6 +329,27 @@ mod tests {
             fsl_package_write::emit(world.package(), &request).expect("the configured source");
         let original: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).expect("the emitted package");
+        let original_admitted =
+            fsl_package_read::internal::package_admission::admit_checked_package(
+                emission.package().bytes(),
+                world.package_provision(),
+                V2ReadLimits::fixture(),
+            )
+            .expect("the original package's node-held and document-held identities");
+        let positions = ["ClockA", "ClockB"].map(|name| {
+            let named = original_admitted
+                .temporal_clause_names()
+                .unwrap()
+                .iter()
+                .find(|row| row.name.as_ref() == name)
+                .unwrap();
+            let key = original_admitted
+                .structural_key(&named.declaration)
+                .expect("the declared document-held identity resolves");
+            (0..original_admitted.graph().node_count())
+                .find(|at| original_admitted.structural_key_at(*at) == Some(key))
+                .expect("the exact graph position of that structural identity")
+        });
         let authorities = ["clock-owner-a", "clock-owner-b"];
         for reversed in [false, true] {
             let mut wire = original.clone();
@@ -350,20 +371,13 @@ mod tests {
             if reversed {
                 selections.swap(at, at + 1);
             }
-            for (index, name) in ["ClockA", "ClockB"].into_iter().enumerate() {
-                let declaration = wire["temporal_clause_names"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|row| row["name"] == name)
-                    .expect("the named declaration")["declaration"]
-                    .clone();
-                let node = wire["semantic_graph"]["nodes"]
-                    .as_array_mut()
-                    .unwrap()
-                    .iter_mut()
-                    .find(|node| node["node_id"] == declaration)
-                    .expect("the actual clause body");
+            for (index, position) in positions.into_iter().enumerate() {
+                let node = &mut wire["semantic_graph"]["nodes"][position];
+                assert_eq!(node["semantic_form"], "temporal_clause");
+                assert_eq!(
+                    node["body"]["operation"]["laws"][0]["role"],
+                    "temporal_profile"
+                );
                 node["body"]["operation"]["laws"][0]["definition"]["authority"] =
                     json!(authorities[index]);
             }
