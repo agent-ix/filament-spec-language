@@ -67,6 +67,9 @@ fn analyze_protocol_limits() {
 #[test]
 #[trace("FR-285-AC-3")]
 fn monitor_limits() {
+    use fsl_analyze::analyze::ENGINE_SETTINGS;
+    use fsl_foundation::{Setting, SettingName};
+
     let case = Case::new();
     case.write(
         "load.fsl",
@@ -77,51 +80,130 @@ record Load { bins: Int[0, 15]; }
 temporal StaysLow using t over (s: Load) clock "steps" on origin {
     always holds(s.bins <= 6)
 }
+function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
 "#,
     );
-    let path = case.json(
-        "monitor.json",
-        &json!({"format":"native-monitor/1","request":{
+    let mut request = json!({"format":"native-monitor/1","request":{
         "models":[], "program":{"source":{"file":"load.fsl","authority":"monitor-contracts",
             "identity":"load","document":"LoadMonitor","formal_revision":1}},
-        "clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"}}}),
-    );
+        "clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"}}});
+    let path = case.json("monitor.json", &request);
+    let mut routed = request.clone();
+    routed["request"]["items"] = json!([{"claim":"Even","kind":"value-validity"}]);
+    let routed_path = case.json("routed.json", &routed);
+    request["request"]["target"] = json!({
+        "counter":"tick","unit":"step","width_bits":16,
+        "uncertainty":{"kind":"rational","numerator":"0","denominator":"1"},
+        "max_event_rate":null,"max_reading_gap":1
+    });
+    let target_path = case.json("target.json", &request);
     let records = br#"{"observation":{"sample":{"bins":{"integer":"2"}}}}
 {"observation":{"sample":{"bins":{"integer":"9"}}}}
 {"end":true}
 "#;
     guard(RunRoute::Monitor, 10, |phase| {
-        let mut limits = CommandLimits::monitor(command::MonitorPreparationLimits {
+        let defaults = command::MonitorPreparationLimits {
             work: 16_777_216,
             storage: 268_435_456,
-        });
+        };
+        let mut limits = CommandLimits::monitor(defaults);
         phase.apply(&mut limits);
+        let routed_limit = match phase {
+            Phase::Limit(SettingName::Stage(key), bound)
+                if ENGINE_SETTINGS.contains(&key) || key.is_emission_limit() =>
+            {
+                Some((key, bound))
+            }
+            _ => None,
+        };
         let cancel = Cancel::new();
         if phase == Phase::Before {
             cancel.cancel(CancelCause::Requested);
         }
         let mut events = Vec::new();
-        let result = command::monitor(
-            &path,
-            std::io::BufRead::split(&records[..], b'\n'),
-            &mut |event| {
-                events.push(event.as_value().clone());
-                if phase == Phase::During {
-                    cancel.cancel(CancelCause::Requested);
+        let stream = std::io::BufRead::split(&records[..], b'\n');
+        let mut sink = |event: &command::MonitorEvent| {
+            events.push(event.as_value().clone());
+            if phase == Phase::During {
+                cancel.cancel(CancelCause::Requested);
+            }
+        };
+        let providers = command::MonitorProviders {
+            negotiate: &Fr290,
+            providers: Vec::new(),
+            options: &ProviderOptions::default(),
+        };
+        let result = if let Phase::Limit(
+            SettingName::Stage(
+                key @ (Setting::MonitorMaxActivations
+                | Setting::MonitorPreparationWorkUnits
+                | Setting::MonitorPreparationStorage),
+            ),
+            bound,
+        ) = phase
+        {
+            // The target requires an activation capacity even when probing a preparation limit.
+            let mut expected = defaults;
+            let capacity = if key == Setting::MonitorMaxActivations {
+                bound
+            } else {
+                limits
+                    .set(SettingName::Stage(Setting::MonitorMaxActivations), 8)
+                    .unwrap();
+                if key == Setting::MonitorPreparationWorkUnits {
+                    expected.work = bound;
+                } else {
+                    expected.storage = bound;
                 }
-            },
-            command::MonitorProviders {
-                negotiate: &Fr290,
-                providers: Vec::new(),
-                options: &ProviderOptions::default(),
-            },
-            RunLimits::default(),
-            &limits,
-            &cancel,
-        );
+                8
+            };
+            let mut prepared = false;
+            let mut prepare = |_: &fsl_package::CheckedPackage,
+                               target: &fsl_replay::MonitorTarget,
+                               caller: &CommandLimits| {
+                assert_eq!(target.counter, "tick");
+                assert_eq!(target.max_activations, capacity);
+                assert_eq!(caller.preparation(), expected);
+                prepared = true;
+                Ok(())
+            };
+            let result = command::monitor_with_target_preparer(
+                &target_path,
+                stream,
+                &mut sink,
+                providers,
+                RunLimits::default(),
+                command::MonitorPreparation::new(&limits, &mut prepare),
+                &cancel,
+            );
+            assert!(prepared, "{key:?} did not reach the target preparer");
+            result
+        } else {
+            command::monitor(
+                if routed_limit.is_some() {
+                    &routed_path
+                } else {
+                    &path
+                },
+                stream,
+                &mut sink,
+                providers,
+                RunLimits::default(),
+                &limits,
+                &cancel,
+            )
+        };
         match result {
             Ok(summary) => {
                 let value = summary.as_value();
+                if routed_limit.is_some() {
+                    assert!(
+                        value["items"]
+                            .as_array()
+                            .is_some_and(|items| !items.is_empty()),
+                        "{phase:?}: {value}"
+                    );
+                }
                 if phase == Phase::Control {
                     assert_eq!(value["records"], 3, "{value}");
                     assert_eq!(events[1]["category"], "violation", "{events:?}");
@@ -140,7 +222,28 @@ temporal StaysLow using t over (s: Load) clock "steps" on origin {
             Err(error) => {
                 assert!(!matches!(phase, Phase::Before | Phase::During), "{error:?}");
                 assert!(events.is_empty(), "{events:?}");
-                Outcome::error(&error)
+                let outcome = Outcome::error(&error);
+                if let Some((name, bound)) = routed_limit {
+                    assert_eq!(outcome.exit, 22, "{phase:?}: {}", outcome.value);
+                    assert_eq!(
+                        outcome.value["code"], "stage_limit_exceeded",
+                        "{}",
+                        outcome.value
+                    );
+                    assert_eq!(
+                        outcome.value["details"]["setting"],
+                        name.name(),
+                        "{}",
+                        outcome.value
+                    );
+                    assert_eq!(
+                        outcome.value["details"]["bound"],
+                        bound.to_string(),
+                        "{}",
+                        outcome.value
+                    );
+                }
+                outcome
             }
         }
     });
