@@ -1057,28 +1057,28 @@ fn witness_json(
     read: &LeafRead<'_>,
 ) -> Result<Deep, LeafFailure> {
     enum Task<'a> {
+        Restore(usize),
         Read(&'a Value, String),
-        Parsed(&'a Value, WitnessForm, String),
-        Finish(
-            &'a Value,
-            usize,
-            Option<String>,
-            WitnessForm,
-            Vec<SlotForm>,
-            String,
-        ),
+        Parsed(&'a Value, WitnessForm),
+        Finish(&'a Value, usize, Option<String>, WitnessForm, Vec<SlotForm>),
     }
-    let mut tasks = vec![Task::Parsed(value, form, pointer.to_owned())];
+    let mut path = pointer.to_owned();
+    let mut tasks = vec![Task::Parsed(value, form)];
     let mut values = Vec::<Deep>::new();
     while let Some(task) = tasks.pop() {
         read.poll()?;
         match task {
-            Task::Read(value, path) => {
+            Task::Restore(length) => path.truncate(length),
+            Task::Read(value, suffix) => {
+                let length = path.len();
+                path.push('/');
+                path.push_str(&suffix);
                 let form = witness_form(value, &path)?;
-                tasks.push(Task::Parsed(value, form, path));
+                tasks.push(Task::Restore(length));
+                tasks.push(Task::Parsed(value, form));
                 continue;
             }
-            Task::Parsed(value, form, path) => {
+            Task::Parsed(value, form) => {
                 let pointer = path.as_str();
                 let mut slots = Vec::new();
                 // Tuple/union identity was read before their components by
@@ -1095,13 +1095,13 @@ fn witness_json(
                 };
                 let children = match form {
                     WitnessForm::Quantity => {
-                        vec![(&value["magnitude"], format!("{pointer}/magnitude"))]
+                        vec![(&value["magnitude"], "magnitude".to_owned())]
                     }
                     WitnessForm::Option => {
                         if value["value"].is_null() {
                             Vec::new()
                         } else {
-                            vec![(&value["value"], format!("{pointer}/value"))]
+                            vec![(&value["value"], "value".to_owned())]
                         }
                     }
                     WitnessForm::Record => {
@@ -1111,10 +1111,8 @@ fn witness_json(
                             let slot = &field["slot"];
                             let form = slot_form(slot, &format!("{pointer}/fields/{index}/slot"))?;
                             if form == SlotForm::Present {
-                                children.push((
-                                    &slot["value"],
-                                    format!("{pointer}/fields/{index}/slot/value"),
-                                ));
+                                children
+                                    .push((&slot["value"], format!("fields/{index}/slot/value")));
                             }
                             slots.push(form);
                         }
@@ -1124,13 +1122,13 @@ fn witness_json(
                         array(&value["components"], pointer)?
                             .iter()
                             .enumerate()
-                            .map(|(index, value)| (value, format!("{pointer}/components/{index}")))
+                            .map(|(index, value)| (value, format!("components/{index}")))
                             .collect()
                     }
                     WitnessForm::Collection(_) => array(&value["elements"], pointer)?
                         .iter()
                         .enumerate()
-                        .map(|(index, value)| (value, format!("{pointer}/elements/{index}")))
+                        .map(|(index, value)| (value, format!("elements/{index}")))
                         .collect(),
                     _ => {
                         values.push(witness_leaf(value, pointer, graph, form)?);
@@ -1143,7 +1141,6 @@ fn witness_json(
                     declaration,
                     form,
                     slots,
-                    path,
                 ));
                 tasks.extend(
                     children
@@ -1152,7 +1149,7 @@ fn witness_json(
                         .map(|(value, path)| Task::Read(value, path)),
                 );
             }
-            Task::Finish(value, count, declaration, form, slots, path) => {
+            Task::Finish(value, count, declaration, form, slots) => {
                 let pointer = path.as_str();
                 let start = values
                     .len()

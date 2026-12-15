@@ -317,3 +317,145 @@ fn frame_preparation_native_read_storage_exact_and_one_short_use_actual_charges(
         _ => panic!("the exact native reader's one-short bound must refuse"),
     }
 }
+
+#[test]
+fn frame_preparation_native_source_check_emit_and_package_read_boundaries() {
+    let wire = fixture();
+    let models = fsl_model_intake::package_input([MODEL]).unwrap();
+    let dependencies = DependencyInput::default();
+    let emitted = compile_package(CompileRequest::new(
+        CompileUnit {
+            source: SourceIdentity::new("test", "unit"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: SOURCE.as_bytes(),
+        },
+        &models,
+        &dependencies,
+        StageLimits::default(),
+        ReplayLimits::default(),
+    ))
+    .unwrap();
+    let check_work = emitted.build_provenance().usage.s3;
+    let native_bytes = emitted.package().bytes().len() as u64;
+    for (setting, exact) in [
+        ("s1.input_bytes", SOURCE.len() as u64),
+        ("s3.work_units", check_work),
+        ("emit.output_bytes", native_bytes),
+        ("i2.input_bytes", native_bytes),
+    ] {
+        assert!(exact > 0);
+        let operand = format!("{setting}={exact}");
+        let caller = CallerLimits::from_operands([operand.as_str()]).unwrap();
+        prepare_frame_replay_selection(&wire, &caller, &Cancel::new())
+            .unwrap_or_else(|error| panic!("exact {setting}={exact}: {error:?}"));
+        let operand = format!("{setting}={}", exact - 1);
+        let caller = CallerLimits::from_operands([operand.as_str()]).unwrap();
+        match prepare_frame_replay_selection(&wire, &caller, &Cancel::new()) {
+            Err(FrameReplayPreparationRefusal::Native(refusal)) => assert_eq!(
+                refusal.code(),
+                Code::StageLimitExceeded,
+                "{setting}: {refusal:?}"
+            ),
+            _ => panic!("one-short {setting} must retain a native stage refusal"),
+        }
+    }
+}
+
+#[test]
+fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
+    use filament_contract_model::ClockConfiguration;
+    let source = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        profile w = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
+        model Config = \"example/config-version\";\n\
+        import \"test/clocklib\" as L;\n\
+        record Reading { level: Int[0, 9]; }\n\
+        pre Guard using v on Config::ConfigVersion::attemptUpdate { true }\n\
+        temporal UnitLate using w over (r: Reading) clock \"shared\" on origin { eventually[0,5] holds(r.level > 0) }\n";
+    let library = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        profile w = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
+        record Reading { level: Int[0, 9]; }\n\
+        function flag using v(): Boolean pure { true }\n\
+        temporal LibraryLate using w over (r: Reading) clock \"shared\" on origin { eventually[0,5] holds(r.level > 0) }\n";
+    let dependencies = DependencyInput::new([SuppliedLibrary {
+        identity: "test/clocklib".to_owned(),
+        source: SourceIdentity::new("test", "clocklib"),
+        path: "clocklib.native".to_owned(),
+        bytes: library.as_bytes().to_vec(),
+    }])
+    .unwrap();
+    let clock = |unit: &str| ClockConfiguration::TimestampedEvent {
+        timestamp_unit: unit.into(),
+    };
+    let clocks = RequestClocks::for_replay(
+        ("test".to_owned(), "unit".to_owned()),
+        BTreeMap::from([("shared".to_owned(), clock("ms"))]),
+        BTreeMap::from([("shared".to_owned(), clock("s"))]),
+    )
+    .unwrap();
+    let models = fsl_model_intake::package_input([MODEL]).unwrap();
+    let site = call_site(
+        &fsl_cst::ParserContext::new(),
+        SourceIdentity::new("test", "unit"),
+        CallSiteUnit::new("fixture", "unit.native", source.as_bytes()),
+        &models,
+        &dependencies,
+        &clocks,
+        &OperationName {
+            model: Identifier::new("Config").unwrap(),
+            object: Identifier::new("ConfigVersion").unwrap(),
+            operation: Identifier::new("attemptUpdate").unwrap(),
+        },
+    )
+    .unwrap();
+    let mut wire = fixture();
+    wire.package = ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap();
+    wire.obligation_identity = site.site.obligation_identity().clone();
+    wire.replay_target = RequestTargetWire::frame_operation(site.site.frame_operation.clone());
+    wire.dependencies = vec![DependencyEntryWire {
+        identity: "test/clocklib".to_owned(),
+        sources: vec![("test".to_owned(), "clocklib".to_owned())],
+        refinement_internals: None,
+    }];
+    wire.byte_provision = vec![
+        (
+            "test".to_owned(),
+            "unit".to_owned(),
+            source.as_bytes().to_vec(),
+        ),
+        (
+            "test".to_owned(),
+            "clocklib".to_owned(),
+            library.as_bytes().to_vec(),
+        ),
+    ];
+    let prepared = prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new())
+        .unwrap_or_else(|error| {
+            panic!("recorded distinct clock namespaces must prepare: {error:?}")
+        });
+    assert!(prepared.request().package == wire.package);
+    assert_eq!(
+        prepared.site().obligation_identity(),
+        &wire.obligation_identity
+    );
+    drop(prepared);
+    let mut missing: serde_json::Value = serde_json::from_slice(&site.package).unwrap();
+    missing["lock"]
+        .as_object_mut()
+        .unwrap()
+        .remove("dependency_clock_selections");
+    wire.package = ReplayPackage::read(
+        &serde_json::to_vec(&missing).unwrap(),
+        ReplayLimits::default().input_bytes,
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+            Err(FrameReplayPreparationRefusal::Native(_))
+        ),
+        "a program row must not replace its missing dependency clock row"
+    );
+}

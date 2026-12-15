@@ -87,6 +87,10 @@ path = "tests/it/main.rs"
 required-features = ["test-support"]
 
 [[test]]
+name = "replay_leaf_facade"
+path = "tests/it/replay_leaf_facade_main.rs"
+
+[[test]]
 name = "it_monitor"
 path = "tests/it_monitor/main.rs"
 
