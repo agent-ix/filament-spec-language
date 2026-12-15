@@ -199,13 +199,25 @@ impl Fixture {
 
 #[derive(Debug)]
 enum PluginFactory {
-    DeclinedRuntime { message: String },
+    DeclinedRuntime {
+        message: String,
+    },
     Failed,
-    FailedWithDiagnostic { message: String },
-    Diagnostic { message: String },
+    FailedWithDiagnostic {
+        message: String,
+    },
+    Diagnostic {
+        message: String,
+    },
     NoInstanceInconclusive,
-    ResultRefusal { spelling: String },
-    EntryRefusal { feature: String },
+    ResultRefusal {
+        spelling: String,
+        result_index: usize,
+        result_count: usize,
+    },
+    EntryRefusal {
+        feature: String,
+    },
 }
 
 impl PluginFactory {
@@ -233,12 +245,17 @@ impl PluginFactory {
                 value: Box::new(TerminalValue::Inconclusive(InconclusiveCause::NoInstance)),
                 diagnostic: None,
             },
-            Self::ResultRefusal { spelling } => ProviderPluginInput::ResultRefusal {
+            Self::ResultRefusal {
+                spelling,
+                result_index,
+                result_count,
+            } => ProviderPluginInput::ResultRefusal {
                 refusal: fsl_replay::read_plugin_inconclusive_cause(&serde_json::json!({
                     "type": spelling,
                 }))
                 .expect_err("fixture spelling is an FSL-only or unknown cause"),
-                result_index: 0,
+                result_index: *result_index,
+                result_count: *result_count,
                 received: spelling.clone(),
             },
             Self::EntryRefusal { feature } => ProviderPluginInput::EntryRefusal {
@@ -1195,6 +1212,8 @@ fn plugin_result_refusals_keep_the_owner_readers_typed_diagnostic() {
                     ProviderVerdict::Unknown,
                     Some(PluginFactory::ResultRefusal {
                         spelling: spelling.to_owned(),
+                        result_index: 0,
+                        result_count: 1,
                     }),
                 )],
             }),
@@ -1267,7 +1286,7 @@ fn plugin_no_instance_inconclusive_keeps_the_owner_cause() {
 /// A result-array offset is not the provider-local request position. The first
 /// answer has no result and remains on its existing unknown path; the second
 /// item's refusal points to result-array element zero.
-#[trace("FR-290-AC-11", "FR-281-AC-27", "FR-968-AC-5")]
+#[trace("FR-290-AC-11", "FR-281-AC-27")]
 #[test]
 fn sparse_plugin_result_refusal_keeps_array_offset_and_other_item() {
     let fixture = Fixture::new(UNBOUNDED);
@@ -1279,6 +1298,8 @@ fn sparse_plugin_result_refusal_keeps_array_offset_and_other_item() {
                     ProviderVerdict::Unknown,
                     Some(PluginFactory::ResultRefusal {
                         spelling: "replay-parity".to_owned(),
+                        result_index: 0,
+                        result_count: 1,
                     }),
                 ),
             ],
@@ -1328,9 +1349,73 @@ fn sparse_plugin_result_refusal_keeps_array_offset_and_other_item() {
         .is_some_and(|message| message.contains("/cause/type")));
 }
 
+/// An offset equal to the original one-result array length is rejected before
+/// it can publish a diagnostic for a nonexistent result item.
+#[trace("FR-290-AC-11", "FR-281-AC-27")]
+#[test]
+fn sparse_plugin_result_refusal_rejects_offset_at_result_count() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let engines = engines_for(
+        Box::new(SequenceProvider {
+            answers: vec![
+                (ProviderVerdict::Proved, None),
+                (
+                    ProviderVerdict::Unknown,
+                    Some(PluginFactory::ResultRefusal {
+                        spelling: "replay-parity".to_owned(),
+                        result_index: 1,
+                        result_count: 1,
+                    }),
+                ),
+            ],
+        }),
+        false,
+        ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+    );
+    let extent = ExtentClassification::Unbounded {
+        finite_bound_available: false,
+    };
+    let (mut outcome, served) = both_entries_with_items(
+        &fixture,
+        &engines,
+        extent,
+        false,
+        vec![
+            fixture.item_at(&engines, extent, RequestIndex::new(7)),
+            fixture.item_at(&engines, extent, RequestIndex::new(8)),
+        ],
+    );
+
+    assert_same_terminal_records(&outcome.records, &served.records);
+    assert!(matches!(
+        outcome.records[0].value(),
+        TerminalValue::Proved { .. }
+    ));
+    assert!(matches!(outcome.records[1].value(), TerminalValue::Failed));
+    assert!(outcome.diagnostics.is_empty());
+    assert_eq!(
+        outcome.records[1].diagnostic(),
+        Some(filament_semantic_value::catalog::CatalogCode::new(
+            "invalid_result",
+            "invalid-value"
+        ))
+    );
+
+    let document: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &outcome.document().expect("analyze document"),
+        )
+        .expect("document writes"),
+    )
+    .expect("document serializes");
+    assert_eq!(document["diagnostics"].as_array().map(Vec::len), Some(0));
+    assert!(document.to_string().find("result item 1").is_none());
+}
+
 /// A real disposition-only item stays unchanged while the supported neighbor's
 /// sparse provider result is refused at its result-array coordinate.
-#[trace("FR-290-AC-11", "FR-281-AC-27", "FR-968-AC-5")]
+#[trace("FR-290-AC-11", "FR-281-AC-27")]
 #[test]
 fn sparse_plugin_result_refusal_preserves_disposition_only_item() {
     let fixture = Fixture::new(UNBOUNDED);
@@ -1340,6 +1425,8 @@ fn sparse_plugin_result_refusal_preserves_disposition_only_item() {
                 ProviderVerdict::Unknown,
                 Some(PluginFactory::ResultRefusal {
                     spelling: "replay-parity".to_owned(),
+                    result_index: 0,
+                    result_count: 1,
                 }),
             )],
         }),

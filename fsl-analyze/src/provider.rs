@@ -1766,6 +1766,10 @@ pub enum ProviderPluginInput {
         /// accounting record separately identifies its provider-local request
         /// position.
         result_index: usize,
+        /// The length of the original provider result array that the owner
+        /// reader inspected. This bounds `result_index`; it is not the number
+        /// of routed requests or answers.
+        result_count: usize,
         /// The spelling or JSON kind received by the reader.
         received: String,
     },
@@ -2876,6 +2880,24 @@ pub(crate) fn settle_items(
                     continue;
                 }
             };
+            let result_offset_outside_array = match answer.plugin.as_ref() {
+                Some(ProviderPluginInput::ResultRefusal {
+                    result_index,
+                    result_count,
+                    ..
+                }) => result_index >= result_count,
+                _ => false,
+            };
+            if result_offset_outside_array {
+                settled.insert(
+                    index,
+                    Err(Refusal::Failed(CatalogCode::new(
+                        "invalid_result",
+                        "invalid-value",
+                    ))),
+                );
+                continue;
+            }
             let refusal_request_position = match answer.plugin.as_ref() {
                 Some(ProviderPluginInput::EntryRefusal { refusal, .. }) => Some(refusal.item_index),
                 Some(
@@ -3206,6 +3228,7 @@ fn settle_plugin_input(
             refusal,
             result_index,
             received,
+            ..
         } => Ok(plugin_result_refusal(
             refusal,
             index,
