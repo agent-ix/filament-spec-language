@@ -3917,30 +3917,67 @@ post SettleNext using v on M::Counter::settle { self.number = 4 }
 #[test]
 #[trace("FR-400-AC-74")]
 fn plan_time_references_keep_each_original_source_after_lowering() {
-    let world = native_plan_world_with_profile(
-        POLICY_DIAMOND_MODEL,
-        r#"model N = "test/native-plan";
+    let other = POLICY_DIAMOND_MODEL.replacen(
+        "domain \"test/native-plan\";",
+        "domain \"test/other-native-plan\";",
+        1,
+    );
+    let sources = [
+        ("first-time-source-model", POLICY_DIAMOND_MODEL),
+        ("second-time-source-model", other.as_str()),
+    ]
+    .map(|(identity, text)| {
+        fsl_cst::diagnostic::read_source(
+            fsl_foundation::SourceIdentity::new("test", identity),
+            &format!("{identity}.fsl"),
+            text.as_bytes(),
+            fsl_cst::SyntaxLimits::default().source_bytes,
+        )
+        .expect("the original authored model source admits")
+    });
+    let packages = fsl_model_intake::package_input_from_sources([
+        ("test/native-plan", &sources[0]),
+        ("test/other-native-plan", &sources[1]),
+    ])
+    .expect("the two distinct native model artifacts compile");
+    let graph = crate::shared_world::declarations(
+        r#"language "ix:native" edition "1-draft";
+profile t = "filament.temporal.complete/v1";
+model M = "test/native-plan";
+model N = "test/other-native-plan";
 dimension Time; unit ms : Time = rational(1,1);
 time M tick M::Counter::right period 5 ms unit ms;
 time N tick N::Counter::right period 7 ms unit ms;
 type Lengths = Int[0,0];
 synthesis First using t grammar M::Counter domain Lengths satisfies { true };
 synthesis Second using t grammar N::Counter domain Lengths satisfies { true };"#,
-        "filament.temporal.complete/v1",
-        &[],
-        &[("c", json!({"number":{"integer":"0"}}))],
-    );
+        &crate::shared_world::UnitSource {
+            authority: "test",
+            identity: "plan-time-source-unit",
+            path: "plan-time-source-unit.fsl",
+        },
+        "plan-time-source-unit",
+        &packages,
+        crate::shared_world::OperationClauses::Parsed,
+        Vec::new(),
+    )
+    .expect("the unit assembles with its original native models")
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        Default::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks with distinct model time sources");
+    let package = fsl_package::CheckedPackage::link(graph);
     for (name, model) in [("First", "M"), ("Second", "N")] {
-        let synthesis = world
-            .package
+        let synthesis = package
             .checker_record()
             .syntheses()
             .iter()
             .find(|synthesis| synthesis.name() == name)
             .expect("the original synthesis is present");
         let time = synthesis.plan_facts().unwrap().time_source().unwrap();
-        let native = world
-            .package
+        let native = package
             .checked()
             .time_sources()
             .iter()
