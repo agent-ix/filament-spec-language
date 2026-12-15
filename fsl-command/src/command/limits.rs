@@ -285,6 +285,9 @@ const GENERATE_ONLY: &[Setting] = &[Setting::GenerateOutputBytes, Setting::Gener
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandLimits {
     operation: LimitedOperation,
+    /// Test-only receiver enumeration bound for default protocol selection.
+    #[cfg(feature = "test-support")]
+    pub protocol_selection_bound: Option<u64>,
     stage: BTreeMap<Setting, u64>,
     accounting: BTreeMap<AccountingSetting, u64>,
     preparation: MonitorPreparationLimits,
@@ -294,6 +297,8 @@ impl CommandLimits {
     fn new(operation: LimitedOperation, preparation: MonitorPreparationLimits) -> Self {
         Self {
             operation,
+            #[cfg(feature = "test-support")]
+            protocol_selection_bound: None,
             stage: BTreeMap::new(),
             accounting: BTreeMap::new(),
             preparation,
@@ -513,8 +518,13 @@ impl CommandLimits {
 
     /// `limits` with each set setting it carries replaced.
     #[implements("FR-281-AC-26")]
+    #[implements("FR-224-AC-9")]
     #[implements("FR-255-AC-49")]
     pub(super) fn apply_to_analyze(&self, limits: &mut AnalyzeLimits) {
+        #[cfg(feature = "test-support")]
+        {
+            limits.protocol_selection_bound = self.protocol_selection_bound;
+        }
         let mut caller = CallerLimits {
             accounting: AccountingLimits(limits.subject.meter),
             observation: limits.subject.observation,

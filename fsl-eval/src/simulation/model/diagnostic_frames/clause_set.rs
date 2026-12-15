@@ -23,6 +23,9 @@ use crate::simulation::ExpansionStop;
 use crate::value::{ClauseSetOutcome, ClauseSetPolicy};
 use fsl_foundation::QualifiedName;
 
+#[cfg(test)]
+mod tests;
+
 type Original = DiagnosticEvaluation<ReferenceOrigins>;
 struct Retained<'points> {
     original: Option<Original>,
@@ -188,6 +191,7 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
         })
     }
 
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn resolve<Q>(
         &self,
         name: &QualifiedName,
@@ -215,29 +219,47 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
                 }
                 Err(InputRefusal::UnknownClause(self.display_name(name)?).into())
             }
-            Clauses::Package((_, _, clauses)) => {
-                for projected in *clauses {
-                    let identical = self.metadata(&mut |values| {
-                        values
-                            .budget
-                            .nodes_equal(&projected.declaration.identity, &observations.clause)
-                    })?;
-                    if !identical {
-                        continue;
-                    }
-                    self.text_work(selected, &projected.declaration.name)?;
-                    if selected != projected.declaration.name {
-                        return Err(CallFailure::Fault(InternalFault::new(
-                            "FR-226",
-                            "a-native-clause-borrows-its-original-prepared-name",
-                        )));
-                    }
-                    return Ok(Resolved::Package(projected));
-                }
-                Err(InputRefusal::ObservationsMismatch.into())
+            Clauses::Package((_, _, clauses)) => resolve_package(
+                clauses,
+                selected,
+                |key| {
+                    self.metadata(&mut |values| {
+                        values.budget.nodes_equal(key, &observations.clause)
+                    })
+                },
+                |name| self.text_work(selected, name),
+            )
+            .map(Resolved::Package),
+        }
+    }
+}
+
+/// Equal structural keys may have distinct claim names. Preserve the exact
+/// prepared declaration and its point owner for the requested name.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn resolve_package<'a>(
+    clauses: &'a [crate::value::ProjectedClause],
+    selected: &str,
+    mut matches_key: impl FnMut(&filament_exact::NodeKey) -> Result<bool, CallFailure>,
+    mut text_work: impl FnMut(&str) -> Result<(), CallFailure>,
+) -> Result<&'a crate::value::ProjectedClause, CallFailure> {
+    let mut saw_key = false;
+    for projected in clauses {
+        if matches_key(&projected.declaration.identity)? {
+            saw_key = true;
+            text_work(&projected.declaration.name)?;
+            if selected == projected.declaration.name {
+                return Ok(projected);
             }
         }
     }
+    if saw_key {
+        return Err(CallFailure::Fault(InternalFault::new(
+            "FR-226",
+            "a-native-clause-borrows-its-original-prepared-name",
+        )));
+    }
+    Err(InputRefusal::ObservationsMismatch.into())
 }
 
 impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy

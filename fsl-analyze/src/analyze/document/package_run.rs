@@ -1304,10 +1304,7 @@ fn with_package_settlement<R>(
                     family(item_kind, &claim.item.claim),
                 )
             }
-            ResolvedItem::Simulation(_)
-            | ResolvedItem::Composition(_)
-            | ResolvedItem::SettledClaim { .. }
-            | ResolvedItem::Settled { .. } => false,
+            _ => false,
         })
     });
     if needs_invocation
@@ -5036,6 +5033,7 @@ fn default_selections(
 
 /// Derive protocol obligations from the admitted tree, after authored items.
 #[implements("FR-1048-AC-4")]
+#[implements("FR-224-AC-3", "FR-224-AC-7", "FR-224-AC-8", "FR-224-AC-9")]
 fn append_protocol_defaults(
     view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,
@@ -5082,7 +5080,21 @@ fn append_protocol_defaults(
             super::ItemKindSelection::DeadlockFreedom,
         ));
     }
-    if package_non_atomic_access(view, binding, subject, limits) {
+    let has_race_candidate = || {
+        let input =
+            PackageModelInput::of(view, binding.packages, limits.subject.normalization).ok()?;
+        let protocol = protocol_binding(subject, &input).ok()??;
+        super::super::protocol_item::package_race_candidate(
+            &input.input(),
+            binding,
+            limits,
+            &protocol,
+        )
+    };
+    let candidate = has_race_candidate().transpose().map_err(|(stop, bound)| {
+        AnalyzeDocumentError::from(super::super::AnalyzeRefusal::ProtocolSelection { stop, bound })
+    })?;
+    if candidate == Some(true) {
         items.push(derived(
             protocol.to_owned(),
             super::ItemKindSelection::RaceFreedom,
@@ -5110,56 +5122,6 @@ fn append_protocol_defaults(
         }
     }
     Ok(())
-}
-
-/// Use the same enabled-access classifier that decides native protocol items.
-fn package_non_atomic_access(
-    view: &BarePackage<'_>,
-    binding: &SubjectBinding<'_>,
-    subject: &SubjectSelection,
-    limits: &AnalyzeLimits,
-) -> bool {
-    use fsl_eval::simulation::model::ModelSystem;
-    use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, SubjectMemory};
-
-    let classify = || {
-        let input =
-            PackageModelInput::of(view, binding.packages, limits.subject.normalization).ok()?;
-        let protocol = protocol_binding(subject, &input).ok()??;
-        if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
-            return Some(false);
-        }
-        let over = super::super::protocol_item::over_instance(binding, protocol.over.as_ref()?);
-        let selected = super::super::protocol_item::subject_of(
-            &input.input(),
-            binding,
-            limits,
-            super::super::DEFAULT_CLAUSE_MAX_CANDIDATES,
-            &protocol,
-            &over,
-        )
-        .ok()?;
-        let model = ModelSystem::new(selected.model.simulation.clone()).ok()?;
-        let non_atomic = match SubjectMemory::of(&selected.memory, None, None) {
-            SubjectMemory::Sc => !ProtocolSystem::new_package(model, &selected, Sc)
-                .ok()?
-                .weak_accesses()
-                .non_atomic()
-                .is_empty(),
-            SubjectMemory::Tso(memory) => !ProtocolSystem::new_package(model, &selected, memory)
-                .ok()?
-                .weak_accesses()
-                .non_atomic()
-                .is_empty(),
-            SubjectMemory::Ra(memory) => !ProtocolSystem::new_package(model, &selected, memory)
-                .ok()?
-                .weak_accesses()
-                .non_atomic()
-                .is_empty(),
-        };
-        Some(non_atomic)
-    };
-    classify().unwrap_or(false)
 }
 
 /// Whether the model `identity` declares `terminal any`, which opts its
