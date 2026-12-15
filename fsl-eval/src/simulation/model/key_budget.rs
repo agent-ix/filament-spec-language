@@ -241,6 +241,7 @@ impl KeyScope<'_> {
     }
 }
 impl KeyPolicy for KeyScope<'_> {
+    #[implements("FR-230-AC-78")]
     fn row_key(
         &self,
         system: &super::ModelSystem<'_>,

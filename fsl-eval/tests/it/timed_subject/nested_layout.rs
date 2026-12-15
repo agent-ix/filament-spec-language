@@ -180,6 +180,7 @@ fn sparse_snapshot_guards_and_arguments_use_original_paths() {
 }
 
 #[test]
+#[trace("FR-230-AC-78")]
 fn a_late_bag_clock_keeps_its_age_only_after_funded_matching() {
     use filament_exact::{CancelCause, ReservationDenied};
     use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};

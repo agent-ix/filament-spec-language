@@ -329,6 +329,7 @@ impl TimedSystem<'_, '_> {
 
     /// One to one in ascending slot order. Even an already used row costs
     /// one probe. Both sides of an unused pair have the same element type.
+    #[implements("FR-230-AC-78")]
     fn match_row(
         &self,
         before: &[Value],

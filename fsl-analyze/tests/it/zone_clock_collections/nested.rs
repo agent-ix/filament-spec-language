@@ -136,6 +136,7 @@ fn claim_world(model: &[u8], source: &str, extra: Value, mode: CheckMode) -> Wor
     world
 }
 
+#[trace("FR-230-AC-78")]
 #[test]
 fn nested_initial_excess_precedes_safety_and_liveness_refutations() {
     use crate::zone_certificate::claim_within;

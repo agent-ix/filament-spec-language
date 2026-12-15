@@ -14,6 +14,7 @@ use crate::simulation::{
     ExpansionLimit,
 };
 use filament_exact::{Meter, Outcome};
+use ix_trace_rs::implements;
 use std::cell::RefCell;
 
 struct Timed<'a, 'm> {
@@ -23,6 +24,7 @@ struct Timed<'a, 'm> {
 
 /// Preserve the original sequence domain's length order and most significant
 /// bit first. A single rank never requires constructing a preceding choice.
+#[implements("FR-230-AC-78")]
 fn bit_count(length: u64) -> u128 {
     if length >= 128 {
         u128::MAX
@@ -32,6 +34,7 @@ fn bit_count(length: u64) -> u128 {
 }
 
 impl Timed<'_, '_> {
+    #[implements("FR-230-AC-78")]
     fn presence(&self, domain: &Domain, mut digit: u128) -> Result<Value, ExpansionStop> {
         match domain {
             Domain::Boolean => Ok(Value::Boolean(digit != 0)),
@@ -77,9 +80,11 @@ impl Timed<'_, '_> {
 
 impl Access for Timed<'_, '_> {
     type Error = ExpansionStop;
+    #[implements("FR-230-AC-78")]
     fn visit(&self) -> Result<(), Self::Error> {
         self.policy.work(1)
     }
+    #[implements("FR-230-AC-78")]
     fn matches(&self, row: &DeclarationKey, stage: &DeclarationKey) -> Result<bool, Self::Error> {
         Ok(self
             .policy
@@ -90,6 +95,7 @@ impl Access for Timed<'_, '_> {
                 .compare(row.node.as_bytes(), stage.node.as_bytes())?
                 .is_eq())
     }
+    #[implements("FR-230-AC-78")]
     fn holder(
         &self,
         holders: &mut Vec<(DeclarationKey, String)>,
@@ -103,6 +109,7 @@ impl Access for Timed<'_, '_> {
         holders.push((population.clone(), key.to_owned()));
         Ok(())
     }
+    #[implements("FR-230-AC-78")]
     fn cardinality(&self, stage: &InitialStage) -> Result<u128, Self::Error> {
         self.visit()?;
         match &stage.values {
@@ -123,6 +130,7 @@ impl Access for Timed<'_, '_> {
             _ => Err(stop(BROKEN)),
         }
     }
+    #[implements("FR-230-AC-78")]
     fn digits(&self, count: usize) -> Result<Vec<u128>, Self::Error> {
         let mut digits = Vec::new();
         reserve(Some(self.policy), &mut digits, count)?;
@@ -132,10 +140,12 @@ impl Access for Timed<'_, '_> {
         }
         Ok(digits)
     }
+    #[implements("FR-230-AC-78")]
     fn copy(&self, state: &ModelSimState) -> Result<ModelSimState, Self::Error> {
         key_budget::admit_state_clone(state, Some(self.policy))?;
         Ok(state.clone())
     }
+    #[implements("FR-230-AC-78")]
     fn exists(
         &self,
         state: &ModelSimState,
@@ -160,6 +170,7 @@ impl Access for Timed<'_, '_> {
         }
         Ok(false)
     }
+    #[implements("FR-230-AC-78")]
     fn choose(
         &self,
         state: &mut ModelSimState,
@@ -172,6 +183,7 @@ impl Access for Timed<'_, '_> {
         write_clock_field(state, population, key, &stage.field, value, self.policy)?;
         Ok(Some(()))
     }
+    #[implements("FR-230-AC-78")]
     fn reset(&self, state: &mut ModelSimState) -> Result<(), Self::Error> {
         state.admit_mutation_memo(self.policy)?;
         state.reset_key_memo();
@@ -181,6 +193,7 @@ impl Access for Timed<'_, '_> {
 
 /// A synthetic write also records the exact population, object and field in
 /// the snapshot's origin mask. A staged clone can share the previous mask.
+#[implements("FR-230-AC-78")]
 pub(in crate::simulation::model) fn write_clock_field(
     state: &mut ModelSimState,
     population: &DeclarationKey,
@@ -241,6 +254,7 @@ pub(in crate::simulation::model) fn write_clock_field(
         .ok_or_else(|| stop(BROKEN))
 }
 
+#[implements("FR-230-AC-78")]
 pub(in crate::simulation::model) fn visit_staged<E>(
     system: &ModelSystem<'_>,
     policy: &dyn KeyPolicy,

@@ -69,6 +69,7 @@ fn staged_world(sequence: bool) -> World {
 }
 
 #[test]
+#[trace("FR-230-AC-78")]
 fn nested_stages_admit_the_snapshot_and_presence_bits_before_pulling() {
     use fsl_eval::simulation::model::TimedSubjectRefusal;
     use fsl_eval::simulation::{ExpansionLimit, CANCELLED_STOP};
@@ -175,6 +176,7 @@ fn nested_stages_admit_the_snapshot_and_presence_bits_before_pulling() {
 }
 
 #[test]
+#[trace("FR-230-AC-78")]
 fn nested_stages_preserve_the_order_of_independent_optional_sequences() {
     let world = staged_world(true);
     let held = system(&world);
