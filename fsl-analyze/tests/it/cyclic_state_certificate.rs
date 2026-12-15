@@ -1189,7 +1189,7 @@ fn accepted(
     result: Result<Check, ProbabilityDocumentError>,
 ) -> fsl_replay::ExactProbabilityAcceptance {
     match result {
-        Ok(Check::Accepted(accepted)) => accepted,
+        Ok(Check::Accepted(accepted)) => *accepted,
         other => panic!("expected acceptance: {other:?}"),
     }
 }
