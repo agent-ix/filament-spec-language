@@ -436,7 +436,7 @@ fn counting_cancel(
 
 /// A cancellation observed during model preparation stops the request
 /// before another package selection can replace its original cause.
-#[trace("FR-940-AC-65", "FR-940-AC-68", "FR-940-AC-67", "FR-100-AC-12")]
+#[trace("FR-940-AC-65", "FR-940-AC-68", "FR-940-AC-67")]
 #[test]
 fn a_cancel_tripped_mid_walk_stops_the_package_request_as_cancelled() {
     use std::sync::atomic::Ordering;

@@ -61,7 +61,7 @@ fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> 
 }
 
 #[implements("FR-1039-AC-16", "FR-1039-AC-21", "FR-100-AC-27", "FR-296-AC-5")]
-#[implements("FR-651-AC-4", "FR-100-AC-12")]
+#[implements("FR-651-AC-4")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run_bytes(
     directory: &Path,
@@ -1007,7 +1007,6 @@ fn set_compilation(
 }
 
 #[implements("FR-1039-AC-21", "FR-940-AC-67")]
-#[implements("FR-100-AC-12")]
 fn value_invariant_items(
     result: std::result::Result<
         fsl_replay::spine::ValueInvariantsBatchOutcome,
@@ -1498,7 +1497,7 @@ fn more_severe(left: u8, right: u8) -> u8 {
     }
 }
 
-#[implements("FR-651-AC-3", "FR-651-AC-4", "FR-100-AC-12")]
+#[implements("FR-651-AC-3", "FR-651-AC-4")]
 fn item_refusal(cause: RunCause) -> Result<(Value, u8)> {
     if whole_request_failure(&cause)
         || matches!(
@@ -1861,7 +1860,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-940-AC-67", "FR-100-AC-12")]
+    #[trace("FR-940-AC-67")]
     fn value_invariant_items_preserve_the_original_input_preparation_catalog() {
         use fsl_package::input_preparation::{
             InputPreparation, InputPreparationFailure, InputPreparationStop,
