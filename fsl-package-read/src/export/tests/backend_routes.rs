@@ -108,7 +108,7 @@ fn config_version_full_and_partial_relations_keep_the_bound_sibling() {
 }
 
 #[test]
-#[trace("FR-307-AC-1", "FR-307-AC-3", "FR-307-AC-6")]
+#[trace("FR-307-AC-1", "FR-307-AC-3")]
 fn config_version_export_order_duplicates_and_unknown_items_preserve_results() {
     let package = config_version_package(false);
     let [bump, parent] = selected(&package);

@@ -404,11 +404,7 @@ fn controlled_witness_request(fixture: &Fixture) -> (PathBuf, Value) {
 }
 
 #[test]
-#[trace(
-    "FR-862-AC-9",
-    "FSpec-FR-197-AC-7",
-    "FSpec-FR-197-AC-13"
-)]
+#[trace("FR-862-AC-9", "FSpec-FR-197-AC-7", "FSpec-FR-197-AC-13")]
 fn controlled_witness_requests_keep_agreement_and_disagreement_distinct() {
     for (value, settlement) in [
         (false, "reproduced-with-evaluated-witness"),
