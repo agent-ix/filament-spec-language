@@ -6537,6 +6537,7 @@ fn settle(
             if let Some(accounting) = provider.accounting {
                 *settled.accounting = Ok(accounting);
             }
+            settled.contract_refusal = provider.contract_refusal;
             match provider.counterexample {
                 Some(crate::provider::ProviderCounterexample::Assignments(found)) => {
                     settled.value_check = Some(found)

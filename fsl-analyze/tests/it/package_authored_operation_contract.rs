@@ -86,6 +86,156 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
     run(&owner);
 }
 
+/// Native issuance preserves the actual invariant owner on both input routes;
+/// its newly prepared copies use the original cumulative output owner.
+#[test]
+#[trace("FR-289-AC-3", "FR-1030-AC-13", "FSpec-FR-485-AC-2")]
+fn native_invariant_issuer_keeps_scope_and_first_output_denial_on_both_routes() {
+    use filament_exact::{Cancel, Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay::contract_check::{ContractForm, ContractReplayRequest, ContractSubject};
+    use fsl_replay::{Certification, SubjectPackage};
+    use fsl_replay_base::proof_result::transfer_context::TransferOwner;
+    use fsl_replay_engine::contract_execution::{check_contract_record, ContractRefusal};
+
+    let world = config_kernel_world_over(
+        "invariant Small using v on Config::ConfigVersion at current { self.versionNumber <= 2 }\n",
+        "",
+        &["a"],
+        &[vec![0]],
+    );
+    let clause = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Small")
+        .expect("the genuine invariant");
+    let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
+    with_owner(&world, |package_owner| {
+        for package in [
+            SubjectPackage::Source {
+                package: &world.package,
+                read: None,
+            },
+            SubjectPackage::Package(package_owner),
+        ] {
+            let mut subject = fsl_replay::checked_subject(
+                &world.subject(&["a"], UNLIMITED).simulation,
+                Vec::new(),
+            )
+            .expect("the original native subject");
+            subject.package = package;
+            let request = ContractReplayRequest {
+                subject,
+                claim: claim.clone(),
+                abstract_initial: Vec::new(),
+            };
+            let cancel = Cancel::new();
+            let max_cases = std::num::NonZeroU64::new(1000).unwrap();
+            let mut denied = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 1,
+                output_bytes: 1_000_000,
+            });
+            denied.admit_work(1).unwrap();
+            let refusal = check_contract_record(&request, None, max_cases, &cancel, &mut denied)
+                .err()
+                .expect("the first new preparation work cannot be funded");
+            assert!(
+                matches!(
+                    refusal,
+                    ContractRefusal::OutputAdmission(OutputAdmissionFailure::Work {
+                        limit: 1,
+                        consumed: 1,
+                        requested: 1
+                    })
+                ),
+                "the original first denial remains typed: {refusal:?}"
+            );
+            assert_eq!(denied.work_units(), 1);
+            assert_eq!(denied.output_bytes(), 0);
+
+            let mut output = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 10_000_000,
+            });
+            let report = check_contract_record(&request, None, max_cases, &cancel, &mut output)
+                .expect("the same real request is funded");
+            assert!(matches!(
+                report.outcome(),
+                Ok(ContractOutcome::Proved { .. })
+            ));
+            let (terminal, witness, refusal) = fsl_replay::settle::settle_contract_report(
+                fsl_foundation::RequestIndex::new(0),
+                fsl_foundation::BackendId::new("contract-checker"),
+                report,
+                &mut output,
+            )
+            .expect("the original owner retains the same native report");
+            assert!(witness.is_none() && refusal.is_none());
+            assert_eq!(
+                terminal.value().certification(),
+                Some(Certification::Uncertified)
+            );
+            let context = terminal
+                .transfer_context()
+                .expect("native invariant custody");
+            assert_eq!(
+                context.kind,
+                filament_checked::model::capability::Capability::OperationContract
+            );
+            assert_eq!(context.claim(), &claim);
+            let selected = context
+                .contract
+                .as_ref()
+                .expect("the actual selected contract");
+            assert_eq!(selected.form(), ContractForm::Invariant);
+            assert!(
+                matches!(selected.subject(), ContractSubject::Invariant { clause: found, .. }
+                if found == claim.node())
+            );
+            assert!(
+                context.contract_query.is_none(),
+                "an invariant is not a generated row query"
+            );
+            assert!(context.matches_value(terminal.value()));
+            assert_eq!(context.initial(), request.subject.binding.initial);
+            assert_eq!(context.universes(), request.subject.binding.universes);
+            match (package, context.owner()) {
+                (SubjectPackage::Source { package, .. }, TransferOwner::Source(graph)) => {
+                    assert!(std::sync::Arc::ptr_eq(graph, &package.shared_graph()))
+                }
+                (SubjectPackage::Package(owner), TransferOwner::Admitted { binding, .. }) => {
+                    assert!(owner.package().package().retains(binding))
+                }
+                _ => panic!("the actual source/admitted owner cannot change route"),
+            }
+
+            let foreign = ContractReplayRequest {
+                claim: OccurrenceKey::new(
+                    claim.node().clone(),
+                    Origin::new(Role::new("not-contract"), 0),
+                ),
+                ..request
+            };
+            let mut untouched = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            });
+            assert!(matches!(
+                check_contract_record(&foreign, None, max_cases, &cancel, &mut untouched),
+                Err(ContractRefusal::Admission)
+            ));
+            assert_eq!(
+                untouched.work_units(),
+                0,
+                "selection refuses before any new copy"
+            );
+        }
+    });
+}
+
 fn result<'a>(world: &'a World, owner: Option<&'a PackageModelInput<'a>>, name: &str) -> Value {
     result_with_replay(world, owner, name, |_, _| {})
 }

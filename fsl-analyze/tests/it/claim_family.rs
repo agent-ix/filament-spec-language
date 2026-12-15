@@ -390,6 +390,7 @@ fn the_operation_contract_arm_runs_a_relations_code_claim() {
                 &world.package,
                 &code,
                 request,
+                &[],
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,

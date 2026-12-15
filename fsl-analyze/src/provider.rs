@@ -2066,6 +2066,17 @@ pub(crate) enum ProviderReport {
     TimedOut,
     /// The provider's counterexample, confirmed by replay or not.
     Replayed(ValueReport),
+    /// A contract answer already replayed and sealed under its actual request.
+    Contract(
+        Box<(
+            TerminalRecord,
+            Option<(
+                fsl_replay::contract_check::ContractCounterexample,
+                crate::contract_check::ContractWire,
+            )>,
+            Option<crate::contract_check::ContractRefusal>,
+        )>,
+    ),
     /// A composition's interface mismatch the checked declaration gives.
     Mismatch(InterfaceMismatch),
 }
@@ -2138,6 +2149,7 @@ pub(crate) struct SettledProviderItem {
     pub(crate) record: TerminalRecord,
     pub(crate) counterexample: Option<ProviderCounterexample>,
     pub(crate) diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
+    pub(crate) contract_refusal: Option<crate::contract_check::ContractRefusal>,
     pub(crate) accounting:
         Option<fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>>,
 }
@@ -2175,7 +2187,23 @@ pub(crate) fn settle_report(
                     record: *record,
                     counterexample: None,
                     diagnostic,
+                    contract_refusal: None,
                     accounting,
+                };
+            }
+            ProviderReport::Contract(report) => {
+                let (record, found, contract_refusal) = *report;
+                return SettledProviderItem {
+                    record,
+                    counterexample: found.map(|(found, wire)| {
+                        ProviderCounterexample::Contract(crate::analyze::Spelled {
+                            found: Box::new(found),
+                            wire,
+                        })
+                    }),
+                    diagnostic,
+                    accounting,
+                    contract_refusal,
                 };
             }
             base => {
@@ -2184,6 +2212,7 @@ pub(crate) fn settle_report(
                     record,
                     counterexample,
                     diagnostic,
+                    contract_refusal: None,
                     accounting,
                 };
             }
@@ -3301,7 +3330,7 @@ fn finish_supported(
                 EngineReport::Provider(Box::new(ProviderReport::ReplayParity))
             }
             ProviderVerdict::RefutedContract { counterexample } => match contract {
-                Some(request) => crate::analyze::read_contract_item(
+                Some(request) => match crate::analyze::read_contract_item(
                     index,
                     engine.id().clone(),
                     request,
@@ -3309,7 +3338,12 @@ fn finish_supported(
                     &counterexample,
                     cancel,
                     output,
-                )?,
+                )? {
+                    EngineReport::Contract(report) => {
+                        EngineReport::Provider(Box::new(ProviderReport::Contract(report)))
+                    }
+                    report => report,
+                },
                 // A `contract-counterexample` belongs to an `operation-contract`
                 // item only (FR-968 "Verdicts").
                 None => EngineReport::Provider(Box::new(ProviderReport::ReplayParity)),
@@ -3475,6 +3509,18 @@ pub(crate) fn settle_record(
             (
                 record,
                 found.map(|found| ProviderCounterexample::Assignments(Box::new(found))),
+            )
+        }
+        ProviderReport::Contract(report) => {
+            let (record, found, _refusal) = *report;
+            (
+                record,
+                found.map(|(found, wire)| {
+                    ProviderCounterexample::Contract(crate::analyze::Spelled {
+                        found: Box::new(found),
+                        wire,
+                    })
+                }),
             )
         }
         ProviderReport::Mismatch(found) => (

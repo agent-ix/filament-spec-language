@@ -1233,6 +1233,7 @@ dependencies = [
  "fsl-replay-base",
  "fsl-replay-certificate-check",
  "fsl-replay-engine",
+ "fsl-replay-settle",
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs 0.1.3",
