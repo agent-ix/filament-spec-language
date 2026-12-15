@@ -2,6 +2,7 @@
 //! Whole-refinement safety and certificate checks over admitted history rows.
 
 mod allocation;
+mod preparation;
 
 use filament_exact::{Cancel, CancelCause, Integer, LimitKind, ScalarLimits, Value};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
@@ -267,7 +268,13 @@ fn assert_certificate_check(
 fn register_history_replay_recomputes_the_bad_update_on_both_routes() {
     let unit = Unit::register();
     let world = unit.world(&broken_last());
-    let counterexample = violated(run(&world));
+    let SafetyOutcome::Violated {
+        counterexample,
+        stats,
+    } = run(&world)
+    else {
+        panic!("the wrong history update is refuted from source");
+    };
     assert_eq!(counterexample.prefix.len(), 1);
     assert!(matches!(
         counterexample.refinement,
@@ -283,10 +290,15 @@ fn register_history_replay_recomputes_the_bad_update_on_both_routes() {
         &counterexample,
     );
     with_package_history(&world, |input, refinement| {
-        assert_eq!(
-            violated(run_package(&world, input, refinement)),
-            counterexample
-        );
+        let SafetyOutcome::Violated {
+            counterexample: package_counterexample,
+            stats: package_stats,
+        } = run_package(&world, input, refinement)
+        else {
+            panic!("the wrong history update is refuted from the package");
+        };
+        assert_eq!(package_counterexample, counterexample);
+        assert_eq!(package_stats, stats);
         let simulation = ModelSimulationRequest {
             input: input.input(),
             ..world.concrete_request(UNLIMITED)
@@ -422,7 +434,7 @@ fn register_history_reports_the_first_undefined_update_in_canonical_order() {
     }
 }
 
-#[trace("FR-138-AC-10", "FR-142-AC-7")]
+#[trace("FR-138-AC-12")]
 #[test]
 fn register_history_retains_the_exact_denied_charge_in_either_authored_order() {
     const WORK: u64 = 32;
@@ -479,7 +491,7 @@ fn register_history_retains_the_exact_denied_charge_in_either_authored_order() {
     }
 }
 
-#[trace("FR-138-AC-10")]
+#[trace("FR-138-AC-13")]
 #[test]
 fn register_history_shared_expression_retains_each_operation_identity() {
     use fsl_replay::refinement::{initial_history, open_systems, step_history};

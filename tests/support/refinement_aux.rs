@@ -647,13 +647,13 @@ impl Unit {
             .unwrap()
     }
 
+    /// The domain documents for the abstract model and the concrete model.
+    pub fn model_documents(&self) -> (&[u8], &[u8]) {
+        (&self.documents.0, &self.documents.1)
+    }
+
     /// The unit's text: both models, the contracts and `body`.
-    fn text(
-        &self,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        body: &str,
-    ) -> String {
-        let _ = packages;
+    pub fn text(&self, body: &str) -> String {
         let protocol = if body.contains("protocol ") {
             "profile p = \"filament.protocol.finite-global/v1\";\n"
         } else {
@@ -705,7 +705,7 @@ impl Unit {
         internals: Option<Json>,
     ) -> Result<SourceCheckedGraph, Vec<Refused>> {
         let packages = self.packages();
-        let text = self.text(&packages, body);
+        let text = self.text(body);
         let parsed = fsl_cst::parse(
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new("agent-ix", "refinement-aux"),

@@ -167,6 +167,8 @@ and not its range, so the range is left only at run time.
 | FR-138-AC-9 | A history row typed `Decimal[0, 100; 0, 2; nearest-even]` with initial `decimal(0, 0)` checks and is computed like an integer row (FR-630); the same row typed as an enum, and typed `Option` of that enum, checks and is computed the same way. `Int[0, 1]`, a Boolean and `Option<Int[0, 1]>` rows check. | Test (TC-543) |
 | FR-138-AC-10 | When two updates of the same operation are both undefined, `step_history` reports the first field in declaration key and UTF-8 field name order on both source and package input, in either authored row order. | Test |
 | FR-138-AC-11 | A physical allocation refusal at the same history update retains the authored expression location on source and the semantic expression location on package input. Both routes produce equal analysis results, diagnostics and certificate decisions. | Test |
+| FR-138-AC-12 | With the same per-expression work limit, a cheap `RegisterHistory` update completes and a longer update runs out of work. For either authored row order, both routes report the longer update as undetermined with equal original denied-charge records. | Test |
+| FR-138-AC-13 | When two concrete operations on `Register` select the same history update expression and that expression evaluates undefined on each operation, each failure names the operation it evaluated. The operation identities agree between the checked-source and admitted-package routes. | Test |
 
 ## Dependencies
 

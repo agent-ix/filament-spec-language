@@ -15,8 +15,10 @@ use fsl_replay::{
     TemporalCertificateCheck, TerminalValue, Undetermined,
 };
 use ix_trace_rs::trace;
+use serde_json::json;
 
 use super::{certified, run, run_package, with_package_history};
+use crate::analyze_cli_support::{analyze, request_members, HANDOFF};
 use crate::refinement_aux::{register_history, Shape, Unit, World, LAST, UNLIMITED};
 use crate::refinement_auxiliary::{history_row, register_key};
 
@@ -127,15 +129,103 @@ fn assert_route(
     )
 }
 
+fn assert_delivered_analysis(unit: &Unit, world: &World<'_>, body: &str, denied: usize) {
+    let dir = tempfile::tempdir().expect("a scratch Analyze workspace");
+    let write = |name: &str, bytes: &[u8]| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).expect("write the Analyze fixture");
+        path
+    };
+    write("program.fsl", unit.text(body).as_bytes());
+    let (abstract_model, concrete_model) = unit.model_documents();
+    write("spec.json", abstract_model);
+    write("model.json", concrete_model);
+    let simulation = world.concrete_request(UNLIMITED);
+    let concrete_start = &simulation.initial[0];
+    let abstract_start = world.abstract_initial();
+    write("start.json", &simulation.snapshots[concrete_start]);
+    write("spec-start.json", &simulation.snapshots[&abstract_start]);
+    let start = json!({"authority": concrete_start.authority, "identity": concrete_start.identity});
+    let mut source = request_members(Some(json!([{
+        "claim": "RegisterHistory", "kind": "refinement", "temporal": {
+            "item_kind": "refinement", "abstract_subject": {"identity": unit.abstract_package,
+            "initial_states": [{"authority": abstract_start.authority, "identity": abstract_start.identity}]}
+        }
+    }])));
+    source["models"]
+        .as_array_mut()
+        .expect("model list")
+        .push(json!({
+            "format": "semantic-ir/2.0.0", "source": {"file": "spec.json", "authority": "test",
+                "identity": "register-spec-model", "document": "RegisterSpec", "formal_revision": 1}
+        }));
+    source["documents"] = json!([{"file": "start.json"}, {"file": "spec-start.json"}]);
+    source["subject"] =
+        json!({"initial_states": [start], "universes": [start], "proof_bounds": []});
+    let compile = json!({"format": "native-compile/1", "request": {
+        "program": source["program"], "models": source["models"],
+        "handoff": {"directory": HANDOFF, "package_name": "analyze-unit",
+            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+    }});
+    let compile = write("compile.json", compile.to_string().as_bytes());
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile))
+        .expect("the register program compiles to an Analyze handoff");
+    let source_path = write(
+        "source-analyze.json",
+        json!({"format": "native-analyze/1", "request": source})
+            .to_string()
+            .as_bytes(),
+    );
+    source
+        .as_object_mut()
+        .expect("the request object")
+        .remove("program");
+    source["package"] = json!({"directory": HANDOFF});
+    let package_path = write(
+        "package-analyze.json",
+        json!({"format": "native-analyze/1", "request": source})
+            .to_string()
+            .as_bytes(),
+    );
+
+    let (source, source_denied) = fail_allocation(|| analyze(&source_path));
+    let (package, package_denied) = fail_allocation(|| analyze(&package_path));
+    assert_eq!(source_denied, denied);
+    assert_eq!(package_denied, denied);
+    assert_eq!(source.exit, package.exit);
+    let source = source.document();
+    let package = package.document();
+    for document in [&source, &package] {
+        let item = &document["items"][0];
+        assert_eq!(item["record"]["result"], "inconclusive", "{document}");
+        assert_eq!(
+            item["record"]["cause"]["kind"], "mapping-undetermined",
+            "{document}"
+        );
+        assert_eq!(document["diagnostics"], json!([]), "{document}");
+        assert!(
+            item.get("diagnostics")
+                .is_none_or(|diagnostics| diagnostics.as_array().is_some_and(Vec::is_empty)),
+            "{item}"
+        );
+    }
+    assert_eq!(source["items"][0]["record"], package["items"][0]["record"]);
+    assert_eq!(
+        source["items"][0].get("diagnostics"),
+        package["items"][0].get("diagnostics")
+    );
+}
+
 #[trace("FR-138-AC-11")]
 #[test]
 fn register_history_preserves_the_native_allocation_refusal_on_both_routes() {
     let unit = Unit::registers(&["r"], &["r"], Shape::Heap);
-    let world = unit.world(&register_history(&format!(
+    let body = register_history(&format!(
         "{LAST}\nhistory Impl::Register.captured : Int[0, 1] = 0 {{\n\
          on Impl::Register::write : self.payload mod 2;\n\
          }}"
-    )));
+    ));
+    let world = unit.world(&body);
     let SafetyOutcome::Holds { certificate, .. } = run(&world) else {
         panic!("the heap-backed history update works before allocation injection");
     };
@@ -185,4 +275,5 @@ fn register_history_preserves_the_native_allocation_refusal_on_both_routes() {
         assert_eq!(denied, source_denied);
         assert_eq!(diagnostic, source_diagnostic);
     });
+    assert_delivered_analysis(&unit, &world, &body, source_denied);
 }

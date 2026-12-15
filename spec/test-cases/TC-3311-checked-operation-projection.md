@@ -106,9 +106,9 @@ clause keeps the table refusal. A denied charge retains the first budget stop.
    `feature` (`filament.op.model.dispatch_call`), `package` and `node`
    (canonical full function key). The temporal clause stops at position zero
    with `ConditionRefused` and the original evaluation.
-   History projects the selected concrete
-   object type and field `last`. Enclosing execution refuses the history
-   form (QSL-4826).
+   History projects the selected concrete type `M::ConfigVersion` and field
+   `last`. The admitted whole-refinement view names the original declaration
+   and contains one history row.
 6. Conversions retain their declared targets. Rounding −1.35 to one
    decimal place with nearest-even gives −1.4. Narrowing 3/2 retains
    3/2. Negating 6 m, scaling by 3/2 and dividing by 3/2 give −6 m,
