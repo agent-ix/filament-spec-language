@@ -23,7 +23,7 @@ use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 /// reproduced replay.
 ///
 /// ```compile_fail,E0616
-/// use fsl_replay_settle::model_check::settle::ModelCheckRecord;
+/// use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
 /// use fsl_replay_base::proof_result::TerminalValue;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
@@ -31,14 +31,14 @@ use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 /// ```
 ///
 /// ```compile_fail,E0616
-/// use fsl_replay_settle::model_check::settle::ModelCheckRecord;
+/// use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
 /// fn substitute(mut record: ModelCheckRecord) { record.counterexample = None; }
 /// ```
 ///
 /// ```
-/// use fsl_replay_settle::model_check::settle::ModelCheckRecord;
+/// use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
 /// fn observe(record: &ModelCheckRecord) {
