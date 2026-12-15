@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{BoundViolation, Cancel, CardinalityBound, CollectionKind, Refusal, Value};
+use filament_exact::{
+    BoundViolation, Cancel, CardinalityBound, CollectionKind, Refusal, ScalarLimits, Value,
+};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
@@ -20,6 +22,7 @@ use serde_json::json;
 
 use super::super::preparation_tests::with_bare;
 use super::super::source_tests::{with_source, LIMITS, SESSION};
+use super::super::values::NativeValues;
 use super::{add_package_projection_points, prepare_source_points, Producers};
 use crate::value::{
     evaluate_prepared_package_state_clause_frame_with_points_diagnostic,
@@ -166,9 +169,18 @@ invariant SkipWalk using v on M::ConfigVersion at current {
                 .into_iter()
                 .find(|row| row.name == CLAUSE)
                 .expect("admitted clause declaration");
-            let projected = producers
+            // Full wire-graph preparation has its own work grant.
+            let preparation = DiagnosticBudget::new(
+                1 << 30,
+                ScalarLimits {
+                    work_units: u64::MAX,
+                    ..LIMITS
+                },
+                &Cancel::new(),
+            );
+            let projected = NativeValues::new(&preparation)
                 .with_copy_inputs(|admission| {
-                    owner.with_invocation_meter(|meter| {
+                    preparation.with_invocation_meter(|meter| {
                         bare.project_state_clause_with(
                             &declaration.identity,
                             &declaration.name,
