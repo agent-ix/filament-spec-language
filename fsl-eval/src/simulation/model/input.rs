@@ -827,6 +827,13 @@ pub enum PendingClauseForm {
     Build(fsl_semantics::source::PackageClauseRefusal),
 }
 
+impl From<fsl_package_read::BareClauseRefusal> for PendingClauseForm {
+    #[implements("FR-940-AC-82")]
+    fn from(error: fsl_package_read::BareClauseRefusal) -> Self {
+        Self::Read(error)
+    }
+}
+
 impl PendingClauseForm {
     /// The fact the clause carries that its package form does not read yet,
     /// with the node that carries it, when that is why no form was built
@@ -2077,24 +2084,19 @@ impl<'p> PackageModelInput<'p> {
     ///
     /// [`PendingClauseForm`] for a clause the package does not select or
     /// whose facts do not rebuild it.
-    #[implements("FR-172-AC-10")]
+    #[implements("FR-172-AC-10", "FR-940-AC-82")]
     pub fn hyper_clause(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
     ) -> Result<filament_checked::model::hyper::CheckedHyperClause, PendingClauseForm> {
-        let mut form = self
-            .package
-            .hyper_clause_form(claim)
-            .map_err(PendingClauseForm::Read)?;
-        form.bind_populations(&self.model);
-        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
+        self.rebuild_hyper_clause(claim, position_limit)
             .map(|(clause, _facts)| clause)
-            .map_err(PendingClauseForm::Build)
     }
 
     /// Rebuild a package hyper clause as a paired provider evaluator value
     /// and FSL-owned source metadata record.
+    #[implements("FR-940-AC-82")]
     pub fn hyper_clause_with_source(
         &self,
         claim: &OccurrenceKey,
@@ -2106,16 +2108,48 @@ impl<'p> PackageModelInput<'p> {
         ),
         PendingClauseForm,
     > {
-        let mut form = self
-            .package
-            .hyper_clause_form(claim)
-            .map_err(PendingClauseForm::Read)?;
-        form.bind_populations(&self.model);
-        let (clause, facts) =
-            fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
-                .map_err(PendingClauseForm::Build)?;
+        let (clause, facts) = self.rebuild_hyper_clause(claim, position_limit)?;
         let source = fsl_semantics::source::hyper_clause_metadata(&clause, &facts, claim.node());
         Ok((clause, source))
+    }
+
+    #[implements("FR-940-AC-82")]
+    fn rebuild_hyper_clause(
+        &self,
+        claim: &OccurrenceKey,
+        position_limit: u64,
+    ) -> Result<
+        (
+            filament_checked::model::hyper::CheckedHyperClause,
+            fsl_semantics::source::HyperClauseFacts,
+        ),
+        PendingClauseForm,
+    > {
+        // Strict admission checks visibility, which includes inherited names.
+        // The fairness key must name the declaring owner itself.
+        let mut form = fsl_package_read::BarePackage::hyper_clause_form_with_owner_check(
+            self.package,
+            claim,
+            |owner, name, charge| -> Result<(), PendingClauseForm> {
+                charge(1, 0)?;
+                let mut matches = 0_usize;
+                for row in self.operations.declared_by(owner) {
+                    charge(1 + row.name().len().min(name.len()), 0)?;
+                    if row.name() == name {
+                        matches += 1;
+                    }
+                }
+                if matches != 1 {
+                    return Err(PendingClauseForm::Build(
+                        fsl_semantics::source::PackageClauseRefusal::Shape,
+                    ));
+                }
+                Ok(())
+            },
+        )?;
+        form.bind_populations(&self.model);
+        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
+            .map_err(PendingClauseForm::Build)
     }
 
     /// FR-940 "Package form of a state-graph claim": the state-graph claim
