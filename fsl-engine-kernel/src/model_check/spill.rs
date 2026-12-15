@@ -84,18 +84,13 @@ pub struct SeenSet {
     slots: u64,
     next_index_segment: u64,
     entries: u64,
-    memory_bytes: u64,
 }
 
 const INITIAL_SEEN_SLOTS: u64 = 64;
 const SEEN_SLOT_BYTES: u64 = 32;
 
 impl SeenSet {
-    /// Dynamic identity storage beyond the fixed resident allowance.
-    pub fn resident_bytes(&self) -> u64 {
-        self.memory_bytes
-    }
-    /// Create an in-memory set; it remains file-free until it spills.
+    /// Start empty. A bounded search puts the first admitted identity on disk.
     pub fn new() -> Self {
         Self {
             memory: HashMap::new(),
@@ -104,7 +99,6 @@ impl SeenSet {
             slots: 0,
             next_index_segment: 2,
             entries: 0,
-            memory_bytes: 0,
         }
     }
 
@@ -174,9 +168,7 @@ impl SeenSet {
         if memory_ceiling_bytes.is_some() || self.key_segment.is_some() {
             self.store(Identity::Bytes(identity), index, scratch)?;
         } else {
-            let extra = (identity.len() as u64).saturating_add(48);
             self.memory.insert(identity.to_vec(), index);
-            self.memory_bytes = self.memory_bytes.saturating_add(extra);
         }
         Ok(())
     }
@@ -336,13 +328,7 @@ impl Default for SeenSet {
 }
 
 impl Frontier {
-    /// Allocated handle slots (zero throughout a bounded search).
-    pub fn resident_bytes(&self) -> u64 {
-        u64::try_from(self.memory.capacity())
-            .unwrap_or(u64::MAX)
-            .saturating_mul(std::mem::size_of::<usize>() as u64)
-    }
-    /// Create an in-memory frontier; it remains file-free until it spills.
+    /// Start empty. A bounded search puts the first admitted handle on disk.
     pub fn new(memory_ceiling_bytes: Option<u64>) -> Self {
         Self {
             memory: VecDeque::new(),
