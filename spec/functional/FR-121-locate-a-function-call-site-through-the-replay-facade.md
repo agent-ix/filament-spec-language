@@ -457,8 +457,9 @@ request byte admission under `caller.replay` (FR-071). It SHALL then construct
 the existing neutral `ModelPackageInput` from the request's original document
 channel, preserving source provision separately. It SHALL reject repeated outer
 source keys and repeated domain `package.identity` values even when their bytes
-are identical. State documents SHALL agree with the provision's two source
-labels; domain packages SHALL be keyed by their own `package.identity`, not
+are identical. A state document absent from `byte_provision` SHALL be admitted;
+when provisioned, it SHALL agree with the provision's two source labels and
+bytes. Domain packages SHALL be keyed by their own `package.identity`, not
 outer labels or a version. Neutral intake SHALL leave unselected packages
 semantically unread; selected packages retain the native model reader's refusals.
 Neutral parsing SHALL preserve the existing FR-056-AC-13/14 exact-number
