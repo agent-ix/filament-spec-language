@@ -14,6 +14,7 @@ use fsl_replay_certificate_check::hybrid_replay::{
 
 use crate::settling::{refuted_record, retain_transfer_context, settled_record, SettledEvidence};
 use crate::TerminalRecord;
+use ix_trace_rs::implements;
 
 /// The original request or checked result which could not be sealed.
 #[derive(Debug)]
@@ -50,6 +51,7 @@ pub enum HybridTerminalRefusal {
     clippy::too_many_arguments,
     reason = "original hybrid selection, provider data and distinct native resources"
 )]
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 pub fn settle_hybrid_answer(
     index: RequestIndex,
     backend: BackendId,

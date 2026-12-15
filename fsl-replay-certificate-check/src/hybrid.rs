@@ -647,22 +647,26 @@ fn work_stop(meter: &HybridReplayMeter) -> TerminalValue {
 
 impl HybridSettlement {
     /// The unchanged native settlement observation.
+    #[implements("FR-289-AC-3")]
     pub fn value(&self) -> &TerminalValue {
         &self.value
     }
 
     /// The counterexample established by the native replay or witness check.
+    #[implements("FR-289-AC-3")]
     pub fn counterexample(&self) -> Option<&HybridCounterexample> {
         self.counterexample.as_ref()
     }
 
     /// The original provider certificate and native check outcome.
+    #[implements("FR-289-AC-3")]
     pub fn certificate(&self) -> Option<&CertificateRecord> {
         self.certificate.as_ref()
     }
 
     /// Give up the closed result as observations. These parts cannot mint a
     /// terminal record; native issuance accepts only the original request.
+    #[implements("FR-289-AC-3")]
     pub fn into_observations(
         self,
     ) -> (
@@ -675,6 +679,7 @@ impl HybridSettlement {
 
     /// Apply the existing registered-provider trust phase before retention.
     /// A shared uncertified proof returns the SAME result unchanged.
+    #[implements("FR-290-AC-18", "FR-290-AC-22")]
     pub fn for_provider_party(mut self, party: fsl_route::ProviderParty) -> Result<Self, Self> {
         if party == fsl_route::ProviderParty::ThirdParty {
             if matches!(&self.value, TerminalValue::Shared(_))
