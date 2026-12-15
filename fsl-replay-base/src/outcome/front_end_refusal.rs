@@ -371,6 +371,17 @@ impl CompileRefusal {
         }
         let message = match leaf {
             Self::Limit(limit) => limit.render(request).to_string(),
+            Self::Link(LinkRefusal::DependencyEmission { identity, .. })
+                if request == fsl_foundation::diagnostic::RequestKind::Replay =>
+            {
+                match leaf.limit() {
+                    Some(limit) => format!(
+                        "the dependency {identity} refused: {}",
+                        limit.render(request)
+                    ),
+                    None => leaf.to_string(),
+                }
+            }
             Self::Emit(refusal, _) if refusal.limit().is_some() => refusal
                 .limit()
                 .expect("guarded reached producer limit")

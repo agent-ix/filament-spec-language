@@ -6706,6 +6706,36 @@ impl OutcomeDocument {
         request_path: Option<&str>,
         artifact_identity: Option<&fsl_foundation::source::provenance::RawSourceRef>,
     ) -> Self {
+        if let ReplayRefusal::Recompile {
+            refusal: compile,
+            pointer,
+        }
+        | ReplayRefusal::RecompileWithProtocolResults {
+            refusal: compile,
+            pointer,
+            ..
+        } = refusal
+        {
+            if compile
+                .limit()
+                .is_some_and(|limit| limit.setting().is_emission_limit())
+            {
+                // Keep the compiler's original region unless the replay request
+                // supplies an authoritative wire pointer in its place.
+                let mut diagnostic = OutcomeDiagnostic::from_compile_refusal(compile);
+                if let Some(pointer) = pointer {
+                    diagnostic =
+                        diagnostic.with_locus(Some(request_document_locus(pointer, request_path)));
+                }
+                diagnostic::set_message(&mut diagnostic, refusal.to_string());
+                return Self::new(
+                    Operation::Replay,
+                    replay_stage(refusal),
+                    refusal.code().category(),
+                )
+                .with_diagnostics(vec![diagnostic]);
+            }
+        }
         let locus = match refusal {
             ReplayRefusal::Request(ReplayRequestRefusal::PackageMember { .. })
             | ReplayRefusal::PackageSources(_)
@@ -6776,16 +6806,6 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
-            ReplayRefusal::Recompile { refusal, .. }
-            | ReplayRefusal::RecompileWithProtocolResults { refusal, .. }
-                if refusal
-                    .limit()
-                    .is_some_and(|limit| limit.setting().is_emission_limit()) =>
-            {
-                OutcomeDiagnostic::from_compile_refusal(refusal)
-                    .details()
-                    .cloned()
-            }
             ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
                 fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal::Identity(
                     fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),

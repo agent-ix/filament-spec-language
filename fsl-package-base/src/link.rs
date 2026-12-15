@@ -47,13 +47,20 @@ pub enum LinkRefusal {
         selections: Box<[ResolvedDependency; 2]>,
     },
     /// A dependency's complete v2 bytes could not be emitted.
-    #[error("the dependency {identity} does not emit a complete package")]
+    #[error("the dependency {identity} does not emit a complete package{}", dependency_limit(.refusal.as_deref()))]
     DependencyEmission {
         /// The library identity.
         identity: LibraryName,
         /// The emitter's refusal, or `None` when the emission omits nodes.
         refusal: Option<Box<EmitRefusal>>,
     },
+}
+
+fn dependency_limit(refusal: Option<&EmitRefusal>) -> String {
+    match refusal {
+        Some(denial) if denial.limit().is_some() => format!(": {denial}"),
+        _ => String::new(),
+    }
 }
 
 impl LinkRefusal {

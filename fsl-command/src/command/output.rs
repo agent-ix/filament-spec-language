@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-026: construct typed JSON views of native outcomes and actual provenance.
 
+mod compile;
 mod run_report;
 mod types;
 
@@ -292,24 +293,6 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
             .identity_cause()
             .and_then(SourceReadCause::identity_fields),
     }
-}
-
-// The command envelope keeps the source path and span alongside the E4
-// catalog fields. The outcome document carries its locus separately.
-#[implements("FR-255-AC-1", "FR-255-AC-50")]
-fn emission_fields(
-    refusal: &fsl_replay::spine::CompileRefusal,
-) -> Option<serde_json::Map<String, Value>> {
-    if !refusal.limit()?.setting().is_emission_limit() {
-        return None;
-    }
-    Some(
-        refusal
-            .fields()?
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value.into()))
-            .collect(),
-    )
 }
 
 #[implements("FR-026-AC-3")]
@@ -758,47 +741,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             (types::Stage::Request, types::Details::Empty {})
         }
         RunCause::ReplayOutput { .. } => (types::Stage::Output, types::Details::Empty {}),
-        RunCause::Replay(failure) => replay_failure_details(failure),
+        RunCause::Replay(failure) => compile::replay_failure_details(failure),
         RunCause::ItemsFault => (types::Stage::Output, types::Details::Empty {}),
-        RunCause::Spine(failure) => (
-            types::Stage::Spine(failure.refusal.stage()),
-            match clock_selection_refusal(&failure.refusal) {
-                Some(refusal) => {
-                    let (cause, clock) =
-                        fsl_package_base::internal::clock_selection_refusal_fields(refusal);
-                    let declaration =
-                        fsl_package_base::internal::clock_selection_refusal_declaration(refusal);
-                    let (declaration_name, profile) = declaration.map_or((None, None), |at| {
-                        let (name, profile) =
-                            fsl_package_base::internal::clock_selection_declaration_fields(at);
-                        (Some(name), Some(profile))
-                    });
-                    types::Details::ClockSelection {
-                        cause: fsl_package_base::internal::clock_selection_cause_as_str(*cause),
-                        clock,
-                        declaration: declaration_name,
-                        profile: profile.map(|profile| profile.identity()),
-                        source: &failure.source,
-                        path: &failure.path,
-                        span: failure.span,
-                    }
-                }
-                None => match failure.refusal.imported_check_origin() {
-                    Some(Some((path, source_identity, span))) => types::Details::ImportedSpine {
-                        path,
-                        span,
-                        source_identity,
-                    },
-                    Some(None) => types::Details::Empty {},
-                    None => types::Details::Spine {
-                        source: &failure.source,
-                        path: &failure.path,
-                        span: failure.span,
-                        emission: emission_fields(&failure.refusal),
-                    },
-                },
-            },
-        ),
+        RunCause::Spine(failure) => compile::spine_failure_details(failure),
         RunCause::SpineInputLocus { failure, locus } => (
             types::Stage::Spine(failure.refusal.stage()),
             types::Details::SpineInputLocus {
@@ -820,42 +765,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 observation: refusal.observation.as_deref(),
             },
         ),
-        RunCause::SpineRun(refusal) => (
-            // The command envelope uses the owning request for a stageless stop.
-            refusal
-                .stage()
-                .map_or(types::Stage::Request, types::Stage::SpineRun),
-            match refusal.as_ref() {
-                fsl_replay::spine::RunRefusal::Compile(compile) => emission_fields(compile)
-                    .map_or(types::Details::Empty {}, types::Details::Object),
-                // FR-049-AC-2: the object and the attribute the call's entry
-                // refused; no member of FR-286's closed `details` vocabulary.
-                fsl_replay::spine::RunRefusal::ObjectEnvironment(record)
-                    if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED =>
-                {
-                    types::Details::Object(
-                        record
-                            .fields
-                            .iter()
-                            .map(|(name, value)| {
-                                ((*name).to_owned(), serde_json::Value::String(value.clone()))
-                            })
-                            .collect(),
-                    )
-                }
-                fsl_replay::spine::RunRefusal::ObjectEnvironment(record) => {
-                    types::Details::ObjectEnvironment {
-                        object: record.fields.get("object").map(String::as_str),
-                        field: record.fields.get("field").map(String::as_str),
-                    }
-                }
-                // FR-286 "Diagnostic details": the one closed object the
-                // outcome diagnostic carries too.
-                other => other
-                    .details()
-                    .map_or(types::Details::Empty {}, types::Details::Object),
-            },
-        ),
+        RunCause::SpineRun(refusal) => compile::run_failure_details(refusal),
     };
     let details = match (&error.recording_retained, details) {
         (Some(retained), types::Details::Object(fields)) if !retained.items().is_empty() => {
@@ -1006,52 +916,6 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     } else {
         serde_json::to_value(failure)
     }
-}
-
-#[implements(
-    "FR-026-AC-3",
-    "FR-026-AC-4",
-    "FR-267-AC-35",
-    "FR-267-AC-36",
-    "FR-267-AC-37"
-)]
-#[ix_trace_rs::string_edge]
-#[implements("FR-255-AC-1", "FR-255-AC-50")]
-fn replay_failure_details(
-    failure: &super::replay::ReplayFailure,
-) -> (types::Stage, types::Details<'_>) {
-    if let fsl_replay::ReplayRefusal::Recompile { refusal, .. }
-    | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } = &failure.refusal
-    {
-        if let Some(details) = emission_fields(refusal) {
-            return (
-                types::Stage::Spine(refusal.stage()),
-                types::Details::Object(details),
-            );
-        }
-    }
-    let stage = if replay_unknown_edition_details(&failure.refusal).is_some() {
-        types::Stage::Native(fsl_foundation::Phase::Profile)
-    } else {
-        match &failure.refusal {
-            fsl_replay::ReplayRefusal::Recompile { refusal, .. }
-            | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } => {
-                types::Stage::Spine(refusal.stage())
-            }
-            _ => types::Stage::Request,
-        }
-    };
-    let details = replay_unknown_edition_details(&failure.refusal).map_or(
-        types::Details::Empty {},
-        |(phase, code, path)| {
-            types::Details::Object(serde_json::Map::from_iter([
-                ("phase".to_owned(), Value::String(phase)),
-                ("code".to_owned(), Value::String(code)),
-                ("path".to_owned(), Value::String(path)),
-            ]))
-        },
-    );
-    (stage, details)
 }
 
 /// The FR-286 `monitor` document of clause runs, which reach S6a. A run no
@@ -2690,88 +2554,6 @@ mod tests {
             );
         }
         assert!(refused.is_empty(), "{}", refused.join("\n"));
-    }
-
-    #[test]
-    #[trace("FR-255-AC-1", "FR-255-AC-50")]
-    fn e4_limit_fields_survive_compile_and_replay_wrappers() {
-        use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
-        use fsl_foundation::{diagnostic::LimitExceeded, Setting};
-        use fsl_package::{EmitRefusal, LinkRefusal};
-        use fsl_replay::spine::{CompileRefusal, NestedRefusal, RunRefusal};
-        use fsl_replay::{Operation, OutcomeDocument, ReplayRefusal};
-        use fsl_semantics::library::LibraryName;
-
-        let limit = || LimitExceeded::new(Setting::EmitUseLocationStorage, 9, 11);
-        let emit = || EmitRefusal::UseLocationLimit {
-            limit: limit(),
-            locus: fsl_semantics::check::SourceUseLocus::Root(0),
-            native_amount: 2,
-            native_form: "use_locations.root",
-        };
-        let dependency = || CompileRefusal::Dependency {
-            path: vec![LibraryName::new("lib/a".to_owned()).unwrap()],
-            refusal: NestedRefusal::new(CompileRefusal::Link(LinkRefusal::DependencyEmission {
-                identity: LibraryName::new("lib/b".to_owned()).unwrap(),
-                refusal: Some(Box::new(emit())),
-            })),
-        };
-        let replay = |refusal| {
-            let outcome = OutcomeDocument::from_replay_refusal_at(&refusal, Some("replay.json"));
-            RunCause::Replay(Box::new(crate::command::replay::ReplayFailure {
-                refusal,
-                outcome,
-            }))
-        };
-        let run = |refusal| RunCause::SpineRun(Box::new(RunRefusal::Compile(Box::new(refusal))));
-        let expected = serde_json::json!({
-            "kind":"logical-storage-exceeded", "bound":"9", "actual":"11",
-            "setting":"emit.use_location_storage"
-        });
-        let reached = dependency().causes()[0].limit.unwrap();
-        assert_eq!(reached.name, "emit.use_location_storage");
-        assert_eq!(reached.bound, 9);
-        let check = |cause| {
-            let operation = if matches!(cause, RunCause::Replay(_)) {
-                Operation::Replay
-            } else {
-                Operation::Execute
-            };
-            let failure = RunError::new(operation, cause, crate::Sources::default());
-            let rendered = failure.value().unwrap();
-            assert_eq!(rendered["code"], "stage_limit_exceeded");
-            assert_eq!(rendered["cause"], expected["kind"]);
-            assert_eq!(rendered["stage"], "emit");
-            assert_eq!(rendered["details"], expected);
-            let bytes =
-                crate::outcome_format::outcome_document_bytes(&failure.outcome_document()).unwrap();
-            let read = fsl_replay::read_outcome_document(&bytes).expect("E4 outcome");
-            assert_eq!(read.operation(), operation);
-            let diagnostic = &read.diagnostics()[0];
-            assert_eq!(diagnostic["details"], expected);
-            assert_eq!(diagnostic["cause"], expected["kind"]);
-            diagnostic["locus"].clone()
-        };
-        let region =
-            SourceRegion::new(RawSourceRef::new("test", "unit.native").unwrap(), 3, 9).unwrap();
-        let locus = check(run(CompileRefusal::Emit(emit(), Some(region))));
-        assert_eq!(locus["start"], 3);
-        assert_eq!(locus["end"], 9);
-        for cause in [
-            run(CompileRefusal::Limit(limit())),
-            run(dependency()),
-            replay(ReplayRefusal::Recompile {
-                refusal: Box::new(dependency()),
-                pointer: None,
-            }),
-            replay(ReplayRefusal::RecompileWithProtocolResults {
-                refusal: Box::new(CompileRefusal::Link(LinkRefusal::SourceCapture(emit()))),
-                protocol_results: Vec::new(),
-                pointer: None,
-            }),
-        ] {
-            assert!(check(cause).is_null());
-        }
     }
 
     /// FR-356-AC-10: a 100,000-link `Dependency` refusal chain is followed

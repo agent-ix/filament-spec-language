@@ -2180,7 +2180,7 @@ impl RunError {
                 ])
             }
             RunCause::MonitorRefused(refusal) => refusal.document(),
-            RunCause::Replay(failure) => OutcomeDocument::from_replay_refusal(&failure.refusal),
+            RunCause::Replay(failure) => failure.refusal_document(),
             RunCause::ReplayOutput {
                 error,
                 row_position,
