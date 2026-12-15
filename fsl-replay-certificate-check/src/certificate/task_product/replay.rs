@@ -153,6 +153,7 @@ impl TaskProductTraceReplayRefusal {
 
 /// A release alias need not be the name under which time was declared.
 /// Resolve one checked declaration without consulting the producer's plan.
+#[implements("FR-249-AC-18")]
 fn timed_release_model<'a>(
     input: &'a fsl_eval::simulation::model::ModelCheckInput<'_>,
     model: &'a str,
