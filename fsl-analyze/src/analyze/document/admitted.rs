@@ -18,6 +18,7 @@ pub(super) struct SelectionFacts {
     pub(super) required: BTreeMap<RequestIndex, bool>,
 }
 
+#[implements("FR-621-AC-34", "FSpec-FR-331-AC-75")]
 pub(super) fn selection_facts(
     negotiated: &[super::NegotiatedItem],
     echoes: &BTreeMap<RequestIndex, super::Echo>,

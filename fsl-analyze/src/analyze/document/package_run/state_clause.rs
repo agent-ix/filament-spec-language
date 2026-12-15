@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Package state-clause resolution and EN-1 invariant admission.
 use super::*;
+use ix_trace_rs::implements;
 
+#[implements("FSpec-FR-331-AC-75")]
 pub(super) fn is_invariant(input: Option<&PackageModelInput<'_>>, claim: &OccurrenceKey) -> bool {
     input
         .and_then(|model| model.state_clause(claim.node(), claim.origin()))
@@ -165,6 +167,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
 /// FR-962's operation-contract tie rule for a package state clause. EN-1
 /// decides an invariant over a model subject; pre/post clauses go to
 /// `contract-checker` regardless of whether the subject has a model.
+#[implements("FR-962-AC-1")]
 fn state_clause_tie(
     candidates: CandidateOutcome,
     kind: Capability,
