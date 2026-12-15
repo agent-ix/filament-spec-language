@@ -97,6 +97,7 @@ impl At {
     }
 }
 
+#[trace("TC-616", "FR-181-AC-16")]
 #[test]
 fn fairness_reuses_only_the_same_retained_cancellation() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
@@ -149,6 +150,7 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
     }
 }
 
+#[trace("TC-616", "FR-181-AC-16")]
 #[test]
 fn one_byte_short_preserves_the_inline_cancellation_and_exact_denial() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));

@@ -789,6 +789,7 @@ impl<'a> Run<'_, 'a, '_> {
     /// Explore `instance`'s product under the limits `shared` leaves, adding
     /// its counts to `shared` and to `mine`.
     #[implements("FR-126-AC-34")]
+    #[implements("FR-181-AC-16")]
     fn explore<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
@@ -919,6 +920,7 @@ impl<'a> Run<'_, 'a, '_> {
 
     /// Fairness can observe the graph's cancellation again. Reuse that
     /// admitted cause only if the caller and retained end agree.
+    #[implements("FR-181-AC-16")]
     fn cancelled_end(&self, prior: Option<&RunEnd>) -> Result<RunEnd, ModelCheckRefusal> {
         let source = self
             .cancel
@@ -1326,6 +1328,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
     /// expanded and left no cause open at, which no state's unknown enabled
     /// operations can have touched (computed once for every part). `Err` is the
     /// end of a cancelled run.
+    #[implements("FR-181-AC-16")]
     fn analyses(
         &self,
         fair: &FairModel,
