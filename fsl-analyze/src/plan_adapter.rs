@@ -293,7 +293,9 @@ pub fn select_plan_policies<'a>(
             return Err(refuse(
                 fsl_foundation::Code::UnsupportedConstruct,
                 "not-yet-implemented",
-                format!("positive-length policy `{name}` is outside the infinite-trace model-steps adapter"),
+                format!(
+                    "positive-length policy `{name}` is outside the supported model-steps adapter"
+                ),
             ));
         }
         policies.push(node);
