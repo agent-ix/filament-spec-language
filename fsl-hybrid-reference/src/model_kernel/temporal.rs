@@ -485,7 +485,7 @@ mod tests {
         let closed = HybridFormula::Eventually(window(0, 3, false), Box::new(atom()));
         let open = HybridFormula::Eventually(window(0, 3, true), Box::new(atom()));
         assert_eq!(
-            evaluate(&closed, &[signal.clone()], &spans, &resources).unwrap(),
+            evaluate(&closed, core::slice::from_ref(&signal), &spans, &resources).unwrap(),
             HybridTri::True
         );
         assert_eq!(

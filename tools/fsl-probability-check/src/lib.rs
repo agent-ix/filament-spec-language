@@ -110,7 +110,7 @@ struct Request {
 
 fn checker_package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
-) -> Result<ModelPackageInput, ModelRefusal> {
+) -> Result<ModelPackageInput, Box<ModelRefusal>> {
     let mut input = ModelPackageInput::new();
     for bytes in documents {
         if fsl_semantics::model::observation::document_reference(bytes).is_some() {
@@ -155,15 +155,17 @@ pub trait Compiler {
 /// CLI execution and exit status belong to the checker.
 pub struct Command<C>(pub C);
 
+type CertificatePhaseCheck<'a, I> = fn(
+    SourcePhase<I, CompiledProbability<'a>>,
+) -> Result<
+    ControlFlow<ExactProbabilityCertificateCheck, ProbabilityPreparation<'a>>,
+    ProbabilitySourceError,
+>;
+
 #[implements("FR-282-AC-1", "FR-282-AC-11")]
 fn certificate<'a, C: Compiler, I>(
     input: I,
-    check: fn(
-        SourcePhase<I, CompiledProbability<'a>>,
-    ) -> Result<
-        ControlFlow<ExactProbabilityCertificateCheck, ProbabilityPreparation<'a>>,
-        ProbabilitySourceError,
-    >,
+    check: CertificatePhaseCheck<'a, I>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilitySourceError> {
     let mut phase = SourcePhase::Input(input);
     loop {
@@ -190,7 +192,7 @@ fn check<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Value, String
     });
     let model_packages = checker_package_input(request.documents.iter().map(Vec::as_slice))
         .map_err(|refusal| {
-            fsl_replay::ReplayRefusal::DomainPackages(Box::new(refusal)).to_string()
+            fsl_replay::ReplayRefusal::DomainPackages(refusal).to_string()
         })?;
     let provision = ByteProvision::admit(
         request.byte_provision,
