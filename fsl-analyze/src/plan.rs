@@ -1300,6 +1300,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::ModelSettlement(_)
         | crate::analyze::AnalyzeRefusal::CertificateRetention { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificateRetention { .. }
+        | crate::analyze::AnalyzeRefusal::HybridTerminalRetention { .. }
         | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }
         | crate::analyze::AnalyzeRefusal::GraphStopRetention { .. }
         | crate::analyze::AnalyzeRefusal::ZoneSourceKey { .. }

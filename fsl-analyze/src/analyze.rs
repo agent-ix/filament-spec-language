@@ -3700,6 +3700,8 @@ pub(crate) enum EngineReport {
     GlobalConformance(Box<crate::protocol_analysis::conformance::ConformanceReport>),
     /// A hybrid provider's answer, settled by FR-250 and FR-450.
     Hybrid(Box<hybrid_item::HybridReport>),
+    /// A process entry admitted only as a nondecisive diagnostic result.
+    HybridObservation(TerminalValue),
     /// FR-898's finite trace-set verdict and reproduced tuple witness.
     FiniteHyper(Box<FiniteHyperReport>),
     /// The engine refused the item, and its settlement map gives the refusal
@@ -5372,6 +5374,7 @@ impl Counterexample {
             | Self::ScheduleMiss(_)
             | Self::InterfaceMismatch(_)
             | Self::Hybrid(_)
+            | Self::HybridObservation(_)
             | Self::TaskProduct(_)
             | Self::ProtocolAnalysis(_)
             | Self::FiniteHyper(_) => None,
@@ -6767,6 +6770,15 @@ fn settle(
                 schedule_miss: miss.map(Box::new),
                 ..AnalyzeRecord::of(index, settlement)
             }
+        }),
+        EngineReport::HybridObservation(value) => boxed_arm(|| {
+            let native = if matches!(value.native_value(), TerminalValue::Proved { .. } | TerminalValue::Refuted) {
+                TerminalRecord::failed(index, backend)
+            } else {
+                TerminalRecord::from_nonrefuting_value(index, backend.clone(), value)
+                    .unwrap_or_else(|_| TerminalRecord::failed(index, backend))
+            };
+            AnalyzeRecord::of(index, terminal(native))
         }),
         EngineReport::Hybrid(report) => boxed_arm(|| {
             let hybrid_item::HybridReport {

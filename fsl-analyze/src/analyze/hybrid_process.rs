@@ -27,7 +27,6 @@ use fsl_semantics::check::CheckedHybridClaim;
 use fsl_semantics::check::SourceCheckedGraph;
 use serde_json::{json, Map, Value};
 
-use super::hybrid_item::HybridReport;
 use super::{BackendTool, EngineReport, HybridExchangeError, Refusal};
 
 /// The checked package feature FSL's reader supports for the request's
@@ -297,13 +296,7 @@ fn failure_of(cause: &Value) -> Option<ToolFailure> {
 }
 
 fn report(value: TerminalValue) -> EngineReport {
-    EngineReport::Hybrid(Box::new(HybridReport {
-        value,
-        counterexample: None,
-        wire: Ok(Value::Null),
-        certificate: None,
-        disagreement: None,
-    }))
+    EngineReport::HybridObservation(value)
 }
 
 fn tool_failed(failure: ToolFailure) -> EngineReport {
