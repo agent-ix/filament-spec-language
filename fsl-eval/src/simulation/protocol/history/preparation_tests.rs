@@ -306,6 +306,147 @@ fn paid_preparation_uses_real_native_retention_at_exact_storage_and_work_bounds(
     }
 }
 
+#[trace("FR-226-AC-13", "FR-226-AC-16")]
+#[test]
+fn paid_preparation_authenticates_the_direct_local_root_before_frame_transfer() {
+    use filament_checked::node::NodeKind;
+    use fsl_foundation::diagnostic::{DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame};
+    use fsl_semantics::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
+
+    let models = fsl_model_intake::package_input([include_bytes!(
+        "../../../../../examples/config-version/model.semantic-ir.json"
+    )
+    .as_slice()])
+    .expect("fixture model");
+    let text = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "example/config-version";
+protocol Frames using p over (c: M::ConfigVersion) on origin {
+  capture flag: Boolean = true;
+  capture copied: Boolean = flag;
+  role Observer on M::ConfigVersion;
+  run sequence Main { check Ready using v { true }; }
+  finish End as (finished: Boolean) { true };
+}"#;
+    super::source_tests::with_source(text, &models, |source, _| {
+        let keys = source
+            .checked()
+            .protocol_node_keys("Frames")
+            .expect("Frames");
+        let capture = |index| {
+            ProtocolSlotDescriptor::new(
+                keys.clause().expect("clause").clone(),
+                "captures".to_owned(),
+                Some(index),
+            )
+        };
+        with_bare(source, &models, |bare, world, _| {
+            let prepare = |descriptor: &ProtocolSlotDescriptor| {
+                let full = attempt(
+                    bare,
+                    world,
+                    descriptor,
+                    100_000_000,
+                    LIMITS.work_units,
+                    None,
+                );
+                let (slot, projected) = full.product.as_ref().expect("funded projection");
+                assert_eq!(projected.node_key(projected.root()), Some(slot.root()));
+                let ordinary = bare
+                    .project_protocol_slot(slot)
+                    .expect("ordinary projection");
+                assert_same_product(&full, slot, &ordinary);
+                (full, ordinary)
+            };
+            let (literal, ordinary_literal) = prepare(&capture(0));
+            let (local, missing) = prepare(&capture(1));
+            let (literal_slot, literal_projection) = literal.product.as_ref().unwrap();
+            let (slot, projection) = local.product.as_ref().unwrap();
+            assert_ne!(literal_slot.root(), slot.root());
+            assert_eq!(
+                ordinary_literal.node_key(ordinary_literal.root()),
+                Some(literal_slot.root())
+            );
+            assert_eq!(missing.node_key(missing.root()), None);
+            let [source] = slot.sources() else {
+                panic!("one captured Boolean")
+            };
+            assert!(
+                matches!(projection.kind(projection.root()), Some(NodeKind::Local(i)) if *i == source.index())
+            );
+            let declarations = bare
+                .clock_declaration_table()
+                .expect("original declarations");
+            let evaluate = |selected: &BareSlot, reader: &ReaderProtocolProjection, flag| {
+                let frame = ProtocolFrame {
+                    frame: vec![Some(Value::Boolean(flag))],
+                    reference_origins: vec![ReferenceOrigins::default()],
+                    binder_slots: [(0, source.binder().clone())].into(),
+                    unavailable: Default::default(),
+                };
+                let owner = DiagnosticBudget::new(100_000_000, LIMITS, &Cancel::new());
+                crate::value::evaluate_owned_package_protocol_frame_diagnostic(
+                    (world, &declarations),
+                    (selected, reader),
+                    frame,
+                    &ObjectEnvironment::default(),
+                    (SESSION, Default::default()),
+                    &owner,
+                )
+            };
+            for flag in [false, true] {
+                assert!(matches!(evaluate(slot, projection, flag),
+                    Ok(DiagnosticEvaluation::Completed { value: Value::Boolean(v), .. }) if v == flag));
+            }
+            assert!(matches!(
+                evaluate(literal_slot, literal_projection, false),
+                Ok(DiagnosticEvaluation::Completed {
+                    value: Value::Boolean(true),
+                    ..
+                })
+            ));
+            for (reader, invariant) in [
+                (
+                    literal_projection,
+                    "native-frame-projection-is-selected-slot",
+                ),
+                (&missing, "native-frame-projection-has-admitted-root"),
+            ] {
+                assert!(matches!(evaluate(slot, reader, true),
+                    Err(DiagnosticFrameError::Fault(fault))
+                        if fault.stage() == "FR-533" && fault.invariant() == invariant));
+            }
+            assert_local_preparation_bounds(bare, world, &capture(1), local.usage);
+        });
+    });
+}
+
+fn assert_local_preparation_bounds(
+    bare: &BarePackage<'_>,
+    world: &BareWorld,
+    descriptor: &ProtocolSlotDescriptor,
+    usage: DiagnosticUsage,
+) {
+    let run = |storage, work| attempt(bare, world, descriptor, storage, work, None);
+    let exact = run(usage.retained_bytes, usage.work_units);
+    let (slot, projected) = exact.product.expect("exactly funded direct local");
+    assert_eq!(projected.node_key(projected.root()), Some(slot.root()));
+    assert_eq!(exact.usage, usage);
+    let storage = run(usage.retained_bytes - 1, usage.work_units);
+    assert!(storage.product.is_none());
+    assert!(matches!(storage.original,
+        Err(ValueConstructionStop::Projection(ProjectionStop::Owned(BudgetStop::Limit(limit))))
+            if limit.configured_bound() == usage.retained_bytes - 1
+                && limit.setting() == fsl_foundation::setting::Setting::AnalysisRetainedBytes));
+    let work = run(usage.retained_bytes, usage.work_units - 1);
+    assert!(work.product.is_none());
+    assert!(matches!(work.original,
+        Err(ValueConstructionStop::Projection(ProjectionStop::Owned(BudgetStop::Accounting(limit))))
+            if limit.limit_kind == filament_exact::LimitKind::WorkUnits
+                && limit.limit == usage.work_units - 1 && limit.consumed == work.usage.work_units));
+}
+
 #[trace("FR-226-AC-13")]
 #[test]
 fn paid_preparation_refuses_a_foreign_original_world_before_request_work() {
