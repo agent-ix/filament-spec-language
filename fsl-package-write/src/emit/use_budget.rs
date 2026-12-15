@@ -159,6 +159,7 @@ impl UseEmissionBudget {
         self.metadata_items(1, SourceUseLocus::Root(0))
     }
 
+    #[cfg(test)]
     pub(crate) fn retention_grant(
         &self,
     ) -> Option<Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>> {

@@ -4654,11 +4654,11 @@ fn an_attempt_and_its_clause_share_one_frame_node_through_emission() {
     let frame = only_node(&emitted.wire, "frame");
     assert_eq!(
         anchor["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.anchor())
+        node_id_of(&emitted.wire, emitted.attempt.anchor())
     );
     assert_eq!(
         frame["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.frame())
+        node_id_of(&emitted.wire, emitted.attempt.frame())
     );
     assert_frame_modifies_version_number(frame);
     assert_eq!(emitted.frame_records, 1);
@@ -4697,11 +4697,11 @@ fn an_operation_named_only_by_an_attempt_emits_its_anchor_frame_and_record() {
     let frame = only_node(&emitted.wire, "frame");
     assert_eq!(
         anchor["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.anchor())
+        node_id_of(&emitted.wire, emitted.attempt.anchor())
     );
     assert_eq!(
         frame["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.frame())
+        node_id_of(&emitted.wire, emitted.attempt.frame())
     );
     assert_frame_modifies_version_number(frame);
     assert_eq!(emitted.frame_records, 1);
@@ -4723,11 +4723,11 @@ fn an_inherited_operation_binds_its_declaring_types_anchor_and_frame() {
     let frame = only_node(&emitted.wire, "frame");
     assert_eq!(
         anchor["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.anchor())
+        node_id_of(&emitted.wire, emitted.attempt.anchor())
     );
     assert_eq!(
         frame["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.frame())
+        node_id_of(&emitted.wire, emitted.attempt.frame())
     );
     // The context both nodes name is `ConfigVersion`'s own object node:
     // the node the same unit binds over the package without `Sub`, where no

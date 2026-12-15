@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use ix_trace_rs::implements;
 
-use super::{resolve_clause, CheckedPackageEvaluation, ClauseEvaluation, QualifiedName};
+use super::{resolve_clause, ClauseEvaluation, QualifiedName};
 use filament_eval::CallFailure;
 use fsl_package_base::CheckedPackage;
 
@@ -58,7 +58,7 @@ pub struct ClauseSetEvaluation {
 /// for (FR-940).
 pub(crate) trait ClauseHost {
     /// The observation the clause's reads take, refusing as
-    /// [`CheckedPackageEvaluation::evaluate_clause`] does.
+    /// [`super::CheckedPackageEvaluation::evaluate_clause`] does.
     fn clause_observation(
         &self,
         name: &QualifiedName,
@@ -211,7 +211,7 @@ pub(crate) trait ClauseSetPolicy {
     }
 
     /// The observation the clause's reads take, refusing as
-    /// [`CheckedPackageEvaluation::evaluate_clause`] does.
+    /// [`super::CheckedPackageEvaluation::evaluate_clause`] does.
     fn clause_observation(
         &self,
         name: &QualifiedName,

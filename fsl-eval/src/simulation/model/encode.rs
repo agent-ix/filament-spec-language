@@ -2476,32 +2476,32 @@ mod tests {
 // clone. Shared's Arc terminates retention, independently of its payload.
 enum OwnedEnc<'a> {
     Null,
-    Bool(&'a bool),
+    Bool,
     Str(&'a String),
     Array(&'a [Enc]),
-    Node(&'a NodeKey),
+    Node,
     Effective(&'a EffectiveId),
     Object(&'a [(&'static str, Enc)]),
-    Shared(&'a Arc<SharedEnc>),
+    Shared,
     Declaration(&'a DeclarationKey),
     Json(&'a Json),
     Map(&'a [(Enc, Enc)]),
-    Unencodable(&'static str),
+    Unencodable,
 }
 fn owned_parts(value: &Enc) -> OwnedEnc<'_> {
     match value {
         Enc::Null => OwnedEnc::Null,
-        Enc::Bool(value) => OwnedEnc::Bool(value),
+        Enc::Bool(_) => OwnedEnc::Bool,
         Enc::Str(value) => OwnedEnc::Str(value),
         Enc::Array(value) => OwnedEnc::Array(value),
-        Enc::Node(value) => OwnedEnc::Node(value),
+        Enc::Node(_) => OwnedEnc::Node,
         Enc::Effective(value) => OwnedEnc::Effective(value),
         Enc::Object(value) => OwnedEnc::Object(value),
-        Enc::Shared(value) => OwnedEnc::Shared(value),
+        Enc::Shared(_) => OwnedEnc::Shared,
         Enc::Declaration(value) => OwnedEnc::Declaration(value),
         Enc::Json(value) => OwnedEnc::Json(value),
         Enc::Map(value) => OwnedEnc::Map(value),
-        Enc::Unencodable(value) => OwnedEnc::Unencodable(value),
+        Enc::Unencodable(_) => OwnedEnc::Unencodable,
     }
 }
 
@@ -2564,9 +2564,9 @@ fn admit_owned_payload(
             OwnershipTask::Enc(value) => {
                 scope.visit()?;
                 match owned_parts(value) {
-                    OwnedEnc::Null | OwnedEnc::Bool(_) | OwnedEnc::Unencodable(_) => {}
+                    OwnedEnc::Null | OwnedEnc::Bool | OwnedEnc::Unencodable => {}
                     OwnedEnc::Str(value) => scope.text(|| value)?,
-                    OwnedEnc::Node(_) | OwnedEnc::Shared(_) => scope.shared()?,
+                    OwnedEnc::Node | OwnedEnc::Shared => scope.shared()?,
                     OwnedEnc::Effective(value) => super::own_effective(value, scope)?,
                     OwnedEnc::Declaration(value) => super::own_declaration(value, scope)?,
                     OwnedEnc::Json(value) => scope.push(&mut tasks, OwnershipTask::Json(value))?,

@@ -576,7 +576,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let package =
         crate::link_prepared(graph, owner).expect("the original source owner links");
-    let mut emission = emit_checked(&package).expect("the package emits");
+    let emission = emit_checked(&package).expect("the package emits");
 
     let wire_before = wire(&emission);
     let nodes_before = nodes(&wire_before);
@@ -638,7 +638,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
     let rate = filament_exact::Rational::new(1_i64.into(), 500_i64.into()).unwrap();
     let zero = filament_exact::Rational::new(0_i64.into(), 1_i64.into()).unwrap();
     let wire_plan = MonitorPlanWire {
-        clause: &clause_key,
+        clause: clause_key,
         formula: &formula,
         counter: "counter",
         counter_width_bits: 12,

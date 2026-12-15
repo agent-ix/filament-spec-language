@@ -2,10 +2,10 @@
 
 #[cfg(test)]
 #[cfg(test)]
-mod location_tests {
-    use fsl_package_read::{BarePackage, BareSupply};
+mod tests {
+
     use fsl_package_read::reader_protocol_projection::*;
-    use filament_contract_model::CheckedBodyLocationOrigin;
+
     use fsl_package_base::wire_id::WireGraphPreparationError;
     use filament_exact::{
         Charge, ChargePoint, Integer, IntegerDecimalBudget, Reservation, ReservationDenied,

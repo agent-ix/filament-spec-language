@@ -40,8 +40,6 @@ mod heavy_test;
 #[doc(hidden)]
 pub mod test_support;
 #[cfg(test)]
-pub(crate) use fsl_package_base::internal::term_scan::step_identity_field;
-#[cfg(test)]
 pub(crate) use fsl_package_base::V2ReadLimits;
 #[cfg(test)]
 pub(crate) use fsl_package_base::{AnalysisEmission, EmissionGraph, EmissionIdentityKind};
@@ -55,8 +53,6 @@ pub(crate) use fsl_package_read::composition_view::{
 };
 #[cfg(test)]
 pub(crate) use fsl_package_read::evaluation_view::ViewFailure;
-#[cfg(test)]
-pub(crate) use fsl_package_read::internal::package_admission::admit_checked_package;
 #[cfg(test)]
 pub(crate) use fsl_package_read::protocol_occurrence::OccurrenceRefusal;
 #[cfg(test)]
@@ -85,9 +81,7 @@ pub(crate) mod package_admission {
     pub(crate) use fsl_package_read::internal::test_support::package_admission::*;
 }
 #[cfg(test)]
-pub(crate) use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocusSource, SelectedExactIdentities,
-};
+pub(crate) use filament_contract_model::NativeJoinBudget;
 #[cfg(test)]
 pub(crate) use fsl_package_base::internal::native_row::NativeRowErrorCode;
 #[cfg(test)]
@@ -130,11 +124,9 @@ pub(crate) use fsl_package_read::dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub(crate) use fsl_package_read::equality_file::ReadEqualityRows;
 #[cfg(feature = "std")]
-pub(crate) use fsl_package_read::source_model_read;
-#[cfg(feature = "std")]
-pub(crate) use fsl_package_read::source_read::{
-    AdmittedPackageRead, ClockPlaces, EvaluationWitnessSupplier, SourceWitnessSupplier,
-};
+pub(crate) use fsl_package_read::source_read::AdmittedPackageRead;
+#[cfg(test)]
+pub(crate) use fsl_package_read::source_read::{EvaluationWitnessSupplier, SourceWitnessSupplier};
 #[cfg(feature = "std")]
 pub(crate) mod verification_plan {
     pub(crate) use fsl_package_base::{
@@ -145,14 +137,10 @@ pub(crate) mod verification_plan {
     };
 }
 #[cfg(feature = "std")]
-pub(crate) use filament_contract_model::{CheckedPackageEvidence, CheckedPackageLockV2};
-#[cfg(feature = "std")]
 pub use fsl_package_base::wire_id;
 #[cfg(feature = "std")]
 pub use fsl_package_read as read;
-#[cfg(feature = "std")]
+#[cfg(test)]
 pub(crate) use fsl_package_read::{
-    bare, bare_probability, bare_slot, bare_state_graph, bare_synthesis, bare_term, bare_terminal,
-    bare_timed, bare_type_invariant, bare_units, bare_world, checked_views, protocol_selection,
-    term_scan,
+    bare_slot, bare_term, checked_views, protocol_selection, term_scan,
 };

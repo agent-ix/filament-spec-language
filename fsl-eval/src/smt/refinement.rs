@@ -34,7 +34,6 @@
 //! a `_` argument; then the subject refusals; then `out-of-fragment` over the
 //! terms of the query.
 
-use filament_checked::model::refinement::RefinementEmissionFailure;
 use filament_checked::model::refinement::{
     CheckedRefinement, CheckedRow, CheckedStepClass, CheckedStepTarget,
 };

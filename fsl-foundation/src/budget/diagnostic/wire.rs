@@ -1156,7 +1156,7 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                 serialize_accounting(serializer, record, scalar_cap(self.grant, record))
             }
             DiagnosticStop::Budget(BudgetStop::NotHeld(_)) => {
-                return Err(serde::ser::Error::custom(DiagnosticWireError::LimitSetting))
+                Err(serde::ser::Error::custom(DiagnosticWireError::LimitSetting))
             }
             DiagnosticStop::KernelAccounting {
                 record,

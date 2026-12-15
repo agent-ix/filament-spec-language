@@ -22,7 +22,7 @@ fn read_repeated(
     claim: &OccurrenceKey,
     original: &mut NativeJoinBudget,
     cancel: &Cancel,
-) -> Result<usize, ProbabilityReadFailure> {
+) -> Result<usize, Box<ProbabilityReadFailure>> {
     let identities = crate::emit::identity_rows::identity_rows(emission, admitted, original)
         .expect("the original identity rows join before the later predicate boundary");
     let bare = crate::BarePackage::new(admitted)
@@ -48,14 +48,15 @@ fn read_repeated(
         &graph.operand_rows,
         &mut preparation,
     )
-    .map_err(InputPreparationFailure::Graph)?;
+    .map_err(InputPreparationFailure::Graph)
+    .map_err(ProbabilityReadFailure::from)?;
     let timed =
         match fsl_package_read::TimedModelNodes::from_admitted_funded(admitted, &mut preparation) {
             Ok(timed) => timed,
             Err(TimedModelReadFailure::Stopped(stop)) => {
-                return Err(InputPreparationFailure::Stop(stop).into())
+                return Err(Box::new(InputPreparationFailure::Stop(stop).into()))
             }
-            Err(TimedModelReadFailure::Preparation(original)) => return Err(original.into()),
+            Err(TimedModelReadFailure::Preparation(original)) => return Err(Box::new(original.into())),
             Err(TimedModelReadFailure::Shape(shape)) => {
                 panic!("the strictly admitted timed projection keeps its shape: {shape:?}")
             }
@@ -110,7 +111,7 @@ fn repeated_discrete_predicates_keep_one_graph_and_the_exact_original_allowance(
                 paid,
                 denied,
                 ..
-            }) = original_stop(result.expect_err("the first unpaid predicate operation stops"))
+            }) = original_stop(*result.expect_err("the first unpaid predicate operation stops"))
             else {
                 panic!("the exact original work boundary survives");
             };
@@ -162,7 +163,7 @@ fn repeated_discrete_predicate_lookups_observe_the_original_cancellation() {
     let failure = read_repeated(&admitted, &emission, &claim, &mut original, &cancel)
         .expect_err("mid-predicate observing cancellation prevents publication");
     assert!(matches!(
-        original_stop(failure),
+        original_stop(*failure),
         InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
             cause: CancelCause::Deadline,
             ..
