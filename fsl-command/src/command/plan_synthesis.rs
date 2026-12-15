@@ -648,6 +648,18 @@ fn source_failure(
 #[implements("FR-262-AC-14", "FR-286-AC-43")]
 fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
     let error = match error {
+        PlanSearchError::RuleStopped(stop)
+            if matches!(
+                stop.as_ref(),
+                RuleStop::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(_))
+            ) =>
+        {
+            let RuleStop::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original)) = *stop
+            else {
+                unreachable!("the owned rule stop matches the preceding guard");
+            };
+            return RunCause::PlanEncoding(original);
+        }
         PlanSearchError::NativeEvaluation(outcome) => match *outcome {
             fsl_eval::simulation::model::ClauseOutcome::Allocation {
                 requested,

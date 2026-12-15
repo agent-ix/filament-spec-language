@@ -330,6 +330,29 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 os_code: error.raw_os_error(),
             },
         ),
+        RunCause::PlanEncoding(original) => (
+            types::Stage::Native(fsl_foundation::Phase::Evaluate),
+            match original {
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
+                    let mut fields = super::package_read_limit_details(limit, None);
+                    if let Some(locus) = limit.locus() {
+                        fields.insert(
+                            "locus".to_owned(),
+                            serde_json::to_value(fsl_replay::OutcomeLocus::from(locus))?,
+                        );
+                    }
+                    types::Details::Object(fields)
+                }
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => {
+                    types::Details::Object(fsl_replay::outcome::native_allocation_details(
+                        *requested, None,
+                    ))
+                }
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => {
+                    types::Details::Empty {}
+                }
+            },
+        ),
         RunCause::NativeConstruction {
             requested,
             location,
@@ -791,6 +814,15 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::PlanEncoding(original) => Some(match original {
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
+                    limit.kind().catalog_cause()
+                }
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
+                    "allocation-failed"
+                }
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => "invalid-value",
+            }),
             RunCause::NativeJoinLimit { limit, .. } => Some(limit.kind().catalog_cause()),
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),

@@ -872,6 +872,9 @@ pub enum RunCause {
     /// The original conjunction owner of a native plan allocation failure.
     #[error("native plan construction failed")]
     NativeConstructionRetained(fsl_eval::simulation::model::SharedClauseOutcome),
+    /// The original state or policy identity encoder stopped during planning.
+    #[error(transparent)]
+    PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal),
     /// Local file could not be opened, read or written.
     #[error("cannot access {path}: {error}")]
     Io {
@@ -1551,6 +1554,15 @@ impl RunCause {
     #[implements("FR-255-AC-68")]
     pub fn code(&self) -> Code {
         match self {
+            Self::PlanEncoding(original) => match original {
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
+                    Code::ResourceExhausted
+                }
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => {
+                    Code::InvalidRuntimeInput
+                }
+            },
             Self::NativeConstruction { .. } => Code::ResourceExhausted,
             Self::NativeConstructionShared(source) => match source.as_ref() {
                 fsl_eval::simulation::model::ClauseOutcome::Allocation { .. } => {
@@ -2115,6 +2127,30 @@ impl RunError {
 
         let operation = self.operation;
         match &self.cause {
+            RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(limit.kind().catalog_cause()),
+                        Code::StageLimitExceeded.as_str(),
+                        limit.locus().map(OutcomeLocus::from),
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(package_read_limit_details(limit, None))),
+                ])
+            }
+            RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested,
+            }) => OutcomeDocument::native_allocation(operation, *requested, None),
+            RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_)) => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some("invalid-value"),
+                        Code::InvalidRuntimeInput.as_str(),
+                        None,
+                        self.outcome_message(),
+                    ),
+                ])
+            }
             RunCause::NativeConstruction {
                 requested,
                 location,

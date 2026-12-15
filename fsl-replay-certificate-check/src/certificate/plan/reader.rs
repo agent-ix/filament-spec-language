@@ -1123,10 +1123,8 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 cause,
             )) => RuleStop::Cancelled(cause),
             PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
-            )) => RuleStop::IdentityLimit {
-                value: limit.configured_bound(),
-            },
+                original @ fsl_foundation::diagnostic::EncodingRefusal::Limit(_),
+            )) => RuleStop::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original)),
             PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Encoding(
                 fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
             ))
