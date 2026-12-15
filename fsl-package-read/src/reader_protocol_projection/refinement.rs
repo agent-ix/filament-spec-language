@@ -8,6 +8,20 @@ use filament_contract_model::{CheckedLiteralValue, RefinementHistory};
 use filament_exact::{IdentityCopyError, OptionValue, ValueFundingRequest};
 
 impl BareWalker<'_> {
+    pub(crate) fn refinement_compare_text(
+        &self,
+        left: &str,
+        right: &str,
+        caller: &dyn ReaderProvision,
+    ) -> Result<std::cmp::Ordering, RefinementRowRefusal> {
+        filament_exact::compare_bytes_with_funding(
+            left.as_bytes(),
+            right.as_bytes(),
+            &mut |event| fund(caller, event),
+        )
+        .map_err(|error| value_failure(error, caller))
+    }
+
     pub(crate) fn project_refinement_inline(
         &self,
         parent: &NodeKey,

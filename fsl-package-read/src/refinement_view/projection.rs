@@ -95,6 +95,16 @@ impl BarePackage<'_> {
 }
 
 impl<'a> RefinementProjector<'a> {
+    /// Compare original declaration text through the owning allowance.
+    pub fn compare_text(
+        &self,
+        left: &str,
+        right: &str,
+    ) -> Result<std::cmp::Ordering, RefinementRowRefusal> {
+        self.walker
+            .refinement_compare_text(left, right, self.caller)
+    }
+
     /// Charge the enclosing row join at the original preparation owner.
     pub fn work(&self, units: usize) -> Result<(), RefinementRowRefusal> {
         self.caller
