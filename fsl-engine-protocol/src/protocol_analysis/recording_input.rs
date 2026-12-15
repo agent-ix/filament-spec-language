@@ -1430,6 +1430,10 @@ pub(super) fn admit_package_metadata(
 }
 
 /// Charge the same original raw facade allowance and preserve its first denial.
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-895-AC-57 requires the latched refusal carrier to remain inline without allocation"
+)]
 #[implements("FR-991-AC-4")]
 pub(super) fn raw_budget_charge(
     budget: &mut fsl_package::NativeJoinBudget,

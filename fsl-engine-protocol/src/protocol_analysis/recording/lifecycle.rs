@@ -613,7 +613,7 @@ pub(super) fn admit_carrier_with(
             pointer = metadata_member(&pointer, member, charge)?;
         }
         let mut refusal = RecordingRefusal::lifecycle_evidence("invalid-value", pointer);
-        refusal.payload.kind = super::RefusalKind::LifecycleSelection;
+        refusal.kind = super::RefusalKind::LifecycleSelection;
         Ok::<_, RecordingRefusal>(refusal)
     };
     for (entry, binding) in selected.entries().iter().enumerate() {
@@ -1184,12 +1184,12 @@ pub(super) fn admit_definitions(
         let object =
             metadata_closed(raw, fields, &evidence_pointer, charge).map_err(|mut error| {
                 if error.is_lifecycle_evidence() {
-                    error.payload.kind = super::RefusalKind::Recording;
-                    if error.payload.cause == "unknown-member" {
-                        error.payload.cause = "invalid-value";
+                    error.kind = super::RefusalKind::Recording;
+                    if error.cause == "unknown-member" {
+                        error.cause = "invalid-value";
                     }
                 }
-                error.payload.position = Some(original);
+                error.position = Some(original);
                 error
             })?;
         if kind != ObservationKind::CompensationAttempt {
@@ -1201,16 +1201,16 @@ pub(super) fn admit_definitions(
                 let pointer = metadata_member(&evidence_pointer, member, charge)?;
                 metadata_selector(&object[*member], &pointer, charge).map_err(|mut error| {
                     if error.is_lifecycle_evidence() {
-                        error.payload.kind = super::RefusalKind::Recording;
+                        error.kind = super::RefusalKind::Recording;
                     }
-                    error.payload.position = Some(original);
+                    error.position = Some(original);
                     error
                 })?;
             }
         }
         let definition_pointer = metadata_member(&evidence_pointer, "definition", charge)?;
         let key = reader(raw).map_err(|mut error| {
-            error.payload.position = Some(original);
+            error.position = Some(original);
             error
         });
         let key = match key {
@@ -1231,15 +1231,15 @@ pub(super) fn admit_definitions(
                     _ => None,
                 };
                 if let Some(category) = category {
-                    error.payload.kind = super::RefusalKind::Recording;
-                    error.payload.pointer = Some(match category {
+                    error.kind = super::RefusalKind::Recording;
+                    error.pointer = Some(match category {
                         Some(member) => metadata_member(&definition_pointer, member, charge)?,
                         None => definition_pointer,
                     });
                 } else {
                     // This pointer was funded before the original codec could deny.
                     // Resource/cancel/poison/allocator classification and source stay intact.
-                    error.payload.pointer = Some(definition_pointer);
+                    error.pointer = Some(definition_pointer);
                 }
                 return Err(error);
             }
@@ -2901,7 +2901,7 @@ fn selected_invalid<M: MemoryModel>(
 ) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
     let mut authority = evidence_invalid_at(prefix, "/workflow_bindings/entries", entry, member)?;
     if let NativeAuthority::EvidenceRefused(error) = &mut authority {
-        error.payload.kind = super::RefusalKind::LifecycleSelection;
+        error.kind = super::RefusalKind::LifecycleSelection;
     }
     Ok(authority)
 }
@@ -3642,7 +3642,7 @@ fn classify_prefix(
         | NativeProtocolPrefixRefusal::NodeWire(_)) => {
             let mut refusal = RecordingRefusal::native_prefix_failure(failure);
             if let Some(pointer) = pointer {
-                refusal.payload.pointer = Some(pointer);
+                refusal.pointer = Some(pointer);
             }
             if refusal.is_lifecycle_evidence() {
                 NativeAuthority::EvidenceRefused(refusal)
