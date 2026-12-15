@@ -3297,7 +3297,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     assert_eq!(certificate.outcome, CertificateOutcome::Accepted);
     assert_eq!(
         result.objective,
-        Rational::new(Integer::from(1_i64), Integer::from(4_i64))
+        Some(Rational::new(Integer::from(1_i64), Integer::from(4_i64)).expect("one quarter"))
     );
     let plan = result.plan.unwrap();
     let first = PlanView {
