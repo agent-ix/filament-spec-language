@@ -47,6 +47,59 @@ fn a_duplicate_document_member_is_refused_at_the_second_occurrence() {
     declined(analyze(&path).item(0), "duplicate-member", "/prefix", None);
 }
 
+fn refused_at(path: &std::path::Path, pointer: &str) {
+    let run = analyze(path);
+    let refusal = run.document();
+    assert_eq!(run.exit, 20, "{refusal}");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["diagnostics"][0]["code"], "invalid-request");
+    let message = refusal["diagnostics"][0]["message"]
+        .as_str()
+        .expect("message");
+    assert!(message.contains(pointer), "{message}");
+}
+
+#[trace("FR-941-AC-12")]
+#[test]
+fn a_trace_must_declare_its_identity_even_with_a_matching_wrapper() {
+    let mut trace = trace_document(
+        "declaration",
+        &order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]),
+    );
+    let (ws, path) = prepare_replay_item("declaration", &trace);
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
+    let documents = request["request"]["documents"]
+        .as_array_mut()
+        .expect("documents");
+    let index = documents
+        .iter()
+        .position(|entry| entry["file"] == "trace.json")
+        .expect("trace");
+    documents[index]["identity"] = trace["identity"].clone();
+    ws.write("analyze.json", request.to_string().as_bytes());
+    let accepted = analyze(&path).item(0);
+    assert_eq!(label(&accepted), "proved", "{accepted}");
+
+    trace
+        .as_object_mut()
+        .expect("trace")
+        .remove("identity")
+        .expect("declaration");
+    ws.write("trace.json", trace.to_string().as_bytes());
+    let defect = fsl_analyze::protocol_analysis::SuppliedTrace::read(trace.to_string().as_bytes())
+        .expect_err("missing declaration");
+    assert_eq!(defect.cause(), "missing-member");
+    assert_eq!(defect.path(), "/identity");
+    assert_eq!(defect.position(), None);
+
+    let pointer = format!("/documents/{index}/identity");
+    refused_at(&path, &pointer);
+    request["request"]["documents"][index] = json!({"file":"trace.json"});
+    ws.write("analyze.json", request.to_string().as_bytes());
+    refused_at(&path, &pointer);
+}
+
 #[trace("FR-941-AC-12")]
 #[test]
 fn empty_trace_labels_are_refused_at_provision_and_in_the_reader() {
@@ -62,19 +115,7 @@ fn empty_trace_labels_are_refused_at_provision_and_in_the_reader() {
             .iter()
             .position(|document| document["file"] == "trace.json")
             .expect("trace index");
-        let run = analyze(&path);
-        let refusal = run.document();
-        assert_eq!(run.exit, 20, "{refusal}");
-        assert_eq!(refusal["category"], "refusal", "{refusal}");
-        assert_eq!(refusal["diagnostics"][0]["code"], "invalid-request");
-        let pointer = format!("/documents/{index}/identity/{field}");
-        assert!(
-            refusal["diagnostics"][0]["message"]
-                .as_str()
-                .expect("diagnostic")
-                .contains(&pointer),
-            "{refusal}"
-        );
+        refused_at(&path, &format!("/documents/{index}/identity/{field}"));
 
         let defect =
             fsl_analyze::protocol_analysis::SuppliedTrace::read(trace.to_string().as_bytes())

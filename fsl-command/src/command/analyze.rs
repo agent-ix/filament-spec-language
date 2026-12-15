@@ -3485,6 +3485,12 @@ pub(super) fn read_documents(
                 .transpose()?;
             (format, identity)
         };
+        if format.as_deref() == Some(SuppliedTrace::FORMAT) && declared_identity.is_none() {
+            return Err(invalid(
+                &format!("/documents/{position}/identity"),
+                "a supplied protocol trace must declare its identity",
+            ));
+        }
         let stated_identity = document
             .identity
             .as_ref()
