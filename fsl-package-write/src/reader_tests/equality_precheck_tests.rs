@@ -5,7 +5,7 @@ mod tests {
     use fsl_package_read::equality_file::EqualityWitnessRefusal;
     use fsl_package_base::wire_id::WireGraphPreparationError;
     use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-    use filament_exact::{IntegerDecimalBudget, ScalarLimits};
+    use filament_exact::ScalarLimits;
     use ix_trace_rs::trace;
 
     struct Caller<'a> {

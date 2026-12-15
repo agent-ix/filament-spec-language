@@ -4,7 +4,6 @@
 #[cfg(test)]
 mod tests {
 
-    use fsl_package_read::reader_protocol_projection::*;
 
     use fsl_package_base::wire_id::WireGraphPreparationError;
     use filament_exact::{

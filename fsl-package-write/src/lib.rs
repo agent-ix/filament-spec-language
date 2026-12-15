@@ -142,5 +142,5 @@ pub use fsl_package_base::wire_id;
 pub use fsl_package_read as read;
 #[cfg(test)]
 pub(crate) use fsl_package_read::{
-    bare_slot, bare_term, checked_views, protocol_selection, term_scan,
+    bare_slot, bare_term, bare_world, checked_views, protocol_selection, term_scan,
 };
