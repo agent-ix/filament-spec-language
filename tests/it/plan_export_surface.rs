@@ -2487,8 +2487,8 @@ fn probabilistic_plans_compute_exact_probabilities() {
 )]
 fn probabilistic_plan_policies_keep_native_replay_and_independent_certificates() {
     for (formula, status) in [
-        ("next holds(d.done)", "optimal"),
-        ("next holds(not d.done)", "infeasible"),
+        ("eventually[1,1] holds(d.done)", "optimal"),
+        ("eventually[1,1] holds(not d.done)", "infeasible"),
     ] {
         let (_, value) = fixture(
             "probabilistic-try",
