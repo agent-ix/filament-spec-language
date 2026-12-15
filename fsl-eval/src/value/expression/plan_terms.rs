@@ -11,7 +11,7 @@ use fsl_package_read::BareSynthesis;
 use fsl_semantics::check::CheckedSynthesis;
 
 use crate::simulation::model::PackageModelInput;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
 /// Read and evaluate a synthesis's original admitted terms. The package
