@@ -18,6 +18,8 @@ const PICK: &str = "language \"ix:native\" edition \"1-draft\";\n\
      type Digit = Int[0, 9];\n\
      synthesis Pick using v grammar Digit domain Digit satisfies { Pick * Pick = 49 };\n";
 
+mod timed_planning;
+
 #[path = "../../examples/config-version/spine_unit.rs"]
 mod config_version_seed;
 
