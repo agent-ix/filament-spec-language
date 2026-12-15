@@ -643,7 +643,11 @@ fn supplied_bare_text_members_refuse_unread_on_both_routes() {
             assert_eq!(result["disposition"]["category"], "refusal", "{result}");
             assert_eq!(result["disposition"]["stage"], "admit", "{result}");
             assert_eq!(result["basis"], "unavailable", "{result}");
-            assert_eq!(result["axes"]["truth"], Value::Null, "{result}");
+            assert_eq!(
+                result["axes"],
+                json!({"activation": "unavailable", "execution": null, "settlement": "unavailable", "truth": null}),
+                "{result}"
+            );
             assert_eq!(result["usage"]["evaluation_admissions"], 0, "{result}");
             assert_eq!(
                 result["usage"]["evaluation_consumed"],
