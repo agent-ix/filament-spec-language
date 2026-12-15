@@ -7,7 +7,8 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey};
-use filament_exact::NodeKey;
+use filament_exact::{NodeKey, Value, ValueType};
+use fsl_package_read::input_preparation::InputPreparationFailure;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
 use fsl_package_read::refinement_view::RefinementRowRefusal;
 use fsl_package_read::BareWorld;
@@ -18,10 +19,28 @@ use fsl_semantics::check::AbstractSide;
 pub enum PackageRefinementRefusal {
     /// The admitted row cannot be executed by the existing package expression machine.
     #[error(transparent)]
-    Row(#[from] RefinementRowRefusal),
+    Row(RefinementRowRefusal),
+    /// The original package preparation denial or cancellation.
+    #[error(transparent)]
+    Preparation(Box<InputPreparationFailure>),
     /// The admitted declaration requires a named unsupported execution fact.
     #[error("package refinement requires its {0} form")]
     Unsupported(&'static str),
+}
+
+impl From<RefinementRowRefusal> for PackageRefinementRefusal {
+    fn from(original: RefinementRowRefusal) -> Self {
+        match original {
+            RefinementRowRefusal::Preparation(failure) => Self::Preparation(failure),
+            other => Self::Row(other),
+        }
+    }
+}
+
+impl From<InputPreparationFailure> for PackageRefinementRefusal {
+    fn from(original: InputPreparationFailure) -> Self {
+        Self::Preparation(Box::new(original))
+    }
 }
 
 impl PackageRefinementRefusal {
@@ -31,6 +50,10 @@ impl PackageRefinementRefusal {
             Self::Unsupported(fact) => Some(fact),
             Self::Row(RefinementRowRefusal::View(refusal)) => Some(refusal.fact),
             Self::Row(RefinementRowRefusal::Projection(_)) => None,
+            Self::Row(
+                RefinementRowRefusal::Preparation(_) | RefinementRowRefusal::Diagnostic(_),
+            )
+            | Self::Preparation(_) => None,
         }
     }
 }
@@ -41,6 +64,30 @@ pub struct Expression<'a> {
     pub world: &'a BareWorld,
     /// The checked row expression and its original bindings.
     pub projection: ReaderProtocolProjection,
+}
+
+/// An admitted history field with its native initializer and operation updates.
+pub struct PackageHistory<'a> {
+    /// The selected concrete object type.
+    pub object_type: DeclarationKey,
+    /// The original declared history field name.
+    pub field: &'a str,
+    /// The full bounded value type, including its declared bounds.
+    pub declared: ValueType,
+    /// The admitted initial literal.
+    pub initial: Value,
+    /// Updates for the exact concrete operations named by the row.
+    pub updates: Vec<PackageHistoryUpdate<'a>>,
+}
+
+/// An update projected over the original concrete operation's invocation frame.
+pub struct PackageHistoryUpdate<'a> {
+    /// The selected concrete operation declaration.
+    pub operation: DeclarationKey,
+    /// The package expression and runtime world.
+    pub expression: Expression<'a>,
+    /// Positions in the receiver-first invocation frame, in projected-slot order.
+    pub input_slots: Vec<usize>,
 }
 
 /// A key-preserving association of two declared populations.
@@ -139,6 +186,8 @@ pub struct PackageRefinement<'a> {
     pub populations: Vec<Population>,
     /// The object and field mappings in stored declaration order.
     pub objects: Vec<Object<'a>>,
+    /// History rows in their canonical execution order.
+    pub histories: Vec<PackageHistory<'a>>,
     /// The step mappings in stored declaration order.
     pub steps: Vec<RefinementPackageStep<'a>>,
     /// The generated claim occurrences supplied by the admitted package.

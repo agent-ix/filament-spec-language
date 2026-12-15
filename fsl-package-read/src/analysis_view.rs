@@ -82,7 +82,7 @@ pub trait AnalysisView: sealed::Sealed {
     /// Borrow the original admitted model-refinement rows of this selected node.
     ///
     /// # Errors
-    /// Refuses each unsupported protocol, history, fairness or external-owner form by name.
+    /// Refuses a wrong declaration form or fairness-bearing refinement by name.
     fn refinement<'p>(
         &'p self,
         node: &CheckedNodeId,

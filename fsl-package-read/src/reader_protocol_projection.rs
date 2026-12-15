@@ -53,6 +53,7 @@ use ix_trace_rs::implements;
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 mod collection;
 mod model;
+mod refinement;
 pub(crate) mod operation;
 mod scalar;
 #[cfg(feature = "test-support")]
@@ -6892,6 +6893,9 @@ pub(crate) fn declared_value_type(
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange)) => {
             integer_range_type_with_reader(index, leaf)?
         }
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange)) => {
+            rational_range_type_with_reader(index, leaf)?
+        }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::TextBounds)) => {
             text_bounds_type(index, leaf)?
         }
@@ -7280,7 +7284,7 @@ pub(crate) fn parameter_name(term: &CheckedTerm) -> Option<&str> {
 /// form.
 #[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
-fn parameter_level(term: &CheckedTerm) -> Option<u64> {
+pub(crate) fn parameter_level(term: &CheckedTerm) -> Option<u64> {
     let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };

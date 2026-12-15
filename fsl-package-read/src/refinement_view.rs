@@ -2,10 +2,13 @@
 //! Borrowed model-refinement rows from an admitted package.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, CheckedSourceRegion, CheckedTerm, RefinementKey,
-    RefinementObject, RefinementPopulation, RefinementStep,
+    CheckedNodeId, CheckedPackageV2, CheckedSourceRegion, CheckedTerm, RefinementHistory,
+    RefinementKey, RefinementObject, RefinementPopulation, RefinementStep,
 };
 use ix_trace_rs::implements;
+
+pub(crate) mod projection;
+pub use projection::RefinementProjector;
 
 /// The unsupported fact that prevents a package refinement from executing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,7 +17,7 @@ pub enum RefinementViewCode {
     WrongForm,
     /// A protocol subject or step needs a protocol refinement execution form.
     Protocol,
-    /// A history row needs a package history-expression execution form.
+    /// A history row is outside the operation-contract simulation form.
     History,
     /// Fairness needs a package liveness execution form.
     Fairness,
@@ -45,6 +48,18 @@ pub enum RefinementRowRefusal {
     /// Preserve the existing package projection's identity, equality or fault class.
     #[error("refinement row projection refused: {0:?}")]
     Projection(crate::BareSelectionFailure),
+    /// The original package preparation stopped before the projection could finish.
+    #[error(transparent)]
+    Preparation(Box<crate::input_preparation::InputPreparationFailure>),
+    /// The original native scalar projection event.
+    #[error("refinement literal preparation refused: {0:?}")]
+    Diagnostic(Box<fsl_foundation::budget::DiagnosticStop>),
+}
+
+impl From<crate::input_preparation::InputPreparationFailure> for RefinementRowRefusal {
+    fn from(original: crate::input_preparation::InputPreparationFailure) -> Self {
+        Self::Preparation(Box::new(original))
+    }
 }
 
 impl RefinementViewRefusal {
@@ -62,6 +77,7 @@ pub struct RefinementView<'p> {
     populations: &'p [RefinementPopulation],
     objects: &'p [RefinementObject],
     steps: &'p [RefinementStep],
+    histories: &'p [RefinementHistory],
     assume: &'p [filament_contract_model::RefinementAssume],
     ensure: &'p [filament_contract_model::RefinementEnsure],
     abstract_root: &'p RefinementKey,
@@ -95,6 +111,11 @@ impl<'p> RefinementView<'p> {
     /// The original step rows and application expressions.
     pub fn steps(self) -> &'p [RefinementStep] {
         self.steps
+    }
+    /// The original history declarations and update expressions.
+    #[implements("FR-142-AC-4", "FR-149-AC-11")]
+    pub fn histories(self) -> &'p [RefinementHistory] {
+        self.histories
     }
     /// The original concrete fairness assumptions.
     pub fn assume(self) -> &'p [filament_contract_model::RefinementAssume] {
@@ -158,7 +179,7 @@ pub(crate) fn refinement_view<'p>(
     package: &'p CheckedPackageV2,
     node: &CheckedNodeId,
 ) -> Result<RefinementView<'p>, RefinementViewRefusal> {
-    refinement_view_inner(package, node, true)
+    refinement_view_inner(package, node, Form::Whole)
 }
 
 /// Read only the admitted facts used by the operation-contract simulation
@@ -166,11 +187,12 @@ pub(crate) fn refinement_view<'p>(
 /// [`refinement_view`] keeps refusing fairness-bearing forms for execution
 /// consumers.
 #[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-55", "FR-940-AC-57")]
 pub(crate) fn operation_contract_refinement_view<'p>(
     package: &'p CheckedPackageV2,
     node: &CheckedNodeId,
 ) -> Result<RefinementView<'p>, RefinementViewRefusal> {
-    refinement_view_inner(package, node, false)
+    refinement_view_inner(package, node, Form::OperationContract)
 }
 
 /// Read the complete admitted refinement form, including its fairness rows.
@@ -181,7 +203,14 @@ pub(crate) fn refinement_view_with_fairness<'p>(
     package: &'p CheckedPackageV2,
     node: &CheckedNodeId,
 ) -> Result<RefinementView<'p>, RefinementViewRefusal> {
-    refinement_view_inner(package, node, false)
+    refinement_view_inner(package, node, Form::WithFairness)
+}
+
+#[derive(Clone, Copy)]
+enum Form {
+    Whole,
+    WithFairness,
+    OperationContract,
 }
 
 #[implements("FR-940-AC-54")]
@@ -189,7 +218,7 @@ pub(crate) fn refinement_view_with_fairness<'p>(
 fn refinement_view_inner<'p>(
     package: &'p CheckedPackageV2,
     node: &CheckedNodeId,
-    reject_fairness: bool,
+    form: Form,
 ) -> Result<RefinementView<'p>, RefinementViewRefusal> {
     use RefinementViewCode as Code;
     let node = &package
@@ -218,10 +247,10 @@ fn refinement_view_inner<'p>(
     else {
         return Err(RefinementViewRefusal::new(Code::WrongForm, "declaration"));
     };
-    if !histories.is_empty() {
+    if matches!(form, Form::OperationContract) && !histories.is_empty() {
         return Err(RefinementViewRefusal::new(Code::History, "history"));
     }
-    if reject_fairness && (!assume.is_empty() || !ensure.is_empty()) {
+    if matches!(form, Form::Whole) && (!assume.is_empty() || !ensure.is_empty()) {
         return Err(RefinementViewRefusal::new(Code::Fairness, "fairness"));
     }
     let concrete_root = package
@@ -238,6 +267,7 @@ fn refinement_view_inner<'p>(
         populations,
         objects,
         steps,
+        histories,
         assume,
         ensure,
         abstract_root: abstract_key,
