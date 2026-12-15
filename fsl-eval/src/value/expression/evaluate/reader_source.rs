@@ -23,15 +23,18 @@ pub struct ReaderChildren<'arena>(NodeChildren<'arena, ReaderNode<'arena>>);
 
 impl<'arena> Iterator for ReaderChildren<'arena> {
     type Item = ReaderNode<'arena>;
+    #[implements("NFR-141-AC-6")]
     fn next(&mut self) -> Option<Self::Item> {
         self.0.next()
     }
+    #[implements("NFR-141-AC-6")]
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.0.size_hint()
     }
 }
 
 impl DoubleEndedIterator for ReaderChildren<'_> {
+    #[implements("NFR-141-AC-6")]
     fn next_back(&mut self) -> Option<Self::Item> {
         self.0.next_back()
     }
