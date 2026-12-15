@@ -207,8 +207,8 @@ mod numbers;
 mod options;
 mod package;
 mod unit;
-pub use numbers::{number_lexeme_inexactness, parse_neutral_document};
 pub(crate) use numbers::{first_inexact_number, out_of_range_number};
+pub use numbers::{number_lexeme_inexactness, parse_neutral_document};
 pub use package::{DuplicatePackageIdentity, ModelPackageInput};
 pub use unit::SelectedModelsParts;
 pub use unit::{
@@ -5143,7 +5143,8 @@ pub fn read_domain_package(
         return Err(reader_stopping_refusals);
     }
     if reader_clean {
-        if let Some(refusal) = validate_composite_cycles(&document.tree, &records, &type_positions) {
+        if let Some(refusal) = validate_composite_cycles(&document.tree, &records, &type_positions)
+        {
             return Err(vec![refusal]);
         }
     }
@@ -5497,6 +5498,14 @@ fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value)
         {
             true
         }
+        ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+            if member
+                .to_string()
+                .starts_with("TypeDefinition.relationships[")
+                && member.to_string().ends_with(".composite") =>
+        {
+            true
+        }
         ModelRefusalCause::UnsupportedDeclarationForm { what, .. }
             if what.ends_with(":supertypes") =>
         {
@@ -5554,16 +5563,34 @@ fn allocation_refusal(requested: usize, detail: &'static str) -> ModelRefusal {
 }
 
 fn checked_buffer_bytes<T>(count: usize) -> Result<usize, ModelRefusal> {
-    count.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
-        allocation_refusal(usize::MAX, "composite cycle validation size overflow")
-    })
+    count
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(|| allocation_refusal(usize::MAX, "composite cycle validation size overflow"))
 }
 
 fn reserve_composite<T>(buffer: &mut Vec<T>, count: usize) -> Result<(), ModelRefusal> {
     let bytes = checked_buffer_bytes::<T>(count)?;
     buffer.try_reserve_exact(count).map_err(|_| {
-        allocation_refusal(bytes, "composite cycle validation could not reserve graph storage")
+        allocation_refusal(
+            bytes,
+            "composite cycle validation could not reserve graph storage",
+        )
     })
+}
+
+fn checked_cycle_detail_size<'a>(
+    locus_bytes: usize,
+    prefix_bytes: usize,
+    identity_bytes: impl IntoIterator<Item = usize>,
+) -> Option<usize> {
+    let mut bytes = locus_bytes.checked_add(prefix_bytes)?;
+    for (index, identity_len) in identity_bytes.into_iter().enumerate() {
+        if index > 0 {
+            bytes = bytes.checked_add(" -> ".len())?;
+        }
+        bytes = bytes.checked_add(identity_len)?;
+    }
+    Some(bytes)
 }
 
 #[implements("FR-260-AC-3")]
@@ -5578,7 +5605,10 @@ fn validate_composite_cycles(
         if is_edge { count.checked_add(1) } else { Some(count) }
     });
     let Some(edge_count) = edge_count else {
-        return Some(allocation_refusal(usize::MAX, "composite edge count overflow"));
+        return Some(allocation_refusal(
+            usize::MAX,
+            "composite edge count overflow",
+        ));
     };
     if edge_count == 0 {
         return None;
@@ -5706,30 +5736,20 @@ fn composite_cycle_refusal(
             .expect("admitted type has an identity")
     };
     let cycle_len = stack.len() - cycle_start + 1;
-    let mut detail_len = locus
-        .len()
-        .checked_add(prefix.len())
-        .unwrap_or(usize::MAX);
-    let mut add = |bytes: usize| {
-        detail_len = detail_len.checked_add(bytes).unwrap_or(usize::MAX);
-    };
-    for offset in 0..cycle_len {
-        if offset > 0 {
-            add(4); // " -> "
-        }
-        let position = if offset + 1 == cycle_len {
-            closing_edge.target
-        } else {
-            stack[cycle_start + offset].vertex
-        };
-        add(identity(position).len());
-    }
-    if detail_len == usize::MAX {
+    let identity_bytes = stack[cycle_start..]
+        .iter()
+        .map(|frame| identity(frame.vertex).len())
+        .chain(std::iter::once(identity(closing_edge.target).len()));
+    let Some(detail_len) = checked_cycle_detail_size(locus.len(), prefix.len(), identity_bytes)
+    else {
         return allocation_refusal(usize::MAX, "composite cycle diagnostic size overflow");
-    }
+    };
     let mut detail = String::new();
     if detail.try_reserve_exact(detail_len).is_err() {
-        return allocation_refusal(detail_len, "composite cycle diagnostic could not be reserved");
+        return allocation_refusal(
+            detail_len,
+            "composite cycle diagnostic could not be reserved",
+        );
     }
     detail.push_str(&locus);
     detail.push_str(prefix);
@@ -5758,6 +5778,20 @@ fn composite_cycle_refusal(
         member,
         detail,
     )
+}
+
+#[cfg(test)]
+mod composite_cycle_size_tests {
+    use super::checked_cycle_detail_size;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-260-AC-3")]
+    #[test]
+    fn cycle_detail_size_checks_every_addition() {
+        assert_eq!(checked_cycle_detail_size(1, 2, [3, 4]), Some(14));
+        assert_eq!(checked_cycle_detail_size(usize::MAX, 1, []), None);
+        assert_eq!(checked_cycle_detail_size(0, 0, [usize::MAX, 1]), None);
+    }
 }
 
 /// Validate the typed semantic relationships FR-208 requires before a
@@ -5900,20 +5934,22 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
     for record in records {
         match record {
             DomainPackageRecord::ObjectType(object) => {
-                if let Some((position, value)) = type_value_at(&object.key.node) {
-                    for (index, supertype) in object.supertypes.iter().enumerate() {
-                        if !matches!(
-                            record_for(&supertype.node),
-                            Some(DomainPackageRecord::ObjectType(_))
-                        ) {
-                            refusals.push(malformed_member(
-                                value,
-                                &format!("$.types[{position}]"),
-                                format!("TypeDefinition.supertypes[{index}]")
-                                    .parse()
-                                    .expect("member path is valid"),
-                                "supertypes: an object type must inherit an object type",
-                            ));
+                if !object.supertypes.is_empty() {
+                    if let Some((position, value)) = type_value_at(&object.key.node) {
+                        for (index, supertype) in object.supertypes.iter().enumerate() {
+                            if !matches!(
+                                record_for(&supertype.node),
+                                Some(DomainPackageRecord::ObjectType(_))
+                            ) {
+                                refusals.push(malformed_member(
+                                    value,
+                                    &format!("$.types[{position}]"),
+                                    format!("TypeDefinition.supertypes[{index}]")
+                                        .parse()
+                                        .expect("member path is valid"),
+                                    "supertypes: an object type must inherit an object type",
+                                ));
+                            }
                         }
                     }
                 }
@@ -6340,7 +6376,11 @@ fn read_nodes_partial(
     document: &Value,
     semantic: Option<&SemanticReadIndex>,
     resolve_frames: bool,
-) -> (Vec<DomainPackageRecord>, Vec<ModelRefusal>, HashMap<String, usize>) {
+) -> (
+    Vec<DomainPackageRecord>,
+    Vec<ModelRefusal>,
+    HashMap<String, usize>,
+) {
     let meanings = match meaning_index(document) {
         Ok(meanings) => meanings,
         Err(refusal) => return (Vec::new(), vec![refusal], HashMap::new()),
@@ -6359,7 +6399,7 @@ fn read_nodes_partial(
     };
     let populations = match root.array_field("populations") {
         Ok(populations) => populations,
-            Err(refusal) => return (Vec::new(), vec![refusal], HashMap::new()),
+        Err(refusal) => return (Vec::new(), vec![refusal], HashMap::new()),
     };
 
     // Each type identity -> the meaning its `kind` resolves to, for the
@@ -8178,6 +8218,7 @@ mod tests {
                 source: end("A"),
                 target: end("B"),
                 direction: RelationshipDirection::SourceToTarget,
+                composite: false,
             })
         };
         let frame = PendingFrame {
