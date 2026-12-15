@@ -275,9 +275,13 @@ pub fn read_package_refinement<'a>(
         .declaration_region()
         .ok_or_else(|| unsupported("refinement declaration source"))?;
     let world = input.refinement_world();
-    let PreparedPackageHistory { histories, fields } =
-        prepare_package_history(view, package, input)?;
+    let PreparedPackageHistory {
+        histories,
+        fields,
+        receivers,
+    } = prepare_package_history(view, package, input)?;
     let mut prepared_fields = fields.into_iter();
+    let mut prepared_receivers = receivers.into_iter();
     let mut populations = Vec::new();
     for row in view.populations() {
         let (abstract_owner, abstract_node) = selected(package, &row.r#abstract)?;
@@ -357,6 +361,7 @@ pub fn read_package_refinement<'a>(
     let mut concrete_protocol_name = None;
     let mut steps = Vec::new();
     for (ordinal, row) in view.steps().iter().enumerate() {
+        let receiver_projection = prepared_receivers.next().flatten();
         let concrete = if let Some((protocol, name)) = source_protocol(view, package, row)? {
             if concrete_protocol
                 .as_ref()
@@ -422,7 +427,9 @@ pub fn read_package_refinement<'a>(
                         projection: if histories.is_empty() {
                             package.project_refinement_row(receiver, step_region, world)?
                         } else {
-                            package.project_refinement_step_receiver(view, ordinal, world)?
+                            receiver_projection.ok_or_else(|| {
+                                unsupported("history refinement receiver projection")
+                            })?
                         },
                     },
                     arguments,

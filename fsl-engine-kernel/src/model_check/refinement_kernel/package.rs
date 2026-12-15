@@ -171,9 +171,13 @@ pub fn read_package_refinement<'a>(
         .declaration_region()
         .ok_or_else(|| unsupported("refinement declaration source"))?;
     let world = input.refinement_world();
-    let PreparedPackageHistory { histories, fields } =
-        prepare_package_history(view, package, input)?;
+    let PreparedPackageHistory {
+        histories,
+        fields,
+        receivers,
+    } = prepare_package_history(view, package, input)?;
     let mut prepared_fields = fields.into_iter();
+    let mut prepared_receivers = receivers.into_iter();
     let mut populations = Vec::new();
     for row in view.populations() {
         let (abstract_owner, abstract_node) = selected(package, &row.r#abstract)?;
@@ -252,6 +256,7 @@ pub fn read_package_refinement<'a>(
     let (concrete_protocol, concrete_protocol_name) = concrete_clause(package, view)?.unzip();
     let mut steps = Vec::new();
     for (ordinal, row) in view.steps().iter().enumerate() {
+        let receiver_projection = prepared_receivers.next().flatten();
         let concrete = match &row.source_node {
             Some(node)
                 if matches!(
@@ -314,7 +319,9 @@ pub fn read_package_refinement<'a>(
                         projection: if histories.is_empty() {
                             package.project_refinement_row(receiver, step_region, world)?
                         } else {
-                            package.project_refinement_step_receiver(view, ordinal, world)?
+                            receiver_projection.ok_or_else(|| {
+                                unsupported("history refinement receiver projection")
+                            })?
                         },
                     },
                     arguments,
