@@ -167,6 +167,60 @@ fn spine_composites(graph: &SourceCheckedGraph) -> Vec<Expected> {
     composites
 }
 
+#[trace("TC-1090", "FR-396-AC-11")]
+#[test]
+fn selected_record_retains_the_original_model_node_and_package_bytes() {
+    let model = r#"language "ix:native" edition "1-draft";
+domain "test/original-encoding";
+record Money { amount: Integer; }"#;
+    let packages = fsl_model_intake::package_input([model.as_bytes()]).expect("model input");
+    let text = format!(
+        "{HEADER}model M = \"test/original-encoding\";\n\
+         function keep using v(x: Integer): Integer pure {{ x }}"
+    );
+    let dependencies = DependencyInput::default();
+    let request = || {
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: unit_identity(),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &packages,
+            &dependencies,
+            StageLimits::default(),
+            ReplayLimits::default(),
+        )
+    };
+    let plain = fsl_replay::compile_package(request()).expect("checked emission");
+    let admitted = compile_admitted(request()).expect("selected record context");
+    let context = admitted.context();
+    assert_eq!(context.package_bytes(), plain.package().bytes());
+    assert_eq!(context.package_bytes(), admitted.package().bytes());
+    let wire: serde_json::Value = serde_json::from_slice(context.package_bytes()).unwrap();
+    let owner = serde_json::json!({
+        "kind": "model",
+        "identity": "test/original-encoding",
+        "node": "ix://test/original-encoding/Money"
+    });
+    let record = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["owner"] == owner)
+        .expect("original Money declaration in the emitted model");
+    let key = fsl_foundation::node_wire::node_key_from_json(&record["node_id"]).unwrap();
+    let money = context.composite_declaration(&key).expect("model record");
+    assert_eq!(money.form(), AdmittedCompositeForm::Record);
+    assert_eq!(money.node(), &key);
+    assert_eq!(money.key(), &key);
+    assert_eq!(
+        money.qualified_name().iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+        ["M", "Money"]
+    );
+}
+
 /// The context holds exactly the spine's record and tuple keys; same-shaped
 /// declarations have distinct keys, and a repeated lookup returns the same.
 #[trace("TC-1090", "FR-396-AC-2")]
