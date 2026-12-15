@@ -621,6 +621,14 @@ impl<E> PlanRenderFailure<E> {
     }
 }
 
+type RenderedPlanResult<T, E> = Result<
+    (
+        PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+        T,
+    ),
+    PlanRenderFailure<E>,
+>;
+
 /// Admit the plan model, validate policies, run native search, and render while
 /// the admitted model and source rules remain available.
 ///
@@ -634,13 +642,7 @@ pub fn execute_plan_with<T, E>(
         &CheckedPlanReader<'_>,
         &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     ) -> Result<T, E>,
-) -> Result<
-    (
-        PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
-        T,
-    ),
-    PlanRenderFailure<E>,
-> {
+) -> RenderedPlanResult<T, E> {
     let PlanExecutionInput {
         package,
         synthesis,

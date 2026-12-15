@@ -36,8 +36,7 @@ use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, Ite
 use fsl_replay::{
     CertificateChecker, CertificateRule, CertifiedItem, Combined, GraphEvidence,
     GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, InstanceRecordStep,
-    InstanceVerdict, ModelTraceSubject, ProfileSelection, ReplayRefusal, ReplayRequestWire,
-    ReplayResult, ReplaySource, RequestTargetWire, StateGraphCertificateDecision,
+    InstanceVerdict, ProfileSelection, ReplayRefusal, StateGraphCertificateDecision,
     StateGraphCertificateForm, StateGraphInstanceOutcome, StateGraphOutcome,
     StateGraphPropertyForm, StateGraphRecord, SubjectIdentity, TerminalValue, TrapClosure,
     WitnessPath, ZoneCertificateRequest, ZoneCertificateVerdict,
@@ -2102,9 +2101,9 @@ fn graph_replay_data<'a>(
     read: &Run<'_, 'a>,
     evidence: GraphEvidence,
     certificate: Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
-    digital: bool,
+    _digital: bool,
     cancel: &Cancel,
-    output_owner: &mut OutputAdmission,
+    _output_owner: &mut OutputAdmission,
 ) -> Result<fsl_replay::GraphReplayData<'a>, Box<ReplayRefusal>> {
     let fault =
         |cause: &'static str| Box::new(ReplayRefusal::Fault(InternalFault::new("analyze", cause)));

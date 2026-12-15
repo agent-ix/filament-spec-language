@@ -365,11 +365,7 @@ pub(crate) struct FiniteReplayMaterializer<'a> {
     pub(crate) source_observation: Option<&'a fsl_semantics::model::observation::DocumentRef>,
 }
 
-/// Project the native result only after the engine checks its consuming letters.
-#[implements("FR-941-AC-4")]
-pub(super) fn finite_replay_evaluation(
-    evaluated: Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>,
-) -> Result<
+type FiniteReplayProjection = Result<
     Result<
         (
             Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
@@ -378,7 +374,13 @@ pub(super) fn finite_replay_evaluation(
         fsl_eval::simulation::ExpansionStop,
     >,
     FiniteReplayEvaluationError,
-> {
+>;
+
+/// Project the native result only after the engine checks its consuming letters.
+#[implements("FR-941-AC-4")]
+pub(super) fn finite_replay_evaluation(
+    evaluated: Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>,
+) -> FiniteReplayProjection {
     match evaluated.map_err(|_| FiniteReplayEvaluationError::NativeReplayRefused)? {
         fsl_replay::ProtocolTraceEnd::Evaluated(run) => Ok(Ok((run.outcome, run.undefined))),
         fsl_replay::ProtocolTraceEnd::Stopped(stop) => Ok(Err(stop)),

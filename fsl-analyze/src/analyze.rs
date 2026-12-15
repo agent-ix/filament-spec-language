@@ -109,10 +109,8 @@ use ix_trace_rs::implements;
 use crate::engine_kernel::admission_refusal::admission_refusal;
 #[cfg(feature = "test-support")]
 pub use crate::engine_kernel::claim_identity::claim_identity;
-pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
-    acquire_clock_selections, clock_selections, read_package, request_and_envelope,
-    request_and_envelope_model_subject, trace_replay_data, ReplayShape, WireParts,
+    acquire_clock_selections, trace_replay_data, ReplayShape,
 };
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,

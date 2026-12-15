@@ -31,7 +31,7 @@ pub(crate) use fsl_engine_explicit::model_check::{
     check_model_relation_input_with_accounting, check_model_retaining_system_with_accounting,
     check_model_with_stutter_closure_with_accounting, check_protocol_finalizing_with_accounting,
     check_refinement_with_accounting, check_single_existential_capturing, digitisable,
-    fair_summary, fair_walk, false_extension, graph, instance_end, reduce, refinement_kernel,
+    refinement_kernel,
     refusal,
     check_state_graph_with_accounting,
 };
@@ -58,7 +58,7 @@ pub use graph_settlement::settle_state_graph_run;
 #[cfg(feature = "test-support")]
 pub use graph_settlement::{GraphRunSettlementRequest, SettledStateGraphRun, StateGraphPipelineRefusal};
 #[cfg(not(feature = "test-support"))]
-pub(crate) use graph_settlement::{GraphRunSettlementRequest, SettledStateGraphRun, StateGraphPipelineRefusal};
+pub(crate) use graph_settlement::{GraphRunSettlementRequest, StateGraphPipelineRefusal};
 
 
 /// Build a protocol certificate request from the run's plain subject data.
