@@ -355,7 +355,7 @@ pub(crate) fn read_subject_letter(
         }
         _ => None,
     };
-    let captured = clause.captures().len() > 0;
+    let captured = !clause.captures().is_empty();
     // Captures fixed at a later `on each` activation would change what every
     // atom reads, so such a clause is read by value.
     if captured
@@ -970,7 +970,7 @@ fn temporal_clock_selections(
     parsed: &front_end::ParsedUnitSource,
 ) -> Vec<fsl_package_base::TemporalClockSelection> {
     use fsl_forms::DeclarationForm;
-    use fsl_package::{ClockConfiguration, TemporalClockSelection};
+    use fsl_package::ClockConfiguration;
 
     let profiles = &parsed.unit().selections().profiles;
     parsed

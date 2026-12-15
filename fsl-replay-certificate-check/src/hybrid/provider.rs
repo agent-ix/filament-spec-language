@@ -19,8 +19,8 @@ use serde_json::Value;
 use super::{SolverBudget, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop};
 use crate::hybrid_replay::UnsupportedConstruct;
 use crate::hybrid_replay::{
-    read_certificate, CertificateRefusal, Expect, ExpressionSite, HybridCertificate,
-    HybridCounterexample, RefusalCode, TermLocus,
+    read_certificate, CertificateRefusal, Expect, HybridCertificate, HybridCounterexample,
+    RefusalCode,
 };
 use crate::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause_over,
@@ -1132,7 +1132,8 @@ impl HybridAnswer {
     /// (`insufficient-horizon`, `bound-reached`, ...), so no cause is folded
     /// into another. An `unsupported` `expression-form` entry is among them
     /// until the reader holds the checked graph that turns its `locus` back
-    /// into an [`ExpressionSite`] and [`TermLocus`]. The member names are the
+    /// into an [`ExpressionSite`](crate::hybrid_replay::ExpressionSite) and
+    /// [`TermLocus`](crate::hybrid_replay::TermLocus). The member names are the
     /// wire's, so this reader is a string edge.
     ///
     /// # Errors

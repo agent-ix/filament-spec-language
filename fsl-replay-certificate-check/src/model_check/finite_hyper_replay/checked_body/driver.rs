@@ -16,7 +16,7 @@ use filament_eval::{Evaluation, FamilyOutcome, FamilyResult, LiveContext};
 use filament_exact::Undefined;
 use filament_exact::{
     evaluate_ieee, IeeeFlags, IeeeOperation, IeeeValue, IeeeWidth, Integer, IntegerInterval,
-    Outcome, Quantity, Rational, Value, ValueType,
+    Outcome, Rational, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::loss::LocatedLoss;

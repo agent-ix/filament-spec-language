@@ -4,7 +4,6 @@
 //! session with FR-283's batch `monitor`, or with the batch trace run.
 
 use crate::counter::CounterStarts as _;
-use fsl_eval::temporal::evidence::TraceBinding;
 use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
 use fsl_analyze::monitor::{
@@ -14,6 +13,7 @@ use fsl_analyze::monitor_session::{
     MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession, MonitorStamp, MonitorState,
     MonitorTraceKind,
 };
+use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::progress::{
     ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
@@ -4316,33 +4316,34 @@ fn a_finite_observed_state_does_flat_work_per_step() {
 #[trace("TC-2810", "FR-993-AC-1", "FR-993-AC-2")]
 fn a_re_delivered_changed_sample_is_refused_in_batch_and_carried_evaluation() {
     let world = world();
-    let run = |levels: &[i64], through: u64, ledger: Option<&fsl_eval::temporal::ProgressLedger>| {
-        let trace = TraceInput::Progressed {
-            trace: levels
-                .iter()
-                .map(|level| spine::sample_position(&text(*level)))
-                .collect(),
-            progress: progress(through),
-            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
-            binding: events_binding(),
+    let run =
+        |levels: &[i64], through: u64, ledger: Option<&fsl_eval::temporal::ProgressLedger>| {
+            let trace = TraceInput::Progressed {
+                trace: levels
+                    .iter()
+                    .map(|level| spine::sample_position(&text(*level)))
+                    .collect(),
+                progress: progress(through),
+                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+                binding: events_binding(),
+            };
+            run_package_temporal(&PackageTemporalRequest {
+                bounds: Default::default(),
+                package: world.unit.package(),
+                packages: &world.packages,
+                model_limits: ModelNormalizationLimits::default(),
+                snapshots: &DocumentProvision::new(),
+                observation_limits: ObservationLimits::default(),
+                accounting: UNLIMITED,
+                name: "E",
+                trace: &trace,
+                over: None,
+                ledger,
+                sources: &world.sources,
+                authentication: None,
+                cancel: &Cancel::new(),
+            })
         };
-        run_package_temporal(&PackageTemporalRequest {
-            bounds: Default::default(),
-            package: world.unit.package(),
-            packages: &world.packages,
-            model_limits: ModelNormalizationLimits::default(),
-            snapshots: &DocumentProvision::new(),
-            observation_limits: ObservationLimits::default(),
-            accounting: UNLIMITED,
-            name: "E",
-            trace: &trace,
-            over: None,
-            ledger,
-            sources: &world.sources,
-            authentication: None,
-            cancel: &Cancel::new(),
-        })
-    };
     // The covered entries: the binding names the clause's declared types,
     // `integer` among them, which is no sample value.
     let valueless = |ledger: &fsl_eval::temporal::ProgressLedger| {

@@ -6,7 +6,7 @@
 
 use filament_exact::Rational;
 use fsl_eval::temporal::evidence::TraceBinding;
-use fsl_eval::temporal::{ClockCover, StampInterval, TemporalTrace};
+use fsl_eval::temporal::{ClockCover, TemporalTrace};
 use fsl_semantics::model::observation::DocumentRef;
 
 use super::evidence_ledger::{EvidenceLedgerFile, RunRelation};

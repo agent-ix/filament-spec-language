@@ -3019,7 +3019,6 @@ baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_form_fo
 baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_run_form
 baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_run_form_for_use
 baseline	fsl-package-read	method	bare_terminal::BarePackage::terminal_declarations
-baseline	fsl-package-read	method	checked_views::hyper::BarePackage::hyper_clause_form
 baseline	fsl-package-read	method	checked_views::mapping::Classification::selection
 baseline	fsl-package-read	method	checked_views::subject::TemporalSubjectView::clock
 baseline	fsl-package-read	method	checked_views::subject::TemporalSubjectView::formula
@@ -7019,9 +7018,6 @@ baseline	fsl-engine-protocol	method	protocol_analysis::finite_replay::ReplaySubj
 baseline	fsl-engine-protocol	method	protocol_analysis::finite_replay::ReplaySubject::roles
 baseline	fsl-engine-protocol	method	protocol_analysis::finite_replay::ReplaySubject::simulation
 baseline	fsl-engine-protocol	method	protocol_analysis::finite_replay::ReplaySubject::subject
-baseline	fsl-engine-protocol	method	protocol_analysis::finite_replay::TraceDefect::cause
-baseline	fsl-engine-protocol	method	protocol_analysis::finite_replay::TraceDefect::path
-baseline	fsl-engine-protocol	method	protocol_analysis::finite_replay::TraceDefect::position
 baseline	fsl-engine-protocol	method	protocol_analysis::finite_replay::TraceDefect::unreadable
 baseline	fsl-engine-protocol	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_json_ownership
 baseline	fsl-engine-protocol	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_owned_storage
@@ -8960,7 +8956,6 @@ baseline	fsl-foundation	method	bound::TimedIntervalKey::clock_binding
 baseline	fsl-foundation	method	bound::TimedIntervalKey::interval
 baseline	fsl-foundation	method	bound::TimedIntervalKey::profile
 baseline	fsl-foundation	method	budget::Budget::admit_completed_size
-baseline	fsl-foundation	method	budget::Budget::work_scope
 baseline	fsl-foundation	method	budget::HeldSetting::new
 baseline	fsl-foundation	method	budget::diagnostic::DiagnosticBudget::observe_cancellation
 baseline	fsl-foundation	method	budget::diagnostic::DiagnosticBudget::retained_bound

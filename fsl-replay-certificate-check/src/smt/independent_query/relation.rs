@@ -22,7 +22,6 @@ use std::rc::Rc;
 
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::Value;
-use filament_semantic_value::model_transition::ModelTransition;
 
 use super::expression::{Reader, Sym, Views};
 use super::layout::{value_term, FieldSort, FieldTerms, StateCopy, StateLayout, StateRef};
@@ -419,37 +418,6 @@ impl CopyFacts {
     /// The copy is terminal: no application is enabled.
     pub(super) fn terminal(&self) -> Option<Term> {
         self.terminal.clone()
-    }
-}
-
-impl Application<'_, '_> {
-    /// The transition FR-120 gives this application: the step label `μ_U`
-    /// reads (FR-315 "Hyper self-composition queries").
-    pub(crate) fn transition(
-        &self,
-        subject: &SymbolicSubject<'_>,
-    ) -> Result<ModelTransition, SmtEncodingRefusal> {
-        let receiver = subject
-            .objects
-            .get(self.receiver)
-            .ok_or_else(|| super::admission::fault("an application has a receiver"))?;
-        self.operation
-            .transition(&receiver.reference, &self.arguments)
-    }
-
-    /// The application as a refusal names it: the operation applied to its
-    /// arguments, led by the receiver's key when the subject holds several
-    /// objects.
-    pub(crate) fn label(&self, subject: &SymbolicSubject<'_>) -> String {
-        let receiver = if subject.objects.len() > 1 {
-            subject
-                .objects
-                .get(self.receiver)
-                .map(|object| object.key.as_str())
-        } else {
-            None
-        };
-        self.operation.label(receiver, &self.arguments)
     }
 }
 

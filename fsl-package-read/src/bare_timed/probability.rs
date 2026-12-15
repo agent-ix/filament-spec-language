@@ -100,10 +100,8 @@ impl BarePackage<'_> {
         };
         let mut selected = None;
         for root in context.roots {
-            if context.equal(&root.model, subject)? {
-                if selected.replace(root).is_some() {
-                    return Err(pending());
-                }
+            if context.equal(&root.model, subject)? && selected.replace(root).is_some() {
+                return Err(pending());
             }
         }
         let root = selected.ok_or_else(pending)?;

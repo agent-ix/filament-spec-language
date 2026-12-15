@@ -12,6 +12,9 @@
 //! FR-101's exploration outcome, never a proof of a temporal property.
 
 mod ample;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod cancellation_probe;
 mod check;
 mod concretise;
 mod cycle_reads;

@@ -68,7 +68,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                 &model,
                 &self.source_clock_identities,
                 None,
-                &self.timed.source().unit_node(),
+                self.timed.source().unit_node(),
                 IdentityLimits::default(),
                 self.cancel,
             )
@@ -210,7 +210,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
         };
         let unit = json!([
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(&self.timed.source().unit_node())
+            fsl_foundation::node_wire::node_key_to_json(self.timed.source().unit_node())
                 .map_err(|_| fault("certificate-time-unit-encodes"))?
         ]);
         let clocks = self
@@ -394,7 +394,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                 );
                 let result = admission.digital_key_with_delay(
                     input,
-                    &self.timed.source().unit_node(),
+                    self.timed.source().unit_node(),
                     &true_sum,
                     &total_sum,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),

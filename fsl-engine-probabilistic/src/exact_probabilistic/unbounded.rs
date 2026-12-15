@@ -57,6 +57,11 @@ pub(super) struct FractionObjective<'a> {
     objective: UnboundedObjective,
 }
 
+struct RewardObjective<'a> {
+    reward: &'a str,
+    objective: UnboundedObjective,
+}
+
 impl<'a> FractionObjective<'a> {
     pub(super) fn reward(weight: Option<&'a str>, objective: UnboundedObjective) -> Self {
         Self {
@@ -1073,8 +1078,7 @@ fn expected_reward(
         &fixed,
         target,
         &infinite,
-        reward,
-        objective,
+        RewardObjective { reward, objective },
         shared_budget.map_or_else(
             || PolicyBudget::new(limits, cancel),
             |budget| PolicyBudget::with_shared(limits, cancel, budget),
@@ -2301,11 +2305,11 @@ fn policy_iteration_reward(
     fixed: &[Option<Rational>],
     target: &[bool],
     infinite: &[bool],
-    reward: &str,
-    objective: UnboundedObjective,
+    objective: RewardObjective<'_>,
     limits: PolicyBudget<'_>,
     mut policy: Vec<Option<usize>>,
 ) -> Result<RewardPolicySolution, UnboundedError> {
+    let RewardObjective { reward, objective } = objective;
     let count = graph.product.states.len();
     if graph.product.kind == ProductKind::Mdp && limits.max_iterations == 0 {
         return Err(UnboundedError::MaxPolicyIterations);

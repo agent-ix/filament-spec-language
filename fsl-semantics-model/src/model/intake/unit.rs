@@ -67,10 +67,15 @@ pub struct SelectedModels {
     rows: SelectedExactRows,
 }
 
+/// Components extracted from the selected-model admission owner.
 pub struct SelectedModelsParts {
+    /// Selected model entries in their retained order.
     pub entries: Vec<SelectedModel>,
+    /// Package identities and their retained version strings.
     pub versions: BTreeMap<String, String>,
+    /// The original normalization meter carried out of admission.
     pub meter: NormalizationMeter,
+    /// Exact identity rows retained with the selected models.
     pub rows: SelectedExactRows,
 }
 
@@ -137,6 +142,7 @@ pub struct NormalizedModel {
     pub(crate) data: crate::model::observation::ModelViewData,
     provenance: NormalizedModelProvenance,
     pub(crate) clock_places: std::sync::Arc<crate::model::clock_reference::DeclaredClockPlaces>,
+    /// Whether views of this model are marked as source-package views.
     pub source: bool,
 }
 
@@ -166,6 +172,7 @@ impl NormalizedModel {
         &self.data.view
     }
 
+    /// Return the limits retained by this model's normalization meter.
     pub fn normalization_limits(&self) -> ModelNormalizationLimits {
         *self
             .provenance
@@ -231,6 +238,7 @@ impl From<Vec<SelectedModel>> for SelectedModels {
 }
 
 impl SelectedModels {
+    /// Consume this owner into its entries, versions, meter and identity rows.
     pub fn into_parts(self) -> SelectedModelsParts {
         SelectedModelsParts {
             entries: self.entries,

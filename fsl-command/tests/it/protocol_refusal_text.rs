@@ -85,7 +85,10 @@ fn a_protocol_slot_refusal_renders_its_declared_subject_and_location() {
     .as_str()
     .to_owned();
 
-    assert!(rendered.contains("the guard of `Pick` reads model state"), "{rendered}");
+    assert!(
+        rendered.contains("the guard of `Pick` reads model state"),
+        "{rendered}"
+    );
     assert!(
         rendered.contains(&format!("offered issuer/offered:unit:{start}-{end}")),
         "the rendered locus is the read at {start}..{end}: {rendered}"

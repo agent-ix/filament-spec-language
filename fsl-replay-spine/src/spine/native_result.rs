@@ -10,28 +10,24 @@ use filament_canonical::{
     Document, Encode, Limits, Node, NodeRef, Reservation, ReservationDenied, Sink, Writer,
 };
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::wire_format::WireFormat;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use super::call::{CallOutcome, CallRefusal, CallValue};
 
 use crate::limits::AccountingLimits;
 use crate::result::terminal_data::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::shared_wire::LocatedReason;
 use fsl_semantics::model::observation::FrameWitness;
-use fsl_semantics::value::environment_stage::membership_failure_cause;
 use ix_trace_rs::implements;
 
 pub mod wire;
 use wire::{
-    present, AdmissionUsage, Category, ClauseRunDocument, Disposition, FrameWitnessRecord,
-    InternalFault, ModelLimits, Outcome, OutcomeValue, RefusalRecord, RunResultFormat, Stage,
+    present, AdmissionUsage, Category, ClauseRunDocument, Disposition, FrameWitnessRecord, Outcome, OutcomeValue, RefusalRecord, RunResultFormat, Stage,
     Usage,
 };
-use wire::{source_identity_uri, validate_extraction, OperationContract};
+use wire::{source_identity_uri, validate_extraction};
 pub use wire::{
     CallLocation, CallLocusRecord, CallOrigin, DocumentObject, ExtractionBinding, ExtractionBody,
     ExtractionMap, ExtractionOriginal, ExtractionOutcome, ExtractionPosition, ExtractionRecord,
@@ -50,11 +46,6 @@ pub use protocol_entry::{
     UnsupportedDiagnostic,
 };
 pub mod temporal;
-pub(crate) use crate::shared_wire::model_step::ModelStepRead;
-pub(crate) use crate::shared_wire::model_step::ModelTransitionRead;
-pub(crate) use crate::shared_wire::model_step::StepTag;
-pub(crate) use temporal::undefined_cause;
-pub(crate) use temporal::{fairness_wire, replay_locus_wire, replay_outcome_wire};
 pub use temporal::{
     ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
     FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead,
@@ -2448,7 +2439,6 @@ pub fn read_native_run_result_bounded(
     }
 }
 
-pub(crate) use temporal::ReasonWire;
 
 /// The members of FR-283's record a monitor item carries besides its label
 /// and cause (FR-286 "Monitor documents from clause runs"), each written by

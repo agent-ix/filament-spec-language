@@ -20,7 +20,7 @@ use filament_checked::key::DeclarationKey;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::LocatedSpan;
 use fsl_semantics::model::observation::{
-    DocumentRef, FrameChange, FrameWitness, LinkDifference, SelectedObject,
+    FrameChange, FrameWitness, LinkDifference, SelectedObject,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -860,7 +860,7 @@ impl From<&crate::spine::run_vocabulary::OperationContractViolation> for Operati
 #[serde(deny_unknown_fields)]
 #[doc(hidden)]
 pub struct Disposition {
-    pub stage: Stage,
+    pub(super) stage: Stage,
     pub category: Category,
     #[serde(
         default,

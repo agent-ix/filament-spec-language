@@ -2484,7 +2484,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     let (finish_node, _) = dependency
         .checked()
         .protocol("Twice")
-        .and_then(|protocol| protocol.finish().clone())
+        .and_then(|protocol| protocol.finish())
         .expect("dependency finish identity");
     let finish_key = dependency_keys
         .iter()

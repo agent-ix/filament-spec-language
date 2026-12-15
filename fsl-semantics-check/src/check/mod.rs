@@ -791,10 +791,10 @@ pub use hyper_clause::check_hyper_clauses;
 pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
     classify_package_hyper_facts, has_existential_match, has_universal_match, hyper_universals,
-    hyper_unsupported_reason, package_hyper_clause, relation_code_claim, CheckedFiniteHyperClause,
-    CheckedFiniteTraceQuantifier, HyperCause, HyperDeclaration, HyperDeclarations, MatchPart,
-    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
-    PackageHyperQuantifier, PackageMatchConjunct,
+    hyper_unsupported_reason, package_argument_read, package_hyper_clause, relation_code_claim,
+    CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause, HyperDeclaration,
+    HyperDeclarations, MatchPart, OperationContractClaim, PackageAlignSkip, PackageHyperForm,
+    PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct,
 };
 pub use identity::{to_kernel_value_type, CheckedClauseKind, InvalidSumVariants};
 pub use ir::DispatchProducerDecision;

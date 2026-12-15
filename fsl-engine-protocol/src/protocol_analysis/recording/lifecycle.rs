@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::NodeKey;
-use fsl_replay_base::outcome::counterexample::{read_protocol_step_owned, ProtocolWireStep};
+use fsl_replay_base::outcome::counterexample::ProtocolWireStep;
 use fsl_replay_base::outcome::recording_vocabulary::{
     ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome, RecordingConformanceOutput,
 };
@@ -1710,11 +1710,12 @@ fn prepare_structural(
                 .map_err(|_| fail("invalid-value", pointer))
         },
         &mut |value, pointer| {
-            read_protocol_step_owned(value, pointer).map_err(|source| {
-                RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::StepWire(
-                    source,
-                ))
-            })
+            fsl_replay_base::outcome::counterexample::read_protocol_step_owned(value, pointer)
+                .map_err(|source| {
+                    RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::StepWire(
+                        source,
+                    ))
+                })
         },
     )
 }
@@ -3521,9 +3522,7 @@ fn inspect_effect_sources<M: MemoryModel>(
     Ok(None)
 }
 
-use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus};
-use filament_exact::Cancel;
-use fsl_eval::simulation::model::ReferenceBudget;
+use filament_contract_model::NativeJoinChargeKind;
 use std::sync::Arc;
 
 pub(super) fn original_definition_text<'a>(
@@ -3930,16 +3929,25 @@ pub(super) fn remap_assessment_to_original(
     Ok(())
 }
 
+pub(super) struct NativeRetention<'s> {
+    pub assessment: super::RecordingAssessment,
+    pub document: AdmittedRecording,
+    pub original_indices: Option<(Vec<usize>, usize)>,
+    pub selection: super::RecordingSelection<'s>,
+}
+
 /// Prepare the settled safe owner before any native/evidence phase can refuse.
 /// Admission fields remain absent until their actual retained storage is paid.
 #[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-5")]
 pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     operations: &super::NativeRecordingOperations<M>,
     (input, protocol): (&super::CheckedPackage<'a, '_>, &super::CheckedProtocol<'a>),
-    mut assessment: super::RecordingAssessment,
-    mut document: AdmittedRecording,
-    original_indices: Option<(Vec<usize>, usize)>,
-    selection: super::RecordingSelection<'_>,
+    NativeRetention {
+        mut assessment,
+        mut document,
+        original_indices,
+        selection,
+    }: NativeRetention<'_>,
     native: super::NativeSubject<'_, 'a, M>,
     before_prefix: impl FnOnce(
         &super::RecordingAssessment,
@@ -4083,6 +4091,7 @@ pub(super) fn take_owner_refusal(
 }
 
 /// Qualify once, after the settled and all requested raw prefix owners exist.
+#[implements("FR-895-AC-5")]
 pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
     operations: &super::NativeRecordingOperations<M>,
     owner: &mut Arc<super::RecordingAssessment>,
@@ -4130,14 +4139,22 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
         protocol,
         bytes,
         native,
-        &mut document,
-        &indices,
+        AdmittedOriginal {
+            document: &mut document,
+            indices: &indices,
+        },
     );
     document.original_indices = Some(indices);
     facts.admitted = Some(document);
     result
 }
 
+struct AdmittedOriginal<'s> {
+    document: &'s mut AdmittedRecording,
+    indices: &'s [usize],
+}
+
+#[implements("FR-895-AC-5")]
 fn qualify_native_document<'a, M: MemoryModel + 'static>(
     operations: &super::NativeRecordingOperations<M>,
     facts: &mut RecordingNativeFacts,
@@ -4145,9 +4162,9 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
     protocol: &super::CheckedProtocol<'a>,
     bytes: &[u8],
     native: super::NativeSubject<'_, 'a, M>,
-    document: &mut AdmittedRecording,
-    indices: &[usize],
+    admitted: AdmittedOriginal<'_>,
 ) -> Result<(), RecordingRefusal> {
+    let AdmittedOriginal { document, indices } = admitted;
     let super::NativeSubject {
         system,
         original,

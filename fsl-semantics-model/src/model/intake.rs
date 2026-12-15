@@ -5641,7 +5641,7 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
                     !matches!(*meaning, meaning::OBJECT_TYPE | meaning::PROCESS)
                 });
                 let names_other_declaration =
-                    type_meanings.get(target).is_none() && record_for(target).is_some();
+                    !type_meanings.contains_key(target) && record_for(target).is_some();
                 if wrong_type_meaning || names_other_declaration {
                     refusals.push(malformed_member(
                         relationship,

@@ -186,28 +186,57 @@ struct CandidatePathState {
     mode: usize,
 }
 
+/// Borrowed model inputs and controls for [`search_candidates`].
+pub struct SearchCandidatesRequest<'a> {
+    /// Source text whose hybrid model is being searched.
+    pub source: &'a str,
+    /// The authored hybrid model.
+    pub model: &'a HybridForm,
+    /// The checked form of the hybrid model.
+    pub checked_model: &'a CheckedHybridModel,
+    /// The checked source graph containing the model declarations.
+    pub checked_graph: &'a fsl_semantics::check::SourceCheckedGraph,
+    /// The checked hybrid synthesis declaration.
+    pub synthesis: &'a CheckedHybridSynthesis,
+    /// Minimum candidate path length.
+    pub minimum: u64,
+    /// Maximum candidate path length.
+    pub maximum: u64,
+    /// The dwell-assignment grid.
+    pub grid: &'a filament_exact::Rational,
+    /// The caller's search limits.
+    pub limits: &'a PlanSearchLimits,
+    /// Remaining request deadline in milliseconds, when supplied.
+    pub deadline_ms: Option<u64>,
+    /// The caller's cancellation token.
+    pub cancel: &'a filament_exact::Cancel,
+}
+
 /// Enumerate source-derived paths and dwell assignments, returning the first
 /// candidate the command callback proves. Request decoding, candidate
 /// compilation and settlement remain owned by the command edge.
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FR-1011-AC-1")]
 pub fn search_candidates<T, E>(
-    source: &str,
-    model: &HybridForm,
-    checked_model: &CheckedHybridModel,
-    checked_graph: &fsl_semantics::check::SourceCheckedGraph,
-    synthesis: &CheckedHybridSynthesis,
-    minimum: u64,
-    maximum: u64,
-    grid: &filament_exact::Rational,
-    limits: &PlanSearchLimits,
-    deadline_ms: Option<u64>,
-    cancel: &filament_exact::Cancel,
+    request: SearchCandidatesRequest<'_>,
     mut settle: impl FnMut(
         &str,
         &str,
         &[crate::hybrid_plan_rendering::ScheduledTransition],
     ) -> Result<Option<T>, E>,
 ) -> Result<HybridCandidateSearch<T>, E> {
+    let SearchCandidatesRequest {
+        source,
+        model,
+        checked_model,
+        checked_graph,
+        synthesis,
+        minimum,
+        maximum,
+        grid,
+        limits,
+        deadline_ms,
+        cancel,
+    } = request;
     let mut meter = CandidateMeter::new(limits, deadline_ms);
     let Some(initial) = initial_entries(source, model).and_then(|entries| {
         let [(mode, _)] = entries.as_slice() else {
@@ -401,23 +430,54 @@ pub fn admit_candidate(
     Ok(())
 }
 
+/// Candidate inputs and provider controls for [`validate_final_mode_candidate`].
+pub struct ValidateFinalModeCandidateRequest<'a> {
+    /// The checked graph containing the candidate's hybrid model.
+    pub graph: &'a fsl_semantics::check::SourceCheckedGraph,
+    /// Emitted candidate package bytes.
+    pub package_bytes: &'a [u8],
+    /// Model documents supplied to independent package admission.
+    pub model_documents: &'a fsl_semantics::model::intake::ModelPackageInput,
+    /// Limits used for candidate package admission.
+    pub read_limits: fsl_package_base::V2ReadLimits,
+    /// The checked hybrid synthesis declaration.
+    pub synthesis: &'a fsl_semantics::check::CheckedHybridSynthesis,
+    /// The authored model supplying the goal's mode names.
+    pub authored_model: &'a HybridForm,
+    /// The candidate transition schedule.
+    pub schedule: &'a [crate::hybrid_plan_rendering::ScheduledTransition],
+    /// The requested hybrid-plan goal.
+    pub goal: &'a HybridPlanGoal,
+    /// The generated claim to validate.
+    pub claim_name: &'a str,
+    /// Registered analysis engines used for validation.
+    pub engines: &'a crate::analyze::Engines,
+    /// The caller's cancellation token.
+    pub cancel: &'a filament_exact::Cancel,
+    /// Remaining request deadline in milliseconds, when supplied.
+    pub remaining_deadline_ms: Option<u64>,
+}
+
 /// Independently admit and ask the registered provider to validate a
 /// final-mode hybrid-plan candidate.
 #[implements("FSpec-FR-819-AC-1")]
 pub fn validate_final_mode_candidate(
-    graph: &fsl_semantics::check::SourceCheckedGraph,
-    package_bytes: &[u8],
-    model_documents: &fsl_semantics::model::intake::ModelPackageInput,
-    read_limits: fsl_package_base::V2ReadLimits,
-    synthesis: &fsl_semantics::check::CheckedHybridSynthesis,
-    authored_model: &HybridForm,
-    schedule: &[crate::hybrid_plan_rendering::ScheduledTransition],
-    goal: &HybridPlanGoal,
-    claim_name: &str,
-    engines: &crate::analyze::Engines,
-    cancel: &filament_exact::Cancel,
-    remaining_deadline_ms: Option<u64>,
+    request: ValidateFinalModeCandidateRequest<'_>,
 ) -> Result<FinalModeCandidateValidation, HybridCandidateValidationFailure> {
+    let ValidateFinalModeCandidateRequest {
+        graph,
+        package_bytes,
+        model_documents,
+        read_limits,
+        synthesis,
+        authored_model,
+        schedule,
+        goal,
+        claim_name,
+        engines,
+        cancel,
+        remaining_deadline_ms,
+    } = request;
     admit_candidate(package_bytes, model_documents, read_limits)
         .map_err(|_| HybridCandidateValidationFailure::Admission)?;
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
@@ -605,18 +665,41 @@ pub enum HybridPlanExecutionFailure {
     },
 }
 
+/// Checked package inputs and execution controls for [`execute_hybrid_plan`].
+pub struct ExecuteHybridPlanRequest<'a> {
+    /// The checked package supplying the synthesis model.
+    pub package: &'a fsl_package::CheckedPackage,
+    /// The checked synthesis declaration being executed.
+    pub checked: &'a CheckedSynthesis,
+    /// Registered engines available to execute the plan.
+    pub engines: &'a crate::analyze::Engines,
+    /// The caller's cancellation token.
+    pub cancel: &'a filament_exact::Cancel,
+    /// Wire graph supplied for package identities.
+    pub wire: &'a fsl_package_base::wire_id::WireGraph,
+    /// The selected synthesis declaration's node key.
+    pub synthesis_node: &'a filament_exact::NodeKey,
+    /// The requested dwell grid.
+    pub grid: &'a Rational,
+    /// Remaining request deadline in milliseconds, when supplied.
+    pub deadline_ms: Option<u64>,
+}
+
 /// Run the checked hybrid-plan adapter and return a typed plan result.
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
 pub fn execute_hybrid_plan(
-    package: &fsl_package::CheckedPackage,
-    checked: &CheckedSynthesis,
-    engines: &crate::analyze::Engines,
-    cancel: &filament_exact::Cancel,
-    wire: &fsl_package_base::wire_id::WireGraph,
-    synthesis_node: &filament_exact::NodeKey,
-    grid: &Rational,
-    deadline_ms: Option<u64>,
+    request: ExecuteHybridPlanRequest<'_>,
 ) -> Result<HybridPlanExecution, HybridPlanExecutionFailure> {
+    let ExecuteHybridPlanRequest {
+        package,
+        checked,
+        engines,
+        cancel,
+        wire,
+        synthesis_node,
+        grid,
+        deadline_ms,
+    } = request;
     let model_name = checked
         .grammar_name()
         .rsplit("::")

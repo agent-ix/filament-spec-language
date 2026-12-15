@@ -7,20 +7,16 @@
 //! here, so a lasso replay never disagrees with the engine about which
 //! abstract operation a loop leaves undelivered.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, Vertex};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use ix_trace_rs::implements;
 
 use crate::refinement::failure::Taken;
 use crate::refinement::vocabulary::{
-    AbstractClassData, CandidateFairState, CandidateFairStep, CandidateLivenessError,
+    AbstractClassData, CandidateFairState, CandidateLivenessError,
 };
 
 pub use super::vocabulary::AbstractClassData as AbstractClass;
@@ -102,7 +98,6 @@ pub fn candidate_stutter_target_ordinal(
         post_occurrence,
     )
 }
-
 
 /// Whether `transition` belongs to an abstract fairness class.
 #[implements("FR-143-AC-3")]
@@ -217,9 +212,7 @@ pub fn abstract_classes(
 
 #[cfg(test)]
 mod candidate_tests {
-    use super::{
-        candidate_edge_target_ordinal, candidate_stutter_target_ordinal,
-    };
+    use super::{candidate_edge_target_ordinal, candidate_stutter_target_ordinal};
     use crate::certificate::candidate_liveness::{
         candidate_lasso_has_fair_run, candidate_lasso_has_fair_run_with_recurring_edge,
     };

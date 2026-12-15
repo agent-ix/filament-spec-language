@@ -46,9 +46,7 @@ use crate::refinement::failure::{
     CandidateStep, ProtocolTrace, RefinementFailure, StepRejection, StepResult, StepVerdict, Taken,
     Undetermined,
 };
-use crate::refinement::history::{
-    advance, environment, has_update, initial_history, HistoryValues,
-};
+use crate::refinement::history::{advance, environment, has_update, initial_history};
 use crate::refinement::map::{
     lift_value, map_state, object_of, EvalFailure, Lifting, MappedState, MappingFailure,
     MappingRowRef, MappingUndetermined, StepArgument,

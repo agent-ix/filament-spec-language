@@ -8,7 +8,7 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::temporal::FormulaNode;
-use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_exact::{Cancel, LimitKind, Meter, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::FairnessGranularity;
@@ -16,11 +16,15 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, Vertex};
 use fsl_eval::hyper::{
-    BodySense, CheckedHyperLetters, ComponentStep, HyperFinding, HyperInputs, HyperLetters,
-    HyperProduct, HyperState, HyperTransition, ParameterBinding, Property,
+    horizon, judge_closed_tuple, BodySense, CheckedHyperLetters, CheckedStepMatch, ClosedExecution,
+    ClosedInputs, ClosedStep, ClosedVerdict, ComponentStep, HyperFinding, HyperInputs,
+    HyperLetters, HyperProduct, HyperProductHalt, HyperState, HyperTransition, ParameterBinding,
+    Property,
 };
 use fsl_eval::model_subject::AtomStop;
-use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem};
+use fsl_eval::simulation::model::{
+    guard_stop, GuardStop, ModelEvaluator, ModelSimState, ModelSystem,
+};
 use fsl_eval::simulation::{ExpansionLimit, TransitionSystem};
 use fsl_eval::simulation::{IdentityMap, StateKey};
 use fsl_eval::temporal::{
@@ -37,7 +41,7 @@ use crate::model_check::replay::{
     Position as ReplayPosition,
 };
 use crate::model_check::state_graph::{
-    GraphEvidence, ModelLasso, ModelPath, TrapClosure, WitnessPath,
+    GraphEvidence, ModelLasso, ModelPath, TrapClosure, WitnessPath, WitnessSource,
 };
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
@@ -108,6 +112,7 @@ impl<'a> ExistentialCheckSubject<'a> {
 
     /// Recheck the native witness or trap on the same system as the binding.
     #[implements("FR-181-AC-12", "FR-940-AC-17")]
+    #[implements("FR-170-AC-12")]
     #[doc(hidden)]
     pub fn replay(
         &self,
@@ -116,6 +121,13 @@ impl<'a> ExistentialCheckSubject<'a> {
         limits: &ModelCheckLimits,
         cancel: &Cancel,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
+        // This typed entry bypasses the FR-393 wire reader.
+        if self.clause.profile() == TemporalProfile::EventPositionFalseExtension
+            && matches!(evidence, GraphEvidence::Witness { paths, .. }
+                if paths.iter().any(|(_, source)| !matches!(source, WitnessSource::Explored)))
+        {
+            return Err(closed_shape("a closed HP-5 witness must be explored"));
+        }
         replay_evidence(
             &self.system,
             self.system.input().evaluator,
@@ -132,9 +144,9 @@ impl<'a> ExistentialCheckSubject<'a> {
         )
     }
 }
-/// Replay HP-5's lasso witnesses or product trap using the body automaton and
-/// fairness filter that FR-181 assigns to those evidence arms.
+/// Replay HP-5 under the profile of the independently resolved clause.
 #[implements("FR-940-AC-17")]
+#[implements("FR-170-AC-12")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn replay_evidence<S>(
     system: &ModelSystem<'_>,
@@ -162,6 +174,31 @@ pub(super) fn replay_evidence<S>(
     let bindings = hyper_bindings(system, clause, evidence.over())?;
     let letters = CheckedHyperLetters::for_evaluator(evaluator, evaluator_clause, vec![system])
         .map_err(|_| fault("the-HP-5-letters-match-the-subject"))?;
+    if clause.profile() == TemporalProfile::EventPositionFalseExtension
+        && matches!(
+            evidence,
+            GraphEvidence::Witness { .. } | GraphEvidence::Trap { .. }
+        )
+    {
+        let matcher = CheckedStepMatch::for_evaluator(evaluator, clause);
+        return ClosedReplay {
+            system,
+            inputs: ClosedInputs {
+                clause,
+                instance: &bindings,
+                letters: &letters,
+                matcher: &matcher,
+                meter: accounting,
+                cancel,
+            },
+            horizon: horizon(clause.formula())
+                .ok_or_else(|| fault("a-closed-body-has-a-horizon"))?,
+            max_states,
+            max_transitions,
+            max_candidates,
+        }
+        .check(evidence);
+    }
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
             let initial_count = system
@@ -271,6 +308,299 @@ pub(super) fn replay_evidence<S>(
         GraphEvidence::PathPair { .. } => Err(refused(ModelTraceRefusal::HyperShape {
             reason: "an HP-5 path-pair arm is not admitted by FR-181",
         })),
+    }
+}
+
+/// Event-position HP-5 has exactly one trace, without alignment or fairness.
+/// A trap ranges over histories, so two prefixes reaching the same model
+/// state must still be judged separately.
+struct ClosedReplay<'a, 'p> {
+    system: &'a ModelSystem<'p>,
+    inputs: ClosedInputs<'a>,
+    horizon: u64,
+    max_states: usize,
+    max_transitions: usize,
+    max_candidates: u64,
+}
+
+fn closed_shape(reason: &'static str) -> ReplayRefusal {
+    refused(ModelTraceRefusal::HyperShape { reason })
+}
+
+#[implements("FR-170-AC-12")]
+fn closed_poll(cancel: &Cancel) -> Result<(), ReplayRefusal> {
+    if cancel.poll() {
+        return Err(cancel
+            .tripped()
+            .map(ReplayRefusal::Cancelled)
+            .unwrap_or_else(|| fault("a-cancelled-closed-replay-has-a-cause")));
+    }
+    Ok(())
+}
+
+/// A single tree has one fewer edge than nodes. Check each edge before
+/// admitting its child, with the root consuming only a state.
+#[implements("FR-170-AC-12")]
+fn closed_limit(
+    nodes: usize,
+    max_states: usize,
+    max_transitions: usize,
+) -> Option<GraphReplayResult> {
+    if nodes > max_transitions {
+        Some(stopped_result(
+            ModelCheckLimit::MaxTransitions,
+            max_transitions as u64,
+        ))
+    } else if nodes >= max_states {
+        Some(stopped_result(
+            ModelCheckLimit::MaxStates,
+            max_states as u64,
+        ))
+    } else {
+        None
+    }
+}
+
+impl ClosedReplay<'_, '_> {
+    #[implements("FR-170-AC-12")]
+    fn check<S>(&self, evidence: &GraphEvidence<S>) -> Result<GraphReplayResult, ReplayRefusal> {
+        closed_poll(self.inputs.cancel)?;
+        let initials = self
+            .system
+            .try_initial()
+            .map_err(super::replay::native_construction)?;
+        let count = initials.len();
+        let bad_initial = |index| refused(ModelTraceRefusal::InitialState { index, count });
+        match evidence {
+            GraphEvidence::Witness { paths, .. } => {
+                if count == 0 || paths.len() != count {
+                    return Err(bad_initial(paths.len()));
+                }
+                let mut disagreement = None;
+                for (index, ((path, _), initial)) in paths.iter().zip(initials).enumerate() {
+                    let WitnessPath::Path(path) = path else {
+                        return Err(closed_shape("an event-position witness cannot loop"));
+                    };
+                    if path.initial as usize != index {
+                        return Err(bad_initial(path.initial as usize));
+                    }
+                    if path.steps.len() as u64 > self.horizon {
+                        return Err(closed_shape(
+                            "an event-position witness exceeds its horizon",
+                        ));
+                    }
+                    // A disagreement is provisional until every remaining
+                    // path has passed the common step and closure checks.
+                    let checked = self.walk(index, initial, Some(path))?;
+                    match checked.settlement {
+                        GraphReplaySettlement::Reproduced => {}
+                        GraphReplaySettlement::Inconclusive(_) => {
+                            disagreement.get_or_insert(checked);
+                        }
+                        GraphReplaySettlement::Stopped(_) => return Ok(checked),
+                    }
+                }
+                Ok(disagreement.unwrap_or_else(|| {
+                    result(GraphReplaySettlement::Reproduced, Vec::new(), None, None)
+                }))
+            }
+            GraphEvidence::Trap {
+                stem,
+                closure: TrapClosure::Product,
+                ..
+            } if stem.steps.is_empty() => {
+                let index = stem.initial as usize;
+                let initial = initials
+                    .into_iter()
+                    .nth(index)
+                    .ok_or_else(|| bad_initial(index))?;
+                self.walk(index, initial, None)
+            }
+            _ => Err(closed_shape(
+                "an HP-5 trap requires product closure and an empty stem",
+            )),
+        }
+    }
+
+    /// Keep one current trace and a stack of remaining branches. A witness
+    /// follows only its recorded steps, irrespective of how it was found.
+    #[implements("FR-170-AC-12")]
+    fn walk(
+        &self,
+        index: usize,
+        initial: ModelSimState,
+        witness: Option<&ModelPath>,
+    ) -> Result<GraphReplayResult, ReplayRefusal> {
+        let trap = witness.is_none();
+        let expected = if trap {
+            Category::Violation
+        } else {
+            Category::Success
+        };
+        let disagreement = |actual| result(inconclusive(expected, actual), Vec::new(), None, None);
+        let mut nodes = 0;
+        if trap {
+            if let Some(stop) = closed_limit(nodes, self.max_states, self.max_transitions) {
+                return Ok(stop);
+            }
+            nodes = 1;
+        }
+        let mut pending = Vec::new();
+        let mut trace = ClosedExecution {
+            initial: index,
+            states: vec![initial],
+            steps: Vec::new(),
+        };
+        let identity = self.system.identity_limits();
+        loop {
+            closed_poll(self.inputs.cancel)?;
+            let current = trace
+                .states
+                .last()
+                .ok_or_else(|| fault("a-closed-prefix-has-a-state"))?;
+            let depth = trace.steps.len();
+            let successors = if depth as u64 == self.horizon {
+                Vec::new()
+            } else {
+                let expansion = match super::replay::expand(self.system, current)? {
+                    Ok(expansion) => expansion,
+                    Err(stop) => {
+                        return graph_halt_result(
+                            HyperProductHalt::Expansion { component: 0, stop },
+                            self.max_candidates,
+                            self.inputs.meter,
+                        )
+                    }
+                };
+                if let Some(stop) = guard_stop(&expansion.findings) {
+                    return Ok(disagreement(match stop {
+                        GuardStop::Undefined(_) => Category::Undefined,
+                        GuardStop::Refused => Category::Refusal,
+                    }));
+                }
+                expansion.successors
+            };
+            if let Some(step) = witness.and_then(|path| path.steps.get(depth)) {
+                if step.delay.is_some() {
+                    return Err(refused(ModelTraceRefusal::UntimedDelay {
+                        step: Some(depth),
+                    }));
+                }
+                let mut reached = Vec::new();
+                for (transition, next) in successors {
+                    closed_poll(self.inputs.cancel)?;
+                    if transition != step.transition {
+                        continue;
+                    }
+                    let key = self
+                        .system
+                        .encoded_state_key(&next, identity)
+                        .map_err(|error| refused(ModelTraceRefusal::Identity(error)))?;
+                    if key == step.post_state {
+                        trace.steps.push(ClosedStep {
+                            transition,
+                            post_state: key,
+                            skipped: false,
+                        });
+                        trace.states.push(next);
+                        break;
+                    }
+                    reached.push(key);
+                }
+                if trace.steps.len() == depth {
+                    return Err(refused(if reached.is_empty() {
+                        ModelTraceRefusal::NotEnabled {
+                            step: depth,
+                            transition: Box::new(step.transition.clone()),
+                        }
+                    } else {
+                        ModelTraceRefusal::PostState {
+                            step: depth,
+                            recorded: step.post_state.clone(),
+                            reached,
+                        }
+                    }));
+                }
+                continue;
+            }
+            if successors.is_empty() {
+                let verdict = judge_closed_tuple(&self.inputs, &[&trace]);
+                if let Some(cause) = self.inputs.cancel.tripped() {
+                    return Err(ReplayRefusal::Cancelled(cause));
+                }
+                match verdict {
+                    ClosedVerdict::Holds if trap => return Ok(disagreement(Category::Success)),
+                    ClosedVerdict::Violated { .. } if !trap => {
+                        return Ok(disagreement(Category::Violation))
+                    }
+                    ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => {}
+                    ClosedVerdict::Undefined(_) => return Ok(disagreement(Category::Undefined)),
+                    ClosedVerdict::MatchUndetermined { .. }
+                    | ClosedVerdict::UniversalUnmatched
+                    | ClosedVerdict::ExistentialUnmatched => {
+                        return Err(fault("HP-5-has-no-match"))
+                    }
+                    ClosedVerdict::NativeConstruction(outcome) => {
+                        return Err(ReplayRefusal::ObservedTemporalRefusal(
+                            fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
+                        ))
+                    }
+                    ClosedVerdict::Incomplete { limit, .. } => {
+                        return graph_halt_result(
+                            HyperProductHalt::Meter(limit),
+                            self.max_candidates,
+                            self.inputs.meter,
+                        )
+                    }
+                    ClosedVerdict::FamilyIncomplete(cause) => {
+                        return Err(ReplayRefusal::FamilyIncomplete(cause))
+                    }
+                    ClosedVerdict::FamilyIncompleteShared(_) => {
+                        return Ok(disagreement(Category::Incomplete))
+                    }
+                    ClosedVerdict::Fault(error) => return Err(ReplayRefusal::Fault(error)),
+                }
+            } else if !trap {
+                return Err(closed_shape(
+                    "an event-position witness ends before closure",
+                ));
+            }
+
+            // After a leaf, resume the nearest branch with an unseen edge.
+            pending.push(successors.into_iter());
+            loop {
+                let Some(branch) = pending.last_mut() else {
+                    return Ok(result(
+                        GraphReplaySettlement::Reproduced,
+                        Vec::new(),
+                        trap.then_some(nodes as u64),
+                        None,
+                    ));
+                };
+                if let Some((transition, next)) = branch.next() {
+                    if let Some(stop) = closed_limit(nodes, self.max_states, self.max_transitions) {
+                        return Ok(stop);
+                    }
+                    nodes += 1;
+                    let post_state = self
+                        .system
+                        .encoded_state_key(&next, identity)
+                        .map_err(|error| refused(ModelTraceRefusal::Identity(error)))?;
+                    trace.steps.push(ClosedStep {
+                        transition,
+                        post_state,
+                        skipped: false,
+                    });
+                    trace.states.push(next);
+                    break;
+                }
+                pending.pop();
+                if !pending.is_empty() {
+                    trace.states.pop();
+                    trace.steps.pop();
+                }
+            }
+        }
     }
 }
 
@@ -857,13 +1187,15 @@ fn state_has_open_finding(findings: &[HyperFinding]) -> bool {
         .any(|finding| !matches!(finding, HyperFinding::Enabled { .. }))
 }
 
+type FairnessGraph = (ProductGraph<usize>, Vec<Constraint>, Vec<Vertex>);
+
 #[implements("FR-181-AC-13")]
 fn fairness_graph(
     system: &ModelSystem<'_>,
     clause: &CheckedHyperClause,
     product: &HyperProduct<'_, '_>,
     nodes: &[ProductNode],
-) -> Result<(ProductGraph<usize>, Vec<Constraint>, Vec<Vertex>), ReplayRefusal> {
+) -> Result<FairnessGraph, ReplayRefusal> {
     let transitions: BTreeSet<ModelTransition> = nodes
         .iter()
         .flat_map(|node| {
@@ -1104,6 +1436,265 @@ mod identity_halt_tests {
     use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
     use fsl_foundation::{Code, Setting};
     use ix_trace_rs::trace;
+
+    /// The configured snapshot admits exactly the path 0 → 1 → 2.
+    fn with_closed_subject(
+        target: u8,
+        check: impl FnOnce(&ExistentialCheckSubject<'_>, fsl_eval::model_subject::ModelInstance),
+    ) {
+        use crate::certificate::subject::{checked_subject, CheckedProductSubject};
+        use crate::{reference_fixture, spine};
+        use fsl_eval::simulation::model::{
+            ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
+            SubjectRunLimits,
+        };
+        use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
+        use serde_json::json;
+
+        let package = reference_fixture::PACKAGE_IDENTITY;
+        let mut document: serde_json::Value =
+            serde_json::from_str(reference_fixture::DOMAIN_PACKAGE).unwrap();
+        let version = document["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|ty| ty["identity"] == "ix://example/config-version/VersionNumber")
+            .unwrap();
+        version["constraints"][1]["operands"]["value"] = json!("3");
+        let packages =
+            fsl_model_intake::package_input([serde_json::to_vec(&document).unwrap().as_slice()])
+                .unwrap();
+        let source = format!(
+            r#"language "ix:native" edition "1-draft";
+            profile v = "filament.model.complete/v1";
+            profile t = "filament.temporal.event-position.false-extension/v1";
+            model Config = "example/config-version";
+            post Advance using v on Config::ConfigVersion::attemptUpdate {{
+                result and convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1
+            }}
+            hyper ClosedTrap using t over behaviours (c: Config::ConfigVersion)
+            exists trace a of Config {{ eventually [0, 2] holds(c.versionNumber @ a = {target}) }}
+        "#
+        );
+        use fsl_replay_spine::spine::source_fixture::{
+            fixture_check, fixture_package, fixture_selections,
+        };
+        let cancel = Cancel::new();
+        let limits = spine::SpineLimits::default();
+        let parsed = spine::parse(
+            &spine::ParseRequest {
+                source: &crate::SourceIdentity::new("checker", "closed-trap"),
+                path: "closed-trap.native",
+                bytes: source.as_bytes(),
+            },
+            limits.source,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        let models = spine::select(&parsed, &packages, limits.model, &cancel)
+            .unwrap()
+            .into_value();
+        let checked = fixture_check(
+            (&parsed).into(),
+            spine::UnitCheckOptions::new(
+                "fixture".into(),
+                &models,
+                &spine::DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
+        )
+        .unwrap()
+        .into_value();
+        // Model-derived clocks are selected per quantified trace (FR-640).
+        let selections = fixture_selections(&spine::RequestClocks::default(), &checked, &[&parsed])
+            .expect("select trace a's event-position clock");
+        fixture_package(&checked, &selections, limits.package, &cancel)
+            .expect("the event-position clause emits with its clock");
+        let checked_package = checked.package();
+        let selected = DocumentRef {
+            authority: "test".into(),
+            identity: "initial".into(),
+        };
+        let population = filament_checked::key::DeclarationKey {
+            package: package.to_owned(),
+            node: format!("ix://{package}/config_history"),
+        };
+        let snapshot = json!({
+            "format":"filament.state.snapshot/v1",
+            "identity":{"authority":selected.authority,"identity":selected.identity},
+            "observation":"current","anchor":{"kind":"initialization","name":"start"},
+            "model":{"identity":package},
+            "populations":[{"population":population.node, "complete":true, "objects":[{
+                "key":"a", "type": format!("ix://{package}/ConfigVersion"),
+                "fields":{"versionNumber":{"integer":"0"},"parent":{"absent":{}}}
+            }]}],
+        });
+        let snapshots =
+            DocumentProvision::from([(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]);
+        let meter = spine::default_accounting(1_000_000);
+        let simulation = ModelSimulationRequest {
+            input: ModelCheckInput::source(checked_package),
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: vec![selected],
+            universes: vec![PopulationUniverse {
+                population: population.clone(),
+                keys: vec!["a".into()],
+            }],
+            limits: SubjectRunLimits {
+                normalization: Default::default(),
+                observation: Default::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 10_000,
+                },
+                meter,
+                emit: fsl_package_base::EmitLimits::new(16_777_216),
+            },
+        };
+        let request = ProductClosureRequest {
+            subject: CheckedProductSubject {
+                subjects: vec![checked_subject(&simulation, Vec::new()).unwrap()],
+                claim: checked_package.checked().hyper_clauses()[0]
+                    .occurrence()
+                    .unwrap()
+                    .clone(),
+                position_limit: u64::MAX,
+            },
+            meter,
+        };
+        let subject = ExistentialCheckSubject::from_request(&request)
+            .expect("the initial ConfigVersion admits");
+        check(
+            &subject,
+            fsl_eval::model_subject::ModelInstance {
+                population,
+                key: "a".into(),
+            },
+        );
+    }
+
+    #[test]
+    #[trace("FR-170-AC-12")]
+    fn typed_closed_witness_requires_explored_provenance() {
+        use crate::model_check::counterexample::ModelStep;
+        use filament_semantic_value::selection::DefinitionRef;
+        use fsl_eval::simulation::{SampleProvenance, StopReason};
+
+        with_closed_subject(2, |subject, instance| {
+            let cancel = Cancel::new();
+            let [execution]: [ClosedExecution; 1] = fsl_eval::hyper::closed_executions(
+                &subject.system,
+                2,
+                3,
+                &BTreeSet::new(),
+                &cancel,
+            )
+            .unwrap()
+            .try_into()
+            .expect("one closed execution");
+            let path = WitnessPath::Path(ModelPath {
+                initial: 0,
+                steps: execution
+                    .steps
+                    .into_iter()
+                    .map(|step| ModelStep {
+                        transition: step.transition,
+                        post_state: step.post_state,
+                        delay: None,
+                    })
+                    .collect(),
+            });
+            let run = |source| {
+                subject.replay(
+                    None,
+                    &GraphEvidence::Witness {
+                        paths: vec![(path.clone(), source)],
+                        over: vec![instance.clone()],
+                    },
+                    &ModelCheckLimits::default(),
+                    &cancel,
+                )
+            };
+            assert!(matches!(
+                run(WitnessSource::Explored).unwrap().settlement,
+                GraphReplaySettlement::Reproduced
+            ));
+            for source in [
+                WitnessSource::Unrolled { depth: 2 },
+                WitnessSource::Sampled(SampleProvenance {
+                    seed: 1,
+                    trace: 0,
+                    sampler: DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
+                        .unwrap(),
+                    stopped: StopReason::StepLimit,
+                }),
+            ] {
+                let refusal = run(source).expect_err("only explored paths are closed evidence");
+                assert!(
+                    matches!(&refusal, ReplayRefusal::ModelTrace(reason)
+                    if matches!(reason.as_ref(), ModelTraceRefusal::HyperShape { .. })),
+                    "{refusal:?}"
+                );
+            }
+        });
+    }
+
+    /// Target 3 is unreachable at the horizon.
+    #[test]
+    #[trace("FR-170-AC-12")]
+    fn closed_trap_charges_prefixes_and_preserves_the_callers_cancel() {
+        with_closed_subject(3, |subject, instance| {
+            let cancel = Cancel::new();
+            let evidence: GraphEvidence = GraphEvidence::Trap {
+                stem: ModelPath {
+                    initial: 0,
+                    steps: Vec::new(),
+                },
+                closure: TrapClosure::Product,
+                over: vec![instance],
+            };
+            let run = |states, edges, cancel: &Cancel| {
+                let limits = ModelCheckLimits {
+                    limits: fsl_eval::simulation::ExplorationLimits {
+                        max_states: states,
+                        max_transitions: edges,
+                    },
+                    max_automaton_states: 0,
+                    ..Default::default()
+                };
+                subject.replay(None, &evidence, &limits, cancel)
+            };
+            let replayed = run(3, 2, &cancel).unwrap();
+            assert!(
+                matches!(replayed.settlement, GraphReplaySettlement::Reproduced),
+                "{replayed:?}"
+            );
+            assert_eq!(replayed.closure_nodes, Some(3));
+            for (states, edges, expected) in [
+                (1, 2, ModelCheckLimit::MaxStates),
+                (3, 1, ModelCheckLimit::MaxTransitions),
+            ] {
+                let replayed = run(states, edges, &cancel).unwrap();
+                assert!(
+                    matches!(replayed.settlement, GraphReplaySettlement::Stopped(ReachedLimit {limit, value:1}) if limit == expected),
+                    "{replayed:?}"
+                );
+            }
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            assert!(matches!(
+                run(3, 2, &cancel),
+                Err(ReplayRefusal::Cancelled(
+                    filament_exact::CancelCause::Requested
+                ))
+            ));
+            assert_eq!(
+                cancel.tripped(),
+                Some(filament_exact::CancelCause::Requested)
+            );
+        });
+    }
 
     #[test]
     #[trace("FR-255-AC-1", "FR-259-AC-7")]

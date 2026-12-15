@@ -29,13 +29,14 @@ impl Context<'_, '_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        let scope = crate::probability_certificate::ModelKeyScope::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut admission,
-            self.cancel,
-        );
-        let result = scope.vector(capacity);
-        drop(scope);
+        let result = {
+            let scope = crate::probability_certificate::ModelKeyScope::new(
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            );
+            scope.vector(capacity)
+        };
         result.map_err(|error| admission.refusal(error))
     }
 

@@ -32,10 +32,10 @@ pub use crate::check::{
     timed_interval_key, CheckedOperator, ClauseCheck,
 };
 pub use crate::check::{
-    has_existential_match, has_universal_match, hyper_universals, package_hyper_clause,
-    CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart, OperationContractClaim,
-    PackageAlignSkip, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier,
-    PackageMatchConjunct,
+    has_existential_match, has_universal_match, hyper_universals, package_argument_read,
+    package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart,
+    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct,
 };
 pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
 pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};

@@ -856,20 +856,17 @@ fn read_witness<E: From<TaskProductShapeRefusal>>(
         .map_err(|_| TaskProductShapeRefusal {
             pointer: "/admitted/start".to_owned(),
             reason: TaskProductShapeReason::NotCanonical,
-        })
-        .map_err(Into::into)?;
+        })?;
     let rows = resources.array(member(map, "edges"), "/admitted/edges")?;
     let mut path = resources.vec(rows.len(), "/admitted/edges")?;
     for (index, edge) in rows.iter().enumerate() {
         let at = resources.child("/admitted/edges", index)?;
-        path.push(
-            usize::try_from(resources.count(edge, &at)?)
-                .map_err(|_| TaskProductShapeRefusal {
-                    pointer: at,
-                    reason: TaskProductShapeReason::NotCanonical,
-                })
-                .map_err(Into::into)?,
-        );
+        path.push(usize::try_from(resources.count(edge, &at)?).map_err(|_| {
+            TaskProductShapeRefusal {
+                pointer: at,
+                reason: TaskProductShapeReason::NotCanonical,
+            }
+        })?);
     }
     let Some(&last) = path.last() else {
         return Ok(DivergenceWitness {
@@ -894,8 +891,7 @@ fn read_witness<E: From<TaskProductShapeRefusal>>(
         .ok_or_else(|| TaskProductShapeRefusal {
             pointer: "/admitted/edges".to_owned(),
             reason: TaskProductShapeReason::Inconsistent,
-        })
-        .map_err(Into::into)?;
+        })?;
     for k in (0..path.len()).rev() {
         resources.work("/admitted/edges", 1)?;
         if edges[path[k]].from == end {

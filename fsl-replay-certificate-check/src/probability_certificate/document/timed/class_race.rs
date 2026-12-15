@@ -905,6 +905,7 @@ pub(super) fn enumerate_classes_with_buffers<C>(
 /// comparison and row exchange admits work before reading or moving its data;
 /// a refusal returns immediately without running an infallible comparator.
 #[implements("FR-204-AC-11", "FR-921-AC-29", "FR-204-AC-45")]
+#[cfg(test)]
 pub(super) fn sort_class_rows_with<C>(
     rows: &mut [Vec<ClassDelta>],
     context: &mut C,
@@ -935,10 +936,7 @@ pub(super) fn sort_class_rows_with<C>(
         context: &mut C,
         work: &mut impl FnMut(&mut C, usize) -> Result<(), ProbabilityDocumentError>,
     ) -> Result<(), ProbabilityDocumentError> {
-        loop {
-            let Some(left) = root.checked_mul(2).and_then(|index| index.checked_add(1)) else {
-                break;
-            };
+        while let Some(left) = root.checked_mul(2).and_then(|index| index.checked_add(1)) {
             if left >= end {
                 break;
             }

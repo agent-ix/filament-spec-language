@@ -121,7 +121,7 @@ fn identity<'graph>(
             for support in parameter.support() {
                 let mut drawn: Vec<Value> = drawn.clone();
                 drawn.push(support.value().0.clone());
-                longer.push((drawn, probability.mul(&support.probability())));
+                longer.push((drawn, probability.mul(support.probability())));
             }
         }
         if longer.len() > MAX_DRAWS {

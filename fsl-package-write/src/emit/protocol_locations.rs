@@ -13,9 +13,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use filament_checked::model::protocol::{
-    CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol, CheckedTerminalMember,
-};
 use filament_checked::model::semantic_graph::Operator;
 use filament_checked::node::{NodeKind, Visit};
 use filament_checked::CheckedBody;

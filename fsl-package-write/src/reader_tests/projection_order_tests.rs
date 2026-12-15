@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
-mod projection_order_tests {
+mod tests {
     use std::collections::BTreeMap;
     use fsl_package_read::reader_protocol_projection::*;
-    use fsl_package_read::{BarePackage, BareSupply};
+
     use filament_checked::node::NodeKind;
     use filament_contract_model::{CheckedBodyLocationOrigin, CheckedTerm};
-    use filament_exact::{NodeKey, PathSegment, ValueType};
-    use filament_semantic_value::declaration::TypeEnvironment;
+    use filament_exact::ValueType;
+
     use ix_trace_rs::trace;
 
 /// One event-position clock selection per temporal clause of `checked`.
@@ -28,10 +28,6 @@ fn event_clocks(
             )
         })
         .collect()
-}
-
-fn key(name: &str) -> NodeKey {
-    NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
 }
 
 #[trace("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67", "FR-531-AC-69")]

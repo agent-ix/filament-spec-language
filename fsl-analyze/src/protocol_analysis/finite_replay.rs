@@ -3,14 +3,15 @@
 pub(crate) use engine::{
     ClaimReport, Claimed, FiniteReplayLimits, FiniteReplayReport, PackageFiniteReplay,
     RefutedClaim, ReplayFault, ReplaySubject, ReplayVerdict, RequiredClause, SuppliedTrace,
-    TraceDefect, UndefinedStep,
+    TraceDefect, TraceReadError, UndefinedStep,
 };
 use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_exact::{Identifier, ScalarLimits};
+use filament_exact::Identifier;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_protocol::protocol_analysis::finite_replay as engine;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
+use fsl_eval::simulation::model::plan_ledger::PlanLedger;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{live_instance_bound, over_reference, ProtocolTransition};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
@@ -26,6 +27,30 @@ use ix_trace_rs::implements;
 use serde_json::Value;
 
 type ProtocolRecord = fsl_replay::ModelCheckRecord<ProtocolTransition>;
+
+/// The trace and its paid prefix travel together through every producer stage.
+pub(crate) struct FundedTrace {
+    trace: SuppliedTrace,
+    ledger: PlanLedger,
+}
+
+/// Read before diagnostic selection so only valid traces require a grant.
+#[implements("FR-941-AC-14", "FR-941-AC-15", "FR-941-AC-16")]
+pub(crate) fn admit_trace(
+    limits: &crate::analyze::AnalyzeLimits,
+    cancel: &filament_exact::Cancel,
+    binding: &SubjectBinding<'_>,
+    reference: Option<&fsl_semantics::model::observation::DocumentRef>,
+) -> Result<FundedTrace, TraceReadError> {
+    let item = limits.engines.item_budget(limits.subject.meter, cancel);
+    let ledger = PlanLedger::for_finite_replay(&item);
+    let bytes = reference
+        .and_then(|reference| binding.snapshots.get(reference))
+        .ok_or_else(|| TraceReadError::Defect(TraceDefect::unreadable()))?;
+    let trace = SuppliedTrace::read(bytes, &ledger)?;
+    Ok(FundedTrace { trace, ledger })
+}
+
 pub(crate) enum FiniteReplayAcquisition<'a> {
     Source(&'a super::item::FiniteReplayMaterializer<'a>),
     Package(&'a super::item::PackageFiniteReplayMaterializer<'a>),
@@ -82,17 +107,17 @@ impl engine::FiniteReplayEvaluator for NativeEvaluation {
     type Evaluation = Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>;
     type Error = fsl_replay::ModelCheckSettlementError;
 
-    #[implements("FR-941-AC-4")]
+    #[implements("FR-941-AC-4", "FR-941-AC-16")]
     fn evaluate<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         payload: &fsl_replay::TemporalCounterexample<
             fsl_eval::simulation::protocol::ProtocolTransition,
         >,
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
-        letters: &dyn fsl_eval::model_subject::ModelLetters,
-        accounting: filament_exact::ScalarLimits,
-    ) -> Self::Evaluation {
-        fsl_replay::evaluate_protocol_trace(system, payload, clause, letters, accounting)
+        letters: &fsl_eval::simulation::model::ClauseLetters<'_, '_>,
+        ledger: &PlanLedger,
+    ) -> Result<Self::Evaluation, fsl_eval::automaton::PolicyStateError> {
+        fsl_replay::evaluate_protocol_trace(system, payload, clause, letters, ledger)
     }
 
     #[implements("FR-941-AC-4")]
@@ -321,16 +346,18 @@ fn replay_declined<R>(
 
 /// Execute an admitted finite trace and return only engine-owned outcomes.
 #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
+#[implements("FR-941-AC-14", "FR-941-AC-16")]
 pub(crate) fn replay_trace(
     run: &Run<'_, '_>,
-    trace: &SuppliedTrace,
+    trace: &FundedTrace,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &filament_exact::Cancel,
     acquisition: &FiniteReplayAcquisition<'_>,
 ) -> Result<FiniteReplayReport<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>>
 {
     let subject = run.subject;
-    Ok(match subject.replay::<NativeEvaluation>(trace)? {
+    let verdict = subject.replay::<NativeEvaluation>(&trace.trace, &trace.ledger)?;
+    Ok(match verdict {
         ReplayVerdict::Replayed(steps) => {
             FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))
         }
@@ -396,7 +423,7 @@ pub(crate) fn replay_trace(
 #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-941-AC-8", "FR-850-AC-2")]
 #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 fn refute_package<'a>(
-    run: &PackageFiniteReplay<'a>,
+    run: &PackageFiniteReplay<'a, '_>,
     subject: ProtocolSubject<'a>,
     required: Option<&RequiredClause<'_>>,
     payload: TemporalCounterexample<ProtocolTransition>,
@@ -567,17 +594,23 @@ fn refute_package<'a>(
     })
 }
 
+#[implements("FR-941-AC-14", "FR-941-AC-16")]
 pub(crate) fn package_replay_trace<'a>(
-    run: &PackageFiniteReplay<'a>,
+    run: &PackageFiniteReplay<'a, '_>,
     protocol: &str,
-    trace: &SuppliedTrace,
+    trace: &FundedTrace,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &filament_exact::Cancel,
     acquisition: &FiniteReplayAcquisition<'_>,
     no_letters: &dyn ModelLetters,
 ) -> Result<FiniteReplayReport<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>>
 {
-    let finding = engine::package_replay_trace::<NativeEvaluation>(run, protocol, trace)?;
+    let finding = engine::package_replay_trace::<NativeEvaluation>(
+        run,
+        protocol,
+        &trace.trace,
+        &trace.ledger,
+    )?;
     Ok(match finding.verdict {
         ReplayVerdict::Replayed(steps) => {
             FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))

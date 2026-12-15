@@ -19,7 +19,7 @@ use serde_json::Value as Json;
 
 struct ProducerPosition<M: MemoryModel> {
     state: ProtocolState<M>,
-    state_key: StateKey,
+    _state_key: StateKey,
 }
 
 /// The member that could not select a concrete native successor.
@@ -176,7 +176,7 @@ pub fn read_native_protocol_step_owned<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
-    mut value: Json,
+    value: Json,
     pointer: String,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<ProtocolWireStep, NativeProtocolPrefixRefusal> {
@@ -291,6 +291,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
     }
 
     /// Compare the original matched binder record with its supplied wire form.
+    #[cfg(feature = "test-support")]
     #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn bound_record_matches(
         &self,
@@ -356,6 +357,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
     }
 
     /// Admit JSON ownership at the producer boundary before its authentic owner moves it.
+    #[cfg(feature = "test-support")]
     #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
     pub fn admit_json_ownership(&self, value: &Json) -> Result<(), NativeProtocolPrefixRefusal> {
         self.scope
@@ -455,6 +457,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         self.transitions.len()
     }
     /// Whether no transitions matched.
+    #[cfg(feature = "test-support")]
     pub fn is_empty(&self) -> bool {
         self.transitions.is_empty()
     }
@@ -463,10 +466,11 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         self.positions.get(index).map(|position| &position.state)
     }
     /// Full concrete native identity at this checkpoint.
+    #[cfg(feature = "test-support")]
     pub fn state_key(&self, index: usize) -> Option<&'p StateKey> {
         self.positions
             .get(index)
-            .map(|position| &position.state_key)
+            .map(|position| &position._state_key)
     }
     /// Original native transition at the supplied prefix index.
     pub fn transition(&self, index: usize) -> Option<&'p ProtocolTransition> {
@@ -1043,7 +1047,7 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
         &mut positions,
         ProducerPosition {
             state: initial,
-            state_key: key,
+            _state_key: key,
         },
     )?;
     for (index, step) in steps.iter().enumerate() {
@@ -1146,7 +1150,7 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
             &mut positions,
             ProducerPosition {
                 state: next,
-                state_key: key,
+                _state_key: key,
             },
         )?;
     }

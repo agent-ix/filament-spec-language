@@ -273,7 +273,7 @@ fn dependency_classes(recording: &mut Recording) {
 /// An imported call, whose callee is a `dependency_reference` leaf, read by a
 /// function of the importer.
 fn dependency_reference(recording: &mut Recording) {
-    let documents = vec![state_machine_document("example/refinement-abstract")];
+    let documents = [state_machine_document("example/refinement-abstract")];
     let dependency_unit =
         format!("{COMPLETE_V1_HEADER}function same using v(a: Boolean): Boolean pure {{ a }}\n");
     let unit = format!(

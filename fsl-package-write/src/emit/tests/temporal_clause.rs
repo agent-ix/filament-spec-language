@@ -159,12 +159,12 @@ fn emitted_temporal_rows_retain_checked_declaration_identity() {
     let declaration = compiled
         .emission
         .temporal_binding_rows()
-        .declaration(&temporal.identity(), temporal.claim().ordinal())
+        .declaration(temporal.identity(), temporal.claim().ordinal())
         .expect("each emitted temporal occurrence has a checked declaration ID");
     let binding = compiled
         .emission
         .temporal_binding_rows()
-        .get(&temporal.identity(), temporal.claim().ordinal())
+        .get(temporal.identity(), temporal.claim().ordinal())
         .expect("the configured clause has its exact temporal binding");
 
     assert_eq!(declaration, &binding.declaration);
@@ -268,8 +268,8 @@ pub(super) fn emit_selected(
     selections: &[crate::emit::TemporalClockSelection],
     limits: EmitLimits,
 ) -> Result<crate::emit::Emission, EmitRefusal> {
-    if crate::has_original_source_operation(&package) {
-        crate::original_source_operation(&package)?
+    if crate::has_original_source_operation(package) {
+        crate::original_source_operation(package)?
             .emit(&crate::EmitRequest {
                 temporal_selections: Some(selections),
                 ..crate::EmitRequest::new(limits)
@@ -291,7 +291,7 @@ fn emit_analysis(
     selections: &[crate::emit::TemporalClockSelection],
     limits: EmitLimits,
 ) -> crate::AnalysisEmission {
-    match crate::original_source_operation(&package) {
+    match crate::original_source_operation(package) {
         Ok(mut operation) => operation.emit(
             &crate::EmitRequest {
                 temporal_selections: Some(selections),
@@ -931,7 +931,7 @@ fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
 #[trace("TC-1308", "FR-513-AC-9", "FR-050-AC-1", "FR-050-AC-3")]
 #[test]
 fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() {
-    use crate::emit::{EmitRefusal, TemporalClockSelection};
+    use crate::emit::EmitRefusal;
     use filament_contract_model::CheckedArtifactRef;
 
     let event = "filament.temporal.event-position.false-extension/v1";
@@ -1033,7 +1033,7 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
 #[trace("TC-1308", "FR-050-AC-2", "FR-513-AC-9")]
 #[test]
 fn temporal_clock_bindings_follow_node_reference_order() {
-    use crate::emit::TemporalClockSelection;
+
 
     let source = unit(
         EVENT,
@@ -1094,10 +1094,10 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
     use filament_contract_model::{ClockConfiguration as C, ClockExactNumber as N};
 
     fn selection(graph: &SourceCheckedGraph, clock: C) -> TemporalClockSelection {
-        let temporal = &clauses_of(&graph)[0];
+        let temporal = &clauses_of(graph)[0];
         crate::emit::temporal_clock_selection(
             graph.source().clone(),
-            crate::emit::tests::temporal_span(&graph, temporal),
+            crate::emit::tests::temporal_span(graph, temporal),
             clock,
         )
     }

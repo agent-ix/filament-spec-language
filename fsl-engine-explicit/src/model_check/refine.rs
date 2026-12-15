@@ -3216,6 +3216,10 @@ impl Run<'_, '_> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        #[expect(
+            clippy::mutable_key_type,
+            reason = "transition ordering excludes binder metadata; Integer ordering reads sign and limbs, not its cache"
+        )]
         let numbered: BTreeMap<&ConcreteTransition, Identity> = transitions
             .iter()
             .enumerate()
@@ -3313,6 +3317,10 @@ impl Run<'_, '_> {
         })
     }
 
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "transition ordering excludes binder metadata; Integer ordering reads sign and limbs, not its cache"
+    )]
     fn hidden_candidate_liveness(
         &mut self,
         enabled: &[Vec<CandidateEnabled>],
@@ -3476,6 +3484,10 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "transition ordering excludes binder metadata; Integer ordering reads sign and limbs, not its cache"
+    )]
     fn concrete_edge_label(
         &self,
         source: usize,

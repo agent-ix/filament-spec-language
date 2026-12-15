@@ -1651,7 +1651,7 @@ impl<'a> TaskProductPlan<'a> {
                     Arrival::Periodic { period } => period,
                     Arrival::Sporadic { min_interarrival } => min_interarrival,
                 };
-                let max_jobs = candidate_max_jobs(&interarrival, task.deadline())
+                let max_jobs = candidate_max_jobs(interarrival, task.deadline())
                     .ok_or(TaskProductPlanRefusal::TaskQueueBoundOverflow)?;
                 let releases = releases
                     .iter()

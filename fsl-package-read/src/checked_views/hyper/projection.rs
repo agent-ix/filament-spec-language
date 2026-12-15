@@ -31,6 +31,23 @@ impl BareHyperTerm {
 }
 
 impl BarePackage<'_> {
+    /// Run the same selection, slot validation and normal-form walk as
+    /// admission. A projection consumes graph nodes and ordered keys only.
+    #[implements("FR-940-AC-84")]
+    fn projection_inputs(
+        &self,
+        claim: &OccurrenceKey,
+    ) -> Result<super::ProjectionInputs, BareClauseRefusal> {
+        match self.read_hyper(
+            claim,
+            super::Mode::<BareClauseRefusal>::Projection,
+            |_, _, _| Ok(()),
+        )? {
+            super::View::Projection(selection) => Ok(selection),
+            super::View::Form(_) => Err(malformed(claim)),
+        }
+    }
+
     /// Project the `match` conjunct whose condition node is `condition`
     /// over its ordered step-label slots, with no source expression and no
     /// re-lowering. Charges no evaluation work.
@@ -40,13 +57,13 @@ impl BarePackage<'_> {
     /// slot the walker does not bind at its level, refuses `MalformedNode`
     /// at the selected hyperproperty node.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-940-AC-16")]
+    #[implements("FR-940-AC-16", "FR-940-AC-84")]
     pub fn project_hyper_match(
         &self,
         claim: &OccurrenceKey,
         condition: &filament_exact::NodeKey,
     ) -> Result<ReaderProtocolProjection, BareClauseRefusal> {
-        let form = self.hyper_clause_form(claim)?;
+        let form = self.projection_inputs(claim)?;
         let conjunct = form
             .match_conjuncts
             .iter()
@@ -88,12 +105,13 @@ impl BarePackage<'_> {
     /// slot, or model read rooted in zero or multiple components refuses
     /// `MalformedNode` at the selected hyperproperty node.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-84")]
     pub fn project_hyper_holds(
         &self,
         claim: &OccurrenceKey,
         atom: usize,
     ) -> Result<BareHyperTerm, BareClauseRefusal> {
-        let form = self.hyper_clause_form(claim)?;
+        let form = self.projection_inputs(claim)?;
         let (_, root, _) = form
             .atoms
             .iter()

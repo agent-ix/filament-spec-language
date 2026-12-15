@@ -221,6 +221,7 @@ pub struct FootprintAdmission<'budget> {
 }
 
 impl<'budget> FootprintAdmission<'budget> {
+    /// Borrow the caller's budget without creating another allowance.
     #[implements("FR-226-AC-13")]
     pub fn new(budget: &'budget mut dyn FootprintBudget) -> Self {
         Self {
@@ -232,12 +233,14 @@ impl<'budget> FootprintAdmission<'budget> {
         self.budget.into_inner()
     }
 
+    /// Charge work, refusing amounts that cannot be represented as `u64`.
     #[implements("FR-226-AC-13")]
     pub fn work(&self, units: usize) -> Result<(), FootprintDerivationError> {
         let units = u64::try_from(units).map_err(|_| FootprintDerivationError::SizeOverflow)?;
         self.visit(units)
     }
 
+    /// Delegate work admission to the caller, retaining denial as `Denied`.
     pub fn visit(&self, units: u64) -> Result<(), FootprintDerivationError> {
         self.budget
             .borrow_mut()
@@ -245,6 +248,7 @@ impl<'budget> FootprintAdmission<'budget> {
             .map_err(|_| FootprintDerivationError::Denied)
     }
 
+    /// Ask the caller to admit `count` comparisons of these node keys.
     pub fn admit_node_comparisons(
         &self,
         left: &NodeKey,
@@ -265,6 +269,7 @@ impl<'budget> FootprintAdmission<'budget> {
             .map_err(|_| FootprintDerivationError::Denied)
     }
 
+    /// Admit work and one element's storage before reserving and appending it.
     #[implements("FR-226-AC-13")]
     pub fn push<T>(
         &self,
@@ -511,9 +516,13 @@ fn source_clauses_using<'clause, P: FootprintProvision>(
 /// type, its declaration and the object type of each bound reference
 /// argument.
 pub struct Operation<'a> {
+    /// The effective type of the receiver.
     pub receiver_type: EffectiveId,
+    /// The effective type that declares the operation.
     pub declaring: EffectiveId,
+    /// The operation declaration read by the derivation.
     pub operation: &'a OperationDeclaration,
+    /// Bound reference argument names and their effective object types.
     pub arguments: &'a [(String, EffectiveId)],
 }
 

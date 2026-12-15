@@ -9,9 +9,9 @@ use ix_trace_rs::implements;
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{
-    Cancel, CancelCause, Charge, ChargePoint, Incomplete, Integer, IntegerDecimalBudget,
-    IntegerDecimalBudgetError, IntegerDecimalError, LimitKind, Meter, OrderedOperands,
-    OrderingOperator, Outcome, Rational, RationalArithmetic, Reservation, ReservationDenied,
+    Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, IntegerDecimalBudgetError,
+    IntegerDecimalError, LimitKind, Meter, OrderedOperands, OrderingOperator, Outcome, Rational,
+    RationalArithmetic, Reservation, ReservationDenied,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -273,7 +273,7 @@ impl<'m, 'c> Scope<'m, 'c> {
 
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn charge(&self, charge: Charge) -> Result<(), CheckerResourceRefusal> {
-        self.charge_meter(&mut **self.meter.borrow_mut(), charge)
+        self.charge_meter(&mut self.meter.borrow_mut(), charge)
     }
 
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
@@ -390,7 +390,7 @@ impl Budget<'_, '_, '_> {
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
         self.scope
-            .charge_meter(&mut **self.meter, charge)
+            .charge_meter(&mut self.meter, charge)
             .map_err(|_| ReservationDenied)
     }
 }
@@ -423,7 +423,7 @@ impl ModelKeyBudget for Budget<'_, '_, '_> {
 impl ModelRestoreBudget for Budget<'_, '_, '_> {
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     fn meter(&mut self) -> &mut Meter {
-        &mut **self.meter
+        &mut self.meter
     }
 }
 
@@ -442,7 +442,7 @@ impl filament_canonical::Reservation for CanonicalReservation<'_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::ScalarLimits;
+    use filament_exact::{CancelCause, ScalarLimits};
     use ix_trace_rs::trace;
 
     fn limits(work_units: u64) -> ScalarLimits {
