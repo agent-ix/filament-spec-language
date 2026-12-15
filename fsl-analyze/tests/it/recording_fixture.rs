@@ -13,6 +13,21 @@ use fsl_replay::{RuntimeValuePath, ValuePathSubject};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
+pub(crate) mod origin;
+
+/// Add supplied documents without replacing the selected model snapshots.
+pub(crate) fn append_documents(request: &std::path::Path, files: Vec<Value>) {
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(request).expect("the fixture request exists"))
+            .expect("the fixture request is JSON");
+    document["request"]["documents"]
+        .as_array_mut()
+        .expect("the request retains the selected model snapshots")
+        .extend(files);
+    std::fs::write(request, serde_json::to_vec(&document).unwrap())
+        .expect("the fixture request keeps snapshots and supplied document");
+}
+
 pub(crate) fn workflow_instance() -> Value {
     json!({"authority":"runtime-B", "kind":"workflow-instance", "identity":[0,255,128]})
 }
@@ -341,17 +356,20 @@ fn match_native_successors(
 }
 
 /// Whether the observation states the record its native step carries: a send's
-/// payload fields or an event's record fields.
-fn record_agrees(step: &Value, kind: &str, observation: &Value) -> bool {
+/// payload fields or an event/finish's actual bound scalar or record fields.
+pub(crate) fn record_agrees(step: &Value, kind: &str, observation: &Value) -> bool {
     let native = match kind {
         "send" => &step["send_record"]["payload"],
-        "event" => &step["transition"]["record"],
+        "event" | "finish" => &step["transition"]["record"],
         _ => return true,
     };
-    let Some(supplied) = observation["record"].as_object() else {
+    let Some(record) = observation.get("record") else {
         return true;
     };
-    native["fields"].as_array().is_none_or(|fields| {
+    let Some(supplied) = record.as_object() else {
+        return native.get("value") == Some(record);
+    };
+    native["fields"].as_array().is_some_and(|fields| {
         fields.len() == supplied.len()
             && fields.iter().all(|field| {
                 field["name"].as_str().and_then(|name| supplied.get(name))
@@ -360,7 +378,7 @@ fn record_agrees(step: &Value, kind: &str, observation: &Value) -> bool {
     })
 }
 
-fn observation_matches(
+pub(crate) fn observation_matches(
     transition: &ProtocolTransition,
     node: &str,
     role: &str,
@@ -377,7 +395,7 @@ fn observation_matches(
         && outcome.is_none_or(|expected| transition.compensation_outcome() == Some(expected))
 }
 
-fn native_prefix_step(
+pub(crate) fn native_prefix_step(
     system: &ProtocolSystem<'_, Sc>,
     transition: &ProtocolTransition,
     next: &ProtocolState<Sc>,
@@ -389,6 +407,9 @@ fn native_prefix_step(
         "transition": fsl_replay::shared_wire::protocol_transition_wire(transition)?,
         "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
     });
+    if let Some(summary) = transition.finished_recovery_summary() {
+        step["recovery_summary"] = json!(summary);
+    }
     if let Some(send) = transition.send_record() {
         step["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(send)?;
     }

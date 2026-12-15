@@ -76,6 +76,8 @@ pub enum ProtocolEvent {
         row: RecordingObligation,
         /// Whether the row is final.
         settled: bool,
+        /// False for a typed publication-rank update with unchanged wire evidence.
+        wire_changed: bool,
     },
     /// The retention limit settled the stream `incomplete`.
     Limit {
@@ -136,6 +138,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
     ///
     /// # Errors
     /// [`RecordingRefusal`] for this record.
+    #[implements("FR-895-AC-66", "FR-644-AC-27")]
     pub fn step(&mut self, record: ProtocolRecord) -> Result<Vec<ProtocolEvent>, RecordingRefusal> {
         let record = match record {
             ProtocolRecord::Observation {
@@ -155,7 +158,15 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
             .step(record)?
             .into_iter()
             .map(|event| match event {
-                SessionEvent::Row { row, settled } => ProtocolEvent::Row { row, settled },
+                SessionEvent::Row {
+                    row,
+                    settled,
+                    wire_changed,
+                } => ProtocolEvent::Row {
+                    row,
+                    settled,
+                    wire_changed,
+                },
                 SessionEvent::Limit { limit } => ProtocolEvent::Limit { limit },
             })
             .collect())

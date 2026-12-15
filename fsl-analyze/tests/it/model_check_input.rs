@@ -269,6 +269,12 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
 }
 
 mod mutation;
+mod timed_atomic_families;
+mod timed_bound_slots;
+mod timed_family_carrier;
+mod timed_forms;
+mod timed_invariants;
+mod timed_parameters;
 
 /// Dense delay tables preserve the original clock identities and exact valuations.
 #[trace("FR-940-AC-6")]
@@ -392,18 +398,25 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     assert_eq!(source_delayed.clocks(), bytes_delayed.clocks());
     // Evaluation's table holds the source-free reference of the package
     // reader's time source; spans and nominal nodes stay on the reader's.
-    let package_world = bare.world().expect("the package world");
-    let selections = fsl_package::AnalysisView::model_selections(&bare);
-    let state = fsl_semantics::model::state::StateModel::new(
-        fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
-        package_world.types(),
-        request.packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the package state model");
-    let (_, read_sources) = bare
-        .direct_dense_tables(&state)
-        .expect("the admitted dense tables");
+    let (_, read_sources) = {
+        let caller_cancel = filament_exact::Cancel::new();
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+            None,
+            &caller_cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "timed-model-input",
+            },
+        );
+        bare.direct_dense_tables(
+            input.refinement_model(),
+            input.input().operations,
+            input.timed_model_nodes(),
+            input.timed_model_keys(),
+            &mut preparation,
+        )
+    }
+    .expect("the admitted dense tables");
     assert_eq!(input.input().time_sources[0], read_sources[0].checked_ref());
     assert_eq!(
         read_sources[0].span,
@@ -514,18 +527,25 @@ fn package_direct_dense_reader_reads_derived_units_and_timed_guards() {
         assert_eq!(source.model().guards().len(), 1);
         assert_eq!(bytes.model().guards().len(), 1);
         // The reader's time source is the checker's.
-        let package_world = bare.world().expect("the package world");
-        let selections = fsl_package::AnalysisView::model_selections(&bare);
-        let state = fsl_semantics::model::state::StateModel::new(
-            fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
-            package_world.types(),
-            request.packages,
-            ModelNormalizationLimits::default(),
-        )
-        .expect("the package state model");
-        let (_, read_sources) = bare
-            .direct_dense_tables(&state)
-            .expect("the derived unit's dense tables");
+        let (_, read_sources) = {
+            let cancel = filament_exact::Cancel::new();
+            let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+                None,
+                &cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "timed-model-input",
+                },
+            );
+            bare.direct_dense_tables(
+                input.refinement_model(),
+                input.input().operations,
+                input.timed_model_nodes(),
+                input.timed_model_keys(),
+                &mut preparation,
+            )
+            .expect("the derived unit's dense tables")
+        };
         let original = &world.package.checker_record().time_sources()[0];
         // The checker's time source; only its model name differs, the source
         // alias `M` against the package identity the package route names.
@@ -589,48 +609,127 @@ fn package_direct_dense_reader_reads_derived_units_and_timed_guards() {
     }
 }
 
-/// An implementation boundary the reader keeps for now: a clock inside a
-/// collection slot is a timed form the direct dense reader does not
-/// reconstruct (`direct_dense_model` returns no model), so it publishes no
-/// partial table and names the timed model root. QSL-4664 tracks lifting it
-/// (FR-230 clock collections, route parity).
+/// Clock fields are represented by timed places, while terminal self uses
+/// the authenticated object declaration rather than a data-only projection.
+#[trace("FR-940-AC-75")]
 #[test]
-fn package_dense_reader_refuses_a_clock_collection_until_qsl_4664() {
-    use filament_contract_model::{CheckedNodeKind, TimedModelForm};
-    let world = crate::timed_world::world_holding(
-        &crate::timed_world::timers_document(1, &[("send", &[])]),
+fn a_clockful_terminal_package_reaches_model_admission() {
+    use fsl_eval::simulation::model::{TerminalClass, TimedSystem};
+
+    let world = crate::timed_world::world(
+        &crate::timed_world::document(&["x"], &[]),
         "",
-        DIRECT_DENSE,
-        &serde_json::json!({"ts": {"sequence": []}}),
+        &format!("{DIRECT_DENSE}terminal Done using v on M when {{ true }};\n"),
     );
     let request = world.request();
-    let handoff = direct_handoff(&world);
-    let bare = bare(&handoff);
-    let read = PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default());
-    let Err(fsl_eval::simulation::model::PendingPackageForm::Form {
-        form: fsl_package::UnreadModelForm::TimedModel,
-        node,
-    }) = &read
-    else {
-        panic!(
-            "a clock in a collection slot is not read: {:?}",
-            read.as_ref().err()
-        );
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("the original source operation emits its checked package");
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        request.packages,
+        V2ReadLimits::fixture(),
+    )
+    .expect("strictly admit emitted bytes");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("authentic identities");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("authentic equality");
+    let handoff = Handoff {
+        admitted,
+        identities,
+        equality,
     };
-    assert_eq!(
-        handoff.admitted.node_kind(node),
-        Some(CheckedNodeKind::TimedModel(TimedModelForm::Model)),
-        "the refusal names the timed model root, with no partial table"
-    );
-    assert!(
-        PackageModelInput::of_timed_trace(
-            &bare,
-            request.packages,
-            ModelNormalizationLimits::default()
-        )
-        .is_ok(),
-        "supplied timed traces preserve their wider admitted model boundary"
-    );
+    let bare = bare(&handoff);
+    let input = PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
+        .expect("clockful terminal input admits");
+    let mut package_request = request;
+    package_request.input = input.input();
+    let package = ModelSystem::new(package_request).expect("package model system");
+    let source = world.system();
+    for (system, model) in [(&source, "M"), (&package, "test/timed")] {
+        let timed = TimedSystem::new(system, model).expect("clockful timed subject");
+        assert_eq!(timed.places().len(), 1);
+        let initial = system.try_initial().expect("initial domain");
+        assert_eq!(initial.len(), 1);
+        assert_eq!(
+            system
+                .terminal_class(&initial[0], false)
+                .expect("terminal classification"),
+            TerminalClass::Intended
+        );
+    }
+}
+
+/// Empty and live bounded Timer slots retain the same timed state on both routes.
+#[trace("FR-940-AC-78")]
+#[test]
+fn package_dense_reader_preserves_empty_and_live_clock_collection_slots() {
+    use filament_exact::{Integer, Rational};
+    use fsl_eval::simulation::model::TimedSystem;
+    for live in [false, true] {
+        let elements = if live {
+            serde_json::json!([{"record": {"type": crate::timed_world::ident("Timer"), "fields": {"n": {"integer": "0"}}}}])
+        } else {
+            serde_json::json!([])
+        };
+        let world = crate::timed_world::world_holding(
+            &crate::timed_world::timers_document(1, &[("send", &[])]),
+            "",
+            DIRECT_DENSE,
+            &serde_json::json!({"ts": {"sequence": elements}}),
+        );
+        let handoff = direct_handoff(&world);
+        let bare = bare(&handoff);
+        let mut request = world.request();
+        let input =
+            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
+                .expect("the bounded slot model is admitted");
+        request.input = input.input();
+        let package = ModelSystem::new(request).expect("package system");
+        let source = world.system();
+        let source = TimedSystem::new(&source, "M").expect("source timed");
+        let package = TimedSystem::new(&package, "test/timed").expect("package timed");
+        assert_eq!(source.places().len(), 1);
+        assert_eq!(
+            source.clock_place_identity(0),
+            package.clock_place_identity(0)
+        );
+        let outcomes = [&source, &package].map(|timed| {
+            let initial = timed.initial().expect("initial slot state");
+            assert_eq!(initial.len(), 1);
+            let next = timed
+                .delay(&initial[0], &Rational::from_integer(Integer::from(1_i64)))
+                .expect("delay check")
+                .expect("unrestricted delay");
+            assert_eq!(
+                timed
+                    .places()
+                    .iter()
+                    .filter(|place| timed.live(place, next.discrete()))
+                    .count(),
+                usize::from(live)
+            );
+            if live {
+                assert_eq!(
+                    next.clocks().values(),
+                    &[Rational::from_integer(Integer::from(1_i64))]
+                );
+            }
+            timed.state_key(&next).expect("canonical delayed state")
+        });
+        assert_eq!(outcomes[0], outcomes[1], "live slot: {live}");
+    }
 }
 
 /// Real analyze model items select the timed engine on both intake routes.

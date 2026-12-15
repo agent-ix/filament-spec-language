@@ -23,10 +23,14 @@ use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, Re
 use fsl_foundation::serde_object::Object;
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
+use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 use crate::replay_request::RequestDefect;
 use deadline::with_deadline;
+pub(super) use input_refusal::package_input_refusal;
+pub(super) use input_refusal::preparation_cause;
+mod input_refusal;
 use execution::normalize_then_bind;
 
 use super::limits::CommandLimits;
@@ -386,6 +390,7 @@ pub struct AnalyzeInput {
     compile: wire::CompileRequest,
     /// The supplied documents, each under its own identity.
     pub documents: DocumentProvision,
+    population_paths: PopulationPaths,
     /// The request's default model subject.
     pub subject: SubjectSelection,
     /// The request's `memory` member (FSL FR-1033, FR-219), also carried by
@@ -584,6 +589,7 @@ fn run_package_with<R>(
         .map_err(dependency_join_cause)?;
     let RunMembers {
         documents,
+        population_paths: _,
         mut subject,
         limits,
         invocation,
@@ -687,94 +693,6 @@ pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunC
         PackageRunError::Composition { node, refusal } => {
             package_composition_cause(&node, &refusal)
         }
-    }
-}
-
-/// Retain the original admission, limit or invariant class of an input that
-/// could not rebuild from the admitted package.
-#[implements("FR-1044-AC-16")]
-fn package_input_refusal(
-    refusal: fsl_eval::simulation::model::PendingPackageForm,
-    package: &str,
-) -> RunCause {
-    use fsl_eval::simulation::model::PendingPackageForm;
-    let message = refusal.to_string();
-    match refusal {
-        PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
-            fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
-        )),
-        PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
-            let failure = match failure {
-                fsl_package::BareSelectionFailure::NativeJoin(failure) => {
-                    return native_join_cause(failure);
-                }
-                failure => failure,
-            };
-            let (code, cause) = match failure.into_view(package) {
-                Ok(view) => {
-                    let (code, cause) = view.catalog();
-                    (
-                        fsl_foundation::Code::from_code(code)
-                            .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
-                        cause,
-                    )
-                }
-                Err(fsl_package::SlotSelectionFailure::Fault(fault)) => {
-                    let catalog = fault.catalog_code();
-                    (fsl_foundation::Code::RuntimeInvariant, catalog.cause())
-                }
-                Err(
-                    fsl_package::SlotSelectionFailure::MissingNode(_)
-                    | fsl_package::SlotSelectionFailure::MalformedNode(_)
-                    | fsl_package::SlotSelectionFailure::MissingMember { .. },
-                ) => (
-                    fsl_foundation::Code::RuntimeInvariant,
-                    "established-invariant-broken",
-                ),
-            };
-            RunCause::AnalyzePackage {
-                code,
-                cause: Some(cause.to_owned()),
-                pointer: None,
-                message,
-            }
-        }
-        PendingPackageForm::Operations(failure) => {
-            let catalog = failure
-                .errors()
-                .first()
-                .map(|error| error.cause.catalog_code());
-            RunCause::AnalyzePackage {
-                code: catalog
-                    .and_then(|catalog| fsl_foundation::Code::from_code(catalog.code()))
-                    .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
-                cause: catalog.map(|catalog| catalog.cause().to_owned()),
-                pointer: None,
-                message,
-            }
-        }
-        PendingPackageForm::Form { form, node } => RunCause::AnalyzeNotYetImplemented {
-            member: "package",
-            detail: format!(
-                ": the {} form at {node:?} has no package form yet",
-                form.name()
-            ),
-            locus: None,
-        },
-        PendingPackageForm::MultipleTimedPreconditions { node, count } => {
-            RunCause::AnalyzeAmbiguousTimedPrecondition { node, count }
-        }
-        PendingPackageForm::MultipleTimedPostconditions { node, count } => {
-            RunCause::AnalyzeAmbiguousTimedPostcondition { node, count }
-        }
-        refusal @ (PendingPackageForm::ProbabilisticNodes(_)
-        | PendingPackageForm::Probabilistic(_)
-        | PendingPackageForm::SourceModel(_)) => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::RuntimeInvariant,
-            cause: Some("established-invariant-broken".to_owned()),
-            pointer: None,
-            message: refusal.to_string(),
-        },
     }
 }
 
@@ -1100,6 +1018,7 @@ mod package_intake_tests {
 #[implements("FR-636-AC-10")]
 #[implements("FR-636-AC-11")]
 #[implements("FR-964-AC-5", "FR-964-AC-6")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 fn read<'d>(
     directory: &'d Path,
     bytes: &[u8],
@@ -1170,6 +1089,7 @@ fn read<'d>(
     require_native_header(source.source())?;
     let RunMembers {
         documents,
+        population_paths,
         mut subject,
         limits,
         invocation,
@@ -1198,6 +1118,7 @@ fn read<'d>(
             source,
             compile,
             documents,
+            population_paths,
             subject,
             memory,
             items: request.items,
@@ -1988,6 +1909,7 @@ mod engine_selection_tests {
 )]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 #[implements("FR-964-AC-5")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 fn run_input_with<R>(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -2009,6 +1931,7 @@ fn run_input_with<R>(
         source,
         compile,
         documents,
+        population_paths,
         subject,
         memory,
         items,
@@ -2025,6 +1948,7 @@ fn run_input_with<R>(
     let routed = RoutedItems {
         request,
         documents,
+        population_paths,
         subject,
         memory,
         items,
@@ -2083,6 +2007,8 @@ fn run_input_with<R>(
 pub(super) struct RoutedItems {
     /// The supplied documents, each under its own identity.
     pub documents: DocumentProvision,
+    /// Original file spellings for finite population admission diagnostics.
+    pub population_paths: PopulationPaths,
     /// The request's default model subject.
     pub subject: SubjectSelection,
     /// The request's `memory` member (FSL FR-1033, FR-219).
@@ -2759,6 +2685,7 @@ fn source_protocol_control_ordinals(
 #[implements("FR-620-AC-22")]
 #[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-940-AC-65")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -2844,7 +2771,7 @@ fn with_settled_items<'u, R>(
             pointer: None,
             message: ambiguity.to_string(),
         })?;
-    let resolved = resolve_items_with_protocol_ordinals(
+    let mut resolved = resolve_items_with_protocol_ordinals(
         package,
         &routed.subject,
         routed.items.as_deref(),
@@ -2854,6 +2781,19 @@ fn with_settled_items<'u, R>(
         &routed.limits,
         &protocol_ordinals,
     );
+    for item in &mut resolved {
+        if let ResolvedItem::Claim(claim) = item {
+            if let Some(fsl_analyze::analyze::ItemForm::FiniteHyper(form)) = &mut claim.item.form {
+                form.population_path = claim
+                    .item
+                    .options
+                    .traces
+                    .as_ref()
+                    .and_then(|reference| routed.population_paths.get(reference))
+                    .cloned();
+            }
+        }
+    }
     routed
         .limits
         .engines
@@ -2874,6 +2814,7 @@ fn with_settled_items<'u, R>(
         ),
         ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
+        | ResolvedItem::SettledClaim { .. }
         | ResolvedItem::Settled { .. } => false,
     });
     if requires_function_target && routed.invocation.is_none() {
@@ -3267,6 +3208,7 @@ fn check_memory_using(
 /// model subject and the limits every item of the run shares.
 struct RunMembers {
     documents: DocumentProvision,
+    population_paths: PopulationPaths,
     subject: SubjectSelection,
     limits: AnalyzeLimits,
     invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
@@ -3280,12 +3222,14 @@ struct RunMembers {
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
     caller: &CommandLimits,
 ) -> Result<RunMembers> {
-    let documents = read_documents(intake, &request.documents, request.items.as_deref())?;
+    let (documents, population_paths) =
+        read_documents(intake, &request.documents, request.items.as_deref())?;
     let mut limits = analyze_limits(&request.limits, request.deadline_ms);
     caller.apply_to_analyze(&mut limits);
     limits.diagnostics = request
@@ -3300,6 +3244,7 @@ fn read_run_members(
     }
     Ok(RunMembers {
         documents,
+        population_paths,
         subject,
         limits,
         invocation: request.invocation_document_ref()?,
@@ -3453,18 +3398,27 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
     Ok(())
 }
 
+type PopulationPaths = std::collections::BTreeMap<DocumentRef, std::sync::Arc<str>>;
+
 /// Read the supplied `documents` through `intake`, each under its declared
 /// or stated identity (FR-821), and refuse an item `trace` or `recording`
 /// naming no provisioned document (FR-636). Invocation documents retain
 /// their four-label identity in the bytes while the document provision uses
 /// its authority/identity key.
 #[implements("FR-620-AC-17", "FR-071-AC-33")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 pub(super) fn read_documents(
     intake: &mut super::Intake<'_>,
     selections: &[wire::DocumentFileSelection],
     items: Option<&[ItemSelection]>,
-) -> Result<DocumentProvision> {
+) -> Result<(DocumentProvision, PopulationPaths)> {
     let mut documents = DocumentProvision::new();
+    let populations: std::collections::BTreeSet<_> = items
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| item.traces.as_ref().map(|traces| traces.reference()))
+        .collect();
+    let mut population_paths = PopulationPaths::new();
     let mut recording_documents = std::collections::BTreeSet::new();
     let selected =
         fsl_analyze::analyze::document::effect_decision::selections(items.unwrap_or_default())
@@ -3581,6 +3535,9 @@ pub(super) fn read_documents(
         {
             recording_documents.insert((reference.authority.clone(), reference.identity.clone()));
         }
+        if populations.contains(&reference) {
+            population_paths.insert(reference.clone(), document.file.as_str().into());
+        }
         if documents.insert(reference, bytes).is_some() {
             return Err(invalid(
                 &format!("/documents/{position}"),
@@ -3635,7 +3592,7 @@ pub(super) fn read_documents(
             ));
         }
     }
-    Ok(documents)
+    Ok((documents, population_paths))
 }
 
 /// Why a provisioned document's own `identity` member does not read.

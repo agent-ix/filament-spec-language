@@ -84,7 +84,7 @@ macro_rules! settings {
             /// The published default FR-255's tables give the setting, or
             /// `None` for a row whose value the caller must supply.
             #[must_use]
-            #[implements("FR-255-AC-6", "FR-255-AC-27")]
+            #[implements("FR-255-AC-6", "FR-255-AC-15", "FR-255-AC-27")]
             pub const fn default_bound(self) -> Option<u64> {
                 match self {
                     $(Self::$variant => $default,)+
@@ -95,6 +95,8 @@ macro_rules! settings {
 }
 
 settings! {
+    ExtractionSourceBytes => "extraction.source_bytes", "S0", InputBytes, Some(1_048_576);
+    ExtractionLines => "extraction.lines", "S0", LineCount, Some(4096);
     S1InputBytes => "s1.input_bytes", "S1", InputBytes, Some(1_048_576);
     S1Tokens => "s1.tokens", "S1", TokenCount, Some(100_000);
     S1Nodes => "s1.nodes", "S1", NodeCount, Some(50_000);
@@ -155,7 +157,7 @@ settings! {
     I2Edges => "i2.edges", "I2 v2 reader", EdgeCount, Some(100_000);
     I2Occurrences => "i2.occurrences", "I2 v2 reader", OccurrenceCount, Some(100_000);
     I2Diagnostics => "i2.diagnostics", "I2 v2 reader", DiagnosticCount, Some(10_000);
-    I2WorkUnits => "i2.work_units", "I2 v2 reader", WorkBudget, Some(1_000_000);
+    I2WorkUnits => "i2.work_units", "I2 v2 reader", WorkBudget, Some(16_777_216);
     I2NativeJoinStorage => "i2.native_join_storage", "I2 v2 reader native identity join", LogicalStorage, Some(16_777_216);
     I2ReadStorageBytes => "i2.read_storage_bytes", "I2 v2 strict read", InputBytes, Some(DEFAULT_I2_READ_STORAGE_BYTES);
     EmitOutputBytes => "emit.output_bytes", "E4 emit", InputBytes, Some(16_777_216);
@@ -626,6 +628,7 @@ pub fn parse_operands<'a>(
 mod tests {
     use super::{parse_operands, AccountingSetting, Setting, SettingName, UsageCause};
     use alloc::vec;
+    use ix_trace_rs::trace;
 
     #[test]
     fn names_are_distinct_and_round_trip() {
@@ -662,10 +665,12 @@ mod tests {
             .all(|setting| !setting.name().starts_with("accounting.")));
     }
 
-    #[ix_trace_rs::trace("FR-255-AC-6")]
+    #[trace("FR-255-AC-6", "FR-255-AC-15")]
     #[test]
     fn every_row_defaults_to_the_value_fr_255_tabulates() {
         const TABLE: &[(&str, Option<u64>)] = &[
+            ("extraction.source_bytes", Some(1048576)),
+            ("extraction.lines", Some(4096)),
             ("s1.input_bytes", Some(1048576)),
             ("s1.tokens", Some(100000)),
             ("s1.nodes", Some(50000)),
@@ -728,7 +733,7 @@ mod tests {
             ("i2.edges", Some(100000)),
             ("i2.occurrences", Some(100000)),
             ("i2.diagnostics", Some(10000)),
-            ("i2.work_units", Some(1000000)),
+            ("i2.work_units", Some(16777216)),
             ("i2.native_join_storage", Some(16777216)),
             ("i2.read_storage_bytes", Some(16777216)),
             ("emit.output_bytes", Some(16777216)),

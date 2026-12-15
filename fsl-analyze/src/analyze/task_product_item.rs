@@ -31,7 +31,6 @@
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_checked::model::task::ScheduleClaim;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
@@ -268,41 +267,97 @@ pub struct TaskProductReport {
         Option<Box<fsl_replay::TemporalCounterexample<TaskProductTransition>>>,
 }
 
-/// Build EN-6's task-product item when `claim` names a release-backed
+/// Build EN-6's task-product item when the item's claim names a release-backed
 /// schedulability claim. `None` means the checked task set has no releases.
-#[implements("FR-940-AC-61", "FR-286-AC-31")]
+#[implements("FR-940-AC-61", "FR-286-AC-31", "FR-940-AC-67", "FR-940-AC-76")]
 #[implements("FR-237-AC-16")]
 pub(super) fn item<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
     limits: super::AnalyzeLimits,
-    options: &super::ItemOptions,
-    claim: &'a OccurrenceKey,
-    index: RequestIndex,
+    item: &'a super::request::ClaimItem,
+    cancel: &filament_exact::Cancel,
 ) -> Option<AnalyzeItem<'a>> {
-    let task_sets = analysis.package.checked().task_sets();
-    let checked_claim = task_sets.claims().iter().find(|checked| {
-        matches!(checked.claim(), ScheduleClaim::Schedulable(_))
-            && fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim)
-    })?;
-    let task_set = task_sets.task_set_of(checked_claim)?;
-    let releases: Vec<_> = task_sets
-        .releases()
-        .iter()
-        .filter(|release| release.task_set() == task_set.name())
-        .collect();
-    let first_release = releases.first()?;
+    prepared_item(
+        super::request::simulation(&analysis.model, binding, &limits),
+        limits,
+        &item.options,
+        &item.claim,
+        item.request_index,
+        cancel,
+    )
+}
+
+/// Run the task product over the selected input's original model owners.
+#[implements("FR-940-AC-76", "FR-940-AC-67")]
+pub(super) fn prepared_item<'a>(
+    simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+    limits: super::AnalyzeLimits,
+    options: &super::ItemOptions,
+    claim: &OccurrenceKey,
+    index: RequestIndex,
+    cancel: &filament_exact::Cancel,
+) -> Option<AnalyzeItem<'a>> {
+    let selected = {
+        let (shared, _) = simulation.input.reference_budget()?;
+        let mut budget = match shared.lock() {
+            Ok(budget) => budget,
+            Err(_) => {
+                return Some(AnalyzeItem::new_with_output_admission(
+                    index,
+                    Capability::Schedulability,
+                    Some(DeclarationFamily::RealTime),
+                    Mode::Bounded,
+                    crate::zone_check::manifest::BACKEND_ID,
+                    move |_, _, _, _, _| Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                ))
+            }
+        };
+        let mut context = fsl_package::input_preparation::InputPreparation::new(
+            Some(&mut *budget),
+            cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "task-product-selection",
+            },
+        );
+        match simulation
+            .input
+            .prepare_task_occurrence(claim, &mut context)
+        {
+            Ok(selected) => selected?,
+            Err(original) => {
+                return Some(AnalyzeItem::new_with_output_admission(
+                    index,
+                    Capability::Schedulability,
+                    Some(DeclarationFamily::RealTime),
+                    Mode::Bounded,
+                    crate::zone_check::manifest::BACKEND_ID,
+                    move |_, _, _, _, _| {
+                        Ok(EngineReport::Refused(super::items::preparation_refusal(
+                            &original,
+                        )))
+                    },
+                ))
+            }
+        }
+    };
+    prepared_item_selected(simulation, limits, options, claim, index, selected)
+}
+
+/// Borrow only the original premises already selected by the shared frontend.
+#[implements("FR-940-AC-76", "FR-940-AC-67")]
+pub(super) fn prepared_item_selected<'a>(
+    simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+    limits: super::AnalyzeLimits,
+    options: &super::ItemOptions,
+    claim: &OccurrenceKey,
+    index: RequestIndex,
+    selected: fsl_eval::simulation::model::TaskProductSelection<'a>,
+) -> Option<AnalyzeItem<'a>> {
+    let (_task_sets, checked_claim, _task_set, first_release) = selected;
     let model = first_release.operation().model();
     let package = &first_release.operation().key().package;
-    if releases.iter().any(|release| {
-        release.operation().model() != model || &release.operation().key().package != package
-    }) {
-        return None;
-    }
-    let model = model.to_owned();
-    let package = package.to_owned();
-    let claim_name = checked_claim.name();
-    let checked_claim: &'a filament_checked::model::task::CheckedScheduleClaim = checked_claim;
     let claim = claim.clone();
     let max_work = options.max_task_product_work;
     let bounds = bounds(limits.engines, options);
@@ -315,7 +370,7 @@ pub(super) fn item<'a>(
         move |cancel, _engine, _claim, _diagnostic, output_admission| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
-                let simulation = super::request::simulation(&analysis.model, binding, &limits);
+                let simulation = simulation.clone();
                 let Some(replay_subject) = fsl_replay::checked_subject(&simulation, Vec::new())
                 else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
@@ -323,19 +378,24 @@ pub(super) fn item<'a>(
                 let certificate_simulation = simulation.clone();
                 let system = match fsl_eval::simulation::model::ModelSystem::new(simulation) {
                     Ok(system) => system,
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    Err(failure) => {
+                        return EngineReport::Refused(super::items::admission(&failure))
+                    }
                 };
                 let timed = match fsl_eval::simulation::model::TimedSystem::in_package(
                     &system, &model, &package,
                 ) {
                     Ok(timed) => timed,
+                    Err(refusal) => {
+                        return EngineReport::Refused(super::timed_item::subject_refusal(&refusal))
+                    }
+                };
+                let product = match fsl_eval::simulation::model::TaskProductSystem::from_selection(
+                    timed, selected,
+                ) {
+                    Ok(product) => product,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
-                let product =
-                    match fsl_eval::simulation::model::TaskProductSystem::new(timed, claim_name) {
-                        Ok(product) => product,
-                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-                    };
                 // The concrete search first: `max_task_product_work` bounds it and
                 // only it refutes, so a refutable set never waits on the symbolic
                 // pass's far larger quotient. The pass runs only for a search that

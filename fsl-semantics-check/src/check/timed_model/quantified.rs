@@ -23,6 +23,7 @@ use fsl_forms::{
 };
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::reading::free_occurrences;
 use super::{
@@ -129,6 +130,7 @@ pub(super) fn bodies(
 /// declared maximum the read is the family of the entries indexed by size,
 /// a [`DataLiteral::Family`] whose body is read once at
 /// [`ClockSlotRef::Family`].
+#[implements("FR-230-AC-70")]
 pub(super) fn read(
     located: &Located<'_>,
     id: ExprId,
@@ -160,6 +162,7 @@ pub(super) fn read(
             budget,
         )?;
         let family = Rc::new(FamilyDraft {
+            binder: quantifier.binder.to_owned(),
             forall: quantifier.query == BinderQuery::Forall,
             path: quantifier.path.clone(),
             positive,

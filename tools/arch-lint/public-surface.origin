@@ -1855,6 +1855,8 @@ origin	fsl-command	field	command::RunError::sources
 origin	fsl-command	field	command::RunExecution::backend
 origin	fsl-command	field	command::RunExecution::implementations
 origin	fsl-command	field	command::RunRequest::execution
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+origin	fsl-command	field	command::RunRequest::execution_cancel
 origin	fsl-command	field	command::RunRequest::negotiate
 origin	fsl-command	field	command::RunRequest::path
 origin	fsl-command	field	command::RunResult::exit_code
@@ -2054,6 +2056,8 @@ origin	fsl-command	function	command::check_fences
 origin	fsl-command	function	command::check_outcome
 origin	fsl-command	function	command::execute_package_run
 origin	fsl-command	function	command::execute_tl_lowering
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+origin	fsl-command	function	command::execution::preflight_execution
 origin	fsl-command	function	command::flow::analyze_flow_report
 origin	fsl-command	function	command::generate::generate
 origin	fsl-command	function	command::generate::generate_bytes
@@ -2128,6 +2132,8 @@ origin	fsl-command	method	command::analyze::persisted::AnalyzeReadContext::selec
 origin	fsl-command	method	command::analyze::persisted::AnalyzeReadContext::validate_fresh
 origin	fsl-command	method	command::analyze::persisted::AnalyzeValue::document
 origin	fsl-command	method	command::analyze::persisted::AnalyzeValue::facts
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+origin	fsl-command	method	command::execution::LinkedExecution::execution
 origin	fsl-command	method	command::generate::GenerateAdmittedInputs::package_mut
 origin	fsl-command	method	command::generate::GenerateClaimContext::occurrence
 origin	fsl-command	method	command::generate::GenerateDispositionDiagnostic::new
@@ -2333,6 +2339,8 @@ origin	fsl-command	struct	command::analyze::persisted::AnalyzeFacts
 origin	fsl-command	struct	command::analyze::persisted::AnalyzeReadContext
 origin	fsl-command	struct	command::analyze::persisted::AnalyzeReadLimits
 origin	fsl-command	struct	command::analyze::persisted::AnalyzeValue
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+origin	fsl-command	struct	command::execution::LinkedExecution
 origin	fsl-command	struct	command::generate::GenerateAdmissionError
 origin	fsl-command	struct	command::generate::GenerateClaimContext
 origin	fsl-command	struct	command::generate::GenerateDispositionDiagnostic
@@ -20714,3 +20722,24 @@ origin	fsl-replay-certificate-check	reexport	model_check::replay::ModelTraceRefu
 origin	fsl-analyze	function	model_check::graph_settlement::settle_state_graph_run
 # QSL-4555; coordinator 170d7281 group 2b -> 1; fsl-analyze/src/analyze/items.rs:1650
 origin	fsl-replay-settle	field	settle::zone_check::TimedRefinementProofData::max_clocks
+# QSL-4485 external-boundary registration, coordinator ruling a16cd121-da62-4f13-b013-7f7c069da637.
+# Test: authoring_lifecycle::one_host_lifecycle_drives_the_registered_authoring_boundary.
+# host: none yet; see QSL-4487
+origin	filament-spec-language	enum	complete::editor::DocumentFailure
+origin	filament-spec-language	enum	complete::editor::DocumentResult
+origin	filament-spec-language	field	complete::editor::DocumentBinding::revision
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::apply_format
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::edit
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::open
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::receive
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::request
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::text
+origin	filament-spec-language	struct	complete::editor::AuthoringDocument
+origin	filament-spec-language	struct	complete::editor::DocumentAnswer
+origin	filament-spec-language	struct	complete::editor::DocumentRequest
+origin	filament-spec-language	struct	complete::editor::DocumentRevision
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::Compiler
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::Cst
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::FormatCandidate
+origin	filament-spec-language	variant	complete::editor::DocumentResult::Current
+origin	filament-spec-language	variant	complete::editor::DocumentResult::Stale

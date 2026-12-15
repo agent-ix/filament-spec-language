@@ -62,12 +62,13 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::BOUND_POSITIONS;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::certificate::simulation::vocabulary::CertifiedPosition;
+use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, Taken};
 use fsl_replay_base::certificate::zone_certificate::vocabulary::{RefinementPart, SilentMove};
 use fsl_replay_base::model_check::counterexample::refinement::RefinementFailure;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, TemporalCounterexample, UndefinedEvaluation,
 };
-use fsl_replay_base::refinement::failure::vocabulary::{CandidateStep, StepVerdict, Taken};
+use fsl_replay_base::refinement::failure::vocabulary::StepVerdict;
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 use fsl_replay_base::refinement::vocabulary::SubjectRefusal;
 use fsl_route::deadlock::ItemObligation;

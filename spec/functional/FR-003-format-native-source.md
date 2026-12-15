@@ -128,6 +128,64 @@ token:
 Formatting keeps meaning: checking the formatted source yields the same
 checked package identity as checking the original source.
 
+### Authoring boundary
+
+The higher `complete` authoring boundary serves FSpec FR-302 and FR-303
+without changing the layer-1 formatter's responsibility. It has one
+document owner, immutable retained requests, sealed answers and typed
+`Current`/`Stale` receipts. Every answer, including a refusal or cancellation,
+retains the full requested source, opaque revision and profile binding.
+Opening the same labels again and editing A to B to A issue distinct
+revision identities; neither labels nor content equality establish freshness.
+
+`AuthoringDocument::edit` takes a retained `DocumentRequest` as its expected
+origin and reads its private full binding. Issuing that request needs no
+processing or receipt: the owner can edit while its first analysis is still
+pending, then receive that answer as `Stale`. Mutation checks the request's
+owner lineage and revision, retaining its requested profile in the receipt.
+No binding accessor or additional public processing method is required.
+
+| Existing authoring operation | Origin custody |
+| --- | --- |
+| `request` | Captures the owner's immutable source/revision/profile before processing |
+| `edit(&DocumentRequest, ...)` | Checks that retained request's private binding at raw mutation |
+| `receive(DocumentAnswer<T>)` | Checks the sealed answer's binding before exposing its payload |
+| `apply_format(FormatResponse)` | Consumes and rechecks the sealed computed response at mutation |
+
+`analyze_document` and `format_document` accept only a retained
+`DocumentRequest`. The detached parsed-source/binding signatures retire.
+The owner parses supplied source through the existing lossless parser and
+checks valid syntax with the existing compiler and explicit model,
+dependency, profile, limits and cancellation inputs. Parser recoveries keep
+their exact diagnostics without creating a checked artifact. Compiler
+failures retain the complete `FrontEndFailure` owner type, including its
+refusal/limit payloads, cancellation and fault; this deliberately retains
+more than the inner `CompileRefusal` alone. Related and unlocated regions
+remain with their original source/dependency owners.
+
+Formatting reaches the same `fsl_cst::format::format_with_limits` function
+as the Driver's format operation, then checks original and candidate with
+the same explicit semantic inputs and limits. Equality compares package
+name and semantic graph after excluding moved `region`, `regions` and
+`span` members; it does not compare serialized package hashes. A candidate
+failure retains candidate bytes and candidate coordinates. No caller limit
+is widened for this comparison.
+
+The format response is sealed and move-only. The owner's `apply_format`
+consumes it and checks its private originating revision again at mutation.
+A same-length intervening raw edit cannot make the old computed replacement
+applicable by pairing it with a newer token. Raw user edits are a separate
+operation. A current format applies once, leaves all significant spellings
+and comments intact, and a second format makes no edits.
+
+| Intent | Owning criterion | Focused test |
+| --- | --- | --- |
+| Exact lossless CST source, recovery and changed/unchanged identity mapping | FSpec FR-302-AC-1/2/3 | `complete_cst` |
+| Authoring diagnostic/symbol parity after edits, including incomplete syntax | FSpec FR-303-AC-2 | `complete_editor`, `authoring_lifecycle` |
+| Same-document stale receipt and sealed format application | FSpec FR-303-AC-3, FR-001-AC-12 | `authoring_lifecycle::one_host_lifecycle_drives_the_registered_authoring_boundary` |
+| Located checker failures and preserved typed stops | FSpec FR-303-AC-2 | `authoring_lifecycle`, `error_producer_inputs::real_editor_requests_reach_revision_profile_and_cancellation_producers` |
+| Semantic formatting round trip and idempotence | FSpec FR-303-AC-1, FR-003-AC-9 | `authoring_lifecycle`, `complete_editor`, `formatter_identity` |
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

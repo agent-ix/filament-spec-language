@@ -33,10 +33,34 @@ trait ClauseDispositionWire: Sized {
     ) -> Result<Self, NativeRunResultError>;
 }
 
+/// Preserve the missing-name refusal and explain ordinary clause selection.
+#[implements("FR-710-AC-16")]
+fn missing_name_refusal(
+    name: &str,
+    selection: Option<&fsl_replay_spine::spine::ClauseRunSelection>,
+) -> RefusalRecord {
+    use fsl_replay_spine::spine::ClauseRunSelection;
+
+    let mut refusal = RefusalRecord::new(Code::MissingDeclaration.as_str(), Some("missing-name"))
+        .fields(BTreeMap::from([("name", name.to_owned())]));
+    if matches!(
+        selection,
+        Some(ClauseRunSelection::Clause(_) | ClauseRunSelection::ClauseWithPath { .. })
+    ) {
+        refusal.message = Some(format!(
+            "`{name}` names no unit state clause; only unit state clauses are selected by name \
+             (FR-366). For model type invariants, put \
+             {{\"value_invariants\":{{\"snapshot\":\"current\"}}}} in items.selections."
+        ));
+    }
+    refusal
+}
+
 impl ClauseDispositionWire for Disposition {
     #[implements("FR-531-AC-69")]
     #[implements("FR-267-AC-14")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-710-AC-16")]
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&fsl_replay_base::model_check::counterexample::ClauseRunCounterexample>,
@@ -86,10 +110,7 @@ impl ClauseDispositionWire for Disposition {
                 );
             }
             ClauseDisposition::MissingName { name } => {
-                result.refusal = Some(
-                    RefusalRecord::new(Code::MissingDeclaration.as_str(), Some("missing-name"))
-                        .fields(BTreeMap::from([("name", name.clone())])),
-                );
+                result.refusal = Some(missing_name_refusal(name, selection));
             }
             ClauseDisposition::NotAPredicate {
                 name,

@@ -40,7 +40,6 @@ pub(super) enum IdentityValue<'a> {
     Thread(&'a ThreadPath),
     Steps(&'a [PathStep]),
     Message(&'a MessageOccurrence),
-    Delivery(&'a DeliveryIdentity),
     Effect(&'a BusinessEffectOccurrence),
     Registration(&'a RegistrationKey),
     RegistrationParts(&'a str, &'a ThreadPath, u64),
@@ -110,7 +109,6 @@ impl IdentityValue<'_> {
             Self::Thread(value) => value.enc(),
             Self::Steps(steps) => Enc::Array(steps.iter().map(PathStep::enc).collect()),
             Self::Message(value) => value.enc(),
-            Self::Delivery(value) => value.enc(),
             Self::Effect(value) => value.enc(),
             Self::Registration(value) => value.enc(),
             Self::RegistrationParts(template, thread, ordinal) => {
@@ -193,7 +191,6 @@ impl IdentityValue<'_> {
                 writer.end_array()
             }
             Self::Message(value) => write_projected_admitted(value, writer, admission),
-            Self::Delivery(value) => write_projected_admitted(value, writer, admission),
             Self::Effect(value) => write_projected_admitted(value, writer, admission),
             Self::Registration(value) => write_projected_admitted(value, writer, admission),
             Self::RegistrationParts(template, thread, ordinal) => write_projected_admitted(
@@ -803,10 +800,7 @@ enum Members {
     /// No further member.
     Control,
     /// `record`: the bound record or payload.
-    Record {
-        record: Enc,
-        recovery_summary: Option<String>,
-    },
+    Record { record: Enc, count: Option<u64> },
     /// `channel` and `entry`, with the channel's qualified name and its
     /// protocol instance's ordinal that `channel` encodes.
     Channel {
@@ -837,13 +831,8 @@ enum Members {
         registration: RegistrationKey,
         record: Option<Enc>,
     },
-    /// A failed or timed-out attempt, with its dispatched application and
-    /// bound attempt record.
+    /// A failed or timed-out dispatch binds a record without an application.
     COutcome {
-        application: ModelTransition,
-        operation: String,
-        receiver: Enc,
-        arguments: Vec<Enc>,
         record: Enc,
         template: String,
         registration: RegistrationKey,
@@ -1091,7 +1080,9 @@ impl CarriedComponent {
     ) -> Result<Self, fsl_foundation::diagnostic::EncodingRefusal> {
         String::from_utf8(super::steps::jcs_with_identity(component, identity)?)
             .map(Self)
-            .map_err(|_| fsl_foundation::diagnostic::EncodingRefusal::NoEncoding("jcs-is-utf-8".to_owned()))
+            .map_err(|_| {
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding("jcs-is-utf-8".to_owned())
+            })
     }
 
     /// A component given as its canonical text, as a counterexample from
@@ -1142,6 +1133,7 @@ pub struct ProtocolTransition {
     thread: Option<ThreadPath>,
     node: Option<String>,
     members: Members,
+    recovery_summary: Option<String>,
     binder_record: Option<filament_exact::Value>,
     removed: Option<QueueEvent>,
     send_record: Option<SendRecord>,
@@ -1240,6 +1232,7 @@ impl ProtocolTransition {
             binder_record: None,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1276,6 +1269,7 @@ impl ProtocolTransition {
             binder_record: None,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1301,6 +1295,7 @@ impl ProtocolTransition {
             binder_record: None,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1337,6 +1332,7 @@ impl ProtocolTransition {
             binder_record,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1398,27 +1394,21 @@ impl ProtocolTransition {
         self
     }
 
+    #[implements("FR-894-AC-10")]
     pub(crate) fn identifying_message(mut self, message: MessageOccurrence) -> Self {
         self.message = Some(message);
-        if matches!(&self.members, Members::Record { .. }) {
-            self.members = Members::Control;
-        }
         self
     }
 
+    #[implements("FSpec-FR-426-AC-23")]
     pub(crate) fn identifying_delivery(mut self, delivery: DeliveryIdentity) -> Self {
         self.delivery = Some(delivery);
-        if matches!(&self.members, Members::Record { .. }) {
-            self.members = Members::Control;
-        }
         self
     }
 
+    #[implements("FR-894-AC-10")]
     pub(crate) fn identifying_business_effect(mut self, effect: BusinessEffectOccurrence) -> Self {
         self.business_effect = Some(effect);
-        if matches!(&self.members, Members::Record { .. }) {
-            self.members = Members::Control;
-        }
         self
     }
 
@@ -1471,6 +1461,7 @@ impl ProtocolTransition {
 
     /// A step of `kind` by `thread` at `node` that binds `record`: an
     /// `event`, `send`, `receive` or `finish`.
+    #[implements("FR-894-AC-10")]
     pub(crate) fn record(
         kind: StepKind,
         thread: ThreadPath,
@@ -1484,11 +1475,12 @@ impl ProtocolTransition {
             node: Some(node),
             members: Members::Record {
                 record,
-                recovery_summary: None,
+                count: None,
             },
             binder_record: Some(value),
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1504,6 +1496,7 @@ impl ProtocolTransition {
     }
 
     /// The root `finish` step and the instance recovery summary it closes.
+    #[implements("FSpec-FR-736-AC-3")]
     pub(crate) fn finish(
         thread: ThreadPath,
         node: String,
@@ -1512,13 +1505,7 @@ impl ProtocolTransition {
         recovery_summary: &str,
     ) -> Self {
         let mut transition = Self::record(StepKind::Finish, thread, node, record, value);
-        if let Members::Record {
-            recovery_summary: summary,
-            ..
-        } = &mut transition.members
-        {
-            *summary = Some(recovery_summary.to_owned());
-        }
+        transition.recovery_summary = Some(recovery_summary.to_owned());
         transition
     }
 
@@ -1538,6 +1525,7 @@ impl ProtocolTransition {
             binder_record: None,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1579,6 +1567,7 @@ impl ProtocolTransition {
             binder_record: None,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1616,6 +1605,7 @@ impl ProtocolTransition {
             binder_record,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1645,6 +1635,7 @@ impl ProtocolTransition {
             binder_record: None,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1661,13 +1652,11 @@ impl ProtocolTransition {
 
     /// A failed or timed-out compensation attempt, binding `record` but
     /// leaving the model state unchanged (ADR-027 ST-16, ST-17).
+    #[implements("FR-893-AC-6")]
     pub(crate) fn c_outcome(
         kind: StepKind,
         thread: ThreadPath,
         registration: RegistrationKey,
-        application: ModelTransition,
-        receiver: Enc,
-        arguments: Vec<Enc>,
         record: (Enc, filament_exact::Value),
     ) -> Self {
         debug_assert!(matches!(kind, StepKind::CFail | StepKind::CTimeout));
@@ -1676,10 +1665,6 @@ impl ProtocolTransition {
             thread: Some(thread),
             node: None,
             members: Members::COutcome {
-                operation: application.operation().to_owned(),
-                application,
-                receiver,
-                arguments,
                 record: record.0,
                 template: registration.template.clone(),
                 registration,
@@ -1687,6 +1672,7 @@ impl ProtocolTransition {
             binder_record: Some(record.1),
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1710,6 +1696,7 @@ impl ProtocolTransition {
             binder_record: None,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1745,11 +1732,12 @@ impl ProtocolTransition {
             node: None,
             members: Members::Record {
                 record,
-                recovery_summary: None,
+                count: None,
             },
             binder_record: None,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1784,6 +1772,7 @@ impl ProtocolTransition {
             binder_record: None,
             removed: None,
             send_record: None,
+            recovery_summary: None,
             memory: None,
             actor: None,
             visibility_reads: Vec::new(),
@@ -1830,7 +1819,11 @@ impl ProtocolTransition {
     }
 
     /// This `send` step, carrying its send record (PX-1).
+    #[implements("FSpec-FR-426-AC-19")]
     pub(crate) fn recording(mut self, record: SendRecord) -> Self {
+        if let Members::Record { count, .. } = &mut self.members {
+            *count = record.count();
+        }
         self.send_record = Some(record);
         self
     }
@@ -1911,12 +1904,12 @@ impl ProtocolTransition {
     /// The anchor the step's position is observed with (ADR-027 PB-2,
     /// ADR-025 MS-2): an attempt's operation anchor, a memory step's
     /// `memory` anchor naming it, and every other step's `protocol` anchor.
+    #[implements("FR-893-AC-6")]
     pub fn anchor(&self) -> PositionAnchor<'_> {
         match &self.members {
-            Members::Attempt { operation, .. }
-            | Members::Recommendation { operation, .. }
-            | Members::CAttempt { operation, .. }
-            | Members::COutcome { operation, .. } => PositionAnchor::Operation(operation),
+            Members::Attempt { operation, .. } | Members::CAttempt { operation, .. } => {
+                PositionAnchor::Operation(operation)
+            }
             Members::Memory { identity } => PositionAnchor::Memory(identity),
             Members::Channel { name, .. } => PositionAnchor::Protocol {
                 step: self.kind,
@@ -1924,6 +1917,8 @@ impl ProtocolTransition {
                 channel: Some(name),
             },
             Members::Control
+            | Members::Recommendation { .. }
+            | Members::COutcome { .. }
             | Members::Record { .. }
             | Members::Fence { .. }
             | Members::Role { .. }
@@ -2077,15 +2072,7 @@ impl ProtocolTransition {
     /// acquires a summary, and no record Boolean is classified here.
     #[implements("FSpec-FR-736-AC-3")]
     pub fn finished_recovery_summary(&self) -> Option<&str> {
-        if self.kind != StepKind::Finish {
-            return None;
-        }
-        match &self.members {
-            Members::Record {
-                recovery_summary, ..
-            } => recovery_summary.as_deref(),
-            _ => None,
-        }
+        self.recovery_summary.as_deref()
     }
 
     /// The owning thread's path; `None` for a channel or memory step.
@@ -2099,14 +2086,15 @@ impl ProtocolTransition {
         self.node.as_deref()
     }
 
-    /// For an `attempt`, `cattempt`, `cfail` or `ctimeout`, the FR-120
-    /// transition identity of the application it names (ADR-027 TS-3).
+    /// The FR-120 application identity carried by an `attempt` or `cattempt`.
+    #[implements("FR-893-AC-6")]
     pub fn application(&self) -> Option<&ModelTransition> {
         match &self.members {
-            Members::Attempt { application, .. }
-            | Members::CAttempt { application, .. }
-            | Members::COutcome { application, .. } => Some(application),
+            Members::Attempt { application, .. } | Members::CAttempt { application, .. } => {
+                Some(application)
+            }
             Members::Control
+            | Members::COutcome { .. }
             | Members::Recommendation { .. }
             | Members::Record { .. }
             | Members::Channel { .. }
@@ -2117,25 +2105,10 @@ impl ProtocolTransition {
         }
     }
 
-    /// The application the step applies: [`Self::application`] of an
-    /// `attempt` or a `cattempt`, the only steps FSpec FR-430 puts in the
-    /// operation's fairness classes. A `cfail` or `ctimeout` names an
-    /// application and applies nothing (FSpec FR-736).
+    /// The application that contributes to operation fairness (FSpec FR-430).
+    #[implements("FR-212-AC-5")]
     pub fn applied_application(&self) -> Option<&ModelTransition> {
-        match &self.members {
-            Members::Attempt { application, .. } | Members::CAttempt { application, .. } => {
-                Some(application)
-            }
-            Members::COutcome { .. }
-            | Members::Control
-            | Members::Recommendation { .. }
-            | Members::Record { .. }
-            | Members::Channel { .. }
-            | Members::Memory { .. }
-            | Members::Fence { .. }
-            | Members::Role { .. }
-            | Members::CEnd { .. } => None,
-        }
+        self.application()
     }
 
     /// The typed value carried by a bound `attempt` result, `event`, `send`,
@@ -2181,45 +2154,45 @@ impl ProtocolTransition {
     }
 }
 
-impl PartialEq for ProtocolTransition {
-    fn eq(&self, other: &Self) -> bool {
-        self.kind == other.kind
-            && self.thread == other.thread
-            && self.node == other.node
-            && self.members == other.members
-            && self.actor == other.actor
-            && self.message == other.message
-            && self.delivery == other.delivery
-            && self.business_effect == other.business_effect
+impl ProtocolTransition {
+    /// A duplicate retains the new copy for recording and cycle lifting.
+    /// Only a receive identifies the delivery in its transition.
+    #[implements("FSpec-FR-426-AC-23")]
+    fn received_delivery(&self) -> Option<&DeliveryIdentity> {
+        self.delivery
+            .as_ref()
+            .filter(|_| self.kind == StepKind::Receive)
     }
-}
 
-impl Eq for ProtocolTransition {}
-
-/// A total order consistent with equality: by kind, thread, node and the
-/// identity's members, so a step's send record and queue removal, which are
-/// not part of its identity, do not order it. It is not the canonical order
-/// of FR-101, which is the order of the identities' JCS bytes.
-impl Ord for ProtocolTransition {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    /// Structural order for Rust collections. FR-101 orders successors by JCS bytes.
+    #[implements("FR-894-AC-10")]
+    fn identity_members(&self) -> impl Ord + '_ {
         (
             self.kind,
             &self.thread,
             &self.node,
             &self.members,
+            self.actor.as_ref().map(|actor| &actor.object),
             &self.message,
-            &self.delivery,
+            self.received_delivery(),
             &self.business_effect,
         )
-            .cmp(&(
-                other.kind,
-                &other.thread,
-                &other.node,
-                &other.members,
-                &other.message,
-                &other.delivery,
-                &other.business_effect,
-            ))
+    }
+}
+
+impl PartialEq for ProtocolTransition {
+    #[implements("FR-894-AC-10")]
+    fn eq(&self, other: &Self) -> bool {
+        self.identity_members() == other.identity_members()
+    }
+}
+
+impl Eq for ProtocolTransition {}
+
+impl Ord for ProtocolTransition {
+    #[implements("FR-894-AC-10")]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.identity_members().cmp(&other.identity_members())
     }
 }
 
@@ -2323,8 +2296,8 @@ pub struct BlockedThread {
 mod occurrence_identity_tests {
     use super::{BusinessEffectOccurrence, CarriedComponent, MessageOccurrence, ThreadPath};
     use crate::simulation::model::encode::Enc;
-    use fsl_foundation::diagnostic::EncodingRefusal;
     use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     use ix_trace_rs::trace;
 
     #[test]
@@ -2496,7 +2469,8 @@ impl IdentityProjection for DeliveryIdentity {
 }
 
 impl IdentityProjection for BusinessEffectOccurrence {
-    const TAG: Option<&'static str> = Some("business-effect-occurrence");
+    const TAG: Option<&'static str> = Some("effect-occurrence");
+    #[implements("FR-894-AC-10")]
     fn fields<'a, E>(
         &'a self,
         mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -2589,6 +2563,13 @@ impl IdentityProjection for SendRecord {
 
 impl IdentityProjection for ProtocolTransition {
     const TAG: Option<&'static str> = Some("protocol-transition");
+    #[implements(
+        "FR-894-AC-10",
+        "FSpec-FR-426-AC-19",
+        "FSpec-FR-426-AC-22",
+        "FSpec-FR-426-AC-23",
+        "FR-893-AC-6"
+    )]
     fn fields<'a, E>(
         &'a self,
         mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -2606,11 +2587,12 @@ impl IdentityProjection for ProtocolTransition {
         if let Some(message) = &self.message {
             emit("message", IdentityValue::Message(message))?;
         }
-        if let Some(delivery) = &self.delivery {
-            emit("delivery", IdentityValue::Delivery(delivery))?;
+        if let Some(delivery) = self.received_delivery() {
+            emit("message", IdentityValue::Message(delivery.message()))?;
+            emit("delivery", IdentityValue::Ordinal(delivery.index()))?;
         }
         if let Some(effect) = &self.business_effect {
-            emit("business_effect", IdentityValue::Effect(effect))?;
+            emit("effect_occurrence", IdentityValue::Effect(effect))?;
         }
         match &self.members {
             Members::Attempt {
@@ -2627,23 +2609,24 @@ impl IdentityProjection for ProtocolTransition {
                     emit("memory_choice", IdentityValue::Choice(choice))?;
                 }
             }
-            Members::Recommendation { .. } => {
+            Members::Recommendation {
+                operation,
+                receiver,
+                arguments,
+                ..
+            } => {
+                emit("operation", IdentityValue::Text(operation))?;
+                emit("receiver", IdentityValue::Tree(receiver))?;
+                emit("arguments", IdentityValue::Trees(arguments))?;
                 emit("recommendation", IdentityValue::Recommendation(self))?
             }
             Members::Control => {}
-            Members::Record {
-                record,
-                recovery_summary,
-            } if self.message.is_none()
-                && self.delivery.is_none()
-                && self.business_effect.is_none() =>
-            {
+            Members::Record { record, count } => {
                 emit("record", IdentityValue::Tree(record))?;
-                if let Some(summary) = recovery_summary {
-                    emit("recovery_summary", IdentityValue::Text(summary))?;
+                if let Some(count) = count {
+                    emit("count", IdentityValue::Ordinal(*count))?;
                 }
             }
-            Members::Record { .. } => {}
             Members::Channel {
                 name,
                 instance,
@@ -2662,15 +2645,6 @@ impl IdentityProjection for ProtocolTransition {
                 template,
                 registration,
                 ..
-            }
-            | Members::COutcome {
-                operation,
-                receiver,
-                arguments,
-                record,
-                template,
-                registration,
-                ..
             } => {
                 emit("operation", IdentityValue::Text(operation))?;
                 emit("receiver", IdentityValue::Tree(receiver))?;
@@ -2678,6 +2652,15 @@ impl IdentityProjection for ProtocolTransition {
                 emit("record", IdentityValue::Tree(record))?;
                 emit("template", IdentityValue::Text(template))?;
                 emit("registration", IdentityValue::Registration(registration))?;
+            }
+            Members::COutcome {
+                record,
+                template,
+                registration,
+            } => {
+                emit("template", IdentityValue::Text(template))?;
+                emit("registration", IdentityValue::Registration(registration))?;
+                emit("record", IdentityValue::Tree(record))?;
             }
             Members::CEnd {
                 template,
@@ -2803,13 +2786,7 @@ impl Members {
                 scope.vector(arguments, |value| value.admit_prefix_ownership(scope))
             }
             Self::Control | Self::Fence { .. } => Ok(()),
-            Self::Record {
-                record,
-                recovery_summary,
-            } => {
-                record.admit_prefix_ownership(scope)?;
-                scope.optional_text(|| recovery_summary.as_deref())
-            }
+            Self::Record { record, .. } => record.admit_prefix_ownership(scope),
             Self::Channel { name, entry, .. } => {
                 scope.text(|| name)?;
                 entry.admit_prefix_ownership(scope)
@@ -2826,15 +2803,6 @@ impl Members {
                 record,
                 template,
                 registration,
-            }
-            | Self::COutcome {
-                application,
-                operation,
-                receiver,
-                arguments,
-                record,
-                template,
-                registration,
             } => {
                 own_transition(application, scope)?;
                 scope.text(|| operation)?;
@@ -2843,6 +2811,15 @@ impl Members {
                 record.admit_prefix_ownership(scope)?;
                 scope.text(|| template)?;
                 registration.admit_prefix_ownership(scope)
+            }
+            Self::COutcome {
+                record,
+                template,
+                registration,
+            } => {
+                scope.text(|| template)?;
+                registration.admit_prefix_ownership(scope)?;
+                record.admit_prefix_ownership(scope)
             }
             Self::CEnd {
                 template,
@@ -2877,6 +2854,7 @@ impl ProtocolTransition {
         }
         scope.optional_text(|| self.node.as_deref())?;
         self.members.admit_prefix_ownership(scope)?;
+        scope.optional_text(|| self.recovery_summary.as_deref())?;
         if let Some(value) = &self.binder_record {
             own_value(value, scope)?;
         }

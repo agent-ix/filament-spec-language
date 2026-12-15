@@ -1734,7 +1734,7 @@ fn measured_search_controls(document: &Value, seed: &str, selected_items: usize)
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: historical alpha deferral of native hyper fingerprint/spill accounting and replay controls; not revalidated"]
 fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
     use crate::hyper_world::{
         non_interference, request_files_over_starts, Vault, EQUAL_INPUTS, STARTS,
@@ -1773,7 +1773,7 @@ fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: historical alpha deferral of native refinement fingerprint/spill accounting and replay controls; not revalidated"]
 fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
     let body = refinement("Same", "self.value", "")
@@ -1807,7 +1807,7 @@ fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: historical alpha deferral of native relation fingerprint/spill accounting and replay controls; not revalidated"]
 fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
     use crate::hyper_world::{request_files_over_starts, Vault, STARTS};
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
@@ -2023,6 +2023,80 @@ fn probability_unit() -> String {
          with alpha 0.01, beta 0.01, indifference 0.01 \
          {{ probability >= rational(9, 10) [ eventually[0,2] holds(m.delivered) ] }}\n"
     )
+}
+
+#[trace("FR-741-AC-9", "FR-741-AC-10")]
+#[test]
+fn malformed_probability_item_preserves_three_independent_sibling_settlements() {
+    let unit = format!(
+        "{}\nprobabilistic P95 using ev on M over (m: M::Msg) under every scheduler on origin \
+         {{ probability >= rational(9, 10) [ eventually[0,2] holds(m.delivered) ] }}\n",
+        probability_unit()
+    );
+    let ws = Workspace::new("probability-item-independence");
+    let siblings = json!([
+        {"claim": "Bounded"},
+        {"claim": "Sampled", "probabilistic": {"evidence": "exact"}},
+        {"claim": "Missing"}
+    ]);
+    let baseline_path = request_over(
+        &ws,
+        &unit,
+        LINK_MODEL,
+        &[LINK_START.to_vec()],
+        json!({"items": siblings}),
+    );
+    let baseline = analyze(&baseline_path);
+    assert_eq!(
+        baseline.document()["items"]
+            .as_array()
+            .expect("three items")
+            .len(),
+        3
+    );
+    for malformed in [
+        json!(7),
+        json!({"unknown": true}),
+        json!({"evidence": "exact", "limits": {"max_states": "bad"}}),
+    ] {
+        let mut items = siblings.as_array().expect("siblings").clone();
+        items.push(json!({"claim": "P95", "probabilistic": malformed}));
+        let path = request_over(
+            &ws,
+            &unit,
+            LINK_MODEL,
+            &[LINK_START.to_vec()],
+            json!({"items": items}),
+        );
+        let mixed = analyze(&path);
+        for index in 0..3 {
+            assert_eq!(mixed.item(index), baseline.item(index), "sibling {index}");
+        }
+        let item = mixed.item(3);
+        assert_eq!(item["request_index"], 3, "{item}");
+        assert_eq!(item["claim_name"], "P95", "{item}");
+        assert_eq!(item["record"]["settled_by"], "disposition", "{item}");
+        assert_eq!(
+            item["record"]["diagnostic"]["code"], "invalid_runtime_input",
+            "{item}"
+        );
+        assert_eq!(
+            item["record"]["diagnostic"]["cause"], "invalid-value",
+            "{item}"
+        );
+        assert_eq!(
+            item["record"]["diagnostic"]["detail"]["member"], "probabilistic",
+            "{item}"
+        );
+        for member in ["result", "certificate", "counterexample", "replay"] {
+            assert!(
+                item.get(member).is_none(),
+                "invalid item carries {member}: {item}"
+            );
+        }
+        assert_eq!(item["accounting"]["request_index"], 3, "{item}");
+        assert_eq!(item["accounting"]["settled_by"], "disposition", "{item}");
+    }
 }
 
 /// `member` as the one item over the probability unit, run over the program

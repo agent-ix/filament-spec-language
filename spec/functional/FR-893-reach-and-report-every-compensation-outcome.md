@@ -37,6 +37,14 @@ ST-11, ST-16 and ST-17:
 | `cfail(c, r)` (ST-16) | `failed` | unchanged |
 | `ctimeout(c, r)` (ST-17) | `timed-out` | unchanged |
 
+For a thread admitted by its role, commit, count and gate, dispatch requires
+at least one receiver and argument vector satisfying the operation's
+preconditions. Each admitted record then enables one `cfail` and one
+`ctimeout`, even if no post-state satisfies the operation. These steps have
+protocol anchors and carry the template, registration and record without
+an operation, receiver or arguments. Only a successful `cattempt` applies
+the operation and uses its operation anchor.
+
 Each of these steps binds an attempt record of the template's attempt type,
 satisfies the retry relation at a retry, and advances the attempt count, so
 `attempts n` bounds all three together (FSpec FR-058-AC-8). An attempt keeps
@@ -125,6 +133,7 @@ explored.
 | FR-893-AC-3 | A protocol with two templates, `RefundA` and `RefundB`, both activated, reaches a finished instance whose summary is `partially-recovered` (one `successful`, one `failed`), one that is `recovered`, one that is `unrecovered`, and, when neither activates, one that is `untriggered`. | Test (TC-2527) |
 | FR-893-AC-4 | The per-attempt outcomes, aggregate facts and summaries of AC-1 to AC-3 are distinct values. No attempt carries `duplicate` or `pending`. No exploration produces a `duplicate` fact. Two states that differ only in one attempt's outcome have different keys. | Test (TC-2527) |
 | FR-893-AC-5 | A saga in which no trigger occurs reports no per-attempt outcome, no aggregate fact and the summary `untriggered` for every finished instance. A claim that every finished instance's summary is `recovered` or `untriggered` is refuted with a counterexample that reaches `partially-recovered` and replays with the same outcomes. | Test (TC-2527) |
+| FR-893-AC-6 | In `Pay`, a true dispatch precondition and an impossible postcondition give one `cfail` and one `ctimeout` per admitted Boolean record and no `cattempt`. Both outcomes leave the model unchanged, use protocol anchors and omit application identity. Multiple post-states leave these counts unchanged. A false precondition disables both outcomes. Weak-memory history uses the dispatch reads without a model write. | Test |
 
 ## Dependencies
 

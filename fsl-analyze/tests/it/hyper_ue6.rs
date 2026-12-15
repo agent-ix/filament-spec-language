@@ -335,7 +335,7 @@ fn assert_closed_undefined_refuted(run: Result<(HyperOutcome, String), ModelChec
 /// tries `a` on `step(0)` first, so the first tuple to reach it has `b` on `step(1)`.
 #[trace("TC-602", "FR-176-AC-5")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_universal_infinite_body_decided_at_position_zero_is_refuted_at_the_guard() {
     assert_refuted(
         hyper(
@@ -385,7 +385,7 @@ fn a_state_no_matched_partner_reaches_is_outside_the_clause() {
 /// position 1 and names `b` alone.
 #[trace("TC-602", "FR-177-AC-7")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn an_existential_member_at_the_guard_refutes_the_universal_side() {
     assert_refuted(
         hyper(
@@ -403,7 +403,7 @@ fn an_existential_member_at_the_guard_refutes_the_universal_side() {
 /// (ADR-023 HV-8), never proving the clause.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn closed_universal_and_forall_exists_refute_at_the_guard() {
     for start in [(0, 0), (0, 1)] {
         assert_closed_undefined_refuted(hyper(
@@ -467,7 +467,7 @@ fn an_undefined_match_refutes_the_infinite_universal_and_forall_exists() {
 /// the evaluator refuses stays `MatchUndetermined`.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn an_undefined_match_refutes_the_closed_forms() {
     for quantifier in ["forall", "exists"] {
         let declaration = match_undefined(
@@ -576,7 +576,7 @@ fn refuted_undefined(
 /// `(0, 0)` the body reads `quotient(v.l @ a)` at `l = 0`.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_body_atom_with_no_value_refutes_at_the_atom() {
     let undefined = refuted_undefined(
         Vault::Secure,
@@ -595,7 +595,7 @@ fn a_closed_body_atom_with_no_value_refutes_at_the_atom() {
 /// and settled.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_two_subject_clause_refutes_with_every_component_traced() {
     let undefined = refuted_undefined(
         GUARDED,
@@ -609,7 +609,7 @@ fn a_closed_two_subject_clause_refutes_with_every_component_traced() {
 /// fails at `(0, 1)` after `step(1)`, the other component being terminal.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_tuple_with_a_terminal_component_replays() {
     const TERMINAL: Vault = Vault::Custom(
         "pre Guard using v on V::Vault::step { self.h = 0 and quotient(1 - self.l + self.h) >= 0 }\n\
@@ -628,7 +628,7 @@ fn a_closed_tuple_with_a_terminal_component_replays() {
 /// the guard has none at position 1.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_body_atom_is_read_before_the_contract() {
     let undefined = refuted_undefined(
         GUARDED,
@@ -695,7 +695,7 @@ fn assert_n_guard_refutes(quantifiers: &str, lengths: [usize; 2]) {
 /// traces take one step.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_two_subject_universal_clause_refutes_at_the_joint_prefix() {
     assert_n_guard_refutes("forall trace a of V forall trace b of N", [1, 1]);
 }
@@ -707,7 +707,7 @@ fn a_closed_two_subject_universal_clause_refutes_at_the_joint_prefix() {
 /// `a` is at its initial state, `b` took one step.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn an_existential_members_undefined_guard_refutes_naming_the_member() {
     assert_n_guard_refutes("forall trace a of V exists trace b of N", [0, 1]);
 }
@@ -720,7 +720,7 @@ fn an_existential_members_undefined_guard_refutes_naming_the_member() {
 /// whichever component took the step.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: post-alpha closed hyperproperty guard and body qualification remains deferred"]
 fn a_closed_atom_at_a_position_is_read_before_that_positions_contract() {
     let undefined = refuted_undefined(
         GUARDED,

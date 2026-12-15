@@ -41,8 +41,8 @@ pub use view::{
     probabilistic_declaration_location, timed_form_member_path,
 };
 
-pub use claim::{admit_confidence, weighting_reward};
 pub(crate) use claim::weighting_reward_name;
+pub use claim::{admit_confidence, weighting_reward};
 pub use claim::{
     package_claim, package_temporal_formula, ClaimMemberPath, ClaimNormalForm, OverBinding,
     PackageEachActivation, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
@@ -51,15 +51,16 @@ pub(crate) use claim::{
     ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
     PredicateDraft, ProbFormDraft, ReachDraft, TemporalFormulaDraft,
 };
+pub use model::declaration_location;
 pub(crate) use model::{
     check, precondition_reads, site_spans, PreconditionRead, ProbabilisticInput, Unresolved,
 };
-pub use model::declaration_location;
 pub(crate) use model::{evaluation_location, ProbabilisticModelDraft, RewardDraft};
 pub use model::{
-    package_probabilistic_model, PackageDelay, PackageDelayFamily, PackageLiteral,
-    PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter, PackageReward,
-    PackageSupport, PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticFeature,
+    package_declared_task_operation, package_probabilistic_model, package_probabilistic_operation,
+    PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
+    PackageProbabilisticRefusal, PackageRandomParameter, PackageReward, PackageSupport,
+    PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticFeature,
 };
 pub use node_key::{
     claim_reads, claim_reward_read, delay_node_key, random_parameter_node_key, reward_node_key,

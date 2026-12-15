@@ -624,9 +624,31 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             selected.occurrence.ordinal,
         ),
     );
-    let package_form = bare
-        .probability_claim_form(&occurrence)
-        .expect("the exact eventuality form reads from the package");
+    let package_form = {
+        let caller_cancel = filament_exact::Cancel::new();
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+            Some(&mut budget),
+            &caller_cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "timed-model-input",
+            },
+        );
+        let graph = bare.package().resolved_graph();
+        let timed_keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+            graph.nodes.iter().map(|node| &node.node_id),
+            &graph.operand_rows,
+            &mut preparation,
+        )
+        .expect("the original graph prepares");
+        let timed_nodes = fsl_package::TimedModelNodes::from_admitted_funded(
+            bare.package(),
+            &mut preparation,
+        )
+        .expect("the original timed projection prepares");
+        bare.probability_claim_form(&occurrence, &timed_nodes, &timed_keys, &mut preparation)
+    }
+    .expect("the exact eventuality form reads from the package");
     let package_predicate = match &package_form.form {
         fsl_semantics::check::PackageProbabilityClaimBody::Eventually { predicate, .. } => {
             predicate

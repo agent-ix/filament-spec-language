@@ -96,6 +96,7 @@ fn every_code_maps_to_its_exit_class() {
         (Code::StageLimitExceeded, 22),
         (Code::NoncanonicalWire, 20),
         (Code::UnimplementedCapability, 21),
+        (Code::EnvironmentRefused, 21),
         (Code::InvalidProbabilisticModel, 20),
         (Code::InvalidTimedModel, 20),
         (Code::RunTokenExhausted, 20),

@@ -2357,7 +2357,7 @@ fn timestamped_binding_is_required_and_authenticated() {
     let base = || timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5));
     assert!(refusal(timestamped_changed(base(), |trace| trace.window.binding = None)).is_empty());
     let clock = refusal(timestamped_changed(base(), |trace| {
-        trace.window.binding.as_mut().unwrap().clock_name = "us".to_owned();
+        trace.window.binding.as_mut().unwrap().clock_name = "us".into();
     }));
     assert_eq!(
         clock.get("mismatched_dimension").map(String::as_str),
@@ -2374,8 +2374,8 @@ fn timestamped_binding_is_required_and_authenticated() {
         timestamped(&[], &[], 5, Some(5)),
         |trace| {
             let binding = trace.window.binding.as_mut().unwrap();
-            binding.clock_name = "us".to_owned();
-            binding.profile = "filament.temporal.infinite-trace/v1".to_owned();
+            binding.clock_name = "us".into();
+            binding.profile = "filament.temporal.infinite-trace/v1".into();
         },
     ));
     assert_eq!(
@@ -2466,7 +2466,7 @@ fn strict_readback_temporal_run_retains_authenticated_selection() {
 /// `unit`'s `Sample` clause over a progressed trace asserting `binding`.
 fn progressed_sample(
     unit: Unit,
-    binding: fsl_replay_spine::spine::TraceBinding,
+    binding: fsl_eval::temporal::evidence::TraceBinding,
 ) -> ClauseRunRequest {
     let mut request = finite(unit, "Sample", &[0, 1, 0]);
     let ClauseRunSelection::Temporal { trace, .. } = &mut request.selection else {
@@ -2557,7 +2557,7 @@ fn progressed_binding_dimensions_are_each_authenticated_and_retained() {
     assert_eq!(field(&authority, "expected"), "counter-event-sequence");
     let name = refused_fields(progressed_sample(Unit::EventEventually, {
         let mut binding = event();
-        binding.clock_name = "other-clock".to_owned();
+        binding.clock_name = "other-clock".into();
         binding
     }));
     assert_eq!(field(&name, "mismatched_dimension"), "Clock");
@@ -2565,7 +2565,7 @@ fn progressed_binding_dimensions_are_each_authenticated_and_retained() {
     assert_eq!(field(&name, "expected"), "model-steps");
     let profile = refused_fields(progressed_sample(Unit::EventEventually, {
         let mut binding = event();
-        binding.profile = "filament.temporal.fixed-sample.false-extension/v1".to_owned();
+        binding.profile = "filament.temporal.fixed-sample.false-extension/v1".into();
         binding
     }));
     assert_eq!(field(&profile, "mismatched_dimension"), "Profile");
@@ -2882,7 +2882,7 @@ fn with_progress(
     mut request: ClauseRunRequest,
     watermark: u64,
     completeness: fsl_foundation::progress::ProgressCompleteness,
-    carried: &fsl_replay_spine::spine::ProgressLedger,
+    carried: &fsl_eval::temporal::ProgressLedger,
 ) -> ClauseRunRequest {
     let ClauseRunSelection::Temporal { trace, ledger, .. } = &mut request.selection else {
         panic!("a temporal selection");
@@ -2909,19 +2909,19 @@ fn with_progress(
 /// A ledger returned by an accepted `run_clause` progress request.
 fn retained_ledger() -> (
     fsl_foundation::progress::LedgerBinding,
-    fsl_replay_spine::spine::ProgressLedger,
+    fsl_eval::temporal::ProgressLedger,
 ) {
     let report = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
         fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
-        &fsl_replay_spine::spine::ProgressLedger::new(),
+        &fsl_eval::temporal::ProgressLedger::new(),
     ));
     let ledger = report
         .ledger
         .expect("an accepted request returns its updated ledger");
     let binding = ledger
-        .bindings()
+        .entries().map(|(binding, _)| binding)
         .next()
         .expect("the request retained one binding")
         .clone();
@@ -2930,7 +2930,7 @@ fn retained_ledger() -> (
 
 fn with_ledger(
     mut request: ClauseRunRequest,
-    carried: &fsl_replay_spine::spine::ProgressLedger,
+    carried: &fsl_eval::temporal::ProgressLedger,
 ) -> ClauseRunRequest {
     let ClauseRunSelection::Temporal { ledger, .. } = &mut request.selection else {
         panic!("a temporal selection");
@@ -3018,7 +3018,7 @@ fn run_clause_returns_the_updated_ledger_and_preserves_it_on_regression() {
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
         fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
-        &fsl_replay_spine::spine::ProgressLedger::new(),
+        &fsl_eval::temporal::ProgressLedger::new(),
     ));
     // FR-330-AC-10: a progressed event-position request evaluates (FR-504)
     // and returns its ledger; it is never `ProfileNotEvaluated`. The clause
@@ -3034,7 +3034,7 @@ fn run_clause_returns_the_updated_ledger_and_preserves_it_on_regression() {
         .ledger
         .expect("the accepted run returns its updated ledger");
     let binding = ledger
-        .bindings()
+        .entries().map(|(binding, _)| binding)
         .next()
         .expect("the accepted run retained its binding");
     assert_eq!(
@@ -3088,7 +3088,7 @@ fn covered_positions_over_the_setting_report_incomplete_with_the_limit_fields() 
         execution: fsl_foundation::progress::ProgressClosure::Open,
     };
     let disposition = crate::spine::clause::admit_progress(
-        &fsl_replay_spine::spine::ProgressLedger::new(),
+        &fsl_eval::temporal::ProgressLedger::new(),
         &binding,
         assertion,
         &positions,
@@ -3147,7 +3147,7 @@ fn the_covered_positions_capacity_counts_every_binding_of_the_ledger() {
         )
     };
     let held = crate::spine::clause::admit_progress(
-        &fsl_replay_spine::spine::ProgressLedger::new(),
+        &fsl_eval::temporal::ProgressLedger::new(),
         &first,
         incomplete(),
         &[observed("a0", 0), observed("a1", 1)],
@@ -3196,7 +3196,7 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
         )
     };
     let held = crate::spine::clause::admit_progress(
-        &fsl_replay_spine::spine::ProgressLedger::new(),
+        &fsl_eval::temporal::ProgressLedger::new(),
         &binding,
         complete(),
         &[observed("p1", 80)],
@@ -3251,7 +3251,7 @@ fn a_refused_request_returns_the_ledger_it_supplied() {
     };
     assert_eq!(regressed.ledger, Some(ledger));
 
-    let empty = fsl_replay_spine::spine::ProgressLedger::new();
+    let empty = fsl_eval::temporal::ProgressLedger::new();
     let mut request = with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
@@ -3297,7 +3297,7 @@ fn a_finite_trace_and_a_lasso_report_no_authenticated_selection() {
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
         fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
-        &fsl_replay_spine::spine::ProgressLedger::new(),
+        &fsl_eval::temporal::ProgressLedger::new(),
     ));
     assert!(progressed.authenticated_temporal_selection.is_some());
 }
@@ -3466,7 +3466,7 @@ fn a_finite_window_undefined_on_each_guard_retains_its_cause_and_locus() {
 #[test]
 fn timestamped_progress_is_admitted_into_the_ledger() {
     let with_ledger_and_watermark =
-        |watermark: u64, carried: &fsl_replay_spine::spine::ProgressLedger| {
+        |watermark: u64, carried: &fsl_eval::temporal::ProgressLedger| {
             let mut request = timestamped(&[0, 2, 5], &[0, 1, 0], 100, Some(100));
             let trace = timestamped_trace_mut(&mut request);
             trace.progress.watermark = watermark;
@@ -3478,7 +3478,7 @@ fn timestamped_progress_is_admitted_into_the_ledger() {
         };
     let first = report(with_ledger_and_watermark(
         100,
-        &fsl_replay_spine::spine::ProgressLedger::new(),
+        &fsl_eval::temporal::ProgressLedger::new(),
     ));
     assert!(matches!(outcome(&first), TemporalVerdict::Holds));
     let retained = first
@@ -3536,7 +3536,7 @@ fn two_clauses_with_one_body_keep_separate_progress_bindings() {
         .expect("a lower watermark under another occurrence is accepted");
     assert_eq!(updated.len(), 2);
     let twin = updated
-        .bindings()
+        .entries().map(|(binding, _)| binding)
         .find(|binding| **binding != bounded)
         .expect("a second binding")
         .clone();
@@ -3564,14 +3564,14 @@ fn two_clauses_with_one_body_keep_separate_progress_bindings() {
         &updated,
     ));
     let after = renamed.ledger.expect("the renamed clause is accepted");
-    let keys = |ledger: &fsl_replay_spine::spine::ProgressLedger| {
-        ledger.bindings().cloned().collect::<Vec<_>>()
+    let keys = |ledger: &fsl_eval::temporal::ProgressLedger| {
+        ledger.entries().map(|(binding, _)| binding).cloned().collect::<Vec<_>>()
     };
     assert_eq!(keys(&after), keys(&updated));
 }
 
 /// `Bounded` asserting a watermark below the 100 it retained: refused.
-fn report_of_progress(ledger: &fsl_replay_spine::spine::ProgressLedger) -> ClauseRunReport {
+fn report_of_progress(ledger: &fsl_eval::temporal::ProgressLedger) -> ClauseRunReport {
     let report = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         60,
@@ -3625,7 +3625,7 @@ fn every_trace_shape_reads_decisive_information_at_its_decisive_observation() {
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
         fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
-        &fsl_replay_spine::spine::ProgressLedger::new(),
+        &fsl_eval::temporal::ProgressLedger::new(),
     ));
     match outcome(&progressed) {
         TemporalVerdict::Violated { at: actual_at } => {
@@ -3639,7 +3639,7 @@ fn every_trace_shape_reads_decisive_information_at_its_decisive_observation() {
         finite(Unit::DescentBounded, "Each", &[0, 1, 2]),
         100,
         fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
-        &fsl_replay_spine::spine::ProgressLedger::new(),
+        &fsl_eval::temporal::ProgressLedger::new(),
     ));
     match outcome(&progressed_each) {
         TemporalVerdict::Violated { at: actual_at } => {
@@ -4359,9 +4359,9 @@ fn event_path_forwards_clock_in(library: &str) {
                     execution: fsl_foundation::progress::ProgressClosure::Closed,
                 },
                 window: Box::new(fsl_replay_spine::spine::TimestampedWindow {
-                    binding: Some(fsl_replay_spine::spine::TraceBinding {
-                        profile: "filament.temporal.timestamped-event.finite-window/v1".to_owned(),
-                        clock_name: "plant-ms".to_owned(),
+                    binding: Some(fsl_eval::temporal::evidence::TraceBinding {
+                        profile: "filament.temporal.timestamped-event.finite-window/v1".into(),
+                        clock_name: "plant-ms".into(),
                         parameters: fsl_package::ClockConfiguration::TimestampedEvent {
                             timestamp_unit: millisecond.as_str().into(),
                         },

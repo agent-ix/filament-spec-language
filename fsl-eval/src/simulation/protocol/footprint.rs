@@ -994,14 +994,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         Ok(())
     }
 
-    /// ADR-027 FT-1 and FT-3 for a `cattempt` or `cend` of the compensation
+    /// ADR-027 FT-1 and FT-3 for an outcome or end of the compensation
     /// thread `path` resting as `thread` does: its own control, which holds
     /// its attempt count; for a `cattempt`, its application's model
     /// footprint with every clause of the operation, and `reg(c, ·)`, which
     /// holds the commit's occurrence and the captures its retry relation
     /// reads; for a `cend`, its registration `reg(c, r)`, whose status it
     /// sets. Its recovery predicate reads no model state (FR-381).
+    /// Environment outcomes retain dispatch reads without any model writes.
     #[implements("FR-1048-AC-3")]
+    #[implements("FR-893-AC-6")]
     fn compensation_footprint(
         &self,
         state: &ProtocolState<M>,
@@ -1081,10 +1083,22 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 );
             }
             StepKind::CFail | StepKind::CTimeout => {
-                let application = step.application().ok_or_else(unknown)?;
-                let model = self.model.footprint_selecting(application, None)?;
-                built.footprint.reads.extend(model.reads);
-                built.footprint.enabling.extend(model.enabling);
+                // An environment outcome has no single receiver. Every
+                // enabled dispatch can contribute reads, none writes.
+                let operation = Self::compensation_operation(template);
+                let observed = self.memory.observe(&state.memory, path, &state.model);
+                let dispatches = self
+                    .model
+                    .compensation_dispatches(&observed, &operation)
+                    .map_err(ProtocolFootprintError::Expansion)?;
+                for transition in dispatches {
+                    let model = self.model.dispatch_footprint(|preconditions| {
+                        self.model
+                            .footprint_selecting(&transition, Some(preconditions))
+                    })?;
+                    built.footprint.reads.extend(model.reads);
+                    built.footprint.enabling.extend(model.enabling);
+                }
             }
             StepKind::CExpire => {
                 built.read(registration.clone());

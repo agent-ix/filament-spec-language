@@ -132,7 +132,7 @@ impl BareWorld {
     ///
     /// [`BareStateObjectFailure::Native`] when the ledger denies the charge;
     /// otherwise the model's own admission or assembly refusal.
-    #[implements("FR-940-AC-66", "FR-940-AC-67", "FR-1044-AC-16")]
+    #[implements("FR-940-AC-66", "FR-940-AC-67", "FR-940-AC-77", "FR-1044-AC-16")]
     pub fn read_state_object_types(
         &mut self,
         model: &mut fsl_semantics::model::state::StateModel,
@@ -164,6 +164,7 @@ impl BareWorld {
     }
 
     /// Refuse selected model object types that have no checked attributes.
+    #[implements("FR-940-AC-77")]
     pub fn require_model_object_attributes(
         &self,
         model: &fsl_semantics::model::state::StateModel,

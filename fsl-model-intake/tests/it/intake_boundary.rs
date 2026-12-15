@@ -539,6 +539,226 @@ fn model_intake_boundary_keeps_dangling_relationship_target_locus() {
     );
 }
 
+/// A relationship of `owner` (`Widget` or `Gadget`) from `owner` to `target`
+/// whose target end has the multiplicity `[lower, upper]`.
+fn ordered_relationship(
+    identity: &str,
+    owner: &str,
+    target: &str,
+    lower: u64,
+    upper: u64,
+) -> Value {
+    json!({
+        "identity": identity, "category": "structural", "composite": false,
+        "direction": "source-to-target",
+        "origin": {"source": {"sourceIdentity": "ix://acme/orders/spec",
+            "path": format!("orders/{owner}.md"), "startLine": 4, "startColumn": 3}},
+        "sourceEnd": {"role": "holds", "type": format!("ix://acme/orders/{owner}"),
+            "multiplicity": {"lower": 0, "ordered": false, "unique": true}},
+        "targetEnd": {"role": "held", "type": target,
+            "multiplicity": {"lower": lower, "upper": upper, "ordered": false, "unique": true}},
+    })
+}
+
+/// The summary refusal of `document` and the first entry of its retained
+/// refusal list, which must agree.
+fn summary_and_first_cause(document: &Value) -> ModelRefusal {
+    let summary = package_input([document.to_string().as_bytes()])
+        .expect_err("the relationship declaration refuses");
+    let causes =
+        parse_document_with_causes(document.to_string().as_bytes(), IntakeLimits::default())
+            .expect_err("the relationship declaration refuses");
+    let first = causes.iter().next().expect("a refusal list is not empty");
+    assert_eq!(first.code, summary.code, "{summary:?} / {first:?}");
+    assert_eq!(first.cause, summary.cause, "{summary:?} / {first:?}");
+    summary
+}
+
+/// FSpec FR-154-AC-10 (TC-280 `relationship_document_cases`): within one
+/// relationship declaration the refusals report in the order malformed
+/// declaration, unresolved end type, duplicate identity, reversed
+/// multiplicity; `lower > upper` alone refuses
+/// `invalid_model_binding`/`unpreserved-model-meaning`. Each pair below holds
+/// both failures, and the earlier kind is the reported refusal, at the intake
+/// summary and first in the retained refusal list.
+#[trace("FSpec-FR-154-AC-10", "FR-056-AC-5", "FR-056-AC-19")]
+#[test]
+fn model_intake_boundary_orders_relationship_refusals_by_fr_154_kind() {
+    let gadget = "ix://acme/orders/relationship/Gadget-holds-Widget";
+    let absent = "ix://acme/orders/Absent";
+    let widget = "ix://acme/orders/Widget";
+    let mut document = boundary_document();
+    document["types"][1]["relationships"] =
+        json!([ordered_relationship(gadget, "Gadget", widget, 0, 1)]);
+    package_input([document.to_string().as_bytes()]).expect("the relationship is admitted");
+
+    // relationship-end-multiplicity-reversed: lower > upper alone.
+    let mut reversed = document.clone();
+    reversed["types"][1]["relationships"] =
+        json!([ordered_relationship(gadget, "Gadget", widget, 3, 2)]);
+    let refusal = summary_and_first_cause(&reversed);
+    assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
+    assert!(
+        matches!(&refusal.cause, ModelRefusalCause::UnpreservedModelMeaning { node, member, .. }
+            if node == gadget
+                && member.to_string() == "TypeDefinition.relationships[0].targetEnd.multiplicity"),
+        "{refusal:?}"
+    );
+
+    // relationship-unresolved-end-type-beats-reversed-multiplicity.
+    let mut unresolved = document.clone();
+    unresolved["types"][1]["relationships"] =
+        json!([ordered_relationship(gadget, "Gadget", absent, 3, 2)]);
+    let refusal = summary_and_first_cause(&unresolved);
+    assert_reader_missing(
+        &refusal,
+        gadget,
+        absent,
+        "/types/1/relationships/0/targetEnd/type",
+        "TypeDefinition.relationships[0].targetEnd.type",
+        &unresolved["types"][1]["relationships"][0]["origin"],
+        "UNRESOLVED_RELATIONSHIP_TARGET",
+    );
+
+    // relationship-malformed-role-beats-unresolved-end-type.
+    let mut malformed = document.clone();
+    malformed["types"][1]["relationships"] =
+        json!([ordered_relationship(gadget, "Gadget", absent, 0, 1)]);
+    malformed["types"][1]["relationships"][0]["targetEnd"]["role"] = json!("");
+    let refusal = summary_and_first_cause(&malformed);
+    assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
+    assert!(
+        matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration { node, .. }
+            if node == gadget),
+        "{refusal:?}"
+    );
+
+    // relationship-duplicate-identity-beats-reversed-multiplicity: the
+    // identity is repeated under an earlier owner, and the later declaration
+    // also reverses its target multiplicity.
+    let mut duplicate = document;
+    duplicate["types"][0]["relationships"] =
+        json!([ordered_relationship(gadget, "Widget", widget, 0, 1)]);
+    duplicate["types"][1]["relationships"] =
+        json!([ordered_relationship(gadget, "Gadget", widget, 3, 2)]);
+    let refusal = summary_and_first_cause(&duplicate);
+    assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
+    assert!(
+        matches!(&refusal.cause, ModelRefusalCause::ConflictingBinding { key, .. }
+            if key.node == gadget),
+        "{refusal:?}"
+    );
+}
+
+/// FR-056-AC-73's duplicate-identity shape and FSpec FR-154-AC-14: an
+/// operation whose second parameter repeats both the first one's identity
+/// and its name refuses once, `invalid_model_binding`/`conflicting-binding`,
+/// at intake (the summary) and first in the retained refusal list. A field
+/// that repeats an earlier field's identity while its name is schema-invalid
+/// remains `malformed-declaration`: FCD's schema layer preempts identity
+/// diagnostics, and FR-154-AC-14's name exception is specific to parameters.
+#[trace("FR-056-AC-73", "FR-056-AC-19", "FSpec-FR-154-AC-14")]
+#[test]
+fn model_intake_boundary_reports_a_repeated_member_identity_before_its_name() {
+    let document = boundary_document();
+    let origin = document["types"][0]["origin"].clone();
+    let parameter = json!({
+        "identity": "ix://acme/orders/Widget/op0/first", "name": "same",
+        "typeRef": "ix://filament/native/Integer", "presence": "required",
+        "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": origin
+    });
+    let mut repeated_parameter = document.clone();
+    repeated_parameter["types"][0]["operations"] = json!([{
+        "identity": "ix://acme/orders/Widget/op0", "name": "op0",
+        "params": [parameter.clone(), parameter],
+        "returns": {"typeRef": "ix://filament/native/Integer", "nullable": false,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}},
+        "pre": [], "post": [], "origin": origin,
+        "frame": {"modifies": [], "creates": [], "deletes": []}
+    }]);
+    let refusal = summary_and_first_cause(&repeated_parameter);
+    assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
+    assert!(
+        matches!(&refusal.cause, ModelRefusalCause::ConflictingBinding { key, .. }
+            if key.node == "ix://acme/orders/Widget/op0/first"),
+        "{refusal:?}"
+    );
+
+    let mut repeated_field = document;
+    let field = repeated_field["types"][0]["fields"][0].clone();
+    repeated_field["types"][0]["fields"][0]["name"] = json!("");
+    repeated_field["types"][0]["fields"]
+        .as_array_mut()
+        .expect("fields")
+        .push(field.clone());
+    let refusal = summary_and_first_cause(&repeated_field);
+    assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
+    assert!(
+        matches!(
+            &refusal.cause,
+            ModelRefusalCause::IntakeMalformedDeclaration { .. }
+        ),
+        "{refusal:?}"
+    );
+    assert!(refusal.detail.contains("SCHEMA_VIOLATION"), "{refusal:?}");
+}
+
+/// FSpec FR-154-AC-14's duplicate parameter identity suppresses both colliding
+/// parameter-name diagnostics, while unrelated schema refusals remain in the
+/// grouped reader list and summary follows its first entry.
+#[trace("FR-056-AC-19", "FSpec-FR-154-AC-14")]
+#[test]
+fn repeated_parameter_identity_suppresses_names_without_dropping_other_schema_refusals() {
+    let mut document = boundary_document();
+    let origin = document["types"][0]["origin"].clone();
+    let parameter = json!({
+        "identity": "ix://acme/orders/Widget/op0/first", "name": "first",
+        "typeRef": "ix://filament/native/Integer", "presence": "required",
+        "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": origin
+    });
+    let mut malformed_name = parameter.clone();
+    malformed_name["name"] = json!("");
+    document["types"][0]["operations"] = json!([{
+        "identity": "ix://acme/orders/Widget/op0", "name": "op0",
+        "params": [malformed_name, parameter],
+        "returns": {"typeRef": "ix://filament/native/Integer", "nullable": false,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}},
+        "pre": [], "post": [], "origin": origin,
+        "frame": {"modifies": [], "creates": [], "deletes": []}
+    }]);
+    document["types"][0]["abstract"] = json!("yes");
+    let bytes = document.to_string();
+    let summary = parse_document(bytes.as_bytes(), IntakeLimits::default())
+        .expect_err("the unrelated type-level schema defect remains");
+    let refusals = parse_document_with_causes(bytes.as_bytes(), IntakeLimits::default())
+        .expect_err("the grouped parser retains both the identity and unrelated defect");
+    let refusals: Vec<_> = refusals.iter().collect();
+    assert_eq!(refusals.len(), 2, "{refusals:?}");
+    assert_eq!(summary.code, refusals[0].code, "{refusals:?}");
+    assert_eq!(summary.cause, refusals[0].cause, "{refusals:?}");
+    assert!(
+        refusals.iter().any(|refusal| matches!(
+            &refusal.cause,
+            ModelRefusalCause::ConflictingBinding { key, member: Some(member) }
+                if key.node == "ix://acme/orders/Widget/op0/first"
+                    && member.to_string() == "TypeDefinition.operations[0].params[1]"
+        )),
+        "{refusals:?}"
+    );
+    assert!(
+        refusals.iter().any(|refusal| matches!(
+            &refusal.cause,
+            ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+                if member.to_string() == "TypeDefinition.abstract"
+        )),
+        "{refusals:?}"
+    );
+}
+
 #[trace("FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-208-AC-12")]
 #[test]
 fn model_intake_boundary_keeps_dangling_clause_reader_locus() {

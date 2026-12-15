@@ -197,7 +197,7 @@ pub(super) struct PreparedLifecycle {
     pub initial_state: usize,
     pub steps: Vec<ProtocolWireStep>,
     initial_pointer: String,
-    send_record_pointers: Vec<String>,
+    step_fact_pointers: Vec<String>,
     post_state_pointers: Vec<String>,
     /// Full original indices; no prefix slicing rewrites this correspondence.
     pub by_observation: Vec<Option<usize>>,
@@ -206,6 +206,7 @@ pub(super) struct PreparedLifecycle {
 }
 
 impl PartialEq for PreparedLifecycle {
+    #[implements("FR-217-AC-12")]
     fn eq(&self, other: &Self) -> bool {
         self.initial_state == other.initial_state
             && self.by_observation == other.by_observation
@@ -216,6 +217,7 @@ impl PartialEq for PreparedLifecycle {
                 a.pointer() == b.pointer()
                     && a.transition() == b.transition()
                     && a.send_record() == b.send_record()
+                    && a.recovery_summary() == b.recovery_summary()
                     && a.post_state() == b.post_state()
             })
     }
@@ -1503,6 +1505,7 @@ fn evidence_with(
     }))
 }
 
+#[implements("FR-217-AC-12")]
 fn prepare_with(
     document: &mut AdmittedRecording,
     original_indices: &[usize],
@@ -1596,16 +1599,21 @@ fn prepare_with(
             RecordingRefusal::fault("recording-lifecycle-prefix", "admitted prefix array")
         })?;
     let initial_pointer = metadata_text("/lifecycle/initial_state", charge)?;
-    let mut send_record_pointers = Vec::new();
+    let mut step_fact_pointers = Vec::new();
     let mut post_state_pointers = Vec::new();
-    metadata_reserve(&mut send_record_pointers, prefix_len, charge)?;
+    metadata_reserve(&mut step_fact_pointers, prefix_len, charge)?;
     metadata_reserve(&mut post_state_pointers, prefix_len, charge)?;
     let mut steps = Vec::new();
     metadata_reserve(&mut steps, prefix_len, charge)?;
     for (index, value) in std::mem::take(prefix).into_iter().enumerate() {
         charge(ChargeKind::Work, 1)?;
         let pointer = metadata_index("/lifecycle/prefix", index, charge)?;
-        send_record_pointers.push(metadata_member(&pointer, "send_record", charge)?);
+        let member = if value.get("recovery_summary").is_some() {
+            "recovery_summary"
+        } else {
+            "send_record"
+        };
+        step_fact_pointers.push(metadata_member(&pointer, member, charge)?);
         post_state_pointers.push(metadata_member(&pointer, "post_state", charge)?);
         steps.push(step_reader(value, pointer)?);
     }
@@ -1678,7 +1686,7 @@ fn prepare_with(
         initial_state,
         steps,
         initial_pointer,
-        send_record_pointers,
+        step_fact_pointers,
         post_state_pointers,
         by_observation,
         binding_positions,
@@ -1873,18 +1881,6 @@ fn recovery_outcome(status: Status) -> Option<&'static str> {
         Status::Recovered => Some("successful"),
         Status::Unrecovered => Some("failed"),
         Status::TimedOut => Some("timed-out"),
-        _ => None,
-    }
-}
-
-fn summary(outcome: &str) -> Option<ConformanceRecoveryOutcome> {
-    use fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome as R;
-    match outcome {
-        "untriggered" => Some(R::Untriggered),
-        "pending" => Some(R::Pending),
-        "recovered" => Some(R::Recovered),
-        "partially-recovered" => Some(R::PartiallyRecovered),
-        "unrecovered" => Some(R::Unrecovered),
         _ => None,
     }
 }
@@ -2656,7 +2652,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         }
         outcome
     };
-    let Some(outcome) = summary(outcome) else {
+    let Some(outcome) = ConformanceRecoveryOutcome::from_summary(outcome) else {
         return Err(NativeProtocolPrefixRefusal::Fault("native summary label"));
     };
     let mut summaries = Vec::new();
@@ -3308,7 +3304,7 @@ fn inspect_on_each<M: MemoryModel>(
         let Some(outcome) = transition.finished_recovery_summary() else {
             return Ok(incomplete());
         };
-        let Some(outcome) = summary(outcome) else {
+        let Some(outcome) = ConformanceRecoveryOutcome::from_summary(outcome) else {
             return Err(NativeProtocolPrefixRefusal::Fault(
                 "native on-each recovery summary",
             ));
@@ -3605,6 +3601,7 @@ fn prepare_native<M: MemoryModel>(
     )
 }
 
+#[implements("FR-217-AC-12")]
 fn classify_prefix(
     failure: NativeProtocolPrefixRefusal,
     prepared: &mut PreparedLifecycle,
@@ -3617,7 +3614,9 @@ fn classify_prefix(
         }
         NativeProtocolPrefixRefusal::Mismatch { step, member } => {
             let pointers = match member {
-                NativeProtocolPrefixMember::SendRecord => Some(&mut prepared.send_record_pointers),
+                NativeProtocolPrefixMember::SendRecord | NativeProtocolPrefixMember::RecoverySummary => {
+                    Some(&mut prepared.step_fact_pointers)
+                }
                 NativeProtocolPrefixMember::PostState => Some(&mut prepared.post_state_pointers),
                 NativeProtocolPrefixMember::Transition => None,
             };
@@ -3830,6 +3829,7 @@ pub(super) fn deciding_key<'a>(
 /// The allocation-free borrowed lookup used by legacy raw source evaluation.
 /// This does not claim native funding or native recording authority.
 #[implements("FR-991-AC-4")]
+#[implements("FR-990-AC-21")]
 pub(super) fn deciding_key_legacy<'a>(
     assessment: &'a super::RecordingAssessment,
     protocol: &'a super::CheckedProtocol<'_>,
@@ -3841,6 +3841,7 @@ pub(super) fn deciding_key_legacy<'a>(
             &target.anchor
         }
         Subject::Enabledness(node)
+        | Subject::DuplicateEffect(node)
         | Subject::Constraint(node)
         | Subject::Control(node)
         | Subject::Window { node, .. }
@@ -3859,7 +3860,8 @@ pub(super) fn deciding_key_legacy<'a>(
 /// Remap original assessment references in place once, before its funded safe view.
 /// The admitted document's relations remain local to its compact input owner.
 #[implements("FR-895-AC-61", "FR-895-AC-58")]
-fn remap_assessment_to_original(
+#[implements("FR-895-AC-71", "FSpec-FR-059-AC-16")]
+pub(super) fn remap_assessment_to_original(
     assessment: &mut super::RecordingAssessment,
     indices: &[usize],
     charge: &mut MetadataCharge<'_>,
@@ -3898,18 +3900,9 @@ fn remap_assessment_to_original(
                 index(&mut attempt.observation, charge)?;
             }
         }
-        match &mut row.publication_key.occurrence {
-            super::Occurrence::Observed(value) => index(value, charge)?,
-            super::Occurrence::Communication { send, receive } => {
-                index(send, charge)?;
-                index(receive, charge)?;
-            }
-            super::Occurrence::EdgeObserved { source, target } => {
-                index(source, charge)?;
-                index(target, charge)?;
-            }
-            super::Occurrence::Static | super::Occurrence::NoObservation => {}
-        }
+        row.publication_key
+            .occurrence
+            .remap(|position| index(position, charge))?;
     }
     if let Some(position) = assessment.trace_position.as_mut() {
         index(position, charge)?;
@@ -3923,8 +3916,12 @@ fn remap_assessment_to_original(
         match fact {
             super::RecordingFact::AttemptOutcome { observation, .. }
             | super::RecordingFact::Recovery { observation, .. } => index(observation, charge)?,
-            super::RecordingFact::DuplicateBusinessEffect { .. }
-            | super::RecordingFact::ReplayedObservation { .. }
+            super::RecordingFact::DuplicateBusinessEffect { observations, .. } => {
+                for observation in observations {
+                    index(observation, charge)?;
+                }
+            }
+            super::RecordingFact::ReplayedObservation { .. }
             | super::RecordingFact::DuplicateDelivery { .. } => {}
         }
     }

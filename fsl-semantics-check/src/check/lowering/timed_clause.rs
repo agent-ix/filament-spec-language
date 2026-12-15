@@ -172,6 +172,7 @@ impl Lowering<'_> {
 
     /// Lower the terms of every guard, reset and time invariant of
     /// `input.model`, one guard for each guarded operation.
+    #[implements("FR-230-AC-70", "FR-940-AC-6")]
     pub(crate) fn timed_clauses(
         &mut self,
         input: &TimedClauseInput<'_>,
@@ -228,26 +229,20 @@ impl Lowering<'_> {
                 if covered && part.clocks().is_empty() {
                     continue;
                 }
+                let (part, part_facts, quantifier) = model
+                    .wire_guard_part(guard, part, part_facts)
+                    .ok_or_else(|| super::fault(location, KeyFault::UnkeyableRequirements))?;
                 // A part with no data predicate has no site of its own: its
                 // presences are located at the clause.
                 let site = match part.data() {
                     Some(_) => (input.part_site)(at, index),
                     None => location.clone(),
                 };
-                let slot_binders = if part.binders().is_empty() {
-                    Vec::new()
-                } else {
-                    let integer = self.type_node(&ValueType::Integer, location)?;
-                    part.binders()
-                        .iter()
-                        .enumerate()
-                        .map(|(level, binding)| {
-                            let parameter =
-                                self.parameter(binding.name(), level, integer.clone(), location)?;
-                            Ok((binding.clone(), parameter))
-                        })
-                        .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?
-                };
+                let slot_binders = self.timed_slot_binders(
+                    part.binders(),
+                    quantifier.map(|(_, name)| name),
+                    location,
+                )?;
                 let mut conjuncts =
                     self.self_presences(model.clocks(), part.presences(), context.clone(), &site)?;
                 conjuncts.extend(self.element_presences(
@@ -294,6 +289,7 @@ impl Lowering<'_> {
                 parts.push(PartNodes {
                     predicate,
                     binders,
+                    quantifier: quantifier.map(|(kind, _)| kind),
                     constraints,
                 });
             }
@@ -419,25 +415,8 @@ impl Lowering<'_> {
                     &sites,
                 )?
             };
-            let slot_binders = if invariant.binders().is_empty() {
-                Vec::new()
-            } else {
-                let integer = self.type_node(&ValueType::Integer, input.declaration)?;
-                invariant
-                    .binders()
-                    .iter()
-                    .enumerate()
-                    .map(|(level, binding)| {
-                        let parameter = self.parameter(
-                            binding.name(),
-                            level,
-                            integer.clone(),
-                            input.declaration,
-                        )?;
-                        Ok((binding.clone(), parameter))
-                    })
-                    .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?
-            };
+            let slot_binders =
+                self.timed_slot_binders(invariant.binders(), None, input.declaration)?;
             let binders = slot_binders
                 .iter()
                 .map(|(_, parameter)| parameter.clone())
@@ -472,6 +451,34 @@ impl Lowering<'_> {
         })
     }
 
+    /// Lower the original slot binders in order. An atomic family's name is
+    /// the authored name retained by S3; native binding identities stay opaque.
+    #[implements("FR-230-AC-55", "FR-230-AC-56", "FR-230-AC-70")]
+    fn timed_slot_binders(
+        &mut self,
+        bindings: &[ClockElementBinding],
+        authored: Option<&str>,
+        location: &Location,
+    ) -> Result<Vec<(ClockElementBinding, NodeKey)>, SemanticCheckRefusal> {
+        if bindings.is_empty() {
+            return Ok(Vec::new());
+        }
+        let integer = self.type_node(&ValueType::Integer, location)?;
+        bindings
+            .iter()
+            .enumerate()
+            .map(|(level, binding)| {
+                let parameter = self.parameter(
+                    authored.unwrap_or_else(|| binding.name()),
+                    level,
+                    integer.clone(),
+                    location,
+                )?;
+                Ok((binding.clone(), parameter))
+            })
+            .collect()
+    }
+
     /// The no-point `operation_anchor` of `operation`, which a point-free
     /// clause naming it binds at `location` with its `anchor` occurrence.
     fn clause_anchor(
@@ -490,6 +497,7 @@ impl Lowering<'_> {
 
     /// The parts of two guards of one operation conjoined: each part of the
     /// first with each of the second, as one guard holding both.
+    #[implements("FR-230-AC-5", "FR-940-AC-6")]
     fn guard_product(
         &mut self,
         held: &[PartNodes],
@@ -499,6 +507,9 @@ impl Lowering<'_> {
         let mut product = Vec::with_capacity(held.len() * parts.len());
         for left in held {
             for right in parts {
+                if left.quantifier.is_some() || right.quantifier.is_some() {
+                    return Err(super::fault(location, KeyFault::UnkeyableRequirements));
+                }
                 let predicate = if self.is_truth(left.predicate.clone()) {
                     right.predicate.clone()
                 } else if self.is_truth(right.predicate.clone())
@@ -524,6 +535,7 @@ impl Lowering<'_> {
                 let part = PartNodes {
                     predicate,
                     binders,
+                    quantifier: None,
                     constraints,
                 };
                 if !product.contains(&part) {

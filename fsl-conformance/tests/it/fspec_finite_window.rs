@@ -7,6 +7,7 @@
 //! unless the checked-in registry keys it to a ticket.
 
 use std::collections::BTreeSet;
+use fsl_eval::temporal::evidence::TraceBinding;
 
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_eval::temporal::{ClockCover, Containment};
@@ -17,7 +18,7 @@ use fsl_replay::spine::{
     self, ClauseDisposition, DependencyInput, PackageAuthentication, PackageTemporalRequest,
     ParseRequest, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
     TemporalTraceRefusal, TemporalVerdict, TimestampedCover, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
+    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceInput,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -394,8 +395,8 @@ fn run(scenario: &Scenario) -> Result<fsl_replay::ClauseRunReport, String> {
         },
         window: Box::new(TimestampedWindow {
             binding: Some(TraceBinding {
-                profile: PROFILE.to_owned(),
-                clock_name: "events".to_owned(),
+                profile: PROFILE.into(),
+                clock_name: "events".into(),
                 parameters: ClockConfiguration::TimestampedEvent {
                     timestamp_unit: "ms".into(),
                 },

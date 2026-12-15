@@ -10,8 +10,8 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::PlaceConstraint;
 
 use crate::certificate::simulation::vocabulary::CertifiedPosition;
+use crate::certificate::simulation::vocabulary::Taken;
 use crate::certificate::task_product::TaskProductCertificate;
-use crate::refinement::failure::vocabulary::Taken;
 use crate::task_transition::TaskTransitionTemplate;
 
 /// FR-712's state-graph certificate extension.

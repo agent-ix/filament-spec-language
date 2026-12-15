@@ -4,6 +4,7 @@
 //! from source.
 
 use filament_exact::{EffectiveId, NodeKey};
+use ix_trace_rs::implements;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
@@ -66,7 +67,21 @@ impl BarePackage<'_> {
     ///
     /// [`BareSelectionFailure`] when a row's nodes, model type or condition
     /// do not read.
+    #[implements("FR-940-AC-75")]
     pub fn terminal_declarations(&self) -> Result<Vec<BareTerminal>, BareSelectionFailure> {
+        if self.package().terminal_rows().is_empty() {
+            return Ok(Vec::new());
+        }
+        self.terminal_declarations_in(&self.world()?)
+    }
+
+    /// Read terminal predicates against the original prepared model world,
+    /// including data fields restored beside its clock places.
+    #[implements("FR-940-AC-75", "FR-940-AC-67")]
+    pub fn terminal_declarations_in(
+        &self,
+        world: &crate::BareWorld,
+    ) -> Result<Vec<BareTerminal>, BareSelectionFailure> {
         let package = self.package();
         let rows = package.terminal_rows();
         if rows.is_empty() {
@@ -89,10 +104,6 @@ impl BarePackage<'_> {
         )
         .map_err(crate::protocol_selection::SlotSelectionFailure::Fault)?
         .with_populations(self);
-        let world = self.world()?;
-        let objects = self
-            .object_declarations()
-            .map_err(|()| fault("terminal-object-declarations"))?;
         let mut terminals = Vec::with_capacity(rows.len());
         for row in rows {
             let model_key = key(&row.model)?;
@@ -102,8 +113,12 @@ impl BarePackage<'_> {
             // the model's populations range over, else the least object type
             // by declaration key.
             let mut declared: Vec<EffectiveId> = Vec::new();
-            for object in objects {
-                let effective = object.key();
+            for object in identities.declaration_rows() {
+                let filament_contract_model::SelectedExactIdentity::Object(effective) =
+                    &object.exact_identity
+                else {
+                    continue;
+                };
                 let package_name = effective.original().package();
                 let root = fsl_semantics::value::node_path::model_root_path()
                     .and_then(|path| {
@@ -111,7 +126,7 @@ impl BarePackage<'_> {
                     })
                     .map_err(|_| fault("terminal-model-type"))?;
                 if root == model_key {
-                    declared.push(effective);
+                    declared.push(effective.clone());
                 }
             }
             // FR-124: each population's canonical member (its least declared

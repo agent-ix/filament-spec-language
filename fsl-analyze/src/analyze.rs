@@ -6629,9 +6629,21 @@ fn settle(
                 },
                 Refusal::Identity(error) => settle_frames::identity_refusal(index, backend, error),
                 Refusal::DeclinedWithOutcomeDiagnostic(cause, code, catalog, diagnostic) => {
+                    // FR-272's input path is the pointer within the document.
+                    // Only the native Document locus carries the caller's file.
+                    let mut detail = serde_json::Map::new();
+                    if let Some(fsl_replay::OutcomeLocus::Document { pointer, .. }) =
+                        diagnostic.locus()
+                    {
+                        detail.insert(
+                            "path".to_owned(),
+                            serde_json::Value::String(pointer.clone()),
+                        );
+                    }
                     let mut record = record(
                         terminal_by(|| {
                             TerminalRecord::declined_with(index, backend, cause, code, catalog)
+                                .with_diagnostic_detail(detail)
                         }),
                         None,
                     );

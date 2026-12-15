@@ -636,6 +636,10 @@ use fsl_replay_base::heavy_test;
 use fsl_replay_certificate_check::certificate;
 pub use fsl_replay_certificate_check::contract_check;
 use fsl_replay_certificate_check::hybrid;
+/// Project kernel-only test evaluations through the same conversion as a checked call.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use fsl_replay_spine::spine::call::convert_outcome as convert_outcome_for_test;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
 pub use fsl_replay_clause::canonical_atom;
 use fsl_replay_clause::clause_evaluation;
@@ -841,9 +845,9 @@ pub mod spine {
         PackageCallResult, PackageEmissionLimits, PackageRun, PackageSourceAttributionFailure,
         PackageViews, ParseReport, ParseRequest, ParsedUnitSource, PendingObligation,
         ProfileCatalogInput, ProfileCheckFailure, ProfileClosureStatus, ProfileComponent,
-        ProfileUseAdmission, ProfileUseKind, ProfileUseResult, ProgressLedger, ProgressLedgerEntry,
+        ProfileUseAdmission, ProfileUseKind, ProfileUseResult,
         ProgressLimitReached, ProgressLimits, ProgressLowerBoundary, ProgressRefusal,
-        ProgressValue, ProgressValueRead, ProgressWire, ProtocolAnalysisKind,
+        ProgressValueRead, ProgressWire, ProtocolAnalysisKind,
         ProtocolAnalysisRecord, ProtocolAnalysisSettlement, ProtocolCheckSite,
         ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolProofCause,
         ProtocolProofCorrespondence, ProtocolProofDisposition, ProtocolProofRequest,
@@ -859,7 +863,7 @@ pub mod spine {
         TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
         TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
         TimestampedOrderKey, TimestampedParts, TimestampedWindow, TlClosure, TlSupport, TlTarget,
-        TlUnmatched, TraceBinding, TraceInput, TypeDeclaration, TypeReport, TypeRequirement,
+        TlUnmatched, TraceInput, TypeDeclaration, TypeReport, TypeRequirement,
         UndefinedLocusRead, UnitBoundDefect, UnitCheckOptions, UnitListRefusal,
         UnsupportedDiagnostic, ValueInvariantEvaluation, WireArgument, DEFAULT_LIVE_OCCURRENCES,
         DEFAULT_MODEL_MAX_CANDIDATES, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,

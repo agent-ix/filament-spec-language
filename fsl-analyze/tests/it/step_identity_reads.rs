@@ -310,7 +310,8 @@ impl Encode for Occurrence {
     }
 }
 
-/// A delivery identity: a message occurrence and the index of its copy.
+/// FR-828 packages the transition's message and decimal delivery index
+/// together for a read. This object is never nested in the transition.
 struct Copy<'a>(&'a Occurrence, u64);
 
 impl Encode for Copy<'_> {

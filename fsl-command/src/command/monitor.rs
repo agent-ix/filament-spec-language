@@ -687,13 +687,15 @@ fn read_routed(
     caller.apply_to_analyze(&mut limits);
     super::analyze::refuse_engine_conflict(Some(&items), &limits)?;
     super::analyze::validate_items(Some(&items))?;
-    let documents = super::analyze::read_documents(intake, &request.documents, Some(&items))?;
+    let (documents, population_paths) =
+        super::analyze::read_documents(intake, &request.documents, Some(&items))?;
     let subject = super::analyze::read_subject(request.subject.take(), &documents)?;
     let certification =
         super::analyze::read_certification_override(request.require_certified.take())?;
     Ok(Some(super::analyze::RoutedItems {
         certification,
         documents,
+        population_paths,
         subject,
         memory: Vec::new(),
         items: Some(items),
@@ -710,9 +712,9 @@ struct Inputs {
     clauses: Vec<MonitorClause>,
     kind: MonitorTraceKind,
     lower_boundary: ProgressLowerBoundary,
-    binding: Option<fsl_replay::spine::TraceBinding>,
+    binding: Option<fsl_eval::temporal::evidence::TraceBinding>,
     cover: Option<fsl_replay::spine::TimestampedCover>,
-    ledger: Option<fsl_replay::spine::ProgressLedger>,
+    ledger: Option<fsl_eval::temporal::ProgressLedger>,
     state: Option<MonitorState>,
     snapshots: BTreeMap<String, Vec<u8>>,
     /// The provider-routed `items` and what they read, when the request
@@ -947,7 +949,8 @@ fn drive(
             if let Some(protocol) = protocol {
                 // FR-644 "Protocol obligations": `documents` and `subject` are
                 // read as FR-620 reads them in a `native-analyze/1` request.
-                let documents = super::analyze::read_documents(intake, &request.documents, None)?;
+                let (documents, _) =
+                    super::analyze::read_documents(intake, &request.documents, None)?;
                 let subject = super::analyze::read_subject(request.subject.take(), &documents)?;
                 let records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_> = match source {
                     Records::Batch => {

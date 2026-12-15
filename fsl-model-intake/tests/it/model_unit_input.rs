@@ -31,6 +31,107 @@ object Order identity (id) {
 population orders: Order;
 ";
 
+#[test]
+#[trace("FR-710-AC-14")]
+fn local_model_unit_paths_preserve_labels_and_valid_ir_origins() {
+    let parser = fsl_cst::ParserContext::new();
+    let mut documents = std::collections::BTreeMap::new();
+    for (path, wire_path) in [
+        ("shop.fsl", "shop.fsl"),
+        ("models/shop.fsl", "models/shop.fsl"),
+        ("sub/../models/shop.fsl", "models/shop.fsl"),
+        ("models/./shop.fsl", "models/shop.fsl"),
+        ("models\\shop.fsl", "models/shop.fsl"),
+        ("other/shop.fsl", "other/shop.fsl"),
+        ("models/../shop.fsl", "shop.fsl"),
+        ("../x.fsl", "x.fsl"),
+        ("../models/x.fsl", "x.fsl"),
+        ("/models/shop.fsl", "shop.fsl"),
+        ("/models/../shop.fsl", "shop.fsl"),
+        ("models/../..", "model-unit.fsl"),
+    ] {
+        let source = fsl_foundation::Source::read_typed(
+            fsl_foundation::SourceIdentity::new("agent-ix", "test:local-model"),
+            path,
+            SHOP.as_bytes(),
+            fsl_cst::SyntaxLimits::default().source_bytes,
+        )
+        .unwrap_or_else(|_| panic!("source metadata is valid for {path:?}"));
+        let parsed =
+            fsl_forms::cst::parse_source(&parser, source.clone(), fsl_cst::SyntaxLimits::default())
+                .unwrap();
+        let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+        let document: serde_json::Value = serde_json::from_slice(compiled.bytes()).unwrap();
+        assert_origin_sources(&document, "ix://agent-ix/test:local-model");
+        let mut pending = vec![&document];
+        let mut paths = 0;
+        while let Some(value) = pending.pop() {
+            match value {
+                serde_json::Value::Object(members) => {
+                    for (name, value) in members {
+                        if name == "path" {
+                            assert_eq!(value, wire_path, "{path}: {document}");
+                            paths += 1;
+                        }
+                        pending.push(value);
+                    }
+                }
+                serde_json::Value::Array(values) => pending.extend(values),
+                _ => {}
+            }
+        }
+        assert!(
+            paths > 10,
+            "origins, constraints and clause spans are all covered: {document}"
+        );
+        let packages = package_input_from_sources([("example/shop", &source)]).unwrap();
+        assert_eq!(packages.get("example/shop").unwrap().tree(), &document);
+        assert_eq!(source.path(), path);
+        assert_eq!(parsed.source().path(), path);
+        assert_eq!(source.identity().authority, "agent-ix");
+        assert_eq!(source.identity().identity, "test:local-model");
+        documents.insert(path, (compiled.bytes().to_vec(), document));
+    }
+    for alias in [
+        "sub/../models/shop.fsl",
+        "models/./shop.fsl",
+        "models\\shop.fsl",
+    ] {
+        assert_eq!(
+            documents["models/shop.fsl"].0, documents[alias].0,
+            "{alias}"
+        );
+    }
+    assert_ne!(
+        documents["models/shop.fsl"].0,
+        documents["other/shop.fsl"].0
+    );
+    let mut model = documents["models/shop.fsl"].1.clone();
+    let mut other = documents["other/shop.fsl"].1.clone();
+    for document in [&mut model, &mut other] {
+        let mut pending = vec![document];
+        while let Some(value) = pending.pop() {
+            match value {
+                serde_json::Value::Object(members) => {
+                    for (name, value) in members {
+                        if name == "path" {
+                            *value = serde_json::json!("same-origin-path");
+                        } else {
+                            pending.push(value);
+                        }
+                    }
+                }
+                serde_json::Value::Array(values) => pending.extend(values),
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(
+        model, other,
+        "only the origin and source-span paths may differ"
+    );
+}
+
 /// A unit selecting `identity` as `M`, with one invariant over `M::Order`.
 fn unit(identity: &str) -> String {
     format!(
@@ -1346,6 +1447,8 @@ fn inline_integer_fields_refuse_constrained_alias_identity_collisions() {
         "type OrderTotal = Int[0,9]; object Order { total: Int[0,3]; }",
         "object Order { total: Int[0,3]; } type OrderTotal = Int[0,9];",
         "object Order { total: Int[0,3]; } object OrderTotal {}",
+        "population OrderTotal: Order; object Order { total: Int[0,3]; }",
+        "object Order { total: Int[0,3]; } population OrderTotal: Order;",
         "object Holder { Maybe: Option<Integer>; } object Option_Holder_ { maybe: Int[0,3]; }",
         "object A { bC: Int[0,3]; } object AB { c: Int[0,3]; }",
     ] {

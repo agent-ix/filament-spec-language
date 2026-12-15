@@ -499,6 +499,10 @@ pub enum TemporalCause {
         name: String,
         span: Span,
     },
+    InvalidTimeOwner {
+        name: String,
+        span: Span,
+    },
     AmbiguousTimedModel {
         name: String,
         span: Span,
@@ -820,6 +824,10 @@ impl From<&native::TemporalCause> for TemporalCause {
                 }
             }
             native::TemporalCause::MissingTimedModel { name, span } => Self::MissingTimedModel {
+                name: name.clone(),
+                span: *span,
+            },
+            native::TemporalCause::InvalidTimeOwner { name, span } => Self::InvalidTimeOwner {
                 name: name.clone(),
                 span: *span,
             },

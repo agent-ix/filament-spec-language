@@ -843,6 +843,7 @@ pub fn accounting_may_be_absent(
 }
 
 #[implements("FR-990-AC-15", "FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
+#[implements("FR-990-AC-21", "FSpec-FR-059-AC-16")]
 fn read_row(value: &Value, pointer: &str, is_closed: bool) -> Result<(), OutcomeReadError> {
     let row = object(value, pointer)?;
     let obligation_pointer = child(pointer, "obligation");
@@ -851,6 +852,7 @@ fn read_row(value: &Value, pointer: &str, is_closed: bool) -> Result<(), Outcome
     if ![
         "causal-order",
         "enabledness",
+        "duplicate-effect",
         "channel-premise",
         "constraint",
         "control",
@@ -864,7 +866,7 @@ fn read_row(value: &Value, pointer: &str, is_closed: bool) -> Result<(), Outcome
         return Err(invalid(&child(&obligation_pointer, "kind")));
     }
     // Missing evidence precedes malformed evidence and all other row members.
-    if ["channel-premise", "window", "compensation"].contains(&kind) {
+    if ["channel-premise", "window", "compensation", "duplicate-effect"].contains(&kind) {
         required(row, "witness", pointer)?;
     }
     closed(
@@ -933,6 +935,19 @@ fn read_row(value: &Value, pointer: &str, is_closed: bool) -> Result<(), Outcome
                 return Err(invalid(&at));
             }
             witnesses.push(observation);
+        }
+    }
+    if kind == "duplicate-effect" {
+        required(obligation, "node", &obligation_pointer)?;
+        required(obligation, "instance", &obligation_pointer)?;
+        if verdict != "violated" {
+            return Err(invalid(&child(pointer, "verdict")));
+        }
+        if member_text(row, "cause", pointer)? != "duplicated" {
+            return Err(invalid(&child(pointer, "cause")));
+        }
+        if witnesses.len() != 2 {
+            return Err(invalid(&child(pointer, "witness")));
         }
     }
     if kind == "compensation" {
@@ -1101,6 +1116,38 @@ mod tests {
     use super::refusal_fixture::recording_result_refusal as refusal;
     use ix_trace_rs::trace;
     use serde_json::json;
+
+    fn duplicate_effect_rows() -> serde_json::Value {
+        json!([{
+            "obligation":{"kind":"duplicate-effect","node":"Pay::Main::Paid",
+                "instance":{"authority":"A","kind":"workflow-instance","identity":[1]}},
+            "verdict":"violated","basis":"observed","cause":"duplicated","witness":[2,0]
+        }])
+    }
+
+    #[trace("FR-990-AC-21", "FSpec-FR-059-AC-16")]
+    #[test]
+    fn duplicate_effect_reader_requires_two_distinct_indices_in_semantic_order() {
+        let mut value = entry();
+        value["obligations"] = duplicate_effect_rows();
+        read_recording_result_entry(&value).expect("descending witness indices are valid");
+        value["obligations"][0]["obligation"]["role_instance"] = json!({});
+        assert!(read_recording_result_entry(&value).is_err());
+        value["obligations"] = duplicate_effect_rows();
+        for witness in [json!([]), json!([2]), json!([2, 2]), json!([2, 0, 1])] {
+            value["obligations"][0]["witness"] = witness;
+            assert!(read_recording_result_entry(&value).is_err());
+        }
+        value["obligations"][0]["witness"] = json!([2, 0]);
+        value["obligations"][0]["cause"] = json!("misordered");
+        assert!(read_recording_result_entry(&value).is_err());
+        value["obligations"][0]["cause"] = json!("duplicated");
+        value["obligations"][0]
+            .as_object_mut()
+            .expect("row")
+            .remove("witness");
+        assert!(read_recording_result_entry(&value).is_err());
+    }
 
     #[trace("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18", "FSpec-FR-059-AC-15")]
     #[test]
@@ -1277,7 +1324,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-990-AC-16", "FR-990-AC-18", "FR-990-AC-19")]
+    #[trace("FR-990-AC-16", "FR-990-AC-18", "FR-990-AC-19", "FR-990-AC-21")]
     #[test]
     fn published_schema_owns_closed_recording_children_and_omission_rules() {
         let schema = crate::outcome::schema::outcome_schema().expect("published schema compiles");
@@ -1287,6 +1334,14 @@ mod tests {
         item["category"] = json!("violation");
         let mut document = json!({"format":"filament-outcome/1","operation":"parse","last_stage":null,"category":"violation","items":[item],"diagnostics":[],"artifacts":[],"result":null});
         assert!(schema.is_valid(&document));
+        let mut duplicate = document.clone();
+        duplicate["items"][0]["obligations"] = duplicate_effect_rows();
+        assert!(schema.is_valid(&duplicate));
+        duplicate["items"][0]["obligations"][0]["obligation"]["role_instance"] = json!({});
+        assert!(!schema.is_valid(&duplicate));
+        duplicate["items"][0]["obligations"] = duplicate_effect_rows();
+        duplicate["items"][0]["obligations"][0]["witness"] = json!([2]);
+        assert!(!schema.is_valid(&duplicate));
         document["items"][0]["obligations"][0]["attempt_outcomes"][0]["outcome"] =
             json!("recovered");
         assert!(!schema.is_valid(&document));

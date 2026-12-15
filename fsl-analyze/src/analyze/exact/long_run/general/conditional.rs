@@ -964,6 +964,7 @@ fn prepare(
 }
 
 #[implements("FR-204-AC-46", "FR-196-AC-16", "FR-920-AC-11", "FSpec-FR-725-AC-15")]
+#[implements("FR-940-AC-39")]
 pub(super) fn run_in_scope(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -1145,8 +1146,8 @@ pub(super) fn run_in_scope(
             cancel,
         );
     }
-    let claims = match simulation.source_package() {
-        Some(package) => package.checked().probabilistic_model().claims(),
+    let claims = match simulation.input.source_probabilistic {
+        Some(probabilistic) => probabilistic.claims(),
         None => return broken(),
     };
     let checked = checker.check_document_as_with_work_scope(

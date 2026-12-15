@@ -29,17 +29,18 @@ use super::super::{candidate_list, invalid_kind, unknown_option, ItemSelection, 
 use super::{ClaimReads, PackageRunError, Resolution};
 
 /// What a package's rows hold for one schedulability claim.
-pub(super) struct ScheduleRoute {
+pub(super) struct ScheduleRoute<'a> {
+    pub(super) task_product: Option<fsl_eval::simulation::model::TaskProductSelection<'a>>,
     name: String,
     admitted: Option<CheckedSchedule>,
-    read: Result<(ScheduleSubject, String), TaskSetRefusal>,
+    read: Option<Result<(ScheduleSubject, String), TaskSetRefusal>>,
 }
 
-impl ScheduleRoute {
+impl ScheduleRoute<'_> {
     /// The EN-7 item the source route builds over the same subject.
     pub(super) fn item<'a>(self, index: RequestIndex, max_demand_points: u64) -> AnalyzeItem<'a> {
         match self.read {
-            Ok((subject, unit)) => schedule_item::subject_item(
+            Some(Ok((subject, unit))) => schedule_item::subject_item(
                 index,
                 subject,
                 self.admitted,
@@ -47,7 +48,12 @@ impl ScheduleRoute {
                 unit,
                 max_demand_points,
             ),
-            Err(refusal) => schedule_item::refused_item(index, refusal),
+            Some(Err(refusal)) => schedule_item::refused_item(index, refusal),
+            None => AnalyzeItem::unadapted(
+                index,
+                Capability::Schedulability,
+                Some(filament_checked::model::capability::DeclarationFamily::RealTime),
+            ),
         }
     }
 }
@@ -178,7 +184,7 @@ fn unit_name(package: &BarePackage<'_>, unit: &CheckedNodeId) -> String {
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// A `schedulability` item over the claim at `declaration` and
     /// `ordinal`, as the source route's `resolve_schedule_claim` resolves it.
-    #[implements("FR-246-AC-4")]
+    #[implements("FR-246-AC-4", "FR-940-AC-76", "FR-940-AC-67")]
     pub(super) fn schedule(
         &self,
         index: RequestIndex,
@@ -186,12 +192,20 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         declaration: &CheckedNodeId,
         ordinal: u64,
         selection: &ItemSelection,
-    ) -> Result<Resolution<ScheduleRoute>, PackageRunError> {
-        let (claim, release_backed, read) = match read(self.package, declaration, ordinal) {
-            Ok(found) => found,
-            Err(Unread::Absent | Unread::Malformed) => {
-                return Err(super::pending_declaration(index, declaration));
+        prepared_task: Option<fsl_eval::simulation::model::TaskProductSelection<'a>>,
+    ) -> Result<Resolution<ScheduleRoute<'a>>, PackageRunError> {
+        let (claim, release_backed, read) = match prepared_task {
+            Some((_, claim, _, _)) => {
+                let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim)
+                    .ok_or_else(|| super::pending_declaration(index, declaration))?;
+                (occurrence, true, None)
             }
+            None => match read(self.package, declaration, ordinal) {
+                Ok((claim, backed, read)) => (claim, backed, Some(read)),
+                Err(Unread::Absent | Unread::Malformed) => {
+                    return Err(super::pending_declaration(index, declaration))
+                }
+            },
         };
         if selection
             .kind
@@ -276,8 +290,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 unrouted: selection.unrouted(),
             }),
             ScheduleRoute {
+                task_product: prepared_task,
                 name: name.to_owned(),
-                admitted: CheckedSchedule::from_package(self.package, declaration, ordinal).ok(),
+                admitted: if prepared_task.is_some() {
+                    None
+                } else {
+                    CheckedSchedule::from_package(self.package, declaration, ordinal).ok()
+                },
                 read,
             },
         ))

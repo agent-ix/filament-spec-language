@@ -565,7 +565,12 @@ impl CompileRefusal {
                 | Setting::ExportEvidenceMaxArtifact
                 | Setting::RenderOutputBytes
                 | Setting::PrepareCompileWorkUnits
-                | Setting::PrepareCodeBytes => {
+                | Setting::PrepareCodeBytes
+                // S0 extraction preflight limits are represented directly by
+                // OutcomeStage::S0 on the native-fence route, not by a
+                // front-end compile refusal.
+                | Setting::ExtractionSourceBytes
+                | Setting::ExtractionLines => {
                     unreachable!(
                         "format, render, export and prepare limits are not compile refusals"
                     )

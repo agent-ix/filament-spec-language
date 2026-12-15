@@ -644,6 +644,7 @@ struct ApplicationContext<'a, 'c> {
 #[implements("FR-262-AC-14")]
 #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-226-AC-13")]
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-893-AC-6")]
 fn apply_argument(
     walk: &Walk<'_, '_>,
     context: ApplicationContext<'_, '_>,
@@ -857,6 +858,11 @@ fn apply_argument(
     }
 
     let transition = transition.ok_or_else(|| stop(BROKEN))?;
+    if let Some(visit) = walk.dispatch_visitor {
+        if visit(&row.reference, &args, &transition)?.is_break() {
+            return Ok(());
+        }
+    }
     let transition_bytes = transition_bytes.as_deref().ok_or_else(|| stop(BROKEN))?;
     let application_run = Run {
         walk,
@@ -2705,6 +2711,7 @@ impl Run<'_, '_, '_> {
     }
 
     /// The frame decision for `population` from `before` to `after`.
+    #[implements("FR-120-AC-3")]
     fn decide_population(
         &self,
         population: &DeclarationKey,
@@ -2754,10 +2761,12 @@ impl Run<'_, '_, '_> {
             &frame,
             &frame_objects(before),
             &frame_objects(after),
-            |_, left, right| match (left, right) {
-                (None, None) => true,
-                (Some(left), Some(right)) => values_equal(left, right),
-                (Some(_), None) | (None, Some(_)) => false,
+            |_, left, right| {
+                Ok(match (left, right) {
+                    (None, None) => true,
+                    (Some(left), Some(right)) => values_equal(left, right),
+                    (Some(_), None) | (None, Some(_)) => false,
+                })
             },
             &mut |_| Ok::<(), Infallible>(()),
         );

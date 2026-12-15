@@ -211,6 +211,7 @@ pub fn compile_model_unit(
 /// needed by command outcome projection.
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4", "FR-710-AC-13")]
+#[implements("FR-710-AC-15")]
 pub fn compile_model_unit_with_causes(
     parsed: &FormsSource,
     limits: ModelNormalizationLimits,
@@ -941,16 +942,16 @@ pub fn compile_model_unit_with_causes(
     }
     has_value_type |= !inline_integers.is_empty();
     for (name, span) in inline_integers {
-        if !declaration_names.insert(name.clone()) {
+        let node = format!("ix://{identity}/{name}");
+        if population_names.contains(&node) || !declaration_names.insert(name.clone()) {
             return Err(vec![diagnostic(
                 parsed,
                 CompleteCode::AmbiguousDeclaration,
                 CompleteCause::AmbiguousName,
                 span,
-                format!("constrained field type {name} collides with another declaration"),
+                format!("constrained inline type {name} collides with another declaration"),
             )]);
         }
-        let node = format!("ix://{identity}/{name}");
         let mut definitions = types.iter().filter(|definition| {
             definition.get("identity").and_then(Value::as_str) == Some(node.as_str())
         });
@@ -960,7 +961,7 @@ pub fn compile_model_unit_with_causes(
                 CompleteCode::RuntimeInvariant,
                 CompleteCause::EstablishedInvariantBroken,
                 span,
-                "a constrained field type has no definition",
+                "a constrained inline type has no definition",
             )]);
         };
         if definitions.next().is_some() {
@@ -969,7 +970,7 @@ pub fn compile_model_unit_with_causes(
                 CompleteCode::AmbiguousDeclaration,
                 CompleteCause::AmbiguousName,
                 span,
-                format!("constrained field type {name} collides with another generated type"),
+                format!("constrained inline type {name} collides with another generated type"),
             )]);
         }
         fsl_semantics::model::intake::read_value_type(&identity, definition, &node, "$.types")
@@ -1281,6 +1282,7 @@ fn validate_declaration_inheritance_syntax(
     Ok(())
 }
 
+#[implements("FR-710-AC-15")]
 fn push_model_type(
     model: ObjectRead,
     types: &mut Vec<Value>,
@@ -1522,7 +1524,7 @@ struct ObjectRead {
     name_span: Span,
     wire: Value,
     additional_types: Vec<Value>,
-    /// Existing FCD constrained-field aliases and their authored type spans.
+    /// Generated bounded integer aliases and their authored type spans.
     inline_integers: Vec<(String, Span)>,
     member_names: Vec<(String, Span)>,
     relationship_targets: Vec<(String, Span)>,
@@ -1565,6 +1567,7 @@ struct MemberTarget {
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
+#[implements("FR-710-AC-15")]
 fn read_object(
     tokens: &[Token],
     mut index: usize,
@@ -1687,6 +1690,8 @@ fn read_object(
                 let operation_name = tokens.get(index + 1)?;
                 member_names.push((operation_name.text.clone(), operation_name.span));
                 let operation = read_operation(tokens, index, &name, package, parsed)?;
+                additional_types.extend(operation.additional_types);
+                inline_integers.extend(operation.inline_integers);
                 operation_links.push(operation.links);
                 operations.push(operation.operation);
                 clauses.extend(operation.clauses);
@@ -1760,37 +1765,14 @@ fn read_object(
                     type_reference = Some(option_identity);
                 }
                 if type_name == "Int" && tokens.get(index).is_some_and(|token| token.text == "[") {
-                    let (bounds, next) = read_scalar_bounds(tokens, index)?;
-                    index = next;
-                    let span = Span {
-                        start: type_start,
-                        end: tokens[index - 1].span.end,
-                    };
                     let (org, package_name) = package.split_once('/')?;
                     let identities = PackageIdentity::new(org, package_name);
-                    // A bounded field uses FCD's constrained-field alias;
-                    // its source remains the inline type, not a new name.
                     let identity = identities.alias_identity(&name, &field_name).ok()?;
-                    let alias =
-                        fsl_semantics::model::intake::type_identity_segment(package, &identity)?
-                            .to_owned();
-                    let constraints = bounds.into_iter().map(|(keyword, value)| {
-                        Some(json!({
-                            "identity": identities.type_constraint_identity(&alias, keyword).ok()?,
-                            "keyword": keyword, "operands": {"value":value},
-                            "appliesTo": "ix://filament/native/Integer",
-                            "diagnosticCode": format!("bound.{keyword}"),
-                            "origin": json!({"source": source_span(parsed, span)}),
-                        }))
-                    }).collect::<Option<Vec<_>>>()?;
-                    additional_types.push(scalar_type_definition(
-                        package,
-                        &identity,
-                        "integer",
-                        constraints,
-                        json!({"source": source_span(parsed, span)}),
-                    ));
-                    inline_integers.push((alias, span));
+                    let (definition, inline, next) =
+                        read_inline_integer(tokens, index, type_start, package, &identity, parsed)?;
+                    index = next;
+                    additional_types.push(definition);
+                    inline_integers.push(inline);
                     type_reference = Some(identity);
                 }
                 let mut optional = false;
@@ -1980,6 +1962,45 @@ fn read_scalar_alias(
     ))
 }
 
+/// The shared bounded integer definition, constraints and exact inline span.
+#[implements("FR-710-AC-1", "FR-710-AC-15")]
+fn read_inline_integer(
+    tokens: &[Token],
+    index: usize,
+    type_start: usize,
+    package: &str,
+    identity: &str,
+    parsed: &FormsSource,
+) -> Option<(Value, (String, Span), usize)> {
+    let (bounds, next) = read_scalar_bounds(tokens, index)?;
+    let span = Span {
+        start: type_start,
+        end: tokens.get(next.checked_sub(1)?)?.span.end,
+    };
+    let (org, package_name) = package.split_once('/')?;
+    let identities = PackageIdentity::new(org, package_name);
+    let alias = fsl_semantics::model::intake::type_identity_segment(package, identity)?.to_owned();
+    let origin = json!({"source": source_span(parsed, span)});
+    let constraints = bounds
+        .into_iter()
+        .map(|(keyword, value)| {
+            Some(json!({
+                "identity": identities.type_constraint_identity(&alias, keyword).ok()?,
+                "keyword": keyword, "operands": {"value":value},
+                "appliesTo": "ix://filament/native/Integer",
+                "diagnosticCode": format!("bound.{keyword}"),
+                "origin": origin,
+            }))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((
+        scalar_type_definition(package, identity, "integer", constraints, origin),
+        (alias, span),
+        next,
+    ))
+}
+
+#[implements("FR-710-AC-15")]
 fn scalar_type_definition(
     package: &str,
     identity: &str,
@@ -1996,6 +2017,7 @@ fn scalar_type_definition(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-15")]
 fn read_scalar_bounds(
     tokens: &[Token],
     mut index: usize,
@@ -2703,6 +2725,7 @@ fn read_multiplicity(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
+#[implements("FR-710-AC-15")]
 fn read_operation(
     tokens: &[Token],
     mut index: usize,
@@ -2719,6 +2742,36 @@ fn read_operation(
     }
     index += 1;
     let mut params = Vec::new();
+    let mut additional_types = Vec::new();
+    let mut inline_integers = Vec::new();
+    let mut read_type = |index: usize, parameter: Option<&str>| {
+        let type_name = tokens.get(index)?.text.as_str();
+        if type_name != "Int" || tokens.get(index + 1)?.text != "[" {
+            return read_member_type_ref(tokens, index, type_name, package);
+        }
+        let (org, package_name) = package.split_once('/')?;
+        let identities = PackageIdentity::new(org, package_name);
+        let operation = identities.alias_identity(owner, &name).ok()?;
+        let operation = fsl_semantics::model::intake::type_identity_segment(package, &operation)?;
+        let identity = match parameter {
+            Some(parameter) => {
+                identities.alias_identity(&format!("{operation}Parameter"), parameter)
+            }
+            None => identities.alias_identity(operation, "result"),
+        }
+        .ok()?;
+        let (definition, inline, next) = read_inline_integer(
+            tokens,
+            index + 1,
+            tokens.get(index)?.span.start,
+            package,
+            &identity,
+            parsed,
+        )?;
+        additional_types.push(definition);
+        inline_integers.push(inline);
+        Some((identity, next))
+    };
     while tokens.get(index)?.text != ")" {
         if tokens.get(index)?.text == "," {
             index += 1;
@@ -2731,9 +2784,7 @@ fn read_operation(
             return None;
         }
         index += 1;
-        let type_name = tokens.get(index)?.text.clone();
-        index += 1;
-        let (reference, next) = read_member_type_ref(tokens, index - 1, &type_name, package)?;
+        let (reference, next) = read_type(index, Some(&parameter_name))?;
         index = next;
         let parameter_end = tokens.get(index.saturating_sub(1))?.span.end;
         params.push(json!({
@@ -2752,15 +2803,22 @@ fn read_operation(
     let returns = if tokens.get(index).is_some_and(|token| token.text == ":") {
         index += 1;
         let type_name = tokens.get(index)?.text.clone();
-        index += 1;
-        if tokens.get(index).is_some_and(|token| token.text == "[") {
-            while tokens.get(index)?.text != "]" {
+        let reference = if type_name == "Int" {
+            let (reference, next) = read_type(index, None)?;
+            index = next;
+            reference
+        } else {
+            index += 1;
+            if tokens.get(index).is_some_and(|token| token.text == "[") {
+                while tokens.get(index)?.text != "]" {
+                    index += 1;
+                }
                 index += 1;
             }
-            index += 1;
-        }
+            type_ref(&type_name, package)
+        };
         Some(json!({
-        "typeRef": type_ref(&type_name, package),
+            "typeRef": reference,
             "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
             "nullable": false,
         }))
@@ -2855,6 +2913,8 @@ fn read_operation(
     }
     Some(OperationRead {
         operation,
+        additional_types,
+        inline_integers,
         links: OperationLink {
             name,
             redefines,
@@ -2866,9 +2926,11 @@ fn read_operation(
     })
 }
 
-/// Parsed operation output and the source spans of its clause members.
+/// Parsed operation output, generated types and the spans of its clause members.
 struct OperationRead {
     operation: Value,
+    additional_types: Vec<Value>,
+    inline_integers: Vec<(String, Span)>,
     links: OperationLink,
     clauses: Vec<Value>,
     member_names: Vec<(String, Span)>,
@@ -3056,6 +3118,36 @@ fn read_member_type_ref(
     Some((type_ref(type_name, package), index + 1))
 }
 
+/// Project a local locator lexically without changing the authored source.
+#[implements("FR-710-AC-14")]
+fn source_path(source: &Source) -> String {
+    use agent_ix_semantic_ir::diag::is_relative_wire_path;
+    use std::path::{Component, Path, PathBuf};
+
+    let locator = source.path().replace('\\', "/");
+    let mut normalized = PathBuf::new();
+    for component in Path::new(&locator).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if normalized.file_name().is_some() => {
+                normalized.pop();
+            }
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    let normalized = normalized.to_string_lossy().replace('\\', "/");
+    if is_relative_wire_path(&normalized) {
+        return normalized;
+    }
+    Path::new(source.path())
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .filter(|name| is_relative_wire_path(name))
+        .unwrap_or("model-unit.fsl")
+        .to_owned()
+}
+
+#[implements("FR-710-AC-14")]
 fn source_origin(parsed: &FormsSource, span: Span) -> Value {
     let source = parsed.source();
     let position = source.locate(Span {
@@ -3067,10 +3159,11 @@ fn source_origin(parsed: &FormsSource, span: Span) -> Value {
     });
     json!({"source": {
         "sourceIdentity": format!("ix://{}/{}", source.identity().authority, source.identity().identity),
-        "path": source.path(), "startLine": line, "startColumn": column,
+        "path": source_path(source), "startLine": line, "startColumn": column,
     }})
 }
 
+#[implements("FR-710-AC-14")]
 fn source_span(parsed: &FormsSource, span: Span) -> Value {
     let source = parsed.source();
     let position = source.locate(Span {
@@ -3084,7 +3177,7 @@ fn source_span(parsed: &FormsSource, span: Span) -> Value {
         position.map_or((1, 1), |position| (position.end.line, position.end.column));
     json!({
         "sourceIdentity": format!("ix://{}/{}", source.identity().authority, source.identity().identity),
-        "path": source.path(), "startLine": line, "startColumn": column,
+        "path": source_path(source), "startLine": line, "startColumn": column,
         "endLine": end_line, "endColumn": end_column,
     })
 }

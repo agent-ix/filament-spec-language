@@ -37,6 +37,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{Constraint, Identity};
 use fsl_eval::simulation::model::{ClockValuation, ModelFinding, TimedSystem};
 use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
+use fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -2935,12 +2936,11 @@ fn protocol_hidden_graph(
                 }
                 Taken::ProtocolPathRefs(paths) => {
                     for path in paths.iter().filter(|path| path.seed.start_key == pre) {
-                        let post = path.endpoint_key().to_vec();
+                        let post = ProtocolPathRef::endpoint_key(path).to_vec();
                         if !reaches(&post) {
                             continue;
                         }
-                        let first = path
-                            .first_transition()
+                        let first = ProtocolPathRef::first_transition(path)
                             .and_then(|step| step.applied_application().cloned());
 
                         let mut enabled_union = BTreeSet::new();

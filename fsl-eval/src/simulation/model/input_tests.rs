@@ -2,9 +2,53 @@
 #[cfg(test)]
 mod tests {
     use super::{receiver_slots, ClauseBinder};
+    use fsl_semantics::check::StateModelAssembly;
     use ix_trace_rs::trace;
 
-    fn owner_fixture(
+    #[test]
+    #[trace("FR-940-AC-80")]
+    fn guard_families_package_pending_retains_construct_and_guard() {
+        let admitted = fsl_package::test_support::admitted_guard_family_witness().unwrap();
+        let model = fsl_semantics::model::state::StateModel::from_views(
+            Vec::new(),
+            &filament_semantic_value::declaration::TypeEnvironment::default(),
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        );
+        let cancel = filament_exact::Cancel::new();
+        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+            None,
+            &cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "timed-model-input",
+            },
+        );
+        let graph = admitted.resolved_graph();
+        let keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+            graph.nodes.iter().map(|node| &node.node_id),
+            &graph.operand_rows,
+            &mut preparation,
+        )
+        .unwrap();
+        let roots =
+            fsl_package_read::TimedModelNodes::from_admitted_funded(&admitted, &mut preparation)
+                .unwrap();
+        let operations = model
+            .operation_table(&std::collections::BTreeMap::new())
+            .unwrap();
+        let failure = fsl_package::BarePackage::new(&admitted)
+            .direct_dense_tables(&model, &operations, &roots, &keys, &mut preparation)
+            .unwrap_err();
+        let pending = super::pending_timed_model(failure);
+        let super::super::PendingPackageForm::Form { form, node } = pending else {
+            panic!("family-specific pending result")
+        };
+        assert_eq!(form.name(), "timed-guard-families");
+        assert_eq!(form, fsl_package::UnreadModelForm::TimedGuardFamilies);
+        assert_eq!(node, admitted.resolved_graph().nodes[94].node_id);
+    }
+
+    pub(super) fn owner_fixture(
         profiles: &str,
         extra: &str,
     ) -> (

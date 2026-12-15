@@ -59,7 +59,7 @@ use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
     RecordWarning, SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound,
     StatedMemoryBound, TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
-    WeakAccessFailure as OutcomeWeakAccessFailure,
+    WeakAccessFailure,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
@@ -1657,7 +1657,7 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
                 ),
                 None => None,
             };
-            Some(OutcomeWeakAccessFailure {
+            Some(WeakAccessFailure {
                 site: failure.site.clone(),
                 transition,
                 shape: failure.shape_text().ok()?,
