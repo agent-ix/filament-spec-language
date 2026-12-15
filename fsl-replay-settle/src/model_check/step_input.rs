@@ -422,14 +422,28 @@ impl HypothesisVerdict<'_> {
         request: &fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest<'_>,
         read: Option<&fsl_package::AdmittedPackageRead<'_>>,
     ) -> bool {
+        let Some(original) = request
+            .package
+            .checked()
+            .state_clauses()
+            .iter()
+            .find(|clause| {
+                clause.identity() == self.occurrence.node()
+                    && clause.claim() == self.occurrence.origin()
+                    && clause.kind()
+                        == filament_semantic_value::temporal::StateClauseKind::Invariant
+            })
+        else {
+            return false;
+        };
         self.matches_original
             && bound_subject(self.context, request, read)
             && self.context.contract.as_ref().is_some_and(|selected| {
                 selected.claim() == self.occurrence
                     && selected.form()
                         == fsl_replay_base::proof_result::claim_forms::ContractForm::Invariant
-                    && matches!(selected.subject(), ContractSubject::Invariant { clause, .. }
-                        if clause == self.occurrence.node())
+                    && matches!(selected.subject(), ContractSubject::Invariant { clause, context }
+                        if clause == original.identity() && context == original.context())
             })
     }
 }
