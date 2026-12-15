@@ -2126,7 +2126,8 @@ impl<'p> PackageModelInput<'p> {
     > {
         // Strict admission checks visibility, which includes inherited names.
         // The fairness key must name the declaring owner itself.
-        let mut form = self.package.hyper_clause_form_with_owner_check(
+        let mut form = fsl_package_read::BarePackage::hyper_clause_form_with_owner_check(
+            self.package,
             claim,
             |owner, name, charge| -> Result<(), PendingClauseForm> {
                 charge(1, 0)?;

@@ -11998,7 +11998,6 @@ baseline	fsl-semantics-check	method	check::hyper_clause::HyperCause::span
 baseline	fsl-semantics-check	method	check::hyper_clause::HyperCause::tag
 baseline	fsl-semantics-check	method	check::hyper_clause::OperationContractClaim::kind
 baseline	fsl-semantics-check	method	check::hyper_clause::OperationContractClaim::requirements
-baseline	fsl-semantics-check	method	check::hyper_clause::PackageHyperForm::bind_populations
 baseline	fsl-semantics-check	method	check::hyper_clause::PackageMatchConjunct::reads_existential
 baseline	fsl-semantics-check	method	check::hyper_clause::PackageMatchConjunct::variables
 baseline	fsl-semantics-check	method	check::identity::CheckedClauseKind::all
