@@ -71,7 +71,7 @@ use fsl_forms::{
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_foundation::{Code, Span};
-pub(crate) use history::{HistoryRowDraft, HistoryUpdateDraft};
+pub(crate) use history::HistoryRowDraft;
 pub use internal_list::{AbstractStepClass, AbstractStepKind, ListDefect, ListDefectKind};
 pub(crate) use internal_list::{ImportedProtocolClasses, NodeClass, ParsedLists, ProtocolClasses};
 mod publish;

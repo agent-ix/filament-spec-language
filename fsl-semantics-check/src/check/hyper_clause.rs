@@ -18,10 +18,12 @@ use super::source_facts::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
 use crate::check::Edge;
 use filament_checked::model::hyper::{
     self as provider, ArgumentRead, AtomSlot, CheckedAtomCondition, CheckedHyperClause,
-    CheckedModelRelation, CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup,
+    CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup,
     HyperForm, HyperIdentity, HyperUnsupported, ObjectParameter, StepRead,
 };
 use filament_checked::model::operation::OperationKey;
+#[cfg(any(test, feature = "test-support"))]
+use filament_checked::model::hyper::CheckedModelRelation;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 

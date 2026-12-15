@@ -2320,7 +2320,7 @@ fn lower_declarations(
         };
         let input = lowering::TimedClauseInput {
             model,
-            clause_locations: clause_locations,
+            clause_locations,
             declaration: &declaration,
             part_site: &part_site,
             invariant_site: &invariant_site,
