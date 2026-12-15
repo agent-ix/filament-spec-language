@@ -286,6 +286,7 @@ fn read_constraint(value: Value) -> Result<FairnessConstraint, Error> {
     Ok(serde_json::from_value::<FairnessRead>(value)?.typed())
 }
 
+#[implements("FR-072-AC-8", "FSpec-FR-379-AC-15")]
 fn matches_locus(failure: &Failure, locus: &UndefinedLocus) -> bool {
     match (failure, locus) {
         (Failure::Undefined { row, .. }, UndefinedLocus::Mapping(site)) => row == &site.row,
