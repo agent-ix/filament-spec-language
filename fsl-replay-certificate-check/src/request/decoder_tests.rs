@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::request::fixture::*;
+use crate::request::stage_limit_fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES;
 use crate::bounds::DEFAULT_INPUT_BYTES;
 use crate::limits::spine_limits::is_replay_wire_stage_setting;
 use crate::target::ReplayTargetMembers;

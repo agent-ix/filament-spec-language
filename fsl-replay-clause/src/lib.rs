@@ -18,13 +18,10 @@ mod call_location_fixture;
 #[path = "../../tests/support/replay_packages.rs"]
 mod replay_packages;
 #[cfg(test)]
-#[path = "../../fsl-replay-certificate-check/src/request/fixture.rs"]
-mod request_fixture;
-#[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
 mod composition_fixture;
 #[cfg(test)]
-#[path = "../../fsl-replay-spine/src/spine/call/fixtures.rs"]
+#[path = "../../fsl-replay-spine/src/spine/call/bounded_record_fixtures.rs"]
 mod call_fixtures;
 #[cfg(test)]
 #[path = "../../tests/support/replay_config_version.rs"]

@@ -681,7 +681,6 @@ mod request {
     pub use fsl_replay_certificate_check::request::*;
     #[path = "../../../fsl-replay-certificate-check/src/request/fixture.rs"]
     pub(crate) mod fixture;
-    pub(crate) use fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES;
     pub mod decoder {
         pub(crate) use super::fixture as tests;
         pub use fsl_replay_certificate_check::request::decoder::*;
@@ -879,7 +878,7 @@ pub mod spine {
         mod fixture;
     }
     #[cfg(test)]
-    #[path = "../../../fsl-replay-spine/src/spine/call/fixtures.rs"]
+    #[path = "../../../fsl-replay-spine/src/spine/call/lookup_driver_fixtures.rs"]
     pub(crate) mod call_fixtures;
     #[cfg(test)]
     #[path = "../../../fsl-replay-spine/src/spine/call_location_fixture.rs"]
@@ -901,8 +900,6 @@ pub mod spine {
     pub(crate) use crate::composition_fixture::{
         compose, compose_in_mode, ComposeModes, ComposedUnit,
     };
-    #[cfg(test)]
-    pub(crate) use call_fixtures::bounded_record_fixture;
     #[cfg(test)]
     pub(crate) use fsl_replay_spine::spine::call::run_compiled;
 }

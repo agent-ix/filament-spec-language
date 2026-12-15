@@ -356,7 +356,6 @@ mod tests {
     use fsl_replay_spine::spine::{self, default_accounting, ParseRequest};
     use fsl_replay_base::witness::WitnessValue;
     use fsl_replay_base::bounds::ReplayLimits;
-    use crate::TerminalRecord;
     use fsl_replay_base::proof_result::{TerminalValue};
     use fsl_foundation::SettingLimits;
     use ix_trace_rs::trace;

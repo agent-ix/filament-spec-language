@@ -2504,8 +2504,6 @@ mod family_incomplete_settlement_tests {
     use fsl_replay_base::result::terminal_data::IncompleteCause;
     use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
     use ix_trace_rs::trace;
-    use std::collections::BTreeMap;
-
     fn output_owner() -> fsl_foundation::budget::OutputAdmission {
         fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {

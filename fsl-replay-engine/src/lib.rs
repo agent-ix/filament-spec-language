@@ -28,7 +28,7 @@ pub mod value_check;
 #[cfg(test)]
 extern crate self as fsl_replay_engine;
 #[cfg(test)]
-#[path = "../../tests/support/replay_packages.rs"]
+#[path = "../../tests/support/replay_request_packages.rs"]
 mod replay_packages;
 #[cfg(test)]
 #[path = "../../fsl-replay-certificate-check/src/request/fixture.rs"]
@@ -55,26 +55,20 @@ mod replay_composite;
 #[path = "../../fsl-bench/src/rss.rs"]
 mod rss_fixture;
 #[cfg(test)]
-#[path = "../../fsl-replay-spine/src/spine/call/fixtures.rs"]
+#[path = "../../fsl-replay-spine/src/spine/call/bounded_record_fixtures.rs"]
 mod call_fixtures;
 
 pub mod protocol_witness;
 
 #[cfg(test)]
-#[path = "../../tests/support/replay_config_version.rs"]
+#[path = "../../tests/support/replay_config_version_document.rs"]
 mod config_version_fixture;
 #[cfg(test)]
-#[path = "../../tests/support/replay_clause_request.rs"]
+#[path = "../../fsl-replay-clause/src/temporal_source_fixture.rs"]
 mod clause_request_fixture;
 #[cfg(test)]
-#[path = "../../tests/support/replay_nodes_fixture.rs"]
-mod nodes_fixture;
-#[cfg(test)]
-#[path = "../../tests/support/replay_clause_compile.rs"]
+#[path = "../../tests/support/replay_clause_compose.rs"]
 mod clause_compile_fixture;
-#[cfg(test)]
-#[path = "../../fsl-replay-clause/src/temporal_fixture.rs"]
-mod temporal_fixture;
 
 #[cfg(test)]
 #[path = "../../tests/support/replay_graph_fixture.rs"]

@@ -397,7 +397,7 @@ mod rejection_admission_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn rejected_locus_admission_preserves_the_original_rejection_and_record() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        let owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: 0,
         });

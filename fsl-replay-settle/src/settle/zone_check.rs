@@ -1214,7 +1214,7 @@ mod tests {
 
     #[test]
     fn replay_materialization_denial_keeps_its_native_owner_failure() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        let owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: 0,
         });

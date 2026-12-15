@@ -8,9 +8,7 @@ use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::json;
 use std::collections::BTreeMap;
-pub(crate) fn source() -> fsl_foundation::SourceIdentity {
-    fsl_foundation::SourceIdentity::new("agent-ix", "clause-run-fixture")
-}
+include!("temporal_source_fixture.rs");
 pub(crate) fn document_identity_json(label: &DocumentRef) -> serde_json::Value {
     json!({
         "authority": label.authority,
