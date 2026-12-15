@@ -13,6 +13,20 @@ use ix_trace_rs::implements;
 use super::PolicyStateError;
 use crate::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem};
 
+/// Grow policy or expression-frame storage on the original scalar session.
+/// The shared primitive retains actual accounting, cancellation and physical
+/// allocation errors for each independent plan owner.
+///
+/// # Errors
+/// The original caller stop or native allocation failure.
+pub fn grow_policy_storage<T>(
+    values: &mut Vec<T>,
+    extra: usize,
+    meter: &mut Meter,
+) -> Result<(), PolicyStateError> {
+    Budget::new(meter).growth(values, extra)
+}
+
 /// Copy an actual timed delay under the original plan session.
 ///
 /// # Errors
