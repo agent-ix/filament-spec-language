@@ -130,7 +130,11 @@ fn one_selected_task_occurrence_keeps_its_original_exact_paid_prefix() {
                 };
                 assert_eq!(denied.kind, kind);
                 assert_eq!(original.first_unpaid(), Some(denied));
-                assert_eq!(locus.form, "task-product-input");
+                // IndependentClaim has the same ordinal. Comparing its node
+                // after TaskClaim uses the graph reader's work and storage.
+                assert_eq!(locus.source, NativeJoinLocusSource::Package);
+                assert_eq!(locus.form, "model-input-graph");
+                assert_eq!(original.first_unpaid_locus(), Some(locus));
                 assert_eq!(original.consumed(), paid);
                 let (bound, consumed) = match kind {
                     NativeJoinChargeKind::Work => (work, paid.work),
