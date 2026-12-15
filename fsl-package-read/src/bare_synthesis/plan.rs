@@ -53,10 +53,6 @@ impl BarePackage<'_> {
     /// Original selection, world, structural preparation or literal failures.
     #[implements("FR-533-AC-6", "FR-226-AC-9", "FR-940-AC-67")]
     #[ix_trace_rs::string_edge]
-    #[expect(
-        clippy::result_large_err,
-        reason = "Original preparation stops stay inline without allocating after a native denial."
-    )]
     pub(crate) fn project_plan_synthesis_with(
         &self,
         declaration: &CheckedNodeId,
