@@ -449,6 +449,28 @@ impl<'a> CheckedPlanReader<'a> {
             ),
             None => None,
         };
+        if native_time_source.is_some_and(|source| {
+            matches!(
+                source.source(),
+                filament_checked::model::temporal::TimeSourceKind::Dense
+            )
+        }) {
+            if let Some(body) = synthesis.objective() {
+                let root = body.root();
+                let reads_continuous_time = plan_nodes::reads_field(root, shape.plan(), "elapsed")
+                    || plan_nodes::reads_field(root, shape.step(), "delay");
+                if reads_continuous_time
+                    && !(direction == Direction::Minimize
+                        && plan_nodes::is_field(root, shape.plan(), "elapsed"))
+                {
+                    return Err(PlanReaderError::UnsupportedForm {
+                        form: "continuous-delay objective without an independent extremum proof"
+                            .to_owned(),
+                        location: root.location().clone(),
+                    });
+                }
+            }
+        }
         Ok(Self {
             context: (package, scope.scope_view()),
             types,

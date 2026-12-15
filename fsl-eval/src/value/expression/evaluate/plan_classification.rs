@@ -39,6 +39,14 @@ pub fn reads_field<'a, N: PlanNode<'a>>(root: N, record: &NodeKey, field: &str) 
     false
 }
 
+/// Whether this original objective is exactly the selected record field.
+/// A larger expression containing the field has a different extremum and
+/// cannot inherit that field's raw lower bound.
+pub fn is_field<'a, N: PlanNode<'a>>(root: N, record: &NodeKey, name: &str) -> bool {
+    matches!(root.kind(), NodeKind::Field { field, .. }
+        if field.name() == name && &field.declaration() == record)
+}
+
 /// Whether the original objective is a sum of independent step costs.
 #[implements("FSpec-FR-802-AC-7")]
 pub fn is_step_sum<'a, N: PlanNode<'a>>(root: N, plan: &NodeKey) -> bool {
