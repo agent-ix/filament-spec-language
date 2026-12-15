@@ -2934,8 +2934,8 @@ impl AnalyzeOutcome {
 /// [`OutcomeItemError::MissingCounterexample`] for a `refuted` record with
 /// none in `counterexamples`, and [`OutcomeItemError::Unspelled`] for one
 /// whose counterexample has no wire spelling.
-pub fn analyze_document(
-    records: &mut [TerminalRecord],
+pub fn analyze_document<A>(
+    records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &[ItemCounterexample],
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
@@ -2966,8 +2966,8 @@ pub enum ItemRoute {
 /// # Errors
 ///
 /// As [`analyze_document`].
-pub fn analyze_document_routed(
-    records: &mut [TerminalRecord],
+pub fn analyze_document_routed<A>(
+    records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -2987,8 +2987,8 @@ pub fn analyze_document_routed(
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
 #[implements("FR-621-AC-11")]
-fn analyze_document_routed_with_conformance<'a>(
-    records: &mut [TerminalRecord],
+fn analyze_document_routed_with_conformance<'a, A>(
+    records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     conformance: std::collections::BTreeMap<
@@ -3017,8 +3017,8 @@ fn analyze_document_routed_with_conformance<'a>(
 }
 
 #[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
-fn analyze_document_routed_with_precomputed<'a>(
-    records: &mut [TerminalRecord],
+fn analyze_document_routed_with_precomputed<'a, A>(
+    records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     precomputed_outcomes: &mut std::collections::BTreeMap<
@@ -3102,8 +3102,8 @@ fn stage_rank(stage: OutcomeStage) -> u8 {
 /// `route` (none when it settled before negotiation); the document takes the
 /// greatest of `S4` and its items'.
 #[implements("FR-237-AC-16", "FR-621-AC-11")]
-fn item_stage(
-    record: &TerminalRecord,
+fn item_stage<A>(
+    record: &fsl_replay_base::proof_result::TerminalStorage<A>,
     counterexamples: &[ItemCounterexample],
     route: Option<ItemRoute>,
     readmission_entered: bool,
@@ -3165,8 +3165,8 @@ fn item_stage(
 ///
 /// As [`analyze_document`].
 #[implements("FR-621-AC-24", "FR-628-AC-4")]
-pub fn analyze_item(
-    record: &mut TerminalRecord,
+pub fn analyze_item<A>(
+    record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
     counterexamples: &[ItemCounterexample],
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeItem, OutcomeItemError> {

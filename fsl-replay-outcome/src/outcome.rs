@@ -643,8 +643,8 @@ enum BasisPreparation {
 
 impl BasisPreparation {
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    fn for_record(
-        record: &TerminalRecord,
+    fn for_record<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, CauseCodecError> {
         let owned = match record.value() {
@@ -4307,8 +4307,8 @@ impl OutcomeItem {
     /// Build one terminal item while retaining its typed incomplete cause
     /// until the originating request has funded its projection and wire form.
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn from_terminal_using(
-        record: &mut TerminalRecord,
+    pub fn from_terminal_using<A>(
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, CauseCodecError> {
         let item = Self::terminal_item_using(record, owner)?;
@@ -4316,8 +4316,8 @@ impl OutcomeItem {
     }
 
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    fn terminal_item_using(
-        record: &TerminalRecord,
+    fn terminal_item_using<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, CauseCodecError> {
         accounting::ItemAccounting::admit_warning_views(record, owner).map_err(|failure| {
@@ -4398,9 +4398,9 @@ impl OutcomeItem {
             .map_err(CauseCodecError::OutputAdmission)
     }
 
-    fn borrow_terminal_diagnostics(
+    fn borrow_terminal_diagnostics<A>(
         self,
-        record: &TerminalRecord,
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
     ) -> OutcomeItem<&RecordedDiagnosticStream> {
         match self.try_map_load_buffering_diagnostics(|_| {
             Ok::<_, Box<(Option<RecordedDiagnosticStream>, core::convert::Infallible)>>(
@@ -4413,9 +4413,9 @@ impl OutcomeItem {
     }
 
     #[implements("FR-226-AC-6", "FR-226-AC-16", "FSpec-FR-331-AC-87")]
-    fn admit_terminal_item(
+    fn admit_terminal_item<A>(
         item: Self,
-        record: &mut TerminalRecord,
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, CauseCodecError> {
         let borrowed = item.borrow_terminal_diagnostics(record);
@@ -4435,8 +4435,8 @@ impl OutcomeItem {
     /// Build an analyze item through the same request owner, including the
     /// selected counterexample in the cumulative wire-byte admission.
     #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn from_analyze_using(
-        record: &mut TerminalRecord,
+    pub fn from_analyze_using<A>(
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -4461,8 +4461,8 @@ impl OutcomeItem {
     }
 
     #[implements("FR-286-AC-4", "FR-286-AC-14", "FSpec-FR-331-AC-87")]
-    fn analyze_item_using(
-        record: &TerminalRecord,
+    fn analyze_item_using<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -4627,8 +4627,8 @@ impl OutcomeItem {
     /// The FR-331 item for one settled state-graph claim instance, including
     /// FR-391's method parameters and effective run limits.
     #[implements("FR-628-AC-3", "FR-286-AC-32")]
-    pub fn from_state_graph_using(
-        record: &mut TerminalRecord,
+    pub fn from_state_graph_using<A>(
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
         graph: &fsl_replay_base::proof_result::state_graph_record::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, OutcomeItemError> {

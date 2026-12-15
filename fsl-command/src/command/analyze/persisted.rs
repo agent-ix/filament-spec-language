@@ -127,9 +127,9 @@ impl From<fsl_replay::OutcomeItemError> for AnalyzeReadError {
 
 /// Typed observations retained for downstream policy; this type makes no storage decision.
 #[derive(Debug)]
-pub struct AnalyzeFacts {
-    /// Native terminal records in request order.
-    pub records: Vec<TerminalRecord>,
+pub struct AnalyzeFacts<R = TerminalRecord> {
+    /// Terminal observations in request order, retaining their original owner type.
+    pub records: Vec<R>,
     /// Each record's admitted producer origin; absent for a record without one.
     pub origins: Vec<Option<ProviderOrigin>>,
     /// The owner category, including internal failure separately from item labels.
@@ -211,7 +211,7 @@ impl RetainedRecordingResult {
 pub struct AnalyzeValue {
     document: OutcomeDocumentRead,
     meaning: Vec<u8>,
-    facts: AnalyzeFacts,
+    facts: AnalyzeFacts<fsl_replay_base::proof_result::TerminalRecord>,
 }
 
 impl AnalyzeValue {
@@ -222,7 +222,7 @@ impl AnalyzeValue {
     }
     /// The native result facts, without reclassifying any terminal cause.
     #[implements("FR-621-AC-36")]
-    pub fn facts(&self) -> &AnalyzeFacts {
+    pub fn facts(&self) -> &AnalyzeFacts<fsl_replay_base::proof_result::TerminalRecord> {
         &self.facts
     }
 }
