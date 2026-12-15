@@ -51,6 +51,8 @@ pub use diagnostic::PreparedDiagnosticPoints;
 pub(crate) use diagnostic::PreparedDiagnosticSelection;
 mod evaluate;
 mod family;
+mod imported;
+pub(crate) use imported::OperationClause;
 #[cfg(test)]
 mod native_frame_tests;
 pub(super) mod post_targets;
@@ -826,44 +828,8 @@ pub fn evaluate_operation_contract<
 ) -> Result<Evaluation, InternalFault> {
     use filament_semantic_value::location::OperationClauseKind;
 
-    let mut bindings = Vec::with_capacity(clause.parameters().len());
-    let mut reference_origins = Vec::with_capacity(clause.parameters().len());
-    bindings.push(Value::Reference(observations.self_reference.clone()));
-    reference_origins.push(match &observations.self_population {
-        Some(population) => ReferenceOrigins::from_occurrences(vec![ProtocolReferenceOccurrence {
-            path: Vec::new(),
-            population: population.clone(),
-        }])
-        .with_locus(fsl_semantics::model::object_environment::ReferenceOriginLocus::Receiver),
-        None => ReferenceOrigins::default(),
-    });
-    if clause.has_result() {
-        let Some(result) = &observations.result else {
-            return Err(InternalFault::new(
-                "FR-702",
-                "ensures-result-binding-is-admitted",
-            ));
-        };
-        bindings.push(result.clone());
-        reference_origins.push(observations.value_origins.result.clone());
-    }
-    for (name, value) in &observations.parameters {
-        bindings.push(value.clone());
-        reference_origins.push(
-            observations
-                .value_origins
-                .parameters
-                .get(name)
-                .cloned()
-                .unwrap_or_default(),
-        );
-    }
-    if bindings.len() != clause.parameters().len() {
-        return Err(InternalFault::new(
-            "FR-702",
-            "operation-contract-bindings-match-checked-slots",
-        ));
-    }
+    let (bindings, reference_origins) =
+        imported::bind(observations, clause.parameters().len(), clause.has_result())?;
 
     let (current, pre) = operation_contract_context(clause.kind(), observations);
     // A requires clause's current observation is already the invocation's

@@ -14,6 +14,7 @@
 pub mod collections;
 pub mod composite;
 mod expression;
+pub(crate) use expression::OperationClause;
 pub(crate) use expression::evaluate_bare_model_capture;
 pub(crate) use expression::evaluate_clause_set;
 pub(crate) use expression::evaluate_source_clause_with_observation_using_allocation;

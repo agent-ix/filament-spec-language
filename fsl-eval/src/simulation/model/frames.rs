@@ -745,45 +745,15 @@ fn apply_argument(
     if let Some(check) = &check {
         check.verify()?;
     }
-    let verdict = if clauses.operation_preconditions.is_empty() {
-        verdict
-    } else if walk.diagnostic_value_constructor.is_some() {
-        let observations = super::diagnostic_frames::operation_observations(
-            walk,
-            (walk.observation.as_ref(), walk.observation.as_ref()),
-            &row.reference,
-            &args,
-            None,
-            self_population.as_ref(),
-            value_origins,
-        )?;
-        operation_conjunction(
-            walk,
-            &clauses.operation_preconditions,
-            &observations,
-            verdict,
-        )?
-    } else {
-        operation_conjunction(
-            walk,
-            &clauses.operation_preconditions,
-            &fsl_semantics::model::observation::OperationContractObservations {
-                pre: walk.observation.as_ref(),
-                post: walk.observation.as_ref(),
-                self_reference: row.reference.clone(),
-                self_population: self_population.clone().or_else(|| {
-                    walk.observation
-                        .environment
-                        .population_node(&PopulationKey::from_declaration(&row.population))
-                        .cloned()
-                }),
-                parameters: args.clone(),
-                value_origins,
-                result: None,
-            },
-            verdict,
-        )?
-    };
+    let verdict = super::contracts::requires(
+        walk,
+        &clauses.operation_preconditions,
+        row,
+        &args,
+        self_population.as_ref(),
+        value_origins,
+        verdict,
+    )?;
     match verdict {
         Conjunction::True => {}
         Conjunction::DiagnosticUndecided(original) => {
@@ -1507,8 +1477,7 @@ struct Run<'w, 's, 'a> {
     transition: &'w ModelTransition,
     transition_bytes: &'w [u8],
     postconditions: &'w [&'w ClauseInfo],
-    operation_postconditions:
-        &'w [&'w filament_checked::model::operation_clause::CheckedOperationClause],
+    operation_postconditions: &'w [crate::value::OperationClause<'w>],
     /// The footprint the clauses are held to, when the expansion enforces
     /// footprints.
     footprint: Option<&'w Footprint>,

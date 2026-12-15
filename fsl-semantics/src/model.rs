@@ -201,7 +201,9 @@ pub mod observation {
     }
 }
 pub mod operation {
-    pub use fsl_semantics_model::model::operation::{operation_clause_member, operation_text};
+    pub use fsl_semantics_model::model::operation::{
+        operation_clause_member, operation_clause_member_fields, operation_text,
+    };
 }
 pub mod origin {
     pub use fsl_semantics_model::model::origin::JsonValue;

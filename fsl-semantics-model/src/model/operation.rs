@@ -8,13 +8,21 @@
 pub fn operation_clause_member(
     clause: &filament_checked::model::operation_clause::CheckedOperationClause,
 ) -> crate::model::refusal::MemberPath {
+    operation_clause_member_fields(clause.kind(), clause.position())
+}
+
+/// The same operation member for a checked body or an admitted package row.
+pub fn operation_clause_member_fields(
+    kind: filament_semantic_value::location::OperationClauseKind,
+    position: usize,
+) -> crate::model::refusal::MemberPath {
     use filament_semantic_value::location::OperationClauseKind;
     crate::model::refusal::MemberPath::new(crate::model::refusal::MemberRoot::Operation)
-        .name(match clause.kind() {
+        .name(match kind {
             OperationClauseKind::Requires => "pre",
             OperationClauseKind::Ensures => "post",
         })
-        .index(clause.position())
+        .index(position)
 }
 
 /// The operation text a transition of `operation` carries

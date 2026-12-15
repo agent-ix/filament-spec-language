@@ -14,7 +14,12 @@ use ix_trace_rs::implements;
 use super::walk::{exhausted, rows_of, stop, Row, Walk};
 use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
-use crate::value::ClauseSetOutcome;
+use crate::value::{ClauseSetOutcome, OperationClause};
+
+mod imported;
+pub(super) use imported::requires;
+#[cfg(feature = "test-support")]
+pub mod operation_clause_probe;
 
 /// How one clause evaluation decided.
 pub enum ClauseEvaluationVerdict {
@@ -362,19 +367,12 @@ pub(super) fn operation_conjunction<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
     walk: &Walk<'_, '_>,
-    clauses: &[&filament_checked::model::operation_clause::CheckedOperationClause],
+    clauses: &[OperationClause<'_>],
     observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     combined: Conjunction,
 ) -> Result<Conjunction, ExpansionStop> {
     use filament_semantic_value::location::OperationClauseKind;
 
-    let Some(package) = walk.system.source_package() else {
-        return if clauses.is_empty() {
-            Ok(combined)
-        } else {
-            Err(stop(BROKEN))
-        };
-    };
     let (mut combined, mut diagnostic_undecided) = match combined {
         Conjunction::DiagnosticUndecided(original) => (Conjunction::True, Some(original)),
         other => (other, None),
@@ -390,6 +388,9 @@ pub(super) fn operation_conjunction<
             // Same authored operation order and requires short-circuit as
             // below. A native non-Boolean/stop moves with its actual point;
             // it is never reduced to a synthetic Boolean or scalar cause.
+            let OperationClause::Source(package, clause) = *clause else {
+                return Err(stop(BROKEN));
+            };
             let evaluation = walk.operation_clause_diagnostic(package, clause, observations)?;
             let points = walk.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
             let selection = points.take_selection();
@@ -437,26 +438,30 @@ pub(super) fn operation_conjunction<
             }
             continue;
         }
-        let evaluator_clause = clause;
-        let evaluation = crate::value::evaluate_operation_contract(
-            package,
-            evaluator_clause,
-            observations,
-            &mut walk.meter(),
-        )
-        .map_err(|_| stop(BROKEN))?;
+        let evaluation = clause
+            .evaluate(observations, &mut walk.meter())
+            .map_err(|_| stop(BROKEN))?;
         walk.system.check_replay_evaluation(&evaluation.outcome)?;
         let name = || {
             format!(
                 "{:?} {:?}",
                 clause.operation(),
-                fsl_semantics::model::operation::operation_clause_member(clause)
+                fsl_semantics::model::operation::operation_clause_member_fields(
+                    clause.kind(),
+                    clause.position(),
+                )
             )
         };
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             ClauseEvaluationVerdict::True => {}
             ClauseEvaluationVerdict::False => {
                 if !matches!(combined, Conjunction::False(_)) {
+                    #[cfg(feature = "test-support")]
+                    operation_clause_probe::record(
+                        clause.operation(),
+                        clause.kind(),
+                        clause.position(),
+                    );
                     combined = Conjunction::False(name());
                 }
             }
