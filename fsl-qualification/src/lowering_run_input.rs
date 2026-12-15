@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Distinct lowering mode shared by qualification execution and parity.
 
+use ix_trace_rs::implements;
 use serde_json::Value;
 
+#[implements("FR-350-AC-77", "FR-350-AC-78")]
+#[ix_trace_rs::string_edge]
 pub(crate) fn selects(document: &Value) -> bool {
     document.get("format").and_then(Value::as_str)
         == Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
@@ -11,6 +14,8 @@ pub(crate) fn selects(document: &Value) -> bool {
             .is_some_and(|request| request.get("tl_lowering").is_some())
 }
 
+#[implements("FR-350-AC-78")]
+#[ix_trace_rs::string_edge]
 pub(crate) fn admits_subset(document: &Value) -> bool {
     let (Some(envelope), Some(request)) = (
         document.as_object(),
@@ -45,6 +50,7 @@ pub(crate) fn admits_subset(document: &Value) -> bool {
         })
 }
 
+#[implements("FR-350-AC-78")]
 pub(crate) fn references(document: &Value) -> Vec<String> {
     let mut references = Vec::new();
     if let Some(initial) = document

@@ -28,6 +28,8 @@ pub(super) struct NativeOutcome {
     "FR-563-AC-17",
     "FR-563-AC-18",
     "FR-563-AC-20",
+    "FR-350-AC-78",
+    "FR-350-AC-80",
     "FR-1061-AC-6",
     "FR-1062-AC-4",
     "FR-1063-AC-4"

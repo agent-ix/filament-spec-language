@@ -14,6 +14,7 @@ use super::{Execution, Failure, InputFile, Inputs};
 pub(super) use crate::specialized_run_input::selects;
 
 #[implements("FR-567-AC-14", "FR-350-AC-36")]
+#[implements("FR-350-AC-78")]
 pub(in crate::qualification) fn requires_host(
     vector: &super::Vector,
     root: &std::path::Path,
@@ -62,6 +63,7 @@ pub(in crate::qualification) fn requires_host(
     "FR-567-AC-13"
 )]
 #[ix_trace_rs::string_edge]
+#[implements("FR-350-AC-77", "FR-350-AC-78", "FR-350-AC-79", "FR-350-AC-80")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     file: &InputFile,
@@ -166,6 +168,8 @@ enum SynthesisFamily {
     Plan,
 }
 
+#[implements("FR-350-AC-80")]
+#[ix_trace_rs::string_edge]
 fn synthesis_family(document: &serde_json::Value) -> Result<SynthesisFamily, Failure> {
     serde_json::from_value(
         document
