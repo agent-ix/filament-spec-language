@@ -418,7 +418,8 @@ fn each_compensation_keeps_its_own_profile_in_both_header_orders() {
                 "on M::Ledger::pay using t clock",
                 1,
             );
-        let (_, wire, read) = emitted_text_with_clocks(&unit, &clock).expect("unit checks");
+        let (emission, wire, read) = emitted_text_with_clocks(&unit, &clock).expect("unit checks");
+        super::source_objects::assert_published_checked_package_schema(emission.package().bytes());
         assert!(matches!(read, Read::Verified { .. }), "{read:?}");
         let nodes = wire["semantic_graph"]["nodes"].as_array().expect("nodes");
         let templates = nodes
