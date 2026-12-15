@@ -33,7 +33,7 @@ impl<'a> PremiseDecision<'a> {
 impl<'a> TransferPremise<'a> {
     /// Select an original native record. This grants no custody: settlement
     /// checks the record's retained origin and complete selected key.
-    #[implements("FR-1030-AC-13")]
+    #[implements("FR-1030-AC-13", "FR-289-AC-3")]
     pub fn native(key: &'a ItemKey, record: &'a TerminalRecord) -> Self {
         Self {
             key,
@@ -81,7 +81,7 @@ impl SuppliedTransferPremise {
     }
 
     /// Borrow the original admitted pair without exposing a record setter.
-    #[implements("FR-1030-AC-3", "FR-1030-AC-13")]
+    #[implements("FR-1030-AC-3", "FR-1030-AC-13", "FR-289-AC-3")]
     pub fn as_premise(&self) -> TransferPremise<'_> {
         TransferPremise {
             key: &self.key,

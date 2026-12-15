@@ -2268,6 +2268,7 @@ impl RecordingObservationStorage {
 impl TerminalStorage<std::convert::Infallible> {
     /// Store a decoded result as an observation. This storage cannot carry the
     /// settlement owner's authority, even when the bytes describe a refutation.
+    #[implements("FR-289-AC-3")]
     pub fn decoded_observation(
         request_index: RequestIndex,
         backend: BackendId,

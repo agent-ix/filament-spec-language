@@ -1683,6 +1683,7 @@ fn read_diagnostic(value: &Value, pointer: &str) -> Result<Diagnostic, Defect> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-289-AC-3")]
 fn assemble(
     result: ResultValue,
     origin: ProviderParty,
