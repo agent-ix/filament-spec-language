@@ -912,6 +912,7 @@ impl DefinitionDocumentOwners {
             .documents
             .iter()
             .copied()
+            .filter(|bytes| fsl_semantics::model::observation::document_format(bytes).is_some())
             .filter_map(fsl_semantics::model::observation::document_reference)
             .map(|document| (document.authority, document.identity))
             .collect();

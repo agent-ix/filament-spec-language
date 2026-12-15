@@ -50,7 +50,7 @@ fn corpus_complex_converted_bytes_are_larger_than_raw_and_exactly_bounded() {
     let raw = br#"{"kind":"option","value":{"kind":"float32","bits":"0"}}"#;
     let value = fsl_foundation::unique_json::read(raw).unwrap();
     let cancel = Cancel::new();
-    let converted = witness_json(
+    let (converted, _) = witness_json(
         &value,
         "",
         &graph(),
@@ -164,6 +164,89 @@ fn corpus_nested_defect_paths_and_declaration_precedence_are_distinct() {
             matches!(read_corpus_witness_value(&raw, "/v", &graph, ReplayLimits::default(), &Cancel::new()),
             Err(ReplayLeafReadError::Request { defect, .. }) if defect.message() == "unknown witness value")
         );
+    }
+}
+
+#[test]
+fn corpus_native_faults_keep_second_child_and_domain_row_locations() {
+    let (graph, declaration) = tuple_graph();
+    for bad in [
+        json!({"kind":"boolean","value":"bad"}),
+        json!({"kind":"text","value":false}),
+    ] {
+        let value = json!({"kind":"tuple","declaration":declaration,"components":[
+            {"kind":"boolean","value":true}, bad
+        ]});
+        let raw = serde_json::to_vec(&value).unwrap();
+        match read_corpus_witness_value(
+            &raw,
+            "/assignments/2/value",
+            &graph,
+            ReplayLimits::default(),
+            &Cancel::new(),
+        ) {
+            Err(ReplayLeafReadError::Request { pointer, defect }) => {
+                assert_eq!(pointer, "/assignments/2/value");
+                assert_eq!(defect.pointer(), "/assignments/2/value/components/1");
+                assert_eq!(defect.message(), "Shape");
+            }
+            other => panic!("original native child fault required: {other:?}"),
+        }
+    }
+    let valid = json!({"kind":"tuple","declaration":declaration,"components":[
+        {"kind":"boolean","value":true}, {"kind":"boolean","value":false}
+    ]});
+    assert!(read_corpus_witness_value(
+        &serde_json::to_vec(&valid).unwrap(),
+        "/v",
+        &graph,
+        ReplayLimits::default(),
+        &Cancel::new()
+    )
+    .is_ok());
+    let nested_collection = json!({"kind":"tuple","declaration":declaration,"components":[
+        {"kind":"set","elements":[{"kind":"boolean","value":false}]},
+        {"kind":"option","value":{"kind":"ordered_set","elements":[
+            {"kind":"boolean","value":true}, {"kind":"boolean","value":true}
+        ]}}
+    ]});
+    match read_corpus_witness_value(
+        &serde_json::to_vec(&nested_collection).unwrap(),
+        "/v",
+        &graph,
+        ReplayLimits::default(),
+        &Cancel::new(),
+    ) {
+        Err(ReplayLeafReadError::Request { pointer, defect }) => {
+            assert_eq!(pointer, "/v");
+            assert_eq!(defect.pointer(), "/v/components/1/value");
+            assert_eq!(defect.message(), "Elements");
+        }
+        other => panic!("original nested collection admission required: {other:?}"),
+    }
+    for (value, expected) in [
+        (
+            json!({"domain":{"kind":"node","node":declaration,"path":["0","bad"]},"kind":null,"bound":{"kind":"cardinality","maximum":"2"}}),
+            "/domains/0/domain/path/1",
+        ),
+        (
+            json!({"domain":{"kind":"node","node":declaration,"path":[]},"kind":null,"bound":{"kind":"variants","members":["ok",false]}}),
+            "/domains/0/bound/members/1",
+        ),
+    ] {
+        match read_corpus_declared_domain(
+            &serde_json::to_vec(&value).unwrap(),
+            "/domains/0",
+            &graph,
+            ReplayLimits::default(),
+            &Cancel::new(),
+        ) {
+            Err(ReplayLeafReadError::Request { pointer, defect }) => {
+                assert_eq!(pointer, "/domains/0");
+                assert_eq!(defect.pointer(), expected);
+            }
+            other => panic!("original row fault required: {other:?}"),
+        }
     }
 }
 

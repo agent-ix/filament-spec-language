@@ -418,6 +418,59 @@ fn frame_preparation_duplicates_and_unselected_semantics_remain_distinct() {
     );
 }
 
+#[test]
+fn frame_preparation_state_formats_cannot_divert_model_admission() {
+    // Incidental state-shaped identity does not make a neutral package state.
+    let mixed = br#"{"package":{"identity":"example/config-version"},"identity":{"authority":"extra","identity":"alias"}}"#.to_vec();
+    let mut wire = fixture();
+    wire.documents.push(mixed.clone());
+    wire.byte_provision
+        .push(("extra".into(), "alias".into(), mixed));
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::DomainPackages(_)))
+    );
+
+    // Conversely, a supported state format must carry its own valid identity;
+    // an incidental package cannot turn malformed state into a lazy model.
+    for identity in [
+        serde_json::Value::Null,
+        serde_json::json!({"authority":"state"}),
+    ] {
+        let mut wire = fixture();
+        wire.documents.push(
+            serde_json::to_vec(&serde_json::json!({
+                "format":"filament.state.snapshot/v1", "identity":identity,
+                "package":{"identity":"unselected"}
+            }))
+            .unwrap(),
+        );
+        assert!(
+            matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+            Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::Request(ReplayRequestRefusal::IdentityContentConflict)))
+        );
+    }
+    for format in ["filament.state.snapshot/v1", "filament.state.invocation/v1"] {
+        let mut wire = fixture();
+        let state = serde_json::to_vec(&serde_json::json!({
+            "format":format, "identity":{"authority":"state","identity":"current"},
+            "package":{"identity":"example/config-version"}
+        }))
+        .unwrap();
+        wire.documents.push(state.clone());
+        wire.byte_provision
+            .push(("state".into(), "current".into(), state));
+        assert!(
+            prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).is_ok()
+        );
+    }
+    let mut wire = fixture();
+    wire.documents.push(br#"{"package":{"identity":"unselected"},"identity":{"authority":"extra","identity":"alias"}}"#.to_vec());
+    assert!(
+        prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).is_ok()
+    );
+}
+
 #[trace("FR-121-AC-43")]
 #[test]
 fn frame_preparation_same_token_cancels_during_measurement_and_native_work() {

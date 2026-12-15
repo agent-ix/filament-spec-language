@@ -24,6 +24,13 @@ use super::value::{QuantityMagnitude, WitnessField, WitnessSlot, WitnessValue};
 pub enum BoundedWitnessReadError {
     /// The native witness codec refused the value.
     Value(EntryFault),
+    /// The original native fault at its witness traversal occurrence.
+    LocatedValue {
+        /// The unchanged original native payload.
+        fault: EntryFault,
+        /// The original native witness preorder occurrence.
+        visit: usize,
+    },
     /// Native converted bytes exceeded the replay reader ceiling.
     Bound(crate::bounds::BoundExceeded),
 }
@@ -708,6 +715,7 @@ impl WitnessValue {
         )
         .map_err(|error| match error {
             BoundedWitnessReadError::Value(fault) => fault,
+            BoundedWitnessReadError::LocatedValue { fault, .. } => fault,
             BoundedWitnessReadError::Bound(_) => EntryFault::Json,
         })
     }
@@ -731,8 +739,20 @@ impl WitnessValue {
                 _ => Value(EntryFault::Json),
             },
         )?;
-        let value = build(document.root()).map_err(Value)?;
-        check_collections(&canonical).map_err(Value)?;
+        let mut visit = 0;
+        let mut collections = Vec::new();
+        let value = build_located(document.root(), &mut visit, &mut collections)
+            .map_err(|fault| BoundedWitnessReadError::LocatedValue { fault, visit })?;
+        let mut collection = None;
+        check_collections_located(&canonical, &mut collection).map_err(
+            |fault| match collection {
+                Some(index) => BoundedWitnessReadError::LocatedValue {
+                    fault,
+                    visit: collections[index],
+                },
+                None => Value(fault),
+            },
+        )?;
         Ok(value)
     }
 
@@ -917,6 +937,7 @@ enum Step<'d> {
     Collection {
         kind: CollectionKind,
         count: usize,
+        visit: usize,
     },
 }
 
@@ -954,8 +975,13 @@ enum Open {
 /// and nothing is encoded again at any nesting depth. The scan runs on an
 /// explicit stack.
 fn check_collections(bytes: &[u8]) -> Result<(), EntryFault> {
+    check_collections_located(bytes, &mut None)
+}
+
+fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Result<(), EntryFault> {
     let mut stack: Vec<Open> = Vec::new();
     let mut position = 0;
+    let mut next_collection = 0;
     while let Some(&byte) = bytes.get(position) {
         match byte {
             b'{' => {
@@ -981,7 +1007,15 @@ fn check_collections(bytes: &[u8]) -> Result<(), EntryFault> {
                         deliver(&mut stack, (start, position), Some(items))?;
                     }
                     Open::Object { start, members, .. } => {
-                        check_object(bytes, &members)?;
+                        let mut collection = false;
+                        let result = check_object(bytes, &members, &mut collection);
+                        if collection {
+                            if result.is_err() {
+                                *location = Some(next_collection);
+                            }
+                            next_collection += 1;
+                        }
+                        result?;
                         deliver(&mut stack, (start, position), None)?;
                     }
                 }
@@ -1040,6 +1074,7 @@ fn deliver(stack: &mut [Open], span: Span, items: Option<Vec<Span>>) -> Result<(
 fn check_object(
     bytes: &[u8],
     members: &[(Span, Span, Option<Vec<Span>>)],
+    collection: &mut bool,
 ) -> Result<(), EntryFault> {
     let named = |name: &[u8]| {
         members
@@ -1055,6 +1090,7 @@ fn check_object(
         Some(b"\"ordered-set\"") => CollectionKind::OrderedSet,
         _ => return Ok(()),
     };
+    *collection = true;
     let Some((_, _, Some(elements))) = named(b"elements") else {
         return Ok(());
     };
@@ -1084,12 +1120,25 @@ fn check_object(
 
 /// The value `root` holds, read on an explicit heap stack.
 fn build(root: NodeRef<'_>) -> Result<WitnessValue, EntryFault> {
+    build_located(root, &mut 0, &mut Vec::new())
+}
+
+fn build_located(
+    root: NodeRef<'_>,
+    location: &mut usize,
+    collections: &mut Vec<usize>,
+) -> Result<WitnessValue, EntryFault> {
     let mut pending = vec![Step::Visit(root)];
     let mut values: Vec<WitnessValue> = Vec::new();
+    let mut next_visit = 0;
     let underflow = || EntryFault::Shape;
     while let Some(step) = pending.pop() {
         match step {
-            Step::Visit(node) => visit(node, &mut pending, &mut values)?,
+            Step::Visit(node) => {
+                *location = next_visit;
+                next_visit += 1;
+                visit(node, &mut pending, &mut values, *location)?;
+            }
             Step::Option { present } => {
                 let inner = if present {
                     Some(Box::new(values.pop().ok_or_else(underflow)?))
@@ -1146,7 +1195,13 @@ fn build(root: NodeRef<'_>) -> Result<WitnessValue, EntryFault> {
                     components,
                 });
             }
-            Step::Collection { kind, count } => {
+            Step::Collection { kind, count, visit } => {
+                // The original collection scanner closes collections in the
+                // same child-first order as native construction. Sequences
+                // have no canonical collection admission in that scanner.
+                if !matches!(kind, CollectionKind::Sequence) {
+                    collections.push(visit);
+                }
                 let start = values.len().checked_sub(count).ok_or_else(underflow)?;
                 let elements = values.split_off(start);
                 values.push(match kind {
@@ -1211,6 +1266,7 @@ fn visit<'d>(
     node: NodeRef<'d>,
     pending: &mut Vec<Step<'d>>,
     values: &mut Vec<WitnessValue>,
+    location: usize,
 ) -> Result<(), EntryFault> {
     let Node::Object(first) = node.node() else {
         return Err(EntryFault::Shape);
@@ -1393,6 +1449,7 @@ fn visit<'d>(
             pending.push(Step::Collection {
                 kind,
                 count: elements.len(),
+                visit: location,
             });
             pending.extend(elements.into_iter().rev().map(Step::Visit));
         }

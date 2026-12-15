@@ -187,6 +187,8 @@ pub fn prepare_frame_replay_selection<'request>(
     let mut anchor = None;
     let mut frame = None;
     for (index, node) in proved.graph().nodes().enumerate() {
+        #[cfg(test)]
+        association_observer::visit(index);
         poll(cancel)?;
         let key = proved.structural_key_at(index);
         let target =
@@ -218,6 +220,42 @@ pub fn prepare_frame_replay_selection<'request>(
         frame,
     })
 }
+
+#[cfg(test)]
+mod association_observer {
+    use std::cell::RefCell;
+
+    type Observer = Box<dyn FnMut(usize)>;
+    thread_local! {
+        static OBSERVER: RefCell<Option<Observer>> = RefCell::new(None);
+    }
+    pub(super) struct Scope;
+    impl Scope {
+        pub(super) fn install(observer: impl FnMut(usize) + 'static) -> Self {
+            OBSERVER.with(|slot| {
+                assert!(slot.borrow().is_none());
+                *slot.borrow_mut() = Some(Box::new(observer));
+            });
+            Self
+        }
+    }
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            OBSERVER.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+    pub(super) fn visit(index: usize) {
+        OBSERVER.with(|slot| {
+            if let Some(observer) = slot.borrow_mut().as_mut() {
+                observer(index);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "frame_selection_tests.rs"]
+mod tests;
 #[implements("FR-121-AC-43")]
 fn poll(cancel: &Cancel) -> Result<(), FrameReplayPreparationRefusal> {
     cancel.poll();

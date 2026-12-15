@@ -836,9 +836,10 @@ fn declared_domain_with(
             node: node(&key["node"], pointer, graph)?,
             path: array(&key["path"], pointer)?
                 .iter()
-                .map(|value| {
+                .enumerate()
+                .map(|(index, value)| {
                     read.poll()?;
-                    Ok(integer32(value, pointer)?)
+                    Ok(integer32(value, &format!("{pointer}/domain/path/{index}"))?)
                 })
                 .collect::<Result<_, LeafFailure>>()?,
         },
@@ -865,9 +866,10 @@ fn declared_domain_with(
         "variants" => FiniteBound::variants(
             array(&bound["members"], pointer)?
                 .iter()
-                .map(|member| {
+                .enumerate()
+                .map(|(index, member)| {
                     read.poll()?;
-                    Ok(text(member, pointer)?.to_owned())
+                    Ok(text(member, &format!("{pointer}/bound/members/{index}"))?.to_owned())
                 })
                 .collect::<Result<Vec<_>, LeafFailure>>()?,
         )
@@ -1010,7 +1012,7 @@ fn witness_with(
             pointer,
         )?)),
         _ => {
-            let typed = witness_json(value, pointer, graph, form, read)?;
+            let (typed, locations) = witness_json(value, pointer, graph, form, read)?;
             let bytes = filament_canonical::to_vec(
                 &*typed,
                 filament_canonical::Limits::new(read.limits.input_bytes),
@@ -1028,6 +1030,12 @@ fn witness_with(
                     fsl_replay::BoundedWitnessReadError::Bound(bound) => LeafFailure::Bound(bound),
                     fsl_replay::BoundedWitnessReadError::Value(error) => {
                         LeafFailure::Request(RequestDefect::new(pointer, format!("{error:?}")))
+                    }
+                    fsl_replay::BoundedWitnessReadError::LocatedValue { fault, visit } => {
+                        LeafFailure::Request(RequestDefect::new(
+                            &locations.pointer(pointer, visit),
+                            format!("{fault:?}"),
+                        ))
                     }
                 },
             )
@@ -1066,36 +1074,74 @@ fn wire_string(text: impl Into<String>) -> Deep {
 }
 
 #[implements("FR-862-AC-12", "FR-862-AC-13", "FR-862-AC-14")]
+struct WitnessLocations {
+    paths: Vec<(usize, String)>,
+    visits: Vec<usize>,
+}
+
+impl WitnessLocations {
+    fn pointer(&self, root: &str, visit: usize) -> String {
+        let mut node = self.visits[visit];
+        let mut suffixes = Vec::new();
+        while node != 0 {
+            let (parent, suffix) = &self.paths[node];
+            suffixes.push(suffix.as_str());
+            node = *parent;
+        }
+        let mut pointer = root.to_owned();
+        for suffix in suffixes.into_iter().rev() {
+            pointer.push('/');
+            pointer.push_str(suffix);
+        }
+        pointer
+    }
+}
+
 fn witness_json(
     value: &Value,
     pointer: &str,
     graph: &fsl_replay::WireGraph,
     form: WitnessForm,
     read: &LeafRead<'_>,
-) -> Result<Deep, LeafFailure> {
+) -> Result<(Deep, WitnessLocations), LeafFailure> {
     enum Task<'a> {
-        Restore(usize),
+        Restore(usize, usize),
         Read(&'a Value, String),
         Parsed(&'a Value, WitnessForm),
         Finish(&'a Value, usize, Option<String>, WitnessForm, Vec<SlotForm>),
     }
     let mut path = pointer.to_owned();
+    let mut locations = WitnessLocations {
+        paths: vec![(0, String::new())],
+        visits: Vec::new(),
+    };
+    let mut current_path = 0;
     let mut tasks = vec![Task::Parsed(value, form)];
     let mut values = Vec::<Deep>::new();
     while let Some(task) = tasks.pop() {
         read.poll()?;
         match task {
-            Task::Restore(length) => path.truncate(length),
+            Task::Restore(length, parent) => {
+                path.truncate(length);
+                current_path = parent;
+            }
             Task::Read(value, suffix) => {
                 let length = path.len();
                 path.push('/');
                 path.push_str(&suffix);
                 let form = witness_form(value, &path)?;
-                tasks.push(Task::Restore(length));
+                tasks.push(Task::Restore(length, current_path));
+                locations.paths.push((current_path, suffix));
+                current_path = locations.paths.len() - 1;
                 tasks.push(Task::Parsed(value, form));
                 continue;
             }
             Task::Parsed(value, form) => {
+                // Quantity is flattened into its magnitude by the original
+                // native wire adapter; it adds no native visit of its own.
+                if !matches!(form, WitnessForm::Quantity) {
+                    locations.visits.push(current_path);
+                }
                 let pointer = path.as_str();
                 let mut slots = Vec::new();
                 // Tuple/union identity was read before their components by
@@ -1271,6 +1317,7 @@ fn witness_json(
     }
     values
         .pop()
+        .map(|value| (value, locations))
         .ok_or_else(|| RequestDefect::new(pointer, "missing witness value").into())
 }
 

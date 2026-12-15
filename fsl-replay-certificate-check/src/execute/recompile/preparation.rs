@@ -112,7 +112,9 @@ pub fn prepare_frame_source<W: SourceWriter>(
     let mut states = BTreeSet::new();
     for bytes in &wire.documents {
         crate::model_check::replay::poll_cancel(cancel)?;
-        if let Some(reference) = fsl_semantics::model::observation::document_reference(bytes) {
+        if fsl_semantics::model::observation::document_format(bytes).is_some() {
+            let reference = fsl_semantics::model::observation::document_reference(bytes)
+                .ok_or(ReplayRequestRefusal::IdentityContentConflict)?;
             if !states.insert((reference.authority.clone(), reference.identity.clone()))
                 || provision
                     .get(&(reference.authority.as_str(), reference.identity.as_str()))
