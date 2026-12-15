@@ -557,35 +557,46 @@ fn export_evidence() {
 fn analyze_count_outside_exact_json_range() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/corpus/refinement");
     let path = corpus.join("hyper-single-impossible.analyze.json");
+    let control_negotiated = Cancel::new();
     let run = |caller: &CommandLimits| {
         Outcome::run(command::analyze_with_limits(
             &path,
             command::RunLimits::default(),
             caller,
-            &Fr290,
+            &CancelAtNegotiation(&control_negotiated),
             &Cancel::new(),
         ))
     };
     let control = run(&CommandLimits::analyze());
+    assert_eq!(control_negotiated.cause(), Some(CancelCause::Requested));
     assert_eq!(control.exit, 10, "{}", control.value);
     assert_eq!(control.value["items"][0]["record"]["result"], "refuted");
     let mut failures = Vec::new();
-    for setting in [
+    for (setting, bound) in [
         Setting::ModelCheckMaxStates,
         Setting::ModelCheckMaxTransitions,
         Setting::ModelCheckMaxAutomatonStates,
         Setting::ModelCheckMaxRelationTuples,
         Setting::ModelCheckMaxWalkSteps,
         Setting::HybridMaxSolverSteps,
-    ] {
+    ]
+    .into_iter()
+    .map(|setting| (setting, 9_007_199_254_740_992))
+    .chain([(Setting::ModelCheckMaxStates, 0)])
+    {
         let mut caller = CommandLimits::analyze();
-        let bound = 9_007_199_254_740_992;
-        caller.set(SettingName::Stage(setting), bound).unwrap();
+        if bound == 0 {
+            // Native callers can install zero without parsing a CLI operand.
+            assert!(caller.set_bound(setting, bound));
+        } else {
+            caller.set(SettingName::Stage(setting), bound).unwrap();
+        }
+        let negotiated = Cancel::new();
         let error = command::analyze_with_limits(
             &path,
             command::RunLimits::default(),
             &caller,
-            &Fr290,
+            &CancelAtNegotiation(&negotiated),
             &Cancel::new(),
         )
         .expect_err("an out-of-domain count must refuse before execution");
@@ -599,6 +610,8 @@ fn analyze_count_outside_exact_json_range() {
         eprintln!("{label}");
         if outcome.exit != 20
             || invariant(&outcome.value)
+            || negotiated.cause().is_some()
+            || outcome.value["stage"] != "request"
             || outcome.value["code"] != "invalid-request"
             || !matches!(&error.cause, command::RunCause::AnalyzeRequest {member, ..} if member == setting.name())
             || !outcome.value["message"]
@@ -612,7 +625,7 @@ fn analyze_count_outside_exact_json_range() {
 }
 
 #[test]
-#[trace("FR-001-AC-3", "FR-621-AC-34")]
+#[trace("FR-001-AC-3")]
 fn malformed_analyze_bytes_refuse_before_encoding() {
     let dir = tempfile::tempdir().unwrap();
     let body = json!({"format":"native-analyze/1","request":{"models":[],"program":unit(dir.path()),"documents":[],"items":[]}});
@@ -643,9 +656,15 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
         },
     )
     .unwrap();
-    for file in ["unit.native", "analysis.json"] {
-        std::fs::write(dir.path().join(file), [0xff]).unwrap();
+    for (file, stage, code) in [
+        ("unit.native", "source", "invalid_utf8"),
+        ("analysis.json", "request", "invalid-request"),
+    ] {
+        let target = dir.path().join(file);
+        let original = std::fs::read(&target).unwrap();
+        std::fs::write(&target, [0xff]).unwrap();
         let error = command::analyze(&path, &Fr290, &Cancel::new()).unwrap_err();
+        std::fs::write(target, original).unwrap();
         let outcome = Outcome::error(&error);
         eprintln!(
             "invalid UTF-8 {file} exit={} {}",
@@ -653,11 +672,17 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
         );
         assert_eq!(outcome.exit, 20);
         assert!(!invariant(&outcome.value));
+        assert_eq!(outcome.value["stage"], stage);
+        assert_eq!(outcome.value["code"], code);
+        if stage == "source" {
+            assert_eq!(outcome.value["details"]["path"], file);
+            assert_eq!(outcome.value["details"]["code"], code);
+        }
     }
 }
 
 #[test]
-#[trace("FR-620-AC-3", "FR-628-AC-3")]
+#[trace("FR-620-AC-3")]
 fn analyze_out_of_range_seed_and_deadline() {
     let dir = tempfile::tempdir().unwrap();
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/corpus/refinement");
@@ -688,18 +713,25 @@ fn analyze_out_of_range_seed_and_deadline() {
     std::fs::write(source, program).unwrap();
     body["request"]["items"] =
         json!([{"claim":"ReachThree","temporal":{"witness_samples":3,"seed":7}}]);
-    let run = |body| {
+    let run = |body, negotiated: &Cancel| {
         let path = write(dir.path(), "analyze.json", body);
-        Outcome::run(command::analyze(&path, &Fr290, &Cancel::new()))
+        Outcome::run(command::analyze(
+            &path,
+            &CancelAtNegotiation(negotiated),
+            &Cancel::new(),
+        ))
     };
-    let control = run(body.clone());
+    let control_negotiated = Cancel::new();
+    let control = run(body.clone(), &control_negotiated);
+    assert_eq!(control_negotiated.cause(), Some(CancelCause::Requested));
     assert_eq!(control.exit, 0, "{}", control.value);
     assert_eq!(control.value["items"][0]["record"]["result"], "proved");
     let mut count = body.clone();
     count["request"]["deadline_ms"] = json!(9_007_199_254_740_992_u64);
     body["request"]["items"][0]["temporal"]["seed"] = json!("18446744073709551616");
     for (name, request) in [("deadline_ms", count), ("temporal.seed", body)] {
-        let outcome = run(request);
+        let negotiated = Cancel::new();
+        let outcome = run(request, &negotiated);
         eprintln!("{name} exit={} {}", outcome.exit, outcome.value);
         assert_eq!(outcome.exit, 20, "{name}: {}", outcome.value);
         assert!(!invariant(&outcome.value));
@@ -707,6 +739,15 @@ fn analyze_out_of_range_seed_and_deadline() {
             let diagnostic = &outcome.value["items"][0]["record"]["diagnostic"];
             assert_eq!(diagnostic["code"], "invalid_runtime_input");
             assert_eq!(diagnostic["detail"]["member"], name);
+        } else {
+            assert_eq!(negotiated.cause(), None);
+            assert_eq!(outcome.value["stage"], "request");
+            assert_eq!(outcome.value["code"], "invalid-request");
+            assert!(outcome.value["message"]
+                .as_str()
+                .unwrap()
+                .contains("deadline_ms"));
+            assert!(outcome.value.get("items").is_none());
         }
     }
 }

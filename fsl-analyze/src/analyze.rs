@@ -1100,13 +1100,16 @@ impl EngineBounds {
         // FR-255's model-check engine rows are FR-331 counts. Preserve
         // zero witness samples and leave unrelated u64 allowances alone.
         for setting in MODEL_CHECK_COUNTS {
-            if let Some(value) = self.get(setting) {
-                fsl_replay::outcome::accounting::AccountingCount::new(value).map_err(|_| {
-                    AnalyzeRefusal::CallerBound {
-                        setting,
-                        refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
-                    }
-                })?;
+            let Some(value) = self.get(setting) else {
+                continue;
+            };
+            if (value == 0 && setting.is_positive_count())
+                || fsl_replay::outcome::accounting::AccountingCount::new(value).is_err()
+            {
+                return Err(AnalyzeRefusal::CallerBound {
+                    setting,
+                    refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
+                });
             }
         }
         Ok(())
@@ -7433,17 +7436,23 @@ mod caller_count_tests {
         let maximum = (1_u64 << 53) - 1;
         for setting in super::MODEL_CHECK_COUNTS {
             let mut bounds = EngineBounds::default();
-            assert!(bounds.set(setting, maximum));
-            bounds.admit_bounds().unwrap();
-            assert_eq!(bounds.get(setting), Some(maximum));
-            assert!(bounds.set(setting, maximum + 1));
-            let error = bounds.admit_bounds().unwrap_err();
-            assert!(
-                matches!(error,
-                AnalyzeRefusal::CallerBound {setting: name, refusal: fsl_replay::BudgetRefusal::OutOfDomain(key)}
-                    if name == setting && key == setting.name()),
-                "{error:?}"
-            );
+            for value in [0, 1, maximum, maximum + 1] {
+                assert!(bounds.set(setting, value));
+                let result = bounds.admit_bounds();
+                if value > maximum || (value == 0 && setting != Setting::ModelCheckWitnessSamples) {
+                    assert!(
+                        matches!(result,
+                            Err(AnalyzeRefusal::CallerBound {
+                                setting: name,
+                                refusal: fsl_replay::BudgetRefusal::OutOfDomain(key),
+                            }) if name == setting && key == setting.name()),
+                        "{setting}={value}: {result:?}"
+                    );
+                } else {
+                    result.unwrap();
+                }
+                assert_eq!(bounds.get(setting), Some(value));
+            }
         }
         let mut bounds = EngineBounds::default();
         assert!(bounds.set(Setting::ModelCheckWitnessSamples, 0));
