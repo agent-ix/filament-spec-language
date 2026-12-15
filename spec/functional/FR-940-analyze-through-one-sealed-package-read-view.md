@@ -352,6 +352,13 @@ actual binding; membership SHALL NOT infer or replace that selection.
 
 ### Package forms of the source-checked evaluators
 
+- If package admission stops because a selected item family has no package
+  form, the outcome SHALL keep the request-level `unsupported_construct`/
+  `not-yet-implemented` diagnostic and exit 21. Its `items` SHALL retain
+  the responsible item's original index, selected claim name when present,
+  unsupported disposition, matching accounting and FR-622 axes when scoped.
+  No evaluator ran and no other item acquires a result. A whole-package
+  admission error with no selected item SHALL retain an empty `items`.
 - Each evaluator of FR-531's source-checked inventory row that an analysis
   engine calls SHALL have a package form that reads the clause, node or state
   clause it evaluates from the view: the formula operations, operand edges
@@ -1236,6 +1243,7 @@ step.
 | FR-940-AC-80 | The admitted grouped guard for `forall(e in self.us: e.x < 5 ms or e.x > 7 ms)`, with valuation `[3 ms, 9 ms]`, reads both child alternatives. Direct dense package-table reconstruction returns `BareTimedModelFailure::GuardFamilies` carrying that guard's original node identity; its model-input caller returns `PendingPackageForm::Form { form: TimedGuardFamilies, node: <the same guard identity> }`, with form name `timed-guard-families`, no partial input and no truth verdict. A family-only outer part, a predicate-only child and a nested family retain this refusal and guard identity. A package without scoped families retains its prior direct dense reconstruction result. | Test |
 | FR-940-AC-81 | A refinement of a model by the Handover protocol reads back from the checked package and reaches analysis. The concrete class catalog records the effective fields of the unit-declared Request and Grant records carried by its channels. | Test |
 | FR-940-AC-82 | In ConfigVersion let X be weak whole-operation `step` and Y strong each `attemptUpdate`. For symmetric universal traces a and b of the same alias, S3 and the strict-read package preserve first occurrences and give (XYX,YX) and (YX,XY) equal identity prefixes and raw class [a,b]. EN-1 excludes the fair class and its generator and retains both for empty sets. (XY,X), (X,XY) and changing one Y to whole-operation give distinct prefixes and no swap. A stale supplied equal class fails with `Shape`. Substituting a foreign model operation or non-operation fails strict admission with `InvalidModelBinding/MalformedDeclaration` and a missing name with `MissingDeclaration/MissingName`, each at the group reference. An admitted inherited-only owner fails both model-input entries with `Build(Shape)`. With source removed a continuously enabled Vault reset constrains only its own variable, including HP-2, the universal side of HP-3 and supported HP-5. Replay rejects an unfair path. Fairness on an existential tail of HP-3, on a bounded clause or with alignment remains unsupported. | Test |
+| FR-940-AC-83 | A package request names supported `Ready` followed by a `Flow` recording with a replicated role outside the recording reader's supported forms. The strict outcome reader accepts the unsupported document, exit 21, with diagnostic `unsupported_construct`/`not-yet-implemented`. The item names `Flow` at index 1, has an unsupported disposition and matching disposition accounting, unavailable axes and no obligation verdicts. The refusal does not apply to `Ready`. | Test |
 
 ### Scoped guard families in direct dense reconstruction
 

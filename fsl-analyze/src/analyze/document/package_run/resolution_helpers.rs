@@ -3,9 +3,90 @@
 use ix_trace_rs::implements;
 
 use super::{
-    AnalysisView, CheckedNodeId, ExtentClassification, ItemSelection, PendingFamily, ResolvedItem,
-    SubjectSelection,
+    AnalysisView, Capability, CheckedNodeId, ExtentClassification, ItemSelection, PackageRunError,
+    PendingFamily, PendingPackageFamily, RequestIndex, ResolvedItem, SubjectSelection,
 };
+
+/// The selected item whose projection stopped package admission. Capture
+/// its name at selection, since one request can expand to several items.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingPackageItem {
+    /// The original index of the selected occurrence.
+    pub(super) index: RequestIndex,
+    claim_name: Option<String>,
+    scoped: bool,
+}
+
+impl PendingPackageItem {
+    pub(super) fn temporal(index: RequestIndex, selection: &ItemSelection) -> Self {
+        Self::from_selection(index, selection, Some(Capability::TemporalSatisfaction))
+    }
+
+    pub(super) fn contract(index: RequestIndex, selection: &ItemSelection) -> Self {
+        Self::from_selection(index, selection, Some(Capability::OperationContract))
+    }
+
+    #[implements("FR-940-AC-83")]
+    pub(super) fn new(index: RequestIndex, name: &str, kind: Capability) -> Self {
+        Self {
+            index,
+            claim_name: Some(name.to_owned()),
+            scoped: super::super::has_activation_scope(kind),
+        }
+    }
+
+    pub(super) fn selected(
+        index: RequestIndex,
+        selection: &ItemSelection,
+        family: PendingFamily,
+    ) -> Self {
+        let inferred = match family {
+            PendingFamily::Derived => Some(Capability::TemporalSatisfaction),
+            PendingFamily::CompositionOwningWorkPermission => Some(Capability::Composition),
+            _ => None,
+        };
+        Self::from_selection(index, selection, inferred)
+    }
+
+    #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
+    fn from_selection(
+        index: RequestIndex,
+        selection: &ItemSelection,
+        inferred: Option<Capability>,
+    ) -> Self {
+        Self {
+            index,
+            claim_name: selection.claim.clone(),
+            scoped: selection
+                .settlement_kind(inferred)
+                .is_some_and(super::super::has_activation_scope),
+        }
+    }
+
+    /// Project the unsupported disposition without inventing an execution.
+    #[implements("FR-940-AC-83")]
+    pub fn outcome(&self) -> fsl_replay::OutcomeItem {
+        fsl_replay::OutcomeItem::unsupported_package_item(
+            self.index,
+            self.claim_name.as_deref(),
+            self.scoped,
+        )
+    }
+}
+
+pub(super) fn pending_refinement(
+    index: RequestIndex,
+    selection: &ItemSelection,
+    declaration: &CheckedNodeId,
+    fact: &'static str,
+) -> PackageRunError {
+    PackageRunError::Pending(PendingPackageFamily {
+        item: Some(PendingPackageItem::temporal(index, selection)),
+        family: PendingFamily::RefinementFact(fact),
+        node: Some(declaration.clone()),
+        note: None,
+    })
+}
 
 /// Like source resolution, use the admitted declaration only, without
 /// preparing a model or converting a lookup failure into another refusal.
