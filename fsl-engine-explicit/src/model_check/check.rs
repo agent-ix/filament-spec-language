@@ -5791,14 +5791,17 @@ where
         node.monitor = after.into_iter().collect();
         let product = self.product(&key, &node.monitor, node.distance, &canonical);
         let existing = self.lookup_product(product)?;
+        // Race evidence names the earlier access along the original path.
+        // Equal post-states do not identify the access that led there.
         if spill_exact_key
             && self.fingerprint.is_none()
             && !matches!(
                 self.item,
-                Item::Clause {
-                    uncounted: Some(_),
-                    ..
-                }
+                Item::Race
+                    | Item::Clause {
+                        uncounted: Some(_),
+                        ..
+                    }
             )
         {
             if let Some((parent, ParentStep::Stored(transition))) = &node.parent {
