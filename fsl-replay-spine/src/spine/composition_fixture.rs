@@ -15,7 +15,6 @@ use std::{collections::BTreeMap, sync::Arc};
 /// One unit through all four operations, over a handle nobody cancels: the
 /// compile the spine's unit tests use to build their fixtures. Production
 /// callers compose the operations themselves.
-#[derive(Debug)]
 pub struct ComposedUnit {
     /// The S4 in-process package.
     pub package: Arc<pkg::CheckedPackage>,
@@ -29,6 +28,20 @@ pub struct ComposedUnit {
     pub checked: CheckedUnit,
     /// The admitted model set selected for this unit.
     pub models: AdmittedModels,
+}
+
+impl std::fmt::Debug for ComposedUnit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ComposedUnit")
+            .field("package", &self.package)
+            .field("emitted", &self.emitted)
+            .field("emitted_unit", &self.emitted_unit)
+            .field("source", &self.source)
+            .field("checked", &self.checked)
+            .field("models", &self.models)
+            .finish()
+    }
 }
 
 /// [`ComposedUnit`] of `bytes` under `limits`.

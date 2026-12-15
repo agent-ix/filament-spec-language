@@ -13,7 +13,9 @@ use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
 use fsl_replay_base::proof_result::RecordWarning;
 use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
-use fsl_replay_settle::model_check::settle::{model_terminal, try_map_model_diagnostics};
+use fsl_replay_settle::model_check::settle::{
+    map_model_diagnostics, model_terminal, try_map_model_diagnostics,
+};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::trace;
 
@@ -229,26 +231,24 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
         },
         usage: owner.usage(),
     };
-    let mut model = try_map_model_diagnostics(settled(), |previous| {
+    let mut model = map_model_diagnostics(settled(), |previous| {
         assert!(previous.is_none());
-        Ok::<
-            _,
-            (
-                Option<crate::RecordedDiagnosticStream>,
-                core::convert::Infallible,
-            ),
-        >(Some(stream))
-    })
-    .expect("move original native stream without a shared allocation");
+        Some(stream)
+    });
     assert_original_denial(model.load_buffering_diagnostics.as_ref().unwrap());
 
     owner.cancel(CancelCause::Deadline);
+    #[expect(
+        clippy::result_large_err,
+        reason = "FR-226-AC-6, FR-226-AC-16 and FR-1030-AC-13 retain the original unboxed native diagnostic stream and converter failure without allocation after denial; the fallible ownership control must return both typed owners unchanged."
+    )]
+    let refuse_projection = |original| {
+        let projection = owner.retain(1).expect_err("real later projection denial");
+        Err((original, projection))
+    };
     model = match try_map_model_diagnostics::<_, _, crate::RecordedDiagnosticStream, _>(
         model,
-        |original| {
-            let projection = owner.retain(1).expect_err("real later projection denial");
-            Err((original, projection))
-        },
+        refuse_projection,
     ) {
         Err((model, BudgetStop::Cancelled(CancelCause::Deadline))) => model,
         _ => panic!("the separate projection refusal returns the same original native record"),
@@ -256,38 +256,25 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
     assert_original_denial(model.load_buffering_diagnostics.as_ref().unwrap());
 
     let mut native = None;
-    let model = try_map_model_diagnostics(model, |original| {
+    let model = map_model_diagnostics(model, |original| {
         native = original;
-        Ok::<_, (Option<OriginalStream>, core::convert::Infallible)>(
-            None::<crate::RecordedDiagnosticStream>,
-        )
-    })
-    .expect("move the field out; keep all original model verdict and evidence fields");
+        None::<crate::RecordedDiagnosticStream>
+    });
     assert_same_bound_model(&model, &expected_model);
 
     let terminal = model_terminal(model, RequestIndex::new(0), BackendId::new("en-1"))
         .expect("same main verdict conversion");
     let terminal = terminal
-        .try_map_load_buffering_diagnostics(|previous| {
+        .map_load_buffering_diagnostics(|previous| {
             assert!(previous.is_none());
-            Ok::<
-                _,
-                (
-                    Option<crate::RecordedDiagnosticStream>,
-                    core::convert::Infallible,
-                ),
-            >(native.take())
-        })
-        .expect("move the same native input into the original terminal holder");
+            native.take()
+        });
     assert_original_denial(terminal.load_buffering_diagnostics().unwrap());
     let mut terminal = terminal
-        .try_map_load_buffering_diagnostics(|original| {
+        .map_load_buffering_diagnostics(|original| {
             native = original;
-            Ok::<_, (Option<OriginalStream>, core::convert::Infallible)>(
-                None::<crate::RecordedDiagnosticStream>,
-            )
-        })
-        .expect("move the native field back out without copying it");
+            None::<crate::RecordedDiagnosticStream>
+        });
     assert_same_bound_terminal(&terminal, &expected_terminal);
 
     let item = crate::OutcomeItem::from_terminal(&mut terminal)
@@ -344,17 +331,10 @@ fn projected_record_capabilities_and_absence_are_preserved() {
 
     let expected = settled();
     assert!(expected.load_buffering_diagnostics.is_none());
-    let recovered = try_map_model_diagnostics(settled(), |original| {
+    let recovered = map_model_diagnostics(settled(), |original| {
         assert!(original.is_none());
-        Ok::<
-            _,
-            (
-                Option<crate::RecordedDiagnosticStream>,
-                core::convert::Infallible,
-            ),
-        >(original)
-    })
-    .expect("absence remains absence with the same projected type");
+        original
+    });
     assert!(recovered.load_buffering_diagnostics.is_none());
     assert_eq!(recovered.label, expected.label);
     assert_eq!(recovered.basis, expected.basis);
@@ -401,17 +381,10 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
         .expect("genuine empty projected completion needs no shared allocation")
     };
     let terminal = terminal
-        .try_map_load_buffering_diagnostics(|previous| {
+        .map_load_buffering_diagnostics(|previous| {
             assert!(previous.is_none());
-            Ok::<
-                _,
-                (
-                    Option<crate::RecordedDiagnosticStream>,
-                    core::convert::Infallible,
-                ),
-            >(Some(previous_stream()))
-        })
-        .expect("target's previous diagnostic is prepared before production");
+            Some(previous_stream())
+        });
     let item = item
         .try_map_load_buffering_diagnostics(|previous| {
             assert!(previous.is_none());
@@ -444,19 +417,10 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
         usage: owner.usage(),
     };
     owner.cancel(CancelCause::Deadline);
-    let model = match try_map_model_diagnostics(model, |previous| {
+    let model = map_model_diagnostics(model, |previous| {
         assert!(previous.is_none());
-        Ok::<
-            _,
-            (
-                Option<crate::RecordedDiagnosticStream>,
-                core::convert::Infallible,
-            ),
-        >(Some(stream))
-    }) {
-        Ok(model) => model,
-        Err((_, never)) => match never {},
-    };
+        Some(stream)
+    });
     let (model, terminal, previous) = super::move_model_diagnostics_to_terminal(model, terminal);
     assert!(matches!(
         previous.expect("return the terminal's previous stream").native(),

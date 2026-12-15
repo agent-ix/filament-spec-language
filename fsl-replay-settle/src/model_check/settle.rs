@@ -423,6 +423,22 @@ fn record_of_value(
     }
 }
 
+/// Convert the independently owned diagnostic field without a fallible result.
+/// All verdict and evidence fields move unchanged, and the converter retains
+/// its own admission policy. This transfer allocates nothing and supplies no
+/// diagnostic completion or provenance authority.
+pub fn map_model_diagnostics<T: SubjectTransition, D, E>(
+    record: ModelCheckRecord<T, D>,
+    convert: impl FnOnce(Option<D>) -> Option<E>,
+) -> ModelCheckRecord<T, E> {
+    match try_map_model_diagnostics(record, |original| {
+        Ok::<_, (Option<D>, core::convert::Infallible)>(convert(original))
+    }) {
+        Ok(record) => record,
+        Err((_, never)) => match never {},
+    }
+}
+
 /// Move this diagnostic field into an already prepared terminal record.
 /// Return this model record with the field absent, the target owning the
 /// original field, and the target's previous field. All verdict and evidence
@@ -437,23 +453,15 @@ pub fn move_model_diagnostics_to_terminal<T: SubjectTransition, D, E>(
     terminal: crate::TerminalRecord<E>,
 ) -> (ModelCheckRecord<T>, crate::TerminalRecord<D>, Option<E>) {
     let mut diagnostic = None;
-    let model = match try_map_model_diagnostics(record, |original| {
+    let model = map_model_diagnostics(record, |original| {
         diagnostic = original;
-        Ok::<_, (Option<D>, core::convert::Infallible)>(
-            None::<fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>,
-        )
-    }) {
-        Ok(model) => model,
-        Err((_, never)) => match never {},
-    };
+        None::<fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>
+    });
     let mut previous = None;
-    let terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
+    let terminal = terminal.map_load_buffering_diagnostics(|original| {
         previous = original;
-        Ok::<_, (Option<E>, core::convert::Infallible)>(diagnostic)
-    }) {
-        Ok(terminal) => terminal,
-        Err((_, never)) => match never {},
-    };
+        diagnostic
+    });
     (model, terminal, previous)
 }
 
