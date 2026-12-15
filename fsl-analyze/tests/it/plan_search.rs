@@ -251,6 +251,9 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
 /// The `incomplete` cause of a stopped rule evaluation.
 fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
+        RuleStop::NativeUse(original) => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeUse(original))),
+        )),
         RuleStop::Letters(refusal) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::Letters(refusal))),
         )),
@@ -301,6 +304,9 @@ fn checker_stop_cause(
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
+            }
+            Failure::NativeUse(original) => {
+                PlanSearchError::RuleStopped(Box::new(RuleStop::NativeUse(original)))
             }
             Failure::Letters(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Letters(refusal)))

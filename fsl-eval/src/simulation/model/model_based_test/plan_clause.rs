@@ -42,16 +42,19 @@ pub fn read_plan_clause(
 /// # Errors
 /// The original temporal refusal, including native construction and faults.
 #[implements("FR-1012-AC-15", "FR-1012-AC-19")]
-pub fn read_prepared_plan_clause(
+pub fn read_prepared_plan_clause<E>(
     node: &CheckedTemporalClauseNode,
     prepared: &crate::simulation::model::PreparedClauseLetters<'_, '_>,
     instances: &[crate::model_subject::ModelInstance],
     states: &[ModelSimState],
     closed: bool,
     meter: &mut Meter,
-) -> Result<crate::temporal::TemporalOutcome, crate::temporal::TemporalRefusal> {
+) -> Result<crate::temporal::TemporalOutcome, E>
+where
+    E: From<crate::temporal::TemporalRefusal> + From<crate::value::TemporalUseFailure>,
+{
     use crate::temporal::{TemporalOutcome, TemporalRefusal};
-    let len = u64::try_from(states.len()).map_err(|_| TemporalRefusal::TraceTooLong)?;
+    let len = u64::try_from(states.len()).map_err(|_| E::from(TemporalRefusal::TraceTooLong))?;
     let mut unsettled = None;
     for instance in instances {
         let mut letters = prepared.reader();
@@ -64,15 +67,17 @@ pub fn read_prepared_plan_clause(
             selected_activation: None,
         };
         let outcome = if closed {
-            crate::temporal::evaluate_plan_stutter(
-                node.clause(),
-                len,
-                &mut temporal_letters,
-                meter,
-            )?
+            crate::temporal::evaluate_plan_stutter(node.clause(), len, &mut temporal_letters, meter)
         } else {
-            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, meter)?
+            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, meter)
         };
+        if let Some(original) = letters.take_use_failure() {
+            return Err(E::from(crate::value::TemporalUseFailure::Use(original)));
+        }
+        if let Some(original) = letters.take_call_failure() {
+            return Err(E::from(crate::value::TemporalUseFailure::Call(original)));
+        }
+        let outcome = outcome.map_err(E::from)?;
         match outcome {
             TemporalOutcome::Holds => {}
             TemporalOutcome::Violated { .. }

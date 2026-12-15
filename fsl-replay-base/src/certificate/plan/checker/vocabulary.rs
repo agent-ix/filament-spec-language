@@ -47,6 +47,8 @@ pub enum PlanCertificateOutcome {
 pub enum PlanCertificateCheckFailure {
     /// The original independent temporal refusal.
     Temporal(fsl_eval::temporal::TemporalRefusal),
+    /// The original independent checked call or consuming-use preparation.
+    NativeUse(fsl_eval::value::TemporalUseFailure),
     /// The original independent native clause binding refusal.
     Letters(fsl_eval::simulation::model::LettersRefusal),
     /// The original independent temporal settlement without a policy truth.

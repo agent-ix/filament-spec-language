@@ -263,6 +263,8 @@ impl PlanView<'_> {
 pub enum RuleStop {
     /// The original temporal refusal, without string projection or cancellation.
     Temporal(fsl_eval::temporal::TemporalRefusal),
+    /// Original checked call or consuming-use preparation, kept whole.
+    NativeUse(fsl_eval::value::TemporalUseFailure),
     /// The original refusal of native clause bindings.
     Letters(fsl_eval::simulation::model::LettersRefusal),
     /// A native temporal settlement that supplies no Boolean policy decision.
@@ -293,6 +295,17 @@ pub enum RuleStop {
     RetainedFamilyIncomplete(RetainedPlanSemanticIncomplete),
     /// Meter denied bytes while retaining semantic-incomplete projection fields.
     MeterIncomplete(filament_exact::Incomplete),
+}
+
+impl From<fsl_eval::temporal::TemporalRefusal> for RuleStop {
+    fn from(original: fsl_eval::temporal::TemporalRefusal) -> Self {
+        Self::Temporal(original)
+    }
+}
+impl From<fsl_eval::value::TemporalUseFailure> for RuleStop {
+    fn from(original: fsl_eval::value::TemporalUseFailure) -> Self {
+        Self::NativeUse(original)
+    }
 }
 
 /// A semantic-incomplete cause retained in the producer's original
