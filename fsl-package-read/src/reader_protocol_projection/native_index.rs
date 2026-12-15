@@ -242,14 +242,14 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
                     preparation
                         .work(name.len() as u128 + declaration.qualified_name[0].len() as u128)?;
                     if declaration.qualified_name[0].as_ref() == name
-                        && admitted.node_kind_with_budget(
+                        && matches!(admitted.node_kind_with_budget(
                             &node.node_id,
                             preparation,
                             NativeJoinLocus {
                                 source: NativeJoinLocusSource::Package,
                                 form: "probability-expression-index",
                             },
-                        )? == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
+                        )?, Some(CheckedNodeKind::Function(FunctionForm::PureFunction | FunctionForm::Predicate)))
                     {
                         let earlier = match selected {
                             Some(original) => crate::wire_id::compare_node_ids_native(

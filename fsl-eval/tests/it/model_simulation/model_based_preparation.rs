@@ -2,6 +2,7 @@
 //! Prepared model-based targets retain their original invocation authority.
 
 use super::*;
+mod declaring_context;
 use filament_contract_model::{
     CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
     NativeJoinLocusSource,

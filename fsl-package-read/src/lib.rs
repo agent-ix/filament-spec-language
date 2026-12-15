@@ -146,6 +146,7 @@ pub use bare::{
 #[cfg(feature = "std")]
 pub use bare_slot::{
     BareProtocolPreparationError, BareProtocolProof, BareSelectionFailure, BareSlot, BareSource,
+    CallableSignatureReadFailure,
     BareSourceOperationFailure, ProtocolProofKind,
 };
 #[cfg(feature = "std")]

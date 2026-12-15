@@ -41,6 +41,9 @@ pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<Cat
             BareUseProjectionRefusal::Selection(original) => selection(original),
         },
         ModelBasedTestError::PackageValueInput { failure, .. } => match failure.as_ref() {
+            super::super::PendingPackageForm::InvalidBinding => {
+                code(Code::InvalidModelBinding, "malformed-declaration")
+            }
             super::super::PendingPackageForm::World(original) => selection(original),
             super::super::PendingPackageForm::Preparation(original) => {
                 let (catalog, cause) = original.catalog();

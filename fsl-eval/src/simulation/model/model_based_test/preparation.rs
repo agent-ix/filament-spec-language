@@ -20,25 +20,7 @@ struct Entry {
 
 #[derive(Default)]
 pub(in crate::simulation::model) struct PreparationCache {
-    original: Option<super::super::ReferenceBudget>,
-    rebound: bool,
     entries: Vec<Entry>,
-}
-
-impl PreparationCache {
-    pub(in crate::simulation::model) fn bind(&mut self, budget: &super::super::ReferenceBudget) {
-        match &self.original {
-            None => self.original = Some(budget.clone()),
-            Some(original) if std::sync::Arc::ptr_eq(&original.0, &budget.0) && original.1 == budget.1 => {}
-            Some(_) => self.rebound = true,
-        }
-    }
-
-    fn bound_to(&self, input: &ModelCheckInput<'_>) -> bool {
-        !self.rebound && self.original.as_ref().zip(input.reference_budget()).is_some_and(|(original, actual)| {
-            std::sync::Arc::ptr_eq(&original.0, actual.0) && original.1 == actual.1
-        })
-    }
 }
 
 pub(super) enum Selection {
@@ -119,7 +101,7 @@ impl super::super::PackageModelInput<'_> {
         let selected = select(self, request).map_err(request_error)?;
         let input = self.input();
         let mut cache = self.model_test_preparation.lock().map_err(|_| ModelBasedTestError::Unspelled)?;
-        if !cache.bound_to(&input) {
+        if !self.original_binding_valid() {
             return Err(request_error(refuse_binding("package")));
         }
         let key = selected.claim().clone();
@@ -157,14 +139,14 @@ impl super::super::PackageModelInput<'_> {
 
     pub(super) fn prepared_model_based_target(&self, request: &ModelBasedTestRequest<'_>, selected: &Selection) -> Result<PreparedTarget, ModelBasedTestRefusal> {
         let cache = self.model_test_preparation.lock().map_err(|_| refuse_fault())?;
-        if !cache.bound_to(&self.input()) { return Err(refuse_binding("package")); }
+        if !self.original_binding_valid() { return Err(refuse_binding("package")); }
         cache.entries.iter().find(|entry| entry.claim == *selected.claim() && entry.positions == request.position_limit)
             .map(|entry| entry.target.clone()).ok_or_else(|| refuse_binding("package"))
     }
 
     pub(super) fn prepared_temporal_target(&self, identity: &NodeKey, positions: u64) -> Option<TemporalTarget<'static>> {
         let cache = self.model_test_preparation.lock().ok()?;
-        if !cache.bound_to(&self.input()) { return None; }
+        if !self.original_binding_valid() { return None; }
         cache.entries.iter().find_map(|entry| match &entry.target {
             PreparedTarget::Temporal(target) if entry.claim.node() == identity && entry.positions == positions => Some(target.clone()),
             _ => None,

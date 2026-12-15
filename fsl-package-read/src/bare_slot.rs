@@ -599,6 +599,17 @@ fn expression_term<'n>(
     slot_term(node, op, descriptor, package)
 }
 
+/// A funded callable signature read preserves native stops separately from absence.
+#[derive(Debug, thiserror::Error)]
+pub enum CallableSignatureReadFailure {
+    /// The original native reader stopped.
+    #[error(transparent)]
+    Preparation(#[from] crate::input_preparation::InputPreparationFailure),
+    /// The admitted selection or its authority is invalid.
+    #[error("the callable signature selection is not readable: {0:?}")]
+    Selection(BareSelectionFailure),
+}
+
 impl<'p> BarePackage<'p> {
     /// Project one source operation contract clause from the operation anchor
     /// admitted in this package and joined to its producer identity row.
@@ -1553,6 +1564,45 @@ impl<'p> BarePackage<'p> {
         self.project_selected_function_with_source_objects(
             FunctionSelector::Node(&key), None, None, false, Some(world),
         )
+    }
+
+    /// Read only the exact callable's parameters under the original native reader.
+    ///
+    /// # Errors
+    /// Retains the original native stop or admitted selection failure.
+    pub fn value_function_parameters_in_world(
+        &self,
+        function: &crate::ValueFunction,
+        declaration: &filament_semantic_value::provenance::OccurrenceKey,
+        world: &crate::BareWorld,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+    ) -> Result<Option<Vec<crate::ReaderProtocolParameter>>, CallableSignatureReadFailure> {
+        use crate::input_preparation::InputPreparationFailure;
+        let invalid = || CallableSignatureReadFailure::Selection(BareSelectionFailure::Slot(
+            fault("callable-signature-belongs-to-selected-declaration")));
+        if !world.belongs_to(self) { return Err(invalid()) }
+        preparation.work(1).map_err(InputPreparationFailure::from)?;
+        let graph = self.package().resolved_graph();
+        let graph = crate::wire_id::WireGraph::try_with_operand_rows_native(
+            graph.nodes.iter().map(|node| &node.node_id), &graph.operand_rows, preparation)
+            .map_err(InputPreparationFailure::from)?;
+        let key = graph.try_key_native(&function.node, preparation).map_err(InputPreparationFailure::from)?;
+        if declaration.node() != &key
+            || declaration.origin().role().as_str() != function.declaration.role.as_wire()
+            || declaration.origin().ordinal() != function.declaration.ordinal {
+            return Err(invalid());
+        }
+        let (_, identities) = self.witness().map_err(CallableSignatureReadFailure::Selection)?;
+        let context = std::cell::RefCell::new(preparation);
+        let lookup = crate::reader_protocol_projection::LookupPreparation::new(&context);
+        let walker = BareWalker::new_with_retained_graph(
+            self.package(), identities, self.equality_decisions(), self.exact_type_projections(),
+            self.dependency_views(), &graph, &lookup)?;
+        let result = walker.function_parameters(&function.node);
+        if let Some(original) = lookup.take_failure() {
+            return Err(CallableSignatureReadFailure::Preparation(original));
+        }
+        result
     }
 
     /// The body expression node of the named pure function and the

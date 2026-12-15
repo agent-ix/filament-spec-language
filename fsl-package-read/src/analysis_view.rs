@@ -366,8 +366,8 @@ pub trait AnalysisView: sealed::Sealed {
                 let qualified: Vec<&str> =
                     declared.qualified_name.iter().map(AsRef::as_ref).collect();
                 qualified_name_matches(&qualified, name)
-            }) && self.package().node_kind(&node.node_id)
-                == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
+            }) && matches!(self.package().node_kind(&node.node_id),
+                Some(CheckedNodeKind::Function(FunctionForm::PureFunction | FunctionForm::Predicate)))
                 && !is_clause_function(node)
         });
         let node = found.next()?;

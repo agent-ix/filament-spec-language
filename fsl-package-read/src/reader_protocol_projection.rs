@@ -2121,6 +2121,39 @@ pub struct BareWalker<'wire> {
 }
 
 impl<'wire> BareWalker<'wire> {
+    pub(crate) fn function_parameters(
+        &self,
+        function: &CheckedNodeId,
+    ) -> Result<Option<Vec<ReaderProtocolParameter>>, crate::CallableSignatureReadFailure> {
+        use crate::CallableSignatureReadFailure as Failure;
+        let builder = ReaderBuilder {
+            root_index: &self.index, owner: 0, index: &self.index,
+            nodes: Vec::new(), functions: Vec::new(), function_indexes: NodeMap::new(None),
+            binders: NodeMap::new(None), root_slots: 0, level_offset: 0,
+            active: None, suspended: Vec::new(), ordinal: 0, preparation: None,
+        };
+        let result = (|| {
+            let Some(node) = builder.lookup_node(function)? else { return Ok(None) };
+            let Some((parameters, _)) = function_parts(&node.body) else { return Ok(None) };
+            builder.read_parameters(parameters).map(Some)
+        })();
+        if let Some(original) = self.index.native.and_then(|native| native.take_failure()) {
+            return Err(Failure::Preparation(original));
+        }
+        result.map_err(|original| Failure::Selection(match original {
+            BuildError::Fault(original) => crate::SlotSelectionFailure::Fault(original).into(),
+            BuildError::Equality(original) => crate::BareSelectionFailure::Equality(original),
+            BuildError::Unsupported { reason, node } => match self.index.key(&node) {
+                Ok(key) => crate::BareSelectionFailure::Unsupported(Box::new(UnsupportedView {
+                    package: self.index.admitted.name().to_owned(), locus: ViewLocus::node(key), reason,
+                })),
+                Err(original) => crate::SlotSelectionFailure::Fault(original).into(),
+            },
+            BuildError::Preparation | BuildError::Suspended => crate::SlotSelectionFailure::Fault(
+                fault("callable-signature-read-retains-original-stop")).into(),
+        }))
+    }
+
     /// Read named population operands from the already admitted catalog.
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     pub(crate) fn with_populations(
@@ -2516,22 +2549,16 @@ impl<'wire> BareWalker<'wire> {
                 node.declaration.as_ref().is_some_and(|declaration| {
                     declaration.qualified_name.len() == 1
                         && declaration.qualified_name[0].as_ref() == name
-                }) && has_kind(
-                    self.index.admitted,
-                    node,
-                    CheckedNodeKind::Function(FunctionForm::PureFunction),
-                )
+                }) && matches!(self.index.admitted.node_kind(&node.node_id),
+                    Some(CheckedNodeKind::Function(FunctionForm::PureFunction | FunctionForm::Predicate)))
             }),
             FunctionSelector::Node(key) => self
                 .index
                 .id(key)
                 .and_then(|id| self.index.node(id))
                 .filter(|node| {
-                    has_kind(
-                        self.index.admitted,
-                        node,
-                        CheckedNodeKind::Function(FunctionForm::PureFunction),
-                    )
+                    matches!(self.index.admitted.node_kind(&node.node_id),
+                        Some(CheckedNodeKind::Function(FunctionForm::PureFunction | FunctionForm::Predicate)))
                 }),
         }
     }
@@ -3150,10 +3177,32 @@ fn projection_reference<'a>(
 }
 
 impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
+    fn read_parameters(&self, parameters: &[CheckedTerm]) -> Result<Vec<ReaderProtocolParameter>, BuildError> {
+        let mut projected = Vec::new();
+        for parameter in parameters {
+            self.work(1)?;
+            let CheckedTerm::Reference { target } = parameter else {
+                return Err(fault("reader-function-parameter-has-checked-identity").into());
+            };
+            let parameter = self.lookup_node(target)?
+                .ok_or_else(|| fault("reader-function-parameter-is-admitted"))?;
+            let name = parameter_name(&parameter.body)
+                .ok_or_else(|| fault("reader-function-parameter-name-is-admitted"))?;
+            let parameter = ReaderProtocolParameter {
+                name: self.copy_text(name)?, node: self.key(target)?, value_type: self.value_type(target)?,
+            };
+            self.room(&mut projected)?;
+            projected.push(parameter);
+        }
+        Ok(projected)
+    }
+
     #[implements("FR-226-AC-13")]
     fn work(&self, units: usize) -> Result<(), BuildError> {
         if let Some(caller) = self.preparation {
             caller.work(units).map_err(|_| BuildError::Preparation)?;
+        } else if let Some(native) = self.index.native {
+            native.work(units).map_err(|_| BuildError::Preparation)?;
         }
         Ok(())
     }
@@ -3162,6 +3211,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     fn storage(&self, bytes: usize) -> Result<(), BuildError> {
         if let Some(caller) = self.preparation {
             caller.storage(bytes).map_err(|_| BuildError::Preparation)?;
+        } else if let Some(native) = self.index.native {
+            native.storage(1, bytes).map_err(|_| BuildError::Preparation)?;
         }
         Ok(())
     }
@@ -3176,6 +3227,15 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             caller
                 .allocation(list.try_reserve_exact(1))
                 .map_err(|_| BuildError::Preparation)?;
+        } else if let Some(native) = self.index.native {
+            let width = std::mem::size_of::<T>();
+            native.storage(1, width).map_err(|_| BuildError::Preparation)?;
+            if list.len() == list.capacity() {
+                let bytes = list.len().checked_add(1).and_then(|count| count.checked_mul(width))
+                    .ok_or_else(|| { native.overflow(); BuildError::Preparation })?;
+                native.permit(bytes).map_err(|_| BuildError::Preparation)?;
+                native.allocation(list.try_reserve_exact(1)).map_err(|_| BuildError::Preparation)?;
+            }
         }
         Ok(())
     }
@@ -3266,6 +3326,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .map_err(|_| BuildError::Preparation)?;
             text.push_str(original);
             Ok(text)
+        } else if let Some(native) = self.index.native {
+            native.storage(1, original.len()).map_err(|_| BuildError::Preparation)?;
+            native.permit(original.len()).map_err(|_| BuildError::Preparation)?;
+            let mut text = String::new();
+            native.allocation(text.try_reserve_exact(original.len())).map_err(|_| BuildError::Preparation)?;
+            text.push_str(original);
+            Ok(text)
         } else {
             Ok(original.to_owned())
         }
@@ -3297,7 +3364,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             Some(caller) => caller
                 .key(&self.index.graph, id)
                 .map_err(|_| BuildError::Preparation),
-            None => self.index.key(id).map_err(BuildError::Fault),
+            None => match self.index.native {
+                Some(native) => native.key(&self.index.graph, id).map_err(|_| BuildError::Preparation),
+                None => self.index.key(id).map_err(BuildError::Fault),
+            },
         }
     }
 
@@ -3358,7 +3428,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         id: &CheckedNodeId,
     ) -> Result<Option<&'wire CheckedSemanticNodeV2>, BuildError> {
         match self.preparation {
-            None => Ok(self.index.node(id)),
+            None => match self.index.native {
+                Some(native) => native.node(self.index.admitted, id).map_err(|_| BuildError::Preparation),
+                None => Ok(self.index.node(id)),
+            },
             Some(caller) => {
                 for node in &self.index.admitted.resolved_graph().nodes {
                     caller.work(1).map_err(|_| BuildError::Preparation)?;
@@ -3580,28 +3653,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .ok_or_else(|| fault("reader-function-is-admitted"))?;
             let (parameters, body) = function_parts(&node.body)
                 .ok_or_else(|| fault("reader-pure-function-has-checked-body"))?;
-            let mut parameter_count = 0_usize;
-            let mut projected = Vec::new();
-            for parameter in parameters {
-                let CheckedTerm::Reference { target } = parameter else {
-                    return Err(fault("reader-function-parameter-has-checked-identity").into());
-                };
-                let parameter = self
-                    .lookup_node(target)?
-                    .ok_or_else(|| fault("reader-function-parameter-is-admitted"))?;
-                let name = parameter_name(&parameter.body)
-                    .ok_or_else(|| fault("reader-function-parameter-name-is-admitted"))?;
-                let parameter = ReaderProtocolParameter {
-                    name: self.copy_text(name)?,
-                    node: self.key(target)?,
-                    value_type: self.value_type(target)?,
-                };
-                self.room(&mut projected)?;
-                projected.push(parameter);
-                parameter_count = parameter_count
-                    .checked_add(1)
-                    .ok_or_else(|| fault("reader-function-parameter-count-fits"))?;
-            }
+            let projected = self.read_parameters(parameters)?;
+            let parameter_count = projected.len();
             let CheckedTerm::Reference { .. } = body else {
                 return Err(fault("reader-function-body-has-checked-identity").into());
             };

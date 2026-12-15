@@ -14,6 +14,12 @@ pub(in crate::command) fn package_input_refusal(
     use fsl_eval::simulation::model::PendingPackageForm;
     let message = refusal.to_string();
     match refusal {
+        PendingPackageForm::InvalidBinding => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::InvalidModelBinding,
+            cause: Some("malformed-declaration".to_owned()),
+            pointer: Some("/package".to_owned()),
+            message,
+        },
         PendingPackageForm::Preparation(failure) => preparation_cause(failure),
         PendingPackageForm::Task(fsl_package::TaskInputRefusal::Preparation(failure)) => {
             preparation_cause(failure.into())

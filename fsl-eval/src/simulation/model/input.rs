@@ -746,6 +746,9 @@ fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> Pend
 /// Why the package route built no model-check input (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingPackageForm {
+    /// The retained input was rebound away from its original invocation.
+    #[error("the package input does not retain its original invocation binding")]
+    InvalidBinding,
     /// The admitted task premises could not join their selected model input.
     #[error("the package's task premises are not readable: {0}")]
     Task(fsl_package_read::TaskInputRefusal),
@@ -1162,6 +1165,7 @@ pub struct PackageModelInput<'p> {
     package: &'p BarePackage<'p>,
     world: std::sync::Arc<fsl_package_read::BareWorld>,
     value_worlds: std::sync::Mutex<Vec<std::sync::Arc<fsl_package_read::BareWorld>>>,
+    value_parameters: std::sync::Mutex<Vec<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::ReaderProtocolParameter]>)>>,
     pub(in crate::simulation::model) model_test_preparation: std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
@@ -1174,6 +1178,7 @@ pub struct PackageModelInput<'p> {
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
     timed_keys: fsl_package_base::wire_id::WireGraph,
+    dependency_keys: std::sync::Mutex<Vec<(usize, fsl_package_base::wire_id::WireGraph)>>,
     preparation_cancel: filament_exact::Cancel,
     native_preparation_required: bool,
     task_sets: Vec<filament_checked::model::task::CheckedTaskSets>,
@@ -1185,6 +1190,8 @@ pub struct PackageModelInput<'p> {
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
     reference_budget: Option<ReferenceBudget>,
+    original_reference_budget: Option<ReferenceBudget>,
+    reference_rebound: bool,
 }
 
 impl<'p> PackageModelInput<'p> {
@@ -1208,14 +1215,14 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
     pub fn prepare_node_key(
         &self,
+        declaring: &BarePackage<'_>,
         declaration: &CheckedNodeId,
-    ) -> Result<NodeKey, fsl_package_read::input_preparation::InputPreparationFailure> {
-        if self.native_preparation_required && self.reference_budget.is_none() {
-            return Err(
-                fsl_package_read::input_preparation::InputPreparationFailure::Codec(
-                    fsl_package_base::wire_id::WireGraphPreparationError::Denied,
-                ),
-            );
+    ) -> Result<NodeKey, PendingPackageForm> {
+        if !self.original_binding_valid() {
+            return Err(PendingPackageForm::InvalidBinding);
+        }
+        if !std::ptr::eq(declaring, self.package) {
+            return self.prepare_dependency_node_key(declaring, declaration);
         }
         let run = |budget| {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
@@ -1237,9 +1244,9 @@ impl<'p> PackageModelInput<'p> {
                         fsl_package_base::wire_id::WireGraphPreparationError::Denied,
                     )
                 })?;
-                run(Some(&mut *budget))
+                run(Some(&mut *budget)).map_err(PendingPackageForm::Preparation)
             }
-            None => run(None),
+            None => run(None).map_err(PendingPackageForm::Preparation),
         }
     }
 
@@ -1329,9 +1336,21 @@ impl<'p> PackageModelInput<'p> {
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
         let binding = (budget, identity);
-        self.model_test_preparation.get_mut().unwrap_or_else(|poisoned| poisoned.into_inner()).bind(&binding);
+        match &self.original_reference_budget {
+            None => self.original_reference_budget = Some(binding.clone()),
+            Some(original) if std::sync::Arc::ptr_eq(&original.0, &binding.0)
+                && original.1 == binding.1 => {}
+            Some(_) => self.reference_rebound = true,
+        }
         self.reference_budget = Some(binding);
         self
+    }
+
+    pub(in crate::simulation::model) fn original_binding_valid(&self) -> bool {
+        !self.reference_rebound && self.original_reference_budget.as_ref()
+            .zip(self.reference_budget.as_ref()).is_some_and(|(original, actual)| {
+                std::sync::Arc::ptr_eq(&original.0, &actual.0) && original.1 == actual.1
+            })
     }
 
     pub(in crate::simulation::model) fn model_test_cancel(&self) -> &filament_exact::Cancel {
@@ -1878,6 +1897,7 @@ impl<'p> PackageModelInput<'p> {
             terminals,
             timed_models,
             timed_keys,
+            dependency_keys: std::sync::Mutex::new(Vec::new()),
             preparation_cancel,
             native_preparation_required,
             task_sets,
@@ -1886,8 +1906,11 @@ impl<'p> PackageModelInput<'p> {
             unavailable_sources,
             time_sources,
             reference_budget: None,
+            original_reference_budget: None,
+            reference_rebound: false,
             clock_declarations,
             value_worlds: std::sync::Mutex::new(Vec::new()),
+            value_parameters: std::sync::Mutex::new(Vec::new()),
             model_test_preparation: std::sync::Mutex::new(Default::default()),
         })
     }
