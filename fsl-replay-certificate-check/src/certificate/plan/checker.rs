@@ -506,6 +506,18 @@ mod tests {
     }
 
     fn with_system(contract: &str, test: impl FnOnce(&ModelSystem<'_>, ModelSimState)) {
+        with_system_identity(
+            contract,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            test,
+        );
+    }
+
+    fn with_system_identity(
+        contract: &str,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        test: impl FnOnce(&ModelSystem<'_>, ModelSimState),
+    ) {
         let domain = filament_specification::published_file(
             "proposals/planning-v1/fixtures/counter/model.semantic-ir.json",
         )
@@ -619,7 +631,8 @@ mod tests {
                 emit: fsl_package_base::EmitLimits::fixture(),
             },
         })
-        .expect("the model system admits");
+        .expect("the model system admits")
+        .with_identity_limits(identity);
         let initial = system
             .try_initial()
             .expect("the initial states construct")
@@ -747,6 +760,80 @@ mod tests {
         }
         entries[0] = root;
         transport(entries)
+    }
+
+    /// The independent reader preserves native observation stops before it
+    /// can decide a compact policy or issue a certificate verdict.
+    #[test]
+    #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-1012-AC-19", "FR-755-AC-2")]
+    fn checker_compact_policy_keeps_the_original_identity_refusal() {
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        use fsl_foundation::diagnostic::EncodingRefusal;
+        let declarations = r#"profile t = "filament.temporal.infinite-trace/v1";
+type Lengths = Int[0,1];
+synthesis Reach using t grammar M::Counter domain Lengths satisfies { true };
+temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
+    always holds(c.value >= 0)
+};"#;
+        with_system(declarations, |wide, initial| {
+            let exact = u64::try_from(
+                wide.state_key(
+                    &initial,
+                    IdentityLimits {
+                        input_bytes: u64::MAX,
+                    },
+                )
+                .unwrap()
+                .0
+                .len(),
+            )
+            .unwrap();
+            assert!(exact > 0);
+            for bound in [0, exact - 1, exact, u64::MAX] {
+                with_system_identity(
+                    declarations,
+                    IdentityLimits { input_bytes: bound },
+                    |system, initial| {
+                        let package = system
+                            .source_package()
+                            .expect("the original checker subject");
+                        let mut reader = super::super::reader::CheckedPlanReader::new(
+                            package,
+                            &package.checker_record().syntheses()[0],
+                            system,
+                            vec![&package.checked().temporal_clauses()[0]],
+                            system.meter_limits(),
+                        )
+                        .unwrap();
+                        let actual = reader.policy_start(0, &initial);
+                        if bound >= exact {
+                            assert!(matches!(actual, Ok(MonitorStep::Continue(_))), "{actual:?}");
+                        } else {
+                            let original =
+                                actual.expect_err("an unread atom cannot reject the policy");
+                            let PlanCertificateCheckStop::NativeFailure(failure) =
+                                stop_cause(original)
+                            else {
+                                panic!("the checker must preserve the original native stop");
+                            };
+                            let PlanCertificateCheckFailure::Temporal(
+                                fsl_eval::temporal::TemporalRefusal::Encoding(
+                                    EncodingRefusal::Limit(limit),
+                                ),
+                            ) = *failure
+                            else {
+                                panic!(
+                                    "the original native identity refusal is required: {failure:?}"
+                                );
+                            };
+                            assert_eq!(limit.configured_bound(), bound);
+                            assert!(limit.actual() > u128::from(bound));
+                            assert_eq!(limit.setting().name(), "identity.input_bytes");
+                        }
+                    },
+                );
+            }
+        });
     }
 
     #[test]
