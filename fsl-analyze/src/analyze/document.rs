@@ -1718,10 +1718,7 @@ fn resolve_probabilistic_selection(
     claim: &OccurrenceKey,
     kind: Capability,
 ) -> Result<Option<super::ProbabilisticItem>, ResolvedItem> {
-    let input = match decoded_probabilistic_input(index, name, selection) {
-        Ok(input) => input,
-        Err(refused) => return Err(refused),
-    };
+    let input = decoded_probabilistic_input(index, name, selection)?;
     if input.is_some() && kind != Capability::ProbabilisticSatisfaction {
         return Err(invalid_value(index, name, "probabilistic"));
     }

@@ -5866,16 +5866,18 @@ pub(crate) fn split_records_over_retaining(
     (terminals, counterexamples, recording_settlements)
 }
 
-#[implements("FR-621-AC-42")]
-pub(crate) fn split_records_over_retaining_with_precomputed(
-    records: Vec<AnalyzeRecord>,
-    package: Option<&CheckedPackage>,
-) -> (
+type RetainedRecordSplitWithPrecomputed = (
     Vec<TerminalRecord>,
     Vec<ItemCounterexample>,
     Vec<RecordingSettlement>,
     std::collections::BTreeMap<RequestIndex, Result<OutcomeItem, OutcomeItemError>>,
-) {
+);
+
+#[implements("FR-621-AC-42")]
+pub(crate) fn split_records_over_retaining_with_precomputed(
+    records: Vec<AnalyzeRecord>,
+    package: Option<&CheckedPackage>,
+) -> RetainedRecordSplitWithPrecomputed {
     let mut terminals = Vec::with_capacity(records.len());
     let mut counterexamples = Vec::new();
     let mut recording_settlements = Vec::new();
