@@ -1435,6 +1435,10 @@ pub(super) fn project_object<S: ValueSink>(
                     Value::Collection(bits) => {
                         for bit in bits.elements() {
                             sink.visit()?;
+                            if let Value::Integer(length) = bit {
+                                project_clock_row(sink, length)?;
+                                continue;
+                            }
                             tagged(sink, "option", |sink| {
                                 sink.name("value")?;
                                 if matches!(bit, Value::Boolean(true)) {
@@ -1472,6 +1476,19 @@ pub(super) fn project_object<S: ValueSink>(
                 }
             })?;
             sink.end_object()?;
+        }
+        sink.end_array()
+    })
+}
+
+fn project_clock_row<S: ValueSink>(sink: &mut S, length: &Integer) -> Result<(), S::Error> {
+    let count = sink.clock_count(length)?.unwrap_or(0);
+    tagged(sink, "sequence", |sink| {
+        sink.name("elements")?;
+        sink.begin_array(ArrayOrder::Retained)?;
+        for _ in 0..count {
+            sink.visit()?;
+            project_clock_shell(sink)?;
         }
         sink.end_array()
     })

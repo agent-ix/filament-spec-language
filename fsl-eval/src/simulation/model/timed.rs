@@ -74,7 +74,11 @@ use crate::simulation::reduction::Permutation;
 use crate::temporal::UndefinedCause;
 use crate::value::Provenance;
 
+mod carry;
 mod guarded_memo;
+mod initial_nested;
+mod layout;
+use layout::Layout;
 mod local_admission;
 use super::key_budget::{reserve, KeyPolicy};
 use local_admission::{map_entry, text_copy, visit};
@@ -99,6 +103,8 @@ pub(crate) use race::{tick_actions, workload_weight};
 pub struct ClockPlace {
     object: ObjectReference,
     clock: ClockId,
+    /// Start and physical offset of a state-dependent bank. Neither is a slot.
+    bank: Option<(usize, usize)>,
     /// The slot index of each collection on the clock's path, outermost
     /// first (FR-230 "Clock collections"); empty outside collections.
     slots: Vec<usize>,
@@ -152,7 +158,7 @@ impl ClockPlace {
         Ok(None)
     }
 
-    /// The slot of each collection on the clock's path, outermost first.
+    /// Static slots, outermost first. Dynamic banks have no state-independent slots.
     pub fn slots(&self) -> &[usize] {
         &self.slots
     }
@@ -630,19 +636,17 @@ impl From<ExpansionStop> for TimedStop {
 /// Why a [`TimedSystem`] cannot be built over a subject.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TimedSubjectRefusal {
+    /// A caller-owned budget stopped placement before expansion.
+    #[error("timed placement stopped: {0:?}")]
+    Construction(ExpansionStop),
+    /// The original signal interrupted clock placement.
+    #[error("timed placement cancelled: {0:?}")]
+    Cancelled(filament_exact::CancelCause),
     /// The subject's package has no timed model for the alias.
     #[error("the subject's package has no timed model `{model}`")]
     NoTimedModel {
         /// The model alias.
         model: String,
-    },
-    /// A clock lies under two collections with no declared maximum, whose
-    /// places cannot be listed within `max_clocks` for every state that
-    /// keeps its live clocks within it.
-    #[error("the clock `{clock}` lies under two collections with no declared maximum")]
-    NestedUnboundedCollection {
-        /// The clock place's name.
-        clock: String,
     },
     /// A clock owner's objects cannot be named, so its clocks cannot be
     /// listed.
@@ -675,12 +679,11 @@ fn held_slots(constraint: &CheckedClockConstraint) -> Option<Vec<u64>> {
 /// `model_check.max_clocks`.
 pub const DEFAULT_MAX_CLOCKS: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.saturating_add(1023);
 
-/// The potential selector maxima under the timed subject's live-clock bound.
-/// This is the same per-element layout used for concrete clock placements.
+/// Fixed selector ranges. Open nested paths are filled by the state walker.
 pub(super) fn clock_selector_maxima(
     timed: &CheckedTimedModel,
     max_clocks: std::num::NonZeroU64,
-) -> Result<super::domain::ClockSelectorMaxima, TimedSubjectRefusal> {
+) -> super::domain::ClockSelectorMaxima {
     let mut per_element: std::collections::BTreeMap<(EffectiveId, Vec<ClockPlaceStep>), u64> =
         std::collections::BTreeMap::new();
     for (_, field) in timed.clock_fields() {
@@ -691,11 +694,6 @@ pub(super) fn clock_selector_maxima(
         let Some((at, _)) = open.next() else {
             continue;
         };
-        if open.next().is_some() {
-            return Err(TimedSubjectRefusal::NestedUnboundedCollection {
-                clock: field.name().to_owned(),
-            });
-        }
         let below = path[at + 1..]
             .iter()
             .filter_map(|step| match step {
@@ -708,7 +706,7 @@ pub(super) fn clock_selector_maxima(
             .or_insert(0);
         *held = held.saturating_add(below);
     }
-    Ok(timed
+    timed
         .clocks()
         .iter()
         .zip(timed.place_nodes())
@@ -717,6 +715,7 @@ pub(super) fn clock_selector_maxima(
                 |step| matches!(step, ClockPlaceStep::Slot(shape) if (*shape).max().is_none()),
             );
             let listed = open
+                .filter(|_| field.slots().count() == 1)
                 .and_then(|at| {
                     per_element.get(&(field.owner().clone(), field.path()[..=at].to_vec()))
                 })
@@ -729,7 +728,8 @@ pub(super) fn clock_selector_maxima(
                     .collect(),
             )
         })
-        .collect::<std::collections::BTreeMap<_, _>>())
+        .collect::<std::collections::BTreeMap<_, _>>()
+        .into()
 }
 
 /// FR-231's timed subject over one model system.
@@ -886,15 +886,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// [`Self::new`] under the bound `max_clocks` on the live clocks of a
     /// state (FSpec FR-415 "Cardinality bound"): a state whose live clocks
     /// exceed it stops [`TimedStop::MaxClocks`] when it is expanded. A
-    /// collection with no declared maximum (FR-230 "Clock collections":
-    /// `max: None`) lists, for each of its slots, as many places as one
-    /// element's clocks fit within `max_clocks` times over, so every state
-    /// within the bound has a place for each of its live clocks.
+    /// nested collection with an open axis uses a fixed bank of physical
+    /// places. The current discrete state supplies their slot coordinates.
     ///
     /// # Errors
     ///
-    /// As [`Self::new`], and [`TimedSubjectRefusal::NestedUnboundedCollection`]
-    /// for a clock under two collections with no declared maximum.
+    /// As [`Self::new`].
     #[implements("FR-125-AC-13")]
     pub fn with_max_clocks(
         system: &'s ModelSystem<'a>,
@@ -963,7 +960,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             held.insert(owner, pairs.clone());
             Ok(pairs)
         };
-        let clock_selectors = clock_selector_maxima(timed, max_clocks)?;
+        let clock_selectors = clock_selector_maxima(timed, max_clocks);
         super::check_model_bounds_with_clock_selectors(
             system,
             crate::simulation::BOUND_POSITIONS,
@@ -971,29 +968,48 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         )?;
         let mut places = Vec::new();
         let mut holders = Vec::new();
+        let mut construction = None;
         for ((clock, field), template) in timed.clock_fields().zip(timed.place_nodes()) {
-            let maxima: Vec<usize> = clock_selectors[template]
-                .iter()
-                .map(|maximum| usize::try_from(*maximum).unwrap_or(usize::MAX))
-                .collect();
-            let slots = slot_vectors(&maxima);
+            let nested =
+                field.slots().count() > 1 && field.slots().any(|shape| (*shape).max().is_none());
+            let slots = if nested {
+                Vec::new()
+            } else {
+                let maxima: Vec<usize> = clock_selectors[template]
+                    .iter()
+                    .map(|maximum| usize::try_from(*maximum).unwrap_or(usize::MAX))
+                    .collect();
+                slot_vectors(&maxima)
+            };
             for (populations, object) in instances_of(field.owner().clone(), field.name())? {
-                holders.push(ClockPlace {
-                    object: object.clone(),
+                let holder = ClockPlace {
+                    object,
                     clock,
+                    bank: nested.then_some((places.len(), 0)),
                     slots: Vec::new(),
-                    populations: Arc::clone(&populations),
-                });
-                for slots in &slots {
-                    places.push(ClockPlace {
-                        object: object.clone(),
-                        clock,
-                        slots: slots.clone(),
-                        populations: Arc::clone(&populations),
+                    populations,
+                };
+                if let Some((start, _)) = holder.bank {
+                    let (meter, cancel) = construction.get_or_insert_with(|| {
+                        let cancel = system
+                            .plan_cancel_handle()
+                            .or_else(|| system.probability_cancel.clone())
+                            .unwrap_or_default();
+                        (system.evaluation_meter(), cancel)
                     });
+                    holder.append_bank(&mut places, start, max_clocks, meter, cancel)?;
+                } else {
+                    for tuple in &slots {
+                        places.push(ClockPlace {
+                            slots: tuple.clone(),
+                            ..holder.clone()
+                        });
+                    }
                 }
+                holders.push(holder);
             }
         }
+        drop(construction);
         for invariant in timed.invariants() {
             instances_of(invariant.context().clone(), invariant.name())?;
         }
@@ -1086,7 +1102,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             source: None,
             free_delay: true,
             places: Vec::new(),
-            clock_selectors: super::domain::ClockSelectorMaxima::new(),
+            clock_selectors: super::domain::ClockSelectorMaxima::default(),
             objects: std::collections::BTreeMap::new(),
             urgent_operations: Vec::new(),
             tick: None,
@@ -1108,12 +1124,32 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// clock outside collections, and below a collection one for each
     /// element it holds, whether or not the element has a listed place.
     pub fn live_clocks(&self, state: &ModelSimState) -> u64 {
+        self.count_live(state, None, false).unwrap_or(u64::MAX)
+    }
+
+    fn count_live(
+        &self,
+        state: &ModelSimState,
+        policy: Option<&dyn KeyPolicy>,
+        stop_at_excess: bool,
+    ) -> Result<u64, ExpansionStop> {
         if self.free_delay {
-            return 0;
+            return Ok(0);
         }
         let typing = self.system.typing();
         let mut live = 0_u64;
         for holder in &self.holders {
+            if stop_at_excess && live > self.max_clocks.get() {
+                break;
+            }
+            if holder.is_nested_bank() {
+                self.nested_slots(holder, state.state(), policy, |tuple| {
+                    visit(policy, tuple.len())?;
+                    live = live.saturating_add(1);
+                    Ok(!stop_at_excess || live <= self.max_clocks.get())
+                })?;
+                continue;
+            }
             let Some(field) = self.model.and_then(|model| model.clock(holder.clock)) else {
                 continue;
             };
@@ -1194,7 +1230,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 }
             }
         }
-        live
+        Ok(live)
     }
 
     /// [`TimedStop::MaxClocks`] when the live clocks of `state` exceed
@@ -1204,22 +1240,33 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// [`TimedStop::UnplacedElement`] when a live clock has no place: the
     /// listing is sized so that this never happens within the bound.
-    fn within_max_clocks(&self, state: &ModelSimState) -> Result<(), TimedStop> {
-        let live = self.live_clocks(state);
+    fn within_max_clocks(
+        &self,
+        state: &ModelSimState,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<Layout, TimedStop> {
+        let live = self.count_live(state, policy, true)?;
         if live > self.max_clocks.get() {
             return Err(TimedStop::MaxClocks {
                 max_clocks: self.max_clocks.get(),
             });
         }
+        let layout = self.layout(state, policy)?;
         let placed = self
             .places
             .iter()
-            .filter(|place| self.live(place, state))
+            .filter(|place| {
+                if place.is_nested_bank() {
+                    layout.slots(place).is_some()
+                } else {
+                    self.live(place, state)
+                }
+            })
             .count() as u64;
         if placed < live {
             return Err(TimedStop::UnplacedElement { live, placed });
         }
-        Ok(())
+        Ok(layout)
     }
 
     /// Whether a step of the model may carry a clock between slots
@@ -1229,6 +1276,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// wherever they land (FR-120-AC-26). The refinement zone checker has
     /// not yet mapped these carried clock places.
     pub fn carries_clocks(&self) -> bool {
+        if self.has_nested_banks() {
+            return true;
+        }
         let Some(model) = self.model else {
             return false;
         };
@@ -1286,7 +1336,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The clock places: for each clock field in the timed model's order,
     /// each object of its owner's universe, in canonical order, and for a
     /// clock in collections each slot up to the declared maxima, in
-    /// ascending slot order.
+    /// ascending slot order. An open nested path uses one bank per object
+    /// and field, resolved in live tuple order at each state.
     pub fn places(&self) -> &[ClockPlace] {
         &self.places
     }
@@ -1312,6 +1363,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 }
                 self.places.iter().position(|other| {
                     other.clock == place.clock
+                        && other.bank.map(|(_, rank)| rank) == place.bank.map(|(_, rank)| rank)
                         && other.slots == place.slots
                         && other.populations == place.populations
                         && other.object.object().as_str() == image
@@ -1392,7 +1444,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             // collections: guarded by its presence.
             // An element of a `Sequence<Option<Clock>>` follows once the
             // step's resets are known ([`Self::slot_bits_follow`]).
-            let guarded = place.slots.is_empty()
+            let guarded = place.bank.is_none()
+                && place.slots.is_empty()
                 && self
                     .model
                     .and_then(|model| model.clock(place.clock))
@@ -1504,7 +1557,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let mut places = std::collections::BTreeMap::new();
         for place in &self.places {
             visit(policy, 1)?;
-            if !place.slots.is_empty() {
+            if place.bank.is_some() || !place.slots.is_empty() {
                 continue;
             }
             let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
@@ -1652,7 +1705,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ) -> Result<Option<usize>, ExpansionStop> {
         for (at, place) in self.places.iter().enumerate() {
             visit(policy, 1)?;
-            if place.clock == clock && place.slots.is_empty() && place.holds(object) {
+            if place.bank.is_none()
+                && place.clock == clock
+                && place.slots.is_empty()
+                && place.holds(object)
+            {
                 return Ok(Some(at));
             }
         }
@@ -1664,6 +1721,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn place_at(&self, object: &ObjectReference, clock: ClockId, slots: &[u64]) -> Option<usize> {
         self.places.iter().position(|place| {
             place.clock == clock
+                && place.bank.is_none()
                 && place.holds(object)
                 && place.slots.len() == slots.len()
                 && place
@@ -1719,6 +1777,16 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<bool, ExpansionStop> {
         visit(policy, 1)?;
+        if let Some((_, rank)) = place.bank {
+            let mut remaining = rank;
+            let mut found = false;
+            self.nested_slots(place, state, policy, |_| {
+                found = remaining == 0;
+                remaining = remaining.saturating_sub(1);
+                Ok(!found)
+            })?;
+            return Ok(found);
+        }
         let Some(stored) = place
             .stored_in_policy(state, policy)?
             .filter(|stored| self.owner_type_matches(&place.object, stored))
@@ -1847,6 +1915,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Vec<TimedState>, ExpansionStop> {
+        if !self.free_delay && !self.system.nested_counts.is_empty() {
+            return self.collect_nested(policy);
+        }
         let initial = self.system.initial_states()?;
         let mut result = Vec::new();
         if self.free_delay {
@@ -2349,6 +2420,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         policy: Option<&dyn KeyPolicy>,
         mut receive: impl FnMut(PlaceConstraint) -> Result<bool, ExpansionStop>,
     ) -> Result<bool, ExpansionStop> {
+        let layout = self.layout(state, policy)?;
         for constraint in constraints {
             visit(policy, 1)?;
             let mut every_slot = !constraint.slots().is_empty();
@@ -2361,14 +2433,27 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             }
             for (place, held) in self.places.iter().enumerate() {
                 visit(policy, 1)?;
+                let Some(tuple) = layout.slots(held) else {
+                    continue;
+                };
                 if held.clock == constraint.clock()
                     && held.holds(object)
                     && if every_slot {
-                        held.slots.len() == constraint.slots().len()
+                        tuple.len() == constraint.slots().len()
+                    } else if held.is_nested_bank() {
+                        tuple.len() == constraint.slots().len()
+                            && tuple
+                                .iter()
+                                .zip(constraint.slots())
+                                .all(|(at, wanted)| match wanted {
+                                    ClockSlotRef::Family => true,
+                                    ClockSlotRef::Held(slot) => u64::try_from(*at) == Ok(*slot),
+                                })
                     } else {
-                        held.slots.is_empty()
+                        tuple.is_empty()
                     }
-                    && self.live_in_policy(held, state.state(), policy)?
+                    && (held.is_nested_bank()
+                        || self.live_in_policy(held, state.state(), policy)?)
                 {
                     super::key_budget::admit_rational_clone(constraint.bound(), policy)?;
                     if !receive(PlaceConstraint::new(
@@ -2517,7 +2602,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             None => {
                 expansion = match policy {
                     Some(policy) => {
-                        self.within_max_clocks(state)?;
+                        self.within_max_clocks(state, Some(policy))?;
                         self.compute_guarded_expansion(state, None, Some(policy))?
                     }
                     None => self.guarded_expansion(state)?,
@@ -2663,8 +2748,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             refused: std::cell::RefCell::new(None),
         };
         let expansion = self
-            .within_max_clocks(state)
-            .and_then(|()| self.compute_guarded_expansion(state, None, Some(&scope)));
+            .within_max_clocks(state, Some(&scope))
+            .and_then(|_| self.compute_guarded_expansion(state, None, Some(&scope)));
         if let Some(error) = scope.refused.borrow_mut().take() {
             return Err(error);
         }
@@ -2794,13 +2879,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         ExpansionStop,
     > {
         let post_presence = |candidate: &ModelState| Ok(self.place_presences(candidate));
-        self.system.actions_with_timed_context(
-            state,
-            &post_presence,
-            &self.clock_selectors,
-            cancel,
-            None,
-        )
+        let selectors = self.selectors_at(state, None, Some(cancel))?;
+        self.system
+            .actions_with_timed_context(state, &post_presence, &selectors, cancel, None)
     }
 
     /// Timed concrete actions with cumulative admission for raw state keys.
@@ -2826,10 +2907,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         };
         let post_presence =
             |candidate: &ModelState| self.place_presences_in(candidate, Some(&scope));
+        let selectors = scope.finish(self.selectors_at(state, Some(&scope), Some(cancel)))?;
         scope.finish(self.system.actions_with_timed_context(
             state,
             &post_presence,
-            &self.clock_selectors,
+            &selectors,
             cancel,
             Some(&scope),
         ))
@@ -2863,10 +2945,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         };
         let post_presence =
             |candidate: &ModelState| self.place_presences_in(candidate, Some(&scope));
+        let selectors = scope.finish(self.selectors_at(state, Some(&scope), Some(cancel)))?;
         scope.finish(self.system.actions_with_timed_context_and_findings(
             state,
             &post_presence,
-            &self.clock_selectors,
+            &selectors,
             cancel,
             Some(&scope),
         ))
@@ -2885,7 +2968,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     #[implements("FR-249-AC-8")]
     #[implements("FR-226-AC-9")]
     pub fn guarded_expansion(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
-        self.within_max_clocks(state)?;
+        self.within_max_clocks(state, None)?;
         let Some(memo) = self.task_guarded.as_ref().filter(|_| {
             !self.system.shares_evaluation_meter()
                 && self.system.probability_work.is_none()
@@ -3012,12 +3095,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .collect(),
             successors: 0..1,
         };
-        self.within_max_clocks(post)?;
+        let before = self.within_max_clocks(state, None)?;
+        let after = self.within_max_clocks(post, None)?;
         let mut steps = Vec::new();
-        for instance in self.instances(&vector, state) {
-            if let Some(step) =
-                self.guarded_step_for_candidate(&vector, &instance, state, invocation, post, None)?
-            {
+        for instance in self.instances(&vector, state, &before) {
+            if let Some(step) = self.guarded_step_for_candidate(
+                &vector,
+                &instance,
+                state,
+                invocation,
+                post,
+                (&before, &after),
+                None,
+            )? {
                 steps.push(step);
             }
         }
@@ -3035,13 +3125,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         transition: &ModelTransition,
         post: &ModelSimState,
+        (before, after): (&Layout, &Layout),
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<Option<GuardedStep>, TimedStop> {
         if !self.bits_follow(vector, instance, state, post) {
             return Ok(None);
         }
         let transition = self
-            .instance_transition(transition, instance)
+            .instance_transition(transition, instance, before)
             .ok_or_else(|| stop(BROKEN))?;
         let task_releases = self.task_releases_for(transition.operation())?;
         let mut parts = vec![Vec::new()];
@@ -3070,7 +3161,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 };
                 if self.guard_predicate(state, vector, part, None, &site, policy)? {
                     let Some(base) =
-                        self.bound(state, &vector.receiver, part.clocks(), instance)?
+                        self.bound(state, &vector.receiver, part.clocks(), instance, before)?
                     else {
                         continue;
                     };
@@ -3079,6 +3170,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         vector,
                         part.families(),
                         base,
+                        before,
                         &site,
                         policy,
                     )?);
@@ -3095,9 +3187,18 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
 
         let mut resets = Vec::new();
-        let mut carries = self.written(&vector.receiver, post, &mut resets);
+        let mut carries =
+            self.written(&vector.receiver, post, &mut resets, (before, after), policy)?;
         let (whole, unwritten) = (resets.len(), {
-            self.matched(&vector.receiver, state, post, &mut resets, &mut carries);
+            self.matched(
+                &vector.receiver,
+                state,
+                post,
+                &mut resets,
+                &mut carries,
+                (before, after),
+                policy,
+            )?;
             resets.len()
         });
         for (clause, reset) in self
@@ -3115,14 +3216,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     Some(parameter) => instance
                         .iter()
                         .find(|(position, _)| *position == parameter)
-                        .map(|(_, place)| *place)
+                        .and_then(|(_, place)| before.destination(&self.places, *place, after))
                         .filter(|place| {
                             self.places
                                 .get(*place)
                                 .is_some_and(|held| held.clock == reset.clock())
                         }),
                     None if !reset.slots().is_empty() => {
-                        self.place_at(&vector.receiver, reset.clock(), reset.slots())
+                        after.find(&self.places, &vector.receiver, reset.clock(), reset.slots())
                     }
                     None => self.place(&vector.receiver, reset.clock()),
                 };
@@ -3175,6 +3276,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return Ok(None);
         }
         for (place, clock) in self.places.iter().enumerate() {
+            if clock.is_nested_bank() {
+                continue; // Every destination was matched or written by its full tuple.
+            }
             if !self.live(clock, state)
                 && self.live(clock, post)
                 && resets.iter().all(|(reset, _)| *reset != place)
@@ -3214,11 +3318,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         // A postcondition's `present(self.v)` reads the candidate's presence
         // bits (FSpec FR-322 `CW-05`).
         let post_presence = |candidate: &ModelState| self.place_presences_in(candidate, key_policy);
+        let selectors = self.selectors_at(state, key_policy, None)?;
         let (expansion, enabled) = super::walk::expand_enabled_with_context(
             self.system,
             state,
             Some(&post_presence),
-            Some(&self.clock_selectors),
+            Some(&selectors),
             candidates,
             None,
             key_policy,
@@ -3226,18 +3331,25 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
         let mut steps = Vec::new();
+        let before = self.layout(state, key_policy)?;
         for vector in enabled {
             // Each binding of the operation's `Clock` parameters to places
             // (FR-230 "Operation parameters"): one instance per binding.
-            let instances = self.instances(&vector, state);
+            let instances = self.instances(&vector, state, &before);
             for position in vector.successors.clone() {
                 let Some((transition, post)) = expansion.successors.get(position) else {
                     continue;
                 };
-                self.within_max_clocks(post)?;
+                let after = self.within_max_clocks(post, key_policy)?;
                 for instance in &instances {
                     if let Some(step) = self.guarded_step_for_candidate(
-                        &vector, instance, state, transition, post, key_policy,
+                        &vector,
+                        instance,
+                        state,
+                        transition,
+                        post,
+                        (&before, &after),
+                        key_policy,
                     )? {
                         steps.push(step);
                     }
@@ -3306,8 +3418,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let Some((transition, post)) = expansion.successors.get(position) else {
                     continue;
                 };
-                for instance in self.instances(&vector, state) {
-                    let Some(transition) = self.instance_transition(transition, &instance) else {
+                let layout = Layout::default();
+                for instance in self.instances(&vector, state, &layout) {
+                    let Some(transition) = self.instance_transition(transition, &instance, &layout)
+                    else {
                         return Err(TimedStop::Expansion(stop(BROKEN)));
                     };
                     steps.push(GuardedStep {
@@ -3354,6 +3468,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         vector: &super::frames::EnabledVector,
         state: &ModelSimState,
+        layout: &Layout,
     ) -> Vec<Vec<(usize, usize)>> {
         let Some(declaration) = self
             .system
@@ -3392,12 +3507,18 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .iter()
                 .enumerate()
                 .filter(|(_, place)| {
+                    let live = if place.is_nested_bank() {
+                        layout.slots(place).is_some()
+                    } else {
+                        self.live(place, state)
+                    };
                     range.is_none_or(|range| {
                         range.range().contains(&place.clock)
                             && (!range.receiver_only().contains(&place.clock)
                                 || place.holds(&vector.receiver))
-                    }) && (self.live(place, state)
+                    }) && (live
                         || (reset
+                            && !place.is_nested_bank()
                             && place.stored(state).is_some_and(|stored| {
                                 self.owner_type_matches(&place.object, stored)
                             })
@@ -3433,6 +3554,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         transition: &filament_semantic_value::model_transition::ModelTransition,
         instance: &[(usize, usize)],
+        layout: &Layout,
     ) -> Option<filament_semantic_value::model_transition::ModelTransition> {
         if instance.is_empty() {
             return Some(transition.clone());
@@ -3442,7 +3564,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         bound.sort();
         for (_, place) in bound {
             let text = self
-                .place_enc(*place)?
+                .place_enc(*place, layout)?
                 .canonical_text(filament_canonical::Limits::new(u64::MAX))
                 .ok()?;
             arguments.push(text);
@@ -3458,22 +3580,23 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// The place at index `place` as an opaque `clock_place` document.
     #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
-    fn place_enc(&self, place: usize) -> Option<super::encode::Enc> {
+    fn place_enc(&self, place: usize, layout: &Layout) -> Option<super::encode::Enc> {
         let place = self.places.get(place)?;
         let field = self.model?.clock(place.clock)?;
         Some(super::encode::clock_place_enc(
             &place.object,
             field.field(),
             field.path(),
-            &place.slots,
+            layout.slots(place)?,
         ))
     }
 
     /// The source clock place's canonical identity, using the same object,
     /// field and resolved slot path as a bound `Clock` argument. The name
     /// comes from the original source context and never from an engine index.
+    /// Dynamic banks require [`Self::resolved_clock_place_identities_with_budget`].
     pub fn clock_place_identity(&self, place: usize) -> Option<String> {
-        self.place_enc(place)?
+        self.place_enc(place, &Layout::default())?
             .canonical_text(filament_canonical::Limits::new(
                 super::identity_limits().input_bytes,
             ))
@@ -3502,6 +3625,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let place = self
             .places
             .get(place)
+            .filter(|place| !place.is_nested_bank())
             .ok_or(super::ModelKeyError::Unsupported("original clock place"))?;
         let field = self
             .model
@@ -3534,6 +3658,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<u8>, super::ModelKeyError> {
+        if self.bank_start(index).is_some() {
+            return Err(super::ModelKeyError::Unsupported(
+                "state-dependent clock place",
+            ));
+        }
         super::encode::bounded::ordinary_clock_place_bytes(self, index, identity, budget, cancel)
     }
 
@@ -3550,6 +3679,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let place = self
             .places
             .get(place)
+            .filter(|place| !place.is_nested_bank())
             .ok_or_else(|| filament_canonical::Error::Serialize("source clock place".into()))?;
         let field = self
             .model
@@ -3627,13 +3757,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         receiver: &ObjectReference,
         constraints: &[CheckedClockConstraint],
         instance: &[(usize, usize)],
+        layout: &Layout,
     ) -> Result<Option<Vec<PlaceConstraint>>, ExpansionStop> {
         let (parameters, own): (Vec<&CheckedClockConstraint>, Vec<&CheckedClockConstraint>) =
             constraints
                 .iter()
                 .partition(|constraint| constraint.parameter().is_some());
         let own: Vec<CheckedClockConstraint> = own.into_iter().cloned().collect();
-        let mut placed = self.placed(state, receiver, &own)?;
+        let mut placed = self.placed(state, receiver, &own, layout)?;
         for constraint in parameters {
             let place = instance
                 .iter()
@@ -3641,7 +3772,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .map(|(_, place)| *place)
                 .filter(|place| {
                     self.places.get(*place).is_some_and(|held| {
-                        held.clock == constraint.clock() && self.live(held, state)
+                        held.clock == constraint.clock()
+                            && if held.is_nested_bank() {
+                                layout.slots(held).is_some()
+                            } else {
+                                self.live(held, state)
+                            }
                     })
                 });
             // A guard reading the parameter where the instance binds it to an
@@ -3656,234 +3792,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             ));
         }
         Ok(Some(placed))
-    }
-
-    /// The carries of the collections the step to `post` wrote whole on
-    /// `receiver` (FR-230 "Collection-valued writes", FSpec FR-181-AC-25):
-    /// each clock of a slot carried from slot `j` of `g` takes the value of
-    /// the clock at the same path below slot `j` of `g`, and each clock of a
-    /// fresh slot its literal's constant, pushed onto `resets`.
-    fn written(
-        &self,
-        receiver: &ObjectReference,
-        post: &ModelSimState,
-        resets: &mut Vec<(usize, Rational)>,
-    ) -> Vec<(usize, usize)> {
-        let mut carries = Vec::new();
-        let Some(effect) = post.reached_by() else {
-            return carries;
-        };
-        for written in &effect.written {
-            for (slot, provenance) in written.provenance.iter().enumerate() {
-                match provenance {
-                    Provenance::Fresh(clocks) => {
-                        for (clock, value) in clocks {
-                            if let Some(place) = u64::try_from(slot)
-                                .ok()
-                                .and_then(|slot| self.place_at(receiver, *clock, &[slot]))
-                            {
-                                resets.push((place, value.clone()));
-                            }
-                        }
-                    }
-                    Provenance::Carried { field, slot: from } => {
-                        for (to, place) in self.places.iter().enumerate() {
-                            if !place.holds(receiver) || place.slots.first() != Some(&slot) {
-                                continue;
-                            }
-                            let Some(source) =
-                                self.carried_clock(place.clock, &written.field, field)
-                            else {
-                                continue;
-                            };
-                            let mut slots: Vec<u64> = Vec::with_capacity(place.slots.len());
-                            for held in std::iter::once(from).chain(&place.slots[1..]) {
-                                match u64::try_from(*held) {
-                                    Ok(held) => slots.push(held),
-                                    Err(_) => break,
-                                }
-                            }
-                            if let Some(source) = self.place_at(receiver, source, &slots) {
-                                carries.push((to, source));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        carries
-    }
-
-    /// The clocks of every collection the step to `post` changes and does
-    /// not write whole, on every object (FR-120 "collection domains",
-    /// FR-120-AC-26): each clock place live at `post` keeps the clock of
-    /// the element it is in, read collection by collection along its path.
-    /// A sequence slot keeps its position; a set or bag element is matched
-    /// to a pre-state element with equal data, one to one in ascending slot
-    /// order. A place whose element moved is a carry from the place its
-    /// element held; one in an element with no match is fresh, at 0. The
-    /// receiver's collections a postcondition writes whole are
-    /// [`Self::written`]'s.
-    fn matched(
-        &self,
-        receiver: &ObjectReference,
-        state: &ModelSimState,
-        post: &ModelSimState,
-        resets: &mut Vec<(usize, Rational)>,
-        carries: &mut Vec<(usize, usize)>,
-    ) {
-        let written: Vec<&str> = post
-            .reached_by()
-            .map(|effect| {
-                effect
-                    .written
-                    .iter()
-                    .map(|written| written.field.as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let index: std::collections::BTreeMap<(&ObjectReference, ClockId, &[usize]), usize> = self
-            .places
-            .iter()
-            .enumerate()
-            .map(|(at, place)| ((&place.object, place.clock, place.slots.as_slice()), at))
-            .collect();
-        for (to, place) in self.places.iter().enumerate() {
-            if place.slots.is_empty() || !self.live(place, post) {
-                continue;
-            }
-            let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
-                continue;
-            };
-            if place.holds(receiver)
-                && matches!(field.path().first(), Some(ClockPlaceStep::Field(head)) if written.contains(&head.as_str()))
-            {
-                continue;
-            }
-            let source = match self.source_slots(place, state, post) {
-                Some(Some(slots)) if slots == place.slots => continue,
-                Some(Some(slots)) => index
-                    .get(&(&place.object, place.clock, slots.as_slice()))
-                    .copied(),
-                Some(None) => None,
-                None => continue,
-            };
-            match source {
-                Some(from) => carries.push((to, from)),
-                // A clock that was live and is fresh now; one that was not
-                // live is zeroed with every newly live clock.
-                None if self.live(place, state) => resets.push((to, zero())),
-                None => {}
-            }
-        }
-    }
-
-    /// The slots of the pre-state element whose clock `place` keeps at
-    /// `post`, read collection by collection along the clock's path:
-    /// `Some(None)` when its element is fresh, `None` when the path cannot
-    /// be read.
-    fn source_slots(
-        &self,
-        place: &ClockPlace,
-        state: &ModelSimState,
-        post: &ModelSimState,
-    ) -> Option<Option<Vec<usize>>> {
-        let field = self.model?.clock(place.clock)?;
-        let path = field.path();
-        let through = path
-            .iter()
-            .rposition(|step| matches!(step, ClockPlaceStep::Slot(_)))
-            .map_or(0, |last| last + 1);
-        let Some(ClockPlaceStep::Field(first)) = path.first() else {
-            return None;
-        };
-        let after = place.stored(post)?;
-        let Some(before) = place.stored(state) else {
-            return Some(None);
-        };
-        fn read<'v>(
-            system: &ModelSystem<'_>,
-            stored: &'v fsl_semantics::model::state::StateObject,
-            first: &str,
-        ) -> Option<&'v filament_exact::Value> {
-            system
-                .fields_of(&stored.type_identity)?
-                .iter()
-                .find(|declared| declared.name == first)
-                .and_then(|declared| stored.fields.get(&declared.key))
-        }
-        let typing = self.system.typing();
-        let equal = super::encode::values_equal;
-        let mut post_value = read(self.system, after, first)?;
-        let mut pre_value = read(self.system, before, first);
-        let mut slots = place.slots.iter();
-        let mut source = Vec::with_capacity(place.slots.len());
-        for step in path.get(1..through)? {
-            match step {
-                ClockPlaceStep::Field(name) => {
-                    post_value = typing.component(post_value, name)?;
-                    pre_value = pre_value.and_then(|value| typing.component(value, name));
-                }
-                ClockPlaceStep::Union(case) => {
-                    if !is_case(post_value, case) {
-                        return None;
-                    }
-                    pre_value = pre_value.filter(|value| is_case(value, case));
-                }
-                ClockPlaceStep::Slot(shape) => {
-                    let slot = *slots.next()?;
-                    let Some(pre) = pre_value else {
-                        return Some(None);
-                    };
-                    match (pre, post_value) {
-                        (
-                            filament_exact::Value::Collection(before),
-                            filament_exact::Value::Collection(after),
-                        ) => {
-                            let element = after.elements().get(slot)?;
-                            let from = if shape.ordered() && !shape.unique() {
-                                (slot < before.elements().len()).then_some(slot)
-                            } else {
-                                // One to one, in ascending slot order.
-                                let mut used = vec![false; before.elements().len()];
-                                let mut found = None;
-                                for (at, held) in after.elements().iter().enumerate() {
-                                    let matched = before.elements().iter().enumerate().position(
-                                        |(index, candidate)| !used[index] && equal(candidate, held),
-                                    );
-                                    if let Some(index) = matched {
-                                        used[index] = true;
-                                    }
-                                    if at == slot {
-                                        found = matched;
-                                        break;
-                                    }
-                                }
-                                found
-                            };
-                            let Some(from) = from else {
-                                return Some(None);
-                            };
-                            source.push(from);
-                            post_value = element;
-                            pre_value = before.elements().get(from);
-                        }
-                        // A collection of bare clocks: by position.
-                        (
-                            filament_exact::Value::Integer(before),
-                            filament_exact::Value::Integer(_),
-                        ) => {
-                            if Integer::from(slot as u64) >= *before {
-                                return Some(None);
-                            }
-                            source.push(slot);
-                        }
-                        _ => return None,
-                    }
-                }
-            }
-        }
-        Some(Some(source))
     }
 
     /// The clock of the collection `from` at the path below its slot that
@@ -3935,6 +3843,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         receiver: &ObjectReference,
         constraints: &[CheckedClockConstraint],
+        layout: &Layout,
     ) -> Result<Vec<PlaceConstraint>, ExpansionStop> {
         constraints
             .iter()
@@ -3942,7 +3851,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let place = self
                     .holder(state, receiver, constraint.via())
                     .and_then(|holder| {
-                        self.place_at(&holder, constraint.clock(), &held_slots(constraint)?)
+                        layout.find(
+                            &self.places,
+                            &holder,
+                            constraint.clock(),
+                            &held_slots(constraint)?,
+                        )
                     })
                     .filter(|place| {
                         constraint.via().is_empty()
@@ -3980,6 +3894,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         vector: &super::frames::EnabledVector,
         families: &[CheckedClockFamily],
         base: Vec<PlaceConstraint>,
+        layout: &Layout,
         site: &dyn Fn() -> TimedSite,
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<Vec<Vec<PlaceConstraint>>, TimedStop> {
@@ -3997,7 +3912,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         continue;
                     }
                     if self.guard_predicate(state, vector, part, Some(slot), site, policy)? {
-                        enabled.push(self.placed_at(state, receiver, part.clocks(), slot)?);
+                        enabled.push(self.placed_at(
+                            state,
+                            receiver,
+                            part.clocks(),
+                            slot,
+                            layout,
+                        )?);
                     }
                 }
                 per_slot.push(enabled);
@@ -4038,6 +3959,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         receiver: &ObjectReference,
         constraints: &[CheckedClockConstraint],
         slot: u64,
+        layout: &Layout,
     ) -> Result<Vec<PlaceConstraint>, ExpansionStop> {
         constraints
             .iter()
@@ -4052,7 +3974,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .collect();
                 let place = self
                     .holder(state, receiver, constraint.via())
-                    .and_then(|holder| self.place_at(&holder, constraint.clock(), &slots))
+                    .and_then(|holder| {
+                        layout.find(&self.places, &holder, constraint.clock(), &slots)
+                    })
                     .ok_or_else(|| stop(BROKEN))?;
                 Ok(PlaceConstraint::new(
                     place,
@@ -4448,20 +4372,24 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the state has no
     /// canonical encoding within the identity limits.
     #[implements("FR-236-AC-1")]
-    fn state_key_encoding(&self, state: &TimedState) -> super::encode::Enc {
+    fn state_key_encoding(&self, state: &TimedState, layout: &Layout) -> super::encode::Enc {
         let clocks = self
             .places
             .iter()
             .zip(state.clocks.values())
-            .filter(|(place, _)| self.live(place, &state.discrete))
-            .map(|(place, value)| {
+            .filter_map(|(place, value)| {
+                let slots = layout.slots(place)?;
+                (place.is_nested_bank() || self.live(place, &state.discrete))
+                    .then_some((place, slots, value))
+            })
+            .map(|(place, slots, value)| {
                 let (field, path) = self
                     .model
                     .and_then(|model| model.clock(place.clock))
                     .map_or(
                         (super::encode::Enc::Null, super::encode::Enc::Null),
                         |field| {
-                            let mut slots = place.slots.iter();
+                            let mut slots = slots.iter();
                             (
                                 super::encode::declaration_enc(field.field()),
                                 super::encode::Enc::Array(
@@ -4514,8 +4442,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &TimedState,
     ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
+        let layout = self.layout(state.discrete(), None).map_err(|_| {
+            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
+                "nested clock layout".to_owned(),
+            )
+        })?;
         crate::simulation::key::canonical_state_key(
-            &self.state_key_encoding(state),
+            &self.state_key_encoding(state, &layout),
             super::identity_limits(),
         )
     }

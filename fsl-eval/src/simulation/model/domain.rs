@@ -49,8 +49,7 @@ pub(super) mod values;
 #[cfg(test)]
 mod work_tests;
 
-/// Selector maxima authenticated by a timed subject's live-clock bound.
-pub(super) type ClockSelectorMaxima = BTreeMap<NodeKey, Vec<u64>>;
+pub(super) use super::clock_domain::{ClockSelectorMaxima, ClockTuples};
 
 /// The original indexed native choices, with optional diagnostic provenance.
 /// Columns are filtered together when a reference domain is constructed.

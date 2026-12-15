@@ -42,14 +42,17 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
             .map_err(BudgetedProductError::Product);
         }
         Err(TimedSubjectRefusal::NoTimedModel { .. }) => {}
-        Err(TimedSubjectRefusal::NotSimulated(refusal)) => {
-            return Err(ProductRefusal::NotSimulated(refusal).into());
+        Err(TimedSubjectRefusal::Construction(stop)) => {
+            return Err(ProductRefusal::Expansion(stop).into());
         }
-        Err(TimedSubjectRefusal::NestedUnboundedCollection { .. }) => {
-            return Err(crate::exact_probabilistic::product_fault(
-                "timed-clocks-nest-no-unbounded-collections",
+        Err(TimedSubjectRefusal::Cancelled(source)) => {
+            return Err(ProductRefusal::Stopped(
+                crate::exact_probabilistic::ProductStop::Cancelled(source),
             )
             .into());
+        }
+        Err(TimedSubjectRefusal::NotSimulated(refusal)) => {
+            return Err(ProductRefusal::NotSimulated(refusal).into());
         }
         Err(TimedSubjectRefusal::Unbounded { .. }) => {
             return Err(crate::exact_probabilistic::product_fault(

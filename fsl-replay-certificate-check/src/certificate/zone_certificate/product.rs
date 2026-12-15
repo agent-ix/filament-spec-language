@@ -413,7 +413,7 @@ impl<O> Checker<'_, '_, O> {
     fn atoms(&self, state: &ModelSimState) -> Step<Vec<CellAtom>, O> {
         let live = self.live()?;
         let mut atoms = Vec::new();
-        for step in self.timed.guarded_steps(state).or_else(undecided)? {
+        for step in self.live_steps(state)? {
             if !live.operations.iter().any(|text| text == step.operation()) {
                 continue;
             }
@@ -521,7 +521,7 @@ impl<O> Checker<'_, '_, O> {
             zone.up();
             hold(zone)?;
         }
-        Ok(())
+        self.free_inactive_banks(state, zone)
     }
 
     /// Whether a behaviour may idle forever at `state`: under a dense
@@ -529,13 +529,15 @@ impl<O> Checker<'_, '_, O> {
     /// one that enables no step.
     fn idles_at(&self, state: &ModelSimState) -> Step<bool, O> {
         Ok(match self.timed.tick_period() {
-            Some(_) => self
-                .timed
-                .guarded_steps(state)
-                .or_else(undecided)?
-                .is_empty(),
+            Some(_) => self.live_steps(state)?.is_empty(),
             None => self.timed.is_quiescent(state).or_else(undecided)? && self.elapses(state)?,
         })
+    }
+
+    fn live_steps(&self, state: &ModelSimState) -> Step<Vec<GuardedStep>, O> {
+        self.timed
+            .guarded_steps(state)
+            .map_err(|stop| super::timed_halt(stop, self.cancel, self.timed))
     }
 
     /// FR-240's product successors of node `node`, at `state` with
@@ -561,7 +563,7 @@ impl<O> Checker<'_, '_, O> {
         let state_key = self.state_key(state)?;
         let instance = mark.instance;
         if !mark.tail {
-            for step in self.timed.guarded_steps(state).or_else(undecided)? {
+            for step in self.live_steps(state)? {
                 let target = self.invariants(step.post())?;
                 let post_state_key = self.state_key(step.post())?;
                 let tick =
@@ -760,11 +762,7 @@ impl<O> Checker<'_, '_, O> {
             if self.states[node].is_none() {
                 continue;
             }
-            for step in self
-                .timed
-                .guarded_steps(self.state(node)?)
-                .or_else(undecided)?
-            {
+            for step in self.live_steps(self.state(node)?)? {
                 let transition = step.transition().clone();
                 let index = match transitions.iter().position(|known| known == &transition) {
                     Some(index) => index,
@@ -1109,7 +1107,7 @@ impl<O> Checker<'_, '_, O> {
         let mut zone = self.certificate.nodes[node].zone.clone();
         self.constrain(&mut zone, &self.invariants(state)?)?;
         let mut steps = Vec::new();
-        for step in self.timed.guarded_steps(state).or_else(undecided)? {
+        for step in self.live_steps(state)? {
             if self.names(member, step.transition())? {
                 steps.push(step);
             }

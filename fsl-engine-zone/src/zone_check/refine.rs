@@ -227,6 +227,12 @@ fn check_refinement_with_time_source<'a, S>(
             check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
             None
         };
+        if auxiliary_timed
+            .as_ref()
+            .is_some_and(TimedSystem::has_nested_banks)
+        {
+            return Err(ZoneCheckRefusal::CarriedClocks.into());
+        }
         let mut run = Run::new(
             &timed,
             Judged::Refinement,

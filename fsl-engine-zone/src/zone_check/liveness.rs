@@ -616,12 +616,10 @@ impl Run<'_, '_, '_> {
             .cloned()
             .ok_or(ZoneCheckRefusal::Fault("undefined-entry"))?;
         let mut clocks = self
-            .timed
-            .initial()?
-            .get(lasso.initial_state)
-            .ok_or(ZoneCheckRefusal::Fault("initial-state"))?
-            .clocks()
-            .clone();
+            .visit_starts(|_, index, state| {
+                Ok((index == lasso.initial_state).then(|| state.clocks().clone()))
+            })?
+            .ok_or(ZoneCheckRefusal::Fault("initial-state"))?;
         let mut stamp = Rational::from_integer(Integer::zero());
         let mut prefix = Vec::new();
         for &edge in &path[..reaching] {
@@ -925,15 +923,15 @@ impl Run<'_, '_, '_> {
     /// continuation.
     fn build(&mut self, live: &mut Live<'_>) -> Result<Option<TemporalCounterexample>, Halt> {
         let mut queue = VecDeque::new();
-        for (index, initial) in self.timed.initial()?.iter().enumerate() {
+        if let Some(found) = self.visit_starts(|run, index, initial| {
             let state = initial.discrete().clone();
             let zero = Dbm::zero(live.dim);
-            let taken = match self.take(live, live.start, &None, &state, true)? {
+            let taken = match run.take(live, live.start, &None, &state, true)? {
                 Ok(taken) => taken,
                 Err((locus, cause)) => {
                     let at = Origin::Initial(index);
                     if let Some(found) =
-                        self.undefined(live, at, &state, &zero, locus.clone(), cause.clone())?
+                        run.undefined(live, at, &state, &zero, locus.clone(), cause.clone())?
                     {
                         return Ok(Some(found));
                     }
@@ -942,14 +940,14 @@ impl Run<'_, '_, '_> {
             };
             for (read, q, undefined) in taken {
                 let read_zone = match &read {
-                    Some(read) => self.read_at(&zero, read)?,
+                    Some(read) => run.read_at(&zero, read)?,
                     None => Some(zero.clone()),
                 };
                 let Some(read_zone) = read_zone else {
                     continue;
                 };
-                for (cell, piece) in self.split(&mut live.cells, &state, &[], &read_zone)? {
-                    let Some(zone) = self.close(&mut live.cells, &state, &[], piece, &cell)? else {
+                for (cell, piece) in run.split(&mut live.cells, &state, &[], &read_zone)? {
+                    let Some(zone) = run.close(&mut live.cells, &state, &[], piece, &cell)? else {
                         continue;
                     };
                     let vertex = LiveVertex {
@@ -963,11 +961,14 @@ impl Run<'_, '_, '_> {
                         initial: Some(index),
                         undefined: undefined.clone(),
                     };
-                    if let Some(new) = self.add_vertex(live, vertex, None, None)? {
+                    if let Some(new) = run.add_vertex(live, vertex, None, None)? {
                         queue.push_back(new);
                     }
                 }
             }
+            Ok(None)
+        })? {
+            return Ok(Some(found));
         }
         while let Some(at) = queue.pop_front() {
             self.poll()?;
@@ -1341,6 +1342,7 @@ impl Run<'_, '_, '_> {
             piece.up();
             hold(&mut piece)?;
         }
+        self.free_inactive_banks(state, &mut piece)?;
         Ok((!piece.is_empty()).then_some(piece))
     }
 

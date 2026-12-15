@@ -6,16 +6,16 @@ use filament_exact::{Cancel, CancelCause, ReservationDenied, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelKeyExpansionError};
 
-struct Budget {
+pub(super) struct Budget {
     storage: usize,
     work: u64,
-    storage_bound: usize,
+    pub(super) storage_bound: usize,
     work_bound: u64,
     integer_bound: u64,
-    cancel_integer: Option<Cancel>,
+    pub(super) cancel_integer: Option<Cancel>,
 }
 impl Budget {
-    fn admitting() -> Self {
+    pub(super) fn admitting() -> Self {
         Self {
             storage: 0,
             work: 0,

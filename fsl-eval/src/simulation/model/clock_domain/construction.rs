@@ -246,11 +246,56 @@ pub(super) fn clone_slots<C: Access>(
     Ok(copied)
 }
 
+pub(super) fn sparse<'a, C: Access>(
+    rows: &'a [super::super::domain::ClockTuples],
+    node: &NodeKey,
+    key: &str,
+    population: &filament_checked::key::DeclarationKey,
+    access: &mut C,
+) -> Result<Option<&'a [Vec<u64>]>, C::Error> {
+    for row in rows {
+        access.work(1)?;
+        if !access.node_compare(&row.template, node)?.is_eq()
+            || !access.text_compare(&row.key, key)?.is_eq()
+        {
+            continue;
+        }
+        for target in row.populations.iter() {
+            access.work(1)?;
+            if declaration_equal(target, population, access)? {
+                return Ok(Some(&row.tuples));
+            }
+        }
+    }
+    Ok(None)
+}
+
 #[implements("FR-226-AC-13")]
 pub(super) fn product<C: Access>(
     ranges: &[(Decimal, u64)],
+    sparse: Option<&[Vec<u64>]>,
     access: &mut C,
 ) -> Result<Vec<Vec<SlotIndex>>, C::Error> {
+    if let Some(slots) = sparse {
+        let mut result = access.capacity(slots.len())?;
+        for tuple in slots {
+            access.work(1)?;
+            let mut ready = access.capacity(tuple.len())?;
+            for ((position, _), index) in ranges.iter().zip(tuple) {
+                access.work(1)?;
+                let slot = SlotIndex {
+                    path_position: access.decimal_copy(position)?,
+                    index: access.decimal(*index)?,
+                };
+                push(&mut ready, slot, access)?;
+            }
+            push(&mut result, ready, access)?;
+        }
+        return Ok(result);
+    }
+    if ranges.iter().any(|(_, max)| *max == 0) {
+        return Ok(Vec::new());
+    }
     let mut tuples = access.capacity(1)?;
     push(&mut tuples, Vec::new(), access)?;
     for (position, maximum) in ranges {
@@ -385,7 +430,7 @@ pub(super) fn ranges<C: Access>(
     use fsl_semantics::model::clock_reference::identity::PathEntry;
     let mut derived = None;
     if let Some(selectors) = selectors {
-        for (candidate, maxima) in selectors {
+        for (candidate, maxima) in selectors.iter() {
             access.work(1)?;
             if access.node_compare(candidate, node)?.is_eq() {
                 derived = Some(maxima);
