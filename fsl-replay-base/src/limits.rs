@@ -976,7 +976,7 @@ mod tests {
     /// defaults however the entries were built. The stage-driven half, an input that reached
     /// a limit and passes once it is raised, is
     /// `a_reached_limit_is_raised_by_the_settings_operation_and_by_a_request`.
-    #[trace("TC-721", "FR-255-AC-4", "FR-255-AC-12", "FR-255-AC-13", "FR-255-AC-24")]
+    #[trace("TC-721", "FR-255-AC-4", "FR-255-AC-12", "FR-255-AC-13")]
     #[test]
     fn the_settings_operation_and_a_request_take_every_setting() {
         for setting in Setting::ALL {

@@ -80,12 +80,8 @@ fn only_the_evidence_route_lists_the_tool_settings() {
             );
         }
     }
-}
 
-#[trace("FR-255-AC-59", "FR-255-AC-37", "FR-296-AC-10")]
-#[test]
-fn settings_keep_route_specific_compile_accounting_and_preparation_boundaries() {
-    use RunRoute::*;
+    // Positive controls distinguish real route lists from empty allowlists.
     let accounting = SettingName::Accounting(fsl_foundation::AccountingSetting::WorkUnits);
     let prepare = SettingName::Stage(Setting::PrepareCodeBytes);
     let tokens = SettingName::Stage(Setting::S1Tokens);

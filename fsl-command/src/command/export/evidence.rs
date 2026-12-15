@@ -84,7 +84,15 @@ pub(super) fn run(
     overrides: &RequestOverrides<'_>,
 ) -> Result<RunResult> {
     let host = fsl_export::tools::HostTools::from_env();
-    run_with_host(directory, bytes, member, limits, overrides, &host)
+    run_with_host(
+        directory,
+        bytes,
+        member,
+        limits,
+        overrides,
+        &host,
+        fsl_export::evidence::run_with_host,
+    )
 }
 
 #[implements(
@@ -102,6 +110,18 @@ fn run_with_host(
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     host: &fsl_export::tools::HostTools,
+    settle: impl FnOnce(
+        &Path,
+        &Value,
+        &serde_json::Map<String, Value>,
+        &fsl_export::evidence::Assembled,
+        &fsl_export::tools::HostTools,
+        fsl_replay::spine::EvidenceLimits,
+        &str,
+    ) -> std::result::Result<
+        fsl_export::evidence::outcome::EvidenceOutcome,
+        fsl_export::evidence::settle::SettlementError,
+    >,
 ) -> Result<RunResult> {
     let body = member
         .as_object()
@@ -166,7 +186,7 @@ fn run_with_host(
         binding::Binding::Unchanged(result) => return Ok(*result),
         binding::Binding::Bound(assembled) => *assembled,
     };
-    let outcome = fsl_export::evidence::run_with_host(
+    let outcome = settle(
         directory,
         member,
         body,
@@ -345,6 +365,7 @@ mod tests {
                 RunLimits::default(),
                 &RequestOverrides::default(),
                 host,
+                fsl_export::evidence::run_with_host,
             )
         }
     }
@@ -366,6 +387,83 @@ mod tests {
         assert!(package.is_object(), "{package}");
         json!({"package": package, "obligation": "Bounded", "tool": "tlc",
             "artifact": "bounded.cfg", "export": tla()})
+    }
+
+    /// Record the exact argument at the target-tool call after admission
+    /// and package binding. An empty host stops before any tool runs.
+    #[test]
+    #[trace("FR-255-AC-59")]
+    fn each_lone_evidence_override_reaches_the_tool_with_three_defaults() {
+        use fsl_foundation::Setting;
+        use fsl_replay::spine::EvidenceLimits;
+
+        let case = Case::new();
+        let member = bound(&case);
+        let bytes = case.request("export_evidence", &member, 1);
+        let defaults = EvidenceLimits {
+            max_wall_time: 120,
+            max_memory: 2_147_483_648,
+            max_output: 4_194_304,
+            max_artifact: 16_777_216,
+        };
+        for (setting, expected) in [
+            (
+                Setting::ExportEvidenceMaxWallTime,
+                EvidenceLimits {
+                    max_wall_time: 17,
+                    ..defaults
+                },
+            ),
+            (
+                Setting::ExportEvidenceMaxMemory,
+                EvidenceLimits {
+                    max_memory: 17,
+                    ..defaults
+                },
+            ),
+            (
+                Setting::ExportEvidenceMaxOutput,
+                EvidenceLimits {
+                    max_output: 17,
+                    ..defaults
+                },
+            ),
+            (
+                Setting::ExportEvidenceMaxArtifact,
+                EvidenceLimits {
+                    max_artifact: 17,
+                    ..defaults
+                },
+            ),
+        ] {
+            let map = std::collections::BTreeMap::from([(setting, 17)]);
+            let overrides = RequestOverrides {
+                limits: Some(&map),
+                ..Default::default()
+            };
+            let mut delivered = None;
+            let result = run_with_host(
+                case.directory.path(),
+                &bytes,
+                &member,
+                RunLimits::default(),
+                &overrides,
+                &fsl_export::tools::HostTools::default(),
+                |directory, member, body, assembled, host, limits, version| {
+                    delivered = Some(limits);
+                    fsl_export::evidence::run_with_host(
+                        directory, member, body, assembled, host, limits, version,
+                    )
+                },
+            )
+            .unwrap();
+            assert_eq!(delivered, Some(expected), "{setting}");
+            assert_eq!(result.exit_code, 21);
+            assert_eq!(
+                result.value.as_value()["export_evidence"]["diagnostics"][0]["code"],
+                "tool-unavailable"
+            );
+        }
     }
 
     fn assembled(case: &Case, member: &Value) -> Assembled {
