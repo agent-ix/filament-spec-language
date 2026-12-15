@@ -404,9 +404,15 @@ fn inapplicable_and_unowned_host_subjects_are_not_probed() {
         &[(ExecutionBackendChoice::Jit, &backend, None)],
     )
     .unwrap();
+    assert_eq!(outcome.outcome.code, 0);
+    let report: Value = serde_json::from_str(&outcome.outcome.stdout).unwrap();
     assert_eq!(
-        outcome.outcome.code, 1,
-        "B is uncovered, not a missing-host refusal"
+        report["capabilities"][1]["vector_counts"]["positive"]["selected"],
+        0
+    );
+    assert_eq!(
+        report["capabilities"][1]["vector_counts"]["refusal"]["executed"],
+        1
     );
     fixture.document["vectors"][2]["subject"] =
         json!({"consumer_type":"tool","operation":"generate"});
