@@ -417,6 +417,7 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
         &provision,
         None,
         None,
+        None,
         identity,
         limits,
         &cancel,
@@ -439,7 +440,7 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
     );
 
     let original = preflight_graph(
-        wire, &packages, &subject, &provision, None, None, identity, limits, &cancel,
+        wire, &packages, &subject, &provision, None, None, None, identity, limits, &cancel,
     )
     .expect("original graph");
     let (request, limits) = original.as_ref();

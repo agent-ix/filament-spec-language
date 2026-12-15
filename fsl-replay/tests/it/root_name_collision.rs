@@ -284,6 +284,7 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         &subject,
         None,
         None,
+        None,
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 1 << 20,
         },

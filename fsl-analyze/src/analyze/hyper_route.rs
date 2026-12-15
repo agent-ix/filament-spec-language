@@ -525,7 +525,10 @@ fn single(
                 }
             }
         }
-        let refuted = matches!(settled.record.value().native_value(), TerminalValue::Refuted);
+        let refuted = matches!(
+            settled.record.value().native_value(),
+            TerminalValue::Refuted
+        );
         let proved = matches!(
             settled.record.value().native_value(),
             TerminalValue::Proved { .. }
@@ -1161,6 +1164,7 @@ impl ReplayEnvelope<'_, '_> {
             &subject,
             &selections,
             &package_provision,
+            None,
             None,
             super::clause_item::replay_budget(&self.simulation.input),
             self.form.limits.identity,

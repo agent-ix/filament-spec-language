@@ -157,6 +157,7 @@ pub(crate) fn replay_model_graph_from_package(
         subject,
         None,
         None,
+        None,
         fsl_replay::ModelCheckLimits::default().identity,
         limits,
         &filament_exact::Cancel::new(),

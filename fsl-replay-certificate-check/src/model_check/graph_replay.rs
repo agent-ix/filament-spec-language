@@ -62,6 +62,7 @@ pub struct GraphInput<'a> {
     subject: &'a ModelTraceSubject,
     provision: &'a PackageProvision,
     expected: Option<&'a crate::model_check::state_graph::StateGraphInstanceOutcome>,
+    expected_over: Option<Option<&'a ObjectReference>>,
     cancel: &'a Cancel,
     reference_budget: Option<ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
@@ -81,6 +82,7 @@ pub fn preflight_graph<'a>(
     subject: &'a ModelTraceSubject,
     provision: &'a PackageProvision,
     expected: Option<&'a crate::model_check::state_graph::StateGraphInstanceOutcome>,
+    expected_over: Option<Option<&'a ObjectReference>>,
     reference_budget: Option<ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
@@ -118,6 +120,7 @@ pub fn preflight_graph<'a>(
         subject,
         provision,
         expected,
+        expected_over,
         cancel,
         reference_budget,
         identity,
@@ -153,6 +156,7 @@ pub fn check_graph(
         subject,
         provision,
         expected,
+        expected_over,
         cancel,
         packages,
         compilation,
@@ -305,6 +309,9 @@ pub fn check_graph(
     if let (Some(instance), Some(claim)) = (expected, claim) {
         bind_instance(&system, claim, &evidence, instance)?;
     }
+    if let (Some(over), Some(claim)) = (expected_over, claim) {
+        bind_over(&system, claim, &evidence, over)?;
+    }
     let state_graph_truth = match claim {
         Some(claim) => state_graph_truth(
             &system,
@@ -376,6 +383,7 @@ pub fn replay_model_graph_from_package(
     supply: crate::HandoffSupply<'_>,
     subject: &ModelTraceSubject,
     expected: Option<&crate::model_check::state_graph::StateGraphInstanceOutcome>,
+    expected_over: Option<Option<&ObjectReference>>,
     reference_budget: Option<ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
@@ -529,6 +537,9 @@ pub fn replay_model_graph_from_package(
     let model_limits = caller.engines.model_check;
     if let Some(instance) = expected {
         bind_instance(&system, &claim, &evidence, instance)?;
+    }
+    if let Some(over) = expected_over {
+        bind_over(&system, &claim, &evidence, over)?;
     }
     let state_graph_truth = state_graph_truth(
         &system,
@@ -1244,6 +1255,18 @@ fn replay_claim_undefined(
     Ok(false)
 }
 
+fn bind_over(
+    system: &ModelSystem<'_>,
+    claim: &CheckedStateGraphClaim,
+    evidence: &GraphEvidence<crate::model_check::state_graph::WitnessSourceWire>,
+    over: Option<&ObjectReference>,
+) -> Result<(), ReplayRefusal> {
+    if graph_over(system, claim, evidence)?.as_ref() != over {
+        return Err(refused(ModelTraceRefusal::OverBinding));
+    }
+    Ok(())
+}
+
 fn bind_instance(
     system: &ModelSystem<'_>,
     claim: &CheckedStateGraphClaim,
@@ -1251,9 +1274,7 @@ fn bind_instance(
     instance: &crate::model_check::state_graph::StateGraphInstanceOutcome,
 ) -> Result<(), ReplayRefusal> {
     use crate::model_check::state_graph::StateGraphOutcome;
-    if graph_over(system, claim, evidence)? != instance.over {
-        return Err(refused(ModelTraceRefusal::OverBinding));
-    }
+    bind_over(system, claim, evidence, instance.over.as_ref())?;
     let matches = match (&instance.outcome, evidence) {
         (
             StateGraphOutcome::Witnessed { paths, .. }

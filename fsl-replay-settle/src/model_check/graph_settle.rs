@@ -51,6 +51,120 @@ pub use super::graph_record::StateGraphRecord;
 
 pub use fsl_replay_engine::graph_settlement_replay::GraphReplayData;
 
+/// Retain the original timed check's holding result, replaying its concrete
+/// witnesses under that same checked request. The closed completion, rather
+/// than a supplied verdict or proof basis, owns the native decision.
+///
+/// # Errors
+/// Return the same completion with the original replay or retention refusal.
+pub fn settle_timed_graph_completion<'a>(
+    completion: fsl_replay_certificate_check::certificate::zone_certificate::CheckedStateGraphCertificate<'a>,
+    method: &StateGraphMethod,
+    witness_samples: u64,
+    reading: &fsl_replay_base::certificate::subject::vocabulary::TimedReplay,
+    replay: Option<Result<GraphReplayData<'a>, ReplayRefusal>>,
+    cancel: &Cancel,
+    output: &mut OutputAdmission,
+) -> Result<
+    (
+        Option<StateGraphRecord>,
+        fsl_replay_certificate_check::certificate::zone_certificate::CheckedStateGraphCertificate<
+            'a,
+        >,
+    ),
+    (
+        fsl_replay_certificate_check::certificate::zone_certificate::CheckedStateGraphCertificate<
+            'a,
+        >,
+        ReplayRefusal,
+    ),
+> {
+    use fsl_replay_certificate_check::certificate::zone_certificate::{
+        CertifiedItem, StateGraphCertificateDecision, ZoneCertificateVerdict,
+    };
+    if !matches!(completion.verdict(), ZoneCertificateVerdict::Accepted)
+        || completion.decision() != Some(StateGraphCertificateDecision::Holds)
+    {
+        return Ok((None, completion));
+    }
+    let result = (|| {
+        let request = completion.request();
+        let (claim, over) = match &request.item {
+            CertifiedItem::StateGraph { claim, over } => (*claim, *over),
+            _ => {
+                return Err(ReplayRefusal::ModelGraphMismatch {
+                    member: "claim_kind",
+                })
+            }
+        };
+        if request.model != reading.model
+            || request.max_clocks != reading.max_clocks
+            || reading.digital
+            || request.identity != method.limits.identity
+        {
+            return Err(ReplayRefusal::ModelGraphMismatch {
+                member: "timed_subject",
+            });
+        }
+        let occurrence = claim
+            .occurrence()
+            .ok_or(ReplayRefusal::ModelGraphMismatch {
+                member: "claim_identity",
+            })?;
+        match replay {
+            Some(data) => {
+                let mut data = data?;
+                if data.expected_over.is_some() && data.expected_over != Some(over) {
+                    return Err(ReplayRefusal::ModelGraphMismatch {
+                        member: "native_instance_evidence",
+                    });
+                }
+                data.expected_over = Some(over);
+                let replayed = data.check(
+                    &request.subject,
+                    None,
+                    occurrence,
+                    Some(reading),
+                    method.limits,
+                    cancel,
+                    output,
+                )?;
+                if !matches!(replayed.settlement, GraphReplaySettlement::Reproduced) {
+                    return Ok(None);
+                }
+            }
+            None if matches!(
+                claim.form().view(),
+                filament_checked::model::state_graph::StateGraphFormView::Possible { .. }
+            ) =>
+            {
+                return Err(ReplayRefusal::ModelGraphMismatch {
+                    member: "native_instance_evidence",
+                });
+            }
+            None => {}
+        }
+        let mut record = record_of(
+            row_proof(
+                ProofBasis::ZoneCertified,
+                Certification::Certified,
+                SettlementBasis::ClosedScope,
+            ),
+            0,
+            method,
+            None,
+            None,
+        );
+        record.witness_samples = witness_samples;
+        retain_graph_context(&mut record, &request.subject, claim, output)?;
+        Ok(Some(record))
+    })();
+    match result {
+        Ok(record) => Ok((record, completion)),
+        Err(refusal) => Err((completion, refusal)),
+    }
+}
+
 /// Rebuild only the source identity lookup's input from its checked owner.
 /// The certificate and evidence checkers build their own semantic systems.
 fn identity_simulation<'a>(

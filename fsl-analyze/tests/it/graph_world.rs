@@ -503,6 +503,7 @@ impl World {
         )?;
         let bytes = original_bytes.pop().expect("one original source document");
         Ok(fsl_replay::GraphReplayData {
+            expected_over: None,
             envelope: GraphEvidenceEnvelope::new(
                 crate::fixture_ids::obligation_identity(),
                 fsl_route::deadlock::ItemObligation {

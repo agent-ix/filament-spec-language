@@ -685,6 +685,7 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
             let reader_bound = package_bytes / 2;
             assert!(reader_bound > 0);
             let mut data = fsl_replay::GraphReplayData {
+                expected_over: original.expected_over,
                 envelope: original.envelope,
                 route: if packaged {
                     fsl_replay::TraceReplayRoute::Package {

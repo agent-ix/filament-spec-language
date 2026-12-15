@@ -2,7 +2,6 @@
 //! Graph evidence acquisition bound to the settlement's checked owner.
 
 use filament_exact::Cancel;
-use ix_trace_rs::implements;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::bounds::ReplayLimits;
@@ -15,9 +14,14 @@ use fsl_replay_base::result::replay_values::GraphReplayResult;
 use fsl_replay_base::result::{ReplayResult, ReplaySource};
 use fsl_replay_certificate_check::execute::ReplayRefusal;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+use ix_trace_rs::implements;
 
 /// Plain graph witness and transport data. No replay decision is accepted.
 pub struct GraphReplayData<'a> {
+    /// An original native completion's instance, when its checker owns that
+    /// binding independently of a producer exploration row. `Some(None)`
+    /// binds an uninstanced claim; `None` leaves the existing row binding in charge.
+    pub expected_over: Option<Option<&'a filament_exact::ObjectReference>>,
     /// Original request transport and evidence document.
     pub envelope: fsl_replay_base::model_check::state_graph::GraphEvidenceEnvelope,
     /// Original source or strict package acquisition.
@@ -156,11 +160,13 @@ impl GraphReplayData<'_> {
                 wire, selected.binding.packages, &subject, &emission_selections,
                 provision.as_ref().ok_or_else(|| fault("graph-source-provision"))?,
                 instance,
+                self.expected_over,
                 selected.reference_budget.clone(), model_limits.identity, self.limits, cancel,
             )?,
             Some((_, supply)) => fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_from_package(
                 wire, selected.binding.packages, supply, &subject,
                 instance,
+                self.expected_over,
                 selected.reference_budget.clone(), model_limits.identity, self.limits, cancel,
             )?,
         };
@@ -320,7 +326,8 @@ mod tests {
         )
         .unwrap();
         use fsl_replay_base::limits::spine_limits::StageLimitsExt;
-        let stage = fsl_replay_base::limits::spine_limits::StageLimits::decode(stage, true).unwrap();
+        let stage =
+            fsl_replay_base::limits::spine_limits::StageLimits::decode(stage, true).unwrap();
         let caller = fsl_replay_certificate_check::execute::recompile::request_limits(
             &stage,
             subject.meter,
