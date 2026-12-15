@@ -11,7 +11,7 @@ use fsl_engine_protocol::protocol_analysis::finite_replay::cancellation_probe::{
 };
 use fsl_eval::simulation::model::finite_replay_probe::{
     observe as observe_model,
-    Event::{Denied, Guard, Initial, Invariant},
+    Event::{Bound, Denied, Guard, Initial, Invariant},
 };
 
 fn both_inputs(name: &str, protocol: &str, check: impl Fn(&Workspace, &Value, u64)) {
@@ -160,13 +160,61 @@ fn assert_short_witness(run: &Run) {
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
 }
 
+fn pending_then_false() -> String {
+    order_requiring(&[
+        ("P", "always holds(k.r1 = k.r1)"),
+        ("R", "always holds(k.r1 != k.r1)"),
+    ])
+}
+
+#[test]
+fn finite_replay_funds_each_position_buffer_before_reconstruction() {
+    both_inputs(
+        "replay-positions",
+        &pending_then_false(),
+        |ws, members, _| {
+            let ((funded, events), model) = observe_model(|| measured(ws, members));
+            assert_short_witness(&funded);
+            let bindings: Vec<_> = model
+                .iter()
+                .enumerate()
+                .filter_map(|(index, event)| match event {
+                    Bound(units) => Some((index, *units)),
+                    _ => None,
+                })
+                .collect();
+            let [(_, first), (_, second), (_, short)] = bindings.as_slice() else {
+                panic!("expected two full prefixes and one shortened prefix, got {model:?}");
+            };
+            assert!(first < second && second < short, "{model:?}");
+            let evaluations: Vec<_> = events
+                .iter()
+                .enumerate()
+                .filter_map(|(index, event)| {
+                    matches!(event, Evaluating(_) | Shortening(_)).then_some(index)
+                })
+                .collect();
+            assert_eq!(evaluations.len(), bindings.len(), "{events:?}");
+            for ((index, bound), entry) in bindings.into_iter().zip(evaluations) {
+                // Binding has succeeded. The funded run starts a fresh reconstruction
+                // here, while the storage denial must precede even its first root.
+                assert!(
+                    matches!(model.get(index + 1), Some(Initial(_))),
+                    "{model:?}"
+                );
+                let ((), observed) = observe_model(|| {
+                    denied(ws, members, "result_units", bound, &events[..=entry]);
+                });
+                assert_eq!(observed, model[..=index]);
+            }
+        },
+    );
+}
+
 #[trace("FR-941-AC-16")]
 #[test]
 fn finite_replay_charges_each_evaluation_and_shortening_to_the_same_prefix() {
-    let protocol = order_requiring(&[
-        ("P", "always holds(k.r1 = k.r1)"),
-        ("R", "always holds(k.r1 != k.r1)"),
-    ]);
+    let protocol = pending_then_false();
     both_inputs("replay-cumulative", &protocol, |ws, members, size| {
         let (control, events) = measured(ws, members);
         assert_short_witness(&control);

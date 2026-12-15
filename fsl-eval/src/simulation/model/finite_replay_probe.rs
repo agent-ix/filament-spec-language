@@ -3,7 +3,7 @@
 use super::ModelSystem;
 use std::cell::RefCell;
 
-/// Work consumed at an evaluation boundary.
+/// Work consumed at an evaluation boundary, except where noted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Event {
     /// Construction of one initial root.
@@ -14,6 +14,8 @@ pub enum Event {
     Invariant(u64),
     /// The first denied scalar charge.
     Denied(u64),
+    /// Result units consumed after binding, before rebuilding positions.
+    Bound(u64),
 }
 
 thread_local! {
@@ -36,10 +38,14 @@ pub fn observe<T>(run: impl FnOnce() -> T) -> (T, Vec<Event>) {
 
 pub(crate) fn visit(model: &ModelSystem<'_>, event: fn(u64) -> Event) {
     if let (Some(_), Some(work)) = (&model.replay_denial, &model.probability_work) {
-        ACTIVE.with_borrow_mut(|events| {
-            if let Some(events) = events {
-                events.push(event(work.consumed_work()));
-            }
-        });
+        record(event(work.consumed_work()));
     }
+}
+
+pub(super) fn record(event: Event) {
+    ACTIVE.with_borrow_mut(|events| {
+        if let Some(events) = events {
+            events.push(event);
+        }
+    });
 }

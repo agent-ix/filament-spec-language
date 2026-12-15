@@ -56,8 +56,8 @@ pub fn evaluate_model_trace(
     refuse_closure_alphabet(payload)?;
     admitted_over(system, clause, payload.over_binding.as_ref())?;
     let positions =
-        match replay_prefix_stopped(system, payload, &MODEL_STEPS, prefix::model_initial)? {
-            Ok((positions, _)) => positions,
+        match replay_prefix_stopped(system, payload, &MODEL_STEPS, prefix::model_initial, None)? {
+            Ok(positions) => positions,
             Err(stop) => return Ok(ModelTraceEnd::Stopped(stop)),
         };
     let trace = match payload.lasso.as_ref() {
@@ -297,7 +297,13 @@ pub fn evaluate_protocol_trace<M: MemoryModel>(
             return Ok(Err(refused(ModelTraceRefusal::OverBinding)));
         }
     }
-    let replay = replay_prefix_stopped(system, payload, &PROTOCOL_STEPS, prefix::protocol_initial);
+    let replay = replay_prefix_stopped(
+        system,
+        payload,
+        &PROTOCOL_STEPS,
+        prefix::protocol_initial,
+        Some(prefix::protocol_storage(ledger)),
+    );
     if let Some(stop) = system.model().finite_replay_stop() {
         if let Some(cause) = ledger
             .meter()
@@ -310,7 +316,8 @@ pub fn evaluate_protocol_trace<M: MemoryModel>(
     }
     let positions = match replay {
         Err(refusal) => return Ok(Err(refusal)),
-        Ok(Ok((positions, _))) => positions,
+        Ok(Ok(positions)) => positions,
+        Ok(Err(prefix::ProtocolStop::Reconstruction(stop))) => return Err(stop),
         Ok(Err(prefix::ProtocolStop::Expansion(stop))) => {
             return Ok(Ok(ProtocolTraceEnd::Stopped(stop)))
         }

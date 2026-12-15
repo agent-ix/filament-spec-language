@@ -114,6 +114,13 @@ impl ModelSystem<'_> {
                     .compare_bytes(candidate.key.as_bytes(), binding.key.as_bytes())?
                     .is_eq()
             {
+                #[cfg(feature = "test-support")]
+                {
+                    use super::finite_replay_probe::{record, Event};
+                    record(Event::Bound(
+                        meter.consumed(filament_exact::LimitKind::ResultUnits),
+                    ));
+                }
                 return Ok(true);
             }
         }
