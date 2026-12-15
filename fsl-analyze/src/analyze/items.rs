@@ -500,13 +500,18 @@ pub(super) struct ProtocolSettlementTarget<'engine, 'claim> {
     pub(super) claim: Option<&'claim OccurrenceKey>,
 }
 
+test_support_public!(pub(crate),
 /// Borrowed selection and original controls for one protocol settlement.
-pub(crate) struct ProtocolSettlementInputs<'constraint, 'reductions, 'owner, 'cancel> {
-    pub(crate) constraint: Option<&'constraint str>,
-    pub(crate) reductions: &'reductions fsl_route::reductions::Reductions,
-    pub(crate) owner: &'owner mut OutputAdmission,
-    pub(crate) cancel: &'cancel Cancel,
-}
+struct ProtocolSettlementInputs<'constraint, 'reductions, 'owner, 'cancel> {
+    /// Optional caller-selected constraint.
+    pub constraint: Option<&'constraint str>,
+    /// The original requested reductions.
+    pub reductions: &'reductions fsl_route::reductions::Reductions,
+    /// The original output admission owner.
+    pub owner: &'owner mut OutputAdmission,
+    /// The caller's cancellation handle.
+    pub cancel: &'cancel Cancel,
+});
 
 /// Settle a protocol item through the request-wide native producer when its
 /// admitted route requires diagnostics; otherwise keep the legacy result path.
@@ -738,10 +743,7 @@ where
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub fn settle_protocol_item_retaining_native(
     item: ProtocolItem<'_>,
-    constraint: Option<&str>,
-    reductions: &fsl_route::reductions::Reductions,
-    owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    inputs: ProtocolSettlementInputs<'_, '_, '_, '_>,
     context: (
         RequestIndex,
         Capability,
@@ -753,12 +755,7 @@ pub fn settle_protocol_item_retaining_native(
 ) -> Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal> {
     settle_protocol_item_retaining_native_with(
         item,
-        ProtocolSettlementInputs {
-            constraint,
-            reductions,
-            owner,
-            cancel,
-        },
+        inputs,
         context,
         diagnostics,
         identity,

@@ -246,10 +246,12 @@ impl Case {
                 )),
                 engines: fsl_analyze::analyze::EngineBounds::default(),
             },
-            None,
-            &fsl_route::reductions::Reductions::default(),
-            output_owner,
-            cancel,
+            fsl_analyze::analyze::ProtocolSettlementInputs {
+                constraint: None,
+                reductions: &fsl_route::reductions::Reductions::default(),
+                owner: output_owner,
+                cancel,
+            },
             (
                 fsl_foundation::RequestIndex::new(0),
                 filament_checked::model::capability::Capability::TemporalSatisfaction,

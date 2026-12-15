@@ -149,7 +149,7 @@ pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
 pub(crate) use items::admission;
 pub(crate) use items::model_settlement_refusal;
 #[cfg(feature = "test-support")]
-pub use items::settle_protocol_item_retaining_native;
+pub use items::{settle_protocol_item_retaining_native, ProtocolSettlementInputs};
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
@@ -5740,6 +5740,15 @@ pub struct StateGraphItemTarget<'a> {
     pub method: Option<&'a str>,
 }
 
+/// Limits and source provision used to prepare one state-graph item.
+#[cfg(feature = "test-support")]
+pub struct StateGraphItemSource<'a> {
+    /// The original analysis limits.
+    pub limits: AnalyzeLimits,
+    /// The caller's provision for source identities.
+    pub provision: &'a SourceProvision,
+}
+
 /// Run one state-graph item through the real analyze settlement path.
 ///
 /// This adapter is available only to integration tests that exercise the
@@ -5749,12 +5758,12 @@ pub fn test_support_state_graph_item<'a>(
     engines: &Engines,
     analysis: &RunInput<'a>,
     binding: &SubjectBinding<'a>,
-    limits: AnalyzeLimits,
-    provision: &'a SourceProvision,
+    source: StateGraphItemSource<'a>,
     target: &StateGraphItemTarget<'_>,
     cancel: &Cancel,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Option<AnalyzeRecord>, AnalyzeRefusal> {
+    let StateGraphItemSource { limits, provision } = source;
     let Some(item) = state_graph_item::state_graph_item(
         analysis,
         binding,

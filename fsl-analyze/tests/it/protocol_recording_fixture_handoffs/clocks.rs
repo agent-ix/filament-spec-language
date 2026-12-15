@@ -130,11 +130,13 @@ fn genuine_source_and_package_exact_clock_readings_preserve_window_witness_and_c
                     &subject.model.simulation.input,
                     "P",
                     &serde_json::to_vec(&recording).unwrap(),
-                    None,
-                    &subject.capacities,
-                    &Default::default(),
-                    Some(&selected),
-                    None,
+                    fsl_analyze::protocol_analysis::recording::RecordingDecisionSelection {
+                        population: None,
+                        capacities: &subject.capacities,
+                        compensation_limits: &Default::default(),
+                        execution_instance: Some(&selected),
+                        workflow_bindings: None,
+                    },
                     finish,
                     cancel,
                 )
@@ -221,9 +223,11 @@ fn genuine_source_and_package_replayed_compensation_attempt_has_one_window() {
                 authority: "test".into(),
                 identity: "recording".into(),
             },
-            &Default::default(),
-            Some(&selected),
-            None,
+            fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                compensation_limits: &Default::default(),
+                execution_instance: Some(&selected),
+                workflow_bindings: None,
+            },
             budget,
             cancel,
             filament_contract_model::NativeJoinLocus {
