@@ -23,6 +23,10 @@ use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
+mod collections;
+mod operations;
+mod text;
+
 const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
@@ -402,10 +406,20 @@ fn debug_of(result: &Result<Outcome<Value>, CallFailure>) -> String {
 /// `entry` over `arguments` on the source route and on the package route over
 /// the strictly admitted emitted bytes, as the debug form of each result.
 fn both_routes(functions: &str, entry: &str, arguments: &[Value]) -> (String, String) {
-    use fsl_model_intake::package_input;
+    with_routes(functions, |source, bare| {
+        (
+            debug_of(&run(source, entry, arguments.to_vec())),
+            debug_of(&run(bare, entry, arguments.to_vec())),
+        )
+    })
+}
+
+fn with_routes<T>(
+    functions: &str,
+    check: impl FnOnce(&CheckedPackage, &fsl_package::BarePackage<'_>) -> T,
+) -> T {
     use fsl_semantics::library::LibraryName;
     let package = package(functions);
-    let source = debug_of(&run(&package, entry, arguments.to_vec()));
     let emission = fsl_package::emit(
         &package,
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
@@ -438,8 +452,26 @@ fn both_routes(functions: &str, entry: &str, arguments: &[Value]) -> (String, St
             &mut budget(),
         )
         .expect("the fixture budget admits the supply");
-    let packaged = debug_of(&run(&bare, entry, arguments.to_vec()));
-    (source, packaged)
+    check(&package, &bare)
+}
+
+#[trace("FR-093-AC-6", "FR-093-AC-50")]
+#[test]
+fn checked_text_equality_preserves_the_operand_profile() {
+    with_routes(
+        r#"function e3 using v(x: Text[0, 8; nfc]): Boolean pure { x = Text("é") }"#,
+        |source, bare| {
+            let argument = nfc_text("e\u{301}");
+            assert!(truth(source, "e3", vec![argument.clone()]));
+            bare.project_function("e3")
+                .expect("the checked Text equality projects")
+                .expect("the emitted function exists");
+            assert!(matches!(
+                run(bare, "e3", vec![argument]),
+                Ok(Outcome::Completed(Value::Boolean(true)))
+            ));
+        },
+    );
 }
 
 const BYTES_ROUTES: &str = "\
