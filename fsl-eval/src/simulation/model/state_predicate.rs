@@ -243,21 +243,8 @@ impl ModelSystem<'_> {
     /// [`Self::state_predicates`] with each predicate's slots after `over`
     /// bound to its further values, in order, and `presence` the presence of
     /// each guarded clock place a timed predicate reads.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::state_predicates`].
-    pub(crate) fn state_predicates_with<P: StatePredicate>(
-        &self,
-        state: &ModelSimState,
-        predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
-        presence: PlacePresences,
-    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_predicates_with_impl(state, predicates, presence, None, None)
-    }
-
-    /// The same predicate owner with local buffers funded by the caller's
-    /// existing scope. The worker's evaluation meter must share that scope.
+    /// The caller's existing scope funds local buffers when supplied.
+    /// The worker's evaluation meter must share that scope.
     /// Observation and rows construction retain their separate owner boundary.
     #[implements("FR-204-AC-45", "FR-940-AC-39")]
     pub(super) fn state_predicates_with_in<P: StatePredicate>(
