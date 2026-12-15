@@ -1674,7 +1674,7 @@ impl Spelling for ConcreteTransition {
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
         match self {
             Self::Model(step) => step.transition(),
-            Self::Protocol(step) => Spelling::transition(step),
+            Self::Protocol(step) => Spelling::transition(step.as_ref()),
         }
     }
 
@@ -1682,7 +1682,7 @@ impl Spelling for ConcreteTransition {
     fn send_record(&self) -> Result<Option<Json>, CounterexampleWireError> {
         match self {
             Self::Model(step) => Spelling::send_record(step),
-            Self::Protocol(step) => Spelling::send_record(step),
+            Self::Protocol(step) => Spelling::send_record(step.as_ref()),
         }
     }
 
