@@ -75,6 +75,50 @@ model M = "test/workflows";
 function Connected using v(x: Integer, a: M::Node, b: M::Node): Boolean pure {
  x >= 0 and reaches(deref(a), deref(b), next)
 }
+
+#[trace("FR-753-AC-11", "FR-1039-AC-20")]
+#[test]
+fn an_actual_unsupported_projection_keeps_direct_and_nonzero_plan_ownership() {
+    let model = r#"language "ix:native" edition "1-draft";
+domain "test/workflows";
+object Node { rank: Int[0,9]; relationship next: Node [0,1]; }
+population nodes: Node;
+"#;
+    let program = r#"language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+model M = "test/workflows";
+predicate Good using v(q: Int[0,2]): Boolean { q >= 0 }
+function Connected using v(x: Integer, a: M::Node, b: M::Node): Boolean pure {
+ x >= 0 and reaches(deref(a), deref(b), next)
+}
+verify Release using v {
+ check ready_step claim Good method model_based_test domain M::Node bound 1;
+ check unsupported_step claim Connected method model_based_test domain M::Node bound 20;
+ check blocked_step claim Good method model_based_test domain M::Node depends [unsupported_step] bound 1;
+}
+"#;
+    let directory = fixture_with_model_and_program(model, program);
+    let root = directory.path();
+    let document = emitted_plan(root);
+    let identity = document["nodes"][1]["claim"]["node"].clone();
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    let direct = run(root, true,
+        json!({"model_based_test":{"clause":identity,"seed":7,"max_cases":20,"max_value_bits":7}}),
+        &BTreeMap::new());
+    assert_eq!(direct.0, 21);
+    assert_eq!(direct.1["code"], "unknown_required_feature");
+    assert_eq!(direct.1["cause"], "unsupported-feature");
+    let plan = run(root, true, package_plan(json!({"verification_plan":{
+        "plan":"Release","seed":7,"max_value_bits":7}})), &BTreeMap::new());
+    assert_eq!(plan.0, 21);
+    let dispositions = &plan.1["verification_plan"]["dispositions"];
+    assert_eq!(dispositions["ready_step"]["status"], "tested");
+    assert_eq!(dispositions["unsupported_step"]["status"], "unsupported");
+    assert_eq!(dispositions["unsupported_step"]["result"]["code"], direct.1["code"]);
+    assert_eq!(dispositions["unsupported_step"]["result"]["cause"], direct.1["cause"]);
+    assert_eq!(dispositions["unsupported_step"]["result"]["details"]["request_index"], 1);
+    assert_eq!(dispositions["blocked_step"]["blocked_by"], "unsupported_step");
+}
 verify Release using v {
  check tested claim Connected method model_based_test domain M::Node bound 20;
 }
