@@ -73,6 +73,9 @@ impl BareWalker<'_> {
         match built {
             Ok(Ok(projection)) => Ok(Some(projection)),
             Ok(Err(selection)) => Err(CallableReadFailure::Selection(selection)),
+            Err(BuildError::Fault(original)) => Err(CallableReadFailure::Selection(
+                SlotSelectionFailure::Fault(original).into(),
+            )),
             Err(original) => {
                 let selected = native
                     .node(self.index.admitted, &function.node)
@@ -105,35 +108,40 @@ impl BareWalker<'_> {
             .ok_or_else(|| fault("reader-pure-function-has-checked-body").into())
     }
 
-    fn callable_read_failure(&self, original: BuildError) -> CallableReadFailure {
+    fn callable_read_failure(&self, mut original: BuildError) -> CallableReadFailure {
         let native = self.index.native.expect("native callable reader");
-        if let Some(original) = native.take_failure() {
-            return CallableReadFailure::Preparation(original);
-        }
-        let selection = match original {
-            BuildError::Fault(original) => SlotSelectionFailure::Fault(original).into(),
-            BuildError::Equality(original) => BareSelectionFailure::Equality(original),
-            BuildError::Preparation => {
-                SlotSelectionFailure::Fault(fault("callable-body-read-retains-original-stop"))
-                    .into()
+        loop {
+            if let Some(original) = native.take_failure() {
+                return CallableReadFailure::Preparation(original);
             }
-            BuildError::Suspended => SlotSelectionFailure::Fault(fault(
-                "reader-function-projection-resolves-its-suspensions",
-            ))
-            .into(),
-            BuildError::Unsupported { reason, node } => {
-                let retained = native
-                    .key(&self.index.graph, &node)
-                    .and_then(|key| self.callable_view(&key, reason, native));
-                match retained {
-                    Ok(view) => BareSelectionFailure::Unsupported(view),
-                    // TypeError's existing conversion forwards a real Fault or
-                    // the preparation unwind; neither re-enters this semantic arm.
-                    Err(original) => return self.callable_read_failure(original.into()),
+            let selection = match original {
+                BuildError::Fault(original) => SlotSelectionFailure::Fault(original).into(),
+                BuildError::Equality(original) => BareSelectionFailure::Equality(original),
+                BuildError::Preparation => {
+                    SlotSelectionFailure::Fault(fault("callable-body-read-retains-original-stop"))
+                        .into()
                 }
-            }
-        };
-        CallableReadFailure::Selection(selection)
+                BuildError::Suspended => SlotSelectionFailure::Fault(fault(
+                    "reader-function-projection-resolves-its-suspensions",
+                ))
+                .into(),
+                BuildError::Unsupported { reason, node } => {
+                    let retained = native
+                        .key(&self.index.graph, &node)
+                        .and_then(|key| self.callable_view(&key, reason, native));
+                    match retained {
+                        Ok(view) => BareSelectionFailure::Unsupported(view),
+                        // TypeError's existing conversion forwards a real Fault or
+                        // the preparation unwind; neither re-enters this semantic arm.
+                        Err(failure) => {
+                            original = failure.into();
+                            continue;
+                        }
+                    }
+                }
+            };
+            return CallableReadFailure::Selection(selection);
+        }
     }
 
     fn callable_name(
