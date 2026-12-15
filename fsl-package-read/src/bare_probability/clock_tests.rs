@@ -440,7 +440,7 @@ fn the_decoder_rejects_a_foreign_place_model_without_losing_real_parts() {
     });
 }
 
-#[trace("FR-254-AC-14", "FR-940-AC-6")]
+#[trace("FR-254-AC-14")]
 #[test]
 fn the_decoder_requires_its_joined_witness_while_policy_needs_no_witness() {
     let mut original = V2ReadLimits::fixture().native_join_budget();
