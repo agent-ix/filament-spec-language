@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source availability keeps original canonical keys and native boundaries.
 use super::*;
+use crate::input_preparation::InputPreparationStop;
 use filament_contract_model::CheckedTraversalBudgetError;
 use filament_exact::{CancelCause, PathSegment};
-use fsl_package_read::input_preparation::InputPreparationStop;
 use ix_trace_rs::trace;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -27,8 +27,8 @@ fn original_key(name: &str) -> NodeKey {
     .unwrap()
 }
 
-fn stopped(error: PendingPackageForm) -> InputPreparationStop {
-    let PendingPackageForm::Preparation(original) = error else {
+fn stopped(error: SourceModelInputReadError) -> InputPreparationStop {
+    let SourceModelInputReadError::Preparation(original) = error else {
         panic!("original preparation failure")
     };
     original
@@ -38,7 +38,7 @@ fn stopped(error: PendingPackageForm) -> InputPreparationStop {
 
 fn populate(
     preparation: &mut InputPreparation<'_>,
-) -> Result<Vec<(NodeKey, usize)>, PendingPackageForm> {
+) -> Result<Vec<(NodeKey, usize)>, SourceModelInputReadError> {
     let mut entries = Vec::new();
     for (name, value) in [("Z", 2), ("A", 0), ("M", 1)] {
         key_index::insert(&mut entries, original_key(name), value, preparation, 0)?;
@@ -83,7 +83,7 @@ fn boundary(
     work: u64,
     storage: u64,
     finish: bool,
-) -> (NativeJoinBudget, Result<(), PendingPackageForm>) {
+) -> (NativeJoinBudget, Result<(), SourceModelInputReadError>) {
     let cancel = Cancel::new();
     let final_key = original_key("Final");
     let mut original = NativeJoinBudget::new(work, storage);
