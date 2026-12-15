@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2201: item causes share the `kind` member and use their assigned detail member.
 
-use super::*;
 use crate::clause_temporal_outcome_tests::item_json;
 use crate::temporal_input_fixture::{finite, lasso, report, Unit};
 use crate::{OutcomeItem, RequestIndex};

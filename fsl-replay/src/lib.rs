@@ -864,13 +864,11 @@ pub mod spine {
 
     #[cfg(test)]
     mod call {
-        pub(super) use fsl_replay_spine::spine::call::*;
         #[cfg(test)]
         mod tests;
     }
     #[cfg(test)]
     mod run_value {
-        pub(super) use fsl_replay_spine::spine::run_value::*;
         #[cfg(test)]
         mod accounting_tests;
         #[cfg(test)]
@@ -889,13 +887,7 @@ pub mod spine {
     #[cfg(test)]
     use fsl_package::ReferenceCatalog;
     #[cfg(test)]
-    use fsl_replay_base::outcome::front_end_refusal::LocatedAssemblyRefusal;
-    #[cfg(test)]
-    pub(crate) use crate::composition_fixture::{
-        compose, compose_in_mode, ComposeModes, ComposedUnit,
-    };
-    #[cfg(test)]
-    pub(crate) use fsl_replay_spine::spine::call::run_compiled;
+    pub(crate) use crate::composition_fixture::{compose, ComposedUnit};
 }
 pub mod statistical;
 use fsl_replay_base::supplied_limits;
@@ -1674,7 +1666,7 @@ pub use fsl_semantics::model::observation::{
 
 #[cfg(test)]
 pub(crate) use test_support::{
-    adm, fixture_effective, fixture_node, fixture_universe, pn, test_invocation_ref,
+    fixture_effective, fixture_node, fixture_universe, test_invocation_ref,
 };
 
 #[cfg(test)]

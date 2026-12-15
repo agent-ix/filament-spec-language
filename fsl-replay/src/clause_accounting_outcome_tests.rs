@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-255 accounting-boundary details across calls, temporal rules and state rules.
 
-use super::*;
 use crate::clause_request_fixture::{
     config_version_current_selection, config_version_request, config_version_snapshot,
 };

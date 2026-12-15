@@ -9,7 +9,6 @@ use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_model_intake::package_input;
 use fsl_package::EmitLimits;
 use fsl_replay::spine::{self, admit_parsed_unit_list, check_units, select_units, ParseRequest};
 use fsl_replay::{DependencyInput, SourceIdentity, SuppliedLibrary};

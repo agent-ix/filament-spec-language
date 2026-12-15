@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Decoded requests that exercise the upper executor and diagnostic writer.
-use super::decoder::{decode, to_wire};
+use super::decoder::decode;
 use super::fixture::wire;
-use super::ReplayRequestRefusal;
-use crate::target::{ReplayTarget, ReplayTargetMembers, RequestTargetWire};
-use filament_exact::Identifier;
-use fsl_foundation::QualifiedName;
-use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 
 /// FR-865-AC-21, FR-286-AC-40: the refusal of a package reference with no

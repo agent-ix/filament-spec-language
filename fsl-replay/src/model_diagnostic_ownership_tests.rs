@@ -366,7 +366,7 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
     let mut expected_terminal =
         model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
             .expect("prepare the expected terminal independently");
-    let mut item = crate::OutcomeItem::from_terminal(&mut terminal);
+    let item = crate::OutcomeItem::from_terminal(&mut terminal);
     let expected_item = crate::OutcomeItem::from_terminal(&mut expected_terminal);
     let expected_item_wire =
         serde_json::to_value(&expected_item).expect("serialize the prepared outcome projection");
