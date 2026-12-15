@@ -6224,6 +6224,60 @@ fn prepared_policy_readers_keep_the_original_identity_allowance() {
     }
 }
 
+/// A compact policy stops at the original native observation refusal;
+/// an unread atom is never evidence that the policy is false.
+#[test]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-1012-AC-19")]
+fn compact_policy_readers_keep_the_original_identity_refusal() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_foundation::diagnostic::EncodingRefusal;
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+    let world = positive_policy_world("always holds(c.number != 4)");
+    let wide = world_system(&world);
+    let initial = wide.try_initial().unwrap().remove(0);
+    let exact = u64::try_from(
+        wide.state_key(
+            &initial,
+            IdentityLimits {
+                input_bytes: u64::MAX,
+            },
+        )
+        .unwrap()
+        .0
+        .len(),
+    )
+    .unwrap();
+    assert!(exact > 0);
+    for bound in [0, exact - 1, exact, u64::MAX] {
+        let system =
+            world_system(&world).with_identity_limits(IdentityLimits { input_bytes: bound });
+        let initial = system.try_initial().unwrap().remove(0);
+        let node = &world.package.checked().temporal_clauses()[0];
+        let mut rules = CheckedPlanReader::new(
+            &world.package,
+            &world.package.checker_record().syntheses()[0],
+            &system,
+            vec![node],
+            UNLIMITED,
+        )
+        .unwrap();
+        let actual = rules.policy_start(0, &initial);
+        if bound >= exact {
+            assert!(matches!(actual, Ok(MonitorStep::Continue(_))), "{actual:?}");
+        } else {
+            let Err(RuleStop::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(
+                EncodingRefusal::Limit(limit),
+            ))) = actual
+            else {
+                panic!("the original native atom refusal must stop the policy: {actual:?}");
+            };
+            assert_eq!(limit.configured_bound(), bound);
+            assert!(limit.actual() > u128::from(bound));
+            assert_eq!(limit.setting().name(), "identity.input_bytes");
+        }
+    }
+}
+
 /// A native live-clock limit is a stop, never a Boolean tail proof.
 #[test]
 #[trace("FR-1012-AC-19")]
