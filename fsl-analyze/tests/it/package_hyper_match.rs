@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-940: hyper match, alignment and per-trace fairness
+//! FR-940: hyper match, intervals, alignment and per-trace fairness
 //! settle over the admitted package with no source, to the document the
 //! source route gives.
 
@@ -7,7 +7,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, label, package_selection, request_over, Workspace, HANDOFF,
+    analyze, label, package_selection, request_over, Run, Workspace, HANDOFF,
 };
 use crate::hyper_world::{
     ident, non_interference, opaque, request_files_over_starts, Vault, STARTS,
@@ -34,38 +34,15 @@ fn vault_parity(
 
 fn file_parity(
     name: &str,
-    (unit, model, snapshots): (String, Vec<u8>, Vec<Vec<u8>>),
+    files: (String, Vec<u8>, Vec<Vec<u8>>),
     claim: &str,
     expected: &str,
     exit: i32,
 ) -> (Workspace, Vec<u8>, Value) {
-    let ws = Workspace::new(name);
-    let source_path = request_over(
-        &ws,
-        &unit,
-        &model,
-        &snapshots,
-        json!({"items": [{"claim": claim}]}),
-    );
-    let source = analyze(&source_path);
-    assert_eq!(source.exit, exit, "{}", source.document());
+    let (ws, bytes, source, package) = analyze_pair(name, files, claim);
+    assert_eq!(source.exit, exit, "{name}: {}", source.document());
     assert_eq!(label(&source.item(0)), expected, "{}", source.document());
-    let request: Value =
-        serde_json::from_slice(&std::fs::read(&source_path).expect("request bytes"))
-            .expect("request JSON");
-    let (members, bytes) = package_selection(&ws, &request["request"]);
-    ws.write("program.fsl", b"not a native unit");
-    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
-        .expect("remove retained sources");
-    let package = analyze(
-        &ws.write(
-            "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
-                .to_string()
-                .as_bytes(),
-        ),
-    );
-    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
     assert_eq!(
         label(&package.item(0)),
         expected,
@@ -81,6 +58,38 @@ fn file_parity(
         );
     }
     (ws, bytes, package.item(0))
+}
+
+fn analyze_pair(
+    name: &str,
+    (unit, model, snapshots): (String, Vec<u8>, Vec<Vec<u8>>),
+    claim: &str,
+) -> (Workspace, Vec<u8>, Run, Run) {
+    let ws = Workspace::new(name);
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &model,
+        &snapshots,
+        json!({"items": [{"claim": claim}]}),
+    );
+    let source = analyze(&source_path);
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("request bytes"))
+            .expect("request JSON");
+    let (members, bytes) = package_selection(&ws, &request["request"]);
+    ws.write("program.fsl", b"not a native unit");
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+        .expect("remove retained sources");
+    let package = analyze(
+        &ws.write(
+            "package-analyze.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    (ws, bytes, source, package)
 }
 
 /// FR-940-AC-16, AC-17: a `match` row that compares the operations of the two
@@ -114,6 +123,148 @@ fn a_match_row_proves_over_the_package_as_over_the_source() {
         "proved",
         0,
     );
+}
+
+/// An event-position interval over an admitted pair of traces carries the
+/// same two closed counterexample traces and reproduces on both routes.
+#[trace("FR-173-AC-6", "FR-940-AC-17")]
+#[test]
+fn package_hyper_interval_replays_a_violated_match() {
+    let (_, _, item) = vault_parity(
+        "package-hyper-interval-match",
+        Vault::Secure,
+        false,
+        "hyper Within using ep over behaviours (v: V::Vault) \
+         forall trace a of V forall trace b of V match { a.step.op = b.step.op } \
+         { always[0,2] holds(v.l @ a = v.l @ b) }",
+        "Within",
+        "refuted",
+        10,
+    );
+    assert_eq!(
+        item["counterexample"]["traces"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(item["replay"]["reproduced"], true);
+}
+
+/// Each execution has positions 0 and 1. At position 1 the predicate is
+/// true. Past position 1 its reads are false under the selected profile.
+#[trace("FR-173-AC-6", "FR-940-AC-17")]
+#[test]
+fn package_hyper_interval_keeps_closed_trace_boundaries_and_nesting() {
+    let vault = Vault::Custom(
+        "pre Fresh using v on V::Vault::step { self.l = 0 }\n\
+         post Step using v on V::Vault::step { self.l = 1 }\n\
+         terminal Halt using v on V any;\n",
+    );
+    for (name, body, expected, exit) in [
+        ("at-end", "always[1,1] holds(v.l @ a = 1)", "proved", 0),
+        (
+            "upper-past-end",
+            "always[1,2] holds(v.l @ a = 1)",
+            "refuted",
+            10,
+        ),
+        (
+            "both-past-end",
+            "eventually[2,3] holds(v.l @ a = 1)",
+            "refuted",
+            10,
+        ),
+        (
+            "empty-past",
+            "not once[1,1] holds(v.l @ a = 0)",
+            "proved",
+            0,
+        ),
+        (
+            "nested",
+            "always[0,1] eventually[0,1] holds(v.l @ a = 1)",
+            "proved",
+            0,
+        ),
+        (
+            "binary",
+            "holds(v.l @ a = 0) until[1,1] holds(v.l @ a = 1)",
+            "proved",
+            0,
+        ),
+    ] {
+        let declaration = format!(
+            "hyper Within using ep over behaviours (v: V::Vault) \
+             forall trace a of V {{ {body} }}"
+        );
+        let (_, _, item) = vault_parity(
+            &format!("package-hyper-interval-{name}"),
+            vault,
+            false,
+            &declaration,
+            "Within",
+            expected,
+            exit,
+        );
+        if expected == "refuted" {
+            let trace = &item["counterexample"]["traces"][0];
+            assert_eq!(
+                trace["steps"].as_array().unwrap().len(),
+                1,
+                "{name}: {item}"
+            );
+            assert_eq!(item["replay"]["reproduced"], true, "{name}: {item}");
+        }
+    }
+}
+
+/// The guard selects a longer trace a and a shorter b. The interval's atom
+/// reads only a, so b ending before position 2 must not make it false.
+#[trace("FR-173-AC-6", "FR-940-AC-17")]
+#[test]
+fn package_hyper_interval_reads_only_the_atoms_own_components() {
+    parity(
+        "package-hyper-interval-components",
+        Vault::Custom(
+            "pre Go using v on V::Vault::step { self.h = 1 or self.l = 0 }\n\
+             post Step using v on V::Vault::step { self.l = 1 }\n\
+             terminal Halt using v on V any;\n",
+        ),
+        "hyper Within using ep over behaviours (v: V::Vault) \
+         forall trace a of V forall trace b of V \
+         { holds(v.h @ a = 1 and v.h @ b = 0) implies always[2,2] holds(v.l @ a = 1) }",
+        "Within",
+        "proved",
+        0,
+    );
+}
+
+/// An interval does not turn an existential-before-universal prefix into an
+/// admitted form. Both routes keep the typed HP-4 refusal.
+#[trace("FR-173-AC-5", "FR-940-AC-17")]
+#[test]
+fn package_hyper_interval_keeps_the_hp4_disposition() {
+    let files = request_files_over_starts(
+        Vault::Secure,
+        false,
+        &STARTS,
+        "hyper Within using ep over behaviours (v: V::Vault) \
+         exists trace b of V forall trace a of V \
+         { always[0,2] holds(v.l @ a = v.l @ b) }",
+    );
+    let (_, _, source, package) = analyze_pair("package-hyper-interval-hp4", files, "Within");
+    for run in [source, package] {
+        let item = run.item(0);
+        assert_eq!(run.exit, 21, "{}", run.document());
+        assert_eq!(label(&item), "unsupported", "{item}");
+        assert_eq!(
+            item["record"]["diagnostic"]["cause"],
+            "unsupported-requested-capability"
+        );
+        assert_eq!(
+            item["record"]["diagnostic"]["code"],
+            "unsupported_projection"
+        );
+        assert!(item["counterexample"].is_null());
+    }
 }
 
 /// FR-940-AC-16, AC-17: an `align skip` list is carried by the package, so a

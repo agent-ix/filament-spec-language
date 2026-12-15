@@ -3452,7 +3452,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             })?;
         use fsl_eval::simulation::model::ModelEvaluator;
         package
-            .hyper_reference_literals(&clause)
+            .hyper_reference_literals(&clause, None)
             .map_err(|_| pending("hyper-reference-bindings"))?;
         // Hyper requirements are reconstructed from the authenticated form.
         // requirement_items currently carries HP-1 rows only. Every admitted

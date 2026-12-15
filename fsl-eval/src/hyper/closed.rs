@@ -580,10 +580,16 @@ impl TupleLetters for ClosedStates<'_> {
             .map_err(LetterStop::from)
     }
 
+    #[implements("FR-173-AC-6", "FR-940-AC-17")]
     fn components_read(&self, atom: FormulaNodeId) -> Option<Vec<usize>> {
         self.clause
             .condition(atom)
             .map(|condition| condition.components().values().copied().collect())
+            .or_else(|| {
+                self.letters
+                    .package_atom_components(atom)
+                    .map(|components| components.to_vec())
+            })
     }
 }
 
@@ -803,10 +809,7 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
             let index = found.at.index();
             for node in 0..evaluator_clause.formula().nodes().len() {
                 let atom = FormulaNodeId::from_arena_index(node);
-                let Some(reads) = clause
-                    .condition(FormulaNodeId::from_arena_index(node))
-                    .map(|condition| condition.components())
-                else {
+                let Some(reads) = letters.components_read(atom) else {
                     continue;
                 };
                 match read_closed_atom(
@@ -818,7 +821,7 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
                     &mut meter,
                 ) {
                     Ok(AtomReading::Undefined(cause)) => {
-                        let components: BTreeSet<usize> = reads.values().copied().collect();
+                        let components: BTreeSet<usize> = reads.into_iter().collect();
                         return ClosedVerdict::Undefined(Box::new(ClosedUndefined {
                             position: index,
                             locus: ClosedLocus::Atom(atom),
