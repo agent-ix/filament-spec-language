@@ -3111,7 +3111,7 @@ pub struct ConformanceReplayRefusal {
 
 impl std::fmt::Display for ConformanceReplayRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{:?}/{}: {}", self.code, self.cause, self.detail)
+        write!(formatter, "{}: {}: {}", self.code, self.cause, self.detail)
     }
 }
 
@@ -4012,6 +4012,22 @@ mod tests {
         assert!(detail.contains("refuted at trace position 8"), "{detail}");
         assert!(!detail.contains('{') && !detail.contains('}'), "{detail}");
         assert!(!detail.contains("Some("), "{detail}");
+    }
+
+    #[trace("FR-991-AC-5")]
+    #[test]
+    fn refusal_display_uses_catalog_text_without_debug_syntax() {
+        let refusal = super::ConformanceReplayRefusal::invalid("replay was inconclusive", Some(7));
+        let message = refusal.to_string();
+
+        assert!(message.contains("invalid_runtime_input"), "{message}");
+        assert!(message.contains("invalid-value"), "{message}");
+        assert!(message.contains("replay was inconclusive"), "{message}");
+        assert!(
+            !message.contains('{') && !message.contains('}'),
+            "{message}"
+        );
+        assert!(!message.contains("CatalogCode"), "{message}");
     }
 
     use super::*;
