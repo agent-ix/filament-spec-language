@@ -192,6 +192,44 @@ mod tests {
     use fsl_replay::read_outcome_document;
     use ix_trace_rs::trace;
 
+    fn actual_missing_stream() -> fsl_replay::OutcomeReadError {
+        let document = serde_json::json!({
+            "format": "filament-outcome/1",
+            "operation": "prove",
+            "last_stage": "S4",
+            "category": "success",
+            "items": [{
+                "request_index": 7,
+                "category": "success",
+                "result": "proved",
+                "record": {"settled_by": "result", "result": "proved"},
+                "accounting": {"request_index": 7, "settled_by": "result"}
+            }],
+            "diagnostics": [], "artifacts": [], "result": null,
+            "registry": [], "aggregate": {"status": "complete", "gaps": []}
+        });
+        let bytes = serde_json::to_vec(&document).unwrap();
+        let grant = fsl_foundation::budget::DiagnosticGrant {
+            retained_bytes: 1_000_000,
+            scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
+            max_candidates: 1_000_000,
+        };
+        let items = [fsl_replay::DiagnosticItemContext {
+            request_index: fsl_foundation::RequestIndex::new(7),
+            applicable: true,
+            disposition_settled: false,
+        }];
+        fsl_replay::read_outcome_document_with_diagnostics(
+            &bytes,
+            fsl_replay::ReplayLimits::default(),
+            &fsl_replay::DiagnosticReadContext {
+                grant: Some(&grant),
+                items: &items,
+            },
+        )
+        .expect_err("an applicable Prove result with its stream removed is rejected")
+    }
+
     #[test]
     #[trace("FSpec-FR-833-AC-20")]
     fn a_typed_shared_analyze_refusal_keeps_the_prove_operation_and_root_members() {
@@ -296,15 +334,9 @@ mod tests {
 
     #[test]
     #[trace("FSpec-FR-833-AC-20")]
-    fn a_prove_read_error_keeps_the_typed_missing_diagnostic_stream() {
-        let error = prove_outcome_read_error(
-            fsl_replay::OutcomeReadError::Diagnostics(
-                fsl_replay::DiagnosticReadError::MissingStream(fsl_foundation::RequestIndex::new(
-                    7,
-                )),
-            ),
-            crate::Sources::default(),
-        );
+    fn a_prove_reread_keeps_missing_stream_index_and_writes_a_canonical_refusal() {
+        let read_error = actual_missing_stream();
+        let error = prove_outcome_read_error(read_error, crate::Sources::default());
         assert!(matches!(
             error.cause,
             super::super::RunCause::AnalyzeOutcomeRead(
@@ -316,6 +348,12 @@ mod tests {
             ) if index == fsl_foundation::RequestIndex::new(7)
         ));
         assert_eq!(error.cause.code(), fsl_foundation::Code::InvalidResult);
+        let document = error.outcome_document(fsl_replay::Operation::Prove);
+        let bytes = crate::outcome_format::outcome_document_bytes(&document).unwrap();
+        let read = read_outcome_document(&bytes)
+            .expect("the refused Prove document round-trips through the canonical reader");
+        assert_eq!(read.operation(), fsl_replay::Operation::Prove);
+        assert_eq!(read.category(), "refusal");
     }
 
     #[test]

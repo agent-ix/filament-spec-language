@@ -474,6 +474,15 @@ pub(super) fn settle_protocol_item(
         index,
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
     );
+    super::accounting::update(&mut accounting, |core| {
+        if let Some(constraint) = &constraint_node {
+            core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
+        }
+        if let Some(bytes) = spill {
+            core.set_spill_memory_ceiling(bytes)?;
+        }
+        Ok(())
+    });
     let (request, retained, finish) = protocol_settlement_parts(item, cancel, true);
     let mut finalizer = ProtocolSettlement {
         finish: Some(finish),
@@ -491,12 +500,6 @@ pub(super) fn settle_protocol_item(
     if let EngineReport::Protocol(record, _) = &report {
         super::accounting::update(&mut accounting, |core| {
             super::settlement::accounting::model_parameters(core, record, owner)?;
-            if let Some(constraint) = &constraint_node {
-                core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
-            }
-            if let Some(bytes) = spill {
-                core.set_spill_memory_ceiling(bytes)?;
-            }
             Ok(())
         });
     }
@@ -787,6 +790,15 @@ where
         index,
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
     );
+    super::accounting::update(&mut accounting, |core| {
+        if let Some(constraint) = &constraint_node {
+            core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
+        }
+        if let Some(bytes) = spill {
+            core.set_spill_memory_ceiling(bytes)?;
+        }
+        Ok(())
+    });
     let mut finalizer = NativeProtocolSettlement {
         finish: Some(finish),
         owner,
@@ -816,21 +828,6 @@ where
     let settled = &mut record.0;
     if finalizer.accounting_handed_off {
         *settled.accounting = accounting;
-    } else if matches!(settled.accounting.as_ref(), Ok(current)
-        if current.settled_by()
-            == fsl_replay::outcome::accounting::AccountingSettlement::Result)
-    {
-        // These exits precede search; ordinary analyzer accounting already
-        // ran before H, so add only the request's remaining accounting fields.
-        super::accounting::update(settled.accounting.as_mut(), |core| {
-            if let Some(constraint) = &constraint_node {
-                core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
-            }
-            if let Some(bytes) = spill {
-                core.set_spill_memory_ceiling(bytes)?;
-            }
-            Ok(())
-        });
     }
     Ok(record)
 }
@@ -866,7 +863,7 @@ where
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         over: Option<ObjectReference>,
-        accounting: Option<
+        mut accounting: Option<
             &mut Result<
                 fsl_replay::outcome::accounting::ItemAccounting,
                 fsl_replay::outcome::accounting::AccountingError,
@@ -879,6 +876,14 @@ where
             .expect("native protocol main settlement runs once")(
             result, over, self.owner
         )?;
+        if let Some(accounting) = accounting.as_deref_mut() {
+            if let EngineReport::Protocol(model, _) = &report {
+                super::accounting::update(accounting, |core| {
+                    super::settlement::accounting::model_parameters(core, model, self.owner)?;
+                    Ok(())
+                });
+            }
+        }
         let report = self
             .transform
             .take()

@@ -1695,6 +1695,10 @@ pub struct AnalyzeOutcome {
         std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     /// The per-item outcomes.
     pub records: Vec<TerminalRecord>,
+    /// Native protocol items admitted before H, keyed by their request index.
+    /// The document writer consumes these instead of charging them a second time.
+    pub(crate) precomputed_outcomes:
+        std::collections::BTreeMap<RequestIndex, Result<OutcomeItem, OutcomeItemError>>,
     /// Actual dispatch and settlement facts before terminal record projection.
     pub(crate) diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     /// Exactly the counterexamples whose native replay reproduced a refutation.
@@ -2842,10 +2846,11 @@ impl AnalyzeOutcome {
         for detail in &self.details {
             details.entry(detail.request_index).or_insert(detail);
         }
-        analyze_document_routed_with_conformance(
+        analyze_document_routed_with_precomputed(
             &mut self.records,
             &self.counterexamples,
             &std::collections::BTreeMap::new(),
+            &mut self.precomputed_outcomes,
             conformance,
             &self.shared_recording_outputs,
             &self.item_diagnostics,
@@ -2926,6 +2931,40 @@ fn analyze_document_routed_with_conformance<'a>(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    conformance: std::collections::BTreeMap<
+        RequestIndex,
+        fsl_replay::outcome::ProtocolConformanceOutput,
+    >,
+    shared_recording_outputs: &std::collections::BTreeMap<
+        RequestIndex,
+        fsl_replay::outcome::SharedRecordingOutput,
+    >,
+    item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
+    detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<OutcomeDocument, OutcomeItemError> {
+    analyze_document_routed_with_precomputed(
+        records,
+        counterexamples,
+        routes,
+        &mut std::collections::BTreeMap::new(),
+        conformance,
+        shared_recording_outputs,
+        item_diagnostics,
+        detail_at,
+        output_admission,
+    )
+}
+
+#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
+fn analyze_document_routed_with_precomputed<'a>(
+    records: &mut [TerminalRecord],
+    counterexamples: &[ItemCounterexample],
+    routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    precomputed_outcomes: &mut std::collections::BTreeMap<
+        RequestIndex,
+        Result<OutcomeItem, OutcomeItemError>,
+    >,
     mut conformance: std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::ProtocolConformanceOutput,
@@ -2943,8 +2982,11 @@ fn analyze_document_routed_with_conformance<'a>(
     let mut items = Vec::with_capacity(records.len());
     let mut stage = OutcomeStage::S4;
     for record in records.iter_mut() {
-        let item = analyze_item(record, counterexamples, output_admission)?;
         let index = record.request_index();
+        let item = match precomputed_outcomes.remove(&index) {
+            Some(item) => item?,
+            None => analyze_item(record, counterexamples, output_admission)?,
+        };
         let item = match (
             shared_recording_outputs.get(&index),
             conformance.remove(&index),
@@ -5500,10 +5542,29 @@ pub(crate) fn split_records_over_retaining(
     Vec<ItemCounterexample>,
     Vec<RecordingSettlement>,
 ) {
+    let (terminals, counterexamples, recording_settlements, _) =
+        split_records_over_retaining_with_precomputed(records, package);
+    (terminals, counterexamples, recording_settlements)
+}
+
+#[implements("FR-621-AC-42")]
+pub(crate) fn split_records_over_retaining_with_precomputed(
+    records: Vec<AnalyzeRecord>,
+    package: Option<&CheckedPackage>,
+) -> (
+    Vec<TerminalRecord>,
+    Vec<ItemCounterexample>,
+    Vec<RecordingSettlement>,
+    std::collections::BTreeMap<RequestIndex, Result<OutcomeItem, OutcomeItemError>>,
+) {
     let mut terminals = Vec::with_capacity(records.len());
     let mut counterexamples = Vec::new();
     let mut recording_settlements = Vec::new();
+    let mut precomputed_outcomes = std::collections::BTreeMap::new();
     for mut record in records {
+        if let Some(outcome) = record.precomputed_outcome.take() {
+            precomputed_outcomes.insert(record.request_index, outcome);
+        }
         if let Some(graph) = record.state_graph.take() {
             let (terminal, retained) = into_terminal_with_recording(record);
             recording_settlements.extend(retained);
@@ -5551,7 +5612,12 @@ pub(crate) fn split_records_over_retaining(
         }
         terminals.push(terminal);
     }
-    (terminals, counterexamples, recording_settlements)
+    (
+        terminals,
+        counterexamples,
+        recording_settlements,
+        precomputed_outcomes,
+    )
 }
 
 fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {

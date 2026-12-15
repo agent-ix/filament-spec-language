@@ -80,9 +80,11 @@ pub(super) use native_protocol_record::{
     consume_unprepared_protocol, finish_native_protocol_record,
 };
 
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub use native_protocol_record::NativeProtocolRecord;
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub use native_protocol_record::{
     try_project_native_protocol_record, try_record_native_protocol_record,
     NativeCauseProtocolRecord, RecordedProtocolRecord,

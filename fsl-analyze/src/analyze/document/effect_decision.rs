@@ -774,6 +774,7 @@ impl SettledRun {
                     producer: None,
                     disposed: true,
                     smt_cross_check_disagreement: None,
+                    diagnostic_item_level: true,
                 },
                 Some(&mut self.output_admission),
             )?;

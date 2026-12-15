@@ -19,6 +19,7 @@ use super::super::{AnalyzeRecord, ProtocolDiagnosticSource};
 /// The original raw record, its pre-H main outcome, its previous diagnostic
 /// field and its original unused consuming output reservation, all by move.
 /// This alias adds no semantic result or warning list.
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub type NativeProtocolRecord = (
     AnalyzeRecord<TerminalRecord<OwnedDiagnosticStream<DiagnosticWhere>>>,
     Option<Result<OutcomeItem, OutcomeItemError>>,
@@ -28,6 +29,7 @@ pub type NativeProtocolRecord = (
 
 /// The same native record after its cause codec succeeds. Endpoints and stop
 /// remain in the original shared native stream; no Recorded storage is implied.
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub type NativeCauseProtocolRecord = (
     AnalyzeRecord<
         TerminalRecord<
@@ -44,6 +46,7 @@ pub type NativeCauseProtocolRecord = (
 
 /// The same record after its original inline/shared output owner accepts it.
 /// The original unused token, if any, remains in the tuple; it is never reused.
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub type RecordedProtocolRecord = (
     AnalyzeRecord<TerminalRecord>,
     Option<Result<OutcomeItem, OutcomeItemError>>,
@@ -68,6 +71,7 @@ pub type RecordedProtocolRecord = (
     "FSpec-FR-331-AC-79",
     "FSpec-FR-331-AC-80"
 )]
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub fn try_project_native_protocol_record(
     original: NativeProtocolRecord,
 ) -> Result<NativeCauseProtocolRecord, NativeProtocolRecord> {
@@ -106,6 +110,7 @@ pub fn try_project_native_protocol_record(
     "FSpec-FR-331-AC-79",
     "FSpec-FR-331-AC-80"
 )]
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub fn try_record_native_protocol_record(
     original: NativeCauseProtocolRecord,
 ) -> Result<RecordedProtocolRecord, NativeCauseProtocolRecord> {
@@ -202,7 +207,8 @@ pub(in crate::analyze) fn finish_native_protocol_record(
                     .and_then(TerminalRecord::load_buffering_diagnostics)
                     .is_some_and(|stream| match stream {
                         fsl_foundation::budget::DiagnosticWarningStream::Complete {
-                            warnings, ..
+                            warnings,
+                            ..
                         } => warnings.is_empty(),
                         fsl_foundation::budget::DiagnosticWarningStream::Incomplete {
                             warnings,
@@ -216,7 +222,9 @@ pub(in crate::analyze) fn finish_native_protocol_record(
                     (false, false, false) => "stream-needs-shared-storage",
                     (false, _, true) => "canonical-recording-refusal",
                 };
-                return Err(super::super::AnalyzeRefusal::NativeProtocolDiagnostic(reason));
+                return Err(super::super::AnalyzeRefusal::NativeProtocolDiagnostic(
+                    reason,
+                ));
             }
         };
     let mut record = match record.try_map_terminal(|terminal| {
@@ -225,7 +233,27 @@ pub(in crate::analyze) fn finish_native_protocol_record(
         Ok(record) => record,
         Err((_, never)) => match never {},
     };
-    record.precomputed_outcome = outcome;
+    let precomputed_outcome = match outcome {
+        Some(Ok(item)) => {
+            if record.reference_output_error.is_some() {
+                record.precomputed_outcome = Some(Ok(item));
+                return Ok(record);
+            }
+            let mut moved = None;
+            record = match record.try_map_terminal(|terminal| {
+                let (terminal, item, _) =
+                    fsl_replay::outcome::move_load_buffering_diagnostics_to_outcome(*terminal, item);
+                moved = Some(item);
+                Ok::<_, (Box<TerminalRecord>, core::convert::Infallible)>(Box::new(terminal))
+            }) {
+                Ok(record) => record,
+                Err((_, never)) => match never {},
+            };
+            moved.map(Ok)
+        }
+        outcome => outcome,
+    };
+    record.precomputed_outcome = precomputed_outcome;
     Ok(record)
 }
 

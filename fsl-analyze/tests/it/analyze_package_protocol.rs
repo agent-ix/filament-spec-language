@@ -4232,13 +4232,19 @@ fn prove_reads_native_diagnostics_on_route(route: &str) {
     let item = &result.outcome.items()[0];
     assert_eq!(item["record"]["settled_by"], "result");
     assert!(result.outcome.accounting(0).is_some());
-    assert!(
-        item["record"].get("load_buffering_diagnostics").is_some(),
-        "the canonical result record retains its native diagnostic stream"
-    );
-    let stream: fsl_replay::RecordedDiagnosticStream =
-        serde_json::from_value(item["record"]["load_buffering_diagnostics"].clone())
-            .expect("the canonical record holds the native diagnostic stream");
+    let stream_value = if route == "package" {
+        assert!(item.get("load_buffering_diagnostics").is_none());
+        &item["record"]["load_buffering_diagnostics"]
+    } else {
+        assert!(
+            item.get("load_buffering_diagnostics").is_some(),
+            "source diagnostic stream must travel with the returned outcome item: {item}"
+        );
+        assert!(item["record"].get("load_buffering_diagnostics").is_none());
+        &item["load_buffering_diagnostics"]
+    };
+    let stream: fsl_replay::RecordedDiagnosticStream = serde_json::from_value(stream_value.clone())
+        .expect("the returned item holds the native diagnostic stream");
     let DiagnosticWarningStream::Incomplete {
         warnings, cause, ..
     } = stream.native()
@@ -4286,6 +4292,109 @@ fn prove_reads_native_diagnostics_on_route(route: &str) {
     ));
 }
 
+/// FR-226: two applicable request items read one request-owned diagnostic
+/// arena. Both use SB::Both, so this does not cover a distinct endpoint-free
+/// model selection.
+#[trace("FR-226-AC-13", "FSpec-FR-331-AC-81")]
+#[test]
+fn source_protocol_items_read_cumulative_diagnostics_from_one_request_arena() {
+    use fsl_foundation::budget::{DiagnosticGrant, DiagnosticWarningStream};
+    use fsl_replay::{DiagnosticItemContext, DiagnosticReadContext, ReplayLimits};
+
+    // Keep the source producer at the normal bounded work grant; package
+    // input admission remains under its independent QSL-4723 work bound.
+    const SOURCE_DIAGNOSTIC_WORK_LIMIT: u64 = 1_000_000;
+    let ws = Workspace::new("native-diagnostic-shared-items");
+    let body = sb_unit(&sb_run("", "release", "acquire"));
+    let mut extra = request_extra(json!([
+        {"claim": "NoBothZero"},
+        {"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}
+    ]));
+    extra["memory"][0]["model"] = json!("ra");
+    let grant = DiagnosticGrant {
+        retained_bytes: 1_500_000,
+        scalar_limits: fsl_replay::spine::default_accounting(SOURCE_DIAGNOSTIC_WORK_LIMIT),
+        max_candidates: 1_000_000,
+    };
+    extra["diagnostics"] = json!({"load_buffering": grant});
+    let path = litmus_request(&ws, &body, extra);
+    let run = analyze(&path);
+    assert_eq!(run.exit, 10, "{}", run.document());
+    let items = run.document()["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 2);
+    let mut usages = Vec::new();
+    let mut incomplete_count = 0;
+    for (index, item) in items.iter().enumerate() {
+        assert_eq!(
+            label(item),
+            if index == 0 { "refuted" } else { "proved" },
+            "{item}"
+        );
+        assert_eq!(item["record"]["settled_by"], "result");
+        assert!(item.get("accounting").is_some());
+        let stream: fsl_replay::RecordedDiagnosticStream =
+            serde_json::from_value(item["load_buffering_diagnostics"].clone())
+                .expect("the real applicable item retains its diagnostic stream");
+        let usage = match stream.native() {
+            DiagnosticWarningStream::Complete { warnings, usage } => {
+                assert!(warnings.is_empty());
+                *usage
+            }
+            DiagnosticWarningStream::Incomplete {
+                warnings,
+                cause,
+                usage,
+            } => {
+                incomplete_count += 1;
+                assert!(warnings.is_empty());
+                let encoded = serde_json::to_value(cause).expect("typed accounting cause");
+                assert_eq!(encoded["type"], "accounting", "{encoded}");
+                assert_eq!(encoded["limit"], "work_units", "{encoded}");
+                assert_eq!(encoded["value"], SOURCE_DIAGNOSTIC_WORK_LIMIT.to_string());
+                assert_eq!(encoded["setting"], "accounting.work_units", "{encoded}");
+                assert_eq!(encoded["charge_point"], "graph.edge", "{encoded}");
+                assert_eq!(
+                    encoded["consumed"].as_str().and_then(|value| value.parse::<u64>().ok()),
+                    Some(usage.work_units),
+                    "typed cause and usage share the actual cumulative snapshot: {item}"
+                );
+                *usage
+            }
+        };
+        usages.push(usage);
+    }
+    assert!(
+        incomplete_count > 0,
+        "the bounded source stream records an actual typed stop"
+    );
+    assert!(usages[0].work_units > 0 || usages[0].retained_bytes > 0);
+    // The later item's incomplete snapshot still reports cumulative request
+    // usage. No endpoint-empty second-item claim is made here.
+    assert!(
+        usages[1].work_units >= usages[0].work_units
+            && usages[1].retained_bytes >= usages[0].retained_bytes,
+        "second item retains cumulative usage: first={:?}, second={:?}",
+        usages[0],
+        usages[1]
+    );
+    assert!(usages[1].work_units <= SOURCE_DIAGNOSTIC_WORK_LIMIT);
+    assert!(usages[1].retained_bytes <= 1_500_000);
+    let contexts = [0_usize, 1].map(|index| DiagnosticItemContext {
+        request_index: fsl_replay::RequestIndex::new(index),
+        applicable: true,
+        disposition_settled: false,
+    });
+    fsl_replay::read_outcome_document_with_diagnostics(
+        &run.stdout,
+        ReplayLimits::default(),
+        &DiagnosticReadContext {
+            grant: Some(&grant),
+            items: &contexts,
+        },
+    )
+    .expect("the actual reader accepts both applicable native streams");
+}
+
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-520-AC-12")]
 #[test]
 fn source_records_a_complete_ra_stream_when_there_are_no_endpoints() {
@@ -4309,9 +4418,11 @@ fn source_records_a_complete_ra_stream_when_there_are_no_endpoints() {
     assert_eq!(label(&item), "proved", "{item}");
     assert_eq!(item["record"]["settled_by"], "result", "{item}");
     let stream = serde_json::from_value::<fsl_replay::RecordedDiagnosticStream>(
-        item["record"]["load_buffering_diagnostics"].clone(),
+        item["load_buffering_diagnostics"].clone(),
     )
-    .unwrap_or_else(|error| panic!("the native RA result records its stream: {error}: {item}"));
+    .unwrap_or_else(|error| {
+        panic!("the native RA result item retains its stream: {error}: {item}")
+    });
     let fsl_foundation::budget::DiagnosticWarningStream::Complete { warnings, usage } =
         stream.native()
     else {
@@ -4350,9 +4461,11 @@ fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() 
         assert_eq!(label(&item), "proved", "{item}");
         assert_eq!(item["record"]["settled_by"], "result", "{item}");
         let stream = serde_json::from_value::<fsl_replay::RecordedDiagnosticStream>(
-            item["record"]["load_buffering_diagnostics"].clone(),
+            item["load_buffering_diagnostics"].clone(),
         )
-        .unwrap_or_else(|error| panic!("the native RA result records its stream: {error}: {item}"));
+        .unwrap_or_else(|error| {
+            panic!("the native RA result item retains its stream: {error}: {item}")
+        });
         let fsl_foundation::budget::DiagnosticWarningStream::Complete { warnings, usage } =
             stream.native()
         else {

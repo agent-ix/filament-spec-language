@@ -65,16 +65,56 @@ mod composition_authoring_tests;
 #[cfg(test)]
 mod outcome_read_tests {
     use super::*;
+    use fsl_foundation::budget::DiagnosticGrant;
     use fsl_foundation::RequestIndex;
-    use fsl_replay::{DiagnosticReadError, OutcomeReadError};
+    use fsl_replay::{
+        DiagnosticItemContext, DiagnosticReadContext, DiagnosticReadError, OutcomeReadError,
+        ReplayLimits,
+    };
     use ix_trace_rs::trace;
+
+    fn actual_missing_stream() -> OutcomeReadError {
+        let document = serde_json::json!({
+            "format": "filament-outcome/1",
+            "operation": "analyze",
+            "last_stage": "S4",
+            "category": "success",
+            "items": [{
+                "request_index": 4,
+                "category": "success",
+                "result": "proved",
+                "record": {"settled_by": "result", "result": "proved"},
+                "accounting": {"request_index": 4, "settled_by": "result"}
+            }],
+            "diagnostics": [], "artifacts": [], "result": null,
+            "registry": [], "aggregate": {"status": "complete", "gaps": []}
+        });
+        let bytes = serde_json::to_vec(&document).unwrap();
+        let grant = DiagnosticGrant {
+            retained_bytes: 1_000_000,
+            scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
+            max_candidates: 1_000_000,
+        };
+        let items = [DiagnosticItemContext {
+            request_index: RequestIndex::new(4),
+            applicable: true,
+            disposition_settled: false,
+        }];
+        fsl_replay::read_outcome_document_with_diagnostics(
+            &bytes,
+            ReplayLimits::default(),
+            &DiagnosticReadContext {
+                grant: Some(&grant),
+                items: &items,
+            },
+        )
+        .expect_err("an applicable native result with its stream removed is rejected")
+    }
 
     #[test]
     #[trace("FSpec-FR-833-AC-20")]
-    fn normalize_keeps_the_typed_missing_diagnostic_stream_error() {
-        let error = outcome_read_error(OutcomeReadError::Diagnostics(
-            DiagnosticReadError::MissingStream(RequestIndex::new(4)),
-        ));
+    fn normalize_keeps_the_typed_missing_stream_from_an_applicable_result() {
+        let error = outcome_read_error(actual_missing_stream());
         assert!(matches!(
             error,
             fsl_analyze::analyze::document::AnalyzeDocumentError::OutcomeRead(
