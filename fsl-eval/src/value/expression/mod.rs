@@ -88,7 +88,7 @@ pub(crate) use evaluate::reader_source::{
     package_constraint_reads, package_guard_reads, package_node_reads, package_operation_footprint,
     package_slot_reads, package_term_reads, ProjectedClause,
 };
-use evaluate::{Machine, ReferenceOrigins};
+use evaluate::{Machine, PreObservation, ReferenceOrigins};
 use filament_checked::model::hyper::StepRead;
 use filament_eval::{Registry, SessionLimits};
 use filament_exact::{FieldValue, Meter, NodeKey, Outcome, Value, ValueType};
@@ -450,8 +450,7 @@ pub fn evaluate_terminal_predicate(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -480,8 +479,7 @@ pub fn evaluate_refinement_row(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -510,8 +508,7 @@ pub fn evaluate_history_update(
         package.checked(),
         Some(package.clock_declaration_table()),
         post,
-        Some(pre),
-        Some(&reads),
+        PreObservation { pre_objects: Some(pre), reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -796,8 +793,7 @@ fn evaluate_checked_state_predicate(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     );
@@ -881,8 +877,7 @@ pub fn evaluate_operation_contract<
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        pre,
-        reads.as_ref(),
+        PreObservation { pre_objects: pre, reads: reads.as_ref() },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -1051,8 +1046,7 @@ fn evaluate_state_clause_frame_diagnostic_using<
         package.checked(),
         Some(package.clock_declaration_table()),
         &current.borrow().environment,
-        pre,
-        Some(clause.read_observations()),
+        PreObservation { pre_objects: pre, reads: Some(clause.read_observations()) },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -1190,8 +1184,7 @@ fn evaluate_operation_contract_frame_diagnostic_using<
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        pre,
-        reads,
+        PreObservation { pre_objects: pre, reads },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -1245,8 +1238,7 @@ pub(crate) fn evaluate_activation_guard_with_reference_bindings(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     );
@@ -1344,8 +1336,7 @@ pub(crate) fn evaluate_model_holds_at_claim(
         package.checked(),
         Some(package.clock_declaration_table()),
         objects,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -1460,8 +1451,7 @@ pub(crate) fn evaluate_model_guard_at_claim(
         package.checked(),
         Some(package.clock_declaration_table()),
         objects,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -1691,8 +1681,7 @@ pub(crate) fn evaluate_capture_with_reference_bindings(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     );
@@ -1747,8 +1736,7 @@ pub(crate) fn evaluate_activation_guard_at_absent_key_with_reference_bindings(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     );
@@ -1803,8 +1791,7 @@ pub(crate) fn evaluate_state_predicate_at_absent_key_with_reference_bindings(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     );
@@ -1843,8 +1830,7 @@ pub fn evaluate_protocol_slot(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -1885,8 +1871,7 @@ pub(crate) fn evaluate_protocol_slot_native_frame(
         package.checked(),
         Some(package.clock_declaration_table()),
         current,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -2070,8 +2055,7 @@ fn evaluate_protocol_slot_diagnostic_using(
             package.checked(),
             Some(package.clock_declaration_table()),
             current,
-            None,
-            Some(&reads),
+            PreObservation { pre_objects: None, reads: Some(&reads) },
             meter,
             package.checked().dispatch_tables(),
         )
@@ -2159,8 +2143,7 @@ pub fn evaluate_plan_node(
         package.checked(),
         Some(package.clock_declaration_table()),
         &objects,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
     )
@@ -4416,8 +4399,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
                     self.checked(),
                     Some(self.clock_declaration_table()),
                     current,
-                    None,
-                    Some(&no_reads),
+                    PreObservation { pre_objects: None, reads: Some(&no_reads) },
                     meter,
                     self.checked().dispatch_tables(),
                 )
@@ -4516,8 +4498,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked(),
             Some(self.clock_declaration_table()),
             objects,
-            None,
-            Some(&reads),
+            PreObservation { pre_objects: None, reads: Some(&reads) },
             meter,
             self.checked().dispatch_tables(),
         )
@@ -4626,8 +4607,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self.checked(),
             Some(self.clock_declaration_table()),
             objects,
-            None,
-            Some(&reads),
+            PreObservation { pre_objects: None, reads: Some(&reads) },
             meter,
             self.checked().dispatch_tables(),
         )
@@ -4919,8 +4899,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             graph,
             Some(self.clock_declaration_table()),
             setup.current,
-            setup.pre,
-            Some(&reads),
+            PreObservation { pre_objects: setup.pre, reads: Some(&reads) },
             meter,
             graph.dispatch_tables(),
         )
@@ -5009,8 +4988,7 @@ pub(crate) fn source_post_targets(
                         graph,
                         Some(package.clock_declaration_table()),
                         setup.current,
-                        setup.pre,
-                        Some(&reads),
+                        PreObservation { pre_objects: setup.pre, reads: Some(&reads) },
                         meter,
                         graph.dispatch_tables(),
                     )

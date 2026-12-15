@@ -93,8 +93,7 @@ protocol Frames using p over (c: M::Cell) on origin {
                     package.checked(),
                     Some(package.clock_declaration_table()),
                     &objects,
-                    None,
-                    Some(&reads),
+                    PreObservation { pre_objects: None, reads: Some(&reads) },
                     meter,
                     package.checked().dispatch_tables(),
                 )
@@ -230,8 +229,7 @@ fn private_diagnostic_decimal_keeps_native_value_and_ordinary_loss_log() {
         package.checked(),
         Some(package.clock_declaration_table()),
         &objects,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         &mut diagnostic_meter,
         package.checked().dispatch_tables(),
     )
@@ -319,8 +317,7 @@ fn a_disabled_private_loss_log_does_not_call_the_native_loss_copy() {
         package.checked(),
         Some(package.clock_declaration_table()),
         &objects,
-        None,
-        Some(&reads),
+        PreObservation { pre_objects: None, reads: Some(&reads) },
         &mut meter,
         package.checked().dispatch_tables(),
     );
