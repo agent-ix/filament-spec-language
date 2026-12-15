@@ -54,11 +54,39 @@ fn finite_replay_fault() -> EngineReport {
 /// Settle an engine fault through analyzer refusal vocabulary.
 #[implements("FSpec-FR-785-AC-2")]
 #[implements("FR-1051-AC-43")]
+#[implements("FR-941-AC-14", "FR-941-AC-15", "FR-941-AC-16")]
 fn finite_replay_report_fault(
     error: super::finite_replay::ReplayFault<fsl_replay::ModelCheckSettlementError>,
 ) -> EngineReport {
     use super::finite_replay::ReplayFault;
+    use fsl_eval::simulation::ExpansionLimit;
+    use fsl_replay::ModelCheckLimit;
+    let reached = |limit, value| {
+        EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
+            limit,
+            value,
+            required: None,
+        }))
+    };
     match error {
+        ReplayFault::Accounting(stop) => reached(
+            ModelCheckLimit::EvaluationMeter {
+                counter: stop.limit_kind,
+            },
+            stop.limit,
+        ),
+        ReplayFault::ExpansionLimit { limit, bound } => reached(
+            match limit {
+                ExpansionLimit::EvaluationMeter(counter) => {
+                    ModelCheckLimit::EvaluationMeter { counter }
+                }
+                ExpansionLimit::MaxCandidates => ModelCheckLimit::MaxCandidates,
+            },
+            bound,
+        ),
+        ReplayFault::Cancelled(source) => {
+            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { source }))
+        }
         ReplayFault::PackageUse(failure) => EngineReport::Refused(Refusal::ReferenceOutput(
             Box::new(fsl_replay::ReferenceOutputError::UseSource(failure)),
         )),
@@ -156,25 +184,73 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
     }
 }
 
+/// A denied or malformed trace never enters native work or requires a
+/// diagnostic grant. Preserve strict reader pointers and typed budget stops.
+#[implements(
+    "FR-941-AC-10",
+    "FR-941-AC-11",
+    "FR-941-AC-12",
+    "FR-941-AC-13",
+    "FR-941-AC-15"
+)]
+fn unread_trace_item<'a>(
+    index: RequestIndex,
+    failure: fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError,
+) -> AnalyzeItem<'a> {
+    use super::finite_replay::{FiniteReplayReport, ReplayFault};
+    AnalyzeItem::new_with_output_admission(
+        index,
+        Capability::FiniteReplay,
+        Some(DeclarationFamily::Protocol),
+        Mode::Bounded,
+        super::manifest::BACKEND_ID,
+        move |_, _, _, _, _| {
+            Ok(match failure {
+                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Defect(defect) => {
+                    EngineReport::FiniteReplay(Box::new(FiniteReplayReport::Declined {
+                        cause: defect.cause(),
+                        position: defect.position(),
+                        path: Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
+                    }))
+                }
+                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Accounting(stop) => {
+                    finite_replay_report_fault(ReplayFault::Accounting(stop))
+                }
+                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Cancelled(source) => {
+                    finite_replay_report_fault(ReplayFault::Cancelled(source))
+                }
+                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Broken => finite_replay_fault(),
+            })
+        },
+    )
+}
+
 /// Construct the analyzer item and retain document/output responsibilities
 /// in this adapter while the protocol engine replays its typed trace.
 #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
+#[implements("FR-941-AC-14", "FR-941-AC-15", "FR-941-AC-16")]
 pub(crate) fn finite_replay_item<'a>(
     index: RequestIndex,
     analysis: &crate::analyze::RunInput<'a>,
-    binding: SubjectBinding<'a>,
+    binding: &'a SubjectBinding<'a>,
     limits: AnalyzeLimits,
     provision: &'a SourceProvision,
     protocol: &'a filament_checked::model::protocol::CheckedProtocol,
-    trace: Result<super::finite_replay::SuppliedTrace, super::finite_replay::TraceDefect>,
+    trace: Result<
+        super::finite_replay::FundedTrace,
+        fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError,
+    >,
 ) -> AnalyzeItem<'a> {
+    let trace = match trace {
+        Ok(trace) => trace,
+        Err(failure) => return unread_trace_item(index, failure),
+    };
     let (package, input) = (analysis.package, &analysis.model);
     let invocation = analysis.invocation.clone();
     let source_observation = analysis.source_observation.clone();
     let input = input.clone();
     let engine_limits = finite_replay_limits(limits);
-    let diagnostics =
-        trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, protocol.name(), &[]);
+    let diagnostics = crate::analyze::diagnostics::requires_grant(&input, protocol.name(), &[]);
     AnalyzeItem::new_with_output_admission(
         index,
         Capability::FiniteReplay,
@@ -184,34 +260,22 @@ pub(crate) fn finite_replay_item<'a>(
         move |cancel, _engine, _claim, _diagnostic, output_owner| {
             let materializer = FiniteReplayMaterializer {
                 package,
-                binding: &binding,
+                binding,
                 limits: &limits,
                 provision,
                 backend: super::manifest::BACKEND_ID,
                 invocation: invocation.as_ref(),
                 source_observation: source_observation.as_ref(),
             };
-            let trace = match trace {
-                Ok(trace) => trace,
-                Err(defect) => {
-                    return Ok(EngineReport::FiniteReplay(Box::new(
-                        super::finite_replay::FiniteReplayReport::Declined {
-                            cause: defect.cause(),
-                            position: defect.position(),
-                            path: Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
-                        },
-                    )));
-                }
-            };
             let subject = super::finite_replay::ReplaySubject {
                 package,
                 input: &input,
-                binding: &binding,
+                binding,
                 limits: &engine_limits,
                 protocol,
             };
             let run = super::finite_replay::Run {
-                binding: &binding,
+                binding,
                 limits: &engine_limits,
                 protocol,
                 subject: &subject,
@@ -236,13 +300,22 @@ pub(crate) fn finite_replay_item<'a>(
 
 /// Analyzer item for finite replay over admitted package facts.
 #[implements("FR-205-AC-1", "FR-941-AC-4", "FR-941-AC-5", "FR-850-AC-2")]
-pub(crate) fn package_finite_replay_item<'a>(
+#[implements("FR-941-AC-14", "FR-941-AC-15", "FR-941-AC-16")]
+pub(crate) fn package_finite_replay_item<'a: 'b, 'b>(
     index: RequestIndex,
-    run: super::finite_replay::PackageFiniteReplay<'a>,
+    run: impl FnOnce() -> super::finite_replay::PackageFiniteReplay<'a, 'b>,
     adapter_limits: AnalyzeLimits,
     protocol: String,
-    trace: Result<super::finite_replay::SuppliedTrace, super::finite_replay::TraceDefect>,
-) -> AnalyzeItem<'a> {
+    trace: Result<
+        super::finite_replay::FundedTrace,
+        fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError,
+    >,
+) -> AnalyzeItem<'b> {
+    let trace = match trace {
+        Ok(trace) => trace,
+        Err(failure) => return unread_trace_item(index, failure),
+    };
+    let run = run();
     AnalyzeItem::new_with_output_admission(
         index,
         Capability::FiniteReplay,
@@ -253,23 +326,11 @@ pub(crate) fn package_finite_replay_item<'a>(
             let no_letters = crate::analyze::NoLetters;
             let materializer = PackageFiniteReplayMaterializer {
                 bytes: run.bytes,
-                binding: &run.binding,
+                binding: run.binding,
                 limits: &adapter_limits,
                 supply: run.supply,
                 invocation: run.invocation.as_ref(),
                 source_observation: run.source_observation.as_ref(),
-            };
-            let trace = match trace {
-                Ok(trace) => trace,
-                Err(defect) => {
-                    return Ok(EngineReport::FiniteReplay(Box::new(
-                        super::finite_replay::FiniteReplayReport::Declined {
-                            cause: defect.cause(),
-                            position: defect.position(),
-                            path: Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
-                        },
-                    )));
-                }
             };
             match super::finite_replay::package_replay_trace(
                 &run,

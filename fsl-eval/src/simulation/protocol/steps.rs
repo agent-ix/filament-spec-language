@@ -1575,6 +1575,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-7's enabledness: the join policy holds over the dispositions of
     /// the labels it awaits, a branch counting once `completed`.
     #[implements("FR-206-AC-11", "FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn join_enabled(
         &self,
         instance: &Instance,
@@ -1606,7 +1607,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .evaluator
                 .evaluate_join_predicate(function, arguments, &mut meter)
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
-            return match super::evaluation_verdict(evaluation)? {
+            return match super::evaluation_verdict(&self.model, evaluation)? {
                 ClauseEvaluationVerdict::True => Ok(true),
                 ClauseEvaluationVerdict::False => Ok(false),
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {

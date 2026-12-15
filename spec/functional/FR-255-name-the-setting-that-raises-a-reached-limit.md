@@ -920,6 +920,15 @@ evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
     stage limits and SHALL refuse a `clocks` override and an `output`
     override.
 
+17. **Finite replay setup.** Source and admitted-package finite replay
+    (FR-941) SHALL use the caller's one item meter for model admission and
+    claim binding, including admission for each instance. Each stage SHALL
+    retain the work already charged. Admission SHALL charge one
+    `accounting.work_units` unit per universe and one per key before
+    copying it. Binding SHALL charge one unit per population visited and
+    one per member type inspected for overlap. It SHALL also charge
+    membership comparisons before performing them.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -992,6 +1001,8 @@ evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
 | FR-255-AC-66 | For each native operation above, the system enforces the route's measured work and storage boundaries through its `NativeJoinBudget` alone, with no corresponding charge or size admission in the shared item `Budget`. | Test |
 | FR-255-AC-67 | When a package recording's original result is read back one unit below its measured storage need, the system reports the denial with `i2.native_join_storage`, its configured bound and a positive consumed storage count from that read-back's `NativeJoinBudget`. | Test |
 | FR-255-AC-68 | For both work and output-byte denials, the typed output failure retains the original limit, consumed count and requested amount. The diagnostic's wire `details` contain exactly `kind`, `bound`, `actual` and `setting`, with the bound and the sum of consumed and requested amounts as decimal strings. With `accounting.work_units=0`, the first one-unit charge to retain the run-end result of TC-720's verification plan leaves step `safe` `incomplete`, exit 22. Its `stage_limit_exceeded` diagnostic has cause `work-budget-exceeded` and details `{"kind":"work-budget-exceeded","bound":"0","actual":"1","setting":"accounting.work_units"}`. | Test (TC-720) |
+| FR-255-AC-69 | Given an admitted model with a population whose first member type must be checked for overlap, finite replay claim binding under `accounting.work_units=1` charges the population visit and refuses the first member inspection, naming `accounting.work_units`, bound 1 and attempted count 2. | Test |
+| FR-255-AC-70 | With one universe of at least three keys and `accounting.work_units=3`, finite replay model admission charges the universe and the first two keys. It refuses the third key before copying it, naming `accounting.work_units`, bound 3 and attempted count 4. | Test |
 
 ## Status
 
