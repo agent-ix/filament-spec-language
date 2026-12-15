@@ -449,7 +449,7 @@ fn both_strict_reader_decisions_remain_observational_after_extraction() {
     .expect("legitimate first-party stored observation");
     let analyze = read_analyze_record(
         &serde_json::json!({
-            "backend": "en-1", "result": "refuted", "cause": null,
+            "backend": "en-1", "result": "refuted", "cause": null, "settled_by": "result",
         }),
         4,
         "temporal-satisfaction",
