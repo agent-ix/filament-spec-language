@@ -11,6 +11,8 @@ use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
 
 use super::*;
 
+mod admission;
+
 struct RefuseItems;
 impl Negotiate for RefuseItems {
     fn negotiate(
