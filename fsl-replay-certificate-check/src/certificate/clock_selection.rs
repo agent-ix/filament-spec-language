@@ -283,7 +283,9 @@ mod tests {
     use filament_exact::{Cancel, Origin, Role};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::simulation::model::PackageModelInput;
-    use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
+    use fsl_package_base::{EmitLimits, V2ReadLimits};
+    use fsl_package_read::bare::{BarePackage, BareSupply};
+    use fsl_package_write::EmitRequest;
     use ix_trace_rs::trace;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
@@ -311,10 +313,10 @@ mod tests {
                     .checker_record()
                     .temporal_clause_facts_of(node)
                     .expect("the source declaration span");
-                fsl_package::temporal_clock_selection(
+                fsl_package_write::temporal_clock_selection(
                     world.package().checker_record().source().clone(),
                     facts.span(),
-                    fsl_package::ClockConfiguration::EventPosition {
+                    filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "events".into(),
                     },
                 )
@@ -323,7 +325,8 @@ mod tests {
         assert_eq!(source_rows.len(), 2);
         let mut request = EmitRequest::new(EmitLimits::fixture());
         request.temporal_selections = Some(&source_rows);
-        let emission = fsl_package::emit(world.package(), &request).expect("the configured source");
+        let emission =
+            fsl_package_write::emit(world.package(), &request).expect("the configured source");
         let original: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).expect("the emitted package");
         let authorities = ["clock-owner-a", "clock-owner-b"];
@@ -366,13 +369,16 @@ mod tests {
             }
             let bytes = serde_json::to_vec(&wire).unwrap();
             let limits = V2ReadLimits::fixture();
-            let admitted =
-                fsl_package::admit_checked_package(&bytes, world.package_provision(), limits)
-                    .expect("both exact same-kind selections are legitimate package input");
+            let admitted = fsl_package_read::internal::package_admission::admit_checked_package(
+                &bytes,
+                world.package_provision(),
+                limits,
+            )
+            .expect("both exact same-kind selections are legitimate package input");
             let mut budget = limits.native_join_budget();
             // These unchanged model/object/field identities come from the
             // shared owner; no source-body equality is asserted for the wire variant.
-            let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+            let identities = fsl_package_read::identity_rows(&emission, &admitted, &mut budget)
                 .expect("the unchanged model identities");
             let bare = BarePackage::new(&admitted)
                 .with_supply(
@@ -407,7 +413,7 @@ mod tests {
                     .unwrap();
                 let claim = OccurrenceKey::new(
                     bare.node_key(&named.declaration).unwrap(),
-                    Origin::new(Role::Claim, named.occurrence),
+                    Origin::new(Role::new("claim"), named.occurrence),
                 );
                 let clause = input
                     .temporal_run_clause(&claim, 100_000)
