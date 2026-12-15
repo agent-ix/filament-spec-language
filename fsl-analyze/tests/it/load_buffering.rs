@@ -1356,6 +1356,55 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    acquire_application_cases(|case, expected| {
+        assert_source_and_package_shapes(case, Ra, expected, &mut output_admission);
+    });
+}
+
+/// This TC-671 fixture keeps the backing store to Z last. Its footprint determines
+/// whether the intervening no-write RMW is an acquire load on shared storage.
+#[test]
+fn source_acquire_application_clears_pending_only_when_admitted() {
+    use fsl_foundation::budget::DiagnosticWarningStream;
+
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let selected = selection(Ra);
+    acquire_application_cases(|case, expected| {
+        let (terminal, _, applicable) = case.diagnostic_terminal_with_limits(
+            || case.subject(&selected),
+            1_000_000_000_000,
+            1_073_741_824,
+            &mut output_admission,
+        );
+        assert!(applicable);
+        let stream = terminal
+            .load_buffering_diagnostics()
+            .expect("RA diagnostics");
+        let DiagnosticWarningStream::Complete { warnings, .. } = stream.native() else {
+            panic!("the source diagnostic frontier must complete");
+        };
+        let accesses = case.accesses(&selected);
+        let transition = |node: &str| {
+            let attempt = accesses.attempt(&format!("Both/t/T/{node}")).unwrap();
+            let [instance] = attempt.instances.as_slice() else {
+                panic!("one enabled application of {node}");
+            };
+            instance.transition.clone()
+        };
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(load, store)| RecordWarning::LoadBufferingShape {
+                load: transition(load),
+                store: transition(store),
+            })
+            .collect();
+        assert_native_warnings(warnings, &expected, &mut output_admission);
+    });
+}
+
+fn acquire_application_cases(mut check: impl FnMut(&Case, &[(&str, &str)])) {
     use filament_checked::model::protocol::AccessClass;
     use fsl_eval::simulation::protocol::InstanceAccess;
 
@@ -1389,7 +1438,7 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
         } else {
             &[("Lx", "Sy")][..]
         };
-        assert_source_and_package_shapes(&case, Ra, expected, &mut output_admission);
+        check(&case, expected);
     }
 }
 
