@@ -166,7 +166,7 @@ impl OutcomeAccounting {
     }
 
     #[doc(hidden)]
-    pub fn from_terminal(record: &TerminalRecord) -> Self {
+    pub fn from_terminal<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>) -> Self {
         Self {
             core: ItemAccounting::from_terminal(record).map(Some),
             original_recording: None,

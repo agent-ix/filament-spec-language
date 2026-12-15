@@ -1571,7 +1571,7 @@ struct UnsupportedSelection {
 
 impl OutcomeItemRecord {
     #[implements("FR-286-AC-3", "FR-990-AC-20", "FR-621-AC-42")]
-    fn from_terminal(record: &TerminalRecord, diagnostic: Option<ItemDiagnostic>) -> Self {
+    fn from_terminal<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>, diagnostic: Option<ItemDiagnostic>) -> Self {
         let settled_by = if record.settled_by_disposition() {
             accounting::AccountingSettlement::Disposition
         } else {
