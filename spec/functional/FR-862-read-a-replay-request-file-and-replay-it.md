@@ -134,7 +134,9 @@ poll that same token through tasks and rows.
 
 Witness conversion SHALL preserve all original scalar, exact, reference,
 quantity, optional, record-slot, tuple, union and collection forms, original
-graph lookup and declaration-before-child refusal order. For complex forms,
+graph lookup and tuple/union declaration-before-child refusal order. Record
+declarations and quantity units SHALL retain their existing resolution at
+`Finish`, after their children. For complex forms,
 the native converted bytes SHALL be bounded by the passed replay byte ceiling
 before native witness admission; native read/write SHALL use that ceiling
 rather than `u64::MAX`. Native canonical collection checks SHALL remain
@@ -145,8 +147,16 @@ constructors.
 
 `ReplayLeafReadError` SHALL retain the exact caller pointer and one original
 typed payload: `RequestDefect`, `BoundExceeded` naming `replay.input_bytes`,
-or `CancelCause`. A nested defect SHALL retain its original nested pointer
-within `RequestDefect`. The readers SHALL return no partial native value and
+or `CancelCause`. The original task traversal SHALL carry a nested JSON path
+through `Read`, `Parsed` and `Finish` to each defect construction, extending
+member/index paths with JSON Pointer escaping. The outer error SHALL retain the
+exact caller pointer while its `RequestDefect` names the failing nested
+position. For caller pointer `/assignments/2/value`, a valid tuple declaration
+and valid first component followed by a second component with unknown `kind`
+SHALL produce inner pointer `/assignments/2/value/components/1`. A tuple/union
+with both a bad declaration and a malformed child SHALL report the declaration
+lookup defect at its `/declaration` pointer before inspecting the child. The
+readers SHALL return no partial native value and
 perform no message parsing, default-fault substitution, request accounting
 replacement or new budget-family admission.
 
@@ -166,7 +176,7 @@ replacement or new budget-family admission.
 | FR-862-AC-10 | Each public raw leaf reader accepts the exact raw byte ceiling and refuses one byte below with its original `BoundExceeded` naming `replay.input_bytes` and exact caller pointer, before duplicate-free parsing or conversion. A pre-cancelled token returns its original cause and no value. | Test |
 | FR-862-AC-11 | A complex corpus witness whose converted native encoding fits exactly is admitted; one byte below its converted encoding size refuses with the original replay byte-bound payload, even when raw bytes fit. Native conversion/read/write use the passed ceiling. | Test |
 | FR-862-AC-12 | Cancellation deterministically triggered during nested witness tasks or domain rows returns the same token's original cause and exact caller pointer, with no partial witness or domain. | Test |
-| FR-862-AC-13 | A malformed nested witness retains the original nested `RequestDefect` pointer; a tuple or union with both an invalid declaration reference and an invalid child reports the declaration lookup defect first. Duplicate JSON members retain the original reader defect. | Test |
+| FR-862-AC-13 | At caller pointer `/assignments/2/value`, a tuple with valid declaration and valid first component but unknown `kind` in component 1 returns outer pointer `/assignments/2/value` and inner `RequestDefect.pointer()` `/assignments/2/value/components/1`. The original task traversal carries escaped member/index paths to defect construction. A tuple or union with both an invalid declaration reference and malformed child reports the declaration lookup defect first at the owning value's `/declaration` pointer. Record declarations and quantity units still resolve at Finish after children. Duplicate JSON members retain the original reader defect. | Test |
 | FR-862-AC-14 | The public witness reader preserves scalar/exact/reference, quantity/optional, record-slot, tuple, union and collection representations from lexical corpus bytes against the supplied proved graph; noncanonical collections retain native admission refusals. Runtime value-wire spelling is not accepted as a replacement corpus mapping. | Test |
 | FR-862-AC-15 | The public domain reader preserves complete ordered node/population keys and nested paths and uses the original domain-kind and finite-bound constructors, including their malformed-key and invalid-bound refusals. Outside-crate callers can use both documented leaves and distinguish original defect, byte-bound and cancellation payloads. | Test |
 

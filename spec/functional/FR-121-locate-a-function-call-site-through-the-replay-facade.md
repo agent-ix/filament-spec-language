@@ -461,6 +461,13 @@ are identical. State documents SHALL agree with the provision's two source
 labels; domain packages SHALL be keyed by their own `package.identity`, not
 outer labels or a version. Neutral intake SHALL leave unselected packages
 semantically unread; selected packages retain the native model reader's refusals.
+Neutral parsing SHALL preserve the existing FR-056-AC-13/14 exact-number
+admission on original lexemes in source order before canonical or serde tree
+conversion, including typed escaped document pointers, the first finite inexact
+number and the precedence of an out-of-range non-finite double over an earlier
+finite inexact number. Accepted neutral values SHALL retain the original
+canonical conversion. Sharing this parser SHALL preserve the product intake
+adapter and its probability-checker consumer's values and typed refusals.
 
 Preparation SHALL use the original source/dependency closure and native proved
 package admission, preserving both unit and dependency clock namespaces,
@@ -476,11 +483,16 @@ proving budget merely because it exceeds caller grants. The consumer compares
 the original request with its expected value before requested-budget admission;
 preparation SHALL preserve every raw accounting and stage value for that step.
 
-The result SHALL associate the request's full native obligation (node, model and
-ordinal), operation target and frame occurrence with the unique native selected
-site and the original admitted proved package's anchor and frame. The site
+For a frame target, preparation SHALL require the native target sentinels
+`arguments = false`, `occurrence_key = None` and `over = None`. The request
+supplies the operation target and mandatory full native obligation (node, model
+and ordinal); it supplies no frame occurrence selector. Preparation SHALL derive
+the full frame occurrence from the genuinely checked frame and its generated
+origin, and associate that selected site and the request's operation/obligation
+with the unique original admitted proved package anchor and frame. The site
 SHALL retain the original declaring owner, including inherited operations.
-Missing, wrong-family, ambiguous or differing requested/selected identities
+An absent matching proved item, wrong-family, ambiguous or differing
+requested/selected identities
 SHALL refuse without deriving any identity from an expected value.
 
 `PreparedFrameReplaySelection<'request>` SHALL have a private constructor, no
@@ -554,12 +566,12 @@ promise during frame execution.
 | FR-121-AC-36 | For the AC-32 unit, `{test/units, nope}` refuses `CallSiteRefusal::UnknownImportedFunction` (code `missing_declaration`, message leading with `missing_declaration/missing-name`), pairing the `ImportedFunctionName` with `test/units`'s `package_id`. With `test/units` also declaring a record `R` and `function pick using v(r: R): Boolean pure { true }`, `{test/units, pick}` refuses `CallSiteRefusal::NotImportable` (code `ill_typed`, message leading with `ill_typed/operator-ineligible`), paired with `test/units`'s `package_id`. | Test (TC-516) |
 | FR-121-AC-37 | For FR-577-AC-3's unit (the bank withdrawal postcondition with no precondition), `call_site` refuses `CallSiteRefusal::Compile` whose `region` is `Some`, names the unit's source and spans exactly the byte offsets of the text `pre(self.balance) - amount`, and whose `code` is `undefined_expression`. | Test (TC-1416) |
 | FR-121-AC-38 | `call_site` over a program that imports a library whose `temporal` clause `Late` writes clock `plant-ms`, with `clocks` holding the member `plant-ms`, returns the site of a library function and a package whose `temporal_bindings` hold the `plant-ms` row; a `replay` of that site recompiles under those rows and gives the function's value; with an empty `clocks`, `call_site` refuses `MissingTemporalClockSelection` naming `Late`. | Test (TC-444) |
-| FR-121-AC-39 | The documented request-only entry prepares a genuine source-backed frame selection and returns the original request by reference, the declaring operation site, admitted proved package and unique proved anchor/frame; an inherited operation retains its original declaring owner. No expected value, backend dispatch or evaluation is needed. | Test |
+| FR-121-AC-39 | With a frame target carrying `arguments = false`, `occurrence_key = None` and `over = None` and the mandatory full obligation, the documented request-only entry prepares a genuine source-backed selection and returns the original request by reference, declaring operation site and unique admitted proved anchor/frame. The full frame occurrence equals that derived from the checked frame and generated origin; an inherited operation retains its original declaring owner. No expected value, backend dispatch or evaluation is needed. | Test |
 | FR-121-AC-40 | Original native request admission at its exact byte ceiling reaches document intake; one byte below refuses with the original byte-bound payload before an unread malformed document is parsed, including when the oversized bytes occur only in the separate document channel (FR-071-AC-35). | Test |
-| FR-121-AC-41 | Original model and state documents prepare under their distinct identity domains; repeated outer source keys and repeated package identities refuse even with identical bytes, state/provision label disagreement refuses, and a semantically invalid unselected neutral package remains unread while selecting it returns the native reader refusal. | Test |
+| FR-121-AC-41 | Original model and state documents prepare under their distinct identity domains; repeated outer source keys and package identities refuse even with identical bytes, and state/provision label disagreement refuses. Shared neutral parsing and the product/probability adapters preserve FR-056-AC-13/14: source-ordered inexact numbers at `/b` then `/a/0` report `/b`; escaped keys retain typed escaped pointers; an out-of-range double retains its precedence over an earlier finite inexact number; admitted exact controls yield the same canonical neutral value. A semantically invalid unselected neutral package remains unread while selecting it returns the native reader refusal. | Test |
 | FR-121-AC-42 | Source/dependency closure, both clock namespaces, unit/library refinement internals and recorded check/function modes reach the original native preparation. Native proved-package/read, source, check and emission exact/one-short controls retain their original typed refusals and genuine check/emission evidence. | Test |
 | FR-121-AC-43 | Cancellation before measurement, during row traversal, during native preparation and during association returns the supplied token's original cause with no partial selection. | Test |
-| FR-121-AC-44 | A missing or wrong-family requested obligation, a differing model or ordinal, a missing proved anchor/frame and an ambiguous operation refuse through the appropriate typed native, selection or association arm; no E-derived identity can make them succeed. | Test |
+| FR-121-AC-44 | Independently setting frame-target `arguments = true`, a populated `occurrence_key` or a populated `over` refuses through the original native target rules. With valid sentinels, a wrong-family mandatory obligation, a differing model or ordinal, a mismatching operation/obligation pair, absence of a matching proved anchor/frame item and an ambiguous operation refuse through the appropriate typed native, selection or association arm. The positive full occurrence is checked-derived; no E-derived identity can make a mismatch succeed. Omission of a raw obligation member belongs to transport, not this typed entry. | Test |
 | FR-121-AC-45 | Preparation leaves raw accounting and stage entries unchanged, including an accounting-counter stage replacement and requested proving values above caller grants; an above-grant proving value alone is not an early requested-budget denial. Native work still uses caller preparation ceilings. | Test |
 | FR-121-AC-46 | An outside-crate caller uses the documented facade and getters, consumes `into_model_inputs`, then moves the original wire into existing frame execution without a clone or repeated intake. Public construction and cloning of the opaque preparation owner fail to compile. | Test |
 
