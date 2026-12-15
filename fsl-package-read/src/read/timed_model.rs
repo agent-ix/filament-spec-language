@@ -644,17 +644,19 @@ impl TimedModelNodes {
         package: &CheckedPackageV2,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
     ) -> Result<Vec<Self>, TimedModelReadFailure> {
-        let funding = funding::Funding::new(preparation);
-        let result = Self::project_admitted(package.resolved_graph().nodes.iter(), &funding);
-        match funding.take_failure() {
-            Some(failure) => Err(failure),
-            None => result.map_err(TimedModelReadFailure::Shape),
-        }
+        Self::project_admitted_funded(package, preparation)
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
     #[cfg(not(feature = "test-support"))]
     pub(crate) fn from_admitted_funded(
+        package: &CheckedPackageV2,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+    ) -> Result<Vec<Self>, TimedModelReadFailure> {
+        Self::project_admitted_funded(package, preparation)
+    }
+
+    fn project_admitted_funded(
         package: &CheckedPackageV2,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
     ) -> Result<Vec<Self>, TimedModelReadFailure> {

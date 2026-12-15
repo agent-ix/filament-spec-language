@@ -119,31 +119,16 @@ impl RefinementReplayOutput {
     #[implements("FR-630-AC-15", "FSpec-FR-323-AC-53")]
     #[cfg(feature = "test-support")]
     pub fn replay_row(&self) -> Result<Value, CauseCodecError> {
-        self.validate_shape()?;
-        Ok(match self {
-            Self::ReproducedWithEvaluatedWitness { target } => json!({
-                "arm":"refinement", "target":target,
-                "settlement":"reproduced-with-evaluated-witness", "category":"success"
-            }),
-            Self::Inconclusive { target, cause } => json!({
-                "arm":"refinement", "target":target, "settlement":"inconclusive",
-                "category":"inconclusive", "disagreement":rename(cause.clone(), "cause", "kind")?
-            }),
-            Self::Stopped {
-                target,
-                limit,
-                value,
-                setting,
-            } => json!({
-                "arm":"refinement", "target":target, "settlement":"incomplete",
-                "category":"incomplete", "limit":{"limit":limit, "value":value.to_string(), "setting":setting}
-            }),
-        })
+        self.replay_row_value()
     }
 
     #[implements("FR-630-AC-15", "FSpec-FR-323-AC-53")]
     #[cfg(not(feature = "test-support"))]
     pub(crate) fn replay_row(&self) -> Result<Value, CauseCodecError> {
+        self.replay_row_value()
+    }
+
+    fn replay_row_value(&self) -> Result<Value, CauseCodecError> {
         self.validate_shape()?;
         Ok(match self {
             Self::ReproducedWithEvaluatedWitness { target } => json!({
