@@ -16,6 +16,9 @@ use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+mod snapshot_tests;
+
 /// Why a decoded TLC trace does not replay as the native violation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub(crate) enum ReplayMismatch {

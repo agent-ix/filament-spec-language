@@ -6,7 +6,7 @@ mod result;
 
 use super::super::{RunLimits, RequestOverrides, Result, RunCause, RunResult};
 #[cfg(test)]
-use fsl_export::evidence::{replay, tlc, Assembled};
+use fsl_export::evidence::Assembled;
 use ix_trace_rs::implements;
 use serde_json::Value;
 use std::path::Path;
@@ -443,40 +443,6 @@ mod tests {
             RunLimits::default(),
             &RequestOverrides::default(),
         )
-    }
-
-    #[test]
-    #[trace("FR-1022-AC-18")]
-    fn reference_snapshot_values_reuse_the_source_population_identity() {
-        let case = Case::new();
-        let member = bound(&case);
-        let assembled = assembled(&case, &member);
-        let system = assembled.replay().model_system().unwrap();
-        let target_key = system
-            .populations()
-            .first()
-            .and_then(|population| population.member_types.first())
-            .unwrap();
-        let target = system.reference_model().type_identity(target_key).unwrap();
-        let converted = super::replay::snapshot_value(
-            &json!("queue-east"),
-            &filament_exact::ValueType::Reference(target),
-            false,
-            "unused-owner",
-            &system,
-            &[],
-        )
-        .unwrap();
-        let source = serde_json::from_slice::<Value>(
-            &std::fs::read(case.directory.path().join("start.json")).unwrap(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            converted["present"]["reference"]["population"],
-            source["populations"][0]["population"]
-        );
-        assert_eq!(converted["present"]["reference"]["key"], "queue-east");
     }
 
     #[test]

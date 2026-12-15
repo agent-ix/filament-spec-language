@@ -66,4 +66,3 @@ pub(crate) fn replay_model_trace_with_temporal_selections(
         &filament_exact::Cancel::new(),
     )
 }
-

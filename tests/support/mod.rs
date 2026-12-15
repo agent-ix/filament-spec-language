@@ -83,8 +83,8 @@ mod replay_model;
     reason = "each root binary uses the part of the shared support its modules need"
 )]
 pub(crate) use replay_model::{
-    replay_model_packages, replay_model_trace,
-    replay_model_trace_with_temporal_selections, replay_with_model_input,
+    replay_model_packages, replay_model_trace, replay_model_trace_with_temporal_selections,
+    replay_with_model_input,
 };
 
 #[allow(
