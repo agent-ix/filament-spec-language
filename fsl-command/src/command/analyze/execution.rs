@@ -354,6 +354,7 @@ impl<'a> AnalyzeInputs<'a> {
 
     #[ix_trace_rs::string_edge]
     #[implements("FR-621-AC-34")]
+    #[implements("FSpec-FR-331-AC-77")]
     pub(super) fn validate_reached_limit(
         &self,
         request: &serde_json::Value,
@@ -806,6 +807,7 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
 }
 
 /// Only the original declaration and route establish an applicable search.
+#[implements("FR-621-AC-34", "FSpec-FR-331-AC-77")]
 fn validate_spill_ceiling(
     limits: &AnalyzeLimits,
     search: bool,

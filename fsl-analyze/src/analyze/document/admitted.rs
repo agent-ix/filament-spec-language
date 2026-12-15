@@ -530,6 +530,7 @@ impl<'a> AnalyzeSelection<'a> {
     /// Whether the original declaration and negotiated route select an FR-126
     /// state search. Persisted outcome fields cannot confer this authority.
     #[must_use]
+    #[implements("FR-621-AC-34", "FSpec-FR-331-AC-75")]
     pub fn is_state_search(&self, index: RequestIndex) -> bool {
         self.selected
             .iter()

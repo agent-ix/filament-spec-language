@@ -5,10 +5,12 @@ use super::{typed_object, CauseValue, ClaimKind, Defect, InconclusiveCause};
 use fsl_foundation::scalar_wire::U64String;
 use fsl_replay_base::proof_result::SpillStorageFailure;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-34")]
 pub(super) fn native_counter(cause: &mut Map<String, Value>, key: &str) -> Result<(), Defect> {
     if let Some(count) = cause.get_mut(key) {
         let number = count
@@ -20,6 +22,7 @@ pub(super) fn native_counter(cause: &mut Map<String, Value>, key: &str) -> Resul
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-34", "FSpec-FR-331-AC-76")]
 pub(super) fn native_fingerprint(cause: &mut Map<String, Value>) -> Result<(), Defect> {
     native_counter(cause, "fingerprint_key_inputs")?;
     for key in ["bits", "seed", "key_inputs"] {
@@ -36,6 +39,7 @@ pub(super) fn native_fingerprint(cause: &mut Map<String, Value>) -> Result<(), D
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-76")]
 pub(super) fn collision(value: &Value) -> Result<InconclusiveCause, Defect> {
     typed_object(
         value,
@@ -73,6 +77,7 @@ pub(super) fn collision(value: &Value) -> Result<InconclusiveCause, Defect> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-77")]
 pub(super) fn storage(value: &Value) -> Result<SpillStorageFailure, Defect> {
     typed_object(
         value,
@@ -111,6 +116,7 @@ pub(super) fn storage(value: &Value) -> Result<SpillStorageFailure, Defect> {
     })
 }
 
+#[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 pub(super) fn check_kind(cause: &CauseValue, kind: ClaimKind) -> Result<(), Defect> {
     let pointer = match cause {
         CauseValue::Spill(_)

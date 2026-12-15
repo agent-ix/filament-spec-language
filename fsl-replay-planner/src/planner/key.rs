@@ -521,6 +521,7 @@ fn read_premises(value: &Value, pointer: &str) -> Result<Vec<PremiseKey>, Fault>
 #[ix_trace_rs::string_edge]
 #[implements("FR-1044-AC-15", "FR-530-AC-10")]
 #[implements("FSpec-FR-492-AC-18")]
+#[implements("FSpec-FR-331-AC-75", "FR-529-AC-13")]
 pub(crate) fn read_item_key(item: &Map<String, Value>, pointer: &str) -> Result<ItemKey, Fault> {
     let kind_pointer = child(pointer, "kind");
     let kind = require(item, "kind", pointer)?;
