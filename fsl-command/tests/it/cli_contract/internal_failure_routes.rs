@@ -14,7 +14,6 @@ use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, CommandLimits, RunLimits};
 use fsl_foundation::SettingName;
-use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -46,7 +45,7 @@ fn analyze_with(path: &Path, settings: &[(&str, u64)]) -> Outcome {
         &Cancel::new(),
     ) {
         Ok(result) => Outcome::from_value(result.value.as_value(), result.exit_code),
-        Err(error) => Outcome::refusal(&error, Operation::Analyze),
+        Err(error) => Outcome::refusal(&error),
     }
 }
 
@@ -54,7 +53,7 @@ fn analyze_with(path: &Path, settings: &[(&str, u64)]) -> Outcome {
 fn prove(path: &Path) -> Outcome {
     match command::prove(path, &crate::negotiation::Fr290, &Cancel::new()) {
         Ok(result) => Outcome::from_value(&result.outcome.as_json(), result.exit_code),
-        Err(error) => Outcome::refusal(&error, Operation::Prove),
+        Err(error) => Outcome::refusal(&error),
     }
 }
 

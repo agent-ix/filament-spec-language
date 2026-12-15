@@ -131,11 +131,7 @@ pub(super) fn execute(
         Ok(result) => result
             .outcome
             .ok_or_else(|| Failure::decode("", "run route returned no lifecycle outcome"))?,
-        Err(error) => error.outcome_document(if request.contains_key("clause") {
-            fsl_replay::Operation::Monitor
-        } else {
-            fsl_replay::Operation::Execute
-        }),
+        Err(error) => error.outcome_document(),
     };
     let partition = super::partition(outcome.category());
     let bytes = fsl_command::outcome_format::outcome_document_bytes(&outcome)

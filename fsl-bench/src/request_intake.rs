@@ -14,7 +14,6 @@ use fsl_command::command::{
 };
 use fsl_command::outcome_format::outcome_document_bytes;
 use fsl_foundation::wire_format::WireFormat;
-use fsl_replay::Operation;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, NegotiationOutcome};
 use serde_json::{json, Value};
@@ -56,17 +55,6 @@ impl Verb {
             Self::Export => Some(ExportSelection::Ordinary),
             Self::Evidence => Some(ExportSelection::Evidence),
             Self::Compile | Self::Run | Self::Analyze | Self::Monitor | Self::Replay => None,
-        }
-    }
-
-    fn operation(self) -> Operation {
-        match self {
-            Self::Compile => Operation::Package,
-            Self::Run => Operation::Execute,
-            Self::Analyze => Operation::Analyze,
-            Self::Monitor => Operation::Monitor,
-            Self::Replay => Operation::Replay,
-            Self::Export | Self::Evidence => Operation::Export,
         }
     }
 }
@@ -196,40 +184,34 @@ impl RequestIntake {
                             .expect("the compile outcome encodes");
                         outcome.document().category().exit_code()
                     }
-                    Err(error) => error_exit(error, verb.operation()),
+                    Err(error) => error_exit(error),
                 }
             }
-            Verb::Run => run_exit(
-                command::run(&fsl_command::command::RunRequest {
-                    limits,
-                    overrides,
-                    ..fsl_command::command::RunRequest::new(&path, &SingleCandidate)
-                }),
-                verb.operation(),
-            ),
-            Verb::Analyze => run_exit(
-                command::analyze_with_limits(
-                    &path,
-                    limits,
-                    &CommandLimits::analyze(),
-                    &SingleCandidate,
-                    &Cancel::new(),
-                ),
-                verb.operation(),
-            ),
-            Verb::Replay => run_exit(
-                command::replay_with_limits(&path, limits, &CommandLimits::replay()),
-                verb.operation(),
-            ),
-            Verb::Export | Verb::Evidence => run_exit(
-                command::run(&fsl_command::command::RunRequest {
+            Verb::Run => run_exit(command::run(&fsl_command::command::RunRequest {
+                limits,
+                overrides,
+                ..fsl_command::command::RunRequest::new(&path, &SingleCandidate)
+            })),
+            Verb::Analyze => run_exit(command::analyze_with_limits(
+                &path,
+                limits,
+                &CommandLimits::analyze(),
+                &SingleCandidate,
+                &Cancel::new(),
+            )),
+            Verb::Replay => run_exit(command::replay_with_limits(
+                &path,
+                limits,
+                &CommandLimits::replay(),
+            )),
+            Verb::Export | Verb::Evidence => {
+                run_exit(command::run(&fsl_command::command::RunRequest {
                     export: Some(verb.selection().expect("export selection")),
                     limits,
                     overrides,
                     ..fsl_command::command::RunRequest::new(&path, &SingleCandidate)
-                }),
-                verb.operation(),
-            ),
+                }))
+            }
             Verb::Monitor => monitor(&path, limits),
         };
         assert!(
@@ -240,8 +222,8 @@ impl RequestIntake {
     }
 }
 
-fn error_exit(error: Box<RunError>, operation: Operation) -> u8 {
-    let document = error.outcome_document(operation);
+fn error_exit(error: Box<RunError>) -> u8 {
+    let document = error.outcome_document();
     outcome_document_bytes(&document).expect("a typed refusal encodes");
     let exit = error.category().exit_code();
     assert_eq!(exit, document.category().exit_code());
@@ -249,7 +231,7 @@ fn error_exit(error: Box<RunError>, operation: Operation) -> u8 {
     exit
 }
 
-fn run_exit(result: Result<RunResult, Box<RunError>>, operation: Operation) -> u8 {
+fn run_exit(result: Result<RunResult, Box<RunError>>) -> u8 {
     match result {
         Ok(result) => {
             if let Some(outcome) = &result.outcome {
@@ -261,7 +243,7 @@ fn run_exit(result: Result<RunResult, Box<RunError>>, operation: Operation) -> u
                 .expect("the command outcome encodes");
             result.exit_code
         }
-        Err(error) => error_exit(error, operation),
+        Err(error) => error_exit(error),
     }
 }
 
@@ -289,7 +271,7 @@ fn monitor(path: &Path, limits: RunLimits) -> u8 {
             result.to_bytes().expect("monitor outcome encodes");
             result.exit_code
         }
-        Err(error) => error_exit(error, Operation::Monitor),
+        Err(error) => error_exit(error),
     }
 }
 

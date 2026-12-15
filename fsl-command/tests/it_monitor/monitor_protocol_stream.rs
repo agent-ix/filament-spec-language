@@ -311,10 +311,8 @@ fn monitor_limited(
             Stream::Refused {
                 exit: error.category().exit_code(),
                 document: serde_json::from_slice(
-                    &fsl_command::outcome_format::outcome_document_bytes(
-                        &error.outcome_document(fsl_replay::Operation::Monitor),
-                    )
-                    .expect("the outcome serializes"),
+                    &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                        .expect("the outcome serializes"),
                 )
                 .expect("the outcome is JSON"),
             }

@@ -110,7 +110,7 @@ pub(super) fn execute(
             (bytes, category)
         }
         Err(error) => {
-            let outcome = error.outcome_document(fsl_replay::Operation::Execute);
+            let outcome = error.outcome_document();
             let category = outcome.category();
             let bytes = fsl_command::outcome_format::outcome_document_bytes(&outcome)
                 .map_err(|error| Failure::decode("", error.to_string()))?;

@@ -283,7 +283,7 @@ fn finite_parameter_refusals(model: &Value, label: &str) -> Vec<(Value, Value, O
         assert_eq!(native["cause"],"unbounded-extent","{native}");
         assert!(native.get("synthesis").is_none(),"{native}");
         names(&native,"parameter n");
-        let canonical: Value = serde_json::from_slice(&fsl_command::outcome_format::outcome_document_bytes(&failure.outcome_document(fsl_replay::Operation::Check)).unwrap()).unwrap();
+        let canonical: Value = serde_json::from_slice(&fsl_command::outcome_format::outcome_document_bytes(&failure.outcome_document()).unwrap()).unwrap();
         let diagnostics = fsl_replay::read_outcome_diagnostics(&serde_json::to_vec(&canonical).unwrap(),fsl_replay::spine::NativeRunLimits::UNBOUNDED).unwrap();
         assert_eq!(diagnostics[0].code(),"unsupported_projection");
         assert_eq!(diagnostics[0].cause(),Some("unbounded-extent"));
@@ -1467,7 +1467,7 @@ fn an_export_writes_its_target_file_from_the_member_or_the_override() {
     let value = error.value().unwrap();
     names(&value, "invalid-request");
     names(&value, "m.tla");
-    let document = outcome_json(&error.outcome_document(fsl_replay::Operation::Export));
+    let document = outcome_json(&error.outcome_document());
     assert_eq!(document["last_stage"], Value::Null, "{document}");
     assert_eq!(document["result"], Value::Null, "{document}");
     assert_eq!(std::fs::read(first.path().join("m.tla")).unwrap(), written);
@@ -1889,10 +1889,8 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
         ))
         .expect_err("form admission refuses before any engine");
         assert_eq!(error.category().exit_code(), 20);
-        let bytes = fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(fsl_replay::Operation::Execute),
-        )
-        .expect("public native refusal");
+        let bytes = fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+            .expect("public native refusal");
         let document: Value = serde_json::from_slice(&bytes).expect("native JSON");
         assert_eq!(
             document,

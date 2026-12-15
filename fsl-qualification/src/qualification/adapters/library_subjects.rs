@@ -253,7 +253,7 @@ fn prove(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure>
             result.exit_code,
         ),
         Err(error) => {
-            let document = error.outcome_document(fsl_replay::Operation::Prove);
+            let document = error.outcome_document();
             let exit = document.category().exit_code();
             (
                 fsl_command::outcome_format::outcome_document_bytes(&document)

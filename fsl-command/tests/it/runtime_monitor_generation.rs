@@ -262,6 +262,11 @@ fn driver(arm: DriverArm) -> Driver {
     }
 }
 
+/// Executor for a request that must fail before generator preparation.
+pub(super) fn refusal_driver() -> impl GenerateExecutor {
+    driver(DriverArm::RefusedBeforeNegotiation)
+}
+
 /// The claim's checked-node occurrence in the handoff at `directory`, as the
 /// AC-1 source map and the AC-6 diagnostic locus spell it.
 fn claim_locus(directory: &Path, claim: &str) -> String {

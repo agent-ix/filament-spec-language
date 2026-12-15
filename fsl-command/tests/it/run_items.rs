@@ -639,7 +639,7 @@ fn items_check_refusal_message_carries_no_debug_structure() {
     .expect("a program that fails checking refuses the items request");
     let envelope = error.value().unwrap().to_string();
     let rendered = fsl_inspect::render_outcome(
-        &error.outcome_document(fsl_replay::Operation::Execute),
+        &error.outcome_document(),
         fsl_inspect::RenderForm::Text,
         &fsl_command::render_sources(error.sources()),
         fsl_replay::RenderLimits::default(),

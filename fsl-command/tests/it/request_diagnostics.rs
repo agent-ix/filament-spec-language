@@ -7,7 +7,6 @@ use std::path::Path;
 use fsl_command::command::{
     self, ExportSelection, MonitorProviders, RequestExampleError, RequestOverrides, RunLimits,
 };
-use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -894,10 +893,8 @@ fn refusal_diagnostic(document: &Value) -> Value {
         panic!("the request is refused");
     };
     let serialized: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(Operation::Execute),
-        )
-        .expect("the document writes"),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+            .expect("the document writes"),
     )
     .expect("the document serializes");
     crate::cli_contract::assert_outcome_schema(&serialized);

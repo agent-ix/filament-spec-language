@@ -463,7 +463,7 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
         &crate::negotiation::Fr290,
     ))
     .expect_err("a request package without its name refuses");
-    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let outcome = error.outcome_document();
     let document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
     )
@@ -481,7 +481,7 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
         &crate::negotiation::Fr290,
     ))
     .expect_err("an absent request refuses");
-    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let outcome = error.outcome_document();
     let document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
     )
@@ -633,7 +633,7 @@ fn replay_with_limits_applies_the_callers_settings() {
         .unwrap();
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &stage)
         .expect_err("one token cannot recompile the program");
-    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let outcome = error.outcome_document();
     let document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
     )
@@ -658,7 +658,7 @@ fn replay_with_limits_applies_the_callers_settings() {
     .expect("replay exposes the emit limit");
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &emit)
         .expect_err("one byte cannot hold the recompiled package");
-    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let outcome = error.outcome_document();
     let document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
     )
@@ -843,7 +843,7 @@ fn a_noncanonical_replay_package_refusal_message_names_the_reason() {
         &crate::negotiation::Fr290,
     ))
     .expect_err("a noncanonical package refuses");
-    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let outcome = error.outcome_document();
     let document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
     )

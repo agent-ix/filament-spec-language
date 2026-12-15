@@ -160,7 +160,7 @@ fn run_at_stage(fence: &Fence) -> Result<Option<String>, String> {
     .map_err(|error| error.to_string())?;
     match command::compile(&fsl_command::command::CompileRequest::new(&request)) {
         Ok(compiled) => first_refusal(compiled.document()),
-        Err(error) => first_refusal(&error.outcome_document(fsl_replay::Operation::Package)),
+        Err(error) => first_refusal(&error.outcome_document()),
     }
 }
 

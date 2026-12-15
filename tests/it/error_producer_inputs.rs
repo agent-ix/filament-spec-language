@@ -1788,7 +1788,7 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
         "{refusal:?}"
     );
     assert_eq!(refusal.category().exit_code(), 21);
-    let outcome = refusal.outcome_document(fsl_replay::Operation::Package);
+    let outcome = refusal.outcome_document();
     let [diagnostic] = outcome.diagnostics() else {
         panic!("one diagnostic: {outcome:?}");
     };

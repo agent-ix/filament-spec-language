@@ -230,10 +230,8 @@ fn analyze_source_wire_with_model(
     match fsl_command::command::analyze(&path, &OneCandidate, cancel) {
         Ok(result) => Ok((result.value.as_value().clone(), result.exit_code)),
         Err(error) => Err(serde_json::from_slice(
-            &fsl_command::outcome_format::outcome_document_bytes(
-                &error.outcome_document(fsl_replay::Operation::Analyze),
-            )
-            .expect("a typed analyze refusal writes"),
+            &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .expect("a typed analyze refusal writes"),
         )
         .expect("a typed analyze refusal is JSON")),
     }

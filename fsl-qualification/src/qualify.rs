@@ -202,6 +202,7 @@ pub trait NativeAnalysis {
     ) -> std::result::Result<fsl_replay::planner::PlannerResult, Box<fsl_command::command::RunError>>
     {
         Err(Box::new(fsl_command::command::RunError::new(
+            fsl_replay::Operation::Analyze,
             fsl_command::command::RunCause::AnalyzeComposition(Box::new(
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::BudgetUnavailable,
             )),

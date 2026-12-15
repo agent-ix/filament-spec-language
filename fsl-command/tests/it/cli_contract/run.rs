@@ -58,7 +58,7 @@ fn with_provider_context(path: &std::path::Path, overrides: &RequestOverrides<'_
             Some(document) => Outcome::from_document(document, result.exit_code),
             None => Outcome::from_value(result.value.as_value(), result.exit_code),
         },
-        Err(error) => Outcome::refusal(&error, fsl_replay::Operation::Execute),
+        Err(error) => Outcome::refusal(&error),
     }
 }
 
