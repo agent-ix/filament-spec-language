@@ -2133,6 +2133,23 @@ pub enum AnalyzeRefusal {
     /// or result preparation; preserve the original funding fields.
     #[error("external provider output admission refused: {0:?}")]
     ProviderOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// The original invocation refused preparing a new native contract input.
+    #[error("native contract output admission refused: {0}")]
+    ContractOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Preserve the native completion when its terminal context cannot be retained.
+    #[error("native contract terminal retention refused: {failure}")]
+    ContractTerminalRetention {
+        /// The actual native completion, not a caller replacement result.
+        outcome: Box<Result<crate::contract_check::ContractOutcome<
+            fsl_replay::contract_check::ReproducedContractViolation,
+        >, crate::contract_check::ContractRefusal>>,
+        /// The selected native operation-contract claim.
+        selected: crate::contract_check::ContractClaim,
+        /// The actual executed simulation query part, when present.
+        query: Option<fsl_replay_base::proof_result::certificate_locus::QueryPart>,
+        /// The original owner's first refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// The canonical hyper constructor retained its original native report and refusal.
     #[error("hyper terminal retention refused: {0:?}")]
     HyperTerminalRetention(fsl_replay::HyperTerminalRetentionError),
@@ -2641,6 +2658,8 @@ impl AnalyzeRefusal {
                     )])
             }
             Self::ProviderOutputAdmission(failure)
+            | Self::ContractOutputAdmission(failure)
+            | Self::ContractTerminalRetention { failure, .. }
             | Self::HybridCertificateRetention { failure, .. }
             | Self::ModelMetadataRetention { failure, .. }
             | Self::RefinementMetadataRetention { failure, .. }

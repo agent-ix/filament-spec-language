@@ -392,6 +392,8 @@ pub enum CaseVerdict {
 /// Why an operation-contract item settles without a check.
 #[derive(Debug)]
 pub enum ContractRefusal {
+    /// The original invocation refused a newly retained native input copy.
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// Preserve the original native construction stop before evidence exists.
     Expansion(fsl_eval::simulation::ExpansionStop),
     /// The form or an element it reads lies outside the supported reading.

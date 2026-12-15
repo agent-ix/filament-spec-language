@@ -34,10 +34,11 @@ use super::{ContractOutcome, ContractRefusal};
 /// use filament_exact::Cancel;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3", "FR-146-AC-3")]
-/// fn native<'r, 'p>(request: &'r ContractReplayRequest<'p>, cancel: &Cancel)
+/// fn native<'r, 'p>(request: &'r ContractReplayRequest<'p>, cancel: &Cancel,
+///     output: &mut fsl_foundation::budget::OutputAdmission)
 ///     -> Result<ContractReport<'r, 'p>, fsl_replay_engine::contract_execution::ContractRefusal>
 /// {
-///     check_contract_record(request, None, std::num::NonZeroU64::new(10).unwrap(), cancel)
+///     check_contract_record(request, None, std::num::NonZeroU64::new(10).unwrap(), cancel, output)
 /// }
 /// ```
 pub struct ContractReport<'r, 'p> {
@@ -83,6 +84,7 @@ pub fn check_contract_record<'r, 'p>(
     simulation: Option<&PackageSimulationInput<'_, 'p>>,
     max_cases: std::num::NonZeroU64,
     cancel: &Cancel,
+    output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
     let run = |native: super::ContractRequest<'_>| {
         let query = match &native.claim.target {
@@ -132,11 +134,15 @@ pub fn check_contract_record<'r, 'p>(
             }
             let selected =
                 super::select_contract(package, &request.claim).map_err(selection_refusal)?;
-            let abstract_subject = matches!(
+            let simulation_selected = matches!(
                 selected.target,
                 fsl_replay_base::contract_check::vocabulary::ContractSubject::Simulation { .. }
-            )
-            .then(|| super::AbstractSubject {
+            );
+            if simulation_selected {
+                admit_documents(&request.abstract_initial, output)
+                    .map_err(ContractRefusal::OutputAdmission)?;
+            }
+            let abstract_subject = simulation_selected.then(|| super::AbstractSubject {
                 package,
                 initial: request.abstract_initial.clone(),
             });
@@ -144,15 +150,13 @@ pub fn check_contract_record<'r, 'p>(
                 package: Some(package),
                 input: Some(super::ContractInput::SourcePackage(package)),
                 claim: selected,
-                subject: fsl_replay_certificate_check::certificate::subject::subject_simulation(
-                    &request.subject,
-                ),
+                subject: prepared_subject(request, output)?,
                 abstract_subject,
                 max_cases: Some(max_cases),
             })
         }
         SubjectPackage::Package(owner) => {
-            package_record(request, owner, simulation, max_cases, run)
+            package_record(request, owner, simulation, max_cases, output, run)
         }
     }
 }
@@ -172,6 +176,7 @@ fn package_record<'r, 'p>(
     owner: &fsl_eval::simulation::model::PackageModelInput<'p>,
     simulation: Option<&PackageSimulationInput<'_, 'p>>,
     max_cases: std::num::NonZeroU64,
+    output: &mut fsl_foundation::budget::OutputAdmission,
     run: impl FnOnce(super::ContractRequest<'_>) -> Result<ContractReport<'r, 'p>, ContractRefusal>,
 ) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
     use filament_contract_model::CheckedOccurrenceRole;
@@ -187,9 +192,7 @@ fn package_record<'r, 'p>(
             package: None,
             input: None,
             claim: selected,
-            subject: fsl_replay_certificate_check::certificate::subject::subject_simulation(
-                &request.subject,
-            ),
+            subject: prepared_subject(request, output)?,
             abstract_subject: None,
             max_cases: Some(max_cases),
         });
@@ -219,10 +222,55 @@ fn package_record<'r, 'p>(
         package: None,
         input: Some(super::ContractInput::Simulation(&data)),
         claim: selected,
-        subject: fsl_replay_certificate_check::certificate::subject::subject_simulation(
-            &request.subject,
-        ),
+        subject: prepared_subject(request, output)?,
         abstract_subject: None,
         max_cases: Some(max_cases),
     })
+}
+
+fn admit_documents(
+    documents: &[fsl_semantics::model::observation::DocumentRef],
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<(), fsl_foundation::budget::OutputAdmissionFailure> {
+    let mut bytes = 0usize;
+    for document in documents {
+        output.admit_work(1)?;
+        bytes = bytes
+            .saturating_add(std::mem::size_of_val(document))
+            .saturating_add(document.authority.len())
+            .saturating_add(document.identity.len());
+    }
+    output.admit_output_materialization(bytes)
+}
+
+// Only the newly prepared held-binding copies are funded here. The existing
+// source/package input constructors and native model accounting stay unchanged.
+fn prepared_subject<'p>(
+    request: &ContractReplayRequest<'p>,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<fsl_eval::simulation::model::ModelSimulationRequest<'p>, ContractRefusal> {
+    admit_documents(&request.subject.binding.initial, output)
+        .map_err(ContractRefusal::OutputAdmission)?;
+    let mut bytes = 0usize;
+    for universe in &request.subject.binding.universes {
+        output
+            .admit_work(1)
+            .map_err(ContractRefusal::OutputAdmission)?;
+        bytes = bytes
+            .saturating_add(std::mem::size_of_val(universe))
+            .saturating_add(universe.population.package.len())
+            .saturating_add(universe.population.node.len());
+        for key in &universe.keys {
+            output
+                .admit_work(1)
+                .map_err(ContractRefusal::OutputAdmission)?;
+            bytes = bytes
+                .saturating_add(std::mem::size_of_val(key))
+                .saturating_add(key.len());
+        }
+    }
+    output
+        .admit_output_materialization(bytes)
+        .map_err(ContractRefusal::OutputAdmission)?;
+    Ok(fsl_replay_certificate_check::certificate::subject::subject_simulation(&request.subject))
 }

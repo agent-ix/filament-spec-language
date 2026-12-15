@@ -1935,7 +1935,8 @@ fn work<'a>(
                         max_cases: item.options.max_cases,
                     }
                 });
-            super::contract_item(item.request_index, package, &item.claim, selection)
+            super::contract_item(item.request_index, package, &item.claim, selection,
+                &binding.universe_selectors)
         }
         None if item.kind == Capability::Schedulability => {
             if negotiated.disposition.target().is_some_and(|backend| {

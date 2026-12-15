@@ -4423,6 +4423,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             self.input,
             super::super::request::simulation(&self.input.input(), self.binding, &self.limits),
             item.options.max_cases,
+            &self.binding.universe_selectors,
         )
     }
 
@@ -4760,6 +4761,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                 &self.limits,
                             ),
                             item.options.max_cases,
+                            &self.binding.universe_selectors,
                         )
                     }
                     None => crate::analyze::package_step_relation_item(
