@@ -430,6 +430,7 @@ impl PreparedEntries for PreparedJit<'_> {
         self.call_metered(request)
     }
 
+    #[implements("FR-568-AC-3")]
     fn evaluate(
         &self,
         clause: &QualifiedName,
@@ -602,6 +603,7 @@ impl<'p> PreparedJit<'p> {
     /// # Errors
     /// As [`PreparedEntries::call`].
     #[implements("NFR-130-AC-4", "NFR-130-AC-5", "FR-294-AC-4")]
+    #[implements("FR-568-AC-3")]
     pub fn call_metered(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry: function,
@@ -695,6 +697,7 @@ impl<'p> PreparedJit<'p> {
     }
 }
 
+#[implements("FR-568-AC-3")]
 pub(super) fn finish_evaluation(
     value: Option<Value>,
     losses: Vec<LocatedLoss>,

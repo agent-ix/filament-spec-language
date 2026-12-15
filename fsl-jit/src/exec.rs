@@ -117,6 +117,7 @@ impl<'a> EntryFrame<'a> {
         self.halt
     }
 
+    #[implements("FR-1056-AC-3")]
     fn finish_entry(&mut self, status: u32) -> Result<Status, EntryRefusal> {
         let exit_frame_depth = self.state.frame_depth;
         if let Err(invariant) = self.state.unwind_calls() {
@@ -428,6 +429,7 @@ impl Entry {
     /// Call the function over `frame` with `arguments`, one 64-bit slot per
     /// parameter.
     #[implements("FR-1056-AC-3")]
+    #[implements("FR-568-AC-3")]
     pub(crate) fn call(
         self,
         frame: &mut EntryFrame<'_>,
@@ -469,6 +471,7 @@ mod exit_tests {
     };
     use fsl_eval::value::S6aRewardEvaluator;
     use fsl_semantics::check::PackageDeclarations;
+    use ix_trace_rs::trace;
 
     fn package() -> fsl_package::CheckedPackage {
         let context = fsl_cst::ParserContext::new();
@@ -502,6 +505,7 @@ mod exit_tests {
     }
 
     // Seeded private handoff coverage, not an end-to-end unavailable source evaluation.
+    #[trace("FR-1056-AC-3")]
     #[test]
     fn pending_family_incomplete_keeps_actual_unwind_and_exit_precedence() {
         let package = package();
