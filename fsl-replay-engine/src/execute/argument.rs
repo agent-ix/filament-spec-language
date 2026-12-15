@@ -121,6 +121,7 @@ impl EnumDeclaration {
 /// checked graph and the model variant types of its scope. A variant type is
 /// keyed by its checked node (FR-360 item 11), and its cases are in the
 /// ascending UTF-8 byte order of their names.
+#[implements("FSpec-FR-833-AC-11")]
 pub(crate) fn enum_declarations(package: &CheckedPackage) -> Vec<EnumDeclaration> {
     let declared = package
         .checker_record()
@@ -370,6 +371,7 @@ pub(crate) fn convert_arguments(
 /// Convert the same typed witness tree over a package-neutral checked type
 /// projection, then apply the selected model's unit bounds. Source and strict
 /// checked-package callers supply their own authoritative type and enum rows.
+#[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
 pub(crate) fn convert_arguments_from_projection(
     types: &TypeEnvironment,
     enums: Vec<EnumDeclaration>,

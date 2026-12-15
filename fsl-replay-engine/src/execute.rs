@@ -1013,6 +1013,7 @@ fn replay_from_checked_package(
     )
 }
 
+#[implements("FSpec-FR-833-AC-11")]
 pub(crate) fn checked_package_enum_declarations(
     root: &fsl_package::ReadIdentityRows,
     dependencies: &[fsl_package::DependencyArtifact],

@@ -295,6 +295,7 @@ impl ValueTarget<'_> {
     ///
     /// # Errors
     /// Returns a refusal if the checked type environment is unavailable.
+    #[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
     pub fn induction_declarations(&self) -> Result<Vec<NodeKey>, ReplayRefusal> {
         self.with_induction_types(|types, enums| {
             let declarations =
@@ -315,6 +316,7 @@ impl ValueTarget<'_> {
     ///
     /// # Errors
     /// Preserves typed conversion, cancellation and accounting refusals.
+    #[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
     pub fn induction_values(
         &self,
         values: &[WitnessValue],
@@ -359,6 +361,7 @@ impl ValueTarget<'_> {
         })
     }
 
+    #[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
     fn with_induction_types<T>(
         &self,
         read: impl FnOnce(&TypeEnvironment, Vec<argument::EnumDeclaration>) -> Result<T, ReplayRefusal>,
