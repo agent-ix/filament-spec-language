@@ -108,7 +108,6 @@ fn fixture_with_selections(
         package: std::sync::Arc::clone(checked.shared_package()),
         emitted: emitted_unit.package().clone(),
         emitted_unit,
-        source: checked.source().clone(),
         checked,
         models,
     };

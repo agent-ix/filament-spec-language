@@ -610,7 +610,7 @@ use fsl_replay_base::reference_codec;
 use fsl_replay_spine::admitted;
 pub use reference_budget::NormalizationReferenceBudget;
 #[cfg(test)]
-#[path = "../../examples/config-version/spine_unit.rs"]
+#[path = "../../examples/config-version/spine_unit_data.rs"]
 mod reference_fixture;
 #[cfg(not(test))]
 use fsl_replay_engine::application;
@@ -723,6 +723,9 @@ mod request {
     }
     mod facade_tests;
 }
+#[cfg(test)]
+#[path = "../../fsl-replay-certificate-check/src/request/package_mutation_fixture.rs"]
+mod package_mutation_fixture;
 mod result;
 use fsl_replay_engine::scalar;
 /// Wire values shared by the replay readers and writers.

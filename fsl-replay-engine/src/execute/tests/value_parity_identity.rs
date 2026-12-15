@@ -520,7 +520,7 @@ fn tc_1252_a_profile_selection_refuses_before_the_recompile() {
                 fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0);
         }
         if stale {
-            wire.package = crate::request_fixture::mutate_raw_package(&wire.package, |package| {
+            wire.package = crate::package_mutation_fixture::mutate_raw_package(&wire.package, |package| {
                 package["name"] = serde_json::json!("other")
             });
         }

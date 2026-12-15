@@ -325,7 +325,6 @@ mod tests {
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
     };
-    use fsl_eval::simulation::TransitionSystem;
     use fsl_model_intake::package_input;
     use fsl_package_base::EmitLimits;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;

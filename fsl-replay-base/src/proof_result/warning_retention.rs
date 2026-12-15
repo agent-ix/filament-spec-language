@@ -137,6 +137,7 @@ impl RecordWarnings {
 
 impl RetainedWarningSource {
     test_support_public!(pub(crate),
+    /// Iterate warnings while sharing this original retained source.
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     fn iter(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
         (0..self.0.len()).map(|index| {
@@ -162,6 +163,7 @@ impl RetainedLoadBufferingWarning {
     }
 
     #[cfg(feature = "test-support")]
+    /// Borrow the fixture's original load and store transitions.
     pub fn fixture_pair(&self) -> (&ModelTransition, &ModelTransition) {
         self.pair()
     }

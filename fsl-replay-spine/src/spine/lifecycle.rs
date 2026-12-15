@@ -111,6 +111,7 @@ pub enum ProfileCheckFailure {
 }
 
 test_support_public!(pub(crate),
+/// Original stage refusal with completed protocol and parser evidence.
 struct StageError {
     refusal: Box<CompileRefusal>,
     protocol_results: Option<Vec<super::ProtocolResult>>,
@@ -717,6 +718,7 @@ fn language_header_span(unit: &ParsedUnitSource) -> fsl_foundation::Span {
 }
 
 test_support_public!(pub(crate),
+/// Compare the original edition and ordered profile headers.
 fn headers_match(
     first_edition: Option<&str>,
     first_profiles: &[&str],
@@ -1138,6 +1140,7 @@ pub enum ObligationState {
 }
 
 test_support_public!(pub(crate),
+/// Read the source-owned type report from the checked graph.
 #[implements("FR-514-AC-1")]
 fn type_report(
     graph: &fsl_semantics::check::SourceCheckedGraph,
@@ -2615,6 +2618,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
 }
 
 test_support_public!(pub(crate),
+/// Merge emitted protocol results into their existing checked declarations.
 fn merge_emission_results(
     checked: &[super::ProtocolResult],
     emitted: Vec<super::ProtocolResult>,
@@ -2772,6 +2776,7 @@ pub(crate) fn parse_unit(
 }
 
 #[cfg(feature = "test-support")]
+/// Parse a fixture unit through the original source lifecycle stage.
 pub fn fixture_parse_unit(
     source: SourceIdentity,
     path: &str,
@@ -3038,6 +3043,7 @@ fn is_nonprotocol_declaration_head(spelling: &[u8]) -> bool {
 }
 
 test_support_public!(pub(crate),
+/// Attribute forms refusals to their original parsed protocol declarations.
 #[implements("FR-503-AC-1")]
 fn forms_protocol_results(
     parsed: &fsl_cst::ParsedSource,
@@ -3501,6 +3507,7 @@ fn emit_unit<W: SourceWriter>(
 }
 
 test_support_public!(pub(crate),
+/// Retain only clock selections owned by the supplied original source.
 fn temporal_selections_for_source(
     selections: &[fsl_package_base::TemporalClockSelection],
     source: &RawSourceRef,
@@ -4510,6 +4517,7 @@ mod deep_dependency_tests {
 
 #[cfg(feature = "test-support")]
 impl ParsedUnitSource {
+    /// Borrow the forms refusal retained by this parsed fixture unit.
     pub fn fixture_forms_refusal(&self) -> Option<&FormsRefusal> {
         self.protocol_forms_refusal.as_ref()
     }

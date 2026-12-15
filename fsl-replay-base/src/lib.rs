@@ -338,9 +338,13 @@ pub mod spine {
 /// Statistical claims, verdicts and stored results.
 pub mod statistical {
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) use claim::{Coverage, MeasureValue, VerdictBound};
+    pub(crate) use claim::{Coverage, VerdictBound};
+    #[cfg(test)]
+    pub(crate) use claim::MeasureValue;
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) use verdict::{SampledWitness, StatisticalBasis, StatisticalConfidence, StatisticalProvenance, TestProvenance, TraceRange, WitnessValue};
+    pub(crate) use verdict::{StatisticalBasis, StatisticalConfidence, StatisticalProvenance};
+    #[cfg(test)]
+    pub(crate) use verdict::{SampledWitness, TestProvenance, TraceRange, WitnessValue};
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) use crate::model_check::bound::verdict::BoundComparison;
     pub use claim::{ClaimForm, StatisticalMethod};
@@ -361,46 +365,48 @@ pub mod statistical {
 
 /// Value-check domains, assignments and verdict data.
 pub mod value_check {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     use vocabulary::UnsupportedDomain;
     pub use crate::proof_result::claim_forms::ClaimForm;
     pub mod domain_walk;
     pub mod vocabulary;
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use fsl_foundation::task_transition::{TaskTransitionAction};
 #[cfg(any(test, feature = "test-support"))]
-use shared_wire::{DiagnosticItemContext, DiagnosticReadContext, DiagnosticReadError, DiagnosticStreamReservation, RecordedDiagnosticStream};
-#[cfg(any(test, feature = "test-support"))]
+use shared_wire::{DiagnosticStreamReservation, RecordedDiagnosticStream};
+#[cfg(test)]
+use shared_wire::{DiagnosticItemContext, DiagnosticReadContext, DiagnosticReadError};
+#[cfg(test)]
 use fsl_package_base::obligation_identity::ObligationIdentity;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use bounds::{ReplayLimits, DEFAULT_REPLAY_INPUT_BYTES};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use identity::{TracePosition};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use model_check::hyper_counterexample::{HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use result::terminal_data::{ModelCheckLimit, ReachedLimit};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use fsl_foundation::{BackendId, RequestIndex};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use outcome::label::{ItemLabel};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use outcome::{counterexample::task_transition_wire, OutcomeReadError};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use product_action::{ProductAction};
 #[cfg(any(test, feature = "test-support"))]
 use proof_result::warning_retention::{RecordWarning};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use proof_result::{RecordedWarning, TerminalRecord, UnavailabilityCause};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use result::{runtime_value_path_json, DecidingElement, EvaluatedValue, InputArmResult, SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessArmResult, WitnessCheck, WitnessFailure};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use target::{ReplayTargetMembers};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use witness::{CanonicalAssignment, EnvelopeSource};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use test_support::{fixture_effective, fixture_node, fixture_universe};
 /// FR-286: the typed refusal pairs produced by replay and its spine.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] =

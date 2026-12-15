@@ -77,17 +77,22 @@ pub(super) struct DocAnchor {
 macro_rules! raw_observation_types {
     ($type_visibility:vis, $field_visibility:vis) => {
         #[derive(Clone, Debug, Eq, PartialEq)]
+        /// Unresolved type identity as written by an observation producer.
         $type_visibility struct RawTypeIdentity($field_visibility String);
 
         impl RawTypeIdentity {
+            /// Borrow the original unresolved identity text.
             $field_visibility fn as_str(&self) -> &str {
                 &self.0
             }
         }
 
         #[derive(Clone, Debug)]
+        /// One raw object row, before its identity and fields are admitted.
         $type_visibility struct RawObject {
+            /// The object's original key within its wire population.
             $field_visibility key: String,
+            /// The object's unresolved producer type identity.
             $field_visibility type_identity: RawTypeIdentity,
             /// The object's own `fields` member, in document order (FR-106 check
             /// 6.4's "unknown-member" detection needs "the first ... in walk
@@ -96,9 +101,13 @@ macro_rules! raw_observation_types {
         }
 
         #[derive(Clone, Debug)]
+        /// A raw population row and its objects, before model admission.
         $type_visibility struct RawPopulation {
+            /// The population identity written in the observation.
             $field_visibility population: String,
+            /// Whether the producer marks this population as complete.
             $field_visibility complete: bool,
+            /// Object rows retained in their document order.
             $field_visibility objects: Vec<RawObject>,
         }
     };
@@ -1264,9 +1273,11 @@ fn object_field_kind_matches(
 /// a reference resolves whatever the walk order of its target.
 macro_rules! references_type {
     ($type_visibility:vis, $field_visibility:vis) => {
+        /// Snapshot reference index and provenance accumulated during admission.
         $type_visibility struct References<'a> {
             /// Diagnostic provenance for Clock values read from this snapshot.
             $field_visibility document: Option<String>,
+            /// Model views used to resolve this snapshot's population declarations.
             $field_visibility views: &'a [ModelView],
             /// The checked package's type environment, whose closed supertypes
             /// graph decides whether an admitted object conforms to a reference's
@@ -1283,12 +1294,17 @@ macro_rules! references_type {
             $field_visibility unresolved: Vec<(String, ObjectReference)>,
             /// Validated data references to declared clock places, never objects.
             $field_visibility clock_references: Vec<(String, ObjectReference)>,
+            /// Declared population node identities indexed by wire population name.
             $field_visibility population_nodes: BTreeMap<String, filament_exact::NodeKey>,
+            /// Declared population keys indexed by wire population name.
             $field_visibility population_keys: BTreeMap<String, DeclarationKey>,
             /// Each declared population's member types, by wire population.
             $field_visibility population_members: BTreeMap<String, Vec<DeclarationKey>>,
+            /// Reference provenance accumulated while admitting retained values.
             $field_visibility origins: ReferenceOriginBuilder,
+            /// Reference provenance retained for each admitted operation parameter.
             $field_visibility parameter_origins: BTreeMap<String, ReferenceOrigins>,
+            /// Reference provenance retained for the admitted operation result.
             $field_visibility result_origins: ReferenceOrigins,
             /// The declaration key of each selected record value type by its IR
             /// node identity, built on first use.

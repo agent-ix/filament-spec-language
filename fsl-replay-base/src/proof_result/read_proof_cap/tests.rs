@@ -2,15 +2,22 @@
 //! Native source identity, effective certification, and byte-read cap refusal.
 
 use super::*;
+#[cfg(test)]
 use crate::proof_result::TerminalRecord;
 use crate::model_check::outcome::AppliedReduction;
+#[cfg(test)]
 use crate::proof_result::retention::RetainedUncertifiedProofExt as _;
+#[cfg(test)]
 use crate::proof_result::InconclusiveCause;
+#[cfg(test)]
 use crate::result::terminal_data::IncompleteCause;
+#[cfg(test)]
 use crate::{BackendId, RequestIndex};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+#[cfg(test)]
 use ix_trace_rs::trace;
 
+/// Create the fixture's output owner with the supplied byte ceiling.
 pub fn owner(bytes: u64) -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
         work_units: 1_000_000,
@@ -18,6 +25,7 @@ pub fn owner(bytes: u64) -> OutputAdmission {
     })
 }
 
+/// Build the original reduction-basis proof with this certification.
 pub fn proof(certification: Certification) -> TerminalValue {
     TerminalValue::Proved {
         basis: ProofBasis::Reduced {
@@ -29,6 +37,7 @@ pub fn proof(certification: Certification) -> TerminalValue {
     }
 }
 
+/// Borrow the retained reduction buffer's address for move checks.
 pub fn basis_buffer(value: &TerminalValue) -> *const AppliedReduction {
     let Some(ProofBasis::Reduced { reductions }) = value.proof_basis() else {
         panic!("the complete dynamic reduction basis is retained");
@@ -36,6 +45,7 @@ pub fn basis_buffer(value: &TerminalValue) -> *const AppliedReduction {
     reductions.as_ptr()
 }
 
+/// Attach the fixture's original diagnostic stream to the record.
 pub fn with_stream<A>(record: crate::proof_result::TerminalStorage<A>) -> crate::proof_result::TerminalStorage<A> {
     use fsl_foundation::budget::{DiagnosticGrant, DiagnosticWarningStream};
     let grant = DiagnosticGrant {

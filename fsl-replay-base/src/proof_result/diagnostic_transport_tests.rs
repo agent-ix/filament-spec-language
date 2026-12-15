@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+#[cfg(test)]
 use crate::NativeProtocolPrefixRefusal;
 use fsl_foundation::budget::{
-    DiagnosticCause, DiagnosticGrant, DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream,
+    DiagnosticCause, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream,
 };
+#[cfg(test)]
+use fsl_foundation::budget::DiagnosticUsage;
 use ix_trace_rs::trace;
 
 #[trace("FR-226-AC-6", "FR-226-AC-16")]
@@ -200,6 +203,7 @@ fn infallible_diagnostic_maps_move_nonclone_fields_after_the_original_denial() {
     );
 }
 
+/// Return the fixture's finite diagnostic materialization grant.
 pub fn grant() -> DiagnosticGrant {
     DiagnosticGrant {
         retained_bytes: u64::MAX,
@@ -220,6 +224,7 @@ pub fn grant() -> DiagnosticGrant {
     }
 }
 
+/// Attach the original supplied stop to a fixture terminal record.
 pub fn with_stop<A>(stop: DiagnosticStop) -> TerminalStorage<A> {
     let grant = grant();
     let owner = grant.budget(&filament_exact::Cancel::new());
@@ -240,6 +245,7 @@ pub fn with_stop<A>(stop: DiagnosticStop) -> TerminalStorage<A> {
     .with_load_buffering_diagnostics(stream)
 }
 
+#[cfg(test)]
 fn zero_grant_inline_stream() -> crate::RecordedDiagnosticStream {
     let mut grant = grant();
     grant.retained_bytes = 0;
@@ -260,6 +266,7 @@ fn zero_grant_inline_stream() -> crate::RecordedDiagnosticStream {
     .expect("zero-grant fixed cause stays inline")
 }
 
+#[cfg(test)]
 fn recording_reference_budget(storage: u64) -> fsl_eval::simulation::model::ReferenceBudget {
     use std::sync::{Arc, Mutex};
 
@@ -358,6 +365,7 @@ fn diagnostic_budget_reservation_funds_one_shared_recording_observation() {
     ));
 }
 
+/// Retain this terminal record in the fixture's backend source.
 pub fn source<A>(record: TerminalStorage<A>) -> BackendProviderSource<A> {
     BackendProviderSource {
         backend_identity: "en-1".into(),

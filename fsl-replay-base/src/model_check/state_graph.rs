@@ -370,6 +370,7 @@ impl GraphEvidenceEnvelope {
     }
 
     #[cfg(feature = "test-support")]
+    /// Return the fixture's retained graph measurement.
     pub fn fixture_measured_bytes(&self) -> usize {
         self.measured_bytes()
     }

@@ -1508,7 +1508,7 @@ fn tc_444_stage_limits_bound_the_recompile() {
 #[test]
 fn tc_444_a_blank_label_refuses_at_the_source_stage() {
     let mut blank = small(7);
-    blank.package = crate::request_fixture::mutate_raw_package(&blank.package, |package| {
+    blank.package = crate::package_mutation_fixture::mutate_raw_package(&blank.package, |package| {
         package["lock"]["sources"][0]["authority"] = serde_json::json!("   ")
     });
     blank.byte_provision[0].0 = "   ".to_owned();
@@ -1543,7 +1543,7 @@ fn tc_444_the_package_reference_recompiles_multiple_sources() {
     );
     let other = other.into_bytes();
     let mut two = small(7);
-    two.package = crate::request_fixture::mutate_raw_package(&two.package, |package| {
+    two.package = crate::package_mutation_fixture::mutate_raw_package(&two.package, |package| {
         package["lock"]["sources"]
             .as_array_mut()
             .unwrap()
@@ -3085,7 +3085,7 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
         ..UNLIMITED
     };
     let mut stale = parity("inc", 3);
-    stale.package = crate::request_fixture::mutate_raw_package(&stale.package, |package| {
+    stale.package = crate::package_mutation_fixture::mutate_raw_package(&stale.package, |package| {
         package["name"] = serde_json::json!("")
     });
     let mut undecodable = parity("inc", 3);
@@ -3757,7 +3757,7 @@ mod operator_arm {
         let mut missing_node = claim(add(2, 1), completed(3));
         missing_node.node = fsl_replay_base::test_support::fixture_node(1);
         let mut stale = parity("inc", 3);
-        stale.package = crate::request_fixture::mutate_raw_package(&stale.package, |package| {
+        stale.package = crate::package_mutation_fixture::mutate_raw_package(&stale.package, |package| {
             package["name"] = serde_json::json!("")
         });
         let mut undecodable = parity("inc", 3);

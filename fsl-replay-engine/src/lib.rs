@@ -34,6 +34,9 @@ mod replay_packages;
 #[path = "../../fsl-replay-certificate-check/src/request/fixture.rs"]
 mod request_fixture;
 #[cfg(test)]
+#[path = "../../fsl-replay-certificate-check/src/request/package_mutation_fixture.rs"]
+mod package_mutation_fixture;
+#[cfg(test)]
 #[path = "../../fsl-replay-base/src/result/result_fixtures.rs"]
 mod result_fixtures;
 #[cfg(test)]

@@ -58,7 +58,7 @@ fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
 fn native_package_fault_is_not_laundered_by_its_valid_name_and_sources() {
     let emission = emitted();
     let mut wire = small(7);
-    wire.package = crate::request::fixture::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::package_mutation_fixture::mutate_raw_package(&wire.package, |package| {
         package["semantic_graph"]["nodes"][0]["node_tag"] = serde_json::json!("unknown_native_tag");
     });
     let native = match filament_contract_model::read_checked_package(
@@ -196,7 +196,7 @@ fn admitted_offered_package_does_not_restore_the_retired_source_staleness_check(
 #[trace("TC-1325", "FR-350-AC-16")]
 fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission() {
     let mut wire = small(7);
-    wire.package = crate::request::fixture::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::package_mutation_fixture::mutate_raw_package(&wire.package, |package| {
         package["lock"]["refinement_internals"] =
             serde_json::json!([{"refinement":"NoSuchRefinement", "internal":["tau"]}]);
     });
@@ -275,7 +275,7 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
 #[trace("TC-444", "FR-098-AC-20")]
 fn malformed_raw_internal_list_refuses_at_its_full_carrier_location() {
     let mut wire = small(7);
-    wire.package = crate::request::fixture::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::package_mutation_fixture::mutate_raw_package(&wire.package, |package| {
         package["lock"]["refinement_internals"] = serde_json::json!({});
     });
     let before = fsl_replay_certificate_check::execute::recompile::spine_run_count();
@@ -309,7 +309,7 @@ fn malformed_raw_internal_list_refuses_at_its_full_carrier_location() {
 fn a_missing_import_package_refusal_writes_the_package_reference_selection() {
     let emission = emitted();
     let mut wire = small(7);
-    wire.package = crate::request::fixture::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::package_mutation_fixture::mutate_raw_package(&wire.package, |package| {
         package["semantic_graph"]["nodes"][0]["node_tag"] = serde_json::json!("unknown_native_tag");
     });
     let CheckedPackageDispatchResult::Refused(mut native) =

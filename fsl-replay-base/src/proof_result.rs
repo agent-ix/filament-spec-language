@@ -1053,6 +1053,7 @@ impl SharedCertificateLocus {
     }
 
     #[cfg(feature = "test-support")]
+    /// Return the native retained size used by the diagnostic owner fixture.
     pub fn fixture_retained_bytes() -> usize {
         Self::retained_bytes()
     }
@@ -4130,9 +4131,11 @@ pub enum EnvelopeSourceRefusal {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "proof_result/tests.rs"]
+/// Shared terminal-record fixtures and their unit controls.
 pub mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
+/// Original diagnostic-stream transport fixtures and controls.
 pub mod diagnostic_transport_tests;
 
 // Fixtures the tests above this module's rank share with the tests here.

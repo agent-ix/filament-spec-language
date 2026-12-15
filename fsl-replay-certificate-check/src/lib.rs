@@ -195,7 +195,7 @@ mod refinement_cas;
 mod timed_hand_models;
 
 #[cfg(test)]
-#[path = "../../examples/config-version/spine_unit.rs"]
+#[path = "../../examples/config-version/spine_unit_data.rs"]
 mod reference_fixture;
 #[cfg(test)]
 use crate::probability_certificate::document::key::{
@@ -228,15 +228,11 @@ use filament_exact::CancelCause;
 #[cfg(test)]
 use fsl_foundation::SourceIdentity;
 #[cfg(test)]
-use fsl_replay_base::heavy_test;
-#[cfg(test)]
 use fsl_replay_base::model_check::item::CheckItem;
 #[cfg(test)]
 use fsl_replay_base::model_check::state_graph::GraphEvidenceEnvelope;
 #[cfg(test)]
 use fsl_replay_base::model_check::subject_identity::SubjectIdentity;
-#[cfg(test)]
-use fsl_replay_base::proof_result::{Extremum, TerminalRecord};
 #[cfg(test)]
 use fsl_replay_base::result::terminal_data::ExactRational;
 #[cfg(test)]
@@ -257,25 +253,21 @@ use product_action::ProductActionRefusal;
 #[cfg(test)]
 use reference_codec::{ReferenceCodec, ReferenceOutputError};
 #[cfg(test)]
-use refinement::SourceRefinement;
-#[cfg(test)]
 use refinement::{AbstractInitial, ProtocolPathNode, ProtocolPathRef, ProtocolTrace};
 #[cfg(test)]
 use request::decoder::to_wire as replay_request_to_wire;
-#[cfg(test)]
-use spine::RequestClocks;
 #[cfg(test)]
 use spine::{
     compile::{CompileRequest, CompileUnit},
     DependencyInput,
 };
 #[cfg(test)]
-use target::{ModelSubjectTarget, ReplayEntry};
+use target::ModelSubjectTarget;
 #[cfg(test)]
 use task_transition::TaskTransitionTemplate;
 #[cfg(test)]
 use test_support::{
-    adm, fixture_effective, fixture_node, fixture_universe, pn, test_invocation_ref,
+    fixture_effective, fixture_node, fixture_universe, test_invocation_ref,
 };
 #[cfg(test)]
 use witness::{NoPayload, WitnessEnvelope, WitnessPacket};

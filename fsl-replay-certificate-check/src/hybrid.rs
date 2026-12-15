@@ -1082,15 +1082,8 @@ impl SolverBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proof_result::TerminalRecord;
-    use filament_exact::{CancelCause, Integer};
-    use filament_semantic_value::checking::CheckMode;
-    use filament_semantic_value::checking::CheckingLimits;
-    use fsl_foundation::{RequestIndex, SourceIdentity};
-    use fsl_semantics::check::SourceCheckedGraph;
-    use fsl_semantics::check::{CheckedHybridClaim, PackageDeclarations};
+    use filament_exact::Integer;
     use ix_trace_rs::trace;
-    use serde_json::json;
 
     fn horizon(seconds: u64) -> SolverHorizon {
         SolverHorizon::new(Rational::from_integer(Integer::from(seconds))).expect("non-negative")
