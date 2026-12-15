@@ -244,6 +244,7 @@ pub fn admit_plan_model<'a>(
 
 /// Select and validate the temporal policies named by a plan request.
 #[implements("FR-1012-AC-12")]
+#[implements("FR-1012-AC-15")]
 pub fn select_plan_policies<'a>(
     package: &'a CheckedPackage,
     synthesis: &CheckedSynthesis,

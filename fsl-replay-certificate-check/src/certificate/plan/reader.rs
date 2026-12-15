@@ -179,6 +179,7 @@ impl<'a> CheckedPlanReader<'a> {
         "FSpec-FR-803-AC-3",
         "FSpec-FR-803-AC-5"
     )]
+    #[implements("FR-1012-AC-15")]
     pub(crate) fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
         node.clause().clock() == "model-steps"
             && matches!(
@@ -228,6 +229,7 @@ impl<'a> CheckedPlanReader<'a> {
         Self::build(package, synthesis, system, policies, limits, false)
     }
 
+    #[implements("FR-1012-AC-15")]
     fn build(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
@@ -1822,6 +1824,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         "FSpec-FR-803-AC-5",
         "FSpec-FR-803-AC-8"
     )]
+    #[implements("FR-1012-AC-15")]
     fn policy_accepts(
         &mut self,
         policy: usize,

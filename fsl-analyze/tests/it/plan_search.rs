@@ -3637,6 +3637,7 @@ fn plan_tail_world(profile: &str, terminal: bool, formula: &str) -> World {
 /// A plan's counted final-state stutter is independent of model terminality
 /// and of the closed finite boundary used for bounded model behaviours.
 #[test]
+#[trace("FR-1012-AC-15")]
 fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification() {
     use fsl_eval::simulation::model::{read_clause, ClauseReading};
     use fsl_eval::simulation::TransitionSystem;
@@ -3735,6 +3736,7 @@ fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification
 /// Rejected certificates and exhausted search bounds never turn into proved
 /// optimality or infeasibility on the newly admitted profile route.
 #[test]
+#[trace("FR-1012-AC-15", "FR-1011-AC-1", "FR-755-AC-2")]
 fn step_profile_plan_tails_preserve_certificate_demotion_and_named_limits() {
     use fsl_replay::plan_certificate::CheckedPlanReader;
 

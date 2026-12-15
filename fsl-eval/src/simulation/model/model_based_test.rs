@@ -4973,6 +4973,7 @@ pub fn read_clause(
 ///
 /// # Errors
 /// As [`read_clause`], including an unsupported temporal reading.
+#[implements("FR-1012-AC-15")]
 pub fn read_plan_clause(
     system: &ModelSystem<'_>,
     node: &CheckedTemporalClauseNode,
@@ -4997,6 +4998,7 @@ enum ClauseBoundary {
     PlanStutter,
 }
 
+#[implements("FR-1012-AC-15")]
 fn read_clause_with_boundary(
     system: &ModelSystem<'_>,
     node: &CheckedTemporalClauseNode,
