@@ -375,6 +375,7 @@ pub fn kernel_diagnostic_fields(code: &str) -> Option<&'static [&'static str]> {
 /// Callers retain the original failure separately when the diagnostic needs
 /// its work/output counters or requested amount.
 #[must_use]
+#[implements("FR-255-AC-68")]
 pub fn output_admission_catalog(
     failure: &fsl_foundation::budget::OutputAdmissionFailure,
 ) -> (Code, &'static str) {

@@ -6684,6 +6684,7 @@ impl OutcomeDocument {
     #[implements("FR-286-AC-21")]
     #[implements("FR-286-AC-43")]
     #[implements("FR-255-AC-1")]
+    #[implements("FR-255-AC-68")]
     pub fn from_replay_refusal_with_context(
         refusal: &ReplayRefusal,
         request_path: Option<&str>,
@@ -7122,6 +7123,7 @@ fn package_artifact_pointer(pointer: &str) -> String {
 /// stage, S8 for every other refusal (the replay itself refused), and none
 /// for a fault, whose stage is untyped.
 #[implements("FR-286-AC-21")]
+#[implements("FR-255-AC-68")]
 fn replay_row_output_failure(row_position: usize, error: &CauseCodecError) -> OutcomeDocument {
     let mut diagnostic = OutcomeDiagnostic::from_cause_codec_error(error);
     let message = format!(

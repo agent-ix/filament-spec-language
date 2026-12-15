@@ -271,6 +271,7 @@ impl OutcomeDiagnostic {
     /// detail helpers, borrowing its request-owner refusal without replacement.
     /// QSL-3899 requires this transport; no broader funding claim is made.
     #[implements("FR-286-AC-43")]
+    #[implements("FR-255-AC-68")]
     pub fn from_cause_codec_error(error: &crate::result::CauseCodecError) -> Self {
         let (code, cause) = error.catalog();
         if let Some(failure) = error.output_admission_failure() {
@@ -287,6 +288,7 @@ impl OutcomeDiagnostic {
     /// Render the original request output owner's limit using the message
     /// as context. Shared by replay and analyze retention.
     /// The refused total can exceed u64 even though each charge fits.
+    #[implements("FR-255-AC-68")]
     pub fn with_output_admission_details(
         mut self,
         failure: &fsl_foundation::budget::OutputAdmissionFailure,

@@ -77,6 +77,7 @@ pub enum PlanRefusal {
 }
 
 impl CatalogCoded for PlanRefusal {
+    #[implements("FR-255-AC-68")]
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
             Self::MissingMember { member, step } => Some(BTreeMap::from([
@@ -105,6 +106,7 @@ impl CatalogCoded for PlanRefusal {
             },
         }
     }
+    #[implements("FR-255-AC-68")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::MissingMember { .. } => {

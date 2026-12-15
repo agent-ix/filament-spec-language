@@ -2058,6 +2058,7 @@ impl ItemDetail {
     }
 }
 
+#[implements("FR-255-AC-68")]
 fn output_retention_document(
     operation: Operation,
     failure: &fsl_foundation::budget::OutputAdmissionFailure,
@@ -2071,6 +2072,7 @@ fn output_retention_document(
     )
 }
 
+#[implements("FR-255-AC-68")]
 fn replay_materialization_document(
     operation: Operation,
     refusal: &fsl_replay::ReplayRefusal,
@@ -2563,6 +2565,7 @@ impl AnalyzeRefusal {
     #[implements("FSpec-FR-520-AC-11")]
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-237-AC-16")]
+    #[implements("FR-255-AC-68")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::TaskReplay(error) => {

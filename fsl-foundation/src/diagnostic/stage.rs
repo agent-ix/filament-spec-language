@@ -23,6 +23,7 @@ use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category, Inte
 impl OutputAdmissionFailure {
     /// The request gives this owner its own cumulative counter. The refused
     /// total can exceed u64 even though each admitted charge fits.
+    #[implements("FR-255-AC-68")]
     fn reached(&self) -> (&'static str, u64, u128) {
         let (setting, limit, consumed, requested) = match *self {
             Self::Work {
@@ -46,6 +47,7 @@ impl OutputAdmissionFailure {
 }
 
 impl CatalogCoded for OutputAdmissionFailure {
+    #[implements("FR-255-AC-68")]
     fn catalog_code(&self) -> CatalogCode {
         let cause = match self {
             Self::Work { .. } => LimitKind::WorkBudget.catalog_cause(),
@@ -54,6 +56,7 @@ impl CatalogCoded for OutputAdmissionFailure {
         CatalogCode::new(Code::StageLimitExceeded.as_str(), cause)
     }
 
+    #[implements("FR-255-AC-68")]
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         let (setting, bound, actual) = self.reached();
         Some(BTreeMap::from([
@@ -66,6 +69,7 @@ impl CatalogCoded for OutputAdmissionFailure {
 }
 
 impl core::fmt::Display for OutputAdmissionFailure {
+    #[implements("FR-255-AC-1")]
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let (setting, bound, actual) = self.reached();
         write!(
