@@ -10,6 +10,7 @@ use fsl_replay_certificate_check::certificate::closed_form::settle::ClosedFormSe
 
 use crate::settling::{refuted_record, settled_record, SettledEvidence};
 use crate::TerminalRecord;
+use ix_trace_rs::implements;
 
 /// The unchanged checked settlement and the reason it could not be retained.
 #[derive(Debug)]
@@ -35,6 +36,7 @@ pub enum ClosedFormTerminalRefusal {
 ///     );
 /// }
 /// ```
+#[implements("FR-289-AC-3", "FR-248-AC-6", "FSpec-FR-331-AC-87")]
 pub fn closed_form_terminal(
     index: RequestIndex,
     backend: BackendId,

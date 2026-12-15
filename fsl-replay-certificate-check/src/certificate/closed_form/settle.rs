@@ -53,6 +53,7 @@ impl ClosedFormSettlement {
 
     /// Consume the checked value while retaining a stopped outcome under the
     /// original output owner. A denial returns this exact checked settlement.
+    #[implements("FR-289-AC-3", "FR-248-AC-6", "FSpec-FR-331-AC-87")]
     pub fn into_retained_parts(
         self,
         owner: &mut fsl_foundation::budget::OutputAdmission,

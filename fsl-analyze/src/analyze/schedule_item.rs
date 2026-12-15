@@ -107,6 +107,7 @@ pub(super) fn refused_item<'a>(
 /// task set's time unit is `unit`. Both routes build their item here, so a
 /// task set settles identically from the source's checked rows and from a
 /// package's admitted rows.
+#[implements("FR-289-AC-3", "FR-248-AC-6")]
 pub(super) fn subject_item<'a>(
     request_index: RequestIndex,
     expected: OccurrenceKey,
