@@ -120,6 +120,7 @@ pub(crate) fn position_matches(
 }
 
 /// Match the transition identity and its independently recomputed results.
+#[implements("FR-217-AC-12", "FR-149-AC-14")]
 pub(crate) fn protocol_step_matches(
     listed: &ProtocolTransition,
     actual: &ProtocolTransition,
