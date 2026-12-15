@@ -250,6 +250,7 @@ impl StepCertification<'_, '_> {
 
     /// Fold the native check only after the caller has resolved its rejection
     /// against the original checked query selection.
+    #[implements("FR-146-AC-7", "FR-146-AC-8", "FR-289-AC-3")]
     fn from_check(
         check: Option<Result<SmtProofCheck, CertificateRejection>>,
         rejected_record: Option<usize>,
@@ -324,6 +325,7 @@ impl StepCertification<'_, '_> {
 }
 
 /// Read only a query-bearing locus; other native loci remain unindexed.
+#[implements("FR-146-AC-8")]
 fn rejection_part(locus: &CertificateLocus) -> Option<&QueryPart> {
     match locus {
         CertificateLocus::Query { part } | CertificateLocus::ProofStep { part, .. } => Some(part),
@@ -333,6 +335,7 @@ fn rejection_part(locus: &CertificateLocus) -> Option<&QueryPart> {
 
 /// The actual query encoded by this checked occurrence, independent of its
 /// eventual position in any caller's result vector.
+#[implements("FR-146-AC-3", "FR-146-AC-8")]
 fn entry_part(entry: &StepSimulationEntry) -> QueryPart {
     match entry.record().obligation {
         StepObligation::Initial => QueryPart::Base,
@@ -373,6 +376,7 @@ fn record_of(part: &QueryPart, rows: usize) -> Option<usize> {
 /// Returns the original physical native construction failure or typed replay
 /// output-materialization refusal before publishing a terminal record; a
 /// configured limit keeps its existing settlement rule.
+#[implements("FR-146-AC-3", "FR-146-AC-7", "FR-146-AC-8", "FR-289-AC-3")]
 pub fn certify_step_records<'r, 'p>(
     request: &'r RefinementSmtRequest<'p>,
     certificate: Option<&RefinementSmtCertificate>,
