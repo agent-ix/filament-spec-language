@@ -73,6 +73,7 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
         .bare(&mut budget)
         .expect("actual original package handoff");
     let admitted = budget.consumed();
+    let mut call_work = None;
     for decision in [
         PremiseDecision::observed(&observed),
         PremiseDecision::native(&wrong_kind),
@@ -90,6 +91,7 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             ),
             Err(ComponentRefutationRefusal::Premise)
         ));
+        let before = budget.consumed().work;
         assert!(matches!(
             settle_package_component_refutation(
                 RequestIndex::new(0),
@@ -104,11 +106,17 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
             ),
             Err(ComponentRefutationRefusal::Premise)
         ));
+        let consumed = budget.consumed().work - before;
+        if let Some(expected) = call_work {
+            assert_eq!(consumed, expected);
+        }
+        call_work = Some(consumed);
     }
-    let mut exhausted = NativeJoinBudget::new(admitted.work, 10_000_000);
+    let bound = admitted.work + call_work.expect("actual native read") - 1;
+    let mut exhausted = NativeJoinBudget::new(bound, 10_000_000);
     let bare = fixture
         .bare(&mut exhausted)
-        .expect("the same authentic handoff fits exactly");
+        .expect("the original handoff fits before the selected native read");
     assert_eq!(exhausted.consumed().work, admitted.work);
     assert!(exhausted.first_unpaid().is_none());
     let mut owner = output();
@@ -124,21 +132,48 @@ fn component_refutation_requires_native_temporal_custody_on_both_routes() {
         &mut owner,
     )
     .unwrap_err();
-    let ComponentRefutationRefusal::Package(PackageMismatchRefusal::Native {
-        denied,
-        configured_bound,
-        locus,
-    }) = refused
+    let ComponentRefutationRefusal::Package(PackageMismatchRefusal::Property(
+        fsl_semantics::check::PackagePropertyRefusal::Native {
+            denied,
+            configured_bound,
+            locus,
+        },
+    )) = refused
     else {
-        panic!("the actual first native read denial precedes the premise decision");
+        panic!("the actual last native property visit precedes the premise decision: {refused:?}");
     };
     assert_eq!(denied.kind, NativeJoinChargeKind::Work);
     assert_eq!(denied.amount, 1);
-    assert_eq!(configured_bound, admitted.work);
+    assert_eq!(configured_bound, bound);
     assert_eq!(Some(denied), exhausted.first_unpaid());
     assert_eq!(locus, exhausted.first_unpaid_locus());
     assert_eq!(owner.work_units(), 0);
     assert_eq!(owner.output_bytes(), 0);
+    let before = exhausted.consumed();
+    let repeat = settle_package_component_refutation(
+        RequestIndex::new(0),
+        BackendId::new("native"),
+        &bare,
+        &claim,
+        0,
+        PremiseDecision::observed(&observed),
+        &binding,
+        &mut exhausted,
+        &mut owner,
+    )
+    .unwrap_err();
+    let ComponentRefutationRefusal::Package(PackageMismatchRefusal::Native {
+        denied: repeated,
+        configured_bound: repeated_bound,
+        locus: repeated_locus,
+    }) = repeat
+    else {
+        panic!("the latched original refusal is retained");
+    };
+    assert_eq!(repeated, denied);
+    assert_eq!(repeated_bound, configured_bound);
+    assert_eq!(repeated_locus, locus);
+    assert_eq!(exhausted.consumed(), before);
 
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 7,
