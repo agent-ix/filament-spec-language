@@ -12,6 +12,9 @@ use crate::execute::ReplayRefusal;
 use crate::trace_refusal::ModelTraceRefusal;
 use fsl_replay_base::model_check::item::CheckItem;
 
+#[cfg(test)]
+mod modes;
+
 fn unresolved(claim: &OccurrenceKey) -> fsl_package_read::ClauseRootUnresolved {
     fsl_package_read::ClauseRootUnresolved {
         root: claim.clone(),
@@ -272,7 +275,7 @@ fn package_clock_binding(
     }
     let binding = admitted
         .temporal_bindings()
-        .ok_or_else(fail)?
+        .unwrap_or_default()
         .iter()
         .find(|row| row.declaration == *node && row.occurrence == occurrence.ordinal);
     let needs_clock = match kind {
@@ -569,6 +572,16 @@ mod tests {
                 for wrong in [authorities[1 - index], "not-selected"] {
                     let mut different = selected.clone();
                     different.definition.authority = wrong.into();
+                    assert!(
+                        validate_settlement_clocks(
+                            &subject,
+                            CheckItem::Clause { claim: &claim },
+                            std::slice::from_ref(&different),
+                            &SettlementClockSelection::Configured(vec![different.clone()]),
+                        )
+                        .is_err(),
+                        "the top-level configured entry refuses a foreign full authority"
+                    );
                     let refused = validate_package_clock(
                         &input,
                         &clause,
@@ -580,6 +593,16 @@ mod tests {
                 }
                 let mut wrong_region = selected.clone();
                 wrong_region.declaration_span.start += 1;
+                assert!(
+                    validate_settlement_clocks(
+                        &subject,
+                        CheckItem::Clause { claim: &claim },
+                        std::slice::from_ref(&wrong_region),
+                        &SettlementClockSelection::Configured(vec![wrong_region.clone()]),
+                    )
+                    .is_err(),
+                    "the top-level entry refuses another declaration region"
+                );
                 let refused = validate_package_clock(
                     &input,
                     &clause,
