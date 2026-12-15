@@ -475,8 +475,13 @@ pub struct RecordingEffectOccurrence {
 }
 
 /// Why a recording could not be read against the checked protocol.
-#[derive(Clone, Debug)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct RecordingRefusal {
+    payload: Box<RecordingRefusalPayload>,
+}
+
+#[derive(Clone)]
+struct RecordingRefusalPayload {
     cause: &'static str,
     detail: String,
     position: Option<usize>,
@@ -489,7 +494,7 @@ pub struct RecordingRefusal {
     safe_output: Option<Arc<RecordingConformanceOutput>>,
 }
 
-impl PartialEq for RecordingRefusal {
+impl PartialEq for RecordingRefusalPayload {
     fn eq(&self, other: &Self) -> bool {
         self.cause == other.cause
             && self.detail == other.detail
@@ -508,7 +513,25 @@ impl PartialEq for RecordingRefusal {
     }
 }
 
-impl Eq for RecordingRefusal {}
+impl Eq for RecordingRefusalPayload {}
+
+impl std::fmt::Debug for RecordingRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RecordingRefusal")
+            .field("cause", &self.payload.cause)
+            .field("detail", &self.payload.detail)
+            .field("position", &self.payload.position)
+            .field("kind", &self.payload.kind)
+            .field("header_admitted", &self.payload.header_admitted)
+            .field("limit", &self.payload.limit)
+            .field("pointer", &self.payload.pointer)
+            .field("native", &self.payload.native)
+            .field("native_catalog", &self.payload.native_catalog)
+            .field("safe_output", &self.payload.safe_output)
+            .finish()
+    }
+}
 
 /// Test-only adapter for observing protocol recording allowance behavior.
 ///
@@ -640,13 +663,13 @@ enum RecordingNativeFailure {
 
 impl std::fmt::Display for RecordingRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}: {}", self.code(), self.detail)
+        write!(formatter, "{}: {}", self.code(), self.payload.detail)
     }
 }
 
 impl std::error::Error for RecordingRefusal {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self.native.as_ref() {
+        match self.payload.native.as_ref() {
             Some(RecordingNativeFailure::Join(error)) => Some(error),
             Some(RecordingNativeFailure::Prefix(error)) => Some(error),
             None => None,
@@ -680,28 +703,30 @@ impl RecordingRefusal {
     /// This grants neither native coverage nor a factory invocation.
     #[implements("FR-895-AC-58")]
     pub fn with_safe_output(mut self, output: Arc<RecordingConformanceOutput>) -> Self {
-        self.safe_output = Some(output);
+        self.payload.safe_output = Some(output);
         self
     }
 
     #[implements("FR-895-AC-58")]
     fn take_safe_output(&mut self) -> Option<Arc<RecordingConformanceOutput>> {
-        self.safe_output.take()
+        self.payload.safe_output.take()
     }
 
     /// Construct a recording refusal with its cause, detail, and observation position.
     pub fn new(cause: &'static str, detail: impl Into<String>, position: Option<usize>) -> Self {
         Self {
-            cause,
-            detail: detail.into(),
-            position,
-            kind: RefusalKind::Recording,
-            header_admitted: false,
-            limit: None,
-            pointer: None,
-            native: None,
-            native_catalog: None,
-            safe_output: None,
+            payload: Box::new(RecordingRefusalPayload {
+                cause,
+                detail: detail.into(),
+                position,
+                kind: RefusalKind::Recording,
+                header_admitted: false,
+                limit: None,
+                pointer: None,
+                native: None,
+                native_catalog: None,
+                safe_output: None,
+            }),
         }
     }
 
@@ -709,16 +734,18 @@ impl RecordingRefusal {
     /// recording; `cause` names the bound.
     pub fn limit(cause: &'static str, detail: impl Into<String>) -> Self {
         Self {
-            cause,
-            detail: detail.into(),
-            position: None,
-            kind: RefusalKind::Limit,
-            header_admitted: false,
-            limit: None,
-            pointer: None,
-            native: None,
-            native_catalog: None,
-            safe_output: None,
+            payload: Box::new(RecordingRefusalPayload {
+                cause,
+                detail: detail.into(),
+                position: None,
+                kind: RefusalKind::Limit,
+                header_admitted: false,
+                limit: None,
+                pointer: None,
+                native: None,
+                native_catalog: None,
+                safe_output: None,
+            }),
         }
     }
 
@@ -731,16 +758,18 @@ impl RecordingRefusal {
         observed: u64,
     ) -> Self {
         Self {
-            cause: limit.as_str(),
-            detail: format!("observed {observed} exceeds the configured value {value}"),
-            position: None,
-            kind: RefusalKind::Limit,
-            header_admitted: true,
-            limit: Some((limit, value)),
-            pointer: None,
-            native: None,
-            native_catalog: None,
-            safe_output: None,
+            payload: Box::new(RecordingRefusalPayload {
+                cause: limit.as_str(),
+                detail: format!("observed {observed} exceeds the configured value {value}"),
+                position: None,
+                kind: RefusalKind::Limit,
+                header_admitted: true,
+                limit: Some((limit, value)),
+                pointer: None,
+                native: None,
+                native_catalog: None,
+                safe_output: None,
+            }),
         }
     }
 
@@ -748,73 +777,75 @@ impl RecordingRefusal {
     /// broke.
     pub fn fault(cause: &'static str, detail: impl Into<String>) -> Self {
         Self {
-            cause,
-            detail: detail.into(),
-            position: None,
-            kind: RefusalKind::Fault,
-            header_admitted: false,
-            limit: None,
-            pointer: None,
-            native: None,
-            native_catalog: None,
-            safe_output: None,
+            payload: Box::new(RecordingRefusalPayload {
+                cause,
+                detail: detail.into(),
+                position: None,
+                kind: RefusalKind::Fault,
+                header_admitted: false,
+                limit: None,
+                pointer: None,
+                native: None,
+                native_catalog: None,
+                safe_output: None,
+            }),
         }
     }
 
     /// Whether the assessment kept a bound the recording exceeded.
     pub fn is_limit(&self) -> bool {
-        self.kind == RefusalKind::Limit
+        self.payload.kind == RefusalKind::Limit
     }
 
     /// An ordinary raw-input refusal, before any native evidence assessment.
     pub fn is_recording_input(&self) -> bool {
-        self.kind == RefusalKind::Recording
+        self.payload.kind == RefusalKind::Recording
     }
 
     /// Whether the evaluator, not the recording, is why it was refused.
     pub fn is_fault(&self) -> bool {
-        self.kind == RefusalKind::Fault
+        self.payload.kind == RefusalKind::Fault
     }
 
     /// Whether a separately selected invocation member caused the refusal.
     pub fn is_selection(&self) -> bool {
         matches!(
-            self.kind,
+            self.payload.kind,
             RefusalKind::Selection | RefusalKind::LifecycleSelection
         )
     }
 
     /// Whether a direct caller lacks the original authority required here.
     pub fn is_unavailable(&self) -> bool {
-        self.kind == RefusalKind::Unavailable
+        self.payload.kind == RefusalKind::Unavailable
     }
 
     /// Whether a refusal was produced after raw admission by lifecycle evidence checks.
     pub fn is_lifecycle_evidence(&self) -> bool {
         matches!(
-            self.kind,
+            self.payload.kind,
             RefusalKind::LifecycleRecording | RefusalKind::LifecycleSelection
         )
     }
 
     fn lifecycle_evidence(cause: &'static str, pointer: String) -> Self {
         let mut refusal = Self::new(cause, "recording lifecycle evidence", None);
-        refusal.kind = RefusalKind::LifecycleRecording;
-        refusal.pointer = Some(pointer);
-        refusal.header_admitted = true;
+        refusal.payload.kind = RefusalKind::LifecycleRecording;
+        refusal.payload.pointer = Some(pointer);
+        refusal.payload.header_admitted = true;
         refusal
     }
 
     /// Construct a refusal for an unavailable assessment operation.
     pub fn unavailable(detail: &'static str) -> Self {
         let mut refusal = Self::new("not-yet-implemented", detail, None);
-        refusal.kind = RefusalKind::Unavailable;
+        refusal.payload.kind = RefusalKind::Unavailable;
         refusal
     }
 
     /// The original native owner refusal, including denied charge and locus.
     pub fn native_join(&self) -> Option<&fsl_package_base::NativeJoinFailure> {
-        match self.native.as_ref() {
+        match self.payload.native.as_ref() {
             Some(RecordingNativeFailure::Join(error)) => Some(error),
             _ => None,
         }
@@ -822,7 +853,7 @@ impl RecordingRefusal {
 
     /// The original prefix failure, retaining its cancellation, identity and limit causes.
     pub fn native_prefix(&self) -> Option<&NativeProtocolPrefixRefusal> {
-        match self.native.as_ref() {
+        match self.payload.native.as_ref() {
             Some(RecordingNativeFailure::Prefix(error)) => Some(error),
             _ => None,
         }
@@ -1061,22 +1092,22 @@ impl RecordingRefusal {
     pub fn native_prefix_failure(failure: NativeProtocolPrefixRefusal) -> Self {
         let (kind, catalog) = Self::native_prefix_classification(&failure);
         let mut refusal = Self::new("native-prefix", String::new(), None);
-        refusal.kind = kind;
-        refusal.native_catalog = Some(catalog);
-        refusal.native = Some(RecordingNativeFailure::Prefix(failure));
+        refusal.payload.kind = kind;
+        refusal.payload.native_catalog = Some(catalog);
+        refusal.payload.native = Some(RecordingNativeFailure::Prefix(failure));
         refusal
     }
 
     /// Retain an original native join budget denial.
     pub fn native_denial(failure: fsl_package_base::NativeJoinFailure) -> Self {
         let mut refusal = Self::limit("native-join-budget", String::new());
-        refusal.native = Some(RecordingNativeFailure::Join(failure));
+        refusal.payload.native = Some(RecordingNativeFailure::Join(failure));
         refusal
     }
 
     /// The RFC6901 member pointer relative to the recording or selected item.
     pub fn pointer(&self) -> Option<&str> {
-        self.pointer
+        self.payload.pointer
             .as_deref()
             .or_else(|| match self.native_prefix() {
                 Some(NativeProtocolPrefixRefusal::StepWire(
@@ -1094,35 +1125,35 @@ impl RecordingRefusal {
     }
 
     fn at_recording(mut self, pointer: impl Into<String>) -> Self {
-        self.pointer = Some(pointer.into());
+        self.payload.pointer = Some(pointer.into());
         self
     }
 
     fn at_selection(mut self, pointer: impl Into<String>) -> Self {
-        self.kind = RefusalKind::Selection;
-        self.pointer = Some(pointer.into());
+        self.payload.kind = RefusalKind::Selection;
+        self.payload.pointer = Some(pointer.into());
         self
     }
 
     /// Whether the typed recording header and selected protocol were admitted
     /// before correspondence or assessment refused the item.
     pub fn header_admitted(&self) -> bool {
-        self.header_admitted
+        self.payload.header_admitted
     }
 
     /// The catalog code: `invalid_runtime_input` for a recording admission
     /// failure, `stage_limit_exceeded` for a bound, `runtime_invariant` for
     /// an evaluator fault.
     pub fn code(&self) -> CatalogCode {
-        if let Some(code) = self.native_catalog {
+        if let Some(code) = self.payload.native_catalog {
             return code;
         }
-        match self.kind {
+        match self.payload.kind {
             RefusalKind::Recording
             | RefusalKind::Selection
             | RefusalKind::LifecycleRecording
             | RefusalKind::LifecycleSelection => {
-                CatalogCode::new("invalid_runtime_input", self.cause)
+                CatalogCode::new("invalid_runtime_input", self.payload.cause)
             }
             RefusalKind::Unavailable => {
                 CatalogCode::new("unsupported_construct", "not-yet-implemented")
@@ -1137,21 +1168,22 @@ impl RecordingRefusal {
     /// The cause of the refusal: the catalog cause for a recording failure,
     /// the name of the bound or fault otherwise.
     pub fn cause(&self) -> &str {
-        self.native_catalog
+        self.payload
+            .native_catalog
             .as_ref()
-            .map_or(self.cause, |code| code.cause())
+            .map_or(self.payload.cause, |code| code.cause())
     }
 
     /// The observation index named by the refusal, when present.
     pub fn position(&self) -> Option<usize> {
-        self.position
+        self.payload.position
     }
 
     /// Return the assessment limit and its bound, when this refusal names one.
     pub fn reached_limit(
         &self,
     ) -> Option<(fsl_replay_base::result::terminal_data::ModelCheckLimit, u64)> {
-        self.limit
+        self.payload.limit
     }
 }
 
@@ -2583,7 +2615,7 @@ fn assess_with_input_retained_by<'a>(
     )
     .map(|(assessment, admitted)| (assessment, admitted, protocol))
     .map_err(|mut refusal| {
-        refusal.header_admitted = true;
+        refusal.payload.header_admitted = true;
         refusal
     })
 }
@@ -8230,6 +8262,111 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[test]
+    #[trace("FR-895-AC-57", "FR-531-AC-30")]
+    fn recording_refusal_debug_keeps_public_shape_and_original_native_source() {
+        use filament_contract_model::{
+            NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        use std::error::Error;
+
+        let ordinary = RecordingRefusal::new("unknown-member", "unexpected member", Some(7))
+            .at_recording("/observations/7/member");
+        assert_eq!(
+            format!("{ordinary:?}"),
+            "RecordingRefusal { cause: \"unknown-member\", detail: \"unexpected member\", position: Some(7), kind: Recording, header_admitted: false, limit: None, pointer: Some(\"/observations/7/member\"), native: None, native_catalog: None, safe_output: None }"
+        );
+
+        let probe = RecordingAllowanceProbe::new(3, 7);
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(7),
+            form: "recording-package-metadata",
+        };
+        probe.charge(NativeJoinChargeKind::Work, 2, locus).unwrap();
+        let refusal = probe
+            .charge(NativeJoinChargeKind::Work, 2, locus)
+            .unwrap_err();
+        let source = refusal
+            .source()
+            .unwrap()
+            .downcast_ref::<fsl_package_base::NativeJoinFailure>()
+            .expect("original concrete native source");
+        assert!(std::ptr::eq(source, refusal.native_join().unwrap()));
+        assert_eq!(probe.snapshot().work_consumed, 2);
+        assert_eq!(probe.snapshot().first_denial_locus, Some(locus));
+        let native_debug = format!("{source:?}");
+        assert_eq!(
+            format!("{refusal:?}"),
+            format!(
+                "RecordingRefusal {{ cause: \"native-join-budget\", detail: \"\", position: None, kind: Limit, header_admitted: false, limit: None, pointer: None, native: Some(Join({native_debug})), native_catalog: None, safe_output: None }}"
+            )
+        );
+        let clone = refusal.clone();
+        assert_eq!(format!("{clone:?}"), format!("{refusal:?}"));
+        assert_eq!(clone, refusal);
+        assert_eq!(clone.native_join(), refusal.native_join());
+    }
+
+    #[test]
+    #[trace("FR-895-AC-58")]
+    fn recording_refusal_clone_and_equality_keep_safe_output_arc_identity() {
+        use filament_contract_model::{
+            NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        use fsl_replay_base::outcome::recording_vocabulary::ConformanceClosureOutput;
+
+        // A typed raw-output fixture: equal contents do not grant shared custody.
+        let output = || {
+            Arc::new(RecordingConformanceOutput {
+                obligations: Vec::new(),
+                closure: ConformanceClosureOutput {
+                    state: "open".to_owned(),
+                    premises: Vec::new(),
+                    producer: "recording".to_owned(),
+                },
+                global: None,
+                instance_recovery: None,
+                max_messages: None,
+                projections: None,
+                recording: None,
+                replay: None,
+                prefixes: None,
+            })
+        };
+        let probe = RecordingAllowanceProbe::new(0, 0);
+        let refusal = probe
+            .charge(
+                NativeJoinChargeKind::Storage,
+                1,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::Package,
+                    form: "recording-package-clock",
+                },
+            )
+            .unwrap_err();
+        let shared = output();
+        let distinct = output();
+        assert_eq!(format!("{shared:?}"), format!("{distinct:?}"));
+        assert!(!Arc::ptr_eq(&shared, &distinct));
+        let mut retained = refusal.clone().with_safe_output(Arc::clone(&shared));
+        let mut clone = retained.clone();
+        let same_owner = refusal.clone().with_safe_output(Arc::clone(&shared));
+        let other_owner = refusal.clone().with_safe_output(distinct);
+        assert_eq!(format!("{retained:?}"), format!("{other_owner:?}"));
+        assert_eq!(retained, clone);
+        assert_eq!(retained, same_owner);
+        assert_ne!(retained, other_owner);
+        assert_ne!(retained, refusal);
+
+        let transferred = retained.take_safe_output().unwrap();
+        assert!(Arc::ptr_eq(&transferred, &shared));
+        assert_eq!(retained, refusal);
+        assert_ne!(retained, clone);
+        let cloned_output = clone.take_safe_output().unwrap();
+        assert!(Arc::ptr_eq(&cloned_output, &shared));
+        assert_eq!(clone, refusal);
+    }
 
     fn original_native_denial(kind: filament_contract_model::NativeJoinChargeKind) {
         use filament_contract_model::{
