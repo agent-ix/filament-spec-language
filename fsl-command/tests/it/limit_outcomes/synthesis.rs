@@ -30,7 +30,7 @@ synthesis Pick using v grammar Digit domain Digit satisfies { Pick * Pick = 49 }
 "#;
 
 #[test]
-#[trace("FR-285-AC-3", "FR-1037-AC-1")]
+#[trace("FR-285-AC-3")]
 fn value_synthesis() {
     let dir = tempfile::tempdir().unwrap();
     exercise(
@@ -43,7 +43,7 @@ fn value_synthesis() {
 }
 
 #[test]
-#[trace("FR-285-AC-3", "FR-1039-AC-2")]
+#[trace("FR-285-AC-3")]
 fn package_synthesis() {
     let dir = tempfile::tempdir().unwrap();
     let package = compile_package(dir.path(), program(dir.path(), PICK));
@@ -91,13 +91,13 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 }
 
 #[test]
-#[trace("FR-285-AC-3", "FR-1010-AC-1")]
+#[trace("FR-285-AC-3")]
 fn synthesis() {
     plan(RunRoute::Synthesis, json!({"initial":"initial.json"}));
 }
 
 #[test]
-#[trace("FR-285-AC-3", "FR-1010-AC-1")]
+#[trace("FR-285-AC-3")]
 fn plan_synthesis() {
     plan(
         RunRoute::PlanSynthesis,
@@ -106,7 +106,7 @@ fn plan_synthesis() {
 }
 
 #[test]
-#[trace("FR-285-AC-3", "FSpec-FR-190-AC-23")]
+#[trace("FR-285-AC-3")]
 fn model_based_test() {
     let dir = tempfile::tempdir().unwrap();
     let unit = r#"language "ix:native" edition "1-draft";
@@ -143,13 +143,13 @@ on origin { always [0, 3] holds(c.versionNumber <= 2) }
 }
 
 #[test]
-#[trace("FR-285-AC-3", "FR-757-AC-1")]
+#[trace("FR-285-AC-3")]
 fn tl_lowering() {
     lower(RunRoute::TlLowering);
 }
 
 #[test]
-#[trace("FR-285-AC-3", "FR-1039-AC-6")]
+#[trace("FR-285-AC-3")]
 fn package_tl_lowering() {
     lower(RunRoute::PackageTlLowering);
 }
@@ -191,7 +191,7 @@ fn orders_model() -> Value {
 }
 
 #[test]
-#[trace("FR-285-AC-3", "FR-702-AC-3")]
+#[trace("FR-285-AC-3")]
 fn value_invariants() {
     let dir = tempfile::tempdir().unwrap();
     let unit = r#"language "ix:native" edition "1-draft";
@@ -228,12 +228,11 @@ invariant Any using v on M::Order at current { true }
 }
 
 #[test]
-#[trace("FR-285-AC-3", "FR-1038-AC-1")]
+#[trace("FR-285-AC-3")]
 fn verification_plan() {
     let dir = tempfile::tempdir().unwrap();
-    // Keep the model-based check and both successor steps. The simulation
-    // fixture has a finite counter domain, so each independent limit probe
-    // can enumerate the post-states without scanning ConfigVersion's domain.
+    // Model checking reaches negotiation for the during-run cancellation
+    // probe. The model-based step consumes the seed and trace length.
     std::fs::write(
         dir.path().join("counter.json"),
         include_bytes!("../../fixtures/cli-contract/counter.semantic-ir.json"),
@@ -246,11 +245,16 @@ fn verification_plan() {
     .unwrap();
     let unit = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
+profile t = "filament.temporal.infinite-trace/v1";
 model M = "test/counter";
 pre Space using v on M::Counter::inc { self.value < 2 }
 post Add using v on M::Counter::inc { self.value - pre(self.value) = 1 }
 invariant Ready using v on M::Counter at current { self.value <= 2 }
+temporal Safe using t over (c: M::Counter) clock "model-steps" on origin {
+    always holds(c.value <= 2)
+}
 verify Release using v {
+  check safe claim Safe method model_check domain M::Counter bound 4;
   check tested claim Ready method model_based_test domain M::Counter bound 2;
 }
 "#;
@@ -260,6 +264,7 @@ verify Release using v {
         json!({
             "models":[{"format":"semantic-ir/2.0.0","source":source("counter.json")}],
             "program":program(dir.path(),unit),
+            "requirements":{"backend":"en-1"},
             "verification_plan":{"plan":"Release","initial":"initial.json","execute":true,
                 "seed":7,"max_trace_length":2}
         }),
@@ -267,7 +272,7 @@ verify Release using v {
 }
 
 #[test]
-#[trace("FR-285-AC-3", "FR-1030-AC-1")]
+#[trace("FR-285-AC-3")]
 fn refinement_transfer() {
     let dir = tempfile::tempdir().unwrap();
     let docs = refinement_cas::documents(Variant::CAS);

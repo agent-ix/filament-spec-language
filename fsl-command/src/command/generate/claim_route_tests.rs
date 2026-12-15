@@ -41,7 +41,7 @@ impl GeneratePrepared for Prepared {
 #[derive(Default)]
 struct Recorder {
     before_projection: (u64, u64),
-    projection_denied: bool,
+    projection_denial: Option<(filament_contract_model::NativeJoinChargeKind, u128)>,
     claims: Vec<(usize, semantic_value::provenance::OccurrenceKey)>,
     parts: Vec<fsl_route::request::RequirementItemParts>,
     clocks: Option<Option<bool>>,
@@ -98,8 +98,15 @@ impl GenerateExecutor for Recorder {
                         match package.route_context_for(&route, index, &subject, 1 << 20) {
                             Ok(context) => context,
                             Err(error) => {
-                                self.projection_denied =
-                                    package.native_join_budget().first_unpaid().is_some();
+                                use filament_contract_model::NativeJoinChargeKind;
+                                let budget = package.native_join_budget();
+                                self.projection_denial = budget.first_unpaid().map(|denied| {
+                                    let paid = match denied.kind {
+                                        NativeJoinChargeKind::Work => budget.consumed().work,
+                                        NativeJoinChargeKind::Storage => budget.consumed().storage,
+                                    };
+                                    (denied.kind, u128::from(paid) + denied.amount)
+                                });
                                 return Err(error.settlement_for_item(index, item, None));
                             }
                         };
@@ -285,8 +292,9 @@ fn the_package(directory: &Path) -> filament_contract_model::CheckedPackageV2 {
 /// The native caller allowance is shared by admission and the join for the
 /// function clause. Reaching the latter must preserve the denied setting.
 #[test]
-#[trace("FR-255-AC-19", "FR-280-AC-12")]
+#[trace("FR-255-AC-19", "FR-285-AC-3")]
 fn function_claim_join_limit() {
+    use filament_contract_model::NativeJoinChargeKind;
     use fsl_foundation::{Setting, SettingName};
     let directory = tempfile::tempdir().unwrap();
     compile(directory.path(), SMALL, json!({}));
@@ -295,10 +303,19 @@ fn function_claim_join_limit() {
     assert_eq!(run(&path, &mut control).exit_code, 0);
     assert_eq!(control.parts.len(), 1);
     let (work, storage) = control.before_projection;
-    let mut failures = Vec::new();
-    for (setting, bound) in [
-        (Setting::I2WorkUnits, work + 1),
-        (Setting::I2NativeJoinStorage, storage + 1),
+    for (setting, bound, charge, kind) in [
+        (
+            Setting::I2WorkUnits,
+            work + 1,
+            NativeJoinChargeKind::Work,
+            "work-budget-exceeded",
+        ),
+        (
+            Setting::I2NativeJoinStorage,
+            storage + 1,
+            NativeJoinChargeKind::Storage,
+            "logical-storage-exceeded",
+        ),
     ] {
         let mut caller = crate::command::CommandLimits::generate();
         caller.set(SettingName::Stage(setting), bound).unwrap();
@@ -314,21 +331,20 @@ fn function_claim_join_limit() {
         .unwrap();
         let item = &result.outcome.items()[0];
         let diagnostic = &item["diagnostics"][0];
-        if !recorder.projection_denied
-            || result.exit_code != 22
-            || diagnostic["code"] != "stage_limit_exceeded"
-            || diagnostic["details"]["setting"] != setting.name()
-            || diagnostic["details"]["bound"] != bound.to_string()
-        {
-            failures.push(format!(
-                "{}={bound}: projection_denied={} exit={} {item}",
-                setting.name(),
-                recorder.projection_denied,
-                result.exit_code
-            ));
-        }
+        let (denied, actual) = recorder
+            .projection_denial
+            .expect("denied during projection");
+        assert_eq!(denied, charge);
+        assert!(actual > u128::from(bound));
+        assert!(recorder.claims.is_empty());
+        assert_eq!(result.exit_code, 22, "{item}");
+        assert_eq!(diagnostic["code"], "stage_limit_exceeded");
+        let details = &diagnostic["details"];
+        assert_eq!(details["setting"], setting.name());
+        assert_eq!(details["kind"], kind);
+        assert_eq!(details["bound"], bound.to_string());
+        assert_eq!(details["actual"], actual.to_string());
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
