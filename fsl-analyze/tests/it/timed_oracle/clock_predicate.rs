@@ -1026,7 +1026,7 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
     }
 }
 
-#[trace("FR-940-AC-65", "FR-254-AC-12")]
+#[trace("FR-940-AC-65")]
 #[test]
 fn a_program_clock_claim_keeps_source_completion_at_its_original_sample_limit() {
     let world = timed_world::world(
