@@ -92,6 +92,7 @@ pub(crate) type DenseTimedTables = (
     Vec<ModelTimeSource>,
 );
 
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 pub(crate) fn check_timed_model_owner(
     root: &TimedModelNodes,
     previous: &[TimedModelNodes],

@@ -52,6 +52,7 @@ impl UnavailableSourceModels<'_> {
         )
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     pub(crate) fn consume_if_unavailable(
         &self,
         root: &TimedModelNodes,
