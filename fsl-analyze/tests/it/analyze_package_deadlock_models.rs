@@ -634,13 +634,11 @@ fn derived_items_over_a_subject_reading_both_models_settle_unsupported_as_the_so
     assert_equal(&source, &package);
 }
 
-/// FSpec FR-368-AC-22, FR-124-AC-12: an untimed subject derives neither a
-/// time-lock nor a race item, so those kinds settle `inapplicable-kind` on both
-/// routes whether the unit selects one model or two and whichever model the
-/// item names, with no request item; beside them the deadlock item of the read
-/// model still runs.
+/// An untimed subject derives neither a time-lock nor a race item. A
+/// deadlock item can anchor at the named model while the request's initial
+/// states and universes read another model.
 #[trace("TC-519", "FR-124-AC-12")]
-#[trace("TC-2410", "FR-850-AC-2")]
+#[trace("TC-2410", "FR-850-AC-9")]
 #[test]
 fn untimed_derived_kinds_settle_inapplicable_as_the_source_route() {
     for (name, reads, target) in [
@@ -659,7 +657,8 @@ fn untimed_derived_kinds_settle_inapplicable_as_the_source_route() {
                 deadlock_item(target)
             ]),
         );
-        for index in 0..3 {
+        let inapplicable = if target == OTHER { 2 } else { 3 };
+        for index in 0..inapplicable {
             assert_eq!(
                 source.item(index)["record"]["diagnostic"]["cause"],
                 "inapplicable-kind",
@@ -671,6 +670,12 @@ fn untimed_derived_kinds_settle_inapplicable_as_the_source_route() {
                 "{name} item {index}: {}",
                 source.document()
             );
+        }
+        if target == OTHER {
+            let item = source.item(2);
+            assert_eq!(label(&item), "proved", "{item}");
+            assert_eq!(item["record"]["certification"], "certified", "{item}");
+            assert_eq!(item["request"]["claim"]["node"]["package"], OTHER, "{item}");
         }
         assert_equal(&source, &package);
     }
@@ -704,4 +709,34 @@ fn a_derived_item_with_max_depth_is_invalid_before_kind_as_the_source_route() {
             "truth": null, "settlement": "unavailable"})
     );
     assert_equal(&source, &package);
+}
+
+#[test]
+#[trace("FR-940-AC-6", "FR-850-AC-5")]
+fn a_loop_item_without_a_protocol_resolves_known_names_as_the_source_route() {
+    for (name, target, code, cause, exit) in [
+        ("model", PACKAGE, "invalid_capability", "inapplicable-kind", 20),
+        (
+            "clause",
+            "Plain",
+            "unsupported_construct",
+            "not-yet-implemented",
+            21,
+        ),
+        ("missing", "Missing", "invalid_capability", "unknown-claim", 20),
+    ] {
+        let (source, package) = both_routes(
+            &format!("package-loop-without-protocol-{name}"),
+            Vault::Terminal,
+            Reads::One,
+            "temporal Plain using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(true) }\n",
+            &json!([derived_item(target, "loop-invariant")]),
+        );
+        let item = source.item(0);
+        assert_eq!(source.exit, exit, "{item}");
+        assert_eq!(item["record"]["diagnostic"]["code"], code, "{item}");
+        assert_eq!(item["record"]["diagnostic"]["cause"], cause, "{item}");
+        assert_eq!(item["request"].is_object(), target == "Plain", "{item}");
+        assert_equal(&source, &package);
+    }
 }

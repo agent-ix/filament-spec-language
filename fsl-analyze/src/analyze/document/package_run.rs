@@ -1762,31 +1762,22 @@ fn resolve_names<'s>(
                 .as_ref()
                 .and_then(|temporal| temporal.item_kind)
                 .map(super::ItemKindSelection::kind);
-            match item_kind {
-                Some(ItemKind::LoopInvariant | ItemKind::LoopTermination) => {
-                    if let Some(name) = selection.claim.as_deref() {
-                        if let Some(protocol) = protocol_proof_repeat_name(view, name) {
-                            return Ok(Named::ProtocolFreedom {
-                                index,
-                                name,
-                                protocol,
-                                selection,
-                            });
-                        }
-                    }
-                    return Ok(Named::Settled(unknown_claim(
+            let loop_item = matches!(
+                item_kind,
+                Some(ItemKind::LoopInvariant | ItemKind::LoopTermination)
+            );
+            if loop_item {
+                let Some(name) = selection.claim.as_deref() else {
+                    return Ok(Named::Settled(unknown_claim(index, "")));
+                };
+                if let Some(protocol) = protocol_proof_repeat_name(view, name) {
+                    return Ok(Named::ProtocolFreedom {
                         index,
-                        selection.claim.as_deref().unwrap_or_default(),
-                    )));
+                        name,
+                        protocol,
+                        selection,
+                    });
                 }
-                Some(
-                    ItemKind::Formula
-                    | ItemKind::DeadlockFreedom
-                    | ItemKind::TimeLockFreedom
-                    | ItemKind::RaceFreedom
-                    | ItemKind::Refinement,
-                )
-                | None => {}
             }
             let Some(name) = selection.claim.as_deref() else {
                 if let (Some(super::SIMULATION_KIND), Some(settings)) =
@@ -1902,7 +1893,7 @@ fn resolve_names<'s>(
                 }
             }
             if let Some(row) = clauses.iter().find(|row| row.name.as_ref() == name) {
-                if derived {
+                if derived && !loop_item {
                     return Ok(Named::Settled(unknown_claim(index, name)));
                 }
                 if composition_kind {
@@ -1925,6 +1916,9 @@ fn resolve_names<'s>(
                     claim,
                     selection,
                 });
+            }
+            if loop_item && !models.iter().any(|identity| identity == name) {
+                return Ok(Named::Settled(unknown_claim(index, name)));
             }
             // FR-850-AC-7, FR-940-AC-7: any other claim by its `claim_names`
             // row. An `invariant` state clause runs over the package route's
@@ -2083,23 +2077,24 @@ fn resolve_names<'s>(
             }
             if derived {
                 let selected = models.iter().any(|identity| identity == name);
-                return match (item_kind, selected, models.len()) {
+                return match (item_kind, selected) {
                     (
                         Some(
                             kind @ (ItemKind::DeadlockFreedom
                             | ItemKind::TimeLockFreedom
-                            | ItemKind::RaceFreedom),
+                            | ItemKind::RaceFreedom
+                            | ItemKind::LoopInvariant
+                            | ItemKind::LoopTermination),
                         ),
                         true,
-                        _,
                     ) => Ok(Named::Deadlock {
                         index,
                         name,
                         kind,
                         selection,
                     }),
-                    (_, true, _) => Err(pending(PendingFamily::Derived)),
-                    (_, false, _) => Ok(Named::Settled(model_alias(index, name, &models))),
+                    (_, true) => Err(pending(PendingFamily::Derived)),
+                    (_, false) => Ok(Named::Settled(model_alias(index, name, &models))),
                 };
             }
             if unnamed {
@@ -2635,10 +2630,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 return Ok(Resolution::Settled(refusal.settled(index, name)));
             }
         };
-        if temporal
-            .item_kind
-            .is_some_and(|kind| kind.kind() != ItemKind::Formula)
-            && protocol.is_none()
+        if temporal.item_kind.is_some_and(|kind| {
+            !matches!(
+                kind.kind(),
+                ItemKind::Formula | ItemKind::LoopInvariant | ItemKind::LoopTermination
+            )
+        }) && protocol.is_none()
         {
             return Err(PackageRunError::Pending(Box::new(PendingPackageFamily {
                 item: Some(PendingPackageItem::temporal(index, selection)),
@@ -3940,39 +3937,19 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let claim = model_deadlock_claim(name)?;
         // FSpec FR-368-AC-22, FR-124-AC-12: as on the source route's
         // `resolve_derived`, a subject that reads several model selections has
-        // no anchor, so its item settles `unsupported` with no request item,
-        // and a subject that reads one selection has the item of that
-        // selection only.
+        // no anchor, so its item settles `unsupported` with no request item.
+        // A named item uses its selected model for the anchor. The request's
+        // admitted initial states and universes still bind its execution.
         let read = model_read_identities(self.package, self.binding);
         match read.as_slice() {
-            // The package route's subject is untimed (a timed model is refused
-            // with the model input), so it derives no time-lock or race item.
-            [_] if kind != ItemKind::DeadlockFreedom => {
+            [_] if kind != ItemKind::DeadlockFreedom || model_opts_out(self.package, name)? => {
                 return Ok(Resolution::Settled(invalid_kind(
                     index,
                     Some(name),
                     "inapplicable-kind",
                 )));
             }
-            [only] if only == name => {
-                // FR-124: an opted-out subject has no item, so the source route
-                // writes none and settles `inapplicable-kind`
-                // (`SubjectReading::opted_out`).
-                if model_opts_out(self.package, name)? {
-                    return Ok(Resolution::Settled(invalid_kind(
-                        index,
-                        Some(name),
-                        "inapplicable-kind",
-                    )));
-                }
-            }
-            [_] => {
-                return Ok(Resolution::Settled(invalid_kind(
-                    index,
-                    Some(name),
-                    "inapplicable-kind",
-                )));
-            }
+            [_] => {}
             _ => {
                 return Ok(Resolution::Settled(ResolvedItem::Settled {
                     claim_name: Some(name.to_owned()),
