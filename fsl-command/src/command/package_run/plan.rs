@@ -18,6 +18,7 @@ pub(super) struct Work {
 }
 
 #[implements("FR-1039-AC-20")]
+#[implements("FR-255-AC-59")]
 pub(super) fn prepare(
     directory: &Path,
     request: &wire::Request,
