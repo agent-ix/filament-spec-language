@@ -10,15 +10,33 @@ use ix_trace_rs::trace;
 fn canonical_json_numeric_admission_matches_the_bounded_oracle_and_single_exact_owner() {
     let types = TypeEnvironment::new(Vec::new(), Vec::new()).unwrap();
     let forms = Forms::new(&types, &[]);
-    for (text, admitted) in [
-        ("[]", true),
-        (r#"{"a":1.0}"#, false),
-        ("1.5", true),
-        ("1e+30", true),
-        ("1e999", false),
-        ("1.0", false),
-        (r#"{"$serde_json::private::Number":"1.5"}"#, true),
+    for (text, canonical, admitted) in [
+        ("[]", Some("[]"), true),
+        (r#"{"a":1.0}"#, Some(r#"{"a":1}"#), false),
+        ("1.5", Some("1.5"), true),
+        ("1e+30", Some("1e+30"), true),
+        ("1e999", None, false),
+        ("1.0", Some("1"), false),
+        (
+            r#"{"$serde_json::private::Number":"1.5"}"#,
+            Some(r#"{"$serde_json::private::Number":"1.5"}"#),
+            true,
+        ),
+        ("1e-24", Some("1e-24"), true),
+        (
+            "1.00000000000000011102230246251565404236316680908203125",
+            Some("1"),
+            false,
+        ),
     ] {
+        let owned = JsonObject::from_json_text(text);
+        match canonical {
+            Some(expected) => assert_eq!(owned.unwrap().canonical_text(), expected),
+            None => assert!(matches!(
+                owned,
+                Err(filament_exact::JsonObjectError::InvalidJson)
+            )),
+        }
         let form = json!({"type":"json_object", "value":text});
         for oracle in [false, true] {
             let run = std::sync::Mutex::new(
