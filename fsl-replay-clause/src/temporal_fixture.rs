@@ -2,7 +2,7 @@
 //! Private canonical inputs for the fixed Undefined source-run fixture.
 use fsl_replay_spine::spine::{
     default_accounting, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput,
-    OverObject, SpineLimits, TraceInput,
+    OverObject, SpineLimits,
 };
 use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
