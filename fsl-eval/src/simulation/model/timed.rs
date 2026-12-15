@@ -1124,12 +1124,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// each object the state holds and each clock field of its type, one
     /// clock outside collections, and below a collection one for each
     /// element it holds, whether or not the element has a listed place.
-    #[implements("FR-230-AC-78")]
+    #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13")]
     pub fn live_clocks(&self, state: &ModelSimState) -> u64 {
         self.count_live(state, None, false).unwrap_or(u64::MAX)
     }
 
-    #[implements("FR-230-AC-78")]
+    #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13", "FR-204-AC-45", "FR-1012-AC-19")]
     fn count_live(
         &self,
         state: &ModelSimState,
@@ -1259,7 +1259,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// [`TimedStop::UnplacedElement`] when a live clock has no place: the
     /// listing is sized so that this never happens within the bound.
-    #[implements("FR-230-AC-78")]
+    #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13", "FR-204-AC-45", "FR-1012-AC-19")]
     fn within_max_clocks(
         &self,
         state: &ModelSimState,
