@@ -50,6 +50,7 @@ pub struct PackageTask {
 }
 
 impl From<PackageTask> for Task {
+    #[implements("FR-940-AC-76")]
     fn from(task: PackageTask) -> Self {
         construct::task(
             task.name,
