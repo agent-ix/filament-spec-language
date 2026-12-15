@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Ordered qualification of the public item-local abstraction export.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fsl_foundation::runtime_value_path_wire::OccurrenceWire;
+use fsl_foundation::unique_json::{self, Deep};
+use fsl_package::{BoundItem, ExportRefusal};
+use fsl_replay::{spine, CallerLimits, Cancel};
+use fsl_semantics::check::{AbstractionKey, CheckedBinding, RustReceiver};
+use serde::Serialize;
+
+use super::{Execution, Failure, InputKind, Inputs, Partition};
+
+#[derive(Serialize)]
+struct Projection<'a> {
+    items: Vec<Row<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+enum Row<'a> {
+    Bound {
+        item: OccurrenceWire,
+        bindings: Vec<Binding<'a>>,
+    },
+    Refused {
+        item: OccurrenceWire,
+        code: &'static str,
+        cause: &'static str,
+        kind: &'static str,
+        elements: Vec<Element<'a>>,
+    },
+}
+
+#[derive(Serialize)]
+struct Declaration<'a> {
+    package: &'a str,
+    node: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Key<'a> {
+    Object {
+        declaration: Declaration<'a>,
+    },
+    Population {
+        declaration: Declaration<'a>,
+    },
+    Frame {
+        declaring: Declaration<'a>,
+        operation: &'a str,
+    },
+}
+
+#[derive(Serialize)]
+struct Element<'a> {
+    key: Key<'a>,
+    model: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Binding<'a> {
+    Object {
+        key: Declaration<'a>,
+        rust_type: &'a str,
+        fields: BTreeMap<&'a str, &'a str>,
+    },
+    Population {
+        key: Declaration<'a>,
+        collection: &'a str,
+    },
+    Frame {
+        declaring: Declaration<'a>,
+        operation: &'a str,
+        function: &'a str,
+        receiver: &'a str,
+        parameters: BTreeMap<&'a str, &'a str>,
+        frame_nodes: Option<FrameNodes>,
+    },
+}
+
+#[derive(Serialize)]
+struct FrameNodes {
+    frame: String,
+    anchor: String,
+}
+
+pub(super) fn execute(inputs: &Inputs<'_>, limits: &CallerLimits) -> Result<Execution, Failure> {
+    let mut paths = BTreeSet::new();
+    for (file, _) in &inputs.files {
+        let path = super::safe_input_path(&file.path, "/input/files")?;
+        if !paths.insert(path) {
+            return Err(Failure::decode(
+                "/input/files",
+                "duplicate listed input path",
+            ));
+        }
+        if !matches!(
+            file.kind,
+            InputKind::Source | InputKind::Model | InputKind::Input
+        ) {
+            return Err(Failure::decode(
+                "/input/files",
+                "export-bindings reads source, model and input files",
+            ));
+        }
+    }
+    let (source, bytes) = inputs.one(InputKind::Source)?;
+    let (_, selectors) = inputs.one(InputKind::Input)?;
+    drop(unique_json::read(selectors).map_err(|error| Failure::decode("/input", error))?);
+    let selectors: Vec<OccurrenceWire> = serde_json::from_slice(selectors)
+        .map_err(|error| Failure::decode("/input", error.to_string()))?;
+    let items = selectors
+        .into_iter()
+        .enumerate()
+        .map(|(index, selector)| {
+            selector
+                .read()
+                .map_err(|error| Failure::decode(format!("/input/{index}"), error.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let packages = match fsl_model_intake::package_input(inputs.models()) {
+        Ok(packages) => packages,
+        Err(refusal) => {
+            return super::compile_refusal(&fsl_replay::ReplayRefusal::DomainPackages(Box::new(
+                refusal,
+            )))
+        }
+    };
+    let source_identity = fsl_foundation::SourceIdentity::new("agent-ix", &source.path);
+    let cancel = Cancel::new();
+    let parsed = match spine::parse(
+        &spine::ParseRequest {
+            source: &source_identity,
+            path: &source.path,
+            bytes,
+        },
+        limits.spine.source,
+        &cancel,
+    ) {
+        Ok(parsed) => parsed.into_value(),
+        Err(failure) => return super::front_end_failure(failure),
+    };
+    let selected = match spine::select(&parsed, &packages, limits.spine.model, &cancel) {
+        Ok(selected) => selected.into_value(),
+        Err(failure) => return super::front_end_failure(failure),
+    };
+    let dependencies = spine::DependencyInput::default();
+    let checked = match spine::check(
+        &parsed,
+        spine::UnitCheckOptions::new(
+            "qualification".to_owned(),
+            &selected,
+            &dependencies,
+            limits.spine,
+            &cancel,
+        ),
+    ) {
+        Ok(checked) => checked.into_value(),
+        Err(failure) => return super::front_end_failure(failure),
+    };
+    let _emitted = match spine::package(&checked, limits.spine.package, &cancel) {
+        Ok(emitted) => emitted.into_value(),
+        Err(failure) => return super::front_end_failure(failure),
+    };
+    let results = fsl_package::export_bindings(checked.package(), &items);
+    let projection = Projection {
+        items: results.iter().map(project).collect::<Result<_, _>>()?,
+    };
+    let actual = serde_json::to_value(projection).map_err(|error| fault(error.to_string()))?;
+    let bytes = fsl_foundation::canonical_json::encode_value(&actual)
+        .map_err(|error| fault(error.to_string()))?;
+    Ok(Execution {
+        actual: Deep::new(actual),
+        bytes: Some(bytes),
+        partition: Partition::Result,
+    })
+}
+
+fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure> {
+    match result {
+        Ok(bound) => Ok(Row::Bound {
+            item: OccurrenceWire::of(&bound.item),
+            bindings: bound
+                .bindings
+                .iter()
+                .map(binding)
+                .collect::<Result<_, _>>()?,
+        }),
+        Err(refusal @ ExportRefusal::Unbound { item, elements }) => Ok(Row::Refused {
+            item: OccurrenceWire::of(item),
+            code: refusal.code().as_str(),
+            cause: "missing-name",
+            kind: "unbound",
+            elements: elements
+                .iter()
+                .map(|element| Element {
+                    key: key(&element.key),
+                    model: &element.package,
+                })
+                .collect(),
+        }),
+        Err(refusal @ ExportRefusal::UnknownItem { item }) => Ok(Row::Refused {
+            item: OccurrenceWire::of(item),
+            code: refusal.code().as_str(),
+            cause: "missing-name",
+            kind: "unknown-item",
+            elements: Vec::new(),
+        }),
+        Err(ExportRefusal::Fault(error)) => Err(fault(format!("{error:?}"))),
+    }
+}
+
+fn declaration(key: &filament_checked::key::DeclarationKey) -> Declaration<'_> {
+    Declaration {
+        package: &key.package,
+        node: &key.node,
+    }
+}
+
+fn key(key: &AbstractionKey) -> Key<'_> {
+    match key {
+        AbstractionKey::Object(key) => Key::Object {
+            declaration: declaration(key),
+        },
+        AbstractionKey::Population(key) => Key::Population {
+            declaration: declaration(key),
+        },
+        AbstractionKey::Frame(key) => Key::Frame {
+            declaring: declaration(&key.declaring),
+            operation: key.operation.as_str(),
+        },
+    }
+}
+
+fn binding((key, binding): &(AbstractionKey, CheckedBinding)) -> Result<Binding<'_>, Failure> {
+    match (key, binding) {
+        (AbstractionKey::Object(key), CheckedBinding::Object(binding)) => Ok(Binding::Object {
+            key: declaration(key),
+            rust_type: binding.rust_type.as_str(),
+            fields: binding
+                .fields
+                .iter()
+                .map(|(name, field)| (name.as_str(), field.as_str()))
+                .collect(),
+        }),
+        (AbstractionKey::Population(key), CheckedBinding::Population(binding)) => {
+            Ok(Binding::Population {
+                key: declaration(key),
+                collection: binding.collection.as_str(),
+            })
+        }
+        (AbstractionKey::Frame(key), CheckedBinding::Frame(checked)) => {
+            let binding = checked.binding();
+            let frame_nodes = checked
+                .frame_nodes()
+                .map(|nodes| {
+                    Ok(FrameNodes {
+                        frame: node_text(&nodes.frame())?,
+                        anchor: node_text(&nodes.anchor())?,
+                    })
+                })
+                .transpose()?;
+            Ok(Binding::Frame {
+                declaring: declaration(&key.declaring),
+                operation: key.operation.as_str(),
+                function: binding.function.as_str(),
+                receiver: match &binding.receiver {
+                    RustReceiver::SelfValue => "self",
+                    RustReceiver::Parameter(parameter) => parameter.as_str(),
+                },
+                parameters: binding
+                    .parameters
+                    .iter()
+                    .map(|(name, parameter)| (name.as_str(), parameter.as_str()))
+                    .collect(),
+                frame_nodes,
+            })
+        }
+        _ => Err(fault("exported binding kind differs from its model key")),
+    }
+}
+
+fn node_text(node: &filament_exact::NodeKey) -> Result<String, Failure> {
+    fsl_foundation::identity_text::node_text(node)
+        .ok_or_else(|| fault("frame node could not be encoded"))
+}
+
+fn fault(message: impl Into<String>) -> Failure {
+    Failure {
+        code: "qualification_fault",
+        cause: Some("binding-export"),
+        pointer: String::new(),
+        message: message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

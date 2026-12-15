@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Complete independently authored binding and refusal comparison controls.
+
+use super::*;
+use filament_checked::model::capability::Capability;
+use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+use crate::qualification::{
+    self, CapabilityOutcome, ConsumerType, Expected, Input, InputFile, Operation, Subject, Vector,
+    VectorApplicability, VectorOutcome,
+};
+
+#[path = "../../../../../examples/config-version/spine_unit.rs"]
+mod config_version;
+#[path = "../../../../../fsl-semantics/tests/support/abstraction.rs"]
+mod frame_model;
+
+struct Fixture {
+    directory: tempfile::TempDir,
+    vector: Vector,
+}
+
+fn checked(source: &str, model: Option<&[u8]>) -> spine::CheckedUnit {
+    let packages = fsl_model_intake::package_input(model).unwrap();
+    let identity = fsl_foundation::SourceIdentity::new("agent-ix", "unit.native");
+    let limits = CallerLimits::default();
+    let cancel = Cancel::new();
+    let parsed = spine::parse(
+        &spine::ParseRequest {
+            source: &identity,
+            path: "unit.native",
+            bytes: source.as_bytes(),
+        },
+        limits.spine.source,
+        &cancel,
+    )
+    .unwrap()
+    .into_value();
+    let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
+        .unwrap()
+        .into_value();
+    spine::check(
+        &parsed,
+        spine::UnitCheckOptions::new(
+            "qualification".to_owned(),
+            &models,
+            &spine::DependencyInput::default(),
+            limits.spine,
+            &cancel,
+        ),
+    )
+    .unwrap()
+    .into_value()
+}
+
+fn clause(package: &fsl_package::CheckedPackage, name: &str) -> OccurrenceKey {
+    let clause = package.checked().state_clause(name).unwrap();
+    OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
+}
+
+fn validity(package: &fsl_package::CheckedPackage, owner: &str) -> OccurrenceKey {
+    let mut items = package
+        .checker_record()
+        .requirements()
+        .iter()
+        .filter(|(_, row)| {
+            row.owner() == Some(owner) && row.requirements().kind() == Capability::ValueValidity
+        })
+        .map(|(key, _)| key.clone());
+    let (Some(item), None) = (items.next(), items.next()) else {
+        panic!("one selected validity item");
+    };
+    item
+}
+
+fn occurrence(item: &OccurrenceKey) -> Value {
+    serde_json::to_value(OccurrenceWire::of(item)).unwrap()
+}
+
+fn schemas() -> (tempfile::TempDir, super::super::Schemas) {
+    let root = crate::test_support::tempdir();
+    let directory = root.path().join("proposals/checked-package-v2");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("schema.json"),
+        filament_specification::published_file("proposals/checked-package-v2/schema.json").unwrap(),
+    )
+    .unwrap();
+    let corpus = serde_json::from_slice(
+        filament_specification::published_file("proposals/conformance-corpus-v1/schema.json")
+            .unwrap(),
+    )
+    .unwrap();
+    let schemas = super::super::Schemas::new(root.path(), &corpus).unwrap();
+    (root, schemas)
+}
+
+impl Fixture {
+    fn new(
+        source: String,
+        model: Option<Vec<u8>>,
+        select: impl FnOnce(&fsl_package::CheckedPackage) -> Vec<OccurrenceKey>,
+        expected: impl FnOnce(&fsl_package::CheckedPackage, &[OccurrenceKey]) -> Value,
+    ) -> Self {
+        let checked = checked(&source, model.as_deref());
+        let items = select(checked.package());
+        let expected = expected(checked.package(), &items);
+        let directory = crate::test_support::tempdir();
+        let mut files = vec![
+            InputFile {
+                kind: InputKind::Source,
+                path: "unit.native".into(),
+            },
+            InputFile {
+                kind: InputKind::Input,
+                path: "items.json".into(),
+            },
+        ];
+        std::fs::write(directory.path().join("unit.native"), source).unwrap();
+        std::fs::write(
+            directory.path().join("items.json"),
+            serde_json::to_vec(&items.iter().map(OccurrenceWire::of).collect::<Vec<_>>()).unwrap(),
+        )
+        .unwrap();
+        if let Some(model) = model {
+            files.push(InputFile {
+                kind: InputKind::Model,
+                path: "model.json".into(),
+            });
+            std::fs::write(directory.path().join("model.json"), model).unwrap();
+        }
+        Self {
+            directory,
+            vector: Vector {
+                id: "binding-export".into(),
+                capability_id: "V1-BACK-022".into(),
+                class: "positive".into(),
+                mutation_of: None,
+                subject: Subject {
+                    consumer_type: ConsumerType::Tool,
+                    operation: Operation::Other("export-bindings".into()),
+                },
+                applicability: VectorApplicability {
+                    consumer_types: vec![ConsumerType::Tool],
+                },
+                input: Input { files },
+                expected: Expected::Value {
+                    value: Deep::new(expected),
+                },
+            },
+        }
+    }
+
+    fn run(&self) -> (VectorOutcome, CapabilityOutcome) {
+        assert!(qualification::is_fsl_subject(&self.vector.subject));
+        assert!(self
+            .vector
+            .applicability
+            .consumer_types
+            .contains(&self.vector.subject.consumer_type));
+        let (_root, schemas) = schemas();
+        let (report, _) = qualification::execute_vector_with_analysis(
+            &self.vector,
+            self.directory.path(),
+            &CallerLimits::default(),
+            &[],
+            &schemas,
+            None,
+        );
+        let capability = qualification::settle(&[(self.vector.id.clone(), report.outcome)]);
+        (report.outcome, capability)
+    }
+
+    fn expected_mut(&mut self) -> &mut Value {
+        let Expected::Value { value } = &mut self.vector.expected else {
+            panic!("a complete value oracle");
+        };
+        value
+    }
+}
+
+fn config_fixture(full: bool) -> Fixture {
+    let population = if full {
+        r#"population Config::config_history to "store::history";"#
+    } else {
+        ""
+    };
+    let source = format!(
+        r#"{}
+        function bump using v(c: Config::ConfigVersion): Integer pure {{ deref(c).versionNumber + 1 }}
+        abstraction A using v {{
+            type Config::ConfigVersion to "store::Version" {{ versionNumber to "number"; }};
+            {population}
+        }}"#,
+        config_version::unit_text()
+    );
+    Fixture::new(
+        source,
+        Some(config_version::DOMAIN_PACKAGE.as_bytes().to_vec()),
+        |package| vec![validity(package, "bump"), clause(package, "ParentOrder")],
+        |_, items| {
+            let object = json!({"kind":"object", "key":{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"},
+                "rust_type":"store::Version", "fields":{"versionNumber":"number"}});
+            let parent = if full {
+                json!({"status":"bound", "item":occurrence(&items[1]), "bindings":[object.clone(), {
+                    "kind":"population", "key":{"package":"example/config-version","node":"ix://example/config-version/config_history"},
+                    "collection":"store::history"}]})
+            } else {
+                json!({"status":"refused", "item":occurrence(&items[1]), "code":"missing_declaration", "cause":"missing-name", "kind":"unbound", "elements":[{
+                    "key":{"kind":"population", "declaration":{"package":"example/config-version","node":"ix://example/config-version/config_history"}}, "model":"example/config-version"}]})
+            };
+            json!({"items":[{"status":"bound", "item":occurrence(&items[0]), "bindings":[object]},parent]})
+        },
+    )
+}
+
+fn updated_fixture(full: bool) -> Fixture {
+    let extra = if full {
+        r#"population M::configs to "store::history";
+        operation M::ConfigVersion::attemptUpdate to "store::Version::update" receiver "store" (n to "count", m to "limit");"#
+    } else {
+        ""
+    };
+    let source = format!(
+        r#"language "ix:native" edition "1-draft";
+        profile v = "filament.model.complete/v1"; model M = {:?};
+        post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}
+        abstraction A using v {{ type M::ConfigVersion to "store::Version" {{ version to "number"; }}; {extra} }}"#,
+        frame_model::PACKAGE
+    );
+    Fixture::new(
+        source,
+        Some(serde_json::to_vec(&frame_model::document()).unwrap()),
+        |package| vec![clause(package, "Updated")],
+        |package, items| {
+            let population =
+                json!({"package":frame_model::PACKAGE,"node":frame_model::id("configs")});
+            let declaring =
+                json!({"package":frame_model::PACKAGE,"node":frame_model::id("ConfigVersion")});
+            let row = if full {
+                let graph = package.checker_record();
+                let name = |text| filament_exact::Identifier::new(text).unwrap();
+                let selection = graph
+                    .resolve_operation(&name("M"), &name("ConfigVersion"), &name("attemptUpdate"))
+                    .unwrap();
+                let (_, frame) = graph.operation_frame(&selection).unwrap();
+                json!({"status":"bound", "item":occurrence(&items[0]), "bindings":[
+                    {"kind":"population","key":population,"collection":"store::history"},
+                    {"kind":"frame","declaring":declaring,"operation":"attemptUpdate","function":"store::Version::update","receiver":"store",
+                     "parameters":{"n":"count","m":"limit"},"frame_nodes":{
+                        "frame":fsl_foundation::identity_text::node_text(&frame.frame()).unwrap(),
+                        "anchor":fsl_foundation::identity_text::node_text(&frame.anchor()).unwrap()}}]})
+            } else {
+                json!({"status":"refused", "item":occurrence(&items[0]), "code":"missing_declaration", "cause":"missing-name", "kind":"unbound", "elements":[
+                    {"key":{"kind":"population","declaration":population},"model":frame_model::PACKAGE},
+                    {"key":{"kind":"frame","declaring":declaring,"operation":"attemptUpdate"},"model":frame_model::PACKAGE}]})
+            };
+            json!({"items":[row]})
+        },
+    )
+}
+
+#[test]
+#[trace("FR-350-AC-81", "FR-307-AC-1", "FR-307-AC-2", "FR-307-AC-5")]
+fn complete_export_oracles_pass_the_shared_subject_and_settlement_path() {
+    assert_eq!(
+        qualification::subject_scope("tool", "export-bindings"),
+        qualification::SubjectScope::Handled
+    );
+    assert_eq!(
+        qualification::subject_scope("language", "export"),
+        qualification::SubjectScope::Handled
+    );
+    assert_eq!(
+        qualification::subject_scope("tool", "generate"),
+        qualification::SubjectScope::OutOfScope
+    );
+    for fixture in [
+        config_fixture(true),
+        config_fixture(false),
+        updated_fixture(true),
+        updated_fixture(false),
+    ] {
+        assert_eq!(
+            fixture.run(),
+            (VectorOutcome::Passed, CapabilityOutcome::Passed)
+        );
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-81")]
+fn changing_complete_binding_and_refusal_oracles_fails_both_settlements() {
+    for pointer in [
+        "/items/0/bindings/0/rust_type",
+        "/items/0/bindings/0/fields/versionNumber",
+        "/items/1/bindings/1/key/node",
+        "/items/0/item/role",
+    ] {
+        let mut fixture = config_fixture(true);
+        *fixture.expected_mut().pointer_mut(pointer).unwrap() = json!("different");
+        assert_eq!(
+            fixture.run(),
+            (VectorOutcome::Failed, CapabilityOutcome::Failed),
+            "{pointer}"
+        );
+    }
+    for pointer in [
+        "/items/0/bindings/1/function",
+        "/items/0/bindings/1/receiver",
+        "/items/0/bindings/1/parameters/n",
+        "/items/0/bindings/1/declaring/node",
+        "/items/0/bindings/1/operation",
+    ] {
+        let mut fixture = updated_fixture(true);
+        *fixture.expected_mut().pointer_mut(pointer).unwrap() = json!("different");
+        assert_eq!(
+            fixture.run(),
+            (VectorOutcome::Failed, CapabilityOutcome::Failed),
+            "{pointer}"
+        );
+    }
+    for removal in [Some(0), Some(1), None] {
+        let mut fixture = updated_fixture(false);
+        let elements = fixture
+            .expected_mut()
+            .pointer_mut("/items/0/elements")
+            .unwrap()
+            .as_array_mut()
+            .unwrap();
+        if let Some(index) = removal {
+            elements.remove(index);
+        } else {
+            elements.reverse();
+        }
+        assert_eq!(
+            fixture.run(),
+            (VectorOutcome::Failed, CapabilityOutcome::Failed)
+        );
+    }
+    let mut fixture = updated_fixture(false);
+    fixture.expected_mut()["items"][0]["elements"][1]["model"] = json!("different-owner");
+    assert_eq!(
+        fixture.run(),
+        (VectorOutcome::Failed, CapabilityOutcome::Failed)
+    );
+}
+
+#[test]
+#[trace("FR-350-AC-81", "FR-307-AC-3", "FR-307-AC-6")]
+fn repeated_unknown_and_element_free_selectors_keep_ordered_rows() {
+    let source = "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; function add using v(x: Integer): Integer pure { x + 1 }";
+    let fixture = Fixture::new(
+        source.into(),
+        None,
+        |package| {
+            let item = validity(package, "add");
+            let unknown = OccurrenceKey::declaration(
+                filament_exact::NodeKey::new(
+                    "foreign",
+                    vec![filament_exact::PathSegment::Text("unknown".into())],
+                    0,
+                )
+                .unwrap(),
+            );
+            vec![item.clone(), unknown, item]
+        },
+        |_, items| {
+            json!({"items":[
+        {"status":"bound","item":occurrence(&items[0]),"bindings":[]},
+        {"status":"refused","item":occurrence(&items[1]),"code":"missing_declaration","cause":"missing-name","kind":"unknown-item","elements":[]},
+        {"status":"bound","item":occurrence(&items[2]),"bindings":[]}]})
+        },
+    );
+    assert_eq!(
+        fixture.run(),
+        (VectorOutcome::Passed, CapabilityOutcome::Passed)
+    );
+}
+
+#[test]
+#[trace("FR-350-AC-81")]
+fn malformed_ambiguous_and_unsafe_export_inputs_fail_closed() {
+    for selectors in [
+        b"{}".as_slice(),
+        b"[{\"node_id\":\"bad\",\"role\":\"claim\",\"ordinal\":\"0\"}]",
+        b"[{\"node_id\":\"bad\",\"node_id\":\"other\",\"role\":\"claim\",\"ordinal\":\"0\"}]",
+        b"[{\"node_id\":\"bad\",\"role\":\"claim\",\"ordinal\":\"0\",\"extra\":true}]",
+    ] {
+        let fixture = config_fixture(true);
+        std::fs::write(fixture.directory.path().join("items.json"), selectors).unwrap();
+        assert_eq!(
+            fixture.run(),
+            (VectorOutcome::ToolFailure, CapabilityOutcome::ToolFailure)
+        );
+    }
+    for kind in [InputKind::Source, InputKind::Input] {
+        let mut fixture = config_fixture(true);
+        fixture.vector.input.files.push(InputFile {
+            kind,
+            path: "unit.native".into(),
+        });
+        assert_eq!(
+            fixture.run(),
+            (VectorOutcome::ToolFailure, CapabilityOutcome::ToolFailure)
+        );
+    }
+    let fixture = config_fixture(true);
+    let file = InputFile {
+        kind: InputKind::Source,
+        path: "../escape.native".into(),
+    };
+    let inputs = Inputs {
+        files: vec![(&file, Vec::new())],
+        unreadable_bytes: Vec::new(),
+    };
+    let failure = execute(&inputs, &CallerLimits::default()).unwrap_err();
+    assert_eq!(failure.cause, Some("corpus-decode"));
+    let mut fixture = fixture;
+    fixture.vector.input.files[0].path = "unlisted.native".into();
+    assert_eq!(
+        fixture.run(),
+        (VectorOutcome::ToolFailure, CapabilityOutcome::ToolFailure)
+    );
+}
