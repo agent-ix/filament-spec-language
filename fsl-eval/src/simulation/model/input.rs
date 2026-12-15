@@ -15,6 +15,8 @@
 //! available prepared owners.
 
 mod package_preparation;
+#[cfg(test)]
+mod policy_tests;
 mod prepared_facts;
 mod source_models;
 mod task_selection;
