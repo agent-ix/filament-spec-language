@@ -2446,7 +2446,7 @@ fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
 fn multiple_initial_cyclic_until_proof_checks_every_root() {
     let model = until_chain(&claim(
         "V",
-        ">= rational(0,1)",
+        "<= rational(1,4)",
         &format!("{} until {}", at(&[0, 3, 4]), at(&[1])),
     ));
     for order in [[0, 3], [3, 0]] {
@@ -2456,7 +2456,7 @@ fn multiple_initial_cyclic_until_proof_checks_every_root() {
         let ProofBasis::ExactValue { value, entries, .. } = basis else {
             panic!("{basis:?}")
         };
-        assert_eq!(value.value(), &ratio(0, 1));
+        assert_eq!(value.value(), &ratio(1, 4));
         assert_eq!(entries.len(), 2);
         for (index, entry) in entries.iter().enumerate() {
             assert_eq!(usize::try_from(entry.initial).unwrap(), index);
