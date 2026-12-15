@@ -237,25 +237,29 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                         name,
                         Setting::EmitUseLocationWorkUnits | Setting::EmitUseLocationStorage
                     ) {
-                        let cause = if name == Setting::EmitUseLocationWorkUnits {
-                            "work-budget-exceeded"
-                        } else {
-                            "logical-storage-exceeded"
+                        let command::RunCause::Spine(failure) = &error.cause else {
+                            panic!("expected E4 refusal: {error:?}");
                         };
+                        let fsl_replay::spine::CompileRefusal::Link(
+                            fsl_package::LinkRefusal::SourceCapture(
+                                fsl_package::EmitRefusal::UseLocationLimit { limit, .. },
+                            ),
+                        ) = &failure.refusal
+                        else {
+                            panic!("expected source capture limit: {failure:?}");
+                        };
+                        assert_eq!(limit.setting(), name);
+                        assert_eq!(limit.configured_bound(), bound);
+                        assert!(limit.actual() > u128::from(bound));
                         assert_eq!(value["stage"], "emit", "{value}");
-                        assert_eq!(value["cause"], cause, "{value}");
-                        let message = value["message"].as_str().expect("E4 diagnostic");
-                        assert!(
-                            message.contains(&format!("--limit {}=", name.name())),
-                            "{value}"
-                        );
-                        assert!(
-                            message.contains(&format!("limit {bound} reached")),
-                            "{value}"
-                        );
+                        assert_eq!(value["cause"], name.kind().catalog_cause(), "{value}");
                     } else {
-                        assert_eq!(value["details"]["setting"], name.name(), "{value}");
-                        assert_eq!(value["details"]["bound"], bound.to_string(), "{value}");
+                        let details = &value["details"];
+                        assert_eq!(details["setting"], name.name(), "{value}");
+                        assert_eq!(details["bound"], bound.to_string(), "{value}");
+                        assert_eq!(details["kind"], name.kind().catalog_cause(), "{value}");
+                        let actual = details["actual"].as_str().unwrap().parse::<u128>().unwrap();
+                        assert!(actual > u128::from(bound), "{value}");
                     }
                 }
                 outcome
