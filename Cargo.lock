@@ -2202,6 +2202,7 @@ dependencies = [
  "num-integer",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
 ]
 
@@ -2257,8 +2258,10 @@ dependencies = [
  "fsl-package-base",
  "fsl-replay-base",
  "fsl-replay-certificate-check",
+ "fsl-replay-engine",
  "fsl-replay-outcome",
  "fsl-replay-settle",
+ "fsl-replay-spine",
  "fsl-semantics",
  "ix-trace-rs 0.1.3",
  "num-bigint",

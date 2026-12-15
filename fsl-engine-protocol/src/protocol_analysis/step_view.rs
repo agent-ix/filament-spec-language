@@ -46,7 +46,7 @@ pub fn protocol_refinement_view<'a>(
     visible_channels: &[filament_contract_model::CheckedNodeId],
     max_states: usize,
 ) -> Result<ProtocolRefinementView<'a>, StepViewRefusal> {
-    fsl_engine_kernel::model_check::refinement_kernel::refinement_view_over(
+    fsl_replay_engine::contract_execution::refinement_kernel::refinement_view_over(
         unstepped,
         names,
         subject,
