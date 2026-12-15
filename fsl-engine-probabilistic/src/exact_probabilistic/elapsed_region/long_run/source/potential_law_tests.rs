@@ -26,7 +26,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("long-run predicate");
     };
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(
         &scenario.exact_limits(),
         system.meter_limits(),
@@ -608,7 +608,7 @@ fn native_copy_history<'model, S: Scenario<'model>>(scenario: &mut S) -> Source 
     let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
     let timed = TimedSystem::new(&system, "M").unwrap();
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()

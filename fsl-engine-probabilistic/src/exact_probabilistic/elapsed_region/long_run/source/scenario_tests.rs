@@ -30,9 +30,9 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("the original delay fraction");
     };
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()
@@ -605,9 +605,9 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("the original delay fraction");
     };
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()
@@ -1302,7 +1302,7 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::new(&system, "M").expect("original source admits");
     let instance = system
-        .claim_bindings(&claim.over().expect("the original over binding").1)
+        .claim_bindings(claim.over().expect("the original over binding").1)
         .expect("the original population admits")
         .into_instances()
         .pop()
@@ -1460,7 +1460,7 @@ fn planner_source_result<'model, S: Scenario<'model>>(
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::new(&system, "M").expect("native timed source");
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()

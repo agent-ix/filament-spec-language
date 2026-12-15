@@ -330,7 +330,7 @@ fn check_original_shares<'model, S: Scenario<'model>>(
         .unwrap();
     let timed = TimedSystem::new(&system, "M").unwrap();
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()

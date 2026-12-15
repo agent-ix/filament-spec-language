@@ -60,7 +60,7 @@ fn exercise<'model, S: Scenario<'model>>(
         "native admission retains written support order"
     );
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()

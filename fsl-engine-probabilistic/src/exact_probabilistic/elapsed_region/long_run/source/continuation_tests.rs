@@ -33,12 +33,12 @@ fn with_source<'model, S: Scenario<'model>>(
     let system = original
         .scoped_probability_worker(work.clone(), &cancel)
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let mut limits = scenario.exact_limits();
     limits.document.storage_bytes = 1 << 28;
     let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()
