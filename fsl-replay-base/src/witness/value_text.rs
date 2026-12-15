@@ -699,12 +699,16 @@ impl WitnessValue {
     /// The original witness entry fault for malformed JSON, an unknown value
     /// form or a collection that violates its canonical ordering.
     pub fn from_wire_bytes(written: &[u8]) -> Result<Self, EntryFault> {
-        let document = read(written, u64::MAX).map_err(|_| EntryFault::Json)?;
-        let canonical =
-            to_vec(&document.root(), Limits::new(u64::MAX)).map_err(|_| EntryFault::Json)?;
-        let value = build(document.root())?;
-        check_collections(&canonical)?;
-        Ok(value)
+        Self::from_wire_bytes_bounded(
+            written,
+            crate::bounds::ReplayLimits {
+                input_bytes: u64::MAX,
+            },
+        )
+        .map_err(|error| match error {
+            BoundedWitnessReadError::Value(fault) => fault,
+            BoundedWitnessReadError::Bound(_) => EntryFault::Json,
+        })
     }
 
     /// Read converted native witness bytes under the actual replay ceiling.

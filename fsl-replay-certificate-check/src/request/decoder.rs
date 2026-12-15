@@ -515,28 +515,30 @@ impl ReplayRequest {
         }
         Ok(())
     }
-    /// Start a ledger from this decoder's measured request and its own limit.
-    #[implements("FR-071-AC-7")]
-    pub(crate) fn external_package_allowance(
-        &self,
-    ) -> impl Fn(usize) -> Result<(), fsl_foundation::diagnostic::LimitExceeded> {
-        let spent = std::cell::Cell::new(self.encoded_input_bytes as u128);
-        let bound = self.replay_limits.input_bytes;
-        move |length| {
-            let total = spent.get().saturating_add(length as u128);
-            spent.set(total);
-            if total > u128::from(bound) {
-                return Err(fsl_foundation::diagnostic::LimitExceeded::new(
-                    fsl_foundation::Setting::ReplayInputBytes,
-                    bound,
-                    total,
-                ));
-            }
-            Ok(())
-        }
-    }
     pub(crate) fn model_subject_target(&self) -> Option<&ModelSubjectTarget> {
         self.model_subject_target.as_ref()
+    }
+}
+
+/// Start a ledger from this decoder's measured request and its own limit.
+#[implements("FR-071-AC-7")]
+pub(crate) fn external_package_allowance(
+    encoded_input_bytes: usize,
+    replay_limits: ReplayLimits,
+) -> impl Fn(usize) -> Result<(), fsl_foundation::diagnostic::LimitExceeded> {
+    let spent = std::cell::Cell::new(encoded_input_bytes as u128);
+    let bound = replay_limits.input_bytes;
+    move |length| {
+        let total = spent.get().saturating_add(length as u128);
+        spent.set(total);
+        if total > u128::from(bound) {
+            return Err(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::ReplayInputBytes,
+                bound,
+                total,
+            ));
+        }
+        Ok(())
     }
 }
 

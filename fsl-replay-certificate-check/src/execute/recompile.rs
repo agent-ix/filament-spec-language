@@ -443,6 +443,7 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
         provide: &provide,
         encoded_input_bytes: request.encoded_input_bytes(),
         replay_limits: limits.replay,
+        preparation: false,
     };
     let (mut compiled, _) = recompile_input::<W, C>(
         &input,
@@ -473,6 +474,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
 ) -> Result<(Recompiled, Box<filament_contract_model::CheckedPackageV2>), ReplayRefusal> {
     // Rule 1: strictly ascending identities, before anything is built.
     for (index, pair) in request.dependencies().windows(2).enumerate() {
+        crate::model_check::replay::poll_cancel(cancel)?;
         if let [before, entry] = pair {
             if entry.identity() <= before.identity() {
                 return Err(ReplayRefusal::DependencySelections(
@@ -489,16 +491,17 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     // Parse package documents once for this request and reuse the same
     // request-local input for owner checks and later admission.
     let definition_documents = DefinitionDocumentOwners::from_request(request, Some(packages));
-    let sources = package_sources(request, &definition_documents)?;
+    let sources = package_sources(request, &definition_documents, cancel)?;
     let library_sources = request
         .dependencies()
         .iter()
         .enumerate()
         .map(|(index, entry)| {
-            canonical_dependency_sources(index, entry.sources(), &definition_documents)
+            canonical_dependency_sources(index, entry.sources(), &definition_documents, cancel)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let provided = |reference: &DefinitionSourceRef| {
+        crate::model_check::replay::poll_cancel(cancel)?;
         (request.provide)(reference).ok_or_else(|| {
             // `decode_replay_request` refuses an incomplete provision.
             ReplayRefusal::Fault(InternalFault::new(
@@ -554,6 +557,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
         .with_refinement_internals(supplied_internals)
         .map_err(ReplayRefusal::DependencyInput)?;
     for source in &sources {
+        crate::model_check::replay::poll_cancel(cancel)?;
         dependencies
             .check_unit_owner(&labels(source))
             .map_err(ReplayRefusal::DependencyInput)?;
@@ -607,6 +611,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     // Rule 6: every entry names a selection of the recompiled closure.
     let selections = compiled.checked.package().dependency_selections();
     for entry in request.dependencies() {
+        crate::model_check::replay::poll_cancel(cancel)?;
         if !selections.contains_key(entry.identity()) {
             return Err(ReplayRefusal::DependencySelections(
                 DependencySelectionsCause::Unselected {
@@ -616,19 +621,26 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
         }
     }
     check_recorded_modes(request.package().functions(), compiled.emitted.emission())?;
-    let proved = request
-        .package()
-        .admit(&evidence, limits.spine.imports.for_ir())
-        .map_err(|refusal| ReplayRefusal::PackageWithIdentity {
-            refusal,
-            identity: request.sources().first().and_then(|source| {
-                fsl_foundation::source::provenance::RawSourceRef::new(
-                    source.authority().to_owned(),
-                    source.identity().to_owned(),
-                )
-                .ok()
-            }),
-        })?;
+    crate::model_check::replay::poll_cancel(cancel)?;
+    let proved = if request.preparation {
+        request
+            .package()
+            .admit_bounded(&evidence, limits.spine.imports)
+    } else {
+        request
+            .package()
+            .admit(&evidence, limits.spine.imports.for_ir())
+    }
+    .map_err(|refusal| ReplayRefusal::PackageWithIdentity {
+        refusal,
+        identity: request.sources().first().and_then(|source| {
+            fsl_foundation::source::provenance::RawSourceRef::new(
+                source.authority().to_owned(),
+                source.identity().to_owned(),
+            )
+            .ok()
+        }),
+    })?;
     Ok((compiled, proved))
 }
 
@@ -788,8 +800,9 @@ fn canonical_dependency_sources<'a>(
     index: usize,
     references: &'a [DefinitionSourceRef],
     definition_documents: &DefinitionDocumentOwners,
+    cancel: &Cancel,
 ) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
-    canonical_sources(references, definition_documents, |reason| {
+    canonical_sources(references, definition_documents, cancel, |reason| {
         ReplayRefusal::DependencySources { index, reason }
     })
 }
@@ -799,12 +812,14 @@ fn canonical_dependency_sources<'a>(
 fn canonical_sources<'a>(
     references: &'a [DefinitionSourceRef],
     definition_documents: &DefinitionDocumentOwners,
+    cancel: &Cancel,
     refuse: impl Fn(&'static str) -> ReplayRefusal,
 ) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
     if references.is_empty() {
         return Err(refuse("the list is empty"));
     }
     for (second, source) in references.iter().enumerate() {
+        crate::model_check::replay::poll_cancel(cancel)?;
         if references[..second].iter().any(|earlier| {
             earlier.authority() == source.authority() && earlier.identity() == source.identity()
         }) {
@@ -833,6 +848,7 @@ struct RecompileInput<'a> {
     provide: &'a dyn Fn(&DefinitionSourceRef) -> Option<&'a [u8]>,
     encoded_input_bytes: usize,
     replay_limits: ReplayLimits,
+    preparation: bool,
 }
 
 impl RecompileInput<'_> {
@@ -856,20 +872,10 @@ impl RecompileInput<'_> {
     fn external_package_allowance(
         &self,
     ) -> impl Fn(usize) -> Result<(), fsl_foundation::diagnostic::LimitExceeded> {
-        let spent = std::cell::Cell::new(self.encoded_input_bytes as u128);
-        let bound = self.replay_limits.input_bytes;
-        move |length| {
-            let total = spent.get().saturating_add(length as u128);
-            spent.set(total);
-            if total > u128::from(bound) {
-                return Err(fsl_foundation::diagnostic::LimitExceeded::new(
-                    Setting::ReplayInputBytes,
-                    bound,
-                    total,
-                ));
-            }
-            Ok(())
-        }
+        crate::request::decoder::external_package_allowance(
+            self.encoded_input_bytes,
+            self.replay_limits,
+        )
     }
 }
 
@@ -908,10 +914,12 @@ impl DefinitionDocumentOwners {
 fn package_sources<'a>(
     request: &'a RecompileInput<'_>,
     definition_documents: &DefinitionDocumentOwners,
+    cancel: &Cancel,
 ) -> Result<Vec<&'a DefinitionSourceRef>, ReplayRefusal> {
     canonical_sources(
         request.sources(),
         definition_documents,
+        cancel,
         ReplayRefusal::PackageSources,
     )
 }

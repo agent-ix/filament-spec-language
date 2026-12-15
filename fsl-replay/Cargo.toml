@@ -86,6 +86,7 @@ serde_path_to_error = "0.1.20"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 
 [dev-dependencies]
+filament-contract-model = { workspace = true, features = ["test-support"] }
 fsl-replay-engine = { workspace = true, features = ["test-support"] }
 fsl-replay-certificate-check = { workspace = true, features = ["test-support"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }

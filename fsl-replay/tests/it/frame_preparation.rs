@@ -231,3 +231,49 @@ fn frame_preparation_same_token_cancels_during_measurement_and_native_work() {
         );
     }
 }
+
+#[test]
+fn frame_preparation_native_read_storage_exact_and_one_short_use_actual_charges() {
+    use filament_contract_model::{
+        with_native_budget_observer, NativeBudgetEvent, NativeBudgetResource,
+    };
+    use std::cell::Cell;
+    thread_local! { static PEAK: Cell<u64> = const { Cell::new(0) }; }
+    fn observe(event: NativeBudgetEvent) {
+        if event.resource == NativeBudgetResource::ReadStorage && event.admitted {
+            let reached = event
+                .consumed_before
+                .saturating_add(u64::try_from(event.amount).unwrap());
+            PEAK.with(|peak| peak.set(peak.get().max(reached)));
+        }
+    }
+    let wire = fixture();
+    with_native_budget_observer(observe, || {
+        assert!(
+            prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).is_ok()
+        );
+    });
+    let actual = PEAK.with(Cell::get);
+    assert!(
+        actual > 0,
+        "the original proved read must charge native heap bytes"
+    );
+    let mut caller = CallerLimits::default();
+    caller.spine.imports.read_storage_bytes = actual;
+    assert!(prepare_frame_replay_selection(&wire, &caller, &Cancel::new()).is_ok());
+    caller.spine.imports.read_storage_bytes = actual - 1;
+    match prepare_frame_replay_selection(&wire, &caller, &Cancel::new()) {
+        Err(FrameReplayPreparationRefusal::Native(refusal)) => {
+            let limit = match *refusal {
+                ReplayRefusal::PackageWithIdentity { refusal, .. }
+                | ReplayRefusal::Package(refusal) => refusal
+                    .limit()
+                    .expect("original native read-storage limit payload"),
+                other => panic!("original proved-package read refusal required: {other:?}"),
+            };
+            assert_eq!(limit.setting(), fsl_foundation::Setting::I2ReadStorageBytes);
+            assert_eq!(limit.configured_bound(), actual - 1);
+        }
+        _ => panic!("the exact native reader's one-short bound must refuse"),
+    }
+}

@@ -65,6 +65,20 @@ impl From<ReplayRefusal> for FrameReplayPreparationRefusal {
 }
 
 /// Opaque native preparation retaining genuine checked/emitted and proved owners.
+///
+/// ```compile_fail
+/// use fsl_replay_engine::compile_entry::PreparedFrameReplaySelection;
+/// fn fabricate(request: &fsl_replay_certificate_check::request::decoder::ReplayRequestWire) {
+///     let _ = PreparedFrameReplaySelection { request };
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use fsl_replay_engine::compile_entry::PreparedFrameReplaySelection;
+/// fn duplicate<'a>(prepared: &PreparedFrameReplaySelection<'a>) {
+///     let _: PreparedFrameReplaySelection<'a> = prepared.clone();
+/// }
+/// ```
 pub struct PreparedFrameReplaySelection<'request> {
     request: &'request ReplayRequestWire,
     prepared: Recompiled,

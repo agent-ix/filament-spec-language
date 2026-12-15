@@ -423,7 +423,8 @@ fn unavailable_catalog_refusal(
 }
 
 #[implements("FR-255-AC-51")]
-fn budget_incomplete_refusal(
+/// Preserve the native caller-budget stop and its exact configured setting.
+pub fn budget_incomplete_refusal(
     incomplete: filament_contract_model::CheckedPackageBudgetIncomplete,
 ) -> PackageAdmissionRefusal {
     let setting = match incomplete.denied.resource {
@@ -452,7 +453,8 @@ fn budget_incomplete_refusal(
 }
 
 #[implements("FR-255-AC-51")]
-fn budget_exhausted_refusal(
+/// Preserve a native caller-budget stop whose diagnostic could not be funded.
+pub fn budget_exhausted_refusal(
     exhausted: filament_contract_model::CheckedPackageReadExhausted,
     budget: &filament_contract_model::NativeJoinBudget,
 ) -> PackageAdmissionRefusal {

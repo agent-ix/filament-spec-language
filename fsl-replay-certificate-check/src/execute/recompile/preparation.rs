@@ -165,6 +165,7 @@ pub fn prepare_frame_source<W: SourceWriter>(
         provide: &provide,
         encoded_input_bytes,
         replay_limits: caller.replay,
+        preparation: true,
     };
     recompile_input::<W, NoopParseCallCounter>(
         &input,
