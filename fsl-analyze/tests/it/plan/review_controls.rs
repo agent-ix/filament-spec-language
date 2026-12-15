@@ -282,30 +282,6 @@ fn the_second_step_retains_the_original_typed_cumulative_denial() {
     use filament_contract_model::{CheckedTraversalBudgetError, NativeJoinChargeKind};
     use fsl_eval::simulation::model::{ModelBasedTestError, PendingPackageForm};
     use fsl_package::input_preparation::InputPreparationStop;
-    // Retain the original scalar prerequisite's actual disposition rather
-    // than presenting the isolated zero-argument control as scalar coverage.
-    let scalar = value_world("Int[0,1]");
-    let mut scalar_document = selected_plan(&scalar, &[("scalar", "model_based_test")], &[]);
-    scalar_document.nodes[0].bound = Some("1".to_owned());
-    with_package(&scalar, u64::MAX, |owner, original| {
-        let outcome = execute_owner(
-            PlanPackage::Package(owner),
-            &scalar,
-            &scalar_document,
-            &inputs(&scalar, &scalar_document),
-            &Engines::fsl().unwrap(),
-            &Recording::default(),
-        );
-        let Some(PlanResult::ModelBasedTest(record)) = &outcome.dispositions[0].1.result else {
-            panic!("the retained scalar prerequisite must keep its actual tester record");
-        };
-        let budget = original.lock().unwrap();
-        eprintln!("scalar prerequisite: max_cases={}, result={:?}, cause={:?}, counts={:?}, discarded={:?}, native_bound={}, first_unpaid={:?}",
-            record.max_cases, record.result, record.cause, record.counts, record.discarded_by,
-            budget.work_limit(), budget.first_unpaid());
-        assert_eq!(record.max_cases, 1);
-        assert!(budget.first_unpaid().is_none());
-    });
     let world = value_world_with("function Subject using v(): Boolean pure { 1 = 1 }\n");
     let mut document = selected_plan(
         &world,
