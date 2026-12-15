@@ -27,6 +27,7 @@ fsl-foundation = { path = "../fsl-foundation" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-replay = { path = "../fsl-replay" }
 fsl-eval = { path = "../fsl-eval" }
+fsl-jit = { path = "../fsl-jit" }
 filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }
@@ -59,6 +60,8 @@ libproc = "0.14.11"
 rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
+filament-exact = { workspace = true, features = ["test-support"] }
+fsl-jit = { path = "../fsl-jit", features = ["test-support"] }
 fsl-export = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
 filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "82b3b86fadc2416247b67ec1e08382de82d032fa" }

@@ -631,6 +631,10 @@ pub use reference_codec::{
 mod application;
 use fsl_replay_base::bounds;
 pub use fsl_replay_spine::backends;
+/// Project kernel-only test evaluations through the same conversion as a checked call.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use fsl_replay_spine::spine::call::convert_outcome as convert_outcome_for_test;
 use fsl_replay_spine::build_inventory;
 use fsl_replay_settle::call_replay_context;
 /// Canonical checked-expression atom labels shared by lowering and reporting.

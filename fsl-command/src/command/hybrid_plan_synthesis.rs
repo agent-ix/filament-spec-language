@@ -140,6 +140,7 @@ fn settle_generated_claim(
         original.identity().clone(),
     );
     let routed = super::analyze::RoutedItems {
+        population_paths: Default::default(),
         documents: DocumentProvision::default(),
         subject: SubjectSelection::default(),
         memory: Vec::new(),

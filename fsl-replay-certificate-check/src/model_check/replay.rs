@@ -2857,11 +2857,15 @@ fn protocol_not_enabled(step: usize, transition: &ProtocolTransition) -> ModelTr
 /// ADR-027 PX-2 and ADR-025 MK-2: the refusal of a `send` step whose
 /// replayed send record differs from the one it records, and of a step
 /// whose recomputed memory component differs from the one it carries.
+#[implements("FR-217-AC-12")]
 fn protocol_result(
     step: usize,
     recorded: &ProtocolTransition,
     replayed: &ProtocolTransition,
 ) -> Option<ModelTraceRefusal> {
+    if recorded.finished_recovery_summary() != replayed.finished_recovery_summary() {
+        return Some(ModelTraceRefusal::RecoverySummary { step });
+    }
     match (recorded.send_record(), replayed.send_record()) {
         (Some(recorded), Some(replayed)) if recorded != replayed => {
             return Some(ModelTraceRefusal::SendRecord {

@@ -910,6 +910,263 @@ fn a_dangling_model_reference_refuses_missing_name_at_intake() {
     }
 }
 
+/// FSpec FR-154-AC-10, published adverse case
+/// `relationship-unresolved-end-type-beats-reversed-multiplicity`: through
+/// `compile`, a relationship target end that names an absent type and also
+/// reverses its multiplicity (lower 2, upper 1) refuses at `intake` with
+/// `missing_declaration`/`missing-name`, naming the relationship and the
+/// absent type: an unresolved end type reports before a reversed
+/// multiplicity.
+#[test]
+#[trace("TC-145", "FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-154-AC-10")]
+fn an_unresolved_end_type_beats_a_reversed_multiplicity_at_intake() {
+    let program = crate::support::spine_model::unit();
+    let mut document: Value =
+        serde_json::from_slice(crate::support::spine_model::DOCUMENT).unwrap();
+    let absent = "ix://acme/orders/Ghost";
+    let relationship = "ix://acme/orders/relationship/Rock-holds-Ghost";
+    let mut declaration = rock_relationship(relationship, absent);
+    declaration["targetEnd"]["multiplicity"] =
+        json!({"lower": 2, "upper": 1, "ordered": false, "unique": true});
+    document["types"][2]["relationships"] = json!([declaration]);
+
+    let directory = tempfile::tempdir().unwrap();
+    spine_model_request(
+        directory.path(),
+        program.as_bytes(),
+        &serde_json::to_vec(&document).unwrap(),
+    );
+    let output = compile(directory.path());
+    assert_eq!(output.status.code(), Some(20));
+    assert!(output.stdout.is_empty());
+    let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(failure["stage"], "intake", "{failure}");
+    assert_eq!(failure["code"], "missing_declaration", "{failure}");
+    assert_eq!(failure["cause"], "missing-name", "{failure}");
+    let message = failure["message"].as_str().unwrap();
+    for name in [relationship, absent] {
+        assert!(message.contains(name), "{name} in {failure}");
+    }
+}
+
+/// Apply one published `relationship_document_cases` patch operation to
+/// `document`. A path segment `@<Name>` selects the array element whose
+/// `identity` ends in `/<Name>`; `-` appends, creating the array when absent.
+/// Unlike RFC 6902, `replace` on an absent member adds it: the published
+/// unknown-member cases replace an `extra` member the document lacks.
+fn apply_published_patch(document: &mut Value, operation: &Value) {
+    let op = operation["op"].as_str().unwrap();
+    let path = operation["path"].as_str().unwrap();
+    let segments: Vec<&str> = path.split('/').skip(1).collect();
+    let (last, parents) = segments.split_last().unwrap();
+    let mut target = document;
+    for segment in parents {
+        target = match segment.strip_prefix('@') {
+            Some(name) => target
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|item| {
+                    item["identity"]
+                        .as_str()
+                        .is_some_and(|identity| identity.ends_with(&format!("/{name}")))
+                })
+                .unwrap_or_else(|| panic!("{path}: @{name} selects an element")),
+            None if target.is_array() => &mut target[segment.parse::<usize>().unwrap()],
+            None => {
+                let object = target.as_object_mut().unwrap();
+                object.entry(*segment).or_insert(Value::Null)
+            }
+        };
+    }
+    match (op, *last) {
+        ("add", "-") => {
+            if target.is_null() {
+                *target = json!([]);
+            }
+            target
+                .as_array_mut()
+                .unwrap()
+                .push(operation["value"].clone());
+        }
+        ("remove", member) => {
+            target.as_object_mut().unwrap().remove(member);
+        }
+        ("add" | "replace", member) => {
+            target[member] = operation["value"].clone();
+        }
+        (other, _) => panic!("{path}: unsupported patch operation {other}"),
+    }
+}
+
+/// The member path a published case names, when the refusal carries one.
+fn published_refusal_member(cause: &fsl_model_intake::ModelRefusalCause) -> Option<String> {
+    use fsl_model_intake::ModelRefusalCause;
+    match cause {
+        ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+        | ModelRefusalCause::IntakeMissingDeclaration { member, .. }
+        | ModelRefusalCause::UnpreservedModelMeaning { member, .. }
+        | ModelRefusalCause::ConflictingBinding {
+            member: Some(member),
+            ..
+        } => Some(member.to_string()),
+        _ => None,
+    }
+}
+
+/// Read every published `adverse.json` case of `group` through byte parsing
+/// and the FSL domain-package reader over the published `acme/orders`
+/// document. The FCD parser's summary and refusal-list head must agree when it
+/// refuses; published FSpec outcomes are checked at semantic intake, with the
+/// code, cause and optional member at its summary/list head.
+fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
+    let published = |path: &str| -> Value {
+        serde_json::from_slice(
+            filament_specification::published_file(path)
+                .unwrap_or_else(|| panic!("{path} is published")),
+        )
+        .unwrap()
+    };
+    let base = published("proposals/checked-package-v2/domain-package-acme-orders.json");
+    let adverse = published("proposals/checked-package-v2/fixtures/adverse.json");
+    let cases = adverse[group].as_array().unwrap();
+    let mut mismatches = Vec::new();
+    for case in cases {
+        let id = case["id"].as_str().unwrap();
+        let mut document = base.clone();
+        for operation in case["patch"].as_array().unwrap() {
+            apply_published_patch(&mut document, operation);
+        }
+        let bytes = document.to_string();
+        let parsed = fsl_model_intake::package_input([bytes.as_bytes()]);
+        let causes = fsl_model_intake::parse_document_with_causes(
+            bytes.as_bytes(),
+            fsl_model_intake::IntakeLimits::default(),
+        );
+        match (&parsed, &causes) {
+            (Ok(_), Ok(_)) => {}
+            (Err(summary), Err(causes)) => match causes.iter().next() {
+                Some(first) if summary.code == first.code && summary.cause == first.cause => {}
+                Some(first) => mismatches.push(format!(
+                    "{id}: parser summary {summary:?} differs from refusal-list head {first:?}"
+                )),
+                None => mismatches.push(format!("{id}: parser returned an empty refusal list")),
+            },
+            (summary, causes) => mismatches.push(format!(
+                "{id}: parser summary/list disagree: summary is {}, refusal list is {}",
+                if summary.is_ok() {
+                    "admitted"
+                } else {
+                    "refused"
+                },
+                if causes.is_ok() {
+                    "admitted"
+                } else {
+                    "refused"
+                }
+            )),
+        }
+        let semantic = match &parsed {
+            Err(refusal) => Err(vec![refusal.clone()]),
+            Ok(input) => {
+                let read = fsl_semantics::model::intake::admit(
+                    "acme/orders",
+                    input,
+                    fsl_model_intake::IntakeLimits::default(),
+                )
+                .map_err(|refusal| vec![refusal])
+                .and_then(|(selection, document)| {
+                    fsl_semantics::model::intake::read_domain_package(selection, &document)
+                });
+                read.and_then(|package| {
+                    use fsl_semantics::model::normalize::NormalizeOutcome;
+                    match fsl_semantics::model::normalize::normalize_with_meter(
+                        &package,
+                        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+                    )
+                    .0
+                    {
+                        NormalizeOutcome::Completed(_) => Ok(()),
+                        NormalizeOutcome::Refused(refusals) => {
+                            Err(refusals.iter().cloned().collect())
+                        }
+                        NormalizeOutcome::Incomplete(incomplete) => {
+                            panic!("published intake vector must complete: {incomplete:?}")
+                        }
+                    }
+                })
+            }
+        };
+        if case["outcome"] == "admitted" {
+            if let Err(refusals) = &semantic {
+                mismatches.push(format!(
+                    "{id}: expected admission, semantic refusal head {:?}",
+                    refusals.first()
+                ));
+            }
+            continue;
+        }
+        let expected = (
+            case["expected_code"].as_str().unwrap(),
+            case["expected_cause"].as_str().unwrap(),
+            case["expected_member"].as_str(),
+        );
+        let observed = |code: fsl_foundation::Code, cause: &fsl_model_intake::ModelRefusalCause| {
+            let member = published_refusal_member(cause);
+            (code.as_str(), cause.as_str(), member)
+        };
+        let matches = |(code, cause, member): &(&str, &str, Option<String>)| {
+            (*code, *cause) == (expected.0, expected.1)
+                && expected
+                    .2
+                    .is_none_or(|expected| member.as_deref() == Some(expected))
+        };
+        match &semantic {
+            Ok(_) => mismatches.push(format!("{id}: expected {expected:?}, summary admitted")),
+            Err(refusals) => {
+                let Some(refusal) = refusals.first() else {
+                    mismatches.push(format!("{id}: expected {expected:?}, no semantic refusal"));
+                    continue;
+                };
+                let actual = observed(refusal.code, &refusal.cause);
+                if !matches(&actual) {
+                    mismatches.push(format!("{id}: expected {expected:?}, semantic {refusal:?}"));
+                }
+            }
+        }
+    }
+    (mismatches, cases.len())
+}
+
+/// FSpec FR-154-AC-10 (TC-280): every published `adverse.json`
+/// `relationship_document_cases` entry, read through the public intake route
+/// over the published `acme/orders` document, is admitted or refuses with its
+/// published code and cause, at the summary and first in the refusal list.
+/// The ordered entries hold the stated precedence: malformed declaration
+/// before unresolved end type, unresolved end type before reversed
+/// multiplicity, duplicate identity before reversed multiplicity, and two
+/// missing identities as malformed declarations, not conflicting ones.
+#[test]
+#[trace("TC-145", "FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-154-AC-10")]
+fn published_relationship_refusal_order_cases_refuse_as_published() {
+    let (mismatches, read) = published_case_mismatches("relationship_document_cases");
+    assert!(read >= 30, "{read} relationship cases are published");
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+/// FSpec FR-154-AC-14 (TC-280): every published `adverse.json`
+/// `parameter_name_cases` entry is admitted or refuses with its published
+/// code, cause and member, at the summary and first in the refusal list. A
+/// repeated parameter identity is checked first and suppresses the name check
+/// of both colliding parameters (`parameter-name-repeated-after-malformed-name`).
+#[test]
+#[trace("TC-145", "FR-056-AC-19", "FSpec-FR-154-AC-14")]
+fn published_parameter_name_cases_refuse_as_published() {
+    let (mismatches, read) = published_case_mismatches("parameter_name_cases");
+    assert_eq!(read, 13, "the published parameter-name cases");
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
 /// `test/geometry`'s source, a library `f` the importing program calls.
 const GEOMETRY: &str = "function f using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 

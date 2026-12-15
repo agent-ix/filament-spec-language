@@ -64,6 +64,8 @@ pub(crate) use operation_contract::PackageSimulationInput;
 use resolution_helpers::{declaration_pending_family, protocol_parallel_name};
 mod probability;
 mod schedule;
+mod source_availability;
+mod task_preparation;
 
 use super::{
     candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,
@@ -444,7 +446,7 @@ enum Route<'a> {
     Relation(Box<PackageRelationSubject<'a>>),
     OperationContract(PackageOperationContractInput<'a>),
     Value(Box<PackageValue<'a>>),
-    Schedule(Box<schedule::ScheduleRoute>),
+    Schedule(Box<schedule::ScheduleRoute<'a>>),
 }
 
 enum RelationRoute<'a> {
@@ -729,12 +731,6 @@ fn with_package_settlement<R>(
         .then(|| default_selections(package, &binding, &subject, &limits))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
-    let source_object_probability = source_object_probability_route(
-        package,
-        binding.packages,
-        limits.subject.normalization,
-        items,
-    )?;
     let named = if let Some((function, call_items)) = call {
         if call_items.len() != items.len() {
             return Err(AnalyzeDocumentError::Fault.into());
@@ -770,9 +766,6 @@ fn with_package_settlement<R>(
     let runnable = named
         .iter()
         .any(|named| !matches!(named, Named::Settled(_)));
-    let composition_selected = named
-        .iter()
-        .any(|named| matches!(named, Named::Composition { .. }));
     let mut protocol_refinements = Vec::new();
     for selected in &named {
         let Named::Refinement {
@@ -802,51 +795,52 @@ fn with_package_settlement<R>(
             })?;
         protocol_refinements.push(view);
     }
+    let mut selected_tasks = Vec::new();
+    {
+        let mut context = fsl_package::input_preparation::InputPreparation::new(
+            Some(&mut budget),
+            cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "task-product-selection",
+            },
+        );
+        for item in &named {
+            context
+                .work(1)
+                .map_err(|stop| input_refusal(PendingPackageForm::Preparation(stop.into())))?;
+            if let Named::Schedule {
+                declaration,
+                ordinal,
+                ..
+            } = item
+            {
+                context
+                    .storage(1, 0)
+                    .map_err(|stop| input_refusal(PendingPackageForm::Preparation(stop.into())))?;
+                selected_tasks.push((declaration, *ordinal));
+            }
+        }
+    }
     // The input is built only for an item that runs, so a request whose
     // items all settle by name settles as the source route's does.
     let mut input = runnable
         .then(|| {
-            if source_object_probability {
-                // Defensive: a source-object probability request is all claims, so
-                // it never selects a composition today.
-                if composition_selected {
-                    PackageModelInput::of_source_objects_with_native_budget(
-                        package,
-                        binding.packages,
-                        limits.subject.normalization,
-                        &mut budget,
-                    )
-                } else {
-                    PackageModelInput::of_source_objects(
-                        package,
-                        binding.packages,
-                        limits.subject.normalization,
-                    )
-                }
-            } else if !protocol_refinements.is_empty() {
-                PackageModelInput::of_protocol_refinements_cancellable(
-                    package,
-                    &protocol_refinements,
-                    binding.packages,
-                    limits.subject.normalization,
-                    cancel,
-                    &mut budget,
-                )
-            } else if composition_selected {
-                PackageModelInput::of_with_native_budget(
-                    package,
-                    binding.packages,
-                    limits.subject.normalization,
-                    &mut budget,
-                )
-            } else {
-                PackageModelInput::of(package, binding.packages, limits.subject.normalization)
-            }
+            PackageModelInput::of_item_inputs_cancellable(
+                package,
+                (!protocol_refinements.is_empty()).then_some(protocol_refinements.as_slice()),
+                &selected_tasks,
+                binding.packages,
+                limits.subject.normalization,
+                cancel,
+                &mut budget,
+            )
         })
         .transpose()
         .map_err(input_refusal)?;
     // Component packages below are the already joined views authenticated by
     // the request's own dependency closure; none is joined again.
+    drop(selected_tasks);
     let reference_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
@@ -874,23 +868,18 @@ fn with_package_settlement<R>(
     }
     let mut component_inputs = Vec::with_capacity(component_packages.len());
     for component in &component_packages {
-        let input = if composition_selected {
-            let mut budget = reference_budget
-                .lock()
-                .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
-            PackageModelInput::of_with_native_budget(
-                component.package,
-                binding.packages,
-                limits.subject.normalization,
-                &mut budget,
-            )
-        } else {
-            PackageModelInput::of(
-                component.package,
-                binding.packages,
-                limits.subject.normalization,
-            )
-        }
+        let mut budget = reference_budget
+            .lock()
+            .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+        let input = PackageModelInput::of_item_inputs_cancellable(
+            component.package,
+            None,
+            &[],
+            binding.packages,
+            limits.subject.normalization,
+            cancel,
+            &mut budget,
+        )
         .map_err(input_refusal)?
         .with_reference_budget(reference_budget.clone(), reference_identity);
         component_inputs.push(input);
@@ -1177,14 +1166,42 @@ fn with_package_settlement<R>(
                 declaration,
                 ordinal,
                 selection,
-            } => match reads.schedule(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
-                Resolution::Claim(claim, route) => {
-                    schedule_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::Schedule(Box::new(route)));
-                    resolved.push(ResolvedItem::Claim(claim));
+            } => {
+                let task_failure = task_preparation::refusal(
+                    input.as_ref(),
+                    &reference_budget,
+                    &declaration,
+                    ordinal,
+                    cancel,
+                )?;
+                if let Some(failure) = task_failure {
+                    resolved.push(task_preparation::conversion_refusal(index, name, failure));
+                    continue;
                 }
-            },
+                let prepared_task = task_preparation::selection(
+                    input.as_ref(),
+                    &reference_budget,
+                    &declaration,
+                    ordinal,
+                    selection.backend.as_deref(),
+                    cancel,
+                )?;
+                match reads.schedule(
+                    index,
+                    name,
+                    &declaration,
+                    ordinal,
+                    selection,
+                    prepared_task,
+                )? {
+                    Resolution::Settled(settled) => resolved.push(settled),
+                    Resolution::Claim(claim, route) => {
+                        schedule_claims.push(claim.item.claim.clone());
+                        routes.insert(index, Route::Schedule(Box::new(route)));
+                        resolved.push(ResolvedItem::Claim(claim));
+                    }
+                }
+            }
             Named::StateGraph {
                 index,
                 name,
@@ -1251,6 +1268,8 @@ fn with_package_settlement<R>(
     } = compositions;
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
+    let resolved = source_availability::settle(resolved, &routes, input.as_ref(), &premise_inputs)
+        .map_err(input_refusal)?;
     let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
         ItemKind::Formula if composition_claims.contains(claim) => {
             Some(DeclarationFamily::Protocol)
@@ -1290,6 +1309,7 @@ fn with_package_settlement<R>(
             }
             ResolvedItem::Simulation(_)
             | ResolvedItem::Composition(_)
+            | ResolvedItem::SettledClaim { .. }
             | ResolvedItem::Settled { .. } => false,
         })
     });
@@ -1450,24 +1470,6 @@ fn with_package_settlement<R>(
                         .collect(),
                 })
             });
-            // EN-6 decides a task set over a task-product input the package
-            // route does not read yet.
-            for item in &negotiated {
-                let zone = matches!(
-                    routes.get(&item.item.request_index),
-                    Some(Route::Schedule(_))
-                ) && item.disposition.target().is_some_and(|backend| {
-                    backend.id().as_str() == crate::zone_check::manifest::BACKEND_ID
-                });
-                if zone {
-                    return Err(PackageRunError::Pending(PendingPackageFamily {
-                        request_index: Some(item.item.request_index),
-                        note: None,
-                        family: PendingFamily::TaskProduct,
-                        node: None,
-                    }));
-                }
-            }
             let work = WorkInputs {
                 engines,
                 admitted,
@@ -1720,117 +1722,6 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
     match AnalysisView::model_selections(package).as_slice() {
         [selection] => Some(selection.identity.clone()),
         _ => None,
-    }
-}
-
-/// Select the complete source-object model input only for a request consisting
-/// of probabilistic claims. Other source-object item families keep the
-/// existing located refusal until their own route is admitted.
-#[implements("FR-940-AC-39")]
-fn source_object_probability_route(
-    package: &BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    items: &[ItemSelection],
-) -> Result<bool, PackageRunError> {
-    if !matches!(
-        package.first_unread_model_form(),
-        Some((UnreadModelForm::SourceObject, _))
-    ) {
-        return Ok(false);
-    }
-    let view: &dyn AnalysisView = package;
-    let declared = view.declared_names();
-    let mut claims = Vec::new();
-    for (position, item) in items.iter().enumerate() {
-        let Some(name) = item.claim.as_deref() else {
-            continue;
-        };
-        let node = declared
-            .iter()
-            .find(|(declared, _)| declared == name)
-            .map(|(_, node)| (*node).clone())
-            .or_else(|| view.claim_name(name).map(|found| found.declaration));
-        let Some(node) = node else {
-            continue;
-        };
-        let probabilistic = view
-            .package()
-            .probabilistic_claims()
-            .iter()
-            .any(|claim| same_claim_node(&claim.node, &node));
-        if probabilistic {
-            claims.push((RequestIndex::new(position), name, node));
-        }
-    }
-    let Some((index, name, node)) = claims.first().cloned() else {
-        return Ok(false);
-    };
-    if claims.len() != items.len() {
-        return Err(PackageRunError::Pending(PendingPackageFamily {
-            request_index: Some(index),
-            note: Some(format!("`{name}`")),
-            family: PendingFamily::ProbabilisticSourceModel,
-            node: Some(node),
-        }));
-    }
-    match PackageModelInput::source_object_probabilistic_model(package, packages, normalization) {
-        Ok(_) => Ok(true),
-        Err(PendingPackageForm::SourceModel(fault)) if fault.operation_effect_cause().is_some() => {
-            Err(PackageRunError::SourceOperationEffect(fault))
-        }
-        Err(refusal) => match unresolved_reason(&refusal) {
-            Some(reason) => Err(PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
-                note: Some(format!("`{name}` ({reason})")),
-                family: PendingFamily::ProbabilisticClaimUnresolved,
-                node: Some(node),
-            })),
-            // The same faults `PackageModelInput::of` gives settle as a
-            // fault, not as a gap of the route.
-            None => Err(PackageRunError::Document(AnalyzeDocumentError::Fault)),
-        },
-    }
-}
-
-/// Whether two ids name one claim node: the read of a node's path spells its
-/// operands by index in one place and by node in another, so ids compare by
-/// the package, ordinal and the leading `claim/probabilistic_claim/<name>`
-/// segments, which no operand spelling reaches.
-fn same_claim_node(left: &CheckedNodeId, right: &CheckedNodeId) -> bool {
-    left.package == right.package
-        && left.ordinal == right.ordinal
-        && left.path.iter().take(3).eq(right.path.iter().take(3))
-}
-
-/// Why a package's probabilistic model does not rebuild, in words, for a
-/// refusal that is a gap of the route; `None` for a fault of the package
-/// (an unreadable environment, domain packages not admitted as a model,
-/// untyped operations or unreadable probabilistic nodes), which
-/// [`settle_package_run`] settles as a fault as it does for `of`.
-fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
-    match refusal {
-        PendingPackageForm::Form { .. } => {
-            Some("the package holds a form its model-check input does not read yet".to_owned())
-        }
-        PendingPackageForm::MultipleTimedPreconditions { node, count } => Some(format!(
-            "the timed operation at {node:?} has {count} matching preconditions"
-        )),
-        PendingPackageForm::MultipleTimedPostconditions { node, count } => Some(format!(
-            "the timed operation at {node:?} has {count} matching postconditions"
-        )),
-        PendingPackageForm::SourceModel(fault) => Some(fault.to_string()),
-        PendingPackageForm::Probabilistic(_) => Some(
-            "the package's random parameters and workloads do not rebuild against its model"
-                .to_owned(),
-        ),
-        PendingPackageForm::Reward(_) => {
-            Some("a reward's clause function does not project from the package".to_owned())
-        }
-        PendingPackageForm::World(_)
-        | PendingPackageForm::Model(_)
-        | PendingPackageForm::Operations(_)
-        | PendingPackageForm::ProbabilisticNodes(_) => None,
     }
 }
 
@@ -2579,7 +2470,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         Ok(Resolution::Claim(Box::new(resolved), input))
     }
 
-    #[implements("FR-940-AC-75")]
+    #[implements("FR-940-AC-81")]
     fn refinement(
         &self,
         index: RequestIndex,
@@ -4568,6 +4459,48 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         )
     }
 
+    #[implements("FR-940-AC-76", "FR-632-AC-1")]
+    #[ix_trace_rs::string_edge]
+    fn schedule_item(
+        &self,
+        route: Box<schedule::ScheduleRoute<'a>>,
+        negotiated: &'w NegotiatedItem,
+        family: Option<DeclarationFamily>,
+    ) -> AnalyzeItem<'w> {
+        let item = &negotiated.item;
+        if negotiated
+            .disposition
+            .target()
+            .is_some_and(|backend| backend.id().as_str() == crate::zone_check::manifest::BACKEND_ID)
+        {
+            route
+                .task_product
+                .and_then(|selected| {
+                    super::super::task_product_item::prepared_item_selected(
+                        super::super::request::simulation(
+                            &self.input.input(),
+                            self.binding,
+                            &self.limits,
+                        ),
+                        self.limits,
+                        &item.options,
+                        &item.claim,
+                        item.request_index,
+                        selected,
+                    )
+                })
+                .unwrap_or_else(|| AnalyzeItem::unadapted(item.request_index, item.kind, family))
+        } else {
+            route.item(
+                item.request_index,
+                self.limits
+                    .engines
+                    .get(fsl_foundation::Setting::ScheduleMaxDemandPoints)
+                    .unwrap_or(crate::schedulability::DEFAULT_MAX_DEMAND_POINTS),
+            )
+        }
+    }
+
     /// The analysis item of the negotiated `negotiated` on the package
     /// route, as the source route's `work` builds it: a temporal clause
     /// over its package form, a derived deadlock-freedom item over the
@@ -4905,14 +4838,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     |subject| subject.item(item.request_index),
                 )
             }
-            (_, Some(Route::Schedule(route))) if item.kind == Capability::Schedulability => route
-                .item(
-                    item.request_index,
-                    self.limits
-                        .engines
-                        .get(fsl_foundation::Setting::ScheduleMaxDemandPoints)
-                        .unwrap_or(crate::schedulability::DEFAULT_MAX_DEMAND_POINTS),
-                ),
+            (_, Some(Route::Schedule(route))) if item.kind == Capability::Schedulability => {
+                self.schedule_item(route, negotiated, family)
+            }
             (_, Some(Route::Value(value))) if item.kind == Capability::ValueValidity => {
                 let PackageValue {
                     target,
@@ -5053,8 +4981,11 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
             PackageRunError::SourceOperationEffect(fault)
         }
         refusal @ (PendingPackageForm::World(_)
+        | PendingPackageForm::Task(_)
+        | PendingPackageForm::Preparation(_)
         | PendingPackageForm::Model(_)
         | PendingPackageForm::Operations(_)
+        | PendingPackageForm::TimedProjection(_)
         | PendingPackageForm::ProbabilisticNodes(_)
         | PendingPackageForm::Probabilistic(_)
         | PendingPackageForm::Reward(_)
@@ -5464,19 +5395,15 @@ fn package_non_atomic_access(
 
 /// Whether the model `identity` declares `terminal any`, which opts its
 /// subject out of the deadlock-freedom item (FR-124).
-#[implements("FR-124-AC-12")]
+#[implements("FR-124-AC-12", "FR-940-AC-75")]
 fn model_opts_out(view: &BarePackage<'_>, identity: &str) -> Result<bool, PackageRunError> {
-    Ok(view
-        .terminal_declarations()
-        .map_err(|_| AnalyzeDocumentError::Fault)?
-        .iter()
-        .any(|terminal| {
-            terminal.model == identity
-                && matches!(
-                    terminal.declaration,
-                    fsl_package::BareTerminalDeclaration::Any
-                )
-        }))
+    Ok(view.package().terminal_rows().iter().any(|terminal| {
+        terminal.model.package.as_ref() == identity
+            && matches!(
+                terminal.declaration,
+                filament_contract_model::TerminalDeclaration::Any
+            )
+    }))
 }
 
 /// The selected model identities whose populations the subject's universes

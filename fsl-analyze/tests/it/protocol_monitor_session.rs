@@ -351,6 +351,100 @@ fn requirements_assess_equally_on_the_source_and_the_package_route() {
     }
 }
 
+#[test]
+#[trace("FR-895-AC-66", "FR-895-AC-71", "FSpec-FR-059-AC-16")]
+fn duplicate_effect_stream_replaces_evidence_after_late_independent_first() {
+    assert_duplicate_stream(
+        ["z", "a"],
+        [(1, [0, 1], true), (0, [2, 0], true), (1, [2, 1], true)],
+    );
+}
+
+#[test]
+#[trace("FR-895-AC-66", "FR-990-AC-21", "FR-644-AC-27")]
+fn duplicate_effect_stream_replaces_typed_rank_without_repeating_wire_evidence() {
+    assert_duplicate_stream(
+        ["a", "z"],
+        [(1, [0, 1], true), (2, [0, 2], true), (1, [0, 1], false)],
+    );
+}
+
+fn assert_duplicate_stream([first, second]: [&str; 2], expected: [(usize, [usize; 2], bool); 3]) {
+    let source = crate::protocol_compensation::pay("true").replace(
+        "role w on M::Cell;",
+        "role w on M::Cell; role observer on M::Cell;",
+    );
+    let case = Case::new(&source, &[0]);
+    let mut run = paid_recording(json!([
+        paid_effect(first, "operation-1"),
+        paid_effect(second, "operation-1"),
+        crate::protocol_recording::independent_effect("m")
+    ]));
+    run["local_order"] = json!({"w":[0,1],"observer":[2]});
+    with_package_input(&case, "Pay", |input, _| {
+        let cancel = Cancel::new();
+        let mut monitor = open(input, "Pay", &cancel, ProtocolMonitorLimits::default());
+        let mut subscriber = std::collections::BTreeMap::new();
+        let mut updates = Vec::new();
+        for value in run["observations"].as_array().unwrap() {
+            for event in observation(&mut monitor, value, None).expect("admitted") {
+                if let ProtocolEvent::Row {
+                    row,
+                    settled,
+                    wire_changed,
+                } = event
+                {
+                    if row.obligation.kind == "duplicate-effect" {
+                        assert!(settled);
+                        assert_eq!(row.verdict, RecordingVerdict::Violated);
+                        assert_eq!(row.cause, Some(RecordingCause::Duplicated));
+                        let id = row.duplicate_observation().unwrap();
+                        let pair: [usize; 2] =
+                            row.witness.as_slice().try_into().expect("witness pair");
+                        updates.push((id, pair, wire_changed));
+                        subscriber.insert(id, row);
+                    }
+                }
+            }
+        }
+        assert_eq!(updates, expected);
+        let finite = recording_assessment_package(
+            input,
+            "Pay",
+            run.to_string().as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &Default::default(),
+        )
+        .expect("batch");
+        let duplicates: Vec<_> = finite
+            .obligations
+            .iter()
+            .filter(|row| row.obligation.kind == "duplicate-effect")
+            .collect();
+        assert_eq!(subscriber.len(), 2);
+        for row in &duplicates {
+            let id = row.duplicate_observation().unwrap();
+            assert_eq!(&subscriber[&id], *row, "including publication rank");
+        }
+        let mut published: Vec<_> = subscriber.values().collect();
+        published.sort_by(|left, right| {
+            left.publication_key.compare(
+                left.obligation.instance.as_ref(),
+                left.obligation.role_instance.as_ref(),
+                &right.publication_key,
+                right.obligation.instance.as_ref(),
+                right.obligation.role_instance.as_ref(),
+            )
+        });
+        assert_eq!(published, duplicates);
+        for (rank, row) in published.iter().enumerate() {
+            assert!(matches!(row.publication_key.occurrence,
+                fsl_engine_protocol::protocol_analysis::obligation_order::Occurrence::DuplicateEffect { rank: actual, .. } if actual == rank));
+        }
+    });
+}
+
 /// Trace: FR-895-AC-66.
 #[test]
 #[trace("FR-895-AC-66")]
@@ -372,7 +466,9 @@ fn a_satisfied_row_that_becomes_violated_is_provisional_then_settled() {
             events
                 .into_iter()
                 .filter_map(|event| match event {
-                    ProtocolEvent::Row { row, settled } if row.obligation.kind == "requirement" => {
+                    ProtocolEvent::Row { row, settled, .. }
+                        if row.obligation.kind == "requirement" =>
+                    {
                         Some((row.verdict, settled))
                     }
                     _ => None,
@@ -833,7 +929,7 @@ fn an_await_stays_pending_through_unrelated_input_and_its_late_reading_settles_i
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                ProtocolEvent::Row { row, settled: true }
+                ProtocolEvent::Row { row, settled: true, .. }
                     if row.obligation.kind == "window"
                         && row.obligation.node.as_deref() == Some("P::Main::W1")
                         && row.verdict == RecordingVerdict::Violated

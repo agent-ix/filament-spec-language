@@ -21,6 +21,52 @@ const SOURCE_OBJECT: &str =
                              random O::step(k) ~ { 1: 1, 3: 3 };\n\
                              workload W on O { weight O::step = 1; }\n";
 
+#[trace("FR-940-AC-6", "FR-940-AC-39")]
+#[test]
+fn mixed_source_object_probability_requests_preserve_independent_siblings() {
+    let declarations =
+        format!("{SOURCE_OBJECT}{CLAIM}\nfunction Healthy using v(n: Int[0, 9]): Boolean pure {{ n <= 9 }}\n");
+    let (source, package) = routes(
+        "prob-source-independent-siblings",
+        &declarations,
+        json!([
+            {"claim": "Healthy", "kind": "value-validity", "required": true},
+            {"claim": "Z", "required": false},
+            {"claim": "Healthy", "kind": "value-validity", "required": false}
+        ]),
+    );
+    assert_eq!(
+        source.document()["items"]
+            .as_array()
+            .expect("source siblings")
+            .len(),
+        3
+    );
+    assert_eq!(
+        package.document()["items"],
+        source.document()["items"],
+        "{}",
+        package.document()
+    );
+    assert_eq!(package.exit, source.exit);
+    assert_eq!(
+        crate::analyze_cli_support::label(&package.item(0)),
+        "proved"
+    );
+    assert_eq!(
+        crate::analyze_cli_support::label(&package.item(1)),
+        "unsupported"
+    );
+    assert_eq!(
+        crate::analyze_cli_support::label(&package.item(2)),
+        "proved"
+    );
+    assert_eq!(
+        package.item(1)["record"]["diagnostic"]["cause"],
+        "unbounded-extent"
+    );
+}
+
 /// The package of the coin model with `extra` after its declarations,
 /// analyzed over `items`.
 fn run(name: &str, extra: &str, items: Value) -> Run {
@@ -42,6 +88,7 @@ fn routes(name: &str, extra: &str, items: Value) -> (Run, Run) {
         "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "model.json",
             "authority": "test", "identity": "coin-model", "document": "Coin",
             "formal_revision": 1}}],
+        "invocation": crate::analyze_cli_support::function_invocation(),
         "items": items,
     });
     let source = json!({"format": "native-analyze/1", "request": request});
@@ -94,24 +141,6 @@ fn diagnostic(run: &Run) -> Value {
     run.document()["diagnostics"][0].clone()
 }
 
-fn assert_in_words(diagnostic: &Value) -> String {
-    let message = diagnostic["message"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    for debug in ["CheckedNodeId", "Span {", "RawSourceRef", "{ "] {
-        assert!(!message.contains(debug), "{message}");
-    }
-    assert_eq!(diagnostic["locus"]["kind"], "occurrence", "{diagnostic}");
-    assert!(
-        diagnostic["locus"]["occurrence"]
-            .as_str()
-            .is_some_and(|text| !text.is_empty()),
-        "{diagnostic}"
-    );
-    message
-}
-
 /// FR-740-AC-6, FR-940-AC-6: a claim whose probabilistic model rebuilds from
 /// the rows, with each operation's FR-496 effect over the object's own
 /// field, settles on each route as the hand derivation says, never as a
@@ -129,25 +158,60 @@ fn a_probabilistic_claim_over_a_source_object_package_settles_as_derived() {
     assert_hand_derived_settlement(&source, &package);
 }
 
-/// FR-740-AC-6: a claim of a package whose source-object rows do not let the
-/// probabilistic model rebuild is refused at the claim, naming it and why.
+/// An unread source operation retains its original cause on the consuming
+/// source clause, while the unrelated imported-model probability item runs.
 #[trace("TC-3012", "FR-740-AC-6")]
+#[trace("FR-940-AC-77")]
 #[test]
 fn a_probabilistic_claim_whose_model_does_not_rebuild_is_refused_at_the_claim() {
     let unread = "object O { n: Integer; operation odd(r: Rational[0, 4; 1, 4]) modifies self.n; \
                   operation plain(k: Int[1, 3]) modifies self.n; }\n\
                   random O::plain(k) ~ { 1: 1, 3: 3 };\n\
-                  workload W on O { weight O::odd = 1; weight O::plain = 1; }\n";
-    let run = run(
+                  workload W on O { weight O::odd = 1; weight O::plain = 1; }\n\
+                  post SourcePlain using v on O::plain { true }\n";
+    let (source, package) = routes(
         "prob-source-unresolved",
         &format!("{unread}{CLAIM}"),
-        json!([{"claim": "Z"}]),
+        json!([{"claim": "Z"}, {"claim":"SourcePlain", "kind":"operation-contract", "required":false}]),
     );
-    let diagnostic = diagnostic(&run);
-    let message = assert_in_words(&diagnostic);
-    assert!(message.contains("probabilistic claim `Z`"), "{message}");
-    assert!(message.contains("does not resolve"), "{message}");
+    assert_eq!(
+        package.document()["items"].as_array().map(Vec::len),
+        Some(2),
+        "{}",
+        package.document()
+    );
+    assert_eq!(
+        package.item(0),
+        source.item(0),
+        "the imported model remains independent"
+    );
+    assert_eq!(
+        crate::analyze_cli_support::label(&package.item(0)),
+        "unsupported"
+    );
+    assert_eq!(
+        package.item(0)["record"]["diagnostic"]["cause"],
+        "unbounded-extent"
+    );
+    let item = package.item(1);
+    let diagnostic = &item["record"]["diagnostic"];
+    assert_eq!(diagnostic["code"], "unsupported_construct", "{item}");
+    assert_eq!(diagnostic["cause"], "not-yet-implemented", "{item}");
+    assert_eq!(
+        diagnostic["detail"]["model"], "source/analyze-unit",
+        "{item}"
+    );
+    let message = diagnostic["detail"]["message"]
+        .as_str()
+        .expect("original source refusal message");
+    assert!(message.contains("O::odd"), "{message}");
     assert!(message.contains("parameter `r`"), "{message}");
+    assert!(!item["request"]["claim"].is_null(), "{item}");
+    assert_eq!(
+        item["request"]["claim"],
+        source.item(1)["request"]["claim"],
+        "the consuming occurrence is retained"
+    );
 }
 
 /// FR-940-AC-6: an item that names no probabilistic claim of a source-object

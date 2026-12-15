@@ -935,18 +935,17 @@ pub enum ModelRefusalCause {
         /// The identity two supplied documents declare.
         identity: String,
     },
-    /// ADR-011 Limits: a domain package document reached one of intake's
-    /// parse limits, so it has no parsed form to digest or read. Names the
-    /// limit and its bound. The limit is a caller-set setting carried by
-    /// the intake limits type (FR-255 Behavior 1, FR-260 item 5), so it refuses
-    /// `resource_exhausted`.
+    /// ADR-011 Limits: a document reached an intake or original-source size
+    /// limit before it could be consumed. Names the limit, bound and measured
+    /// size. The setting comes from the caller's intake or extraction limits
+    /// (FR-255 Behavior 1, FR-260 item 5), so it refuses `resource_exhausted`.
     IntakeLimitExceeded {
         /// The limit the document reached.
         limit: IntakeLimit,
         /// That limit's bound.
         bound: u64,
-        /// What the document measured: its length in bytes for the byte
-        /// limit.
+        /// What the document measured: its byte length, line count, or
+        /// declared sequence maximum, according to `limit`.
         actual: u64,
     },
     /// Canonical encoding or digesting could not reserve memory. Not a
@@ -1096,23 +1095,33 @@ pub enum ModelRefusalCause {
 pub enum IntakeLimit {
     /// The document's length in bytes.
     InputBytes,
+    /// The original source's byte limit before Quire extraction (FR-030).
+    SourceBytes,
+    /// The original source's line limit before Quire extraction (FR-030).
+    Lines,
     /// The largest collection maximum the document declares (FR-506).
     SequenceMaximum,
 }
 
 impl IntakeLimit {
     /// The setting that raises this limit (FR-255).
+    #[implements("FR-255-AC-6")]
     pub const fn setting(self) -> fsl_foundation::Setting {
         match self {
             Self::InputBytes => fsl_foundation::Setting::IntakeInputBytes,
+            Self::SourceBytes => fsl_foundation::Setting::ExtractionSourceBytes,
+            Self::Lines => fsl_foundation::Setting::ExtractionLines,
             Self::SequenceMaximum => fsl_foundation::Setting::ModelSequenceMaximum,
         }
     }
 
     /// The limit's name.
+    #[implements("FR-255-AC-1")]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::InputBytes => "input_bytes",
+            Self::SourceBytes => "source_bytes",
+            Self::Lines => "lines",
             Self::SequenceMaximum => "sequence_maximum",
         }
     }
@@ -1235,7 +1244,7 @@ impl ModelRefusalCause {
     }
 
     /// FR-096: the catalog payload of this cause, for a cause with a row in
-    /// FR-096's key table (the walk ceilings and intake's byte limit take
+    /// FR-096's key table (the walk ceilings and intake size limits take
     /// FR-255 Behavior 1's caller-budget record, [`Self::denial`]), else `None`: a cause with no row has no fields to
     /// give, and an empty map would pass for a record with none required.
     /// Read from the variant, never from `detail`. Matched exhaustively, so
@@ -2387,6 +2396,20 @@ pub(crate) mod tests {
                 ("bound", "4096"),
                 ("actual", "4097"),
                 ("setting", "intake.input_bytes"),
+            ])
+        );
+        assert_eq!(
+            ModelRefusalCause::IntakeLimitExceeded {
+                limit: IntakeLimit::Lines,
+                bound: 4096,
+                actual: 4097,
+            }
+            .catalog_fields(),
+            fields(&[
+                ("kind", "line-count-exceeded"),
+                ("bound", "4096"),
+                ("actual", "4097"),
+                ("setting", "extraction.lines"),
             ])
         );
     }

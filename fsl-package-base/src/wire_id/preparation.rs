@@ -181,6 +181,42 @@ pub enum WireGraphPreparationError {
 }
 
 pub(super) trait GraphProvision: KeyWork {
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    fn held_copy(
+        &mut self,
+        id: &CheckedNodeId,
+        admitted_node_count: usize,
+    ) -> Result<(), Self::Error> {
+        // IR's original rebuild_held_id is indivisible: setup + at most five
+        // primitive operations per path segment (classify, bounds/index lookup,
+        // shared handle, push, refusal branch). Graph operands use indexed get,
+        // so the admitted-node-count coefficient is zero: 1 + 5*L + 0*N.
+        // The caller polls before and after; there is no interior native poll.
+        let path_length = id.path.len() as u128;
+        let _admitted_node_count = admitted_node_count;
+        self.work_units(0)?;
+        self.work_units(1 + 5 * path_length)?;
+        self.retain(2 + 2 * path_length)
+    }
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    fn resolve_held(
+        &mut self,
+        id: &CheckedNodeId,
+        held: HeldIn<'_>,
+        admitted_node_count: usize,
+    ) -> Result<CheckedNodeId, Self::Error> {
+        self.held_copy(id, admitted_node_count)?;
+        let resolved = resolve_held_id(id, held)
+            .map_err(|refusal| held_error(id, refusal, admitted_node_count, None));
+        let after = self.work_units(0);
+        match resolved {
+            Err(original) => Err(original.into()),
+            Ok(resolved) => {
+                after?;
+                Ok(resolved)
+            }
+        }
+    }
     fn id_reference(&mut self, id: &Arc<CheckedNodeId>) -> Result<Arc<CheckedNodeId>, Self::Error>;
     fn root(&mut self) -> Result<(), Self::Error>;
     fn position(&mut self, position: usize) -> Result<u64, Self::Error>;
@@ -188,9 +224,82 @@ pub(super) trait GraphProvision: KeyWork {
     fn add_index(
         &mut self,
         index: &mut HashMap<NodeKey, u64>,
+        _ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         position: u64,
     ) -> Result<(), Self::Error>;
+}
+
+pub(super) trait RowProvision: GraphProvision {
+    fn compare_ids(
+        &mut self,
+        left: &CheckedNodeId,
+        right: &CheckedNodeId,
+    ) -> Result<Ordering, Self::Error>;
+
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    fn copy_id(&mut self, id: &CheckedNodeId) -> Result<CheckedNodeId, Self::Error> {
+        let package = self.shared_text(&id.package)?;
+        let mut path = Vec::new();
+        for segment in &id.path {
+            self.work()?;
+            self.room(&mut path)?;
+            path.push(match segment {
+                CheckedNodePathSegment::Name(text) => {
+                    CheckedNodePathSegment::Name(self.shared_text(text)?)
+                }
+                CheckedNodePathSegment::Node(node) => {
+                    CheckedNodePathSegment::Node(self.id_reference(node)?)
+                }
+                CheckedNodePathSegment::Index(index) => CheckedNodePathSegment::Index(*index),
+                CheckedNodePathSegment::Operand(slot) => CheckedNodePathSegment::Operand(*slot),
+                CheckedNodePathSegment::Dependency { package, node } => {
+                    CheckedNodePathSegment::Dependency {
+                        package: self.shared_text(package)?,
+                        node: *node,
+                    }
+                }
+            });
+        }
+        Ok(CheckedNodeId {
+            package,
+            path,
+            ordinal: id.ordinal,
+        })
+    }
+
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    fn copy_row(
+        &mut self,
+        row: &[CheckedOperandEntry],
+    ) -> Result<Vec<CheckedOperandEntry>, Self::Error> {
+        let mut result = Vec::new();
+        for entry in row {
+            self.work()?;
+            self.room(&mut result)?;
+            result.push(match entry {
+                CheckedOperandEntry::Node(index) => CheckedOperandEntry::Node(*index),
+                CheckedOperandEntry::Dependency(CheckedDependencyOperand { package, node }) => {
+                    CheckedOperandEntry::Dependency(CheckedDependencyOperand {
+                        package: self.shared_text(package)?,
+                        node: *node,
+                    })
+                }
+            });
+        }
+        Ok(result)
+    }
+}
+
+impl<B: DiagnosticPreparationBudget + ?Sized> RowProvision for CallerKey<'_, B> {
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    fn compare_ids(
+        &mut self,
+        left: &CheckedNodeId,
+        right: &CheckedNodeId,
+    ) -> Result<Ordering, Self::Error> {
+        compare_node_ids_with(left, right, self.budget)
+    }
 }
 
 impl GraphProvision for UnmeteredKey {
@@ -213,6 +322,7 @@ impl GraphProvision for UnmeteredKey {
     fn add_index(
         &mut self,
         index: &mut HashMap<NodeKey, u64>,
+        _ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         position: u64,
     ) -> Result<(), Self::Error> {
@@ -290,8 +400,8 @@ fn build<'a, P: GraphProvision>(
                 stack.push((at, operands, 0));
                 continue;
             }
-            let held = resolve_held_id(ids[node], HeldIn::Document { keys: &resolved })
-                .map_err(|refusal| held_error(ids[node], refusal, len, None))?;
+            let held =
+                provision.resolve_held(ids[node], HeldIn::Document { keys: &resolved }, len)?;
             let key = cache.key_with(&held, provision)?;
             resolved[node] = Arc::new(held);
             keys[node] = Some(key);
@@ -301,10 +411,11 @@ fn build<'a, P: GraphProvision>(
     }
     let mut finished = Vec::new();
     let mut index = HashMap::new();
+    let mut ordered_index = Vec::new();
     for key in keys.into_iter().flatten() {
         provision.work()?;
         let position = provision.position(finished.len())?;
-        provision.add_index(&mut index, &key, position)?;
+        provision.add_index(&mut index, &mut ordered_index, &key, position)?;
         provision.room(&mut finished)?;
         finished.push(key);
     }
@@ -312,6 +423,7 @@ fn build<'a, P: GraphProvision>(
         keys: finished,
         resolved,
         index,
+        ordered_index,
         slots: SlotIndex::default(),
         rows: Vec::new(),
     })
@@ -383,58 +495,6 @@ impl<B: DiagnosticPreparationBudget + ?Sized> CallerKey<'_, B> {
             .work(amount)
             .map_err(|_| WireGraphPreparationError::Denied)
     }
-    #[implements("FR-226-AC-13")]
-    fn copy_id(&mut self, id: &CheckedNodeId) -> Result<CheckedNodeId, WireGraphPreparationError> {
-        let package = self.shared_text(&id.package)?;
-        let mut path = Vec::new();
-        for segment in &id.path {
-            self.work()?;
-            self.room(&mut path)?;
-            path.push(match segment {
-                CheckedNodePathSegment::Name(text) => {
-                    CheckedNodePathSegment::Name(self.shared_text(text)?)
-                }
-                CheckedNodePathSegment::Node(node) => {
-                    self.storage(8)?;
-                    CheckedNodePathSegment::Node(Arc::clone(node))
-                }
-                CheckedNodePathSegment::Index(index) => CheckedNodePathSegment::Index(*index),
-                CheckedNodePathSegment::Operand(slot) => CheckedNodePathSegment::Operand(*slot),
-                CheckedNodePathSegment::Dependency { package, node } => {
-                    CheckedNodePathSegment::Dependency {
-                        package: self.shared_text(package)?,
-                        node: *node,
-                    }
-                }
-            });
-        }
-        Ok(CheckedNodeId {
-            package,
-            path,
-            ordinal: id.ordinal,
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn copy_row(
-        &mut self,
-        row: &[CheckedOperandEntry],
-    ) -> Result<Vec<CheckedOperandEntry>, WireGraphPreparationError> {
-        let mut result = Vec::new();
-        for entry in row {
-            self.work()?;
-            self.room(&mut result)?;
-            result.push(match entry {
-                CheckedOperandEntry::Node(index) => CheckedOperandEntry::Node(*index),
-                CheckedOperandEntry::Dependency(CheckedDependencyOperand { package, node }) => {
-                    CheckedOperandEntry::Dependency(CheckedDependencyOperand {
-                        package: self.shared_text(package)?,
-                        node: *node,
-                    })
-                }
-            });
-        }
-        Ok(result)
-    }
     // Native NodeKey's Hash reads its cached structural hash. Any Eq/Ord
     // collision prefix is bounded by the candidate's token recipe; prepay all
     // entries as potential collisions before the native map operation.
@@ -469,6 +529,12 @@ impl<B: DiagnosticPreparationBudget + ?Sized> KeyProvision for CallerKey<'_, B> 
         self.work_amount(1)
     }
     #[implements("FR-226-AC-13")]
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    fn work_units(&mut self, units: u128) -> Result<(), Self::Error> {
+        self.budget
+            .work(u64::try_from(units).map_err(|_| Self::Error::SizeOverflow)?)
+            .map_err(|_| Self::Error::Denied)
+    }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
         self.work()?;
         self.storage(std::mem::size_of::<T>())?;
@@ -567,6 +633,7 @@ impl<B: DiagnosticPreparationBudget + ?Sized> GraphProvision for CallerKey<'_, B
     fn add_index(
         &mut self,
         index: &mut HashMap<NodeKey, u64>,
+        _ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         position: u64,
     ) -> Result<(), Self::Error> {
@@ -703,68 +770,76 @@ impl WireGraph {
         rows: &[Vec<CheckedOperandEntry>],
         budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
     ) -> Result<Self, WireGraphPreparationError> {
-        let mut provision = CallerKey { budget };
-        let mut borrowed = Vec::new();
-        for id in ids {
-            provision.work()?;
-            provision.room(&mut borrowed)?;
-            borrowed.push(id);
+        with_rows(ids, rows, &mut CallerKey { budget })
+    }
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
+pub(super) fn with_rows<'a, P: RowProvision>(
+    ids: impl IntoIterator<Item = &'a CheckedNodeId>,
+    rows: &[Vec<CheckedOperandEntry>],
+    provision: &mut P,
+) -> Result<WireGraph, P::Error> {
+    let mut borrowed = Vec::new();
+    for id in ids {
+        provision.work()?;
+        provision.room(&mut borrowed)?;
+        borrowed.push(id);
+    }
+    if borrowed.len() != rows.len() {
+        return Err(WireIdError::OperandRowCount {
+            nodes: borrowed.len(),
+            rows: rows.len(),
         }
-        if borrowed.len() != rows.len() {
-            return Err(WireIdError::OperandRowCount {
-                nodes: borrowed.len(),
-                rows: rows.len(),
+        .into());
+    }
+    let mut resolved = Vec::new();
+    for (id, row) in borrowed.iter().zip(rows) {
+        provision.work()?;
+        let mut copy = provision.copy_id(id)?;
+        resolve_slots_using(&mut copy, row, provision)?;
+        provision.room(&mut resolved)?;
+        resolved.push(copy);
+    }
+    let mut graph = build(resolved.iter(), provision)?;
+    for row in rows {
+        let row = provision.copy_row(row)?;
+        provision.room(&mut graph.rows)?;
+        graph.rows.push(row);
+    }
+    graph.slots = SlotIndex::Caller(Vec::new());
+    for (position, id) in borrowed.into_iter().enumerate() {
+        let mut holds_slot = false;
+        for segment in &id.path {
+            provision.work()?;
+            if matches!(segment, CheckedNodePathSegment::Operand(_)) {
+                holds_slot = true;
+                break;
             }
-            .into());
         }
-        let mut resolved = Vec::new();
-        for (id, row) in borrowed.iter().zip(rows) {
-            provision.work()?;
-            let mut copy = provision.copy_id(id)?;
-            resolve_slots_using(&mut copy, row, &mut provision)?;
-            provision.room(&mut resolved)?;
-            resolved.push(copy);
-        }
-        let mut graph = build(resolved.iter(), &mut provision)?;
-        for row in rows {
-            let row = provision.copy_row(row)?;
-            provision.room(&mut graph.rows)?;
-            graph.rows.push(row);
-        }
-        graph.slots = SlotIndex::Caller(Vec::new());
-        for (position, id) in borrowed.into_iter().enumerate() {
-            let mut holds_slot = false;
-            for segment in &id.path {
+        if holds_slot {
+            let SlotIndex::Caller(slots) = &mut graph.slots else {
+                unreachable!("this constructor selected the caller-funded slot index");
+            };
+            let mut found = None;
+            for (at, (candidate, _)) in slots.iter().enumerate() {
                 provision.work()?;
-                if matches!(segment, CheckedNodePathSegment::Operand(_)) {
-                    holds_slot = true;
+                if provision.compare_ids(candidate, id)?.is_eq() {
+                    found = Some(at);
                     break;
                 }
             }
-            if holds_slot {
-                let SlotIndex::Caller(slots) = &mut graph.slots else {
-                    unreachable!("this constructor selected the caller-funded slot index");
-                };
-                let mut found = None;
-                for (at, (candidate, _)) in slots.iter().enumerate() {
-                    provision.work()?;
-                    if compare_node_ids_with(candidate, id, provision.budget)?.is_eq() {
-                        found = Some(at);
-                        break;
-                    }
-                }
-                if let Some(at) = found {
-                    slots[at].1 = None;
-                } else {
-                    let copy = provision.copy_id(id)?;
-                    provision.storage(256)?;
-                    provision.room(slots)?;
-                    slots.push((copy, Some(position)));
-                }
+            if let Some(at) = found {
+                slots[at].1 = None;
+            } else {
+                let copy = provision.copy_id(id)?;
+                provision.retain(256)?;
+                provision.room(slots)?;
+                slots.push((copy, Some(position)));
             }
         }
-        Ok(graph)
     }
+    Ok(graph)
 }
 
 /// Copy one original checked-ID link under this caller. Arc-held package,
@@ -842,11 +917,19 @@ impl WireGraph {
         id: &CheckedNodeId,
         budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
     ) -> Result<NodeKey, WireGraphPreparationError> {
-        let mut provision = CallerKey { budget };
+        self.key_with_provision(id, &mut CallerKey { budget })
+    }
+
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    pub(super) fn key_with_provision<P: RowProvision>(
+        &self,
+        id: &CheckedNodeId,
+        provision: &mut P,
+    ) -> Result<NodeKey, P::Error> {
         provision.work()?;
         for (candidate, position) in self.slots.iter() {
             provision.work()?;
-            if compare_node_ids_with(candidate, id, provision.budget)?.is_eq() {
+            if provision.compare_ids(candidate, id)?.is_eq() {
                 if let Some(position) = position {
                     return provision.reference(&self.keys[*position]);
                 }
@@ -854,14 +937,14 @@ impl WireGraph {
                 break;
             }
         }
-        let held = resolve_held_id(
+        let held = provision.resolve_held(
             id,
             HeldIn::Document {
                 keys: &self.resolved,
             },
-        )
-        .map_err(|refusal| held_error(id, refusal, self.keys.len(), None))?;
-        self.key_of_held_using(id, &held, None, &mut provision)
+            self.resolved.len(),
+        )?;
+        self.key_of_held_using(id, &held, None, provision)
     }
 }
 

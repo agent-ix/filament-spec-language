@@ -72,6 +72,7 @@ pub(crate) mod support;
 
 mod abstraction_relation_inert;
 mod architecture_fixture_spine;
+mod authoring_lifecycle;
 mod checked_clause_kind_unique;
 mod checked_package_state_core;
 mod clock_reach;

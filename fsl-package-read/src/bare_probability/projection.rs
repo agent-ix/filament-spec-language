@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-decided exact forms read from admitted probability claim facts.
 
-use super::ProjectedProbabilityForm;
+use super::{ProbabilityReadFailure, ProjectedProbabilityForm};
 use crate::bare_term::BareClauseRefusal;
+use crate::bare_timed::probability::TimedReadContext;
 use crate::protocol_view::{group_member, text};
 use crate::BarePackage;
 use filament_checked::model::probabilistic::{
@@ -10,19 +11,18 @@ use filament_checked::model::probabilistic::{
 };
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
-    BoundDirection, CheckedNodeId, CheckedProbabilisticClaimNode, CheckedSelectionRole,
-    ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent,
-    ProbabilisticExact, ProbabilisticMeasure, ProbabilisticReachTarget, ProbabilisticWeighting,
+    BoundDirection, CheckedNodeId, CheckedProbabilisticClaimNode, ProbabilisticActivation,
+    ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent, ProbabilisticExact,
+    ProbabilisticMeasure, ProbabilisticReachTarget, ProbabilisticWeighting,
 };
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
-use fsl_semantics::check::{
-    package_fraction_measure, package_probabilistic_predicate, PackageProbabilityClaimBody,
-};
+use fsl_semantics::check::{package_fraction_measure, PackageProbabilityClaimBody};
 use ix_trace_rs::implements;
 
-struct Reader<'a, 'p> {
+struct Reader<'a, 'p, 'context, 'loan, 'budget> {
+    context: &'context TimedReadContext<'loan, 'budget>,
     package: &'a BarePackage<'p>,
     claim: &'a OccurrenceKey,
     read: &'a CheckedProbabilisticClaimNode,
@@ -37,29 +37,35 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         read: &CheckedProbabilisticClaimNode,
         row: &filament_contract_model::ClaimNameRow,
-    ) -> Result<Option<ProjectedProbabilityForm>, BareClauseRefusal> {
+        context: &TimedReadContext<'_, '_>,
+    ) -> Result<Option<ProjectedProbabilityForm>, ProbabilityReadFailure> {
         if matches!(
             &read.form,
             ProbabilisticClaimForm::Probability {
                 event: ProbabilisticEvent::Formula(_),
                 ..
-            } | ProbabilisticClaimForm::Reach {
-                target: ProbabilisticReachTarget::Eventually(_),
-                ..
-            } | ProbabilisticClaimForm::ExpectedElapsed { .. }
-                | ProbabilisticClaimForm::Quantile {
-                    measure: ProbabilisticMeasure::Elapsed { .. },
-                    ..
-                }
+            }
         ) {
             return Ok(None);
         }
+        if matches!(
+            &read.form,
+            ProbabilisticClaimForm::Reach {
+                target: ProbabilisticReachTarget::Eventually(_),
+                ..
+            }
+        ) && (!matches!(read.activation, ProbabilisticActivation::Origin)
+            || read.confidence.is_some())
+        {
+            return Ok(None);
+        }
         let reader = Reader {
+            context,
             package: self,
             claim,
             read,
             row,
-            declaration_index: self.probability_declaration_index(claim)?,
+            declaration_index: self.probability_declaration_index_in(claim, Some(context))?,
         };
         if !matches!(read.activation, ProbabilisticActivation::Origin) || read.confidence.is_some()
         {
@@ -76,12 +82,31 @@ impl BarePackage<'_> {
                     ProbabilisticReachTarget::Until(left, right) => {
                         ReachTarget::Until(reader.predicate(left)?, reader.predicate(right)?)
                     }
-                    ProbabilisticReachTarget::Eventually(_) => return Ok(None),
+                    ProbabilisticReachTarget::Eventually(predicate) => {
+                        ReachTarget::Eventually(reader.predicate(predicate)?)
+                    }
                 };
                 (
                     ProbForm::Reach {
                         target,
                         bound: reader.bound(bound, None)?,
+                    },
+                    false,
+                )
+            }
+            ProbabilisticClaimForm::ExpectedElapsed { until, bound } => {
+                let (value, unit) = self
+                    .elapsed_bound(&read.subject, bound, context)?
+                    .ok_or_else(|| reader.pending("probabilistic-measure-unit"))?;
+                time_unit = Some(unit);
+                let bound = match bound.direction {
+                    BoundDirection::AtLeast => Bound::AtLeast(value),
+                    BoundDirection::AtMost => Bound::AtMost(value),
+                };
+                (
+                    ProbForm::MeanTime {
+                        bound,
+                        until: reader.predicate(until)?,
                     },
                     false,
                 )
@@ -157,8 +182,7 @@ impl BarePackage<'_> {
             ProbabilisticClaimForm::Probability {
                 event: ProbabilisticEvent::Formula(_),
                 ..
-            }
-            | ProbabilisticClaimForm::ExpectedElapsed { .. } => return Ok(None),
+            } => return Ok(None),
         };
         let profile = if bounded {
             reader.profile(&[
@@ -186,43 +210,26 @@ impl BarePackage<'_> {
     }
 }
 
-impl Reader<'_, '_> {
-    fn pending(&self, fact: &'static str) -> BareClauseRefusal {
-        BareClauseRefusal::Pending {
+impl Reader<'_, '_, '_, '_, '_> {
+    fn pending(&self, fact: &'static str) -> ProbabilityReadFailure {
+        ProbabilityReadFailure::Form(BareClauseRefusal::Pending {
             fact,
             node: self.read.node.clone(),
-        }
+        })
     }
 
     #[implements("FR-940-AC-39")]
-    fn predicate(&self, id: &CheckedNodeId) -> Result<CheckedPredicate, BareClauseRefusal> {
-        let node = self
-            .package
-            .node_key(id)
-            .ok_or_else(|| self.pending("probabilistic-predicate"))?;
-        if self
-            .package
-            .reads_a_clock_predicate(self.claim, std::slice::from_ref(&node))?
-        {
-            return Err(self.pending("probabilistic-clock-predicate"));
-        }
-        let projected = self.package.project_probability_predicate_at(
-            self.claim,
-            &node,
-            self.declaration_index,
-        )?;
-        Ok(package_probabilistic_predicate(
-            self.claim.clone(),
-            node,
-            projected.projection().frame_slots(),
-        ))
+    fn predicate(&self, id: &CheckedNodeId) -> Result<CheckedPredicate, ProbabilityReadFailure> {
+        let node = self.context.key(id)?;
+        self.package
+            .probability_predicate(self.claim, &node, self.declaration_index, self.context)
     }
 
     /// The temporal profile the source chose for this `long_run_fraction`
     /// claim, read from the claim node itself (FSpec FR-640-AC-16). No lock
     /// row, lock order or default supplies it.
     #[implements("FR-531-AC-79", "FR-640-AC-16")]
-    fn long_run_profile(&self) -> Result<DefinitionRef, BareClauseRefusal> {
+    fn long_run_profile(&self) -> Result<DefinitionRef, ProbabilityReadFailure> {
         let selected = self
             .read
             .temporal_profile
@@ -237,34 +244,31 @@ impl Reader<'_, '_> {
 
     #[implements("FR-940-AC-39")]
     #[implements("FR-531-AC-75")]
-    fn profile(&self, allowed: &[TemporalProfile]) -> Result<DefinitionRef, BareClauseRefusal> {
-        let mut profiles = self
-            .package
-            .package()
-            .lock()
-            .profile_selections
-            .iter()
-            .filter(|profile| {
-                profile.role == CheckedSelectionRole::TemporalProfile
-                    && profile.definition.authority.as_ref() == "agent-ix"
-                    && allowed
-                        .iter()
-                        .any(|allowed| allowed.identity() == profile.definition.identity.as_ref())
-            });
-        let profile = profiles
-            .next()
+    fn profile(
+        &self,
+        allowed: &[TemporalProfile],
+    ) -> Result<DefinitionRef, ProbabilityReadFailure> {
+        let profile = self
+            .read
+            .temporal_profile
+            .as_ref()
             .ok_or_else(|| self.pending("probabilistic-measure-profile"))?;
-        if profiles.next().is_some() {
+        if profile.authority.as_ref() != "agent-ix"
+            || !allowed
+                .iter()
+                .any(|allowed| allowed.identity() == profile.identity.as_ref())
+        {
             return Err(self.pending("probabilistic-measure-profile"));
         }
-        DefinitionRef::new(
-            profile.definition.authority.as_ref(),
-            profile.definition.identity.as_ref(),
-        )
-        .map_err(|_| self.pending("probabilistic-measure-profile"))
+        DefinitionRef::new(profile.authority.as_ref(), profile.identity.as_ref())
+            .map_err(|_| self.pending("probabilistic-measure-profile"))
     }
 
-    fn rational(&self, numerator: &str, denominator: &str) -> Result<Rational, BareClauseRefusal> {
+    fn rational(
+        &self,
+        numerator: &str,
+        denominator: &str,
+    ) -> Result<Rational, ProbabilityReadFailure> {
         Rational::new(
             numerator
                 .parse()
@@ -281,7 +285,7 @@ impl Reader<'_, '_> {
         &self,
         value: &ProbabilisticExact,
         target: Option<&NodeKey>,
-    ) -> Result<Rational, BareClauseRefusal> {
+    ) -> Result<Rational, ProbabilityReadFailure> {
         match value {
             ProbabilisticExact::Integer(value) if target.is_none() => Ok(Rational::from_integer(
                 value
@@ -294,10 +298,7 @@ impl Reader<'_, '_> {
             }
             ProbabilisticExact::Quantity { unit, magnitude } => {
                 let magnitude = self.rational(&magnitude.numerator, &magnitude.denominator)?;
-                let source = self
-                    .package
-                    .node_key(unit)
-                    .ok_or_else(|| self.pending("probabilistic-measure-unit"))?;
+                let source = self.context.key(unit)?;
                 let target = target.ok_or_else(|| self.pending("probabilistic-measure-unit"))?;
                 if &source == target {
                     return Ok(magnitude);
@@ -316,7 +317,7 @@ impl Reader<'_, '_> {
         &self,
         bound: &ProbabilisticBound,
         unit: Option<&NodeKey>,
-    ) -> Result<Bound, BareClauseRefusal> {
+    ) -> Result<Bound, ProbabilityReadFailure> {
         let value = self.value(&bound.value, unit)?;
         Ok(match bound.direction {
             BoundDirection::AtLeast => Bound::AtLeast(value),
@@ -325,17 +326,14 @@ impl Reader<'_, '_> {
     }
 
     #[implements("FR-940-AC-39")]
-    fn reward(&self) -> Result<(Identifier, Option<NodeKey>), BareClauseRefusal> {
+    fn reward(&self) -> Result<(Identifier, Option<NodeKey>), ProbabilityReadFailure> {
         let mut selected_name = None;
         let mut selected_functions = std::collections::BTreeSet::new();
         for id in &self.read.rewards {
-            let key = self
-                .package
-                .node_key(id)
-                .ok_or_else(|| self.pending("probabilistic-reward"))?;
+            let key = self.context.key(id)?;
             let node = self
-                .package
-                .node_by_key(&key)?
+                .context
+                .node(self.package, &key)?
                 .ok_or_else(|| self.pending("probabilistic-reward"))?;
             let name = group_member(&node.body, "name")
                 .and_then(text)
@@ -352,11 +350,7 @@ impl Reader<'_, '_> {
             else {
                 return Err(self.pending("probabilistic-reward"));
             };
-            selected_functions.insert(
-                self.package
-                    .node_key(target)
-                    .ok_or_else(|| self.pending("probabilistic-reward"))?,
-            );
+            selected_functions.insert(self.context.key(target)?);
         }
         let name = selected_name.ok_or_else(|| self.pending("probabilistic-reward"))?;
         let read = self
@@ -403,7 +397,7 @@ impl Reader<'_, '_> {
     fn weight(
         &self,
         weighting: ProbabilisticWeighting,
-    ) -> Result<Option<Weighting>, BareClauseRefusal> {
+    ) -> Result<Option<Weighting>, ProbabilityReadFailure> {
         Ok(match weighting {
             ProbabilisticWeighting::None => None,
             ProbabilisticWeighting::Delay => Some(Weighting::Delay),
@@ -415,7 +409,7 @@ impl Reader<'_, '_> {
     fn measure_unit(
         &self,
         measure: &ProbabilisticMeasure,
-    ) -> Result<Option<NodeKey>, BareClauseRefusal> {
+    ) -> Result<Option<NodeKey>, ProbabilityReadFailure> {
         match measure {
             ProbabilisticMeasure::Accumulate { .. } => Ok(self.reward()?.1),
             ProbabilisticMeasure::Elapsed { within, .. } => self
@@ -426,7 +420,8 @@ impl Reader<'_, '_> {
                         direction: BoundDirection::AtMost,
                         value: within.clone(),
                     },
-                )
+                    self.context,
+                )?
                 .map(|(_, unit)| Some(unit))
                 .ok_or_else(|| self.pending("probabilistic-measure-unit")),
             _ => Ok(None),
@@ -438,7 +433,7 @@ impl Reader<'_, '_> {
         &self,
         exact: &ProbabilisticExact,
         time_unit: &mut Option<NodeKey>,
-    ) -> Result<(u64, Option<Rational>), BareClauseRefusal> {
+    ) -> Result<(u64, Option<Rational>), ProbabilityReadFailure> {
         if let ProbabilisticExact::Integer(value) = exact {
             return value
                 .to_string()
@@ -454,7 +449,8 @@ impl Reader<'_, '_> {
                     direction: BoundDirection::AtMost,
                     value: exact.clone(),
                 },
-            )
+                self.context,
+            )?
             .ok_or_else(|| self.pending("probabilistic-measure-horizon"))?;
         *time_unit = Some(unit);
         Ok((0, Some(value)))
@@ -466,7 +462,7 @@ impl Reader<'_, '_> {
         measure: &ProbabilisticMeasure,
         time_unit: &mut Option<NodeKey>,
         elapsed_spans: &mut Vec<fsl_foundation::Span>,
-    ) -> Result<BoundedMeasure, BareClauseRefusal> {
+    ) -> Result<BoundedMeasure, ProbabilityReadFailure> {
         match measure {
             ProbabilisticMeasure::Fraction {
                 predicate,

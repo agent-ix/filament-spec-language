@@ -17,13 +17,12 @@ relationships:
 When source is admitted, the compiler shall retain its exact bytes and the
 source reference that names them.
 
-`SourceIdentity` and the
-label check still carry the revision namespace and revision labels (four
-labels in all); they drop to the authority and identity as AC-6, AC-7,
-AC-8, AC-10 and AC-11 state. The `RequestRevision` and
-`EditPredecessor` checks are removed (AC-12): an edit or editor request is
-made against the one immutable `Source` instance it names, so no predecessor
-or revision value is carried or compared.
+`SourceIdentity` carries only authority and identity, as AC-6, AC-7,
+AC-8, AC-10 and AC-11 state. These source labels are distinct from an
+authoring document's opaque revision token. The authoring owner issues a
+fresh token for each immutable source snapshot and compares that token at
+receipt and application; it never adds a revision or content digest to the
+source labels. Low-level edits still validate the exact source predecessor.
 
 ## Inputs
 
@@ -269,7 +268,7 @@ names it with the same two labels (FSpec FR-004).
 | FR-001-AC-5 | Source admitted with authority `agent-ix`, identity `specs/a.quire` and bytes `b` carries a `RawSourceRef` whose authority and identity read exactly those labels, and no other member. Admitting bytes `b'` under the same labels gives an equal `RawSourceRef`. | Test (TC-424) |
 | FR-001-AC-6 | Admission refuses with `invalid_source_identity`, cause `blank-label`, and admits nothing, when exactly one of the authority or identity is empty, again when it is a single space, and again when it is U+3000 IDEOGRAPHIC SPACE; field `label` is `authority` or `identity` respectively. A label that is U+200B ZERO WIDTH SPACE, which is not `White_Space`, is not blank. | Test (TC-424) |
 | FR-001-AC-11 | With both the identity and the authority blank, admission refuses `invalid_source_identity`/`blank-label` with `label` `authority`. With the identity blank and the path empty, it refuses `blank-label` with `label` `identity`, not `empty-path`. With both labels non-blank and the path empty, it refuses `invalid_source_identity`/`empty-path` with no field. | Test (TC-424) |
-| FR-001-AC-12 | An incremental edit whose expected source identity differs, and a complete-editor request bound to another source revision, each refuse with `invalid_source_map`, keeping host causes `EditPredecessor` and `RequestRevision` respectively, and naming no region; neither refuses with `invalid_source_identity`. The edit and the request name the one `Source` instance they act on. | Test (TC-424) |
+| FR-001-AC-12 | A low-level incremental edit whose expected source identity differs refuses with `invalid_source_map`/`EditPredecessor`. An authoring edit presenting its current issued revision with different source labels refuses with `invalid_source_map`/`RequestRevision`. Both name no region, and neither refuses with `invalid_source_identity`. An authoring answer or edit for an older issued revision returns typed `Stale`, retains its full requested source/revision/profile binding and the current revision, and exposes no applicable payload. | Test (TC-424) |
 | FR-001-AC-7 | Package declarations holding one record `Point` with field `x: Int[0, 9]`, checked under the source reference of bytes `b` admitted as authority `a`, identity `u`, under the reference of bytes `b'` admitted as `a`, `u`, under the reference of `b` admitted as authority `c`, identity `u`, and under the reference of `b` admitted as authority `a`, identity `v`, give `Point` the same node key `{package, path: ["Point"], ordinal: 0}` each time: the source reference is no part of a node key. | Test (TC-424) |
 | FR-001-AC-8 | Bytes `a\xffb` admitted as (`a`, `u`) refuse with the region `[1, 1)` under the `RawSourceRef` (`a`, `u`), and bytes `ab\0c` with the region `[2, 3)` under it. | Test (TC-424) |
 | FR-001-AC-10 | Admission with an empty identity, and admission of five bytes under a four-byte ceiling each refuse with no region, not a region at byte 0. | Test (TC-424) |

@@ -397,11 +397,31 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// [`TaskProductPlanRefusal`] when the source is not dense-time or the
     /// checked task claim and release bindings do not resolve to the source.
     #[implements("FR-249-AC-8")]
+    #[implements("FR-940-AC-76")]
     pub fn new(
         source: TimedSystem<'s, 'a>,
         claim_name: &str,
     ) -> Result<Self, TaskProductPlanRefusal> {
         let plan = TaskProductPlan::new(&source, claim_name)?;
+        let source_clock_maxima = source_clock_maxima(&source);
+        Ok(Self {
+            source: source.with_task_source_memo(),
+            plan,
+            source_clock_maxima,
+        })
+    }
+
+    /// Lower the original task premises already selected by the shared frontend.
+    ///
+    /// # Errors
+    /// Retains the same dense-time task plan and canonical operation refusals.
+    #[implements("FR-940-AC-76", "FR-940-AC-67")]
+    pub fn from_selection(
+        source: TimedSystem<'s, 'a>,
+        selected: super::TaskProductSelection<'a>,
+    ) -> Result<Self, TaskProductPlanRefusal> {
+        let (checked, claim, task_set, _) = selected;
+        let plan = TaskProductPlan::from_selection(&source, checked, claim, task_set)?;
         let source_clock_maxima = source_clock_maxima(&source);
         Ok(Self {
             source: source.with_task_source_memo(),
@@ -1517,6 +1537,7 @@ impl<'a> TaskProductPlan<'a> {
     /// Returns [`TaskProductPlanRefusal`] when the selected model is not
     /// dense-time, the named checked claim or its checked task set is absent,
     /// or a release lacks its canonical operation identity.
+    #[implements("FR-940-AC-76", "FR-249-AC-7")]
     pub fn new(
         timed: &TimedSystem<'_, 'a>,
         claim_name: &str,
@@ -1527,10 +1548,8 @@ impl<'a> TaskProductPlan<'a> {
         let checked = timed
             .system()
             .input()
-            .source_package()
-            .ok_or(TaskProductPlanRefusal::MissingTaskSet)?
-            .checked()
-            .task_sets();
+            .task_sets_named(claim_name)
+            .ok_or(TaskProductPlanRefusal::MissingClaim)?;
         let claim = checked
             .claims()
             .iter()
@@ -1541,12 +1560,34 @@ impl<'a> TaskProductPlan<'a> {
             .iter()
             .find(|task_set| task_set.name() == claim.task_set())
             .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
+        Self::from_selection(timed, checked, claim, task_set)
+    }
+
+    #[implements("FR-940-AC-76", "FR-940-AC-67", "FR-249-AC-7")]
+    fn from_selection(
+        timed: &TimedSystem<'_, 'a>,
+        checked: &'a filament_checked::model::task::CheckedTaskSets,
+        claim: &'a filament_checked::model::task::CheckedScheduleClaim,
+        task_set: &'a filament_checked::model::task::CheckedTaskSet,
+    ) -> Result<Self, TaskProductPlanRefusal> {
+        if !matches!(timed.source().source(), TimeSourceKind::Dense) {
+            return Err(TaskProductPlanRefusal::RequiresDenseTime);
+        }
+        let selected_model = timed
+            .system()
+            .input()
+            .model_identity(timed.model().model())
+            .ok_or(TaskProductPlanRefusal::UnknownTimedOperation)?;
         let releases = checked
             .releases()
             .iter()
             .filter(|release| {
                 release.task_set() == task_set.name()
-                    && release.operation().model() == timed.model().model()
+                    && timed
+                        .system()
+                        .input()
+                        .model_identity(release.operation().model())
+                        == Some(selected_model)
                     && release.operation().key().package == timed.model().model_node().package()
             })
             .map(|release| {
@@ -1577,7 +1618,11 @@ impl<'a> TaskProductPlan<'a> {
             .iter()
             .filter(|switch| {
                 switch.task_set() == task_set.name()
-                    && switch.operation().model() == timed.model().model()
+                    && timed
+                        .system()
+                        .input()
+                        .model_identity(switch.operation().model())
+                        == Some(selected_model)
                     && switch.operation().key().package == timed.model().model_node().package()
             })
             .map(|declaration| {

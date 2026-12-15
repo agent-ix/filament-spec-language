@@ -57,6 +57,7 @@ mod stack_safe_support;
 mod stack_safe_zone_live;
 mod task_automaton_crosscheck;
 mod task_automaton_lowering;
+mod prepared_key_paths;
 mod task_product_certificate;
 mod task_product_producer;
 #[allow(

@@ -11,6 +11,8 @@ use crate::analyze_cli_support::{
 };
 use crate::litmus::{sb_run, sb_unit};
 
+mod package_input_work_charge;
+
 fn invocation() -> Value {
     json!({"authority": "test", "identity": "protocol-analysis",
         "revision_namespace": "test", "revision": "1"})
@@ -1848,9 +1850,11 @@ fn package_receive_fifo_runs_the_complete_example_body() {
                 .find(|step| step["transition"]["step"] == "send")
                 .expect("the payload's send");
             assert_eq!(
-                received["transition"]["delivery"]["message"], sent["transition"]["message"],
+                received["transition"]["message"], sent["transition"]["message"],
                 "{item}"
             );
+            assert_eq!(received["transition"]["delivery"], "0");
+            assert_eq!(received["transition"]["record"], sent["transition"]["record"]);
             let fields = sent["send_record"]["payload"]["fields"]
                 .as_array()
                 .expect("payload fields");
@@ -4259,7 +4263,7 @@ fn prove_reads_native_diagnostics_in_the_canonical_record_on_both_routes() {
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-520-AC-12")]
 #[test]
-#[ignore = "QSL-4360: migrate the no-endpoint RA diagnostic fixture to the current native recording contract"]
+#[ignore = "QSL-4546: native protocol settlement drops the applicable RA diagnostic stream on both routes"]
 fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() {
     let ws = Workspace::new("native-diagnostic-no-endpoints");
     let body = sb_unit(
@@ -4273,10 +4277,16 @@ fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() 
     ]));
     extra["memory"][0]["model"] = json!("ra");
     extra["diagnostics"] = json!({"load_buffering": zero_diagnostic_grant()});
+    extra["source_observation"] = json!({"authority": "test", "identity": "s0"});
     let source_request = litmus_request(&ws, &body, extra);
 
-    for run in [analyze(&source_request), package_run(&ws, &source_request)] {
+    let source = analyze(&source_request);
+    let package = package_run(&ws, &source_request);
+    assert_eq!(source.item(0), package.item(0));
+    assert_eq!(source.exit, package.exit);
+    for run in [source, package] {
         let item = run.item(0);
+        assert_eq!(label(&item), "proved", "{item}");
         assert_eq!(item["record"]["settled_by"], "result", "{item}");
         let stream = serde_json::from_value::<fsl_replay::RecordedDiagnosticStream>(
             item["record"]["load_buffering_diagnostics"].clone(),

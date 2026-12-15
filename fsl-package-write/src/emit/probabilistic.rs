@@ -843,7 +843,13 @@ pub(super) fn write_claim_bodies(
             claim_binding("delays", claim_aggregate(delays)),
         ];
         members.extend(stated);
-        let temporal_profile = if matches!(claim.form(), ProbForm::LongRunFraction { .. }) {
+        let temporal_profile = if matches!(
+            claim.form(),
+            ProbForm::LongRunFraction { .. }
+                | ProbForm::Probability { .. }
+                | ProbForm::Quantile { .. }
+                | ProbForm::MeanOfFraction { .. }
+        ) {
             let profile = facts
                 .profile()
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;

@@ -77,12 +77,15 @@ pub struct SessionLimit {
 /// One change a step made.
 #[derive(Clone, Debug)]
 pub enum SessionEvent {
-    /// An obligation row that is new or changed in verdict or cause.
+    /// A new or changed row. For duplicate effects, replace evidence
+    /// by duplicate observation index (the second witness).
     Row {
         /// The FR-895 row.
         row: RecordingObligation,
         /// Whether the row is final: `violated`, or any row of a closed stream.
         settled: bool,
+        /// Whether the serialized FR-644 row also changed.
+        wire_changed: bool,
     },
     /// The retention limit settled the session `incomplete`.
     Limit {
@@ -382,20 +385,33 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
     }
 
     /// Take `assessment` as the session's and report the rows it changed.
+    #[implements("FR-895-AC-66", "FR-895-AC-71")]
+    #[implements("FR-644-AC-27")]
     fn publish(&mut self, assessment: RecordingAssessment) -> Vec<SessionEvent> {
         let closed = self.closure.is_some();
         let events = assessment
             .obligations
             .iter()
-            .filter(|row| {
-                self.published
-                    .iter()
-                    .find(|before| before.publication_key == row.publication_key)
-                    .is_none_or(|before| before.verdict != row.verdict || before.cause != row.cause)
-            })
-            .map(|row| SessionEvent::Row {
-                row: row.clone(),
-                settled: closed || row.verdict == RecordingVerdict::Violated,
+            .filter_map(|row| {
+                let duplicate = row.duplicate_observation();
+                let before = self.published.iter().find(|before| match duplicate {
+                    Some(index) => before.duplicate_observation() == Some(index),
+                    None => before.publication_key == row.publication_key,
+                });
+                let wire_changed = before.is_none_or(|before| {
+                    before.verdict != row.verdict
+                        || before.cause != row.cause
+                        || (duplicate.is_some() && before.witness != row.witness)
+                });
+                // The duplicate's rank belongs to the typed publication key.
+                // The wire row contains only the ordered witness indices.
+                let moved =
+                    before.is_some_and(|before| before.publication_key != row.publication_key);
+                (wire_changed || moved).then(|| SessionEvent::Row {
+                    row: row.clone(),
+                    settled: closed || row.verdict == RecordingVerdict::Violated,
+                    wire_changed,
+                })
             })
             .collect();
         self.published.clone_from(&assessment.obligations);

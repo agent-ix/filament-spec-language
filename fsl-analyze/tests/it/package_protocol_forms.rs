@@ -604,6 +604,7 @@ fn same_named_loop_proofs_in_sibling_cases_keep_distinct_source_ordinals() {
 
 #[test]
 #[trace("TC-3215", "FR-1048-AC-3")]
+#[trace("FR-217-AC-12")]
 fn compensation_graphs_preserve_attempt_facts_and_all_instance_summaries() {
     let mut attempt_outcomes = BTreeSet::new();
     let mut aggregate_facts = BTreeSet::new();
@@ -667,6 +668,15 @@ fn compensation_graphs_preserve_attempt_facts_and_all_instance_summaries() {
                 for (identity, value) in &entries {
                     if identity["type"] == "protocol-instance" {
                         if let Some(summary) = value["recovery_summary"].as_str() {
+                            for (step, _) in &state.steps {
+                                if step.kind() == StepKind::Finish {
+                                    assert_eq!(step.finished_recovery_summary(), Some(summary));
+                                    let transition =
+                                        fsl_replay::shared_wire::protocol_transition_wire(step)
+                                            .expect("a finish has a transition identity");
+                                    assert!(transition.get("recovery_summary").is_none());
+                                }
+                            }
                             summaries.insert(summary.to_owned());
                         }
                     }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed projection of FSpec FR-322's admitted timed-model graph.
 
-use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use filament_contract_model::{
@@ -13,6 +12,12 @@ use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
 
 mod error;
+mod funding;
+#[cfg(test)]
+mod input_preparation_tests;
+#[cfg(test)]
+mod owned_guard_tests;
+pub use funding::TimedModelReadFailure;
 
 pub(crate) use error::ClockPlaces;
 pub use error::TimedModelError;
@@ -167,7 +172,7 @@ pub enum CheckedResetTarget {
 
 /// One part of a `clock_guard`: the constraints that hold in the operation
 /// when the predicate does.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq)]
 pub struct CheckedGuardPart {
     /// The part's Boolean expression node.
     pub predicate: CheckedNodeId,
@@ -176,8 +181,235 @@ pub struct CheckedGuardPart {
     /// The collection quantifier for an unbounded clock family, absent for
     /// an ordinary or bounded guard part.
     pub quantifier: Option<CheckedGuardQuantifier>,
+    /// Scoped families conjoined with the part's own constraints.
+    pub families: Vec<CheckedGuardFamily>,
     /// The part's `clock_constraint` nodes, in aggregate order.
     pub constraints: Vec<CheckedNodeId>,
+}
+
+/// A quantifier over the union of its child parts at each selected slot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedGuardFamily {
+    /// The admitted presence-read application over the original collection.
+    pub domain: CheckedNodeId,
+    /// The ordered selector parameters, including inherited selectors.
+    pub binders: Vec<CheckedNodeId>,
+    /// Whether every or some selected slot enables a child part.
+    pub quantifier: CheckedGuardQuantifier,
+    /// The nonempty per-slot disjunction; child scopes may nest.
+    pub parts: Vec<CheckedGuardPart>,
+}
+
+impl Drop for CheckedGuardPart {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        filament_walk::drop_children(self, |part, pending| {
+            for family in &mut part.families {
+                pending.append(&mut family.parts);
+            }
+        });
+    }
+}
+
+impl Clone for CheckedGuardPart {
+    #[implements("FR-356-AC-14")]
+    fn clone(&self) -> Self {
+        self.clone_in_order(|_, _| {})
+    }
+}
+
+impl CheckedGuardPart {
+    #[implements("FR-356-AC-14")]
+    fn clone_in_order(&self, mut visit: impl FnMut(&'static str, &CheckedNodeId)) -> Self {
+        enum Step<'a> {
+            Part(&'a CheckedGuardPart),
+            Family(&'a CheckedGuardFamily),
+            FinishPart(CheckedGuardPart, &'a CheckedGuardPart),
+            FinishFamily(CheckedGuardFamily, usize),
+        }
+        let mut pending = vec![Step::Part(self)];
+        let mut parts = Vec::new();
+        let mut families = Vec::new();
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Part(part) => {
+                    visit("predicate", &part.predicate);
+                    let predicate = part.predicate.clone();
+                    visit("binders", &part.predicate);
+                    let binders = part.binders.clone();
+                    visit("quantifier", &part.predicate);
+                    let header = Self {
+                        predicate,
+                        binders,
+                        quantifier: part.quantifier,
+                        families: Vec::new(),
+                        constraints: Vec::new(),
+                    };
+                    pending.push(Step::FinishPart(header, part));
+                    pending.extend(part.families.iter().rev().map(Step::Family));
+                }
+                Step::Family(family) => {
+                    visit("domain", &family.domain);
+                    let domain = family.domain.clone();
+                    visit("binders", &family.domain);
+                    let binders = family.binders.clone();
+                    visit("quantifier", &family.domain);
+                    let header = CheckedGuardFamily {
+                        domain,
+                        binders,
+                        quantifier: family.quantifier,
+                        parts: Vec::new(),
+                    };
+                    pending.push(Step::FinishFamily(header, family.parts.len()));
+                    pending.extend(family.parts.iter().rev().map(Step::Part));
+                }
+                Step::FinishFamily(mut family, count) => {
+                    family.parts = parts.split_off(parts.len() - count);
+                    families.push(family);
+                }
+                Step::FinishPart(mut part, source) => {
+                    part.families = families.split_off(families.len() - source.families.len());
+                    visit("constraints", &source.predicate);
+                    part.constraints = source.constraints.clone();
+                    parts.push(part);
+                }
+            }
+        }
+        parts.pop().expect("one root was cloned")
+    }
+}
+
+impl PartialEq for CheckedGuardPart {
+    #[implements("FR-356-AC-14")]
+    fn eq(&self, other: &Self) -> bool {
+        self.eq_in_order(other, |_, _| {})
+    }
+}
+
+impl CheckedGuardPart {
+    #[implements("FR-356-AC-14")]
+    fn eq_in_order(
+        &self,
+        other: &Self,
+        mut visit: impl FnMut(&'static str, &CheckedNodeId),
+    ) -> bool {
+        enum Step<'a> {
+            Part(&'a CheckedGuardPart, &'a CheckedGuardPart),
+            Family(&'a CheckedGuardFamily, &'a CheckedGuardFamily),
+            Parts(
+                std::iter::Zip<
+                    std::slice::Iter<'a, CheckedGuardPart>,
+                    std::slice::Iter<'a, CheckedGuardPart>,
+                >,
+            ),
+            Families(
+                std::iter::Zip<
+                    std::slice::Iter<'a, CheckedGuardFamily>,
+                    std::slice::Iter<'a, CheckedGuardFamily>,
+                >,
+            ),
+            Constraints(&'a CheckedGuardPart, &'a CheckedGuardPart),
+        }
+        let mut pending = vec![Step::Part(self, other)];
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Part(left, right) => {
+                    visit("predicate", &left.predicate);
+                    if left.predicate != right.predicate {
+                        return false;
+                    }
+                    visit("binders", &left.predicate);
+                    if left.binders != right.binders {
+                        return false;
+                    }
+                    visit("quantifier", &left.predicate);
+                    if left.quantifier != right.quantifier {
+                        return false;
+                    }
+                    if left.families.len() != right.families.len() {
+                        return false;
+                    }
+                    pending.push(Step::Constraints(left, right));
+                    pending.push(Step::Families(left.families.iter().zip(&right.families)));
+                }
+                Step::Family(left, right) => {
+                    visit("domain", &left.domain);
+                    if left.domain != right.domain {
+                        return false;
+                    }
+                    visit("binders", &left.domain);
+                    if left.binders != right.binders {
+                        return false;
+                    }
+                    visit("quantifier", &left.domain);
+                    if left.quantifier != right.quantifier {
+                        return false;
+                    }
+                    if left.parts.len() != right.parts.len() {
+                        return false;
+                    }
+                    pending.push(Step::Parts(left.parts.iter().zip(&right.parts)));
+                }
+                Step::Parts(mut rest) => {
+                    if let Some((left, right)) = rest.next() {
+                        pending.push(Step::Parts(rest));
+                        pending.push(Step::Part(left, right));
+                    }
+                }
+                Step::Families(mut rest) => {
+                    if let Some((left, right)) = rest.next() {
+                        pending.push(Step::Families(rest));
+                        pending.push(Step::Family(left, right));
+                    }
+                }
+                Step::Constraints(left, right) => {
+                    visit("constraints", &left.predicate);
+                    if left.constraints != right.constraints {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+impl std::fmt::Debug for CheckedGuardPart {
+    #[implements("FR-356-AC-14")]
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use fsl_foundation::walk::{debug_tree, DebugField as F, DebugNode};
+        enum Node<'a> {
+            Part(&'a CheckedGuardPart),
+            Family(&'a CheckedGuardFamily),
+        }
+        debug_tree(out, Node::Part(self), |node| match node {
+            Node::Part(part) => DebugNode::record(
+                "CheckedGuardPart",
+                [
+                    ("predicate", F::Value(&part.predicate)),
+                    ("binders", F::Value(&part.binders)),
+                    ("quantifier", F::Value(&part.quantifier)),
+                    (
+                        "families",
+                        F::Nodes(part.families.iter().map(Node::Family).collect()),
+                    ),
+                    ("constraints", F::Value(&part.constraints)),
+                ],
+            ),
+            Node::Family(family) => DebugNode::record(
+                "CheckedGuardFamily",
+                [
+                    ("domain", F::Value(&family.domain)),
+                    ("binders", F::Value(&family.binders)),
+                    ("quantifier", F::Value(&family.quantifier)),
+                    (
+                        "parts",
+                        F::Nodes(family.parts.iter().map(Node::Part).collect()),
+                    ),
+                ],
+            ),
+        })
+    }
 }
 
 /// The collection quantifier on a family guard part.
@@ -392,74 +624,89 @@ impl CheckedClockPlace {
 }
 
 impl TimedModelNodes {
-    /// Construct the timed root and source represented by one S3 time
-    /// declaration. The emitter rekeys both placeholders from their bodies.
-
     /// Reconstruct every admitted timed-model root and its typed children.
     ///
     /// IR admission has already checked each closed body and all typed edges;
     /// this projection nevertheless returns an error if its internal view no
     /// longer agrees with that admitted shape.
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
     pub fn from_admitted(package: &CheckedPackageV2) -> Result<Vec<Self>, TimedModelError> {
-        let nodes = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .filter(|node| {
-                CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        Self::from_nodes(&nodes)
+        Self::project_admitted(
+            package.resolved_graph().nodes.iter(),
+            &funding::Funding::unfunded(),
+        )
     }
 
-    /// Reconstruct typed models from generated wire nodes in this crate's
-    /// round-trip conformance tests.
+    /// Project once on the caller's original native allowance and cancellation.
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    pub fn from_admitted_funded(
+        package: &CheckedPackageV2,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+    ) -> Result<Vec<Self>, TimedModelReadFailure> {
+        let funding = funding::Funding::new(preparation);
+        let result = Self::project_admitted(package.resolved_graph().nodes.iter(), &funding);
+        match funding.take_failure() {
+            Some(failure) => Err(failure),
+            None => result.map_err(TimedModelReadFailure::Shape),
+        }
+    }
+
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
     pub(crate) fn from_nodes(
         wire_nodes: &[CheckedSemanticNodeV2],
     ) -> Result<Vec<Self>, TimedModelError> {
-        let nodes = wire_nodes
-            .iter()
-            .filter(|node| {
-                CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
-            })
-            .map(|node| (node.node_id.clone(), node))
-            .collect::<BTreeMap<_, _>>();
-        let mut roots = nodes
-            .values()
-            .filter(|node| {
-                TimedModelForm::from_wire(&node.semantic_form) == Some(TimedModelForm::Model)
-            })
-            .copied()
-            .collect::<Vec<_>>();
-        roots.sort_by(|a, b| a.node_id.cmp(&b.node_id));
+        Self::project_admitted(wire_nodes.iter(), &funding::Funding::unfunded())
+    }
+
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
+    fn project_admitted<'a>(
+        wire_nodes: impl Iterator<Item = &'a CheckedSemanticNodeV2>,
+        funding: &funding::Funding<'_, '_>,
+    ) -> Result<Vec<Self>, TimedModelError> {
+        let mut nodes: Vec<&CheckedSemanticNodeV2> = Vec::new();
+        let mut roots: Vec<&CheckedSemanticNodeV2> = Vec::new();
+        for node in wire_nodes {
+            funding.work(1)?;
+            if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::TimedModel) {
+                continue;
+            }
+            funding.temporary(std::mem::size_of::<&CheckedSemanticNodeV2>())?;
+            let mut node_at = 0;
+            while node_at < nodes.len()
+                && funding.compare(&nodes[node_at].node_id, &node.node_id)?
+                    == std::cmp::Ordering::Less
+            {
+                node_at += 1;
+            }
+            funding.work((nodes.len() - node_at) as u128)?;
+            nodes.insert(node_at, node);
+            if TimedModelForm::from_wire(&node.semantic_form) == Some(TimedModelForm::Model) {
+                let mut at = 0;
+                while at < roots.len()
+                    && funding.compare(&roots[at].node_id, &node.node_id)?
+                        != std::cmp::Ordering::Greater
+                {
+                    at += 1;
+                }
+                funding.work((roots.len() - at) as u128)?;
+                funding.temporary(std::mem::size_of::<&CheckedSemanticNodeV2>())?;
+                roots.insert(at, node);
+            }
+        }
         if roots.is_empty() {
             return Ok(Vec::new());
         }
         let literal_types = TimedLiteralTypes {
-            text: find_literal_type(&nodes, "text")
+            text: find_literal_type_funded(&nodes, "text", funding)
                 .ok_or(TimedModelError::TimedNodesLackATextType)?,
-            integer: find_literal_type(&nodes, "integer"),
+            integer: find_literal_type_funded(&nodes, "integer", funding),
         };
-        roots
-            .into_iter()
-            .map(|root| project_root(root, &nodes, &literal_types))
-            .collect()
-    }
-}
-
-impl TimedNodeMetadata {
-    fn from_node(node: &CheckedSemanticNodeV2) -> Self {
-        Self {
-            node_id: node.node_id.clone(),
-            schema_version: node.schema_version.as_ref().into(),
-            semantic_type: node.semantic_type.clone(),
-            dependencies: node.dependencies.clone(),
-            occurrences: node.occurrences.clone(),
-            recursion_group: node.recursion_group.as_deref().map(Into::into),
-            declaration: node.declaration.clone(),
-            owner: node.owner.clone(),
+        let mut projected = Vec::new();
+        for root in roots {
+            projected.push(project_root_funded(root, &nodes, &literal_types, funding)?);
         }
+        Ok(projected)
     }
 }
 
@@ -468,42 +715,61 @@ fn checked_id(key: impl std::borrow::Borrow<filament_exact::NodeKey>) -> Checked
     crate::wire_id::structural_id(key.borrow())
 }
 
-fn project_root(
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn project_root_funded(
     root: &CheckedSemanticNodeV2,
-    nodes: &BTreeMap<CheckedNodeId, &CheckedSemanticNodeV2>,
+    nodes: &[&CheckedSemanticNodeV2],
     literal_types: &TimedLiteralTypes,
+    funding: &funding::Funding<'_, '_>,
 ) -> Result<TimedModelNodes, TimedModelError> {
+    funding.work(1)?;
+    funding.storage(1, std::mem::size_of::<TimedModelNodes>())?;
     let body = &root.body;
-    let model = reference(binding(body, "model")?)?;
-    let time_dimension = reference(binding(body, "time_dimension")?)?;
-    let source_node = referenced_node(binding(body, "source")?, nodes)?;
-    let source = project_source(source_node)?;
-    let clock_places = reference_list(binding(body, "clock_places")?)?
+    let model = reference_funded(binding_funded(body, "model", funding)?, funding)?;
+    let time_dimension =
+        reference_funded(binding_funded(body, "time_dimension", funding)?, funding)?;
+    let source_node =
+        referenced_node_funded(binding_funded(body, "source", funding)?, nodes, funding)?;
+    let source = project_source_funded(source_node, funding)?;
+    let clock_places =
+        reference_list_funded(binding_funded(body, "clock_places", funding)?, funding)?
+            .into_iter()
+            .map(|id| {
+                project_place_funded(referenced_node_by_id_funded(&id, nodes, funding)?, funding)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+    let resets = reference_list_funded(binding_funded(body, "resets", funding)?, funding)?
         .into_iter()
-        .map(|id| project_place(referenced_node_by_id(&id, nodes)?))
+        .map(|id| project_reset_funded(referenced_node_by_id_funded(&id, nodes, funding)?, funding))
         .collect::<Result<Vec<_>, _>>()?;
-    let resets = reference_list(binding(body, "resets")?)?
+    let guards = reference_list_funded(binding_funded(body, "guards", funding)?, funding)?
         .into_iter()
-        .map(|id| project_reset(referenced_node_by_id(&id, nodes)?))
+        .map(|id| project_guard_funded(referenced_node_by_id_funded(&id, nodes, funding)?, funding))
         .collect::<Result<Vec<_>, _>>()?;
-    let guards = reference_list(binding(body, "guards")?)?
+    let invariants = reference_list_funded(binding_funded(body, "invariants", funding)?, funding)?
         .into_iter()
-        .map(|id| project_guard(referenced_node_by_id(&id, nodes)?))
+        .map(|id| {
+            project_invariant_funded(referenced_node_by_id_funded(&id, nodes, funding)?, funding)
+        })
         .collect::<Result<Vec<_>, _>>()?;
-    let invariants = reference_list(binding(body, "invariants")?)?
+    let urgencies = reference_list_funded(binding_funded(body, "urgencies", funding)?, funding)?
         .into_iter()
-        .map(|id| project_invariant(referenced_node_by_id(&id, nodes)?))
+        .map(|id| {
+            project_urgency_funded(referenced_node_by_id_funded(&id, nodes, funding)?, funding)
+        })
         .collect::<Result<Vec<_>, _>>()?;
-    let urgencies = reference_list(binding(body, "urgencies")?)?
-        .into_iter()
-        .map(|id| project_urgency(referenced_node_by_id(&id, nodes)?))
-        .collect::<Result<Vec<_>, _>>()?;
-    let constraints = reference_list(binding(body, "constraints")?)?
-        .into_iter()
-        .map(|id| project_constraint(referenced_node_by_id(&id, nodes)?))
-        .collect::<Result<Vec<_>, _>>()?;
+    let constraints =
+        reference_list_funded(binding_funded(body, "constraints", funding)?, funding)?
+            .into_iter()
+            .map(|id| {
+                project_constraint_funded(
+                    referenced_node_by_id_funded(&id, nodes, funding)?,
+                    funding,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
     Ok(TimedModelNodes {
-        metadata: TimedNodeMetadata::from_node(root),
+        metadata: funding.metadata(root)?,
         model,
         time_dimension,
         source,
@@ -513,7 +779,7 @@ fn project_root(
         invariants,
         urgencies,
         constraints,
-        literal_types: literal_types.clone(),
+        literal_types: funding.literal_types(literal_types)?,
     })
 }
 
@@ -521,89 +787,123 @@ fn project_root(
 // The wire literal is consumed once into CheckedTimeSourceKind; unknown or
 // mistyped payloads refuse instead of escaping as a dispatch string.
 #[ix_trace_rs::string_edge]
-fn project_source(node: &CheckedSemanticNodeV2) -> Result<CheckedTimeSource, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn project_source_funded(
+    node: &CheckedSemanticNodeV2,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<CheckedTimeSource, TimedModelError> {
+    funding.work(1)?;
+    funding.storage(1, std::mem::size_of::<CheckedTimeSource>())?;
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Source) {
         return Err(TimedModelError::TimedSourceReferenceHasWrongForm);
     }
     let body = &node.body;
-    let kind = literal_text(binding(body, "kind")?)?;
-    let unit = reference(binding(body, "unit")?)?;
+    let kind = literal_text_funded(binding_funded(body, "kind", funding)?, funding)?;
+    let unit = reference_funded(binding_funded(body, "unit", funding)?, funding)?;
     let (kind, model, operation, period) = match kind {
         "tick" => (
             CheckedTimeSourceKind::Tick,
-            Some(reference(binding(body, "model")?)?),
-            Some(reference(binding(body, "operation")?)?),
-            Some(normalized_rational(literal_string(binding(
-                body, "period",
-            )?)?)?),
+            Some(reference_funded(
+                binding_funded(body, "model", funding)?,
+                funding,
+            )?),
+            Some(reference_funded(
+                binding_funded(body, "operation", funding)?,
+                funding,
+            )?),
+            Some(normalized_rational_funded(
+                literal_string_funded(binding_funded(body, "period", funding)?, funding)?,
+                funding,
+            )?),
         ),
         "dense" => (CheckedTimeSourceKind::Dense, None, None, None),
         _ => return Err(TimedModelError::UnknownTimedSourceKind),
     };
     Ok(CheckedTimeSource {
-        metadata: TimedNodeMetadata::from_node(node),
+        metadata: funding.metadata(node)?,
         kind,
         unit,
         model,
         operation,
         period,
-        period_type: if binding(body, "period").is_ok() {
-            Some(literal_type(binding(body, "period")?)?)
+        period_type: if binding_funded(body, "period", funding).is_ok() {
+            Some(literal_type_funded(
+                binding_funded(body, "period", funding)?,
+                funding,
+            )?)
         } else {
             None
         },
     })
 }
 
-fn project_place(node: &CheckedSemanticNodeV2) -> Result<CheckedClockPlace, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn project_place_funded(
+    node: &CheckedSemanticNodeV2,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<CheckedClockPlace, TimedModelError> {
+    funding.work(1)?;
+    funding.storage(1, std::mem::size_of::<CheckedClockPlace>())?;
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Place) {
         return Err(TimedModelError::ClockPlaceReferenceHasWrongForm);
     }
     let body = &node.body;
-    let path_value = binding(body, "path")?;
-    let path = aggregate(path_value)?
+    let path_value = binding_funded(body, "path", funding)?;
+    let path = aggregate_funded(path_value, funding)?
         .iter()
-        .map(project_path_step)
+        .map(|entry| project_path_step_funded(entry, funding))
         .collect::<Result<Vec<_>, _>>()?;
-    let resolved_path = aggregate(binding(body, "resolved_path")?)?
+    let resolved_path = aggregate_funded(binding_funded(body, "resolved_path", funding)?, funding)?
         .iter()
-        .map(project_resolved_step)
+        .map(|entry| project_resolved_step_funded(entry, funding))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(CheckedClockPlace {
-        metadata: TimedNodeMetadata::from_node(node),
+        metadata: funding.metadata(node)?,
         path,
         resolved_path,
-        model: reference(binding(body, "model")?)?,
+        model: reference_funded(binding_funded(body, "model", funding)?, funding)?,
     })
 }
 
 // Intake proof: clock_path_intake_is_total_for_each_closed_step_and_rejects_unknown_or_mistyped.
 // Every accepted wire kind becomes a ClockPathStep variant; unknown kinds refuse.
 #[ix_trace_rs::string_edge]
-fn project_path_step(value: &CheckedTerm) -> Result<ClockPathStep, TimedModelError> {
-    let kind = literal_text(binding(value, "kind")?)?;
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn project_path_step_funded(
+    value: &CheckedTerm,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<ClockPathStep, TimedModelError> {
+    funding.work(1)?;
+    funding.storage(1, std::mem::size_of::<ClockPathStep>())?;
+    let kind = literal_text_funded(binding_funded(value, "kind", funding)?, funding)?;
     match kind {
-        "field" => Ok(ClockPathStep::Field(
-            literal_text(binding(value, "name")?)?.to_owned(),
-        )),
-        "tuple" => Ok(ClockPathStep::Tuple(literal_u64(binding(value, "index")?)?)),
-        "union" => Ok(ClockPathStep::Union(
-            literal_text(binding(value, "case")?)?.to_owned(),
-        )),
+        "field" => Ok(ClockPathStep::Field(funding.copy_text(
+            literal_text_funded(binding_funded(value, "name", funding)?, funding)?,
+        )?)),
+        "tuple" => Ok(ClockPathStep::Tuple(literal_u64_funded(
+            binding_funded(value, "index", funding)?,
+            funding,
+        )?)),
+        "union" => Ok(ClockPathStep::Union(funding.copy_text(
+            literal_text_funded(binding_funded(value, "case", funding)?, funding)?,
+        )?)),
         "slot" => {
             // The selector is symbolic; an index literal is no template
             // step (FSpec FR-322-AC-148).
-            let selector = reference(binding(value, "selector")?)?;
-            let maximum_value = binding(value, "maximum")?;
-            let maximum = if literal_text(maximum_value).ok() == Some("unbounded") {
+            let selector = reference_funded(binding_funded(value, "selector", funding)?, funding)?;
+            let maximum_value = binding_funded(value, "maximum", funding)?;
+            let maximum = if literal_text_funded(maximum_value, funding).ok() == Some("unbounded") {
                 None
             } else {
-                Some(literal_u64(maximum_value)?)
+                Some(literal_u64_funded(maximum_value, funding)?)
             };
             Ok(ClockPathStep::Slot {
-                collection: literal_text(binding(value, "collection")?)?.to_owned(),
+                collection: funding.copy_text(literal_text_funded(
+                    binding_funded(value, "collection", funding)?,
+                    funding,
+                )?)?,
                 selector,
-                minimum: literal_u64(binding(value, "minimum")?)?,
+                minimum: literal_u64_funded(binding_funded(value, "minimum", funding)?, funding)?,
                 maximum,
             })
         }
@@ -611,15 +911,39 @@ fn project_path_step(value: &CheckedTerm) -> Result<ClockPathStep, TimedModelErr
     }
 }
 
-fn project_resolved_step(value: &CheckedTerm) -> Result<ResolvedClockPathStep, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn project_resolved_step_funded(
+    value: &CheckedTerm,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<ResolvedClockPathStep, TimedModelError> {
+    funding.work(1)?;
+    funding.storage(1, std::mem::size_of::<ResolvedClockPathStep>())?;
     Ok(ResolvedClockPathStep {
-        path_step: literal_u64(binding(value, "path_step")?)?,
-        declaring_type: literal_text(binding(value, "declaring_type")?)?.to_owned(),
-        member_identity: literal_text(binding(value, "member_identity")?)?.to_owned(),
-        member_type: literal_text(binding(value, "member_type")?)?.to_owned(),
-        collection_kind: literal_text(binding(value, "collection_kind")?)?.to_owned(),
-        minimum: literal_text(binding(value, "minimum")?)?.to_owned(),
-        maximum: literal_text(binding(value, "maximum")?)?.to_owned(),
+        path_step: literal_u64_funded(binding_funded(value, "path_step", funding)?, funding)?,
+        declaring_type: funding.copy_text(literal_text_funded(
+            binding_funded(value, "declaring_type", funding)?,
+            funding,
+        )?)?,
+        member_identity: funding.copy_text(literal_text_funded(
+            binding_funded(value, "member_identity", funding)?,
+            funding,
+        )?)?,
+        member_type: funding.copy_text(literal_text_funded(
+            binding_funded(value, "member_type", funding)?,
+            funding,
+        )?)?,
+        collection_kind: funding.copy_text(literal_text_funded(
+            binding_funded(value, "collection_kind", funding)?,
+            funding,
+        )?)?,
+        minimum: funding.copy_text(literal_text_funded(
+            binding_funded(value, "minimum", funding)?,
+            funding,
+        )?)?,
+        maximum: funding.copy_text(literal_text_funded(
+            binding_funded(value, "maximum", funding)?,
+            funding,
+        )?)?,
     })
 }
 
@@ -627,32 +951,44 @@ fn project_resolved_step(value: &CheckedTerm) -> Result<ResolvedClockPathStep, T
 // The `kind` word is consumed once into CheckedResetTarget; an unknown kind
 // refuses.
 #[ix_trace_rs::string_edge]
-fn project_reset(node: &CheckedSemanticNodeV2) -> Result<ClockResetNode, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn project_reset_funded(
+    node: &CheckedSemanticNodeV2,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<ClockResetNode, TimedModelError> {
+    funding.work(1)?;
+    funding.storage(1, std::mem::size_of::<ClockResetNode>())?;
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Reset) {
         return Err(TimedModelError::ClockResetReferenceHasWrongForm);
     }
     let body = &node.body;
-    let target = match literal_text(binding(body, "kind")?)? {
+    let target = match literal_text_funded(binding_funded(body, "kind", funding)?, funding)? {
         "place" => CheckedResetTarget::Place {
-            place: reference(binding(body, "place")?)?,
-            owner: reference(binding(body, "owner")?)?,
-            slots: reference_list(binding(body, "slots")?)?,
-            binders: reference_list(binding(body, "binders")?)?,
-            condition: reference(binding(body, "condition")?)?,
+            place: reference_funded(binding_funded(body, "place", funding)?, funding)?,
+            owner: reference_funded(binding_funded(body, "owner", funding)?, funding)?,
+            slots: reference_list_funded(binding_funded(body, "slots", funding)?, funding)?,
+            binders: reference_list_funded(binding_funded(body, "binders", funding)?, funding)?,
+            condition: reference_funded(binding_funded(body, "condition", funding)?, funding)?,
         },
         "parameter" => CheckedResetTarget::Parameter {
-            parameter: literal_text(binding(body, "parameter")?)?.to_owned(),
+            parameter: funding.copy_text(literal_text_funded(
+                binding_funded(body, "parameter", funding)?,
+                funding,
+            )?)?,
         },
         _ => return Err(TimedModelError::UnknownClockResetKind),
     };
     Ok(ClockResetNode {
-        metadata: TimedNodeMetadata::from_node(node),
-        operation: reference(binding(body, "operation")?)?,
+        metadata: funding.metadata(node)?,
+        operation: reference_funded(binding_funded(body, "operation", funding)?, funding)?,
         target,
-        value: normalized_rational(literal_string(binding(body, "value")?)?)?,
-        value_type: literal_type(binding(body, "value")?)?,
-        point_anchor: optional_binding(body, "point_anchor")
-            .map(reference)
+        value: normalized_rational_funded(
+            literal_string_funded(binding_funded(body, "value", funding)?, funding)?,
+            funding,
+        )?,
+        value_type: literal_type_funded(binding_funded(body, "value", funding)?, funding)?,
+        point_anchor: optional_binding_funded(body, "point_anchor", funding)
+            .map(|entry| reference_funded(entry, funding))
             .transpose()?,
     })
 }
@@ -660,103 +996,216 @@ fn project_reset(node: &CheckedSemanticNodeV2) -> Result<ClockResetNode, TimedMo
 // Intake proof: clause_intake_is_total_and_round_trips_the_clause_fixture.
 // A part's leading binding must be `predicate`; any other name refuses.
 #[ix_trace_rs::string_edge]
-fn project_guard(node: &CheckedSemanticNodeV2) -> Result<ClockGuardNode, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+#[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
+fn project_guard_funded(
+    node: &CheckedSemanticNodeV2,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<ClockGuardNode, TimedModelError> {
+    funding.work(1)?;
+    funding.storage(1, std::mem::size_of::<ClockGuardNode>())?;
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Guard) {
         return Err(TimedModelError::ClockGuardReferenceHasWrongForm);
     }
     let body = &node.body;
-    let parts = aggregate(binding(body, "parts")?)?
-        .iter()
-        .map(|part| {
-            let members = aggregate(part)?;
-            let (predicate, remaining) = members
-                .split_first()
-                .ok_or(TimedModelError::AGuardPartIsEmpty)?;
-            let CheckedTerm::Binding { name, value, .. } = predicate else {
-                return Err(TimedModelError::AGuardPartDoesNotBeginWithItsPredicate);
-            };
-            if name.as_ref() != "predicate" {
-                return Err(TimedModelError::AGuardPartDoesNotBeginWithItsPredicate);
-            }
-            let (binders, remaining) = match remaining.split_first() {
-                Some((CheckedTerm::Binding { name, value, .. }, rest))
-                    if name.as_ref() == "binders" =>
-                {
-                    (reference_list(value)?, rest)
-                }
-                _ => (Vec::new(), remaining),
-            };
-            let (quantifier, constraints) = match remaining.split_first() {
-                Some((CheckedTerm::Binding { name, value, .. }, rest))
-                    if name.as_ref() == "quantifier" =>
-                {
-                    let quantifier = match literal_text(value)? {
-                        "each" => CheckedGuardQuantifier::Each,
-                        "some" => CheckedGuardQuantifier::Some,
-                        _ => return Err(TimedModelError::AGuardPartHasAnUnknownQuantifier),
-                    };
-                    (Some(quantifier), rest)
-                }
-                _ => (None, remaining),
-            };
-            if quantifier.is_some() && (binders.is_empty() || constraints.is_empty()) {
-                return Err(TimedModelError::AFamilyGuardPartNeedsBindersAndConstraints);
-            }
-            Ok(CheckedGuardPart {
-                predicate: reference(value)?,
-                binders,
-                quantifier,
-                constraints: constraints
-                    .iter()
-                    .map(reference)
-                    .collect::<Result<_, _>>()?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let parts = project_guard_parts(
+        aggregate_funded(binding_funded(body, "parts", funding)?, funding)?,
+        funding,
+    )?;
     Ok(ClockGuardNode {
-        metadata: TimedNodeMetadata::from_node(node),
-        operation: reference(binding(body, "operation")?)?,
+        metadata: funding.metadata(node)?,
+        operation: reference_funded(binding_funded(body, "operation", funding)?, funding)?,
         parts,
-        point_anchor: optional_binding(body, "point_anchor")
-            .map(reference)
+        point_anchor: optional_binding_funded(body, "point_anchor", funding)
+            .map(|entry| reference_funded(entry, funding))
             .transpose()?,
     })
 }
 
-fn project_invariant(node: &CheckedSemanticNodeV2) -> Result<TimeInvariantNode, TimedModelError> {
+/// Build nested parts in postorder without using the native call stack.
+// Intake proof: guard_families_reader_preserves_authored_scopes_and_refusals.
+#[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
+#[implements("FR-940-AC-67")]
+fn project_guard_parts(
+    terms: &[CheckedTerm],
+    funding: &funding::Funding<'_, '_>,
+) -> Result<Vec<CheckedGuardPart>, TimedModelError> {
+    enum Frame<'a> {
+        Enter(&'a CheckedTerm),
+        Finish(CheckedGuardPart, Vec<usize>),
+    }
+    funding.work(terms.len() as u128)?;
+    funding.temporary(terms.len() * std::mem::size_of::<Frame<'_>>())?;
+    let mut pending: Vec<_> = terms.iter().rev().map(Frame::Enter).collect();
+    let mut built: Vec<CheckedGuardPart> = Vec::new();
+    while let Some(frame) = pending.pop() {
+        funding.work(1)?;
+        match frame {
+            Frame::Finish(mut part, counts) => {
+                funding.work(counts.len() as u128)?;
+                let total: usize = counts.iter().sum();
+                funding.work(total as u128 + counts.len() as u128)?;
+                funding.temporary(total * std::mem::size_of::<CheckedGuardPart>())?;
+                let children = built.split_off(built.len() - total);
+                let mut children = children.into_iter();
+                for (family, count) in part.families.iter_mut().zip(counts) {
+                    family.parts.extend(children.by_ref().take(count));
+                }
+                built.push(part);
+            }
+            Frame::Enter(part) => {
+                funding.temporary(std::mem::size_of::<Frame<'_>>())?;
+                funding.storage(1, std::mem::size_of::<CheckedGuardPart>())?;
+                let members = aggregate_funded(part, funding)?;
+                let (predicate, remaining) = members
+                    .split_first()
+                    .ok_or(TimedModelError::AGuardPartIsEmpty)?;
+                let CheckedTerm::Binding { name, value, .. } = predicate else {
+                    return Err(TimedModelError::AGuardPartDoesNotBeginWithItsPredicate);
+                };
+                if name.as_ref() != "predicate" {
+                    return Err(TimedModelError::AGuardPartDoesNotBeginWithItsPredicate);
+                }
+                let (binders, remaining) = match remaining.split_first() {
+                    Some((CheckedTerm::Binding { name, value, .. }, rest))
+                        if name.as_ref() == "binders" =>
+                    {
+                        (reference_list_funded(value, funding)?, rest)
+                    }
+                    _ => (Vec::new(), remaining),
+                };
+                let (quantifier, remaining) = match remaining.split_first() {
+                    Some((CheckedTerm::Binding { name, value, .. }, rest))
+                        if name.as_ref() == "quantifier" =>
+                    {
+                        let quantifier = match literal_text_funded(value, funding)? {
+                            "each" => CheckedGuardQuantifier::Each,
+                            "some" => CheckedGuardQuantifier::Some,
+                            _ => return Err(TimedModelError::AGuardPartHasAnUnknownQuantifier),
+                        };
+                        (Some(quantifier), rest)
+                    }
+                    _ => (None, remaining),
+                };
+                let mut families = Vec::new();
+                let mut counts = Vec::new();
+                let mut children = Vec::new();
+                let constraints = match remaining.split_first() {
+                    Some((CheckedTerm::Binding { name, value, .. }, rest))
+                        if name.as_ref() == "families" =>
+                    {
+                        for family in aggregate_funded(value, funding)? {
+                            funding.work(1)?;
+                            funding.storage(1, std::mem::size_of::<CheckedGuardFamily>())?;
+                            let parts = aggregate_funded(
+                                binding_funded(family, "parts", funding)?,
+                                funding,
+                            )?;
+                            funding.temporary(parts.len() * std::mem::size_of::<Frame<'_>>())?;
+                            funding.work(parts.len() as u128)?;
+                            funding.temporary(parts.len() * std::mem::size_of::<&CheckedTerm>())?;
+                            funding.temporary(std::mem::size_of::<usize>())?;
+                            families.push(CheckedGuardFamily {
+                                domain: reference_funded(
+                                    binding_funded(family, "domain", funding)?,
+                                    funding,
+                                )?,
+                                binders: reference_list_funded(
+                                    binding_funded(family, "binders", funding)?,
+                                    funding,
+                                )?,
+                                quantifier: match literal_text_funded(
+                                    binding_funded(family, "quantifier", funding)?,
+                                    funding,
+                                )? {
+                                    "each" => CheckedGuardQuantifier::Each,
+                                    "some" => CheckedGuardQuantifier::Some,
+                                    _ => {
+                                        return Err(
+                                            TimedModelError::AGuardPartHasAnUnknownQuantifier,
+                                        )
+                                    }
+                                },
+                                parts: Vec::new(),
+                            });
+                            counts.push(parts.len());
+                            children.extend(parts);
+                        }
+                        rest
+                    }
+                    _ => remaining,
+                };
+                if quantifier.is_some() && (binders.is_empty() || constraints.is_empty()) {
+                    return Err(TimedModelError::AFamilyGuardPartNeedsBindersAndConstraints);
+                }
+                let part = CheckedGuardPart {
+                    predicate: reference_funded(value, funding)?,
+                    binders,
+                    quantifier,
+                    families,
+                    constraints: constraints
+                        .iter()
+                        .map(|entry| reference_funded(entry, funding))
+                        .collect::<Result<_, _>>()?,
+                };
+                pending.push(Frame::Finish(part, counts));
+                pending.extend(children.into_iter().rev().map(Frame::Enter));
+            }
+        }
+    }
+    Ok(built)
+}
+
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn project_invariant_funded(
+    node: &CheckedSemanticNodeV2,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<TimeInvariantNode, TimedModelError> {
+    funding.work(1)?;
+    funding.storage(1, std::mem::size_of::<TimeInvariantNode>())?;
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Invariant) {
         return Err(TimedModelError::TimeInvariantReferenceHasWrongForm);
     }
     let body = &node.body;
-    let binders = optional_binding(body, "binders")
-        .map(reference_list)
+    let binders = optional_binding_funded(body, "binders", funding)
+        .map(|entry| reference_list_funded(entry, funding))
         .transpose()?
         .unwrap_or_default();
     Ok(TimeInvariantNode {
-        metadata: TimedNodeMetadata::from_node(node),
-        predicate: reference(binding(body, "predicate")?)?,
+        metadata: funding.metadata(node)?,
+        predicate: reference_funded(binding_funded(body, "predicate", funding)?, funding)?,
         binders,
-        bounds: reference_list(binding(body, "bounds")?)?,
+        bounds: reference_list_funded(binding_funded(body, "bounds", funding)?, funding)?,
     })
 }
 
 // Intake proof: urgency_intake_is_total_and_preserves_both_variants_or_refuses_unknown.
 // No wire kind escapes the UrgencyNode variant conversion.
 #[ix_trace_rs::string_edge]
-fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<UrgencyNode, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn project_urgency_funded(
+    node: &CheckedSemanticNodeV2,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<UrgencyNode, TimedModelError> {
+    funding.work(1)?;
+    funding.storage(1, std::mem::size_of::<UrgencyNode>())?;
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Urgency) {
         return Err(TimedModelError::UrgencyReferenceHasWrongForm);
     }
     let body = &node.body;
-    match literal_text(binding(body, "kind")?)? {
+    match literal_text_funded(binding_funded(body, "kind", funding)?, funding)? {
         "when" => Ok(UrgencyNode::When {
-            metadata: TimedNodeMetadata::from_node(node),
-            predicate: reference(binding(body, "predicate")?)?,
+            metadata: funding.metadata(node)?,
+            predicate: reference_funded(binding_funded(body, "predicate", funding)?, funding)?,
         }),
         "operation" => Ok(UrgencyNode::Operation {
-            metadata: TimedNodeMetadata::from_node(node),
-            model: reference(binding(body, "model")?)?,
-            operation_name: literal_text(binding(body, "operation_name")?)?.to_owned(),
+            metadata: funding.metadata(node)?,
+            model: reference_funded(binding_funded(body, "model", funding)?, funding)?,
+            operation_name: funding.copy_text(literal_text_funded(
+                binding_funded(body, "operation_name", funding)?,
+                funding,
+            )?)?,
         }),
         _ => Err(TimedModelError::UnknownUrgencyKind),
     }
@@ -766,100 +1215,148 @@ fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<UrgencyNode, TimedMod
 // The `kind` word is consumed once into CheckedConstraintTarget and the
 // comparison once into ClockComparison; unknown words refuse.
 #[ix_trace_rs::string_edge]
-fn project_constraint(
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn project_constraint_funded(
     node: &CheckedSemanticNodeV2,
+    funding: &funding::Funding<'_, '_>,
 ) -> Result<ClockConstraintNode, TimedModelError> {
+    funding.work(1)?;
+    funding.storage(1, std::mem::size_of::<ClockConstraintNode>())?;
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Constraint) {
         return Err(TimedModelError::ClockConstraintReferenceHasWrongForm);
     }
     let body = &node.body;
-    let target = match literal_text(binding(body, "kind")?)? {
+    let target = match literal_text_funded(binding_funded(body, "kind", funding)?, funding)? {
         "place" => CheckedConstraintTarget::Place {
-            place: reference(binding(body, "place")?)?,
-            owner: reference(binding(body, "owner")?)?,
-            slots: reference_list(binding(body, "slots")?)?,
+            place: reference_funded(binding_funded(body, "place", funding)?, funding)?,
+            owner: reference_funded(binding_funded(body, "owner", funding)?, funding)?,
+            slots: reference_list_funded(binding_funded(body, "slots", funding)?, funding)?,
         },
         "parameter" => CheckedConstraintTarget::Parameter {
-            operation: reference(binding(body, "operation")?)?,
-            parameter: literal_text(binding(body, "parameter")?)?.to_owned(),
+            operation: reference_funded(binding_funded(body, "operation", funding)?, funding)?,
+            parameter: funding.copy_text(literal_text_funded(
+                binding_funded(body, "parameter", funding)?,
+                funding,
+            )?)?,
         },
         _ => return Err(TimedModelError::UnknownClockConstraintKind),
     };
     Ok(ClockConstraintNode {
-        metadata: TimedNodeMetadata::from_node(node),
+        metadata: funding.metadata(node)?,
         target,
-        comparison: ClockComparison::from_wire(literal_text(binding(body, "comparison")?)?)
-            .ok_or(TimedModelError::UnknownClockComparison)?,
-        bound: normalized_rational(literal_string(binding(body, "bound")?)?)?,
-        bound_type: literal_type(binding(body, "bound")?)?,
+        comparison: ClockComparison::from_wire(literal_text_funded(
+            binding_funded(body, "comparison", funding)?,
+            funding,
+        )?)
+        .ok_or(TimedModelError::UnknownClockComparison)?,
+        bound: normalized_rational_funded(
+            literal_string_funded(binding_funded(body, "bound", funding)?, funding)?,
+            funding,
+        )?,
+        bound_type: literal_type_funded(binding_funded(body, "bound", funding)?, funding)?,
     })
 }
 
-fn referenced_node<'a>(
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn referenced_node_funded<'a>(
     value: &CheckedTerm,
-    nodes: &'a BTreeMap<CheckedNodeId, &'a CheckedSemanticNodeV2>,
+    nodes: &'a [&'a CheckedSemanticNodeV2],
+    funding: &funding::Funding<'_, '_>,
 ) -> Result<&'a CheckedSemanticNodeV2, TimedModelError> {
-    let id = reference(value)?;
-    referenced_node_by_id(&id, nodes)
+    funding.work(1)?;
+    let id = reference_funded(value, funding)?;
+    referenced_node_by_id_funded(&id, nodes, funding)
 }
 
-fn referenced_node_by_id<'a>(
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn referenced_node_by_id_funded<'a>(
     id: &CheckedNodeId,
-    nodes: &'a BTreeMap<CheckedNodeId, &'a CheckedSemanticNodeV2>,
+    nodes: &'a [&'a CheckedSemanticNodeV2],
+    funding: &funding::Funding<'_, '_>,
 ) -> Result<&'a CheckedSemanticNodeV2, TimedModelError> {
-    nodes
-        .get(id)
-        .copied()
-        .ok_or(TimedModelError::AdmittedTimedModelEdgeIsAbsent)
+    funding.work(1)?;
+    for node in nodes.iter().rev() {
+        if funding.compare(&node.node_id, id)? == std::cmp::Ordering::Equal {
+            return Ok(*node);
+        }
+    }
+    Err(TimedModelError::AdmittedTimedModelEdgeIsAbsent)
 }
 
-fn binding<'a>(value: &'a CheckedTerm, name: &str) -> Result<&'a CheckedTerm, TimedModelError> {
-    aggregate(value)?
-        .iter()
-        .find_map(|member| match member {
-            CheckedTerm::Binding {
-                name: member_name,
-                value,
-                ..
-            } if member_name.as_ref() == name => Some(value.as_ref()),
-            _ => None,
-        })
-        .ok_or(TimedModelError::AdmittedTimedModelBindingIsAbsent)
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn binding_funded<'a>(
+    value: &'a CheckedTerm,
+    name: &str,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<&'a CheckedTerm, TimedModelError> {
+    funding.work(1)?;
+    for member in aggregate_funded(value, funding)? {
+        funding.work(1)?;
+        if let CheckedTerm::Binding {
+            name: member_name,
+            value,
+            ..
+        } = member
+        {
+            if funding.text_equal(member_name.as_ref(), name)? {
+                return Ok(value.as_ref());
+            }
+        }
+    }
+    Err(TimedModelError::AdmittedTimedModelBindingIsAbsent)
 }
 
-fn optional_binding<'a>(value: &'a CheckedTerm, name: &str) -> Option<&'a CheckedTerm> {
-    aggregate(value)
-        .ok()?
-        .iter()
-        .find_map(|member| match member {
-            CheckedTerm::Binding {
-                name: member_name,
-                value,
-                ..
-            } if member_name.as_ref() == name => Some(value.as_ref()),
-            _ => None,
-        })
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn optional_binding_funded<'a>(
+    value: &'a CheckedTerm,
+    name: &str,
+    funding: &funding::Funding<'_, '_>,
+) -> Option<&'a CheckedTerm> {
+    binding_funded(value, name, funding).ok()
 }
 
-fn aggregate(value: &CheckedTerm) -> Result<&[CheckedTerm], TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn aggregate_funded<'a>(
+    value: &'a CheckedTerm,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<&'a [CheckedTerm], TimedModelError> {
+    funding.work(1)?;
     match value {
         CheckedTerm::Aggregate { members, .. } => Ok(members),
         _ => Err(TimedModelError::AdmittedTimedModelTermIsNotAnAggregate),
     }
 }
 
-fn reference(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn reference_funded(
+    value: &CheckedTerm,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<CheckedNodeId, TimedModelError> {
+    funding.work(1)?;
     match value {
-        CheckedTerm::Reference { target } => Ok(target.clone()),
+        CheckedTerm::Reference { target } => funding.copy_id(target),
         _ => Err(TimedModelError::AdmittedTimedModelTermIsNotAReference),
     }
 }
 
-fn reference_list(value: &CheckedTerm) -> Result<Vec<CheckedNodeId>, TimedModelError> {
-    aggregate(value)?.iter().map(reference).collect()
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn reference_list_funded(
+    value: &CheckedTerm,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<Vec<CheckedNodeId>, TimedModelError> {
+    funding.work(1)?;
+    aggregate_funded(value, funding)?
+        .iter()
+        .map(|entry| reference_funded(entry, funding))
+        .collect()
 }
 
-fn literal_text(value: &CheckedTerm) -> Result<&str, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn literal_text_funded<'a>(
+    value: &'a CheckedTerm,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<&'a str, TimedModelError> {
+    funding.work(1)?;
     match value {
         CheckedTerm::Literal {
             value_kind: LiteralKind::Text,
@@ -872,7 +1369,12 @@ fn literal_text(value: &CheckedTerm) -> Result<&str, TimedModelError> {
     }
 }
 
-fn literal_string(value: &CheckedTerm) -> Result<&str, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn literal_string_funded<'a>(
+    value: &'a CheckedTerm,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<&'a str, TimedModelError> {
+    funding.work(1)?;
     match value {
         CheckedTerm::Literal { value, .. } => value
             .as_str()
@@ -881,14 +1383,24 @@ fn literal_string(value: &CheckedTerm) -> Result<&str, TimedModelError> {
     }
 }
 
-fn literal_type(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn literal_type_funded(
+    value: &CheckedTerm,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<CheckedNodeId, TimedModelError> {
+    funding.work(1)?;
     match value {
-        CheckedTerm::Literal { type_id, .. } => Ok(type_id.clone()),
+        CheckedTerm::Literal { type_id, .. } => funding.copy_id(type_id),
         _ => Err(TimedModelError::AdmittedTimedModelTermIsNotALiteral),
     }
 }
 
-fn literal_u64(value: &CheckedTerm) -> Result<u64, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn literal_u64_funded(
+    value: &CheckedTerm,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<u64, TimedModelError> {
+    funding.work(1)?;
     match value {
         CheckedTerm::Literal {
             value_kind: LiteralKind::Integer,
@@ -901,7 +1413,13 @@ fn literal_u64(value: &CheckedTerm) -> Result<u64, TimedModelError> {
     }
 }
 
-fn normalized_rational(value: &str) -> Result<String, TimedModelError> {
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn normalized_rational_funded(
+    value: &str,
+    funding: &funding::Funding<'_, '_>,
+) -> Result<String, TimedModelError> {
+    funding.work(value.len() as u128 + 1)?;
+    funding.storage(1, value.len().saturating_mul(4))?;
     let (numerator, denominator) = value.split_once('/').unwrap_or((value, "1"));
     let numerator =
         Integer::from_str(numerator).map_err(|_| TimedModelError::RationalNumeratorIsMalformed)?;
@@ -916,15 +1434,102 @@ fn normalized_rational(value: &str) -> Result<String, TimedModelError> {
     ))
 }
 
-fn find_literal_type(
-    nodes: &BTreeMap<CheckedNodeId, &CheckedSemanticNodeV2>,
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
+fn find_literal_type_funded(
+    nodes: &[&CheckedSemanticNodeV2],
     kind: &str,
+    funding: &funding::Funding<'_, '_>,
 ) -> Option<CheckedNodeId> {
-    nodes
-        .values()
-        .find_map(|node| crate::term_scan::first_literal_type(&node.body, kind))
+    for node in nodes {
+        if funding.work(1).is_err() {
+            return None;
+        }
+        let mut pending = vec![&node.body];
+        while let Some(term) = pending.pop() {
+            if funding.work(1).is_err() {
+                return None;
+            }
+            match term {
+                CheckedTerm::Literal {
+                    type_id,
+                    value_kind,
+                    ..
+                } if matches!(
+                    (value_kind, kind),
+                    (LiteralKind::Text, "text") | (LiteralKind::Integer, "integer")
+                ) =>
+                {
+                    return funding.copy_id(type_id).ok()
+                }
+                CheckedTerm::Aggregate { members, .. } => {
+                    for child in members.iter().rev() {
+                        if funding
+                            .temporary(std::mem::size_of::<&CheckedTerm>())
+                            .is_err()
+                        {
+                            return None;
+                        }
+                        pending.push(child);
+                    }
+                }
+                CheckedTerm::Binding { value, .. } => {
+                    if funding
+                        .temporary(std::mem::size_of::<&CheckedTerm>())
+                        .is_err()
+                    {
+                        return None;
+                    }
+                    pending.push(value);
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
+fn project_place(node: &CheckedSemanticNodeV2) -> Result<CheckedClockPlace, TimedModelError> {
+    project_place_funded(node, &funding::Funding::unfunded())
+}
+
+fn project_source(node: &CheckedSemanticNodeV2) -> Result<CheckedTimeSource, TimedModelError> {
+    project_source_funded(node, &funding::Funding::unfunded())
+}
+
+fn project_reset(node: &CheckedSemanticNodeV2) -> Result<ClockResetNode, TimedModelError> {
+    project_reset_funded(node, &funding::Funding::unfunded())
+}
+
+fn project_constraint(
+    node: &CheckedSemanticNodeV2,
+) -> Result<ClockConstraintNode, TimedModelError> {
+    project_constraint_funded(node, &funding::Funding::unfunded())
+}
+
+fn project_path_step(value: &CheckedTerm) -> Result<ClockPathStep, TimedModelError> {
+    project_path_step_funded(value, &funding::Funding::unfunded())
+}
+
+fn project_urgency(node: &CheckedSemanticNodeV2) -> Result<UrgencyNode, TimedModelError> {
+    project_urgency_funded(node, &funding::Funding::unfunded())
+}
+
+fn aggregate(value: &CheckedTerm) -> Result<&[CheckedTerm], TimedModelError> {
+    aggregate_funded(value, &funding::Funding::unfunded())
+}
+
+fn literal_type(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
+    literal_type_funded(value, &funding::Funding::unfunded())
+}
+
+#[cfg(test)]
+fn reference(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
+    reference_funded(value, &funding::Funding::unfunded())
+}
+
+fn binding<'a>(value: &'a CheckedTerm, name: &str) -> Result<&'a CheckedTerm, TimedModelError> {
+    binding_funded(value, name, &funding::Funding::unfunded())
+}
 #[cfg(test)]
 mod intake_proofs {
     use super::*;

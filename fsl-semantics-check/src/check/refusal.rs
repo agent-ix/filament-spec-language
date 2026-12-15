@@ -1500,18 +1500,25 @@ pub enum TemporalCause {
         /// The second declaration's span.
         span: Span,
     },
-    /// FR-230: a `time` declaration names no admitted model alias.
+    /// FR-230: a `time` declaration names no admitted model or member.
     MissingTimedModel {
-        /// The alias as written.
+        /// The missing segment as written.
         name: String,
-        /// The alias name's span.
+        /// The missing segment's span.
+        span: Span,
+    },
+    /// FR-230: the member is not an object of the selected model.
+    InvalidTimeOwner {
+        /// The owner as written.
+        name: String,
+        /// The owner's span.
         span: Span,
     },
     /// FR-230: a `time` declaration names more than one semantic model node.
     AmbiguousTimedModel {
-        /// The alias as written.
+        /// The ambiguous segment as written.
         name: String,
-        /// The alias name's span.
+        /// The ambiguous segment's span.
         span: Span,
     },
     /// FR-230: `urgent when` has no timed model to bind its predicate.
@@ -2320,6 +2327,7 @@ impl TemporalCause {
 
     /// The refusal's own span (FR-096: read directly, not through a
     /// `Location`'s path).
+    #[implements("FR-230-AC-74")]
     pub fn span(&self) -> Span {
         match self.head() {
             Self::Multiple { causes } => causes
@@ -2328,6 +2336,7 @@ impl TemporalCause {
             Self::TimedFacetRequired { span, .. }
             | Self::DuplicateTimeSource { span, .. }
             | Self::MissingTimedModel { span, .. }
+            | Self::InvalidTimeOwner { span, .. }
             | Self::AmbiguousTimedModel { span, .. }
             | Self::UrgencyWithoutTimeSource { span }
             | Self::TimeInvariantWithoutTimeSource { span }
@@ -2406,6 +2415,7 @@ impl TemporalCause {
     }
 
     /// This cause's catalog code.
+    #[implements("FR-230-AC-74")]
     pub fn code(&self) -> Code {
         match self.head() {
             Self::Multiple { causes } => causes
@@ -2418,6 +2428,7 @@ impl TemporalCause {
             Self::AggregateProfileUnsupported { .. } => Code::UnsupportedConstruct,
             Self::DuplicateTimeSource { .. } => Code::InvalidTimedModel,
             Self::MissingTimedModel { .. } => Code::MissingDeclaration,
+            Self::InvalidTimeOwner { .. } => Code::IllTyped,
             Self::AmbiguousTimedModel { .. } => Code::AmbiguousDeclaration,
             Self::UrgencyWithoutTimeSource { .. }
             | Self::TimeInvariantWithoutTimeSource { .. }
@@ -2502,12 +2513,14 @@ impl TemporalCause {
     }
 
     /// This cause's catalog tag.
+    #[implements("FR-230-AC-74")]
     pub fn tag(&self) -> &'static str {
         match self.head() {
             Self::Multiple { causes } => causes.first().map_or("invalid-value", TemporalCause::tag),
             Self::TimedFacetRequired { .. } => "declaration-form",
             Self::DuplicateTimeSource { .. } => "duplicate-time-source",
             Self::MissingTimedModel { .. } => "missing-name",
+            Self::InvalidTimeOwner { .. } => "type-mismatch",
             Self::AmbiguousTimedModel { .. } => "ambiguous-name",
             Self::UrgencyWithoutTimeSource { .. }
             | Self::TimeInvariantWithoutTimeSource { .. }
@@ -2874,7 +2887,9 @@ impl TryFrom<Setting> for CheckingLimitKind {
             Setting::S3RationalBits => Ok(Self::RationalBits),
             Setting::S3DecimalLiteralScale => Ok(Self::DecimalLiteralScale),
             Setting::S3DecimalLiteralScaleTotal => Ok(Self::DecimalLiteralScaleTotal),
-            Setting::S1InputBytes
+            Setting::ExtractionSourceBytes
+            | Setting::ExtractionLines
+            | Setting::S1InputBytes
             | Setting::S1Tokens
             | Setting::S1Nodes
             | Setting::S1WorkUnits

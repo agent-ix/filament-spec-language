@@ -15,6 +15,8 @@ pub(crate) type ClockPlaces = BTreeMap<CheckedNodeId, Result<CheckedClockPlace, 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{}", self.invariant())]
 pub enum TimedModelError {
+    /// A funded read stopped; its outer entry returns the original typed failure.
+    PreparationStopped,
     /// Clock place reference has wrong form.
     ClockPlaceReferenceHasWrongForm,
     /// Timed source reference has wrong form.
@@ -86,6 +88,7 @@ impl TimedModelError {
     #[must_use]
     pub const fn invariant(self) -> &'static str {
         match self {
+            Self::PreparationStopped => "timed projection preparation stopped",
             Self::ClockPlaceReferenceHasWrongForm => "clock place reference has wrong form",
             Self::TimedSourceReferenceHasWrongForm => "timed source reference has wrong form",
             Self::UnknownTimedSourceKind => "unknown timed source kind",

@@ -4722,12 +4722,14 @@ pub enum TimeSourceSyntax {
     },
 }
 
-/// `time Model (dense | tick O period p) unit u;` (FR-393). S2 checks
+/// `time Model[::Owner] (dense | tick O period p) unit u;` (FR-393). S2 checks
 /// neither uniqueness nor the unit's dimension (FR-230).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TimeSourceForm {
     /// The model alias the declaration names.
     pub model: DeclaredName,
+    /// The explicit object-type member, separately spanned for S3.
+    pub owner: Option<DeclaredName>,
     /// The time source.
     pub source: TimeSourceSyntax,
     /// The unit's qualified name.

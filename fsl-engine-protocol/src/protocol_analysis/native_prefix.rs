@@ -27,6 +27,7 @@ struct ProducerPosition<M: MemoryModel> {
 enum ProducerProtocolStepMismatch {
     Transition,
     SendRecord,
+    RecoverySummary,
     PostState,
 }
 
@@ -39,6 +40,7 @@ enum ProducerProtocolStepMismatch {
     clippy::too_many_arguments,
     reason = "a native successor, its supplied-member mismatch, or the caller's typed refusal"
 )]
+#[implements("FR-217-AC-12")]
 fn matching_producer_protocol_successor<M: MemoryModel, E, W>(
     step: &ProtocolWireStep,
     successors: impl IntoIterator<Item = (ProtocolTransition, ProtocolState<M>)>,
@@ -73,6 +75,9 @@ fn matching_producer_protocol_successor<M: MemoryModel, E, W>(
         };
         if !same_record {
             continue;
+        }
+        if transition.finished_recovery_summary() != step.recovery_summary() {
+            return Ok(Err(ProducerProtocolStepMismatch::RecoverySummary));
         }
         named_record = true;
         let key = state_key(&next)?;
@@ -316,6 +321,38 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
                 self.scope.cancel,
             ))?;
         self.scope.same_wire(&written, supplied).map(Some)
+    }
+
+    /// Compare the matched step's canonical FR-822 recommendation, in its
+    /// written wire spelling, with a supplied record. `None` when the step
+    /// recommends nothing.
+    #[implements("FSpec-FR-737-AC-16")]
+    pub fn recommendation_matches(
+        &self,
+        step: usize,
+        supplied: &Json,
+    ) -> Result<Option<bool>, NativeProtocolPrefixRefusal> {
+        self.scope.work(1)?;
+        let Some(transition) = self.transitions.get(step) else {
+            return Ok(None);
+        };
+        let Some(document) = transition
+            .recommendation_document()
+            .map_err(|_| NativeProtocolPrefixRefusal::Fault("canonical recommendation writer"))?
+        else {
+            return Ok(None);
+        };
+        self.scope.work(document.len().saturating_add(1))?;
+        let text = std::str::from_utf8(&document)
+            .map_err(|_| NativeProtocolPrefixRefusal::Fault("canonical recommendation is UTF-8"))?;
+        let written = fsl_replay_base::shared_wire::typed_value_wire(text)
+            .map_err(|_| NativeProtocolPrefixRefusal::Fault("written recommendation identities"))?;
+        let bytes = filament_canonical::to_vec(
+            &written,
+            filament_canonical::Limits::new(self.scope.original.1.input_bytes),
+        )
+        .map_err(|_| NativeProtocolPrefixRefusal::Fault("canonical written recommendation"))?;
+        self.scope.same_wire(&bytes, supplied).map(Some)
     }
 
     /// Admit JSON ownership at the producer boundary before its authentic owner moves it.
@@ -952,6 +989,7 @@ impl filament_canonical::Reservation for ProducerNativeProtocolPrefixReservation
 /// Returns the exact original ownership, representation, resource or typed
 /// cancellation refusal before exposing any checkpoint view.
 #[implements("FR-895-AC-54", "FR-895-AC-56", "FR-895-AC-57")]
+#[implements("FR-217-AC-12")]
 pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1088,6 +1126,9 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
                         }
                         ProducerProtocolStepMismatch::SendRecord => {
                             NativeProtocolPrefixMember::SendRecord
+                        }
+                        ProducerProtocolStepMismatch::RecoverySummary => {
+                            NativeProtocolPrefixMember::RecoverySummary
                         }
                         ProducerProtocolStepMismatch::PostState => {
                             NativeProtocolPrefixMember::PostState

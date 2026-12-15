@@ -33,7 +33,7 @@ pub(super) fn document() -> Vec<u8> {
     person["displayName"] = json!("Person");
     person["supertypes"] = json!([]);
     let mut friend = relationship("friend", "source-to-target", "friend", "friendOf");
-    friend["identity"] = json!("ix://acme/orders/relationship/Person-friend");
+    friend["identity"] = json!("ix://acme/orders/relationship/Person-friend-Person");
     friend["sourceEnd"]["type"] = json!("ix://acme/orders/Person");
     friend["targetEnd"]["type"] = json!("ix://acme/orders/Person");
     person["relationships"] = json!([friend]);
@@ -157,7 +157,7 @@ pub(super) fn assert_population_node(wire: &Value, population: &Value, maximum: 
 fn a_bounded_walked_population_is_linked_as_one_anonymous_node() {
     let lowered = lower(&format!("{BOUND}\n{NO_LOOP}"));
     let wire = &lowered.wire;
-    let relation = model_node(wire, "relationship/Order-next");
+    let relation = model_node(wire, "relationship/Order-next-Order");
     let populations = population_nodes(wire);
     let [population] = populations.as_slice() else {
         panic!("one population node");
@@ -206,7 +206,7 @@ fn a_zero_bound_emits_the_node_with_max_zero() {
 #[test]
 fn an_unbounded_walked_population_keeps_its_member_and_node_identity() {
     let unbounded = lower(NO_LOOP);
-    let relation = model_node(&unbounded.wire, "relationship/Order-next");
+    let relation = model_node(&unbounded.wire, "relationship/Order-next-Order");
     assert_eq!(
         member(&unbounded),
         &json!({

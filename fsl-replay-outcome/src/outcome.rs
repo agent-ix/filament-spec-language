@@ -1496,6 +1496,9 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     /// clause run; absent on every item not built from a clause run.
     #[serde(skip_serializing_if = "Option::is_none")]
     axes: Option<OutcomeAxes>,
+    /// The same settled native owner, shared without copying its ledger.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    correction: Option<ClauseCorrectionOutput>,
     /// The FR-990 per-obligation, closure and global conformance result.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     protocol_conformance: Option<ProtocolConformanceOutput>,
@@ -1503,6 +1506,41 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     shared_recording_output: Option<SharedRecordingOutput>,
     #[serde(serialize_with = "category_str")]
     category: Category,
+}
+
+#[derive(Debug)]
+struct ClauseCorrectionOutput(std::sync::Arc<fsl_replay_clause::spine::clause::CorrectionRecord>);
+
+impl Serialize for ClauseCorrectionOutput {
+    #[implements("FR-286-AC-46")]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let record = &self.0;
+        let mut item = serializer.serialize_struct("ClauseCorrection", 5)?;
+        item.serialize_field("result_identity", &record.result_identity)?;
+        item.serialize_field("input_identity", &record.input_identity)?;
+        item.serialize_field("relation", &ClauseRelationOutput(&record.relation))?;
+        item.serialize_field("lineage", &record.lineage)?;
+        item.serialize_field("evidence_ledger", &record.ledger)?;
+        item.end()
+    }
+}
+
+struct ClauseRelationOutput<'a>(&'a fsl_replay_spine::spine::evidence_ledger::RunRelation);
+
+impl Serialize for ClauseRelationOutput<'_> {
+    #[implements("FR-286-AC-46")]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        match self.0.predecessor() {
+            None => serializer.serialize_str(self.0.kind()),
+            Some(previous) => {
+                let mut relation = serializer.serialize_map(Some(1))?;
+                relation.serialize_entry(self.0.kind(), previous)?;
+                relation.end()
+            }
+        }
+    }
 }
 
 /// The settlement member of a terminal outcome item's `record` envelope.
@@ -1751,6 +1789,7 @@ impl<D> OutcomeItem<D> {
             min_count,
             clause,
             axes,
+            correction,
             protocol_conformance,
             shared_recording_output,
             category,
@@ -1784,6 +1823,7 @@ impl<D> OutcomeItem<D> {
                 min_count,
                 clause,
                 axes,
+                correction,
                 protocol_conformance,
                 shared_recording_output,
                 category,
@@ -1819,6 +1859,7 @@ impl<D> OutcomeItem<D> {
                         min_count,
                         clause,
                         axes,
+                        correction,
                         protocol_conformance,
                         shared_recording_output,
                         category,
@@ -4157,6 +4198,7 @@ impl OutcomeItem {
             min_count: None,
             clause: None,
             axes: None,
+            correction: None,
             protocol_conformance: None,
             shared_recording_output: None,
             category,
@@ -4446,6 +4488,7 @@ impl OutcomeItem {
             min_count: None,
             clause: None,
             axes: None,
+            correction: None,
             protocol_conformance: None,
             shared_recording_output: Some(row),
             category,
@@ -4614,6 +4657,7 @@ impl OutcomeItem {
             min_count: None,
             clause: None,
             axes: None,
+            correction: None,
             protocol_conformance: None,
             shared_recording_output: None,
             category: Category::Violation,
@@ -4636,6 +4680,7 @@ impl OutcomeItem {
     /// [`ClauseRunNotAnItem`] for an internal failure (an evaluator fault
     /// fails the whole request) and for the category inconclusive, which no
     /// clause run settles.
+    #[implements("FR-286-AC-46")]
     pub fn from_clause_run(
         request_index: RequestIndex,
         clause: &str,
@@ -4686,6 +4731,14 @@ impl OutcomeItem {
             limit_reached: None,
             clause: Some(clause.to_owned()),
             axes: Some(report.axes()),
+            correction: report.finite_window.as_ref().and_then(|window| {
+                use fsl_replay_clause::spine::clause::FiniteWindowReportView;
+                let record = match window {
+                    FiniteWindowReportView::Owned(window) => window.correction.as_ref(),
+                    FiniteWindowReportView::Shared(window) => window.correction.as_ref(),
+                };
+                record.map(|record| ClauseCorrectionOutput(std::sync::Arc::clone(record)))
+            }),
             protocol_conformance: None,
             shared_recording_output: None,
             category,
@@ -6116,16 +6169,37 @@ impl OutcomeDocument {
 
     /// The document of a native-fence check that failed as a whole, before or
     /// instead of reporting any fence: extraction refusal, a limit, cancellation
-    /// or an internal fault. It carries no items.
+    /// or an internal fault. It carries no items. FR-030's original byte or
+    /// line limit is reached by the extraction preflight over the source
+    /// bytes, so it settles incomplete at S0 with its typed cause.
     #[cfg(feature = "filament-extraction")]
+    #[implements("FR-662-AC-4", "FR-255-AC-1")]
     pub fn from_native_fence_failure(
         failure: &StageFailure<fsl_replay_base::outcome::front_end_values::FenceCheckCause>,
     ) -> Self {
-        let refused = |cause: &fsl_replay_base::outcome::front_end_values::FenceCheckCause| {
-            let fsl_replay_base::outcome::front_end_values::FenceCheckCause::Extraction(diagnostic) =
-                cause;
-            Self::new(Operation::Check, None, cause.code().category()).with_diagnostics(vec![
-                OutcomeDiagnostic::new(None, cause.code().as_str(), None, diagnostic.to_string()),
+        use fsl_replay_base::outcome::front_end_values::FenceCheckCause;
+        let refused = |cause: &FenceCheckCause| {
+            let last_stage = match cause {
+                FenceCheckCause::Extraction(_) => None,
+                FenceCheckCause::OriginalLimit(_) => Some(OutcomeStage::S0),
+            };
+            let details = match cause {
+                FenceCheckCause::Extraction(_) => None,
+                FenceCheckCause::OriginalLimit(limit) => limit.catalog_fields().map(|fields| {
+                    fields
+                        .into_iter()
+                        .map(|(name, value)| (name.to_owned(), serde_json::Value::String(value)))
+                        .collect()
+                }),
+            };
+            Self::new(Operation::Check, last_stage, cause.code().category()).with_diagnostics(vec![
+                OutcomeDiagnostic::new(
+                    cause.cause(),
+                    cause.code().as_str(),
+                    None,
+                    cause.to_string(),
+                )
+                .with_details(details),
             ])
         };
         match failure {
@@ -6274,6 +6348,7 @@ impl OutcomeDocument {
     ///
     /// [`ClauseRunNotAnItem`] for the first run that is an evaluator fault or
     /// inconclusive: the request fails as a whole (FR-283).
+    #[implements("FR-286-AC-46")]
     pub fn from_clause_runs<'a>(
         last_stage: Option<OutcomeStage>,
         runs: impl IntoIterator<Item = (&'a str, &'a ClauseRunReport)>,
@@ -6865,7 +6940,7 @@ impl OutcomeDocument {
         document
     }
 
-    #[implements("FR-404-AC-11")]
+    #[implements("FR-404-AC-11", "FR-286-AC-45")]
     fn run_refusal_document(operation: Operation, refusal: &RunRefusal) -> Self {
         match refusal {
             RunRefusal::RelationshipRequest { .. } => {
@@ -6970,16 +7045,17 @@ impl OutcomeDocument {
                     refusal.to_string(),
                 )])
             }
-            RunRefusal::Unsupported(entry) => {
-                Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
-                    vec![OutcomeDiagnostic::new(
-                        Some(entry.catalog_code().cause()),
-                        refusal.code().as_str(),
-                        None,
-                        refusal.to_string(),
-                    )],
-                )
-            }
+            RunRefusal::Unsupported(_) | RunRefusal::PrepareLimit(_) => Self::new(
+                operation,
+                refusal.stage().map(|_| OutcomeStage::S6a),
+                refusal.category(),
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                refusal.execution_cause(),
+                refusal.code().as_str(),
+                None,
+                refusal.to_string(),
+            )]),
             RunRefusal::SourceNotSupplied { .. } => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
@@ -7020,7 +7096,6 @@ impl OutcomeDocument {
             | RunRefusal::WrongValueKind { .. }
             | RunRefusal::Admission { .. }
             | RunRefusal::Storage { .. }
-            | RunRefusal::PrepareLimit(_)
             | RunRefusal::DanglingReference { .. } => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
@@ -10941,7 +11016,7 @@ mod tests {
     }
 
     /// FR-286-AC-6: `from_run` over each arm of `spine::run`'s result.
-    #[trace("TC-770", "FR-286-AC-6")]
+    #[trace("TC-770", "FR-286-AC-6", "FR-286-AC-45")]
     #[test]
     fn from_run_documents_every_arm() {
         // Completed: the call's document.
@@ -11036,13 +11111,13 @@ mod tests {
 
         // A driver's unbuilt engine: `unimplemented_capability`, not
         // `unsupported_construct`, unsupported, no stage, exit 21.
-        let driver = OutcomeDocument::new(Operation::Execute, None, Category::Unsupported)
-            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                None,
-                Code::UnimplementedCapability.as_str(),
-                None,
-                "the AOT engine is not built",
-            )]);
+        let driver = OutcomeDocument::from_run_refusal(
+            Operation::Execute,
+            &RunRefusal::Unsupported(filament_eval::UnsupportedEntry {
+                backend: filament_eval::ExecutionBackendChoice::Aot,
+                cause: filament_eval::UnsupportedCause::NotSupplied,
+            }),
+        );
         assert_eq!(
             Code::UnimplementedCapability.category(),
             Category::Unsupported
@@ -11052,6 +11127,145 @@ mod tests {
         assert_eq!(driver.category(), Category::Unsupported);
         assert_eq!(driver.last_stage(), None);
         assert_eq!(driver.diagnostics()[0].code(), "unimplemented_capability");
+        assert_eq!(
+            driver.diagnostics()[0].cause(),
+            Some("backend-not-supplied")
+        );
+        assert_eq!(
+            diagnostic_values_of(&driver)[0]["details"],
+            json!({"backend":"aot"})
+        );
+    }
+
+    fn execution_stop(refusal: RunRefusal, exit: u8, stage: Option<OutcomeStage>) -> Value {
+        let document = OutcomeDocument::from_run_refusal(Operation::Execute, &refusal);
+        assert_eq!(document.category().exit_code(), exit);
+        assert_eq!(document.last_stage(), stage);
+        assert!(!document.has_result());
+        let diagnostics = diagnostic_values_of(&document);
+        assert_eq!(diagnostics.as_array().unwrap().len(), 1);
+        assert_eq!(diagnostics[0]["locus"], Value::Null);
+        let mut wire = json!({
+            "format": OUTCOME_FORMAT, "operation": document.operation(),
+            "last_stage": document.last_stage(), "category": document.category().as_str(),
+            "items": item_values_of(&document), "diagnostics": diagnostics,
+            "result": result_value_of(&document), "artifacts": [],
+        });
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).unwrap();
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .unwrap();
+        assert!(schema.is_valid(&wire), "{wire}");
+        if diagnostics[0]["details"].get("backend").is_some() {
+            wire["diagnostics"][0]["details"]["requested"] = json!("5");
+            assert!(!schema.is_valid(&wire), "{wire}");
+            wire["diagnostics"][0]["details"] = Value::Null;
+            assert!(!schema.is_valid(&wire), "{wire}");
+        }
+        diagnostics[0].clone()
+    }
+
+    #[trace("FR-286-AC-45")]
+    #[test]
+    fn execution_stop_keeps_the_selected_construct_or_host_resource() {
+        use filament_eval::{
+            EnvironmentRefusal, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,
+            UntranslatableConstruct,
+        };
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+        let unsupported = |cause| {
+            execution_stop(
+                RunRefusal::Unsupported(UnsupportedEntry {
+                    backend: ExecutionBackendChoice::Jit,
+                    cause,
+                }),
+                21,
+                Some(OutcomeStage::S6a),
+            )
+        };
+        let missing = execution_stop(
+            RunRefusal::Unsupported(UnsupportedEntry {
+                backend: ExecutionBackendChoice::Jit,
+                cause: UnsupportedCause::NotSupplied,
+            }),
+            21,
+            None,
+        );
+        assert_eq!(missing["details"], json!({"backend":"jit"}));
+        let entry = unsupported(UnsupportedCause::Untranslatable {
+            construct: UntranslatableConstruct::ExpressionForm("only".into()),
+            location: ExpressionLocation::at(
+                ExpressionOwner::Body {
+                    function: "select".into(),
+                    index: 3,
+                },
+                &[1, 0],
+            ),
+        });
+        assert_eq!(entry["code"], "unimplemented_capability");
+        assert_eq!(entry["cause"], "untranslatable-entry");
+        assert_eq!(
+            entry["details"],
+            json!({
+                "backend": "jit", "construct": "expression-form", "construct_name": "only",
+                "location": {"declaration": {"kind":"body","function":"select","index":3}, "path":[1,0]},
+            })
+        );
+        let host = unsupported(UnsupportedCause::EnvironmentRefused(
+            EnvironmentRefusal::ExecutableMemoryRefused,
+        ));
+        assert_eq!(host["code"], "environment_refused");
+        assert_eq!(host["cause"], "environment-refused");
+        assert_eq!(
+            host["details"],
+            json!({"backend":"jit","resource":"executable-memory"})
+        );
+    }
+
+    #[trace("FR-286-AC-45")]
+    #[test]
+    fn execution_stop_keeps_preparation_limits_and_cancellation_distinct() {
+        use filament_eval::{PrepareLimitReached, PrepareSetting};
+        for (setting, name, cause) in [
+            (
+                PrepareSetting::CompileWorkUnits,
+                "prepare.compile_work_units",
+                "work-budget-exceeded",
+            ),
+            (
+                PrepareSetting::CodeBytes,
+                "prepare.code_bytes",
+                "input-bytes-exceeded",
+            ),
+        ] {
+            let diagnostic = execution_stop(
+                RunRefusal::PrepareLimit(PrepareLimitReached {
+                    setting,
+                    bound: 7,
+                    actual: 12,
+                }),
+                22,
+                Some(OutcomeStage::S6a),
+            );
+            assert_eq!(diagnostic["code"], "stage_limit_exceeded");
+            assert_eq!(diagnostic["cause"], cause);
+            assert_eq!(
+                diagnostic["details"],
+                json!({
+                    "kind": cause, "setting": name, "bound":"7", "actual":"12",
+                })
+            );
+        }
+        for (source, cause) in [
+            (CancelCause::Requested, "requested"),
+            (CancelCause::Deadline, "deadline"),
+        ] {
+            let diagnostic = execution_stop(RunRefusal::Cancelled(source), 22, None);
+            assert_eq!(diagnostic["code"], "cancelled");
+            assert_eq!(diagnostic["cause"], cause);
+            assert_eq!(diagnostic["details"], Value::Null);
+        }
     }
 
     /// FR-663 (TC-1746): the pointer of a snapshot refusal is its
@@ -11237,3 +11451,6 @@ mod shared_recording_publication_tests;
 
 #[cfg(test)]
 mod record_wire_tests;
+
+#[cfg(test)]
+mod correction_projection_tests;

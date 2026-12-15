@@ -235,6 +235,8 @@ pub enum Code {
     /// Distinct from [`Self::UnsupportedConstruct`], a source form the
     /// selected profile prohibits. Category unsupported, exit 21.
     UnimplementedCapability,
+    /// A built backend can translate the entry but the host denied a required resource.
+    EnvironmentRefused,
     /// FSpec FR-405, FR-407: a random parameter, reward, workload or
     /// `probabilistic` claim that breaks the rule its cause names.
     InvalidProbabilisticModel,
@@ -300,6 +302,7 @@ impl Code {
             Self::StageLimitExceeded => "stage_limit_exceeded",
             Self::NoncanonicalWire => "noncanonical_wire",
             Self::UnimplementedCapability => "unimplemented_capability",
+            Self::EnvironmentRefused => "environment_refused",
             Self::InvalidProbabilisticModel => "invalid_probabilistic_model",
             Self::InvalidTimedModel => "invalid_timed_model",
             Self::RunTokenExhausted => "run-token-exhausted",
@@ -360,6 +363,7 @@ impl Code {
             Self::StageLimitExceeded,
             Self::NoncanonicalWire,
             Self::UnimplementedCapability,
+            Self::EnvironmentRefused,
             Self::InvalidProbabilisticModel,
             Self::InvalidTimedModel,
             Self::RunTokenExhausted,
@@ -388,10 +392,8 @@ impl Code {
         )
     }
 
-    /// Whether this code records a well-formed request naming a real,
-    /// catalogued capability this build does not implement, rather than
-    /// input that is itself invalid. FR-301's contract reports these as
-    /// unsupported (21), distinct from invalid or refused input (20).
+    /// A valid request that this build or host cannot execute exits 21.
+    #[implements("FR-286-AC-45")]
     pub fn is_unsupported(self) -> bool {
         matches!(
             self,
@@ -399,6 +401,7 @@ impl Code {
                 | Self::UnsupportedConstruct
                 | Self::UnknownRequiredFeature
                 | Self::UnimplementedCapability
+                | Self::EnvironmentRefused
         )
     }
 
@@ -841,7 +844,7 @@ pub fn category_of(code: &CatalogCode) -> Option<Category> {
 /// category per code. It is [`category_of`] except that every code
 /// [`Code::is_unsupported`] names (`unsupported_construct`,
 /// `unsupported_projection`, `unknown_required_feature`,
-/// `unimplemented_capability`), which the refusal-record map files under
+/// `unimplemented_capability`, `environment_refused`), which the refusal-record map files under
 /// `Refusal` or not at all, is `Unsupported` (exit 21), and that
 /// `resource_exhausted`, which it also files under `Refusal`, is `Incomplete`
 /// (exit 22): a reached limit or budget is incomplete under FR-285. Both are

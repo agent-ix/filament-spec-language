@@ -1037,6 +1037,7 @@ pub struct ProtocolWireStep {
     pub(crate) pointer: String,
     pub(crate) transition: Json,
     pub(crate) send_record: Option<Json>,
+    pub(crate) recovery_summary: Option<Json>,
     pub(crate) post_state: fsl_eval::simulation::StateKey,
 }
 
@@ -1046,15 +1047,18 @@ pub struct ProtocolStepMembers {
     pub pointer: String,
     pub transition: Json,
     pub send_record: Option<Json>,
+    pub recovery_summary: Option<Json>,
     pub post_state: fsl_eval::simulation::StateKey,
 }
 
 impl From<ProtocolStepMembers> for ProtocolWireStep {
+    #[implements("FR-217-AC-12")]
     fn from(members: ProtocolStepMembers) -> Self {
         Self {
             pointer: members.pointer,
             transition: members.transition,
             send_record: members.send_record,
+            recovery_summary: members.recovery_summary,
             post_state: members.post_state,
         }
     }
@@ -1074,6 +1078,12 @@ impl ProtocolWireStep {
     /// The optional send record as written; a present null remains present.
     pub fn send_record(&self) -> Option<&Json> {
         self.send_record.as_ref()
+    }
+
+    /// The supplied recovery fact of a finish, pending comparison with the native step.
+    #[implements("FR-217-AC-12")]
+    pub fn recovery_summary(&self) -> Option<&str> {
+        self.recovery_summary.as_ref().and_then(Json::as_str)
     }
 
     /// The decoded claimed post-state key, for comparison by the native owner.
@@ -1266,7 +1276,8 @@ pub fn read_protocol_counterexample(
 /// Read one closed native protocol-step wrapper's shape.
 ///
 /// The wrapper requires `transition` and `post_state` and permits only the
-/// optional `send_record`. The transition must be an object of alphabet
+/// optional `send_record` and a finish's required `recovery_summary`.
+/// The transition must be an object of alphabet
 /// `protocol-transition`; its remaining raw members are retained for the
 /// native successor matcher. The post-state key uses the existing state-locus
 /// reader. This function neither decodes a `ProtocolTransition` nor verifies
@@ -1282,6 +1293,7 @@ pub fn read_protocol_counterexample(
 /// [`TemporalCounterexampleReadRefusal`] preserves the existing member cause
 /// and pointer, or the foreign transition alphabet's `/transition/type` pointer.
 #[implements("FR-217-AC-11")]
+#[implements("FR-217-AC-12")]
 pub fn read_protocol_step(
     value: &Json,
     pointer: &str,
@@ -1292,6 +1304,7 @@ pub fn read_protocol_step(
         pointer: pointer.to_owned(),
         transition: required(value, "transition", pointer)?.clone(),
         send_record: value.get("send_record").cloned(),
+        recovery_summary: value.get("recovery_summary").cloned(),
         post_state,
     })
 }
@@ -1303,6 +1316,7 @@ pub fn read_protocol_step(
 ///
 /// # Errors
 /// Preserves the same structural cause and pointer as [`read_protocol_step`].
+#[implements("FR-217-AC-12")]
 pub fn read_protocol_step_owned(
     mut value: Json,
     pointer: String,
@@ -1320,6 +1334,7 @@ pub fn read_protocol_step_owned(
         pointer,
         transition,
         send_record,
+        recovery_summary: map.remove("recovery_summary"),
         post_state,
     })
 }
@@ -1329,6 +1344,7 @@ pub fn read_protocol_step_owned(
 /// The wrapper and state-locus parsers retain their shared wire rules; the
 /// caller supplies the authentic work, allocation and diagnostic owners.
 #[implements("FR-217-AC-11", "FR-895-AC-56", "FR-895-AC-57")]
+#[implements("FR-217-AC-12")]
 pub fn read_protocol_step_owned_with_budget<
     E: From<TemporalCounterexampleReadRefusal> + From<fsl_eval::simulation::model::ModelKeyError>,
 >(
@@ -1387,13 +1403,41 @@ pub fn read_protocol_step_owned_with_budget<
         ),
     )?;
     let send_record = map.remove("send_record");
+    work(17usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
+    let recovery_summary = map.remove("recovery_summary");
     poll()?;
     Ok(ProtocolWireStep {
         pointer,
         transition,
         send_record,
+        recovery_summary,
         post_state,
     })
+}
+
+/// FR-433 places the finished instance's pre-state summary on the step alone.
+/// The native successor check establishes that its value is true of that instance.
+///
+/// # Errors
+/// Returns the structural defect of a missing, misplaced or malformed summary.
+#[doc(hidden)]
+#[ix_trace_rs::string_edge]
+#[implements("FR-217-AC-12", "FR-941-AC-9")]
+pub fn finish_summary<'a>(
+    transition: &Json,
+    summary: Option<&'a Json>,
+) -> Result<Option<&'a str>, WireDefectKind> {
+    match (transition.get("step").and_then(Json::as_str), summary) {
+        (Some("finish"), None) => Err(WireDefectKind::Missing),
+        (Some("finish"), Some(value)) => match value.as_str() {
+            Some(text) => super::recording_vocabulary::ConformanceRecoveryOutcome::from_summary(text)
+                .map(|_| Some(text))
+                .ok_or(WireDefectKind::Invalid),
+            None => Err(WireDefectKind::WrongKind),
+        },
+        (_, Some(_)) => Err(WireDefectKind::UnknownMember),
+        (_, None) => Ok(None),
+    }
 }
 
 pub(crate) fn protocol_step_members<'a>(
@@ -1409,6 +1453,7 @@ pub(crate) fn protocol_step_members<'a>(
 /// work and diagnostic-pointer construction. No payload is cloned or decoded.
 #[implements("FR-217-AC-11", "FR-895-AC-57")]
 #[doc(hidden)]
+#[implements("FR-217-AC-12")]
 pub fn protocol_step_members_with<'a, E: From<TemporalCounterexampleReadRefusal>>(
     value: &'a Json,
     pointer: &str,
@@ -1418,7 +1463,7 @@ pub fn protocol_step_members_with<'a, E: From<TemporalCounterexampleReadRefusal>
     let map = crate::shared_wire::closed_object_with(
         value,
         &["transition", "post_state"],
-        &["send_record"],
+        &["send_record", "recovery_summary"],
         work,
         &mut |name, kind| {
             let pointer = match name {
@@ -1470,6 +1515,31 @@ pub fn protocol_step_members_with<'a, E: From<TemporalCounterexampleReadRefusal>
                 join(&[&transition_pointer, "/type"], None)?,
             )))
         }
+    }
+    let depth = (usize::BITS - transition_map.len().leading_zeros()) as usize * 2 + 1;
+    work(
+        22usize
+            .saturating_mul(depth)
+            .saturating_add(17 * ((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))
+            .saturating_add(32),
+    )?;
+    if transition_map.contains_key("recovery_summary") {
+        return Err(E::from(malformed(
+            "unknown-member",
+            join(&[&transition_pointer, "/recovery_summary"], None)?,
+        )));
+    }
+    if let Err(kind) = finish_summary(transition, map.get("recovery_summary")) {
+        let cause = match kind {
+            WireDefectKind::Missing => "missing-member",
+            WireDefectKind::UnknownMember => "unknown-member",
+            WireDefectKind::WrongKind => "wrong-value-kind",
+            WireDefectKind::Invalid | WireDefectKind::UnknownVariant => "invalid-value",
+        };
+        return Err(E::from(malformed(
+            cause,
+            join(&[pointer, "/recovery_summary"], None)?,
+        )));
     }
     work(11usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
     Ok(&map["post_state"])
@@ -1579,6 +1649,9 @@ fn canonical<T: filament_canonical::Encode + ?Sized>(
 pub trait Spelling: SubjectTransition {
     fn transition(&self) -> Result<Json, CounterexampleWireError>;
     fn send_record(&self) -> Result<Option<Json>, CounterexampleWireError>;
+    fn recovery_summary(&self) -> Option<&str> {
+        None
+    }
     fn fairness(member: &Self::Fairness) -> Result<Json, CounterexampleWireError>;
 
     fn terminal_stutter_delay_required() -> bool {
@@ -1665,6 +1738,11 @@ impl Spelling for TaskProductTransition {
 }
 
 impl Spelling for ProtocolTransition {
+    #[implements("FR-217-AC-12")]
+    fn recovery_summary(&self) -> Option<&str> {
+        self.finished_recovery_summary()
+    }
+
     #[implements("FR-741-AC-7")]
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
         let unspelled = || CounterexampleWireError::Unspelled("protocol transition");
@@ -1686,6 +1764,7 @@ impl Spelling for ProtocolTransition {
     }
 }
 
+#[implements("FR-217-AC-12")]
 fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireError> {
     let mut written = json!({
         "transition": step.transition.transition()?,
@@ -1693,6 +1772,9 @@ fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireErro
     });
     if let Some(record) = step.transition.send_record()? {
         written["send_record"] = record;
+    }
+    if let Some(summary) = step.transition.recovery_summary() {
+        written["recovery_summary"] = Json::String(summary.to_owned());
     }
     if let Some(delay) = &step.delay {
         written["delay"] = rational(delay);

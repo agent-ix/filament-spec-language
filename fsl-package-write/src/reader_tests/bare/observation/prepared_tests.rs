@@ -7,7 +7,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{Integer, Value};
 use filament_semantic_value::admission::ObservationAdmission;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::{PackageDeclarations, StateModelAssembly};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clock_reference::identity::{PathEntry, PlaceIdentity};
 use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
@@ -383,9 +383,34 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             ModelNormalizationLimits::default(),
         )
         .expect("the original model input");
-        let (timed, sources) = bare
-            .direct_dense_tables(&original)
-            .expect("the actual admitted dense tables");
+        let operations = original
+            .operation_table(&std::collections::BTreeMap::new())
+            .expect("the original fixture operation table");
+        let (timed, sources) = {
+            let caller_cancel = filament_exact::Cancel::new();
+            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+                None,
+                &caller_cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "timed-model-input",
+                },
+            );
+            let graph = bare.package().resolved_graph();
+            let keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+                graph.nodes.iter().map(|node| &node.node_id),
+                &graph.operand_rows,
+                &mut preparation,
+            )
+            .expect("the original graph prepares");
+            let timed = fsl_package_read::TimedModelNodes::from_admitted_funded(
+                bare.package(),
+                &mut preparation,
+            )
+            .expect("the original timed tables prepare");
+            bare.direct_dense_tables(&original, &operations, &timed, &keys, &mut preparation)
+        }
+        .expect("the actual admitted dense tables");
         let timed: Vec<_> = timed.into_iter().map(|(model, _facts)| model).collect();
         assert_eq!(timed.len(), 1);
         let declared = bare

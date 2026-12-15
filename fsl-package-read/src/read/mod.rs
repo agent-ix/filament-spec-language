@@ -22,9 +22,9 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{Code, JsonPointer, LimitExceeded, Locus, StageFailure, Staged};
-use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 #[cfg(any(test, feature = "test-support"))]
 use fsl_foundation::source::provenance::InvalidProvenance;
+use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Setting;
 use fsl_package_base::{ClosureProvision, EmittedPackage};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
@@ -40,6 +40,8 @@ mod clause_root;
 mod hyper_root;
 mod model_correspondence;
 mod schedulability_root;
+mod task_product_input;
+pub use task_product_input::{TaskInputRefusal, TaskProductInputs};
 mod state_graph_root;
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
@@ -300,11 +302,11 @@ pub use state_graph_root::{
 };
 pub(crate) use timed_model::ClockPlaces;
 pub use timed_model::{
-    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier,
-    CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
+    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
     ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, ResolvedClockPathStep,
-    TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedNodeMetadata,
-    UrgencyNode,
+    TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedModelReadFailure,
+    TimedNodeMetadata, UrgencyNode,
 };
 
 pub(crate) fn project_clock_place(
@@ -782,13 +784,7 @@ pub fn read_checked_package_v2(
             )));
         }
     };
-    read_checked_package_v2_at(
-        bytes,
-        identity,
-        artifact_identity,
-        limits,
-        evidence,
-    )
+    read_checked_package_v2_at(bytes, identity, artifact_identity, limits, evidence)
 }
 
 #[cfg(any(test, feature = "test-support"))]

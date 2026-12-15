@@ -19,6 +19,8 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_units_with_cancel, ModelPackageInput};
 use ix_trace_rs::trace;
 
+mod input_preparation;
+
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.model.complete/v1\";\n\
     profile t = \"filament.temporal.complete/v1\";\n\

@@ -691,7 +691,7 @@ fn program(identity: &str) -> String {
     )
 }
 
-fn source(file: &str) -> Value {
+pub(crate) fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:{file}"),
         "document": "ModelUnit", "formal_revision": 1})
 }
@@ -1482,4 +1482,512 @@ fn run_refuses_snapshot_instance_of_abstract_object() {
 
     let (exit, value) = run_instances(&instances_snapshot("ix://example/instances/Circle"));
     assert_eq!(exit, 0, "a concrete subtype instance admits: {value}");
+}
+
+#[test]
+#[trace("FR-710-AC-16", "FR-366-AC-9", "FR-109-AC-2", "FR-652-AC-3")]
+fn model_unit_object_invariant_selectable_by_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let model = "language \"ix:native\" edition \"1-draft\";\n\
+        domain \"example/shop\";\n\
+        object Order { total: Integer; invariant Bounded { self.total >= 0 }; }\n\
+        population orders: Order;\n";
+    std::fs::write(dir.join("shop.fsl"), model).unwrap();
+    std::fs::write(dir.join("program.fsl"), program("example/shop")).unwrap();
+    let mut snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:invariant:current"},
+        "observation": "current", "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "example/shop"},
+        "populations": [{"population": "ix://example/shop/orders", "complete": true,
+            "objects": [{"key": "o1", "type": "ix://example/shop/Order",
+                "fields": {"total": {"integer": "1"}}}]}],
+    });
+    let mut request = json!({
+        "models": [{"format": "native-model-unit/1", "source": source("shop.fsl")}],
+        "program": {"source": source("program.fsl")},
+        "clause": {"observations": {"current": "current.json"}, "selection": {"clause": {
+            "name": "I", "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "self": {"population": "ix://example/shop/orders", "key": "o1"}}}},
+    });
+    let execute = |request: &Value| {
+        let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
+        command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+            .unwrap_or_else(|error| panic!("valid invariant request failed intake: {error}"))
+    };
+    std::fs::write(
+        dir.join("current.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    let unit_clause = execute(&request);
+    assert_eq!(unit_clause.exit_code, 0, "{:?}", unit_clause.value);
+    assert_eq!(unit_clause.value.as_value()["disposition"]["truth"], true);
+
+    let mut items_request = request.clone();
+    items_request.as_object_mut().unwrap().remove("clause");
+    items_request["items"] = json!({"observations": {"current": "current.json"},
+        "selections": [{"value_invariants": {"snapshot": "current"}}]});
+    for (total, exit, category) in [("1", 0, "success"), ("-1", 10, "violation")] {
+        snapshot["populations"][0]["objects"][0]["fields"]["total"]["integer"] = json!(total);
+        std::fs::write(
+            dir.join("current.json"),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )
+        .unwrap();
+        let result = execute(&items_request);
+        let document = result.value.as_value();
+        assert_eq!(result.exit_code, exit, "{document}");
+        assert_eq!(document["category"], category, "{document}");
+        let items = document["items"]
+            .as_array()
+            .expect("the supported route reports invariant items");
+        assert_eq!(items.len(), 1, "{document}");
+        let item = &items[0];
+        assert_eq!(item["invariant"]["package"], "example/shop", "{item}");
+        assert_eq!(
+            item["invariant"]["node"], "ix://example/shop/Order/Bounded",
+            "{item}"
+        );
+        assert_eq!(
+            item["result"]["disposition"]["category"], category,
+            "{item}"
+        );
+        assert_eq!(item["path"]["root"]["subject"]["tag"], "object", "{item}");
+        assert_eq!(
+            item["path"]["root"]["subject"]["object_identity"],
+            snapshot["populations"][0]["objects"][0]["key"],
+            "{item}"
+        );
+        assert_eq!(
+            item["path"]["root"]["observation"], snapshot["identity"],
+            "{item}"
+        );
+        assert_eq!(item["path"]["steps"], json!([]), "{item}");
+    }
+    snapshot["populations"][0]["objects"][0]["fields"]["total"]["integer"] = json!("1");
+    std::fs::write(
+        dir.join("current.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    for name in ["Bounded", "Absent"] {
+        request["clause"]["selection"]["clause"]["name"] = json!(name);
+        let named = execute(&request);
+        let document = named.value.as_value();
+        assert_eq!(named.exit_code, 20, "{document}");
+        let disposition = &document["disposition"];
+        assert_eq!(disposition["stage"], "select", "{document}");
+        assert_eq!(
+            disposition["refusal"]["code"], "missing_declaration",
+            "{document}"
+        );
+        assert_eq!(
+            disposition["refusal"]["cause"], "missing-name",
+            "{document}"
+        );
+        assert_eq!(disposition["refusal"]["fields"]["name"], name, "{document}");
+        let message = disposition["refusal"]["message"]
+            .as_str()
+            .expect("the refusal explains the selection rule");
+        assert!(message.contains("only unit state clauses"), "{message}");
+        assert!(message.contains("FR-366"), "{message}");
+        assert!(message.contains("items.selections"), "{message}");
+        assert!(
+            message.contains(r#"{"value_invariants":{"snapshot":"current"}}"#),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-026-AC-5", "FR-710-AC-7", "FR-710-AC-14")]
+fn model_unit_file_with_parent_segment_inside_root() {
+    const CHILD_REQUEST: &str = "FSL_TEST_MODEL_UNIT_PARENT_REQUEST";
+    if let Some(path) = std::env::var_os(CHILD_REQUEST) {
+        let result = command::run(&command::RunRequest::new(
+            Path::new(&path),
+            &crate::negotiation::Fr290,
+        ))
+        .expect("the parent-relative model runs from the child's working directory");
+        assert_eq!(result.exit_code, 0, "{:?}", result.value);
+        println!("model-unit-child {}", result.value.as_value());
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    let native_entry = json!([{"format": "native-model-unit/1", "source": source("shop.fsl")}]);
+    let path = run_request(
+        dir,
+        &[
+            ("shop.fsl", SHOP),
+            ("program.fsl", &program("example/shop")),
+        ],
+        "program.fsl",
+        native_entry.clone(),
+    );
+    let ordinary = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+        .expect("the ordinary-path native model runs");
+    assert_eq!(ordinary.exit_code, 0, "{:?}", ordinary.value);
+    let expected = ordinary.value.as_value().clone();
+
+    let model_source = fsl_cst::diagnostic::read_source(
+        SourceIdentity::new("agent-ix", "test:shop.fsl"),
+        "shop.fsl",
+        SHOP.as_bytes(),
+        fsl_cst::SyntaxLimits::default().source_bytes,
+    )
+    .unwrap();
+    let packages =
+        fsl_model_intake::package_input_from_sources([("example/shop", &model_source)]).unwrap();
+    std::fs::write(
+        dir.join("shop.semantic-ir.json"),
+        package_document_bytes(&packages, "example/shop"),
+    )
+    .unwrap();
+    let path = run_request(
+        dir,
+        &[],
+        "program.fsl",
+        json!([{"format": "semantic-ir/2.0.0", "source": source("shop.semantic-ir.json")}]),
+    );
+    let document = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+        .expect("the compiled-document control runs");
+    assert_eq!(document.exit_code, 0, "{:?}", document.value);
+    assert_eq!(document.value.as_value(), &expected);
+
+    let mut parent_entry = native_entry;
+    parent_entry[0]["source"]["file"] = json!("sub/../shop.fsl");
+    let path = run_request(dir, &[], "program.fsl", parent_entry);
+    let result = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290));
+    let sources = match &result {
+        Ok(result) => result.sources(),
+        Err(error) => error.sources(),
+    };
+    let authored = sources
+        .as_slice()
+        .iter()
+        .find(|source| source.identity() == model_source.identity())
+        .expect("the offered model source identity survives intake");
+    assert_eq!(authored.path(), "sub/../shop.fsl");
+    assert_eq!(authored.text(), SHOP);
+    let parent = result.unwrap_or_else(|error| {
+        panic!(
+            "FR-026-AC-5 admits the parent-relative model file: {}",
+            String::from_utf8(
+                fsl_command::outcome_format::outcome_document_bytes(
+                    &error.outcome_document(Operation::Execute),
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        )
+    });
+    assert_eq!(parent.exit_code, 0, "{:?}", parent.value);
+    assert_eq!(parent.value.as_value(), &expected);
+    let mut child_results = Vec::new();
+    for cwd in [dir, dir.join("sub").as_path()] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "model_unit_request::model_unit_file_with_parent_segment_inside_root",
+                "--exact",
+                "--nocapture",
+                "--test-threads=4",
+            ])
+            .env(CHILD_REQUEST, &path)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        child_results.push(
+            stdout
+                .lines()
+                .find_map(|line| line.split_once("model-unit-child ").map(|(_, value)| value))
+                .expect("the child reports its actual run result")
+                .to_owned(),
+        );
+    }
+    assert_eq!(child_results[0], child_results[1]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&child_results[0]).unwrap(),
+        expected
+    );
+    let absolute_path = dir.join("shop.fsl");
+    let mut absolute_source = source("shop.fsl");
+    absolute_source["file"] = json!(absolute_path);
+    let path = run_request(
+        dir,
+        &[],
+        "program.fsl",
+        json!([{
+            "format": "native-model-unit/1", "source": absolute_source,
+        }]),
+    );
+    let absolute = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+        .expect("FR-026-AC-5 also admits absolute model file operands");
+    assert_eq!(absolute.exit_code, 0, "{:?}", absolute.value);
+    assert_eq!(absolute.value.as_value(), &expected);
+    let authored = absolute
+        .sources()
+        .as_slice()
+        .iter()
+        .find(|source| source.identity() == model_source.identity())
+        .unwrap();
+    assert_eq!(Path::new(authored.path()), absolute_path);
+    assert_eq!(authored.text(), SHOP);
+}
+
+#[test]
+#[trace("FR-710-AC-14", "FR-026-AC-5")]
+fn model_unit_locator_aliases_keep_equal_bytes_and_authored_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path().join("request");
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("models/shop.fsl"), SHOP).unwrap();
+    std::fs::write(directory.path().join("x.fsl"), SHOP).unwrap();
+    std::fs::write(dir.join("program.fsl"), program("example/shop")).unwrap();
+    let parser = fsl_cst::ParserContext::new();
+    let mut compilations = Vec::new();
+    let mut outcomes = Vec::new();
+    for locator in ["models/shop.fsl", "sub/../models/shop.fsl", "../x.fsl"] {
+        // The offered labels are fixed independently of the file operand.
+        let mut selected = source("shop.fsl");
+        selected["file"] = json!(locator);
+        let path = run_request(
+            &dir,
+            &[],
+            "program.fsl",
+            json!([{
+                "format": "native-model-unit/1", "source": selected,
+            }]),
+        );
+        let result = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+            .expect("the request layer admits the local model operand");
+        assert_eq!(result.exit_code, 0, "{:?}", result.value);
+        let source = result
+            .sources()
+            .as_slice()
+            .iter()
+            .find(|source| source.identity() == &SourceIdentity::new("agent-ix", "test:shop.fsl"))
+            .expect("the offered labels identify the retained model source");
+        assert_eq!(source.path(), locator);
+        assert_eq!(source.text(), SHOP);
+        let parsed =
+            fsl_forms::cst::parse_source(&parser, source.clone(), fsl_cst::SyntaxLimits::default())
+                .unwrap();
+        let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+        assert_eq!(compiled.identity(), "example/shop");
+        compilations.push(compiled.bytes().to_vec());
+        outcomes.push(result.value.as_value().clone());
+    }
+    assert_eq!(
+        compilations[0], compilations[1],
+        "two locators of the same file have one projected origin path"
+    );
+    assert_eq!(outcomes[0], outcomes[1]);
+    assert_eq!(
+        outcomes[0], outcomes[2],
+        "a leading parent remains a permitted request operand"
+    );
+}
+
+#[test]
+#[trace("FR-710-AC-15")]
+fn model_unit_operation_bounded_int_parameter() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let model = "language \"ix:native\" edition \"1-draft\";\n\
+        domain \"example/shop\";\n\
+        object Order {\n\
+          total: Integer;\n\
+          operation set(n: Int[0,9]) modifies self.total;\n\
+          operation get(): Int[0,9];\n\
+        }\n\
+        population orders: Order;\n";
+    let program = format!(
+        "{}pre Before using P on M::Order::set {{ n >= 0 }}\n",
+        program("example/shop")
+    );
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:bounded:pre"},
+        "observation": "pre", "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "example/shop"},
+        "populations": [{"population": "ix://example/shop/orders", "complete": true,
+            "objects": [{"key": "o1", "type": "ix://example/shop/Order",
+                "fields": {"total": {"integer": "0"}}}]}],
+    });
+    std::fs::write(dir.join("pre.json"), serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    std::fs::write(dir.join("program.fsl"), program).unwrap();
+    let mut request = json!({
+        "models": [{"format": "native-model-unit/1", "source": source("shop.fsl")}],
+        "program": {"source": source("program.fsl")},
+        "clause": {"observations": {"pre": "pre.json"}, "selection": {"clause": {
+            "name": "Before", "observation": "pre", "parameters": {"n": {"integer": "4"}},
+            "self": {"population": "ix://example/shop/orders", "key": "o1"}}}},
+    });
+    let execute = |request: &Value| {
+        let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
+        command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290)).unwrap_or_else(
+            |error| {
+                panic!(
+                    "bounded-operation run refused: {}",
+                    String::from_utf8(
+                        fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(Operation::Execute),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap()
+                )
+            },
+        )
+    };
+    std::fs::write(dir.join("shop.fsl"), model.replace("Int[0,9]", "Integer")).unwrap();
+    let unbounded = execute(&request);
+    assert_eq!(unbounded.exit_code, 0, "{:?}", unbounded.value);
+    assert_eq!(unbounded.value.as_value()["disposition"]["truth"], true);
+
+    std::fs::write(dir.join("shop.fsl"), model).unwrap();
+    let bounded = execute(&request);
+    assert_eq!(bounded.exit_code, 0, "{:?}", bounded.value);
+    assert_eq!(bounded.value.as_value()["disposition"]["truth"], true);
+    let parser = fsl_cst::ParserContext::new();
+    let parsed = fsl_forms::cst::parse(
+        &parser,
+        SourceIdentity::new("agent-ix", "test:shop.fsl"),
+        "shop.fsl",
+        model.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .unwrap();
+    let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+    assert_eq!(
+        compiled.bytes(),
+        compile_model_unit(&parsed, ModelNormalizationLimits::default())
+            .unwrap()
+            .bytes()
+    );
+    let document: Value = serde_json::from_slice(compiled.bytes()).unwrap();
+    let types = document["types"].as_array().unwrap();
+    let order = types
+        .iter()
+        .find(|node| node["identity"] == "ix://example/shop/Order")
+        .unwrap();
+    assert_eq!(
+        order["operations"][0]["params"][0]["typeRef"],
+        "ix://example/shop/OrderSetParameterN"
+    );
+    assert_eq!(
+        order["operations"][1]["returns"]["typeRef"],
+        "ix://example/shop/OrderGetResult"
+    );
+    for (identity, start) in [
+        (
+            "ix://example/shop/OrderSetParameterN",
+            model.find("Int[0,9]").unwrap(),
+        ),
+        (
+            "ix://example/shop/OrderGetResult",
+            model.rfind("Int[0,9]").unwrap(),
+        ),
+    ] {
+        let scalar = types
+            .iter()
+            .find(|node| node["identity"] == identity)
+            .unwrap();
+        assert_eq!(scalar["scalar"], "integer", "{scalar}");
+        let constraints = scalar["constraints"].as_array().unwrap();
+        assert_eq!(constraints.len(), 2, "{scalar}");
+        for (constraint, keyword, value) in
+            [(&constraints[0], "min", "0"), (&constraints[1], "max", "9")]
+        {
+            assert_eq!(constraint["keyword"], keyword, "{constraint}");
+            assert_eq!(constraint["operands"]["value"], value, "{constraint}");
+            assert_eq!(constraint["origin"], scalar["origin"]);
+        }
+        let at = parsed
+            .source()
+            .locate(fsl_foundation::Span {
+                start,
+                end: start + "Int[0,9]".len(),
+            })
+            .unwrap();
+        assert_eq!(
+            scalar["origin"]["source"]["sourceIdentity"],
+            "ix://agent-ix/test:shop.fsl"
+        );
+        assert_eq!(scalar["origin"]["source"]["startLine"], at.start.line);
+        assert_eq!(scalar["origin"]["source"]["startColumn"], at.start.column);
+        assert_eq!(scalar["origin"]["source"]["endLine"], at.end.line);
+        assert_eq!(scalar["origin"]["source"]["endColumn"], at.end.column);
+    }
+    std::fs::write(dir.join("shop.semantic-ir.json"), compiled.bytes()).unwrap();
+    request["models"] =
+        json!([{"format": "semantic-ir/2.0.0", "source": source("shop.semantic-ir.json")}]);
+    let from_document = execute(&request);
+    assert_eq!(from_document.value.as_value(), bounded.value.as_value());
+    for format in ["native-model-unit/1", "semantic-ir/2.0.0"] {
+        request["models"] = json!([{"format": format, "source": source(if format == "native-model-unit/1" { "shop.fsl" } else { "shop.semantic-ir.json" })}]);
+        request["clause"]["selection"]["clause"]["parameters"]["n"]["integer"] = json!("10");
+        let refused = execute(&request);
+        assert_eq!(refused.exit_code, 20, "{:?}", refused.value);
+        let disposition = &refused.value.as_value()["disposition"];
+        assert_eq!(disposition["stage"], "admit", "{disposition}");
+        assert_eq!(
+            disposition["refusal"]["code"], "invalid_runtime_input",
+            "{disposition}"
+        );
+        assert_eq!(
+            disposition["refusal"]["cause"], "invalid-value",
+            "{disposition}"
+        );
+    }
+    for (name, parameter) in [("OrderSetParameterN", true), ("OrderGetResult", false)] {
+        for declaration in [
+            format!("object {name} {{}}"),
+            format!("population {name}: Order;"),
+        ] {
+            for before in [true, false] {
+                let collision = if before {
+                    model.replacen("object Order", &format!("{declaration}\nobject Order"), 1)
+                } else {
+                    format!("{model}\n{declaration}\n")
+                };
+                let inline = if parameter {
+                    collision.find("Int[0,9]").unwrap()
+                } else {
+                    collision.rfind("Int[0,9]").unwrap()
+                };
+                let parsed = fsl_forms::cst::parse(
+                    &parser,
+                    SourceIdentity::new("agent-ix", "test:shop.fsl"),
+                    "shop.fsl",
+                    collision.as_bytes(),
+                    fsl_cst::SyntaxLimits::default(),
+                )
+                .unwrap();
+                let errors = fsl_model_intake::compile_model_unit_with_causes(
+                    &parsed,
+                    ModelNormalizationLimits::default(),
+                )
+                .expect_err("generated types cannot collide with authored declarations");
+                assert_eq!(errors.len(), 1, "{errors:?}");
+                assert_eq!(errors[0].code, CompleteCode::AmbiguousDeclaration);
+                assert_eq!(errors[0].cause(), CompleteCause::AmbiguousName);
+                assert_eq!(
+                    errors[0].byte_span(),
+                    Some(fsl_foundation::Span {
+                        start: inline,
+                        end: inline + "Int[0,9]".len()
+                    })
+                );
+            }
+        }
+    }
 }

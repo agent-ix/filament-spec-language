@@ -949,6 +949,11 @@ fn run(
                     &mut population_meter,
                 ) {
                     AdmissionOutcome::Admitted(binding) => binding,
+                    AdmissionOutcome::Fault(fault) => {
+                        return admission_failure(
+                            fsl_semantics::model::observation::AdmissionFailure::Fault(fault),
+                        )
+                    }
                     AdmissionOutcome::Refused(refusal)
                     | AdmissionOutcome::UnknownClosure(refusal) => {
                         return Ok(Execution {

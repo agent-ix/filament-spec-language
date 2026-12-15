@@ -26,7 +26,7 @@ pub(super) fn relationship(
     target_role: &str,
 ) -> Value {
     json!({
-        "identity": format!("ix://acme/orders/relationship/Order-{id}"),
+        "identity": format!("ix://acme/orders/relationship/Order-{id}-Order"),
         "category": "structural",
         "composite": false,
         "direction": direction,
@@ -390,7 +390,7 @@ fn a_reachability_over_an_end_lowers_to_one_reaches_application() {
     assert_eq!(operation["laws"], json!([]));
     assert_eq!(operation["leaves"], json!([]));
     assert_eq!(operation["mode"], Value::Null);
-    let relation = model_node(wire, "relationship/Order-next");
+    let relation = model_node(wire, "relationship/Order-next-Order");
     assert_eq!(
         operation["member"],
         json!({
@@ -452,7 +452,10 @@ fn the_member_names_the_role_over_the_relationship() {
         let [reach] = reaches.as_slice() else {
             panic!("one reachability node for {role}");
         };
-        let relation = model_node(&lowered.wire, &format!("relationship/Order-{relationship}"));
+        let relation = model_node(
+            &lowered.wire,
+            &format!("relationship/Order-{relationship}-Order"),
+        );
         assert_eq!(
             reach["body"]["operation"]["member"],
             json!({
@@ -479,7 +482,7 @@ fn a_multi_valued_destination_lowers_to_the_same_node_shape() {
         let [reach] = reaches.as_slice() else {
             panic!("one reachability node for {role}");
         };
-        let relation = model_node(&lowered.wire, &format!("relationship/Order-{role}"));
+        let relation = model_node(&lowered.wire, &format!("relationship/Order-{role}-Order"));
         assert_eq!(
             reach["body"]["operation"]["member"],
             json!({

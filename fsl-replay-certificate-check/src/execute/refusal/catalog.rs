@@ -19,15 +19,39 @@ use crate::request::ReplayRequestRefusal;
 use crate::shared_wire::diagnostic::output_admission_catalog;
 use crate::spine;
 
-#[implements("FR-630-AC-13")]
+#[implements("FR-630-AC-13", "FR-940-AC-76")]
 fn refinement_package_catalog(
     refusal: &fsl_eval::simulation::model::PendingPackageForm,
 ) -> (Code, Option<&'static str>) {
     use fsl_eval::simulation::model::PendingPackageForm as Input;
     use fsl_package_read::bare_slot::BareSelectionFailure as Selection;
-use fsl_package_read::protocol_selection::SlotSelectionFailure as Slot;
+    use fsl_package_read::protocol_selection::SlotSelectionFailure as Slot;
     match refusal {
-        Input::World(Selection::NativeJoin(failure))
+        Input::Preparation(failure) => failure.catalog(),
+        Input::Task(fsl_package_read::TaskInputRefusal::Preparation(stop))
+        | Input::Task(fsl_package_read::TaskInputRefusal::Graph(
+            fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
+        )) => fsl_package_read::input_preparation::InputPreparationFailure::Stop(*stop).catalog(),
+        Input::Task(
+            fsl_package_read::TaskInputRefusal::Graph(_)
+            | fsl_package_read::TaskInputRefusal::Codec(_),
+        ) => (Code::RuntimeInvariant, Some("established-invariant-broken")),
+
+        Input::Task(fsl_package_read::TaskInputRefusal::Cancelled(cause)) => (
+            Code::Cancelled,
+            Some(match cause {
+                filament_exact::CancelCause::Requested => "requested",
+                filament_exact::CancelCause::Deadline => "deadline",
+            }),
+        ),
+        Input::Task(
+            fsl_package_read::TaskInputRefusal::Task(_)
+            | fsl_package_read::TaskInputRefusal::Operation(_)
+            | fsl_package_read::TaskInputRefusal::Missing(_)
+            | fsl_package_read::TaskInputRefusal::ModelIdentity,
+        ) => (Code::InvalidRuntimeInput, Some("invalid-value")),
+        Input::Task(fsl_package_read::TaskInputRefusal::Native(failure))
+        | Input::World(Selection::NativeJoin(failure))
         | Input::Reward(Selection::NativeJoin(failure)) => failure.limit().map_or(
             (Code::RuntimeInvariant, Some("established-invariant-broken")),
             |limit| {
@@ -95,7 +119,7 @@ use fsl_package_read::protocol_selection::SlotSelectionFailure as Slot;
         | Input::MultipleTimedPreconditions { .. }
         | Input::MultipleTimedPostconditions { .. }
         | Input::Probabilistic(_) => (Code::UnsupportedConstruct, Some("not-yet-implemented")),
-        Input::SourceModel(_) | Input::ProbabilisticNodes(_) => {
+        Input::SourceModel(_) | Input::TimedProjection(_) | Input::ProbabilisticNodes(_) => {
             (Code::RuntimeInvariant, Some("established-invariant-broken"))
         }
     }
@@ -232,8 +256,12 @@ impl ReplayRefusal {
             }
             Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => match error {
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
-                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => Code::InvalidRuntimeInput,
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
+                    Code::ResourceExhausted
+                }
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => {
+                    Code::InvalidRuntimeInput
+                }
             },
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => Code::RuntimeInvariant,
             Self::ObservedTemporalRefusal(_) => Code::InvalidRuntimeInput,
@@ -408,7 +436,9 @@ impl ReplayRefusal {
             }
             Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => Some(match error {
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => "input-bytes-exceeded",
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => "allocation-failed",
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
+                    "allocation-failed"
+                }
                 fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => "invalid-value",
             }),
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => None,

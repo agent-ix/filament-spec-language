@@ -102,10 +102,13 @@ pub struct PartFacts {
     pub(crate) data: Option<PredicateFacts>,
     pub(crate) clocks: Vec<TimedSite>,
     pub(crate) families: Vec<Vec<PartFacts>>,
+    /// Original authored names, beside the unbounded families in source order.
+    pub(crate) family_names: Vec<String>,
 }
 
 impl PartFacts {
     /// Facts of a part.
+    #[implements("FR-230-AC-70")]
     pub(crate) fn new(
         data: Option<PredicateFacts>,
         clocks: Vec<TimedSite>,
@@ -115,6 +118,7 @@ impl PartFacts {
             data,
             clocks,
             families,
+            family_names: Vec::new(),
         }
     }
 

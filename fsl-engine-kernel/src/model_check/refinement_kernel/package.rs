@@ -158,7 +158,7 @@ fn source_operation<'a>(
 /// Names unsupported row forms, unavailable original identities or projection failures.
 #[implements("FR-940-AC-54")]
 #[implements("FR-630-AC-13")]
-#[implements("FR-940-AC-75", "FR-137-AC-1")]
+#[implements("FR-940-AC-81", "FR-137-AC-1")]
 pub fn read_package_refinement<'a>(
     view: RefinementView<'a>,
     package: &BarePackage<'_>,
@@ -472,7 +472,7 @@ fn fairness(
 
 /// Resolve the selected clause once and require every declared protocol
 /// source node to belong to its admitted control, channel or role topology.
-#[implements("FR-940-AC-75", "FR-214-AC-8")]
+#[implements("FR-940-AC-81", "FR-214-AC-8")]
 fn concrete_clause(
     package: &BarePackage<'_>,
     view: RefinementView<'_>,

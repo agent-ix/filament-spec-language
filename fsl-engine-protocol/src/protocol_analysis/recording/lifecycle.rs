@@ -197,7 +197,7 @@ pub(super) struct PreparedLifecycle {
     pub initial_state: usize,
     pub steps: Vec<ProtocolWireStep>,
     initial_pointer: String,
-    send_record_pointers: Vec<String>,
+    step_fact_pointers: Vec<String>,
     post_state_pointers: Vec<String>,
     /// Full original indices; no prefix slicing rewrites this correspondence.
     pub by_observation: Vec<Option<usize>>,
@@ -206,6 +206,7 @@ pub(super) struct PreparedLifecycle {
 }
 
 impl PartialEq for PreparedLifecycle {
+    #[implements("FR-217-AC-12")]
     fn eq(&self, other: &Self) -> bool {
         self.initial_state == other.initial_state
             && self.by_observation == other.by_observation
@@ -216,6 +217,7 @@ impl PartialEq for PreparedLifecycle {
                 a.pointer() == b.pointer()
                     && a.transition() == b.transition()
                     && a.send_record() == b.send_record()
+                    && a.recovery_summary() == b.recovery_summary()
                     && a.post_state() == b.post_state()
             })
     }
@@ -366,7 +368,34 @@ fn atomic_candidate(
     })
 }
 
+/// The binding entry of the first duplicate, in supplied binding order, of
+/// the observations bound to `step`: its second entry.
+#[implements("FSpec-FR-737-AC-17", "FR-895-AC-56")]
+fn first_duplicate_entry<E>(
+    prepared: &PreparedLifecycle,
+    step: usize,
+    admit_work: impl FnOnce(u128) -> Result<(), E>,
+) -> Result<Option<usize>, E> {
+    admit_work(prepared.by_observation.len() as u128 + 1)?;
+    let mut first = None;
+    let mut second = None;
+    for position in prepared
+        .by_observation
+        .iter()
+        .zip(&prepared.binding_positions)
+        .filter_map(|(bound, entry)| entry.filter(|_| *bound == Some(step)))
+    {
+        if first.is_none_or(|minimum| position < minimum) {
+            second = first.replace(position);
+        } else if second.is_none_or(|next| position < next) {
+            second = Some(position);
+        }
+    }
+    Ok(second)
+}
+
 /// Preserve each raw causal edge; equal-step contraction is only a candidate until native roles prove it.
+#[implements("FSpec-FR-737-AC-17", "FR-895-AC-56")]
 pub(super) fn preserve_causality(
     document: &AdmittedRecording,
     original_indices: &[usize],
@@ -400,12 +429,32 @@ pub(super) fn preserve_causality(
                     prepared,
                 ))
         {
-            let position = prepared.binding_positions[original_right].ok_or_else(|| {
-                RecordingRefusal::fault(
-                    "recording-lifecycle-binding",
-                    "a bound observation lost its original pair",
-                )
-            })?;
+            let entry = |original: usize| {
+                prepared.binding_positions[original].ok_or_else(|| {
+                    RecordingRefusal::fault(
+                        "recording-lifecycle-binding",
+                        "a bound observation lost its original pair",
+                    )
+                })
+            };
+            // A reversed edge names the later observation's binding; two
+            // observations of one step name the later supplied binding entry,
+            // whatever the observations' order. For a `recommend` step it is
+            // the first duplicate among all its entries, in supplied binding
+            // order (FSpec FR-737-AC-17).
+            let position = if a == b && left.kind == ObservationKind::Recommend {
+                first_duplicate_entry(prepared, a, |units| charge(ChargeKind::Work, units))?
+                    .ok_or_else(|| {
+                        RecordingRefusal::fault(
+                            "recording-lifecycle-binding",
+                            "a duplicate binding lost its entries",
+                        )
+                    })?
+            } else if a == b {
+                entry(original_left)?.max(entry(original_right)?)
+            } else {
+                entry(original_right)?
+            };
             let pair = metadata_index("/lifecycle/bindings", position, charge)?;
             Err(fail(
                 "invalid-value",
@@ -546,6 +595,7 @@ fn binding_difference<'a>(
 
 /// Shape-valid selections do not supply workflow-start or lifecycle coverage.
 /// Missing entries await authority; contradictory supplied entries have typed blame.
+#[implements("FSpec-FR-520-AC-23", "FSpec-FR-737-AC-11", "FSpec-FR-737-AC-16")]
 pub(super) fn admit_carrier_with(
     document: &AdmittedRecording,
     original_indices: &[usize],
@@ -557,9 +607,11 @@ pub(super) fn admit_carrier_with(
     let Some(selected) = selected else {
         return Ok(false);
     };
-    let invalid = |entry: usize, member: &str, charge: &mut MetadataCharge<'_>| {
-        let pair = metadata_index("/workflow_bindings/entries", entry, charge)?;
-        let pointer = metadata_member(&pair, member, charge)?;
+    let invalid = |entry: usize, members: &[&str], charge: &mut MetadataCharge<'_>| {
+        let mut pointer = metadata_index("/workflow_bindings/entries", entry, charge)?;
+        for member in members {
+            pointer = metadata_member(&pointer, member, charge)?;
+        }
         let mut refusal = RecordingRefusal::lifecycle_evidence("invalid-value", pointer);
         refusal.kind = super::RefusalKind::LifecycleSelection;
         Ok::<_, RecordingRefusal>(refusal)
@@ -571,7 +623,7 @@ pub(super) fn admit_carrier_with(
                 .iter()
                 .any(|previous| previous.observation() == binding.observation())
         {
-            return Err(invalid(entry, "observation", charge)?);
+            return Err(invalid(entry, &["observation"], charge)?);
         }
     }
     let mut complete = selected.entries().len() == original_count;
@@ -596,17 +648,21 @@ pub(super) fn admit_carrier_with(
                 as u128
                 + 1,
         )?;
-        if binding.instance().authority() != selected.authority().as_str()
-            || supplied != Some(binding.instance())
-        {
-            return Err(invalid(entry, "instance", charge)?);
+        if binding.instance().authority() != selected.authority().as_str() {
+            return Err(invalid(entry, &["instance", "authority"], charge)?);
         }
+        if supplied.is_some_and(|key| key != binding.instance()) {
+            return Err(invalid(entry, &["instance"], charge)?);
+        }
+        // A missing observation key withholds authority, but the supplied
+        // selection must still agree with the prefix.
+        complete &= supplied.is_some();
         let Some(lifecycle) = lifecycle else {
             complete = false;
             continue;
         };
         if binding.activation() >= lifecycle.steps.len() {
-            return Err(invalid(entry, "activation", charge)?);
+            return Err(invalid(entry, &["activation"], charge)?);
         }
     }
     Ok(complete)
@@ -641,6 +697,25 @@ mod tests {
     #[test]
     fn prepared_handles_storage_charge_is_unchanged() {
         assert_eq!(PREPARED_HANDLES_STORAGE, 1128);
+    }
+
+    #[test]
+    #[trace("FR-895-AC-56", "FSpec-FR-737-AC-17")]
+    fn duplicate_binding_scan_requires_work_before_selecting_the_second_entry() {
+        let mut value = empty();
+        value["lifecycle"] = zero_lifecycle();
+        let mut prepared = prepare_structural(&mut admitted(value), &[], 0)
+            .unwrap()
+            .unwrap();
+        prepared.by_observation = vec![Some(0), Some(0), Some(0), Some(1)];
+        prepared.binding_positions = vec![Some(2), Some(0), Some(1), Some(3)];
+        let denied = first_duplicate_entry(&prepared, 0, |units| Err(units));
+        assert_eq!(denied, Err(5));
+        let admitted = first_duplicate_entry(&prepared, 0, |units| {
+            assert_eq!(units, 5);
+            Ok::<_, ()>(())
+        });
+        assert_eq!(admitted, Ok(Some(1)));
     }
 
     fn admitted(value: Value) -> AdmittedRecording {
@@ -788,8 +863,25 @@ mod tests {
         assert!(!admit_carrier(&document, &[7], 9, Some(&carrier), None).unwrap());
     }
 
+    /// An on-each observation without its own typed key, even with a
+    /// selected entry, leaves relationship authority unavailable rather than
+    /// refusing (FSpec FR-737 "Execution binding", AC-16).
     #[test]
-    #[trace("FSpec-FR-737-AC-11")]
+    #[trace("FSpec-FR-737-AC-11", "FSpec-FR-737-AC-16")]
+    fn an_observation_without_its_typed_key_leaves_the_relationship_unavailable() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"recommend","node":"Advise","role":"R",
+            "record":{}}]);
+        let document = admitted(value);
+        let carrier = serde_json::from_value(json!({"authority":"A","entries":[
+            {"observation":0,"instance":{"authority":"A","kind":"workflow-instance","identity":[1]},"activation":0}
+        ]}))
+        .unwrap();
+        assert!(!admit_carrier(&document, &[0], 1, Some(&carrier), None).unwrap());
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-11", "FSpec-FR-520-AC-23")]
     fn incremental_carrier_relationships_wait_for_original_observation_scope() {
         let mut value = empty();
         value["observations"] = json!([{"kind":"event","node":"Paid","role":"R",
@@ -810,7 +902,7 @@ mod tests {
         assert!(refused.is_selection());
         assert_eq!(
             refused.pointer(),
-            Some("/workflow_bindings/entries/1/instance")
+            Some("/workflow_bindings/entries/1/instance/authority")
         );
     }
 }
@@ -1186,6 +1278,124 @@ fn ordinary_failure(cause: &'static str, pointer: String, original: usize) -> Re
     RecordingRefusal::new(cause, String::new(), Some(original)).at_recording(pointer)
 }
 
+/// Whether `node` is a `recommend` step of another role than the step at
+/// `position`, with no correlated message from that role to the step's role
+/// in the step's instance. Such a step changes no state and sends no message
+/// (FSpec FR-822), so no recording can order it against the step; it is no
+/// enabledness predecessor. Lifecycle matching still requires its occurrence.
+/// A message counts only under the causal-edge rule
+/// ([`super::correlation_matches`]); a pair in another instance does not.
+#[implements("FR-895-AC-70")]
+pub(super) fn unordered_recommendation(
+    protocol: &super::CheckedProtocol<'_>,
+    document: &super::RecordingDocument<'_>,
+    position: usize,
+    node: filament_checked::model::protocol::ProtocolNodeId,
+) -> bool {
+    let Some(recommending) = protocol.recommendations.get(&node) else {
+        return false;
+    };
+    let step = &document.observations[position];
+    recommending != &step.role
+        && !document.correlations.iter().any(|pair| {
+            let (send, receive) = (
+                &document.observations[pair.send],
+                &document.observations[pair.receive],
+            );
+            send.role == *recommending
+                && receive.role == step.role
+                && receive.instance == step.instance
+                && super::correlation_matches(protocol, send, receive)
+        })
+}
+
+/// The members a `recommend` observation may supply.
+const RECOMMEND_MEMBERS: [&str; 6] = [
+    "kind",
+    "node",
+    "role",
+    "record",
+    "instance",
+    "role_instance",
+];
+
+/// The members a `recommend` observation must supply.
+const RECOMMEND_REQUIRED: [&str; 3] = ["node", "role", "record"];
+
+/// The closed member set of every `recommend` observation in the supplied
+/// recording `raw`, read from the supplied member names before the typed
+/// reader's defaults and `Option`s erase presence: a member outside the set,
+/// whatever its value (`keys: {}`, `outcome: null`), refuses `unknown-member`
+/// and an absent required member `missing-member`, at the member under its
+/// original observation index `original(i)`.
+#[implements("FSpec-FR-737-AC-16")]
+pub(super) fn recommend_shape(
+    raw: &serde_json::Value,
+    original: impl Fn(usize) -> usize,
+) -> Result<(), RecordingRefusal> {
+    let observations = raw
+        .get("observations")
+        .and_then(serde_json::Value::as_array);
+    for (position, observation) in observations.into_iter().flatten().enumerate() {
+        let Some(members) = observation.as_object() else {
+            continue;
+        };
+        if members.get("kind").and_then(serde_json::Value::as_str) != Some("recommend") {
+            continue;
+        }
+        let original = original(position);
+        let refuse = |cause: &'static str, member: &str| {
+            Err(ordinary_failure(
+                cause,
+                format!("/observations/{original}/{}", token(member)),
+                original,
+            ))
+        };
+        if let Some(member) = members
+            .keys()
+            .find(|member| !RECOMMEND_MEMBERS.contains(&member.as_str()))
+        {
+            return refuse("unknown-member", member);
+        }
+        if let Some(member) = RECOMMEND_REQUIRED
+            .iter()
+            .find(|member| !members.contains_key(**member))
+        {
+            return refuse("missing-member", member);
+        }
+    }
+    Ok(())
+}
+
+/// A `recommend` observation whose `node` names no protocol node: refused
+/// `invalid-value` at its `node`, like one that names a control other than a
+/// `recommend`.
+#[implements("FSpec-FR-737-AC-16")]
+pub(super) fn unresolved_recommend_node(original: usize) -> RecordingRefusal {
+    ordinary_failure(
+        "invalid-value",
+        format!("/observations/{original}/node"),
+        original,
+    )
+}
+
+/// A `recommend` observation's checked `recommend` control, refused at
+/// ordinary admission. Its closed member set is [`recommend_shape`].
+#[implements("FSpec-FR-737-AC-16")]
+pub(super) fn admit_recommend(
+    protocol: &super::CheckedProtocol<'_>,
+    observation: &Observation,
+    original: usize,
+) -> Result<(), RecordingRefusal> {
+    if !observation
+        .checked_node
+        .is_some_and(|node| protocol.recommendations.contains_key(&node))
+    {
+        return Err(unresolved_recommend_node(original));
+    }
+    Ok(())
+}
+
 /// The original Exact owner performs and funds its own structural traversal.
 pub(super) fn same_definition(
     left: &NodeKey,
@@ -1295,6 +1505,7 @@ fn evidence_with(
     }))
 }
 
+#[implements("FR-217-AC-12")]
 fn prepare_with(
     document: &mut AdmittedRecording,
     original_indices: &[usize],
@@ -1388,16 +1599,21 @@ fn prepare_with(
             RecordingRefusal::fault("recording-lifecycle-prefix", "admitted prefix array")
         })?;
     let initial_pointer = metadata_text("/lifecycle/initial_state", charge)?;
-    let mut send_record_pointers = Vec::new();
+    let mut step_fact_pointers = Vec::new();
     let mut post_state_pointers = Vec::new();
-    metadata_reserve(&mut send_record_pointers, prefix_len, charge)?;
+    metadata_reserve(&mut step_fact_pointers, prefix_len, charge)?;
     metadata_reserve(&mut post_state_pointers, prefix_len, charge)?;
     let mut steps = Vec::new();
     metadata_reserve(&mut steps, prefix_len, charge)?;
     for (index, value) in std::mem::take(prefix).into_iter().enumerate() {
         charge(ChargeKind::Work, 1)?;
         let pointer = metadata_index("/lifecycle/prefix", index, charge)?;
-        send_record_pointers.push(metadata_member(&pointer, "send_record", charge)?);
+        let member = if value.get("recovery_summary").is_some() {
+            "recovery_summary"
+        } else {
+            "send_record"
+        };
+        step_fact_pointers.push(metadata_member(&pointer, member, charge)?);
         post_state_pointers.push(metadata_member(&pointer, "post_state", charge)?);
         steps.push(step_reader(value, pointer)?);
     }
@@ -1470,7 +1686,7 @@ fn prepare_with(
         initial_state,
         steps,
         initial_pointer,
-        send_record_pointers,
+        step_fact_pointers,
         post_state_pointers,
         by_observation,
         binding_positions,
@@ -1636,6 +1852,7 @@ struct Generation<'p> {
     live_threads: usize,
 }
 
+#[implements("FSpec-FR-737-AC-15")]
 fn physical_kind(observation: ObservationKind, step: StepKind) -> bool {
     matches!(
         (observation, step),
@@ -1655,6 +1872,7 @@ fn physical_kind(observation: ObservationKind, step: StepKind) -> bool {
                 StepKind::CEnd | StepKind::CExpire
             )
             | (ObservationKind::Finish, StepKind::Finish)
+            | (ObservationKind::Recommend, StepKind::Recommend)
     )
 }
 
@@ -1663,18 +1881,6 @@ fn recovery_outcome(status: Status) -> Option<&'static str> {
         Status::Recovered => Some("successful"),
         Status::Unrecovered => Some("failed"),
         Status::TimedOut => Some("timed-out"),
-        _ => None,
-    }
-}
-
-fn summary(outcome: &str) -> Option<ConformanceRecoveryOutcome> {
-    use fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome as R;
-    match outcome {
-        "untriggered" => Some(R::Untriggered),
-        "pending" => Some(R::Pending),
-        "recovered" => Some(R::Recovered),
-        "partially-recovered" => Some(R::PartiallyRecovered),
-        "unrecovered" => Some(R::Unrecovered),
         _ => None,
     }
 }
@@ -1702,7 +1908,9 @@ fn original_definition<'a, M: MemoryModel>(
     "FR-895-AC-56",
     "FR-895-AC-5",
     "FR-990-AC-7",
-    "FR-990-AC-8"
+    "FR-990-AC-8",
+    "FSpec-FR-737-AC-15",
+    "FSpec-FR-737-AC-17"
 )]
 fn inspect_origin<'p, M: MemoryModel>(
     system: &'p ProtocolSystem<'_, M>,
@@ -1896,11 +2104,7 @@ fn inspect_origin<'p, M: MemoryModel>(
             .ok_or(NativeProtocolPrefixRefusal::Fault("native transition"))?;
         if matches!(
             transition.kind(),
-            StepKind::Activate
-                | StepKind::Memory
-                | StepKind::Fence
-                | StepKind::Recommend
-                | StepKind::Lose
+            StepKind::Activate | StepKind::Memory | StepKind::Fence | StepKind::Lose
         ) {
             return Ok(incomplete());
         }
@@ -1948,11 +2152,23 @@ fn inspect_origin<'p, M: MemoryModel>(
                         prepared,
                     )
                 {
+                    // The later supplied binding entry is the duplicate,
+                    // whatever the observations' order; for a `recommend`
+                    // step, the first duplicate in supplied binding order.
+                    let entry = |position: usize| {
+                        prepared.binding_positions[original_indices[position]]
+                            .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))
+                    };
+                    let duplicate = if a.kind == ObservationKind::Recommend {
+                        first_duplicate_entry(prepared, step, |units| prefix.admit_work(units))?
+                            .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?
+                    } else {
+                        entry(*left)?.max(entry(*right)?)
+                    };
                     return evidence_invalid_at(
                         prefix,
                         "/lifecycle/bindings",
-                        prepared.binding_positions[original_indices[*right]]
-                            .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?,
+                        duplicate,
                         "transition",
                     );
                 }
@@ -2436,7 +2652,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         }
         outcome
     };
-    let Some(outcome) = summary(outcome) else {
+    let Some(outcome) = ConformanceRecoveryOutcome::from_summary(outcome) else {
         return Err(NativeProtocolPrefixRefusal::Fault("native summary label"));
     };
     let mut summaries = Vec::new();
@@ -2482,6 +2698,7 @@ fn inspect_origin<'p, M: MemoryModel>(
     })
 }
 
+#[implements("FSpec-FR-737-AC-15", "FSpec-FR-737-AC-16")]
 fn record_matches<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
@@ -2492,6 +2709,15 @@ fn record_matches<M: MemoryModel>(
     let transition = prefix
         .transition(step)
         .ok_or(NativeProtocolPrefixRefusal::Fault("record transition"))?;
+    // A recommendation has no binder value: its record is the step's whole
+    // canonical FR-822 recommendation, compared before any binder fallback.
+    if transition.kind() == StepKind::Recommend {
+        let matches = match observation.record.as_ref() {
+            Some(record) => prefix.recommendation_matches(step, record)?,
+            None => Some(false),
+        };
+        return Ok((matches, None));
+    }
     let Some(record) = observation.record.as_ref() else {
         return Ok((
             match (observation.kind, transition.kind()) {
@@ -2578,7 +2804,7 @@ fn native_control_node<M: MemoryModel>(
         ))
 }
 
-#[implements("FR-895-AC-63")]
+#[implements("FR-895-AC-63", "FSpec-FR-737-AC-16")]
 fn node_matches<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
@@ -2637,6 +2863,14 @@ fn node_matches<M: MemoryModel>(
     };
     if actual != Some(expected) {
         return Ok(false);
+    }
+    // A checked recommendation names the role that recommends it.
+    prefix.admit_work(protocol.recommendations.len() as u128 + 1)?;
+    if let Some(role) = protocol.recommendations.get(&expected) {
+        prefix.admit_work((role.len() + observation.role.len()) as u128)?;
+        if *role != observation.role {
+            return Ok(false);
+        }
     }
     // The original checked by-role table is retained on both facades.
     prefix.admit_work(protocol.owners.len() as u128)?;
@@ -2732,7 +2966,14 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
     Ok(matched)
 }
 
-#[implements("FR-896-AC-6", "FR-990-AC-7", "FR-990-AC-8", "FR-990-AC-12")]
+#[implements(
+    "FR-896-AC-6",
+    "FR-990-AC-7",
+    "FR-990-AC-8",
+    "FR-990-AC-12",
+    "FSpec-FR-520-AC-23",
+    "FSpec-FR-737-AC-16"
+)]
 fn inspect_on_each<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
@@ -2756,6 +2997,7 @@ fn inspect_on_each<M: MemoryModel>(
         Option<usize>,
     )> = Vec::new();
     prefix.reserve_items(&mut lifetimes, selected.entries().len())?;
+    let mut missing_relationship = false;
     for (position, observation) in document.observations.iter().enumerate() {
         prefix.admit_work(selected.entries().len() as u128)?;
         let original = original_indices[position];
@@ -2765,7 +3007,8 @@ fn inspect_on_each<M: MemoryModel>(
             .enumerate()
             .find(|(_, binding)| binding.observation() == original)
         else {
-            return Ok(incomplete());
+            missing_relationship = true;
+            continue;
         };
         let Some(activation) = prefix.transition(binding.activation()) else {
             return selected_invalid(prefix, entry, "activation");
@@ -2776,18 +3019,41 @@ fn inspect_on_each<M: MemoryModel>(
         let Some(instance) = activation.started_instance() else {
             return selected_invalid(prefix, entry, "activation");
         };
-        let Some(step) = prepared.by_observation[original] else {
-            if fanout_observation_reaches_join(
-                prefix,
-                protocol,
-                document,
-                closure,
-                observation,
-                Some(binding.instance()),
-            )? {
+        for other in selected.entries().iter().take(entry) {
+            prefix.admit_work(original_indices.len() as u128 + 1)?;
+            if !original_indices.contains(&other.observation()) {
                 continue;
             }
-            return Ok(incomplete());
+            prefix.admit_work(
+                (binding.instance().authority().len()
+                    + binding.instance().identity().len()
+                    + other.instance().authority().len()
+                    + other.instance().identity().len()) as u128
+                    + 1,
+            )?;
+            if binding.instance() == other.instance() && binding.activation() != other.activation()
+            {
+                return selected_invalid(prefix, entry, "activation");
+            }
+            if binding.activation() == other.activation() && binding.instance() != other.instance()
+            {
+                return selected_invalid(prefix, entry, "instance");
+            }
+        }
+        let Some(step) = prepared.by_observation[original] else {
+            if observation.instance.is_none()
+                || !fanout_observation_reaches_join(
+                    prefix,
+                    protocol,
+                    document,
+                    closure,
+                    observation,
+                    Some(binding.instance()),
+                )?
+            {
+                missing_relationship = true;
+            }
+            continue;
         };
         if step <= binding.activation() {
             return selected_invalid(prefix, entry, "activation");
@@ -2800,26 +3066,6 @@ fn inspect_on_each<M: MemoryModel>(
             .is_none_or(|thread| thread.instance != instance)
         {
             return selected_invalid(prefix, entry, "activation");
-        }
-        if !matches!(
-            observation.kind,
-            ObservationKind::Event | ObservationKind::Finish
-        ) {
-            // Other action families need their own native lifecycle join
-            // before they can authorize a complete on-each result.
-            return Ok(incomplete());
-        }
-        if !physical_kind(observation.kind, action.kind())
-            || !node_matches(system, prefix, protocol, step, instance, observation)?
-        {
-            return evidence_invalid_at(prefix, "/lifecycle/bindings", entry, "transition");
-        }
-        match record_matches(system, prefix, protocol, step, observation)?.0 {
-            None => return Ok(incomplete()),
-            Some(false) => {
-                return evidence_invalid_at(prefix, "/observations", original, "record");
-            }
-            Some(true) => {}
         }
         for index in binding.activation() + 1..=step {
             prefix.admit_work(1)?;
@@ -2841,6 +3087,32 @@ fn inspect_on_each<M: MemoryModel>(
             {
                 return selected_invalid(prefix, entry, "activation");
             }
+        }
+        // A missing key cannot bind an observation to a workflow by default.
+        // Still check independent activation and lifetime claims for every entry.
+        if observation.instance.is_none()
+            || !matches!(
+                observation.kind,
+                ObservationKind::Event | ObservationKind::Finish
+            )
+        {
+            missing_relationship = true;
+            continue;
+        }
+        if !physical_kind(observation.kind, action.kind())
+            || !node_matches(system, prefix, protocol, step, instance, observation)?
+        {
+            return evidence_invalid_at(prefix, "/lifecycle/bindings", entry, "transition");
+        }
+        match record_matches(system, prefix, protocol, step, observation)?.0 {
+            None => {
+                missing_relationship = true;
+                continue;
+            }
+            Some(false) => {
+                return evidence_invalid_at(prefix, "/observations", original, "record");
+            }
+            Some(true) => {}
         }
         let lifetime = if let Some(lifetime) =
             lifetimes
@@ -2868,30 +3140,9 @@ fn inspect_on_each<M: MemoryModel>(
         } else if lifetime.3.is_some() {
             return selected_invalid(prefix, entry, "activation");
         }
-        for other in selected.entries().iter().take(entry) {
-            prefix.admit_work(original_indices.len() as u128 + 1)?;
-            if !original_indices.contains(&other.observation()) {
-                continue;
-            }
-            prefix.admit_work(
-                (binding.instance().authority().len()
-                    + binding.instance().identity().len()
-                    + other.instance().authority().len()
-                    + other.instance().identity().len()) as u128
-                    + 1,
-            )?;
-            if binding.instance() == other.instance() && binding.activation() != other.activation()
-            {
-                return selected_invalid(prefix, entry, "activation");
-            }
-            if binding.activation() == other.activation() && binding.instance() != other.instance()
-            {
-                return selected_invalid(prefix, entry, "instance");
-            }
-        }
     }
 
-    if lifetimes.is_empty() {
+    if missing_relationship || lifetimes.is_empty() {
         return Ok(incomplete());
     }
     let mut selected_for_prefix = 0usize;
@@ -3053,7 +3304,7 @@ fn inspect_on_each<M: MemoryModel>(
         let Some(outcome) = transition.finished_recovery_summary() else {
             return Ok(incomplete());
         };
-        let Some(outcome) = summary(outcome) else {
+        let Some(outcome) = ConformanceRecoveryOutcome::from_summary(outcome) else {
             return Err(NativeProtocolPrefixRefusal::Fault(
                 "native on-each recovery summary",
             ));
@@ -3350,6 +3601,7 @@ fn prepare_native<M: MemoryModel>(
     )
 }
 
+#[implements("FR-217-AC-12")]
 fn classify_prefix(
     failure: NativeProtocolPrefixRefusal,
     prepared: &mut PreparedLifecycle,
@@ -3362,7 +3614,9 @@ fn classify_prefix(
         }
         NativeProtocolPrefixRefusal::Mismatch { step, member } => {
             let pointers = match member {
-                NativeProtocolPrefixMember::SendRecord => Some(&mut prepared.send_record_pointers),
+                NativeProtocolPrefixMember::SendRecord | NativeProtocolPrefixMember::RecoverySummary => {
+                    Some(&mut prepared.step_fact_pointers)
+                }
                 NativeProtocolPrefixMember::PostState => Some(&mut prepared.post_state_pointers),
                 NativeProtocolPrefixMember::Transition => None,
             };
@@ -3575,6 +3829,7 @@ pub(super) fn deciding_key<'a>(
 /// The allocation-free borrowed lookup used by legacy raw source evaluation.
 /// This does not claim native funding or native recording authority.
 #[implements("FR-991-AC-4")]
+#[implements("FR-990-AC-21")]
 pub(super) fn deciding_key_legacy<'a>(
     assessment: &'a super::RecordingAssessment,
     protocol: &'a super::CheckedProtocol<'_>,
@@ -3586,6 +3841,7 @@ pub(super) fn deciding_key_legacy<'a>(
             &target.anchor
         }
         Subject::Enabledness(node)
+        | Subject::DuplicateEffect(node)
         | Subject::Constraint(node)
         | Subject::Control(node)
         | Subject::Window { node, .. }
@@ -3604,7 +3860,8 @@ pub(super) fn deciding_key_legacy<'a>(
 /// Remap original assessment references in place once, before its funded safe view.
 /// The admitted document's relations remain local to its compact input owner.
 #[implements("FR-895-AC-61", "FR-895-AC-58")]
-fn remap_assessment_to_original(
+#[implements("FR-895-AC-71", "FSpec-FR-059-AC-16")]
+pub(super) fn remap_assessment_to_original(
     assessment: &mut super::RecordingAssessment,
     indices: &[usize],
     charge: &mut MetadataCharge<'_>,
@@ -3643,18 +3900,9 @@ fn remap_assessment_to_original(
                 index(&mut attempt.observation, charge)?;
             }
         }
-        match &mut row.publication_key.occurrence {
-            super::Occurrence::Observed(value) => index(value, charge)?,
-            super::Occurrence::Communication { send, receive } => {
-                index(send, charge)?;
-                index(receive, charge)?;
-            }
-            super::Occurrence::EdgeObserved { source, target } => {
-                index(source, charge)?;
-                index(target, charge)?;
-            }
-            super::Occurrence::Static | super::Occurrence::NoObservation => {}
-        }
+        row.publication_key
+            .occurrence
+            .remap(|position| index(position, charge))?;
     }
     if let Some(position) = assessment.trace_position.as_mut() {
         index(position, charge)?;
@@ -3668,8 +3916,12 @@ fn remap_assessment_to_original(
         match fact {
             super::RecordingFact::AttemptOutcome { observation, .. }
             | super::RecordingFact::Recovery { observation, .. } => index(observation, charge)?,
-            super::RecordingFact::DuplicateBusinessEffect { .. }
-            | super::RecordingFact::ReplayedObservation { .. }
+            super::RecordingFact::DuplicateBusinessEffect { observations, .. } => {
+                for observation in observations {
+                    index(observation, charge)?;
+                }
+            }
+            super::RecordingFact::ReplayedObservation { .. }
             | super::RecordingFact::DuplicateDelivery { .. } => {}
         }
     }

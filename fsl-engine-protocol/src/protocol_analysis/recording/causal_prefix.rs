@@ -264,7 +264,7 @@ pub(super) fn causal_prefix_order_admitted(
 #[implements("FR-895-AC-58", "FR-895-AC-61")]
 pub(super) fn causal_prefix_order_core(
     count: usize,
-    mut edges: impl FnMut(
+    edges: impl FnMut(
         &mut dyn FnMut(usize, usize) -> Result<(), RecordingRefusal>,
     ) -> Result<(), RecordingRefusal>,
     charge: &mut impl FnMut(
@@ -272,6 +272,31 @@ pub(super) fn causal_prefix_order_core(
         u128,
     ) -> Result<(), RecordingRefusal>,
 ) -> Result<Vec<usize>, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind::Work;
+    let (mut ordered, placed) = causal_extension(count, edges, |a, b| a < b, charge)?;
+    for (position, placed) in placed.into_iter().enumerate() {
+        charge(Work, 1)?;
+        if !placed {
+            ordered.push(position);
+        }
+    }
+    Ok(ordered)
+}
+
+/// Successors, incoming counts and a fresh traversal mask.
+type CausalGraph = (Vec<Vec<usize>>, Vec<usize>, Vec<bool>);
+
+#[implements("FR-895-AC-58", "FR-895-AC-71")]
+pub(super) fn causal_graph(
+    count: usize,
+    mut edges: impl FnMut(
+        &mut dyn FnMut(usize, usize) -> Result<(), RecordingRefusal>,
+    ) -> Result<(), RecordingRefusal>,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<CausalGraph, RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind::Work;
     let mut capacities = causal_storage::<usize>(count, charge)?;
     for _ in 0..count {
@@ -314,6 +339,25 @@ pub(super) fn causal_prefix_order_core(
             .ok_or_else(causal_size_overflow)?;
         Ok(())
     })?;
+    Ok((outgoing, indegree, placed))
+}
+
+/// Return the acyclic prefix and its membership. Only prefix replay appends
+/// the blocked remainder. Each caller owns its own order on ready nodes.
+#[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-71")]
+pub(super) fn causal_extension(
+    count: usize,
+    edges: impl FnMut(
+        &mut dyn FnMut(usize, usize) -> Result<(), RecordingRefusal>,
+    ) -> Result<(), RecordingRefusal>,
+    precedes: impl Fn(usize, usize) -> bool,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<(Vec<usize>, Vec<bool>), RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind::Work;
+    let (outgoing, mut indegree, mut placed) = causal_graph(count, edges, charge)?;
     let mut ready = causal_storage::<usize>(count, charge)?;
     let mut ordered = causal_storage::<usize>(count, charge)?;
     for (position, degree) in indegree.iter().copied().enumerate() {
@@ -326,7 +370,7 @@ pub(super) fn causal_prefix_order_core(
         let mut minimum = 0;
         for position in 1..ready.len() {
             charge(Work, 1)?;
-            if ready[position] < ready[minimum] {
+            if precedes(ready[position], ready[minimum]) {
                 minimum = position;
             }
         }
@@ -342,13 +386,7 @@ pub(super) fn causal_prefix_order_core(
             }
         }
     }
-    for (position, placed) in placed.into_iter().enumerate() {
-        charge(Work, 1)?;
-        if !placed {
-            ordered.push(position);
-        }
-    }
-    Ok(ordered)
+    Ok((ordered, placed))
 }
 
 /// Serialize a genuine selected causal subset for the original incremental owner.

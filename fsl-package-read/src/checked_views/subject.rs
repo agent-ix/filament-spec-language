@@ -22,8 +22,9 @@ use crate::source_read::{resolve_clause_root_base as resolve_clause_root};
 use crate::read::wire_graph;
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus};
 
-/// The most formula applications one view expands: the reader's own
-/// `i2.work_units` default. A formula node shared by several parents is read
+/// The most formula applications one view expands: the pinned Contract IR
+/// reader's own 1,000,000-visit bound, independent of `i2.work_units` and other
+/// caller settings. A formula node shared by several parents is read
 /// once per parent, so the expansion of a package of `n` nodes can exceed `n`
 /// exponentially; the view refuses past this count instead.
 ///
@@ -551,7 +552,7 @@ impl<'p> TemporalSubjectView<'p> {
 /// Refuses [`ViewRefusal::UnresolvedClause`] for a node the package does not
 /// hold, one that is no clause root, or one whose body lacks a fact FR-337
 /// states, and [`ViewRefusal::FormulaTooLarge`] for a formula whose per-use
-/// expansion exceeds the reader's work-unit default; no refusal leaves a
+/// expansion exceeds the separate [`FORMULA_VISITS`] bound; no refusal leaves a
 /// partial view.
 ///
 /// The view's lifetime is the package's borrow: the package cannot be moved

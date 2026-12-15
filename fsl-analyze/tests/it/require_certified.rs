@@ -654,11 +654,19 @@ fn a_require_certified_that_is_not_a_boolean_refuses_the_request() {
 /// engine closed carries a certified record and stays.
 #[trace("TC-3240", "FR-1052-AC-9")]
 #[test]
-#[ignore = "QSL-4360: qualify the recording proof fixture with its selected snapshot and native subject"]
 fn a_recording_conformance_proof_is_withheld_when_certification_is_required() {
     let recorded = |name: &str, required: bool| {
         let ws = Workspace::new(name);
-        let recording = order_recording(json!({"state": "closed", "premises": order_premises()}));
+        let recording = crate::recording_fixture::complete_litmus_origin_document(
+            order_recording(json!({"state": "closed", "premises": order_premises()})),
+            &order_protocol(true),
+            "Flow",
+            "cores",
+            "core",
+            crate::recording_fixture::workflow_instance(),
+            &[],
+        )
+        .expect("the closed order recording has a genuine covering native prefix");
         ws.write("recording.json", recording.to_string().as_bytes());
         let mut item = json!({"claim": "Flow", "kind": "global-conformance"});
         item["recording"] = recording_member()["recording"].clone();
@@ -679,9 +687,13 @@ fn a_recording_conformance_proof_is_withheld_when_certification_is_required() {
                 "core",
             )),
         );
-        let extra = json!({"items": [item], "documents": [{"file": "recording.json"}],
-            "require_certified": required});
-        analyze(&litmus_request(&ws, &order_protocol(true), extra)).item(0)
+        let extra = json!({"items": [item], "require_certified": required});
+        let request = litmus_request(&ws, &order_protocol(true), extra);
+        crate::recording_fixture::append_documents(
+            &request,
+            vec![json!({"file": "recording.json"})],
+        );
+        analyze(&request).item(0)
     };
     let default = recorded("require-1052-9-default", false);
     assert_eq!(default["global"]["label"], "proved", "{default}");

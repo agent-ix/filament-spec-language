@@ -37,7 +37,6 @@ mod protocol_analysis_vectors;
 mod protocol_bounded_lasso;
 mod protocol_bounded_support;
 mod protocol_compensation;
-mod protocol_conformance;
 mod protocol_constructs;
 mod protocol_counted_steps;
 mod protocol_counted_support;
@@ -54,6 +53,7 @@ mod protocol_replay_mode;
 mod protocol_roles;
 mod protocol_step_view;
 mod protocol_system;
+mod protocol_transition_identity;
 #[allow(
     dead_code,
     reason = "shared fixture support spans split integration test binaries"

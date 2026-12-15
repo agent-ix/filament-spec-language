@@ -72,7 +72,7 @@ fn step_identity_key(key: &NodeKey) -> bool {
     )
 }
 
-/// Native delivery identities use the transition identity's `index` member;
+/// Native delivery reads use the FR-828 value's `index` member;
 /// FR-338 names that member `delivery` in its captured value. Other native
 /// identities already have FSpec FR-425's complete object spelling.
 #[implements("FR-338-AC-27")]
@@ -160,7 +160,7 @@ mod tests {
             ),
             (
                 step_value("effect-occurrence", &effect),
-                br#"["captures",[[{"ordinal":0,"package":"fixture","path":["capture"]},{"instance":"0","node":"Main/Paid","ordinal":"5","path":{"instance":"0","steps":[],"type":"thread-path"},"type":"business-effect-occurrence"}]],["instance","0","live"]]"#,
+                br#"["captures",[[{"ordinal":0,"package":"fixture","path":["capture"]},{"instance":"0","node":"Main/Paid","ordinal":"5","path":{"instance":"0","steps":[],"type":"thread-path"},"type":"effect-occurrence"}]],["instance","0","live"]]"#,
             ),
         ];
         for (value, expected) in cases {

@@ -56,7 +56,7 @@ fn protocol_subject() -> Value {
 }
 
 /// Handover changes protocol control and queues while all model projections stutter.
-#[trace("FR-940-AC-75", "FR-136-AC-15", "FR-214-AC-7")]
+#[trace("FR-940-AC-81", "FR-136-AC-15", "FR-214-AC-7")]
 #[test]
 fn protocol_concrete_refinement_package_reads_back() {
     let item = analyze_handover("protocol-concrete-refinement", &unit(), None);

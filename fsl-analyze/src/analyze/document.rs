@@ -1706,6 +1706,14 @@ fn decoded_probabilistic_input<'a>(
 pub enum ResolvedItem {
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
+    /// A resolved claim whose unavailable input settles before negotiation,
+    /// retaining its ordinary request echo and required/optional aggregation.
+    SettledClaim {
+        /// The independently resolved request item.
+        claim: Box<ResolvedClaim>,
+        /// Its original input-availability settlement.
+        record: Box<TerminalRecord>,
+    },
     /// A `simulation` item (FR-634), which settles no claim and is not
     /// negotiated.
     Simulation(Box<super::SimulationItem>),
@@ -2769,6 +2777,7 @@ fn resolve_derived(
             ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
+            | ResolvedItem::SettledClaim { .. }
             | ResolvedItem::Simulation(_) => None,
         });
     let Some(mut claim) = derived else {
@@ -3901,6 +3910,7 @@ fn derived_items_for_selections(
             ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
+            | ResolvedItem::SettledClaim { .. }
             | ResolvedItem::Simulation(_) => None,
         })
         .collect();
@@ -4055,6 +4065,7 @@ fn protocol_derived_items(
             ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
+            | ResolvedItem::SettledClaim { .. }
             | ResolvedItem::Simulation(_) => None,
         })
         .collect();
@@ -5139,6 +5150,7 @@ fn with_settlement<'a, R>(
         ),
         ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
+        | ResolvedItem::SettledClaim { .. }
         | ResolvedItem::Settled { .. } => false,
     });
     if requires_function_invocation {
@@ -6046,6 +6058,7 @@ fn negotiate_items(
     let mut components = BTreeMap::new();
     let mut gates = BTreeMap::new();
     for resolved in items {
+        let unavailable_input = matches!(&resolved, ResolvedItem::SettledClaim { .. });
         let (claim, owner, before, required, named, native) = match resolved {
             ResolvedItem::Simulation(item) => {
                 simulations.push(*item);
@@ -6066,7 +6079,17 @@ fn negotiate_items(
                 );
                 continue;
             }
-            ResolvedItem::Claim(claim) => (*claim, None, None, Vec::new(), Default::default(), None),
+            ResolvedItem::Claim(claim) => {
+                (*claim, None, None, Vec::new(), Default::default(), None)
+            }
+            ResolvedItem::SettledClaim { claim, record } => (
+                *claim,
+                None,
+                Some(record),
+                Vec::new(),
+                Default::default(),
+                None,
+            ),
             ResolvedItem::Composition(derived) => {
                 let CompositionClaim {
                     claim,
@@ -6086,7 +6109,11 @@ fn negotiate_items(
             subject,
             unrouted,
         } = claim;
-        let admitted = (reads.admit)(&mut item);
+        let admitted = if unavailable_input {
+            Ok(())
+        } else {
+            (reads.admit)(&mut item)
+        };
         let mut echo = item
             .request_item_wire(&subject)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -6319,6 +6346,8 @@ fn replay_was_published(
 #[implements("FR-621-AC-18")]
 #[implements("FR-622-AC-5")]
 #[implements("FR-621-AC-42")]
+#[implements("FR-237-AC-16")]
+#[implements("FR-621-AC-11")]
 fn write_run(
     mut outcome: SettledParts,
     settled: BTreeMap<RequestIndex, SettledItem>,
@@ -6469,6 +6498,9 @@ fn write_run(
                 record,
                 &outcome.counterexamples,
                 routes.get(&record.request_index()).copied(),
+                details
+                    .get(&record.request_index())
+                    .is_some_and(|detail| detail.readmission_entered),
             )
         })
         .max_by_key(|stage| super::stage_rank(*stage))
@@ -6480,6 +6512,7 @@ fn write_run(
         BTreeMap::new(),
         &outcome.shared_recording_outputs,
         &outcome.item_diagnostics,
+        |index| details.get(&index),
         &mut output_admission,
     )
     .map_err(outcome_item_document_error)?
@@ -6938,7 +6971,9 @@ fn refuse_clock_claim_items(
 ) -> Result<(), AnalyzeDocumentError> {
     fn named(item: &ResolvedItem) -> Option<&str> {
         match item {
-            ResolvedItem::Claim(claim) => Some(claim.claim_name.as_str()),
+            ResolvedItem::Claim(claim) | ResolvedItem::SettledClaim { claim, .. } => {
+                Some(claim.claim_name.as_str())
+            }
             ResolvedItem::Settled { claim_name, .. } => claim_name.as_deref(),
             ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => None,
         }
@@ -7735,8 +7770,7 @@ mod funded_projection_error_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-621-AC-37", "FSpec-FR-331-AC-87")]
-    #[ignore = "QSL-4360: replace the zero-budget synthetic projection fixture with a current admitted output owner"]
+    #[trace("FR-621-AC-37")]
     fn graph_stop_projection_retains_the_original_output_owner_denial() {
         let mut record = unavailable_graph_record(
             RequestIndex::new(3),
@@ -7744,40 +7778,71 @@ mod funded_projection_error_tests {
         )
         .expect("the native unavailable-graph disposition is well formed");
         let original_category = record.value().category();
+        let mut sufficient = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10_000,
+            output_bytes: 4096,
+        });
+        let item =
+            unavailable_graph_item(&mut record, Value::String("claim".into()), &mut sufficient)
+                .expect("the native projection is admitted by its declared output owner");
+        assert_eq!(item["accounting"]["request_index"], 3);
+        assert_eq!(item["record"]["settled_by"], "disposition");
+        assert_eq!(
+            item["accounting"]["settled_by"],
+            item["record"]["settled_by"]
+        );
+        let required = sufficient.output_bytes();
+        assert!(required > 1);
+        let limit = required - 1;
+        let mut record = unavailable_graph_record(
+            RequestIndex::new(3),
+            &super::super::GraphUnavailable::NotEmitted,
+        )
+        .expect("the same native graph-stop disposition is admitted");
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 10_000,
-            output_bytes: 0,
+            output_bytes: limit,
         });
         let error = unavailable_graph_item(&mut record, Value::String("claim".into()), &mut owner)
             .expect_err("the original request owner refuses item wire materialization");
-        let AnalyzeDocumentError::CauseCodec(original) = &error else {
-            panic!("the item boundary must retain its exact codec error: {error:?}");
+        let AnalyzeDocumentError::OutputAdmission(failure) = &error else {
+            panic!("the item boundary must retain its original output denial: {error:?}");
         };
-        let failure = original
-            .output_admission_failure()
-            .expect("original output denial");
-        assert!(matches!(failure, OutputAdmissionFailure::OutputBytes {
-            limit: 0, consumed: 0, requested,
-        } if *requested > 0));
+        let consumed = owner.output_bytes();
+        let OutputAdmissionFailure::OutputBytes {
+            limit: original_limit,
+            consumed: original_consumed,
+            requested,
+        } = failure
+        else {
+            panic!("the byte boundary retains its original typed refusal: {failure:?}");
+        };
+        assert_eq!(*original_limit, limit);
+        assert_eq!(*original_consumed, consumed);
+        assert!(*requested > 0);
+        assert!(consumed
+            .checked_add(*requested)
+            .is_some_and(|next| next > limit));
+        assert_eq!(consumed.checked_add(*requested), Some(required));
         let original_failure = std::ptr::from_ref(failure);
-        let diagnostic = fsl_replay::OutcomeDiagnostic::from_cause_codec_error(original);
+        let (code, cause) = fsl_replay::output_admission_catalog(failure);
+        let diagnostic =
+            fsl_replay::OutcomeDiagnostic::new(Some(cause), code.as_str(), None, error.to_string())
+                .with_output_admission_details(failure);
         let diagnostic = serde_json::to_value(diagnostic).expect("canonical typed diagnostic");
         assert_eq!(diagnostic["code"], "stage_limit_exceeded");
         assert_eq!(diagnostic["cause"], "output-bytes-exceeded");
         assert_eq!(
             diagnostic["details"],
             serde_json::json!({
-                "limit_kind": "output_bytes", "limit": 0, "consumed": 0,
+                "limit_kind": "output_bytes", "limit": limit, "consumed": consumed,
             })
         );
-        let AnalyzeDocumentError::CauseCodec(original) = &error else {
+        let AnalyzeDocumentError::OutputAdmission(original) = &error else {
             panic!("diagnostic projection retains its original error");
         };
-        assert!(std::ptr::eq(
-            original.output_admission_failure().unwrap(),
-            original_failure
-        ));
-        assert_eq!(owner.output_bytes(), 0);
+        assert!(std::ptr::eq(original, original_failure));
+        assert_eq!(owner.output_bytes(), consumed);
         assert_eq!(record.request_index(), RequestIndex::new(3));
         assert!(record.backend().is_none());
         assert!(record.settled_by_disposition());
@@ -7785,7 +7850,7 @@ mod funded_projection_error_tests {
     }
 
     #[test]
-    #[trace("FR-621-AC-37", "FSpec-FR-331-AC-87")]
+    #[trace("FR-621-AC-37")]
     fn graph_stop_projection_succeeds_with_its_declared_owner_and_keeps_malformed_faults_distinct()
     {
         let mut record = unavailable_graph_record(

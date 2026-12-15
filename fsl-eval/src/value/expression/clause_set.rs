@@ -63,6 +63,7 @@ pub(crate) trait ClauseHost {
         &self,
         name: &QualifiedName,
         observations: &AdmittedObservations,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
     ) -> Result<Observation, CallFailure>;
 
     /// The clause's evaluation.
@@ -80,18 +81,28 @@ impl ClauseHost for CheckedPackage {
         &self,
         name: &QualifiedName,
         observations: &AdmittedObservations,
+        _types: &filament_semantic_value::declaration::TypeEnvironment,
     ) -> Result<Observation, CallFailure> {
         Ok(resolve_clause(self, name, observations)?.observation())
     }
 
+    #[implements("FR-940-AC-78")]
     fn clause(
         &self,
         name: &QualifiedName,
         observations: &AdmittedObservations,
-        _types: &filament_semantic_value::declaration::TypeEnvironment,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        self.evaluate_clause(name, observations, meter)
+        super::evaluate_source_clause_with_observation_using_allocation(
+            self,
+            name,
+            observations,
+            Some(types),
+            meter,
+            None,
+            &mut fsl_foundation::native_allocation::NoQuotaReservation,
+        )
     }
 }
 
@@ -219,7 +230,10 @@ pub(crate) trait ClauseSetPolicy {
     ) -> Result<Self::Evaluation, CallFailure>;
 }
 
-struct Ordinary<'a, H: ?Sized>(&'a H);
+struct Ordinary<'a, H: ?Sized>(
+    &'a H,
+    &'a filament_semantic_value::declaration::TypeEnvironment,
+);
 impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, H> {
     type Input = AdmittedObservations;
     type Evaluation = (ClauseEvaluation, Meter);
@@ -240,12 +254,13 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, H> {
     fn allocation_failed(&self, evaluation: &Self::Evaluation) -> bool {
         allocation_failed(&evaluation.0)
     }
+    #[implements("FR-940-AC-78")]
     fn clause_observation(
         &self,
         name: &QualifiedName,
         observations: &Self::Input,
     ) -> Result<Observation, CallFailure> {
-        self.0.clause_observation(name, observations)
+        self.0.clause_observation(name, observations, self.1)
     }
     fn clause_using(
         &self,
@@ -403,6 +418,7 @@ pub(crate) fn evaluate_with_cancel<H: ClauseHost + ?Sized>(
     })
 }
 
+#[implements("FR-940-AC-78")]
 pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
@@ -410,7 +426,7 @@ pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
     fresh_meter: &mut dyn FnMut() -> Meter,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
     let PolicyEvaluation { results, outcome } =
-        evaluate_policy(&Ordinary(package), clauses, types, fresh_meter)?;
+        evaluate_policy(&Ordinary(package, types), clauses, types, fresh_meter)?;
     Ok(ClauseSetEvaluation { results, outcome })
 }
 

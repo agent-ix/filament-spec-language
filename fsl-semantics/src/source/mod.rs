@@ -7,10 +7,12 @@ pub use fsl_semantics_check::source::{
     duration_window_units, guard_constraints, has_existential_match, has_universal_match,
     hyper_clause_metadata, hyper_universals, interval_key, invariant_bounds, is_step_for_step,
     model_time_binding, named_populations, node_predicates, operation_clause_origin,
-    package_alternative, package_clause, package_constraint, package_deadline, package_guard,
-    package_hyper_clause, package_invariant, package_model_time_clause, package_part,
-    package_predicate, package_probabilistic_model, package_recording_terms, package_reset,
-    package_resets, package_run_clause, package_state_graph_claim, part_constraints,
+    package_alternative, package_clause, package_clock_element_binding, package_constraint,
+    package_deadline, package_family_part, package_guard, package_hyper_clause, package_invariant,
+    package_model_time_clause, package_parameter_constraint, package_parameter_reset, package_part,
+    package_predicate, package_probabilistic_model, package_probabilistic_operation,
+    package_recording_terms, package_reset, package_resets, package_run_clause,
+    package_state_graph_claim, package_urgency_operation, package_urgency_when, part_constraints,
     position_counting_operator, reads_at_activation, recording_fifo_binder, refinement_rows,
     schedule_claim_occurrence, schedule_claim_requirements, state_clause_named_reads,
     state_graph_requirements, step_identity_declaration, step_identity_kind,
@@ -29,4 +31,14 @@ pub use fsl_semantics_check::source::{
     ResetsEntry, ResetsFacts, RowFacts, SelectionFacts, SourceFactsCell, SourceRefinement,
     StateClauseKind, StateGraphClaimFacts, TaskSetFacts, TemporalClauseFacts, TimedModelDraft,
     TimedModelFacts, TimedSite, UrgencyFacts,
+};
+pub use fsl_semantics_check::source::{
+    package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
+    package_task_sets, PackageTaskRefusal,
+};
+
+pub use fsl_semantics_check::source::{
+    package_declared_task_operation, package_of_source_rows_with_funding,
+    package_schedule_claim_with, package_task_set_with, package_task_time_type_with,
+    PackageTaskFunding, SourceRowFunding,
 };

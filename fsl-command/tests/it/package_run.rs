@@ -52,10 +52,7 @@ mod backend_conformance {
             assert_eq!(control.exit_code, 0, "route {route}");
             for backend in [ExecutionBackendChoice::Jit, ExecutionBackendChoice::Aot] {
                 let result = command::run(&RunRequest {
-                    execution: Some(RunExecution {
-                        backend,
-                        implementations: &backends,
-                    }),
+                    execution: Some(RunExecution::supplied(backend, &backends)),
                     ..RunRequest::new(&path, &crate::negotiation::Fr290)
                 });
                 let code = result.as_ref().map(|result| result.exit_code).unwrap_or_else(|error| error.category().exit_code());

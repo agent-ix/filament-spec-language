@@ -27,6 +27,7 @@ mod integer_division_request;
 mod missing_selection_schema;
 mod model_systems_admission;
 mod model_unit_request;
+mod model_unit_subsets;
 mod monitor_second_snapshot;
 mod native_join_checker_limits;
 mod native_source_projection;

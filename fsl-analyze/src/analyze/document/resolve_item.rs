@@ -688,9 +688,7 @@ impl FinishState<'_, '_> {
             })
             .flatten()
         {
-            Some(ItemForm::FiniteHyper(
-                super::super::request::FiniteHyperItem { clause },
-            ))
+            Some(ItemForm::FiniteHyper(clause.into()))
         } else if kind == Capability::TemporalSatisfaction
             || kind == Capability::GlobalConformance
             || protocol_analysis_kind

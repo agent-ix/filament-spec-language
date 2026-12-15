@@ -70,7 +70,7 @@ pub fn settle_correction(
         return Ok(());
     };
     let record = correction(window, &relation, ledger.as_ref(), admit_late, owner)?;
-    *window.correction_mut() = Some(record);
+    *window.correction_mut() = Some(retain_correction(record, owner)?);
     Ok(())
 }
 
@@ -191,14 +191,29 @@ pub fn settle_run_correction(
     selection: &ClauseRunSelection,
     owner: &mut OutputAdmission,
 ) -> Result<(), NativeRunResultError> {
-    let record = match run_correction(report, selection, Some(owner))? {
+    let record = match run_correction(report, selection, Some(&mut *owner))? {
         Some(Cow::Owned(record)) => record,
         Some(Cow::Borrowed(_)) | None => return Ok(()),
     };
     if let Some(window) = report.finite_window.as_mut() {
-        *window.correction_mut() = Some(record);
+        *window.correction_mut() = Some(retain_correction(record, owner)?);
     }
     Ok(())
+}
+
+/// Retain one settled owner for native and lifecycle projections. The Arc
+/// header and record storage are admitted once; sharing never copies its ledger.
+#[implements("FR-286-AC-46")]
+fn retain_correction(
+    record: CorrectionRecord,
+    owner: &mut OutputAdmission,
+) -> Result<std::sync::Arc<CorrectionRecord>, NativeRunResultError> {
+    owner
+        .admit_output_materialization(
+            std::mem::size_of::<CorrectionRecord>() + 2 * std::mem::size_of::<usize>(),
+        )
+        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
+    Ok(std::sync::Arc::new(record))
 }
 
 /// The correction record of the finite-window result in `report`, run for
@@ -486,6 +501,9 @@ fn materialize_ledger(
         .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
     Ok(serde_json::to_value(projected)?)
 }
+
+#[cfg(test)]
+mod retention_tests;
 
 #[cfg(test)]
 mod tests {

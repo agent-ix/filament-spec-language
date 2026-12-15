@@ -4,7 +4,7 @@
 use super::*;
 use ix_trace_rs::implements;
 
-#[implements("FR-245-AC-1", "FR-1051-AC-4")]
+#[implements("FR-245-AC-1", "FR-1051-AC-4", "FR-940-AC-76")]
 pub(super) fn recompiled_item_identity(
     item: &CertifiedItem<'_>,
     owns_clause: bool,
@@ -64,6 +64,17 @@ pub(super) fn recompiled_item_identity(
         }
     } else if let CertifiedItem::StateGraph { claim, .. } = item {
         package_state_graph_identity(input, claim)
+    } else if let CertifiedItem::Schedulability { claim } = item {
+        input
+            .task_sets_for(
+                &fsl_semantics::source::schedule_claim_occurrence(claim)
+                    .ok_or(CheckerFault::SourceForms)?,
+            )
+            .into_iter()
+            .flat_map(|sets| sets.claims())
+            .find(|own| *own == *claim)
+            .and_then(fsl_semantics::source::schedule_claim_occurrence)
+            .map_or(ItemIdentity::Other, ItemIdentity::Schedulability)
     } else {
         return Err(CheckerFault::SourceForms);
     };

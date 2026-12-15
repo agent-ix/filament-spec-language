@@ -1866,16 +1866,18 @@ pub fn evaluate_frame(
 /// until FSpec FR-322 `claim_names` is admitted (QSL-2410): the node is the
 /// one `observations` names, `name` locates its body, and a node that is no
 /// state clause is `ObservationsMismatch`.
+#[implements("FR-940-AC-78")]
 fn state_clause(
     package: &BarePackage<'_>,
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
 ) -> Result<fsl_package_read::BareStateClause, CallFailure> {
     let declared = name
         .as_unqualified()
         .ok_or_else(|| InputRefusal::UnknownClause(name.render_double_colon()))?;
     package
-        .project_state_clause(&observations.clause, declared)
+        .project_state_clause_with_types(&observations.clause, declared, types)
         .map_err(|failure| match failure {
             BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::MissingNode(_)
@@ -1950,7 +1952,7 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
     allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<ClauseEvaluation, CallFailure> {
     use filament_checked::model::observation::Observation;
-    let clause = state_clause(package, name, observations)?;
+    let clause = state_clause(package, name, observations, types)?;
     let world = package
         .world()
         .map_err(|failure| refusal(package, failure))?;
@@ -2152,10 +2154,10 @@ pub(crate) fn post_targets(
     meter: &mut super::MeterFactory<'_>,
 ) -> Result<super::post_targets::PostTargets, CallFailure> {
     use filament_checked::model::observation::Observation;
-    let clause = state_clause(package, name, observations)?;
     let world = package
         .world()
         .map_err(|failure| refusal(package, failure))?;
+    let clause = state_clause(package, name, observations, world.types())?;
     let names: Vec<String> = clause
         .parameters()
         .iter()
@@ -2260,14 +2262,17 @@ impl ProjectedReward {
 }
 
 impl super::clause_set::ClauseHost for BarePackage<'_> {
+    #[implements("FR-940-AC-78")]
     fn clause_observation(
         &self,
         name: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
     ) -> Result<filament_checked::model::observation::Observation, CallFailure> {
-        Ok(state_clause(self, name, observations)?.observation())
+        Ok(state_clause(self, name, observations, types)?.observation())
     }
 
+    #[implements("FR-940-AC-78")]
     fn clause(
         &self,
         name: &QualifiedName,

@@ -1873,6 +1873,8 @@ impl std::fmt::Debug for DocumentGraphs {
 /// What an item's engine reported beside its terminal record (FR-621).
 #[derive(Debug)]
 pub struct ItemDetail {
+    readmission_entered: bool,
+    readmission_stop: Option<Box<filament_exact::Incomplete>>,
     /// The actual refinement replay, retained independently of the verdict label.
     pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
     /// The item's request index.
@@ -1939,11 +1941,20 @@ pub struct FiniteReplayDetail {
 
 impl ItemDetail {
     #[implements("FR-621-AC-37", "FR-531-AC-30")]
+    #[implements("FR-237-AC-16")]
     fn of(record: &mut AnalyzeRecord) -> Self {
         let model = record.model_check.as_deref();
         let refinement = record.refinement_check.as_deref();
         let protocol = record.protocol_check.as_deref();
         Self {
+            readmission_entered: record
+                .task_product
+                .as_ref()
+                .is_some_and(|report| report.readmission_entered),
+            readmission_stop: record
+                .task_product
+                .as_mut()
+                .and_then(|report| report.readmission_stop.take()),
             refinement_replay: record.refinement_replay.take(),
             request_index: record.request_index,
             accounting: (*record.accounting).clone(),
@@ -2836,9 +2847,15 @@ impl AnalyzeOutcome {
     /// [`OutcomeItemError`] for a `refuted` record without its counterexample
     /// or whose counterexample has no wire spelling.
     #[implements("FR-621-AC-42")]
+    #[implements("FR-237-AC-16")]
+    #[implements("FR-621-AC-11")]
     pub fn document(&mut self) -> Result<OutcomeDocument, OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
         let conformance = std::mem::take(&mut self.protocol_conformance);
+        let mut details = std::collections::BTreeMap::new();
+        for detail in &self.details {
+            details.entry(detail.request_index).or_insert(detail);
+        }
         analyze_document_routed_with_conformance(
             &mut self.records,
             &self.counterexamples,
@@ -2846,6 +2863,7 @@ impl AnalyzeOutcome {
             conformance,
             &self.shared_recording_outputs,
             &self.item_diagnostics,
+            |index| details.get(&index).copied(),
             &mut output_admission,
         )
         .map(|document| {
@@ -2910,12 +2928,15 @@ pub fn analyze_document_routed(
         std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
+        |_| None,
         output_admission,
     )
 }
 
 #[implements("FR-621-AC-42")]
-fn analyze_document_routed_with_conformance(
+#[implements("FR-237-AC-16")]
+#[implements("FR-621-AC-11")]
+fn analyze_document_routed_with_conformance<'a>(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
@@ -2928,11 +2949,13 @@ fn analyze_document_routed_with_conformance(
         fsl_replay::outcome::SharedRecordingOutput,
     >,
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
+    mut detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     // A loop, not an iterator chain: each adapter adds a frame holding a whole
     // item, which the 512 KiB stack cannot hold.
     let mut items = Vec::with_capacity(records.len());
+    let mut stage = OutcomeStage::S4;
     for record in records.iter_mut() {
         let item = analyze_item(record, counterexamples, output_admission)?;
         let index = record.request_index();
@@ -2944,8 +2967,24 @@ fn analyze_document_routed_with_conformance(
             (None, Some(output)) => item.with_protocol_conformance(output),
             (None, None) => item,
         };
-        let diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
+        let mut diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
+        let detail = detail_at(index);
+        if let Some(stop) = detail.and_then(|detail| detail.readmission_stop.as_deref()) {
+            diagnostics.push(task_product_item::readmission_diagnostic(
+                stop,
+                output_admission,
+            )?);
+        }
         items.push(item.with_outcome_diagnostics(diagnostics));
+        let entered = item_stage(
+            record,
+            counterexamples,
+            routes.get(&index).copied(),
+            detail.is_some_and(|detail| detail.readmission_entered),
+        );
+        if stage_rank(entered) >= stage_rank(stage) {
+            stage = entered;
+        }
     }
     // FR-286: a cancelled request names no stage.
     let cancelled = records.iter().any(|record| {
@@ -2954,17 +2993,6 @@ fn analyze_document_routed_with_conformance(
             Some(IncompleteCause::Cancelled { .. })
         )
     });
-    let stage = records
-        .iter()
-        .map(|record| {
-            item_stage(
-                record,
-                counterexamples,
-                routes.get(&record.request_index()).copied(),
-            )
-        })
-        .max_by_key(|stage| stage_rank(*stage))
-        .unwrap_or(OutcomeStage::S4);
     Ok(OutcomeDocument::settled(
         Operation::Analyze,
         (!cancelled).then_some(stage),
@@ -2985,11 +3013,16 @@ fn stage_rank(stage: OutcomeStage) -> u8 {
 /// FR-621 "Last stage": the stage that settled `record`, negotiated by
 /// `route` (none when it settled before negotiation); the document takes the
 /// greatest of `S4` and its items'.
+#[implements("FR-237-AC-16", "FR-621-AC-11")]
 fn item_stage(
     record: &TerminalRecord,
     counterexamples: &[ItemCounterexample],
     route: Option<ItemRoute>,
+    readmission_entered: bool,
 ) -> OutcomeStage {
+    if readmission_entered {
+        return OutcomeStage::S8;
+    }
     // Replayed counterexamples reach S8; state graphs, schedule misses and
     // acting-instance projection decisions are direct typed witnesses at S7.
     if let Some(found) = counterexamples
@@ -6652,9 +6685,21 @@ fn settle(
                 },
                 Refusal::Identity(error) => settle_frames::identity_refusal(index, backend, error),
                 Refusal::DeclinedWithOutcomeDiagnostic(cause, code, catalog, diagnostic) => {
+                    // FR-272's input path is the pointer within the document.
+                    // Only the native Document locus carries the caller's file.
+                    let mut detail = serde_json::Map::new();
+                    if let Some(fsl_replay::OutcomeLocus::Document { pointer, .. }) =
+                        diagnostic.locus()
+                    {
+                        detail.insert(
+                            "path".to_owned(),
+                            serde_json::Value::String(pointer.clone()),
+                        );
+                    }
                     let mut record = record(
                         terminal_by(|| {
                             TerminalRecord::declined_with(index, backend, cause, code, catalog)
+                                .with_diagnostic_detail(detail)
                         }),
                         None,
                     );
