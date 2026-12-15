@@ -9,6 +9,7 @@ use fsl_replay_base::result::ReplaySource;
 use fsl_replay_base::target::RequestTargetWire;
 use fsl_replay_spine::spine::call_site::CallSiteUnit;
 use fsl_replay_spine::spine::{DependencyInput, RequestClocks};
+use ix_trace_rs::trace;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -55,6 +56,7 @@ fn request() -> ReplayRequestWire {
 }
 
 #[test]
+#[trace("FR-121-AC-43")]
 fn association_walk_cancels_before_remaining_genuine_proved_rows() {
     let wire = request();
     let caller = CallerLimits::default();

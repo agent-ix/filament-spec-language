@@ -419,6 +419,7 @@ fn frame_preparation_duplicates_and_unselected_semantics_remain_distinct() {
 }
 
 #[test]
+#[trace("FR-121-AC-41")]
 fn frame_preparation_state_formats_cannot_divert_model_admission() {
     // Incidental state-shaped identity does not make a neutral package state.
     let mixed = br#"{"package":{"identity":"example/config-version"},"identity":{"authority":"extra","identity":"alias"}}"#.to_vec();

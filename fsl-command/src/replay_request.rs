@@ -1073,13 +1073,13 @@ fn wire_string(text: impl Into<String>) -> Deep {
     Deep::new(Value::String(text.into()))
 }
 
-#[implements("FR-862-AC-12", "FR-862-AC-13", "FR-862-AC-14")]
 struct WitnessLocations {
     paths: Vec<(usize, String)>,
     visits: Vec<usize>,
 }
 
 impl WitnessLocations {
+    #[implements("FR-862-AC-13")]
     fn pointer(&self, root: &str, visit: usize) -> String {
         let mut node = self.visits[visit];
         let mut suffixes = Vec::new();
@@ -1097,6 +1097,7 @@ impl WitnessLocations {
     }
 }
 
+#[implements("FR-862-AC-12", "FR-862-AC-13", "FR-862-AC-14")]
 fn witness_json(
     value: &Value,
     pointer: &str,

@@ -722,7 +722,7 @@ impl WitnessValue {
 
     /// Read converted native witness bytes under the actual replay ceiling.
     #[doc(hidden)]
-    #[implements("FR-862-AC-11", "FR-862-AC-14")]
+    #[implements("FR-862-AC-11", "FR-862-AC-13", "FR-862-AC-14")]
     pub fn from_wire_bytes_bounded(
         written: &[u8],
         limits: crate::bounds::ReplayLimits,
@@ -978,6 +978,7 @@ fn check_collections(bytes: &[u8]) -> Result<(), EntryFault> {
     check_collections_located(bytes, &mut None)
 }
 
+#[implements("FR-862-AC-13")]
 fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Result<(), EntryFault> {
     let mut stack: Vec<Open> = Vec::new();
     let mut position = 0;
@@ -1071,6 +1072,7 @@ fn deliver(stack: &mut [Open], span: Span, items: Option<Vec<Span>>) -> Result<(
 }
 
 /// If the closed object is a collection, check its elements.
+#[implements("FR-862-AC-13")]
 fn check_object(
     bytes: &[u8],
     members: &[(Span, Span, Option<Vec<Span>>)],
@@ -1123,6 +1125,7 @@ fn build(root: NodeRef<'_>) -> Result<WitnessValue, EntryFault> {
     build_located(root, &mut 0, &mut Vec::new())
 }
 
+#[implements("FR-862-AC-13")]
 fn build_located(
     root: NodeRef<'_>,
     location: &mut usize,
@@ -1262,6 +1265,7 @@ fn visit_native<'d>(
 /// Read the form at `node`: a leaf is pushed as a value, a composite pushes
 /// its parts' visits and then the step that assembles them.
 #[ix_trace_rs::string_edge]
+#[implements("FR-862-AC-13")]
 fn visit<'d>(
     node: NodeRef<'d>,
     pending: &mut Vec<Step<'d>>,

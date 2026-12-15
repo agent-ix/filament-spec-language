@@ -168,6 +168,7 @@ fn corpus_nested_defect_paths_and_declaration_precedence_are_distinct() {
 }
 
 #[test]
+#[trace("FR-862-AC-13", "FR-862-AC-14", "FR-862-AC-15")]
 fn corpus_native_faults_keep_second_child_and_domain_row_locations() {
     let (graph, declaration) = tuple_graph();
     for bad in [

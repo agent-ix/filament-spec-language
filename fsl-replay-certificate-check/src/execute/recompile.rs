@@ -904,6 +904,7 @@ struct DefinitionDocumentOwners {
     package_identities: BTreeSet<String>,
 }
 impl DefinitionDocumentOwners {
+    #[implements("FR-121-AC-41")]
     fn from_request(
         request: &RecompileInput<'_>,
         packages: Option<&fsl_semantics::model::intake::ModelPackageInput>,
