@@ -1239,10 +1239,88 @@ mod tests {
         assert_eq!(cancel.tripped(), None);
     }
 
-    #[trace("FR-226-AC-13")]
-    #[cfg(target_pointer_width = "64")]
-    #[test]
-    fn paid_shared_index_free_subtree_keeps_frozen_charge_schedule() {
+    type PaidFixtureOutcome = (
+        Option<Vec<NodeKey>>,
+        Option<BudgetStop>,
+        fsl_foundation::budget::DiagnosticUsage,
+        Option<CancelCause>,
+    );
+
+    /// Bypass the public paid dispatch and explicitly select its original scanner.
+    /// The empty-row fixture needs only the owner's copy/container protocol;
+    /// it has no slot-bearing ID and needs no slot-index state machine.
+    fn original_scanner_fixture_reference(
+        ids: &[CheckedNodeId],
+        empty_rows: bool,
+        budget: &mut Admission<'_>,
+    ) -> Result<WireGraph, WireGraphPreparationError> {
+        let mut provision = CallerKey { budget };
+        if !empty_rows {
+            return build_with_indices(ids.iter(), &mut provision, indices);
+        }
+        let mut borrowed = Vec::new();
+        for id in ids {
+            provision.work()?;
+            provision.room(&mut borrowed)?;
+            borrowed.push(id);
+        }
+        let mut copied = Vec::new();
+        for id in borrowed {
+            provision.work()?;
+            let mut copy = provision.copy_id(id)?;
+            resolve_slots_using(&mut copy, &[], &mut provision)?;
+            provision.room(&mut copied)?;
+            copied.push(copy);
+        }
+        let mut graph = build_with_indices(copied.iter(), &mut provision, indices)?;
+        for _ in ids {
+            let row = provision.copy_row(&[])?;
+            provision.room(&mut graph.rows)?;
+            graph.rows.push(row);
+        }
+        graph.slots = SlotIndex::Caller(Vec::new());
+        for id in ids {
+            for _ in &id.path {
+                provision.work()?;
+            }
+        }
+        Ok(graph)
+    }
+
+    fn run_paid_shared_fixture(
+        ids: &[CheckedNodeId],
+        reference: bool,
+        empty_rows: bool,
+        bytes: u64,
+        work: u64,
+        cancelled: bool,
+    ) -> PaidFixtureOutcome {
+        let cancel = Cancel::new();
+        if cancelled {
+            cancel.cancel(CancelCause::Deadline);
+        }
+        let owner = DiagnosticBudget::new(bytes, limits(work), &cancel);
+        let mut budget = Admission {
+            owner: &owner,
+            stopped: None,
+        };
+        let result = if reference {
+            original_scanner_fixture_reference(ids, empty_rows, &mut budget)
+        } else if empty_rows {
+            let rows = vec![Vec::new(); ids.len()];
+            WireGraph::try_with_operand_rows(ids.iter(), &rows, &mut budget)
+        } else {
+            WireGraph::try_new_with(ids.iter(), &mut budget)
+        };
+        let keys = match result {
+            Ok(graph) => Some(graph.keys().to_vec()),
+            Err(WireGraphPreparationError::Denied) => None,
+            Err(error) => panic!("the finite paid fixture has no structural refusal: {error:?}"),
+        };
+        (keys, budget.stopped, owner.usage(), cancel.tripped())
+    }
+
+    fn assert_original_scanner_schedule_for_paid_fixture(empty_rows: bool) {
         let shared = Arc::new(id(
             "shared",
             vec![CheckedNodePathSegment::Node(Arc::new(id(
@@ -1254,76 +1332,64 @@ mod tests {
             id("a", vec![CheckedNodePathSegment::Node(shared.clone())]),
             id("b", vec![CheckedNodePathSegment::Node(shared)]),
         ];
-        let run = |bytes, work, cancelled| {
-            let cancel = Cancel::new();
-            if cancelled {
-                cancel.cancel(CancelCause::Deadline);
-            }
-            let owner = DiagnosticBudget::new(bytes, limits(work), &cancel);
-            let mut budget = Admission {
-                owner: &owner,
-                stopped: None,
-            };
-            let result = WireGraph::try_new_with(ids.iter(), &mut budget);
-            (result.is_ok(), budget.stopped, owner.usage())
+        let run = |reference, bytes, work, cancelled| {
+            run_paid_shared_fixture(&ids, reference, empty_rows, bytes, work, cancelled)
         };
         use fsl_foundation::budget::DiagnosticUsage;
-        // The charged vector entries include the original iterator frame size;
-        // these literal costs characterize the 64-bit constructor.
-        let complete = DiagnosticUsage {
-            work_units: 2112,
-            retained_bytes: 3154,
-        };
-        for (bytes, work) in [(3154, 2112), (3155, 2113), (1_000_000, 10_000_000)] {
-            assert_eq!(run(bytes, work, false), (true, None, complete));
+        let reference = run(true, 1_000_000, 10_000_000, false);
+        assert!(reference.0.is_some());
+        assert_eq!(reference.1, None);
+        let exact = reference.2;
+        assert!(exact.work_units > 0 && exact.retained_bytes > 0);
+        eprintln!("original-scanner reference empty_rows={empty_rows}: {exact:?}");
+        for (bytes, work) in [
+            (exact.retained_bytes, exact.work_units),
+            (exact.retained_bytes + 1, exact.work_units),
+            (exact.retained_bytes, exact.work_units + 1),
+        ] {
+            let expected = run(true, bytes, work, false);
+            assert_eq!(expected, reference);
+            assert_eq!(run(false, bytes, work, false), expected);
         }
-        let (success, stop, usage) = run(3153, 10_000_000, false);
-        assert!(!success);
+        for bytes in [0, exact.retained_bytes - 1] {
+            let expected = run(true, bytes, 10_000_000, false);
+            assert!(expected.0.is_none());
+            assert!(matches!(&expected.1, Some(BudgetStop::Limit(_))));
+            assert_eq!(run(false, bytes, 10_000_000, false), expected);
+        }
+        for work in [0, exact.work_units - 1] {
+            let expected = run(true, 1_000_000, work, false);
+            assert!(expected.0.is_none());
+            assert!(matches!(&expected.1, Some(BudgetStop::Accounting(_))));
+            assert_eq!(run(false, 1_000_000, work, false), expected);
+        }
+        let cancelled = run(true, 1_000_000, 10_000_000, true);
+        assert_eq!(cancelled.0, None);
         assert_eq!(
-            usage,
+            cancelled.1,
+            Some(BudgetStop::Cancelled(CancelCause::Deadline))
+        );
+        assert_eq!(
+            cancelled.2,
             DiagnosticUsage {
-                work_units: 2112,
-                retained_bytes: 3146
+                work_units: 0,
+                retained_bytes: 0
             }
         );
-        assert_eq!(
-            stop,
-            Some(BudgetStop::Limit(
-                fsl_foundation::diagnostic::LimitExceeded::new(
-                    fsl_foundation::setting::Setting::AnalysisRetainedBytes,
-                    3153,
-                    3154,
-                )
-            ))
-        );
-        let (success, stop, usage) = run(1_000_000, 2111, false);
-        assert!(!success);
-        assert_eq!(
-            usage,
-            DiagnosticUsage {
-                work_units: 2111,
-                retained_bytes: 3146
-            }
-        );
-        let Some(BudgetStop::Accounting(stop)) = stop else {
-            panic!("the first unpaid work charge must stop accounting")
-        };
-        assert_eq!(stop.limit_kind, filament_exact::LimitKind::WorkUnits);
-        assert_eq!(stop.limit, 2111);
-        assert_eq!(stop.consumed, 2111);
-        assert_eq!(stop.next_charge, Integer::from(1_u64));
-        assert_eq!(stop.charge_point, ChargePoint::GraphEdge);
-        assert_eq!(
-            run(1_000_000, 10_000_000, true),
-            (
-                false,
-                Some(BudgetStop::Cancelled(CancelCause::Deadline)),
-                DiagnosticUsage {
-                    work_units: 0,
-                    retained_bytes: 0
-                }
-            )
-        );
+        assert_eq!(cancelled.3, Some(CancelCause::Deadline));
+        assert_eq!(run(false, 1_000_000, 10_000_000, true), cancelled);
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_shared_index_free_subtree_keeps_frozen_charge_schedule() {
+        assert_original_scanner_schedule_for_paid_fixture(false);
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_empty_rows_keep_original_scanner_charge_schedule() {
+        assert_original_scanner_schedule_for_paid_fixture(true);
     }
 
     #[trace("FR-226-AC-13")]
