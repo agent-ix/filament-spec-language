@@ -132,7 +132,7 @@ pub(super) fn select(
                     ) => ModelBasedTestError::Fault(original),
                     original => ModelBasedTestError::PackageValueInput {
                         node: identity.clone(),
-                        failure: Box::new(super::super::PendingPackageForm::World(original)),
+                        failure: Box::new(super::super::PendingPackageForm::World(Box::new(original))),
                     },
                 })?;
             if input
@@ -246,7 +246,7 @@ impl super::super::PackageModelInput<'_> {
         );
         run(&mut preparation).map_err(|failure| ModelBasedTestError::PackageValueInput {
             node: node.clone(),
-            failure: Box::new(super::super::PendingPackageForm::Preparation(failure)),
+            failure: Box::new(super::super::PendingPackageForm::from(failure)),
         })
     }
     /// Prepare only this request's selected native target under the original
@@ -270,9 +270,9 @@ impl super::super::PackageModelInput<'_> {
             ))
         })?;
         let key = selected.claim();
-        let native_failure = |failure| ModelBasedTestError::PackageValueInput {
+        let native_failure = |failure: InputPreparationFailure| ModelBasedTestError::PackageValueInput {
             node: key.node().clone(),
-            failure: Box::new(super::super::PendingPackageForm::Preparation(failure)),
+            failure: Box::new(super::super::PendingPackageForm::from(failure)),
         };
         let found = self.fund_cache_access(key.node(), "model-based-target", |preparation| {
             let found = find_prepared(

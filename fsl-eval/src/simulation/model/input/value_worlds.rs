@@ -34,19 +34,19 @@ impl PackageModelInput<'_> {
             return Err(PendingPackageForm::InvalidBinding);
         }
         let unavailable = || {
-            PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+            PendingPackageForm::from(InputPreparationFailure::Codec(
                 fsl_package_base::wire_id::WireGraphPreparationError::Denied,
             ))
         };
         let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
         let mut budget = original.lock().map_err(|original| {
-            PendingPackageForm::World(
+            PendingPackageForm::World(Box::new(
                 fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
                     "reference-budget",
                     original,
                 ))
                 .into(),
-            )
+            ))
         })?;
         let mut preparation = InputPreparation::new(
             Some(&mut budget),
@@ -58,13 +58,13 @@ impl PackageModelInput<'_> {
         );
         let owner = declaring as *const BarePackage<'_> as usize;
         let mut facts = self.value_parameters.lock().map_err(|original| {
-            PendingPackageForm::World(
+            PendingPackageForm::World(Box::new(
                 fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
                     "value-parameters",
                     original,
                 ))
                 .into(),
-            )
+            ))
         })?;
         preparation.work(1).map_err(InputPreparationFailure::from)?;
         for (candidate, occurrence, parameters) in facts.iter() {
@@ -80,10 +80,10 @@ impl PackageModelInput<'_> {
                     PendingPackageForm::InvalidBinding
                 }
                 fsl_package_read::CallableReadFailure::Preparation(original) => {
-                    PendingPackageForm::Preparation(original)
+                    PendingPackageForm::from(original)
                 }
                 fsl_package_read::CallableReadFailure::Selection(original) => {
-                    PendingPackageForm::World(original)
+                    PendingPackageForm::World(Box::new(original))
                 }
             })?;
         let Some(parameters) = parameters else {
@@ -168,28 +168,28 @@ impl PackageModelInput<'_> {
         }
         use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
         let unavailable = || {
-            PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+            PendingPackageForm::from(InputPreparationFailure::Codec(
                 fsl_package_base::wire_id::WireGraphPreparationError::Denied,
             ))
         };
         let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
         let mut budget = original.lock().map_err(|original| {
-            PendingPackageForm::World(
+            PendingPackageForm::World(Box::new(
                 fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
                     "reference-budget",
                     original,
                 ))
                 .into(),
-            )
+            ))
         })?;
         let mut worlds = self.value_worlds.lock().map_err(|original| {
-            PendingPackageForm::World(
+            PendingPackageForm::World(Box::new(
                 fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
                     "value-worlds",
                     original,
                 ))
                 .into(),
-            )
+            ))
         })?;
         {
             let mut preparation = InputPreparation::new(
@@ -228,10 +228,10 @@ impl PackageModelInput<'_> {
         let world = std::sync::Arc::new(
             package
                 .world_with_native_budget(&mut budget)
-                .map_err(PendingPackageForm::World)?,
+                .map_err(|original| PendingPackageForm::World(Box::new(original)))?,
         );
         worlds.try_reserve(1).map_err(|source| {
-            PendingPackageForm::Preparation(InputPreparationFailure::Graph(
+            PendingPackageForm::from(InputPreparationFailure::Graph(
                 fsl_package_base::wire_id::NativeWireGraphError::Allocation(source),
             ))
         })?;

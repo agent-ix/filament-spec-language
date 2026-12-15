@@ -13,19 +13,19 @@ impl PackageModelInput<'_> {
     ) -> Result<NodeKey, PendingPackageForm> {
         use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
         let unavailable = || {
-            PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+            PendingPackageForm::from(InputPreparationFailure::Codec(
                 fsl_package_base::wire_id::WireGraphPreparationError::Denied,
             ))
         };
         let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
         let mut budget = original.lock().map_err(|original| {
-            PendingPackageForm::World(
+            PendingPackageForm::World(Box::new(
                 fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
                     "reference-budget",
                     original,
                 ))
                 .into(),
-            )
+            ))
         })?;
         let mut preparation = InputPreparation::new(
             Some(&mut budget),
@@ -45,13 +45,13 @@ impl PackageModelInput<'_> {
         }
         let owner = owner.ok_or(PendingPackageForm::InvalidBinding)?;
         let mut keys = self.dependency_keys.lock().map_err(|original| {
-            PendingPackageForm::World(
+            PendingPackageForm::World(Box::new(
                 fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
                     "dependency-keys",
                     original,
                 ))
                 .into(),
-            )
+            ))
         })?;
         let mut selected = None;
         for (index, (candidate, _)) in keys.iter().enumerate() {

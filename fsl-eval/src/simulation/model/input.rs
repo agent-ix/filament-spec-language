@@ -1256,15 +1256,15 @@ impl<'p> PackageModelInput<'p> {
             );
             self.timed_keys
                 .try_key_native(declaration, &mut preparation)
-                .map_err(Into::into)
+                .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)
         };
         match &self.reference_budget {
             Some((original, _)) => {
-                let mut budget = original.lock().map_err(|original| PendingPackageForm::World(
-                    fsl_package_read::SlotSelectionFailure::Fault(poisoned_input_lock("reference-budget", original)).into()))?;
-                run(Some(&mut *budget)).map_err(PendingPackageForm::Preparation)
+                let mut budget = original.lock().map_err(|original| PendingPackageForm::World(Box::new(
+                    fsl_package_read::SlotSelectionFailure::Fault(poisoned_input_lock("reference-budget", original)).into())))?;
+                run(Some(&mut *budget)).map_err(PendingPackageForm::from)
             }
-            None => run(None).map_err(PendingPackageForm::Preparation),
+            None => run(None).map_err(PendingPackageForm::from),
         }
     }
 

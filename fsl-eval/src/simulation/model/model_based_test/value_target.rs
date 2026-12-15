@@ -135,10 +135,10 @@ impl<'a> ValueTarget<'a> {
                                 super::super::PendingPackageForm::InvalidBinding
                             }
                             fsl_package_read::CallableReadFailure::Preparation(original) => {
-                                super::super::PendingPackageForm::Preparation(original)
+                                super::super::PendingPackageForm::from(original)
                             }
                             fsl_package_read::CallableReadFailure::Selection(original) => {
-                                super::super::PendingPackageForm::World(original)
+                                super::super::PendingPackageForm::World(Box::new(original))
                             }
                         }),
                     })?
@@ -161,8 +161,8 @@ impl<'a> ValueTarget<'a> {
                     });
                 retain.map_err(|failure| ModelBasedTestError::PackageValueInput {
                     node: identity.clone(),
-                    failure: Box::new(super::super::PendingPackageForm::Preparation(
-                        failure.into(),
+                    failure: Box::new(super::super::PendingPackageForm::from(
+                        fsl_package_read::input_preparation::InputPreparationFailure::from(failure),
                     )),
                 })?;
                 std::sync::Arc::new(projection)
