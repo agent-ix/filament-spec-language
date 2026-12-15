@@ -7,12 +7,12 @@ use super::{
 };
 use crate::certificate::refinement_fairness::protocol_authored_fairness_set;
 use crate::model_check::replay::{
-    close_loop, loop_states_of, replay_prefix, unfair_member, PROTOCOL_STEPS,
+    close_loop, replay_prefix, unfair_member, LoopState, PROTOCOL_STEPS,
 };
 use crate::refinement::protocol_system::{vocabulary::AbstractProtocolSystem, ProtocolSystemKind};
 use crate::refinement::ProtocolCandidate;
 use fsl_eval::simulation::protocol::{
-    MemoryModel, ProtocolFairness, ProtocolState, ProtocolSystem, ProtocolTransition,
+    MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition,
 };
 use fsl_eval::simulation::SubjectTransition;
 use fsl_replay_base::certificate::simulation::vocabulary::{ConcreteFairness, ConcreteTransition};
@@ -125,15 +125,11 @@ pub(super) fn replay_protocol(
     )
     .map_err(|_| fault("concrete-protocol-fairness-resolves"))?;
     let replayed = match &owner.inner {
-        ProtocolSystemKind::Sc(system) => {
-            reexecute_protocol(system, &trace, &fairness, ProtocolCandidate::Sc)
-        }
+        ProtocolSystemKind::Sc(system) => reexecute_protocol(system, &trace, ProtocolCandidate::Sc),
         ProtocolSystemKind::Tso(system) => {
-            reexecute_protocol(system, &trace, &fairness, ProtocolCandidate::Tso)
+            reexecute_protocol(system, &trace, ProtocolCandidate::Tso)
         }
-        ProtocolSystemKind::Ra(system) => {
-            reexecute_protocol(system, &trace, &fairness, ProtocolCandidate::Ra)
-        }
+        ProtocolSystemKind::Ra(system) => reexecute_protocol(system, &trace, ProtocolCandidate::Ra),
     }?;
     if trace.fairness != fairness {
         return Err(refused(ModelTraceRefusal::ProtocolFairnessSet {
@@ -148,7 +144,6 @@ pub(super) fn replay_protocol(
 fn reexecute_protocol<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &TemporalCounterexample<ProtocolTransition>,
-    fairness: &[ProtocolFairness],
     wrap: fn(ProtocolState<M>) -> ProtocolCandidate,
 ) -> Result<Option<ConcretePrefix>, ReplayRefusal> {
     let Some((prefix, _)) = replay_prefix(system, trace, &PROTOCOL_STEPS)? else {
@@ -177,14 +172,6 @@ fn reexecute_protocol<M: MemoryModel>(
             }
         }
         close_loop(system, &prefix, lasso.clone())?;
-        let Some(states) = loop_states_of(system, trace, &prefix, lasso.clone())? else {
-            return Ok(None);
-        };
-        if let Some(constraint) = unfair_member(system, &states, lasso.clone(), fairness)? {
-            return Err(refused(ModelTraceRefusal::UnfairProtocolLasso {
-                constraint: Box::new(constraint),
-            }));
-        }
     }
     let (positions, candidates) = prefix
         .into_iter()
@@ -200,6 +187,62 @@ fn reexecute_protocol<M: MemoryModel>(
         positions,
         candidates,
     }))
+}
+
+/// Liveness reads the already admitted concrete alphabet and fairness set
+/// only after FR-148's safety product has excluded observable divergence.
+pub(super) fn check_fairness(
+    owner: &AbstractProtocolSystem<'_>,
+    trace: &TemporalCounterexample<ConcreteTransition>,
+    trail: &[super::RefinementPosition],
+    lasso: &super::Lasso,
+) -> Result<super::Found, ReplayRefusal> {
+    let mut states = Vec::with_capacity(trail.len());
+    for (position, (source, step)) in trail
+        .iter()
+        .zip(trace.prefix.iter().skip(lasso.entry))
+        .enumerate()
+    {
+        let candidate = source
+            .concrete_protocol
+            .as_ref()
+            .ok_or_else(|| fault("protocol-loop-has-a-candidate"))?;
+        let ConcreteTransition::Protocol(taken) = &step.transition else {
+            return Err(fault("protocol-loop-has-a-protocol-step"));
+        };
+        let expansion = match super::protocol_successors(owner, candidate) {
+            Ok(expansion) => expansion,
+            Err(stop) => return super::expansion_stop(owner, stop),
+        };
+        states.push(LoopState {
+            position,
+            enabled: expansion
+                .successors
+                .into_iter()
+                .map(|(transition, _)| transition)
+                .collect(),
+            taken: Some(taken.clone()),
+        });
+    }
+    let fairness = trace
+        .fairness
+        .iter()
+        .map(|member| match member {
+            ConcreteFairness::Protocol(member) => Ok(member.clone()),
+            ConcreteFairness::Model(_) => Err(fault("protocol-loop-has-protocol-fairness")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let unfair = match &owner.inner {
+        ProtocolSystemKind::Sc(system) => unfair_member(system, &states, lasso.clone(), &fairness),
+        ProtocolSystemKind::Tso(system) => unfair_member(system, &states, lasso.clone(), &fairness),
+        ProtocolSystemKind::Ra(system) => unfair_member(system, &states, lasso.clone(), &fairness),
+    }?;
+    if let Some(constraint) = unfair {
+        return Err(refused(ModelTraceRefusal::UnfairProtocolLasso {
+            constraint: Box::new(constraint),
+        }));
+    }
+    Ok(super::Found::Nothing)
 }
 
 type RelationExpansion = fsl_eval::simulation::Expansion<

@@ -1329,6 +1329,23 @@ fn divergence(
     }
 }
 
+fn assert_lasso_pair(
+    settlement: Result<RefinementTraceSettlement, ReplayRefusal>,
+    claimed: RefinementFailure,
+    actual: RefinementFailure,
+) {
+    let RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure {
+        expected,
+        recomputed,
+    }) = settlement.expect("the lasso replays")
+    else {
+        panic!("replay must retain both failures");
+    };
+    assert_eq!(expected.failure, claimed);
+    assert_eq!(recomputed.failure, actual);
+    assert!(expected.evaluation.is_none() && recomputed.evaluation.is_none());
+}
+
 fn agrees(settlement: Result<RefinementTraceSettlement, ReplayRefusal>) -> bool {
     match settlement.expect("the lasso replays") {
         RefinementTraceSettlement::Reproduced { .. } => true,
@@ -1339,6 +1356,45 @@ fn agrees(settlement: Result<RefinementTraceSettlement, ReplayRefusal>) -> bool 
 
 const FLIP_B: &str = "ensure fair weak whole Spec::Pair::flipB;";
 const FLIP_A: &str = "ensure fair weak whole Spec::Pair::flipA;";
+
+#[trace("FR-145-AC-10", "FR-145-AC-11")]
+#[test]
+fn an_undeclared_recorded_constraint_does_not_hide_the_actual_violation() {
+    let unit = Unit::probe_pair(
+        probe_contracts(["", "", NEVER, NEVER], ["", "", ""]),
+        &[(0, 0)],
+    );
+    let world_a = unit.world(&probe_refinement(&[FLIP_A]));
+    let world = unit.world(&probe_refinement(&[FLIP_B]));
+    let claimed = unfair(
+        world_a
+            .refinement()
+            .facts()
+            .abstract_operation_fairness()
+            .next()
+            .expect("flipA")
+            .clone(),
+    );
+    let actual = unfair(
+        world
+            .refinement()
+            .facts()
+            .abstract_operation_fairness()
+            .next()
+            .expect("flipB")
+            .clone(),
+    );
+    let subject = aux(&world);
+    let system = world.concrete_system(AUX_UNLIMITED);
+    let replay_cycle = |operation: &str| {
+        let steps = walk(&system, &pair_operations(&unit, &[operation, operation]));
+        replay(&subject, &handmade(steps, 0, false, claimed.clone()))
+    };
+    assert_lasso_pair(replay_cycle("flipA"), claimed.clone(), actual);
+    assert!(matches!(replay_cycle("flipB"),
+        Ok(RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Verdicts {replayed, ..}))
+        if replayed.category() == filament_semantic_value::catalog::Category::Success));
+}
 
 /// FR-145-AC-3 (TC-550 step 3): replay reproduces a lasso only when the
 /// recorded constraint is enabled at the mapped state of every loop state
@@ -1424,7 +1480,7 @@ fn a_loop_is_a_divergence_only_when_every_step_stutters() {
 /// that takes no class. At `value` 2 of `Halting` the abstract `inc` is
 /// disabled, so a terminal-stutter lasso recorded there is `inconclusive`
 /// as `Divergence` and as `AbstractUnfair`; at `value` 1 it is enabled.
-#[trace("TC-550", "FR-145-AC-3")]
+#[trace("TC-550", "FR-145-AC-3", "FR-145-AC-11")]
 #[test]
 fn a_terminal_stutter_loop_is_read_at_its_mapped_state() {
     let replay_halt = |limit: u32, incs: usize, failure: fn(_) -> RefinementFailure| {
@@ -1445,8 +1501,19 @@ fn a_terminal_stutter_loop_is_read_at_its_mapped_state() {
     };
     assert!(!agrees(replay_halt(2, 2, divergence)));
     assert!(!agrees(replay_halt(2, 2, unfair)));
-    assert!(agrees(replay_halt(1, 1, divergence)));
-    assert!(!agrees(replay_halt(1, 1, unfair)));
+    let actual = reproduced(replay_halt(1, 1, divergence)).0;
+    let RefinementFailure::Divergence {
+        constraint: Some(constraint),
+        protocol_class: None,
+    } = &actual
+    else {
+        panic!("the terminal stutter violates inc");
+    };
+    assert_lasso_pair(
+        replay_halt(1, 1, unfair),
+        unfair(constraint.clone()),
+        actual,
+    );
 }
 
 /// FR-145 "Lasso" (TC-550): the loop must close in the concrete model. The
@@ -1477,7 +1544,7 @@ fn a_loop_open_in_the_concrete_model_is_refused() {
 
 /// FR-899-AC-5 (TC-2537): replay reproduces a strong-fairness lasso when the
 /// abstract class is enabled at some loop state and no loop edge takes it.
-#[trace("TC-2537", "FR-899-AC-5")]
+#[trace("TC-2537", "FR-899-AC-5", "FR-145-AC-11")]
 #[test]
 fn a_lasso_of_a_strong_constraint_replays_when_enabled_at_some_loop_state() {
     let unit = Unit::probe_pair(
@@ -1485,7 +1552,19 @@ fn a_lasso_of_a_strong_constraint_replays_when_enabled_at_some_loop_state() {
         &[(0, 0)],
     );
     let strong = "ensure fair strong whole Spec::Pair::flipB;";
-    assert!(agrees(replay_probe(&unit, &[strong], &["peek"], 0, unfair)));
+    let actual = reproduced(replay_probe(&unit, &[strong], &["peek"], 0, divergence)).0;
+    let RefinementFailure::Divergence {
+        constraint: Some(constraint),
+        protocol_class: None,
+    } = &actual
+    else {
+        panic!("a strong constraint on a stuttering loop is divergence");
+    };
+    assert_lasso_pair(
+        replay_probe(&unit, &[strong], &["peek"], 0, unfair),
+        unfair(constraint.clone()),
+        actual,
+    );
 
     let taking = Unit::probe_pair(
         probe_contracts(["", "", NEVER, ""], ["", "", ""]),
@@ -1502,7 +1581,7 @@ fn a_lasso_of_a_strong_constraint_replays_when_enabled_at_some_loop_state() {
 
 /// FR-899-AC-5 (TC-2537): the strong abstract-fairness lasso reproduces, but
 /// a loop that takes the constrained abstract transition does not.
-#[trace("TC-2537", "FR-899-AC-5")]
+#[trace("TC-2537", "FR-899-AC-5", "FR-145-AC-11")]
 #[test]
 fn strong_abstract_unfairness_replays_and_rejects_a_fair_loop() {
     let unit = Unit::probe_pair(
@@ -1526,7 +1605,14 @@ fn strong_abstract_unfairness_replays_and_rejects_a_fair_loop() {
         payload.refinement.as_ref(),
         Some(RefinementFailure::AbstractUnfair { .. })
     ));
-    assert!(agrees(replay(&subject, &payload)));
+    let actual = reproduced(replay(&subject, &payload)).0;
+    let RefinementFailure::AbstractUnfair { constraint } = &actual else {
+        panic!("the taking loop violates flipB");
+    };
+    let mut switched = payload.clone();
+    let claimed = divergence(constraint.clone());
+    switched.refinement = Some(claimed.clone());
+    assert_lasso_pair(replay(&subject, &switched), claimed, actual);
 
     let system = world.concrete_system(AUX_UNLIMITED);
     let steps = walk(

@@ -14,8 +14,9 @@
 //!
 //! A lasso (`Divergence`, `AbstractUnfair`, or `HiddenUnfair`, FR-143/FR-899) is replayed over the
 //! prefix and one pass of its loop. Its loop must close in the product, with
-//! the history values and candidates it entered with, and be fair under
-//! `F_C` as FR-128 reads fairness from the concrete system. The recorded
+//! the history values and candidates it entered with. FR-148 observable
+//! divergence precedes fairness. The remaining lassos must be fair under
+//! `F_C` as FR-128 reads fairness from the concrete system. A violated
 //! `F_A` constraint must then satisfy its weak or strong enabledness rule and
 //! be taken by no loop step, and the loop is `Divergence` when every step is
 //! a `stutter`, `AbstractUnfair` otherwise.
@@ -851,7 +852,7 @@ enum Found {
 /// an `initial_state` out of range, a step not enabled, a post-state no
 /// successor has, a loop that does not close), the payload names no
 /// refinement failure, a lasso's history values or candidates differ at the
-/// end of its loop from its entry, a lasso is unfair under `F_C`, or an
+/// end of its loop from its entry, a liveness lasso is unfair under `F_C`, or an
 /// internal fault occurs.
 #[implements("FR-1051-AC-4", "FR-145-AC-1", "FR-255-AC-28", "FR-255-AC-30")]
 pub fn replay_refinement_trace(
@@ -1904,23 +1905,37 @@ fn replay_lasso(
             entry: lasso.entry,
         }));
     }
-    if let Some(RefinementFailure::Divergence {
-        protocol_class: Some(class),
-        ..
-    }) = payload.refinement.as_ref()
-    {
-        return replay_protocol_divergence(refinement, systems, payload, walk, class);
-    }
-    let (Some(RefinementFailure::Divergence {
-        constraint: Some(constraint),
-        protocol_class: None,
-    })
-    | Some(RefinementFailure::AbstractUnfair { constraint })
-    | Some(RefinementFailure::HiddenUnfair { constraint })) = payload.refinement.as_ref()
-    else {
-        return Err(refused(ModelTraceRefusal::NoRefinementFailure));
+    let recorded = payload
+        .refinement
+        .as_ref()
+        .ok_or_else(|| refused(ModelTraceRefusal::NoRefinementFailure))?;
+    let preferred = match recorded {
+        RefinementFailure::Divergence { constraint, .. } => constraint.as_ref(),
+        RefinementFailure::AbstractUnfair { constraint }
+        | RefinementFailure::HiddenUnfair { constraint } => Some(constraint),
+        _ => return Err(refused(ModelTraceRefusal::NoRefinementFailure)),
     };
-    if systems.concrete_protocol.is_none() {
+    let from = lasso.entry;
+    let (Some(loop_trail), Some(loop_taken)) = (
+        walk.trail.get(from..walk.taken_by.len()),
+        walk.taken_by.get(from..),
+    ) else {
+        return Err(fault("a-lasso-loop-is-in-the-trail"));
+    };
+    if let Some(protocol) = &systems.abstract_protocol {
+        if loop_taken.iter().all(|step| *step == Taken::Stutter) {
+            let found = replay_protocol_divergence(refinement, protocol, loop_trail)?;
+            if !matches!(found, Found::Nothing) {
+                return Ok(settle_failure(recorded, &payload.kind, found, walk.mapped));
+            }
+        }
+    }
+    if let Some(protocol) = &systems.concrete_protocol {
+        let found = concrete::check_fairness(protocol, payload, loop_trail, &lasso)?;
+        if !matches!(found, Found::Nothing) {
+            return Ok(settle_failure(recorded, &payload.kind, found, walk.mapped));
+        }
+    } else {
         let Some(loop_states) = loop_states_of(
             &systems.concrete,
             &model_trace(payload)?,
@@ -1942,22 +1957,6 @@ fn replay_lasso(
             return Err(ReplayRefusal::UnfairLasso { constraint });
         }
     }
-    let Some(index) = refinement
-        .abstract_operation_fairness()
-        .position(|abstract_constraint| abstract_constraint == constraint)
-    else {
-        return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-            Category::Success,
-        )));
-    };
-    // The loop's states are the positions from its entry; a terminal stutter
-    // loop is the one state it stands at.
-    let from = lasso.entry;
-    let (Some(loop_trail), Some(loop_taken)) = (walk.trail.get(from..), walk.taken_by.get(from..))
-    else {
-        return Err(fault("a-lasso-loop-is-in-the-trail"));
-    };
-    let loop_trail = &loop_trail[..loop_taken.len()];
     let abstract_fairness: Vec<_> = refinement.abstract_operation_fairness().cloned().collect();
     // A timed abstract subject enables its classes over the instants of the
     // loop, not at its positions alone (FR-899 "Timed subjects").
@@ -2363,7 +2362,7 @@ fn replay_lasso(
             .iter()
             .filter(|class| violates(class))
             .map(|class| class.constraint)
-            .min_by_key(|&at| (at != index, at))
+            .min_by_key(|&at| (abstract_fairness.get(at) != preferred, at))
     };
     let divergent = loop_taken.iter().all(|taken| match taken {
         Taken::Stutter => true,
@@ -2374,19 +2373,12 @@ fn replay_lasso(
         | Taken::ProtocolPathRefs(_)
         | Taken::Failing => false,
     });
-    let Some(recorded) = payload.refinement.as_ref() else {
-        return Err(refused(ModelTraceRefusal::NoRefinementFailure));
-    };
     let found = match violation
         .and_then(|index| abstract_fairness.get(index))
         .cloned()
     {
         Some(constraint) if hidden => Found::Failed(RefinementFailure::HiddenUnfair { constraint }),
-        Some(constraint)
-            if divergent
-                && constraint.kind() == FairnessKind::Weak
-                && systems.abstract_protocol.is_none() =>
-        {
+        Some(constraint) if divergent && systems.abstract_protocol.is_none() => {
             Found::Failed(RefinementFailure::Divergence {
                 constraint: Some(constraint),
                 protocol_class: None,
@@ -2465,62 +2457,63 @@ fn timed_loop_segments(
 /// same protocol candidate sets and the concrete lasso.
 #[implements("FR-148-AC-5")]
 fn replay_protocol_divergence(
-    _refinement: &dyn RefinementRead,
-    systems: &RefinementSystems<'_>,
-    payload: &TemporalCounterexample<ConcreteTransition>,
-    walk: Walk<'_>,
-    class: &str,
-) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    let Some(protocol) = systems.abstract_protocol.as_ref() else {
-        return Err(fault("a-protocol-divergence-has-an-admitted-protocol"));
-    };
-    let Walk {
-        lasso,
-        trail,
-        taken_by,
-        mapped,
-        ..
-    } = walk;
-    let start = lasso.entry;
-    let loop_end = taken_by.len();
-    if start >= loop_end {
-        return Err(fault("a-protocol-divergence-loop-has-a-step"));
-    }
-    let loop_positions = trail
-        .get(start..loop_end)
-        .ok_or_else(|| fault("a-protocol-divergence-loop-is-in-the-trail"))?;
-    if taken_by
-        .get(start..)
-        .is_none_or(|steps| steps.iter().any(|taken| taken != &Taken::Stutter))
-    {
-        return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-            Category::Violation,
-        )));
-    }
-    for position in loop_positions {
+    refinement: &dyn RefinementRead,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
+    loop_trail: &[RefinementPosition],
+) -> Result<Found, ReplayRefusal> {
+    let internal: BTreeSet<_> = refinement.abstract_internal_names().collect();
+    let mut entry_class = None;
+    for position in loop_trail {
+        // Every candidate at a position must enable a common visible class.
+        // The counterexample names the least such class at the loop entry.
+        let mut common = None::<BTreeSet<String>>;
         for candidate in &position.abstract_protocol_states {
-            let expansion = protocol_successors(protocol, candidate)
-                .map_err(|_| fault("protocol-divergence-expansion"))?;
-            if !expansion.successors.iter().any(|(transition, _)| {
-                crate::refinement::protocol_transition_class(protocol, transition).as_deref()
-                    == Some(class)
-                    && !_refinement
-                        .abstract_internal_names()
-                        .any(|internal| internal == class)
-            }) {
-                return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-                    Category::Success,
-                )));
+            let expansion = match protocol_successors(protocol, candidate) {
+                Ok(expansion) => expansion,
+                Err(stop) => return expansion_stop(protocol, stop),
+            };
+            if expansion
+                .findings
+                .iter()
+                .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+            {
+                return Ok(Found::Undetermined);
+            }
+            let classes: BTreeSet<_> = expansion
+                .successors
+                .iter()
+                .filter_map(|(transition, _)| {
+                    crate::refinement::protocol_transition_class(protocol, transition)
+                })
+                .filter(|class| !internal.contains(class.as_str()))
+                .collect();
+            if let Some(visible) = &mut common {
+                visible.retain(|class| classes.contains(class));
+            } else {
+                common = Some(classes);
             }
         }
+        let Some(class) = common.and_then(|mut classes| classes.pop_first()) else {
+            return Ok(Found::Nothing);
+        };
+        entry_class.get_or_insert(class);
     }
-    Ok(RefinementTraceSettlement::Reproduced {
-        failure: payload
-            .refinement
-            .clone()
-            .ok_or_else(|| fault("a-protocol-divergence-has-a-failure"))?,
-        mapped,
-    })
+    let class = entry_class.ok_or_else(|| fault("a-protocol-divergence-loop-has-a-step"))?;
+    Ok(Found::Failed(RefinementFailure::Divergence {
+        constraint: None,
+        protocol_class: Some(class),
+    }))
+}
+
+fn expansion_stop(
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
+    stop: fsl_eval::simulation::ExpansionStop,
+) -> Result<Found, ReplayRefusal> {
+    match stop_verdict(protocol_model(protocol), stop) {
+        StepVerdict::NativeConstruction(stop) => Err(native_construction(stop)),
+        StepVerdict::Stopped(reached) => Ok(Found::Stopped(reached)),
+        _ => Err(fault("protocol-replay-expansion")),
+    }
 }
 
 /// Whether two refinement positions of one concrete state are one product

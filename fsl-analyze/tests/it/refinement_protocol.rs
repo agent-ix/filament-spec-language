@@ -2450,7 +2450,7 @@ fn a_second_commit_against_once_replays() {
 /// loop diverges while every protocol candidate at the initial product state
 /// enables `Twice::a1`; the liveness half does not run after safety refutes.
 #[trace("TC-553", "FR-148-AC-5")]
-#[trace("TC-552", "FR-899-AC-10")]
+#[trace("TC-552", "FR-899-AC-10", "FR-145-AC-10", "FR-145-AC-11")]
 #[test]
 fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
     let source = cas_twice(true, false).replace(
@@ -2525,8 +2525,30 @@ fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
             &counterexample,
         )
         .expect("protocol divergence replay runs"),
-        RefinementTraceSettlement::Reproduced { .. }
+        RefinementTraceSettlement::Reproduced { failure, .. } if Some(&failure) == counterexample.refinement.as_ref()
     ));
+    let inc = world
+        .refinement()
+        .facts()
+        .abstract_operation_fairness()
+        .next()
+        .expect("inc")
+        .clone();
+    for (class, constraint) in [("Twice::a2", None), ("Twice::a1", Some(inc))] {
+        let mut edited = counterexample.clone();
+        edited.refinement = Some(fsl_replay::RefinementFailure::Divergence {
+            constraint,
+            protocol_class: Some(class.to_owned()),
+        });
+        let settlement = replay_refinement_trace(&replay_request(&world, &Cancel::new()), &edited)
+            .expect("edited divergence replays");
+        assert!(
+            matches!(&settlement, RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure { expected, recomputed })
+            if Some(&expected.failure) == edited.refinement.as_ref() && Some(&recomputed.failure) == counterexample.refinement.as_ref()
+            && expected.evaluation.is_none() && recomputed.evaluation.is_none()),
+            "{settlement:?}"
+        );
+    }
 }
 
 /// FR-148-AC-11 (TC-553): a stable concrete terminal state cannot refuse a
