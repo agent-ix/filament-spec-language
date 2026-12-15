@@ -1168,6 +1168,7 @@ fn aggregate_layer_result(witnesses: &[WitnessResult]) -> CaseResult {
 }
 
 /// FR-345 / FSpec FR-453: compare the compile classes of an edge case.
+#[implements("FR-345-AC-1", "FR-345-AC-16")]
 pub fn compare_case(parent: RefinementClass, child: RefinementClass) -> CaseResult {
     use CaseResult::{
         Holds, NotApplicable, Regression, ToolFailure, UnresolvedIncomplete, UnresolvedUnsupported,
@@ -1245,7 +1246,7 @@ mod tests {
 
     /// FR-345-AC-16 (TC-867): implementation gaps are unsupported on either
     /// side, while a decided profile prohibition remains not applicable.
-    #[trace("TC-867", "FR-345-AC-16", "FSpec-FR-453-AC-2")]
+    #[trace("TC-867", "FR-345-AC-16", "FSpec-FR-453-AC-9")]
     #[test]
     fn parent_and_child_gap_controls_keep_their_distinct_layering_results() {
         for (parent, child, expected, exit) in [

@@ -29,11 +29,11 @@ Scope: FR-345-AC-1 to FR-345-AC-3 and FR-345-AC-16.
 3. Take as the parent side a refusal whose every cause is
    `unsupported_construct`/`declaration-form` (`prohibited`) and as the
    child an admitted compile. Compare.
-4. At the class-comparison seam, check these four controls: typed-refused
-   parent with prohibited child; typed-refused parent with implementation-gap
-   child; implementation-gap parent with admitted child; and
-   profile-prohibited parent with admitted child. Derive the implementation-gap
-   class from FR-341's `not-yet-implemented` or `unsupported_projection` causes.
+4. At the class-comparison seam, check these four controls using preclassified
+   inputs: typed-refused parent with prohibited child; typed-refused parent with
+   `unsupported` child; `unsupported` parent with admitted child; and
+   profile-prohibited parent with admitted child. TC-861 covers classification
+   of implementation-gap causes as `unsupported`.
 
 Tag the tests `#[trace("TC-867", "FR-345-AC-n")]`.
 
