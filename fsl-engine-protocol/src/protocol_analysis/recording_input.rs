@@ -13,7 +13,7 @@ use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::CheckedBody;
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::model::ModelCheckInput;
+use fsl_eval::simulation::model::{ModelCheckInput, PendingClauseForm};
 use fsl_eval::simulation::protocol::{
     PackageControl, PackageJoin, PackageProgramRefusal, PackageProtocolProgram, ResolvedMemory,
 };
@@ -27,7 +27,30 @@ use fsl_semantics::source::{
 use super::obligation_order::{NodeMember, NodeSubject};
 use super::recording::RecordingRefusal;
 use super::required_clause::{package_required_clauses, RequiredRefusal, RequirementOrder};
+#[cfg(feature = "test-support")]
+pub use super::required_clause::form_probe;
 use ix_trace_rs::implements;
+
+fn required_form_refusal(error: PendingClauseForm) -> RecordingRefusal {
+    use fsl_package::BareClauseFormRefusal;
+    use fsl_semantics::{family::ClassifyFailure, source::PackageClauseRefusal};
+
+    match error {
+        PendingClauseForm::Use(BareClauseFormRefusal::NativeAllocation { requested, .. }) => {
+            RecordingRefusal::native_prefix_failure(super::recording::recording_value_allocation(
+                requested,
+            ))
+        }
+        PendingClauseForm::Build(
+            PackageClauseRefusal::Horizon(limit)
+            | PackageClauseRefusal::Domains(ClassifyFailure::Limit(limit)),
+        ) => RecordingRefusal::clause_limit_failure(limit),
+        PendingClauseForm::Build(PackageClauseRefusal::Profile(_)) => {
+            RecordingRefusal::unavailable("required_temporal_profile")
+        }
+        error => RecordingRefusal::fault("required-temporal-form", error.to_string()),
+    }
+}
 
 pub(super) enum Body<'a> {
     Source(&'a CheckedBody),
@@ -809,10 +832,7 @@ impl<'a> Protocol<'a> {
                     "ambiguous_protocol_requirement_owner",
                 ),
                 RequiredRefusal::Native(error) => RecordingRefusal::native_prefix_failure(error),
-                RequiredRefusal::Form(error) => RecordingRefusal::fault(
-                    "required-temporal-form",
-                    error.to_string(),
-                ),
+                RequiredRefusal::Form(error) => required_form_refusal(*error),
             })?
         } else {
             Vec::new()

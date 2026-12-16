@@ -652,6 +652,7 @@ impl RecordingAllowanceProbe {
 enum RecordingNativeFailure {
     Join(fsl_package_base::NativeJoinFailure),
     Prefix(NativeProtocolPrefixRefusal),
+    ClauseLimit(fsl_foundation::diagnostic::LimitExceeded),
 }
 
 impl std::fmt::Display for RecordingRefusal {
@@ -665,7 +666,7 @@ impl std::error::Error for RecordingRefusal {
         match self.native.as_ref() {
             Some(RecordingNativeFailure::Join(error)) => Some(error),
             Some(RecordingNativeFailure::Prefix(error)) => Some(error),
-            None => None,
+            Some(RecordingNativeFailure::ClauseLimit(_)) | None => None,
         }
     }
 }
@@ -854,6 +855,21 @@ impl RecordingRefusal {
             Some(RecordingNativeFailure::Prefix(error)) => Some(error),
             _ => None,
         }
+    }
+
+    /// The checked clause builder's original stage limit and counters.
+    pub fn clause_limit(&self) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+        match self.native.as_ref() {
+            Some(RecordingNativeFailure::ClauseLimit(limit)) => Some(limit),
+            _ => None,
+        }
+    }
+
+    pub(super) fn clause_limit_failure(limit: fsl_foundation::diagnostic::LimitExceeded) -> Self {
+        let mut refusal = Self::limit("required-temporal-form", String::new());
+        refusal.native_catalog = Some(limit.catalog_code());
+        refusal.native = Some(RecordingNativeFailure::ClauseLimit(limit));
+        refusal
     }
 
     /// Classify an original prefix failure without moving or cloning its owner.

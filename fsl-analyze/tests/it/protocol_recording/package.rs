@@ -400,6 +400,81 @@ fn exact_requirement_selection_uses_original_first_denial_and_cancel() {
 }
 
 #[test]
+#[trace("FR-895-AC-57", "FR-895-AC-67")]
+fn selected_requirement_form_retains_its_typed_recording_refusal() {
+    use filament_checked::model::temporal::TemporalProfile;
+    use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_engine_protocol::protocol_analysis::recording_input::{form_probe, Protocol};
+    use fsl_eval::simulation::model::{ModelKeyError, PendingClauseForm};
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded, ALLOCATION_FAILED};
+    use fsl_foundation::Setting;
+    use fsl_replay::NativeProtocolPrefixRefusal;
+    use fsl_semantics::{family::ClassifyFailure, source::PackageClauseRefusal};
+
+    let case = crate::protocol_monitor_session::requirement_case("");
+    let clause = case
+        .checked
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .find(|clause| clause.clause().name() == "NeverRefused")
+        .expect("first authored requirement");
+    let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
+    let refuse = |error| {
+        with_package_input(&case, "Flow", |input, original| {
+            let before = original.lock().unwrap().consumed();
+            let (result, selected) =
+                form_probe::refuse_next(error, || Protocol::package(input, "Flow"));
+            assert_eq!(selected.as_ref(), Some(&claim));
+            let ledger = original.lock().unwrap();
+            assert!(ledger.consumed().work > before.work);
+            assert!(ledger.consumed().storage > before.storage);
+            assert!(ledger.first_unpaid().is_none());
+            assert!(ledger.first_unpaid_read_storage().is_none());
+            let Err(refusal) = result else {
+                panic!("the selected form must refuse")
+            };
+            refusal
+        })
+    };
+
+    let requested = usize::MAX;
+    let source = Vec::<u8>::new().try_reserve_exact(requested).unwrap_err();
+    let refusal = refuse(PendingClauseForm::Use(
+        fsl_package::BareClauseFormRefusal::NativeAllocation { requested, source },
+    ));
+    assert_eq!(refusal.code(), ALLOCATION_FAILED);
+    assert!(matches!(refusal.native_prefix(), Some(NativeProtocolPrefixRefusal::Key(
+        ModelKeyError::Encoding(EncodingRefusal::Allocation { requested: actual })
+    )) if *actual == requested));
+
+    let horizon = LimitExceeded::new(Setting::S3WorkUnits, u64::MAX, u128::from(u64::MAX) + 1);
+    let domain = LimitExceeded::new(Setting::S3Nodes, 64, 65);
+    for (form, original) in [
+        (PackageClauseRefusal::Horizon(horizon.clone()), horizon),
+        (
+            PackageClauseRefusal::Domains(ClassifyFailure::Limit(domain.clone())),
+            domain,
+        ),
+    ] {
+        let refusal = refuse(PendingClauseForm::Build(form));
+        assert!(refusal.is_limit());
+        assert_eq!(refusal.code(), original.catalog_code());
+        assert_eq!(refusal.clause_limit(), Some(&original));
+    }
+
+    let refusal = refuse(PendingClauseForm::Build(PackageClauseRefusal::Profile(
+        TemporalProfile::Timed,
+    )));
+    assert!(refusal.is_unavailable());
+    assert_eq!(
+        refusal.code(),
+        CatalogCode::new("unsupported_construct", "not-yet-implemented")
+    );
+}
+
+#[test]
 #[trace("FR-990-AC-12", "FR-991-AC-4", "FR-531-AC-30")]
 fn package_metadata_baseline_charges_exact_work_and_storage_before_storage_denial() {
     use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocusSource};

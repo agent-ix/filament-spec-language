@@ -37,6 +37,54 @@ pub(super) enum RequirementOrder {
     Canonical,
 }
 
+/// Test-only fault injection after the exact package row and its run form were read.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod form_probe {
+    use super::{OccurrenceKey, PendingClauseForm};
+    use std::cell::RefCell;
+
+    struct Probe {
+        error: Option<PendingClauseForm>,
+        read: Option<OccurrenceKey>,
+    }
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Probe>> = const { RefCell::new(None) };
+    }
+
+    /// Replace the next successful required form read and report its exact claim.
+    pub fn refuse_next<T>(
+        error: PendingClauseForm,
+        run: impl FnOnce() -> T,
+    ) -> (T, Option<OccurrenceKey>) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ACTIVE.set(None);
+            }
+        }
+        assert!(ACTIVE
+            .replace(Some(Probe {
+                error: Some(error),
+                read: None,
+            }))
+            .is_none());
+        let _reset = Reset;
+        let result = run();
+        (result, ACTIVE.take().expect("active form probe").read)
+    }
+
+    pub(super) fn take_refusal(occurrence: &OccurrenceKey) -> Option<PendingClauseForm> {
+        ACTIVE.with_borrow_mut(|active| {
+            let probe = active.as_mut()?;
+            let error = probe.error.take()?;
+            probe.read = Some(occurrence.clone());
+            Some(error)
+        })
+    }
+}
+
 /// Read the protocol's exact claims and run forms in the requested order.
 #[implements("FSpec-FR-464-AC-29", "FSpec-FR-464-AC-30")]
 #[implements("FR-895-AC-67", "FR-941-AC-4", "FR-850-AC-17")]
@@ -158,12 +206,14 @@ pub(super) fn package_required_clauses(
         );
         let temporal = usize::try_from(row.temporal_declaration_position)
             .map_err(|_| RequiredRefusal::Broken)?;
-        let (clause, _) = model
-            .temporal_run_clause_with_source(&occurrence, CheckingLimits::default().nodes())
-            .map_err(|error| match check() {
-                Err(stop) => stop,
-                Ok(()) => RequiredRefusal::Form(Box::new(error)),
-            })?;
+        let form =
+            model.temporal_run_clause_with_source(&occurrence, CheckingLimits::default().nodes());
+        #[cfg(feature = "test-support")]
+        let form = form.and_then(|form| form_probe::take_refusal(&occurrence).map_or(Ok(form), Err));
+        let (clause, _) = form.map_err(|error| match check() {
+            Err(stop) => stop,
+            Ok(()) => RequiredRefusal::Form(Box::new(error)),
+        })?;
         check()?;
         requirements.push(PackageRequirement {
             temporal,

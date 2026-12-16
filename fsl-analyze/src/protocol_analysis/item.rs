@@ -180,11 +180,8 @@ fn finite_replay_refutation_report(
 /// broken replay invariant.
 #[implements("FR-941-AC-4", "FR-850-AC-2")]
 fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm) -> EngineReport {
-    use super::finite_replay::ReplayFault;
-    use filament_semantic_value::catalog::CatalogCoded;
     use fsl_eval::simulation::model::PendingClauseForm;
     use fsl_semantics::check::PackageClauseRefusal;
-    use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
     match error {
         PendingClauseForm::Use(error) => EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
             fsl_replay::ReferenceOutputError::UseForm(Box::new(error)),
@@ -204,14 +201,7 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
         PendingClauseForm::Build(
             PackageClauseRefusal::Horizon(limit)
             | PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)),
-        ) => finite_replay_report_fault(ReplayFault::Admission(Box::new(
-            AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
-                catalog: limit.catalog_code(),
-                fields: limit.catalog_fields().unwrap_or_default(),
-                path: Vec::new(),
-                kernel: None,
-            })),
-        ))),
+        ) => EngineReport::Refused(package_clause_limit_refusal(&limit)),
         PendingClauseForm::Build(PackageClauseRefusal::Domains(
             fsl_semantics::family::ClassifyFailure::Fault(error),
         )) => EngineReport::Refused(Refusal::Failed(error.catalog_code())),
@@ -228,6 +218,20 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
             | PackageClauseRefusal::ClockBinding,
         ) => finite_replay_fault(),
     }
+}
+
+pub(super) fn package_clause_limit_refusal(
+    limit: &fsl_foundation::diagnostic::LimitExceeded,
+) -> Refusal {
+    use filament_semantic_value::catalog::CatalogCoded;
+    use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
+
+    crate::analyze::admission(&AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
+        catalog: limit.catalog_code(),
+        fields: limit.catalog_fields().unwrap_or_default(),
+        path: Vec::new(),
+        kernel: None,
+    })))
 }
 
 /// A denied or malformed trace never enters native work or requires a

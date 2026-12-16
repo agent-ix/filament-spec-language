@@ -143,6 +143,53 @@ pub mod cancellation_probe {
 #[cfg(feature = "test-support")]
 use cancellation_probe::{visit, Event};
 
+/// Test-only observation of the actual package replay clause selection.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod package_selection_probe {
+    use super::{OccurrenceKey, RequiredClause};
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Vec<Vec<OccurrenceKey>>>> = const { RefCell::new(None) };
+    }
+
+    /// Collect the ordered claim keys handed to package replay by each selection.
+    pub fn observe<T>(run: impl FnOnce() -> T) -> (T, Vec<Vec<OccurrenceKey>>) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ACTIVE.set(None);
+            }
+        }
+        assert!(ACTIVE.replace(Some(Vec::new())).is_none());
+        let _reset = Reset;
+        let result = run();
+        (
+            result,
+            ACTIVE.take().expect("active package selection probe"),
+        )
+    }
+
+    pub(super) fn selected(clauses: &[RequiredClause<'_>]) {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(selections) = active {
+                selections.push(
+                    clauses
+                        .iter()
+                        .map(|clause| match clause {
+                            RequiredClause::Package { occurrence, .. } => occurrence.clone(),
+                            RequiredClause::Source(_) => {
+                                unreachable!("package replay selected a source clause")
+                            }
+                        })
+                        .collect(),
+                );
+            }
+        });
+    }
+}
+
 /// The engine-owned subset of caller limits consumed while replaying a
 /// supplied protocol trace. Callers select these fields before invoking the
 /// engine.
@@ -1482,6 +1529,8 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
         });
     }
     let required = PackageFiniteReplay::required::<A::Error>(&input, &program.form)?;
+    #[cfg(feature = "test-support")]
+    package_selection_probe::selected(&required);
     let selected = binding
         .universes
         .iter()

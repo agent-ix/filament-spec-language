@@ -792,6 +792,9 @@ fn a_required_formula_finite_replay_settles_as_the_source_route() {
 #[test]
 #[trace("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-17", "FSpec-FR-464-AC-29")]
 fn finite_replay_reads_both_authored_claims_at_one_structural_node() {
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_engine_protocol::protocol_analysis::finite_replay::package_selection_probe;
+
     let pending = "always holds(k.r1 = k.r1)";
     let refutes = "always holds(k.r1 != k.r1)";
     let protocol = crate::protocol_composition::order_requiring(&[
@@ -813,6 +816,11 @@ fn finite_replay_reads_both_authored_claims_at_one_structural_node() {
     assert_eq!(same_node.len(), 2);
     assert_eq!(same_node[0].identity(), same_node[1].identity());
     assert_ne!(same_node[0].claim(), same_node[1].claim());
+    let mut claim_keys = same_node
+        .iter()
+        .map(|node| OccurrenceKey::new(node.identity().clone(), node.claim().clone()))
+        .collect::<Vec<_>>();
+    claim_keys.sort_by_key(|key| key.origin().ordinal());
     let steps = crate::protocol_composition::order_steps_over(
         &checked,
         &[StepKind::Send, StepKind::Receive, StepKind::Finish],
@@ -826,13 +834,15 @@ fn finite_replay_reads_both_authored_claims_at_one_structural_node() {
     for (identity, text) in [("shared-claim-forward", protocol), ("shared-claim-reverse", reversed)] {
         let mut trace = trace_document(identity, &steps);
         trace["initial_state"] = json!(0);
-        let (source, package) = both_routes_with_protocol_expect(
-            identity,
-            &text,
-            json!([{"claim":"Flow","kind":"finite-replay","trace":{"authority":"test","identity":identity}}]),
-            &[("trace.json", trace)],
-            10,
-        );
+        let ((source, package), selected) = package_selection_probe::observe(|| {
+            both_routes_with_protocol_expect(
+                identity,
+                &text,
+                json!([{"claim":"Flow","kind":"finite-replay","trace":{"authority":"test","identity":identity}}]),
+                &[("trace.json", trace)],
+                10,
+            )
+        });
         assert_equal(&source, &package);
         assert_eq!(package.exit, 10);
         let item = package.item(0);
@@ -841,6 +851,7 @@ fn finite_replay_reads_both_authored_claims_at_one_structural_node() {
         assert_eq!(item["replay"]["reproduced"], true, "{item}");
         let evidence = (item["disposition"]["temporal"].clone(), item["counterexample"].clone());
         assert_eq!(first.get_or_insert_with(|| evidence.clone()), &evidence);
+        assert_eq!(selected, [claim_keys.clone()], "{identity}");
     }
 }
 
@@ -1374,6 +1385,11 @@ fn a_conformance_recording_settles_as_the_source_route() {
 #[test]
 #[trace("FR-895-AC-67", "FR-850-AC-2", "FSpec-FR-464-AC-29")]
 fn authored_shared_node_requirements_publish_equal_closed_and_open_recordings() {
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_engine_protocol::protocol_analysis::recording_input::form_probe;
+    use fsl_eval::simulation::model::PendingClauseForm;
+    use fsl_package::BareClauseFormRefusal;
+
     let profile = "profile ev = \"filament.temporal.event-position.false-extension/v1\";\n";
     let temporal = |name| format!(
         "temporal {name} using ev over (a: Ack) clock \"events\" \
@@ -1423,6 +1439,36 @@ fn authored_shared_node_requirements_publish_equal_closed_and_open_recordings() 
             .map(|row| (row["obligation"]["node"].as_str().unwrap(), row["verdict"].as_str().unwrap()))
             .collect::<Vec<_>>();
         assert_eq!(rows, [("temporal:0", verdict), ("temporal:1", verdict)], "{item}");
+        if closure == "closed" {
+            let requested = usize::MAX;
+            let source = Vec::<u8>::new().try_reserve_exact(requested).unwrap_err();
+            let failure = PendingClauseForm::Use(BareClauseFormRefusal::NativeAllocation {
+                requested,
+                source,
+            });
+            let (refused, read) = form_probe::refuse_next(failure, || {
+                analyze(&ws.path("analyze-package.json"))
+            });
+            let first = clauses
+                .iter()
+                .find(|clause| clause.clause().name() == "Never")
+                .expect("first authored requirement");
+            assert_eq!(
+                read,
+                Some(OccurrenceKey::new(first.identity().clone(), first.claim().clone()))
+            );
+            assert_eq!(refused.exit, 22, "{}", refused.document());
+            let item = refused.item(0);
+            assert_eq!(label(&item), "incomplete", "{item}");
+            let diagnostic = &item["record"]["diagnostic"];
+            assert_eq!(diagnostic["code"], "resource_exhausted", "{item}");
+            assert_eq!(diagnostic["cause"], "allocation-failed", "{item}");
+            assert_eq!(
+                diagnostic["detail"]["requested"],
+                requested.to_string(),
+                "{item}"
+            );
+        }
     }
 }
 
