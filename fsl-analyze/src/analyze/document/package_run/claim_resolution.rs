@@ -165,7 +165,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 selection,
             } => self
                 .deadlock(index, name, kind, selection)?
-                .map(|()| Some(Route::Deadlock))
+                .map(|source| Some(source.map_or(Route::Deadlock, Route::TimeLock)))
                 .map_settled(|settled| {
                     selection.settlement(settled, Some(Capability::TemporalSatisfaction))
                 }),
