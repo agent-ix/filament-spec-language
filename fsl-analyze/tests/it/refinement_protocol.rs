@@ -2401,12 +2401,15 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
             ));
         }
     }
+    // The exact initial-root index takes the first seen-set write before
+    // the abstract closure or product can contribute fingerprint inputs.
     inject_failure_once("seen-set", "write");
     let (result, inputs) = run(Some(selected), Some(minimum));
     assert!(
-        matches!(result, Err(ModelCheckRefusal::SpillStorage(error)) if error.operation == "write")
+        matches!(result, Err(ModelCheckRefusal::SpillStorage(error))
+            if error.store == "seen-set" && error.operation == "write")
     );
-    assert_eq!(inputs, Some(1));
+    assert_eq!(inputs, Some(0));
 }
 
 #[test]
