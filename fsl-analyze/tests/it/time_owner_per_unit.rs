@@ -320,6 +320,7 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
         let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
             .expect("original equality witnesses");
         let bare = BarePackage::new(&admitted)
+            .with_canonical_bytes(bytes)
             .with_supply(
                 BareSupply {
                     identities: &identities,
@@ -328,6 +329,7 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
                 &mut budget,
             )
             .expect("original admitted witnesses join");
+        assert_eq!(bare.canonical_bytes(), Some(bytes));
         let by_package = settle_package_run(
             PackageRun {
                 package: &bare,
