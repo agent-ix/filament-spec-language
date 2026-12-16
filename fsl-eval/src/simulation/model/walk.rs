@@ -1065,7 +1065,8 @@ impl<'s, 'a> Walk<'s, 'a> {
             &clocks.values,
             &clocks.populations,
             &fund,
-        );
+        )
+        .with_tester_quantities(self.system.tester_quantities());
         let bits = match self
             .system
             .max_value_bits
@@ -2368,6 +2369,18 @@ fn expand<'s>(
     walk.key_policy = key_policy;
     walk.post_presence = selection.post_presence;
     walk.clock_selectors = selection.clock_selectors;
+    if !system.clock_size_places.is_empty() {
+        if let Some(observations) = system.clock_size_observations(
+            state.state(),
+            walk.observation.environment.clock_slot_rows(),
+            key_policy,
+        )? {
+            walk.observation
+                .to_mut()
+                .environment
+                .set_clock_size_observations(observations);
+        }
+    }
     let mut budget = system.budget();
     budget.cancel = system
         .evaluation_cancel(cancel)

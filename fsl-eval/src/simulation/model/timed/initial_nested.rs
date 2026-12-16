@@ -53,7 +53,7 @@ impl ModelKeyBudget for Funding<'_, '_> {
 }
 
 #[implements("FR-230-AC-78")]
-pub(super) fn funded<T>(
+pub(in crate::simulation::model) fn funded<T>(
     meter: &mut Meter,
     cancel: &Cancel,
     run: impl FnOnce(&dyn KeyPolicy) -> Result<T, ExpansionStop>,
@@ -129,6 +129,7 @@ fn holders<'a>(
                 policy.work(1)?;
                 if *owner != object.type_identity
                     || matches!(&field.value_type, ValueType::Collection(ty) if ty.element()==&ValueType::Boolean)
+                    || super::super::clock_size::selected_map(&system.clock_size_places, &field.key)
                 {
                     continue;
                 }

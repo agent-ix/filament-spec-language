@@ -7689,6 +7689,7 @@ pub fn emit_timed_models(
     if !timed.is_empty() {
         return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
     }
+    time_source_lookup::refuse_unsupported_clock_map_selectors(&nodes)?;
 
     let lock = base.lock().clone();
     let mut source_map = base.source_map().to_vec();
@@ -8389,6 +8390,7 @@ fn emit_package_nodes(
             )
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
+    time_source_lookup::refuse_unsupported_clock_map_selectors(&nodes)?;
     induction::append(
         ids,
         graph,

@@ -7,6 +7,7 @@ use filament_exact::{
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+use fsl_semantics::model::object_environment::{ClockSlotKey, ClockSlotObservation};
 
 struct Budget {
     meter: Meter,
@@ -90,8 +91,14 @@ fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
         let q = presence
             .slots
             .iter()
-            .find(|((_, name), _)| name == "q")
-            .map(|(_, bits)| bits)
+            .find_map(|(key, observation)| match (key, observation) {
+                (ClockSlotKey::Member(_, name), ClockSlotObservation::OptionalBits(bits))
+                    if name == "q" =>
+                {
+                    Some(bits)
+                }
+                _ => None,
+            })
             .expect("q's real presence vector");
         assert_eq!(q, &bits);
         for place in timed.places() {

@@ -114,7 +114,7 @@ pub enum ClockDeclarationTableError {
 }
 
 #[ix_trace_rs::string_edge]
-fn clock_rows(
+pub(crate) fn clock_rows(
     clock: &CheckedClockPlace,
 ) -> Result<
     (

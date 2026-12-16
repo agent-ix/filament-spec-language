@@ -629,21 +629,18 @@ fn graph_replay_refusal(refusal: Box<ReplayRefusal>) -> EngineReport {
 
 #[implements("FR-1051-AC-22")]
 fn digital_closed_refusal(locus: fsl_semantics::check::TimedSite) -> Refusal {
-    let mut detail = serde_json::Map::new();
-    match locus {
-        fsl_semantics::check::TimedSite::Source(span) => {
-            detail.insert(
-                "strict_constraint".to_owned(),
-                serde_json::json!({"start": span.start, "end": span.end}),
-            );
+    use fsl_semantics::check::TimedSite;
+
+    let source = |span: fsl_foundation::Span| {
+        serde_json::json!({"start": span.start, "end": span.end})
+    };
+    let constraint = match locus {
+        TimedSite::Source(span) => source(span),
+        TimedSite::SourceWithSelectors(selection) => source(selection.span()),
+        TimedSite::PackageOrigin(node) => {
+            serde_json::json!({"package_node": node.to_string()})
         }
-        fsl_semantics::check::TimedSite::PackageOrigin(node) => {
-            detail.insert(
-                "strict_constraint".to_owned(),
-                serde_json::json!({"package_node": node.to_string()}),
-            );
-        }
-    }
+    };
     Refusal::declined_with_detail(
         fsl_replay::ProofRefusalCause::InvalidInput,
         fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
@@ -651,7 +648,7 @@ fn digital_closed_refusal(locus: fsl_semantics::check::TimedSite) -> Refusal {
             "invalid_runtime_input",
             "strict-clock-constraint",
         ),
-        detail,
+        serde_json::Map::from_iter([("strict_constraint".to_owned(), constraint)]),
     )
 }
 

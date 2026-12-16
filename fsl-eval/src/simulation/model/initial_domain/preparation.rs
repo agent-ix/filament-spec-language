@@ -304,7 +304,8 @@ impl Access for Funded<'_, '_, '_> {
         let fund = |bytes, work| super::super::walk::fund_reference_origins(system, bytes, work);
         let input = super::super::domain::ReferenceDomains::unattributed_with_funding(
             references, &clocks, &fund,
-        );
+        )
+        .with_tester_quantities(system.tester_quantities());
         let bits = match system
             .max_value_bits
             .load(std::sync::atomic::Ordering::Relaxed)
