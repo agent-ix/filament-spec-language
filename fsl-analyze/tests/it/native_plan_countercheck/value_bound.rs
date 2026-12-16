@@ -532,10 +532,10 @@ fn only_the_unbounded_string_consumes_a_value_bound() {
     let finite_quantity = ValueType::BoundedQuantity(
         BoundedQuantityType::new(
             unit.clone(),
-            Some(quantity(Integer::zero())),
+            Some(quantity(Integer::one())),
             Some(quantity(Integer::one())),
         )
-        .expect("finite quantity bounds")
+        .expect("singleton quantity bounds")
         .into(),
     );
     let clocks = ValueType::Collection(
