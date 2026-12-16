@@ -10,12 +10,13 @@
 //! stutter-extended and no execution is read as a lasso.
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, Weak};
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{
     CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId,
 };
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
 use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -518,6 +519,8 @@ pub enum ClosedVerdict {
         position: u64,
         /// The counter that ran out.
         limit: filament_exact::LimitKind,
+        /// Original caller cancellation seen by this body's meter, if any.
+        cancelled: Option<CancelCause>,
     },
     /// A semantic family result was incomplete independently of the meter.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
@@ -812,7 +815,8 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
         executions,
         first_undefined: None,
     };
-    let mut meter = Meter::new(inputs.meter).with_cancel(inputs.cancel.clone());
+    let cancel = body_cancellation(inputs.cancel);
+    let mut meter = Meter::new(inputs.meter).with_cancel((*cancel).clone());
     match evaluate_closed_tuple(evaluator_clause, &lens, &mut letters, &mut meter) {
         Ok(TemporalOutcome::Holds) => ClosedVerdict::Holds,
         Ok(TemporalOutcome::Violated { at }) => ClosedVerdict::Violated { at: at.index() },
@@ -839,6 +843,7 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
         Ok(TemporalOutcome::Incomplete(incomplete)) => ClosedVerdict::Incomplete {
             position: 0,
             limit: incomplete.limit_kind,
+            cancelled: cancel.tripped(),
         },
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => ClosedVerdict::FamilyIncomplete(cause),
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
@@ -855,6 +860,24 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
         }
         Err(_) => closed_fault("the-evaluator-reads-the-closed-tuple"),
     }
+}
+
+/// Forward the caller's cancellation and remember only a denial observed
+/// by this body's meter. A poll elsewhere on the original shared handle
+/// cannot turn the body's already returned limit into cancellation.
+#[implements("FR-255-AC-1")]
+fn body_cancellation(caller: &Cancel) -> Arc<Cancel> {
+    let caller = caller.clone();
+    Arc::new_cyclic(|local: &Weak<Cancel>| {
+        let local = local.clone();
+        Cancel::observing(move || {
+            if caller.poll() {
+                if let (Some(cause), Some(local)) = (caller.tripped(), local.upgrade()) {
+                    local.cancel(cause);
+                }
+            }
+        })
+    })
 }
 
 /// The index tuples of lists of `lens` members, in lexicographic order, the
@@ -969,7 +992,10 @@ pub fn search_partner(
     let mut undecided: Option<ClosedVerdict> = None;
     for picked in Tuples::over(lens) {
         if inputs.cancel.poll() {
-            return PartnerSearch::Cancelled;
+            return match undecided {
+                Some(stopped @ ClosedVerdict::Incomplete { .. }) => PartnerSearch::Stopped(stopped),
+                _ => PartnerSearch::Cancelled,
+            };
         }
         let mut tuple: Vec<&ClosedExecution> = universal.to_vec();
         for (list, index) in existentials.iter().zip(&picked) {

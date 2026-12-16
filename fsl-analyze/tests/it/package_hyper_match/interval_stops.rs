@@ -36,9 +36,17 @@ const DECLARATION: &str = "hyper Within using ep over behaviours (v: V::Vault) \
 
 struct WatchedAtom<'a> {
     inner: &'a dyn HyperLetters,
-    stop: Option<&'a Cancel>,
+    cancel: &'a Cancel,
+    cancel_at: CancelAt,
     visits: Cell<usize>,
     work: Cell<u64>,
+}
+
+#[derive(Clone, Copy)]
+enum CancelAt {
+    Never,
+    Atom,
+    AfterDenial,
 }
 
 impl HyperLetters for WatchedAtom<'_> {
@@ -54,11 +62,19 @@ impl HyperLetters for WatchedAtom<'_> {
         meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
         self.visits.set(self.visits.get() + 1);
-        if let Some(cancel) = self.stop {
-            cancel.cancel(CancelCause::Deadline);
+        if matches!(self.cancel_at, CancelAt::Atom) {
+            self.cancel.cancel(CancelCause::Deadline);
         }
         let reading = self.inner.atom(atom, instance, states, meter);
         self.work.set(meter.consumed(LimitKind::WorkUnits));
+        if matches!(self.cancel_at, CancelAt::AfterDenial)
+            && matches!(&reading, Err(AtomStop::Incomplete(_)))
+        {
+            // Another poll on the caller's shared handle observes the
+            // cancellation after the body meter has returned its denial.
+            self.cancel.cancel(CancelCause::Deadline);
+            assert!(self.cancel.poll());
+        }
         reading
     }
 }
@@ -94,7 +110,7 @@ impl IntervalRoute<'_> {
         &self,
         meter: ScalarLimits,
         cancel: &Cancel,
-        trip: bool,
+        cancel_at: CancelAt,
     ) -> (HyperOutcome, usize, u64) {
         let system = ModelSystem::new(self.simulation.clone()).expect("admitted model");
         let evaluator = self.simulation.input.evaluator;
@@ -102,7 +118,8 @@ impl IntervalRoute<'_> {
             .expect("checked letters");
         let watched = WatchedAtom {
             inner: &letters,
-            stop: trip.then_some(cancel),
+            cancel,
+            cancel_at,
             visits: Cell::new(0),
             work: Cell::new(0),
         };
@@ -176,14 +193,14 @@ fn undefined(outcome: HyperOutcome) -> Box<HyperCounterexample> {
 }
 
 fn check_interval_stops(route: IntervalRoute<'_>) -> u64 {
-    let (ample, visits, work) = route.produce(UNLIMITED, &Cancel::new(), false);
+    let (ample, visits, work) = route.produce(UNLIMITED, &Cancel::new(), CancelAt::Never);
     let candidate = undefined(ample);
     assert_eq!(visits, 1, "the undefined atom is read only once");
     let exact = ScalarLimits {
         work_units: work,
         ..UNLIMITED
     };
-    let (outcome, visits, consumed) = route.produce(exact, &Cancel::new(), false);
+    let (outcome, visits, consumed) = route.produce(exact, &Cancel::new(), CancelAt::Never);
     assert_eq!(undefined(outcome), candidate);
     assert_eq!((visits, consumed), (1, work));
 
@@ -197,14 +214,19 @@ fn check_interval_stops(route: IntervalRoute<'_>) -> u64 {
         },
         value: denied.work_units,
     };
-    let (stopped, visits, _) = route.produce(denied, &Cancel::new(), false);
-    assert_eq!(visits, 1, "denied while evaluating the actual atom");
-    assert!(
-        matches!(stopped, HyperOutcome::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(actual), .. } if actual == reached),
-        "{stopped:?}"
-    );
+    for when in [CancelAt::Never, CancelAt::AfterDenial] {
+        let cancel = Cancel::new();
+        let (stopped, visits, _) = route.produce(denied, &cancel, when);
+        assert_eq!(visits, 1, "denied while evaluating the actual atom");
+        let expected = matches!(when, CancelAt::AfterDenial).then_some(CancelCause::Deadline);
+        assert_eq!(cancel.tripped(), expected);
+        assert!(
+            matches!(stopped, HyperOutcome::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(actual), .. } if actual == reached),
+            "{stopped:?}"
+        );
+    }
     let cancel = Cancel::new();
-    let (stopped, visits, _) = route.produce(UNLIMITED, &cancel, true);
+    let (stopped, visits, _) = route.produce(UNLIMITED, &cancel, CancelAt::Atom);
     assert_eq!(visits, 1, "cancellation trips within the bounded atom");
     assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
     assert!(

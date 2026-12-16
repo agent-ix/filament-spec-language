@@ -1843,11 +1843,15 @@ fn decide_closed(
                     }
                     // A reading that stopped settles no witness: the search is
                     // incomplete, never a trap.
-                    ClosedVerdict::Incomplete { limit: counter, .. } => {
-                        stopped = Some(match cancelled(cancel) {
-                            Some(halt) => RunEnd::Stopped {
-                                cause: halt.cause,
-                                limit: halt.limit,
+                    ClosedVerdict::Incomplete {
+                        limit: counter,
+                        cancelled,
+                        ..
+                    } => {
+                        stopped = Some(match cancelled {
+                            Some(source) => RunEnd::Stopped {
+                                cause: IncompleteCause::Cancelled { source },
+                                limit: None,
                             },
                             None => RunEnd::Stopped {
                                 cause: IncompleteCause::ResourceExhausted,
