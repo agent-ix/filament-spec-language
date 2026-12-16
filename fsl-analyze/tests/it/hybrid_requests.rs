@@ -1341,10 +1341,14 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
         .find(|(_, occurrences)| occurrences.as_array().is_some_and(|occurrences| occurrences.len() == 2))
         .unwrap_or_else(|| panic!("expected an interned transition with two authored uses: {transitions:?}"))
         .0.clone();
+    let authored_sites: Vec<_> = unit.match_indices(undefined).map(|(start, _)| start as u64).collect();
+    let matching_sites: Vec<_> = wire["source_map"].as_array().unwrap().iter()
+        .filter(|row| row["regions"][0]["start"].as_u64().is_some_and(|start| authored_sites.contains(&start)))
+        .map(|row| (row["node_id"].clone(), row["role"].clone(), row["ordinal"].clone())).collect();
     let rows: Vec<_> = wire["source_map"].as_array_mut().unwrap().iter_mut()
         .filter(|row| row["node_id"] == transition && row["role"] == "expression").collect();
     let [first, second] = rows.try_into().unwrap_or_else(|rows: Vec<_>| {
-        panic!("expected two authored transition rows: {rows:?}")
+        panic!("expected two authored transition rows for {transition}: {rows:?}; same regions {matching_sites:?}")
     });
     let region = first["regions"][0].clone();
     assert_ne!(second["regions"][0], region);
