@@ -2296,7 +2296,7 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
         .expect("the original package with two eligible uses admits");
     let boolean = base["semantic_graph"]["nodes"][quantifier]["body"]["result_type"].clone();
     // The presence read the quantifier's body names; its slot term is the binder.
-    let _read = nodes(&base)
+    let presence_read = nodes(&base)
         .iter()
         .position(|node| {
             node["node_id"]
@@ -2359,6 +2359,17 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
         },
         "operator-ineligible",
         &format!("/semantic_graph/nodes/{domain}/body/arguments"),
+    );
+    // The admitted Boolean term cannot be the clock place's typed owner.
+    refused(
+        &|wire| {
+            let mut values = arguments(wire, domain);
+            let wrong_owner = &nodes(&base)[presence_read]["node_id"];
+            values[1]["target"] = wrong_owner.clone();
+            set_arguments(wire, domain, values);
+        },
+        "type-mismatch",
+        &format!("/semantic_graph/nodes/{domain}/body/arguments/1"),
     );
     // A first argument that is a scalar_type node, not a clock_place node.
     refused(
