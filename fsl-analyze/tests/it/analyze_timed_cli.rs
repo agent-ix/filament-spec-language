@@ -559,6 +559,7 @@ fn direct_package_milliseconds(unit: String) -> String {
     )
 }
 
+#[trace("FR-626-AC-3")]
 #[test]
 fn a_named_time_lock_item_matches_its_source_route_from_a_handoff() {
     let reach = "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n";
