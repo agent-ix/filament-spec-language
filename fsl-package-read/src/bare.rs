@@ -96,6 +96,8 @@ pub struct BarePackage<'p> {
     /// The selected object declarations the bare environment declares, or
     /// the refusal of their projection, retained for admission (FR-533).
     objects: Result<Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>, ()>,
+    /// The original selected projection, retained when it owns native clock fields.
+    pub(crate) model_clock_types: Option<filament_contract_model::SelectedTypeDeclarations>,
     /// Authenticated model tuples projected once with the selected objects.
     pub(crate) model_tuples: Vec<filament_contract_model::SelectedTypeTuple>,
     /// Direct supertypes of each selected record, by its record key, projected
@@ -183,6 +185,7 @@ impl<'p> BarePackage<'p> {
             units: crate::bare_units::UnitDefinitions::default(),
             owner: std::sync::Arc::new(()),
             objects: Ok(Vec::new()),
+            model_clock_types: None,
             model_tuples: Vec::new(),
             record_supertypes: BTreeMap::new(),
             call_model: None,
@@ -646,10 +649,12 @@ impl<'p> BarePackage<'p> {
                 self.record_supertypes = copy_records(budget).map_err(|error| {
                     fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget)
                 })?;
+                let mut has_clocks = false;
                 self.objects = Ok(declarations
                     .objects()
                     .iter()
                     .map(|object| {
+                        has_clocks |= !object.declared_clock_fields().is_empty();
                         let attributes = object
                             .declared_fields()
                             .iter()
@@ -669,6 +674,7 @@ impl<'p> BarePackage<'p> {
                         .with_supertypes(object.supertypes().to_vec())
                     })
                     .collect());
+                self.model_clock_types = has_clocks.then_some(declarations);
                 Ok(())
             }
             Err(refusal) => {
@@ -692,6 +698,7 @@ impl<'p> BarePackage<'p> {
                     );
                 }
                 self.objects = Err(());
+                self.model_clock_types = None;
                 self.model_tuples.clear();
                 self.record_supertypes.clear();
                 Ok(())

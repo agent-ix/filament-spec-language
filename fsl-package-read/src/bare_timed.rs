@@ -301,6 +301,81 @@ impl BarePackage<'_> {
         self.direct_dense_tables_for_owner(state, operation_table, roots, keys, preparation, None)
     }
 
+    fn join_selected_model_clock_places(
+        &self,
+        root: &TimedModelNodes,
+        graph_nodes: &std::collections::BTreeMap<
+            &CheckedNodeId,
+            &filament_contract_model::CheckedSemanticNodeV2,
+        >,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+    ) -> Result<(), BareTimedModelFailure> {
+        use filament_contract_model::CheckedNodeOwner;
+
+        let Some(types) = &self.model_clock_types else {
+            return Ok(());
+        };
+        let pay = |preparation: &mut crate::input_preparation::InputPreparation<'_>, units| {
+            preparation
+                .work(units)
+                .map_err(BareTimedModelFailure::Stopped)
+        };
+        for place in &root.clock_places {
+            pay(preparation, 1)?;
+            let (Some(crate::ClockPathStep::Field(name)), Some(original)) =
+                (place.path.first(), place.resolved_path.first())
+            else {
+                continue;
+            };
+            let bad = || BareTimedModelFailure::Unread(place.metadata.node_id.clone());
+            for object in types.objects() {
+                pay(preparation, original.declaring_type.len() as u128 + 1)?;
+                if object.original_identity() != original.declaring_type.as_str() {
+                    continue;
+                }
+                let mut declared = false;
+                for field in object.declared_clock_fields() {
+                    pay(preparation, original.member_identity.len() as u128 + 1)?;
+                    let (owner, member) = field.clock_place();
+                    if member != original.member_identity.as_str() {
+                        continue;
+                    }
+                    let Some(owner_node) = graph_nodes.get(owner) else {
+                        return Err(bad());
+                    };
+                    pay(preparation, original.declaring_type.len() as u128 + name.len() as u128 + 1)?;
+                    if !matches!(owner_node.owner.as_ref(), Some(CheckedNodeOwner::Model { node, .. })
+                        if node.as_ref() == original.declaring_type.as_str())
+                        || field.name() != name.as_str()
+                    {
+                        return Err(bad());
+                    }
+                    declared = true;
+                    break;
+                }
+                if !declared {
+                    // An ordinary data field can lead to a nested native
+                    // clock. A direct clock place needs its own clock row.
+                    let mut nested = false;
+                    if place.path.len() > 1 {
+                        for field in object.fields() {
+                            pay(preparation, original.member_identity.len() as u128 + 1)?;
+                            if field.original_identity() == original.member_identity.as_str() {
+                                nested = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !nested {
+                        return Err(bad());
+                    }
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     pub(crate) fn direct_dense_tables_for_owner(
         &self,
@@ -457,6 +532,7 @@ impl BarePackage<'_> {
                 operation_table,
                 shared_region,
             )?;
+            self.join_selected_model_clock_places(root, &graph_nodes, preparation)?;
             let (places, place_clocks, joined) = self.timed_places(root, &model, &declarations)?;
             let parameter_ranges =
                 self.timed_parameter_ranges(root, &model, state, operation_table, &state_clauses)?;
