@@ -18,6 +18,7 @@ use fsl_eval::temporal::{
     UndefinedCause, UndefinedEvaluation,
 };
 use fsl_eval::value::TemporalUseFailure;
+use ix_trace_rs::implements;
 
 use super::formula::{invariant, lower_plan, AutomatonNodeId, FutureKind, Ir, LoweredPlan, Node};
 use crate::certificate::plan::RuleStop;
@@ -426,6 +427,7 @@ fn undefined(position: i128, cause: UndefinedCause) -> Result<TemporalOutcome, R
     }))
 }
 
+#[implements("FR-1012-AC-22", "FR-1012-AC-23")]
 pub(crate) fn read(
     system: &ModelSystem<'_>,
     prepared: &PreparedClauseLetters<'_, '_>,

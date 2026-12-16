@@ -143,7 +143,7 @@ pub struct CheckedPlanReader<
 impl<'a> CheckedPlanReader<'a> {
     /// Admit a step policy for this plan's possible lengths and native clause profile.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-1012-AC-15", "FR-1012-AC-21")]
+    #[implements("FR-1012-AC-15", "FR-1012-AC-21", "FR-1012-AC-22", "FR-1012-AC-23")]
     pub fn admits_policy(
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
         positive: bool,

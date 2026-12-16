@@ -188,7 +188,7 @@ pub(crate) struct CheckedPlanReader<
 
 impl<'a> CheckedPlanReader<'a> {
     #[ix_trace_rs::string_edge]
-    #[implements("FR-1012-AC-15", "FR-1012-AC-21")]
+    #[implements("FR-1012-AC-15", "FR-1012-AC-21", "FR-1012-AC-22", "FR-1012-AC-23")]
     fn admit_policy(
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
         positive: bool,

@@ -663,6 +663,7 @@ fn clause_clock_selections(
 
 /// Join each named clock selection to the checked temporal clause or
 /// compensation template of that name.
+#[implements("FR-640-AC-7", "FR-1012-AC-22")]
 pub(crate) fn clock_selections(
     checked: &CheckedUnit,
     selections: &[ClockSelection],

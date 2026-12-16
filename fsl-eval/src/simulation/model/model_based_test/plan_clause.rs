@@ -68,6 +68,7 @@ where
 ///
 /// # Errors
 /// Original timed trace, native instance, use, evaluation or accounting error.
+#[implements("FR-1012-AC-23")]
 pub fn read_prepared_tick_plan_clause<E>(
     prepared: &crate::simulation::model::PreparedClauseLetters<'_, '_>,
     instances: &[crate::model_subject::ModelInstance],
@@ -194,7 +195,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         )
     }
 
-    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19", "FR-1012-AC-22")]
     fn atom(
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,
