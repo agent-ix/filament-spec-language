@@ -12,19 +12,20 @@ use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
 
 use super::{
-    fault, BarePackage, BareSelectionFailure, ImportedClauseFailure, SlotSelectionFailure,
+    clause_inventory, fault, BarePackage, BareSelectionFailure, ImportedClauseFailure,
+    SlotSelectionFailure,
 };
 use crate::input_preparation::InputPreparation;
 use crate::reader_protocol_projection::{
-    node_value_type, preparation::native_type::NativeTypeProvision, LookupPreparation, TypeError,
-    TypeReader, UnsupportedView,
+    native_index::NativeLookup, node_value_type, LookupPreparation, TypeError, TypeReader,
+    UnsupportedView,
 };
 use crate::wire_id::WireGraph;
 
 pub(super) struct PreparedStateClauseTypes<'a> {
     pub(super) graph: &'a WireGraph,
     model: &'a StateModel,
-    pub(super) native: &'a dyn NativeTypeProvision,
+    pub(super) native: &'a dyn NativeLookup,
     pub(super) source_objects: &'a BTreeMap<CheckedNodeId, EffectiveId>,
 }
 
@@ -42,16 +43,22 @@ impl BarePackage<'_> {
     ) -> Result<Vec<super::BareStateClauseDeclaration>, ImportedClauseFailure> {
         let preparation = RefCell::new(preparation);
         let native = LookupPreparation::new(&preparation);
-        let result = self
-            .prepared_source_object_ids(&native.types())
-            .and_then(|source_objects| {
-                self.read_state_clause_declarations(Some(PreparedStateClauseTypes {
-                    graph,
-                    model,
-                    native: &native,
-                    source_objects: &source_objects,
-                }))
-            });
+        let source_objects = self.prepared_source_object_ids(&native.types());
+        if let Some(stop) = native.take_failure() {
+            return Err(stop.into());
+        }
+        let source_objects = source_objects?;
+        self.witness()?;
+        let rows = clause_inventory::prepared_rows(self.package(), &mut preparation.borrow_mut())?;
+        let result = self.read_state_clause_declarations(Some((
+            PreparedStateClauseTypes {
+                graph,
+                model,
+                native: &native,
+                source_objects: &source_objects,
+            },
+            rows,
+        )));
         if let Some(stop) = native.take_failure() {
             return Err(stop.into());
         }
