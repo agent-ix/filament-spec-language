@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Identifier, Integer, Rational};
+use filament_exact::{Identifier, Integer, Rational, ValueFundingError, ValueFundingRequest};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 use fsl_forms::{
@@ -15,6 +15,7 @@ use fsl_forms::{
     TypeFormHead,
 };
 use fsl_foundation::selection::AuthoredProfileSelection;
+use fsl_foundation::walk::{fold, fold_with_funding, Entered, Fold, Kids};
 use fsl_foundation::Span;
 
 use super::callee::{kind_of, Callees};
@@ -763,9 +764,52 @@ pub fn hybrid_horizon(
     clock: HybridClock,
     activation: &HybridActivation,
 ) -> Result<Option<HybridHorizon>, HorizonOutOfRange> {
-    let reach = match (activation, reach(formula)) {
-        (HybridActivation::Each { .. }, _) | (_, None) => return Ok(None),
-        (HybridActivation::Origin, Some(reach)) => reach,
+    if matches!(activation, HybridActivation::Each { .. }) {
+        return Ok(None);
+    }
+    let reach = fold(
+        &mut Reach::<std::convert::Infallible> { before: None },
+        formula,
+    )
+    .expect("ordinary reach uses permitting exact arithmetic");
+    finish_horizon(reach, clock)
+}
+
+/// Derive the same horizon through the original package preparation owner.
+/// The formula walk, exact arithmetic and native scratch use that allowance.
+pub fn hybrid_horizon_with_funding<E>(
+    formula: &HybridFormula,
+    clock: HybridClock,
+    activation: &HybridActivation,
+    before: &dyn Fn(ValueFundingRequest) -> Result<(), E>,
+    overflow: &dyn Fn() -> E,
+) -> Result<Result<Option<HybridHorizon>, HorizonOutOfRange>, ValueFundingError<E>> {
+    if matches!(activation, HybridActivation::Each { .. }) {
+        return Ok(Ok(None));
+    }
+    let reach = fold_with_funding(
+        &mut Reach {
+            before: Some(before),
+        },
+        formula,
+        before,
+        overflow,
+    )??;
+    if let (HybridClock::ModelSteps, Some(reach)) = (clock, reach.as_ref()) {
+        before(ValueFundingRequest::Work {
+            units: reach.numerator().magnitude_bits().div_ceil(32) + 1,
+        })
+        .map_err(ValueFundingError::Policy)?;
+    }
+    Ok(finish_horizon(reach, clock))
+}
+
+fn finish_horizon(
+    reach: Option<Rational>,
+    clock: HybridClock,
+) -> Result<Option<HybridHorizon>, HorizonOutOfRange> {
+    let Some(reach) = reach else {
+        return Ok(None);
     };
     match clock {
         HybridClock::ModelTime => Ok(Some(HybridHorizon::Seconds(reach))),
@@ -785,82 +829,116 @@ pub struct HorizonOutOfRange;
 /// The reach of `formula` (`None` when unbounded): `r(Holds)` is 0, a future
 /// operator's reach is its interval's upper bound plus its operands', and a
 /// past operator reads only earlier positions.
-fn reach(formula: &HybridFormula) -> Option<Rational> {
-    enum Step<'f> {
-        Visit(&'f HybridFormula),
-        Build(&'f HybridFormula),
-    }
-    let mut steps = vec![Step::Visit(formula)];
-    let mut done: Vec<Option<Rational>> = Vec::new();
-    while let Some(step) = steps.pop() {
-        match step {
-            Step::Visit(node) => match node {
-                HybridFormula::Holds(_) => done.push(Some(zero())),
-                HybridFormula::Not(operand)
-                | HybridFormula::Always(_, operand)
-                | HybridFormula::Eventually(_, operand)
-                | HybridFormula::Historically(_, operand)
-                | HybridFormula::Once(_, operand) => {
-                    steps.push(Step::Build(node));
-                    steps.push(Step::Visit(operand));
+struct Reach<'a, E> {
+    before: Option<&'a dyn Fn(ValueFundingRequest) -> Result<(), E>>,
+}
+
+impl<'f, E> Fold for Reach<'f, E> {
+    type Node = &'f HybridFormula;
+    type Frame = &'f HybridFormula;
+    type Out = Option<Rational>;
+    type Err = ValueFundingError<E>;
+
+    fn enter(
+        &mut self,
+        node: Self::Node,
+        kids: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<Self::Frame, Self::Out>, Self::Err> {
+        match node {
+            HybridFormula::Holds(_) => return Ok(Entered::Done(Some(zero()))),
+            HybridFormula::Not(operand)
+            | HybridFormula::Always(_, operand)
+            | HybridFormula::Eventually(_, operand)
+            | HybridFormula::Historically(_, operand)
+            | HybridFormula::Once(_, operand) => kids.push(operand),
+            HybridFormula::Logic(_, left, right)
+            | HybridFormula::Until(_, left, right)
+            | HybridFormula::Release(_, left, right)
+            | HybridFormula::Since(_, left, right)
+            | HybridFormula::Triggered(_, left, right) => {
+                if kids.try_push(left).is_ok() {
+                    kids.push(right);
                 }
-                HybridFormula::Logic(_, left, right)
-                | HybridFormula::Until(_, left, right)
-                | HybridFormula::Release(_, left, right)
-                | HybridFormula::Since(_, left, right)
-                | HybridFormula::Triggered(_, left, right) => {
-                    steps.push(Step::Build(node));
-                    steps.push(Step::Visit(right));
-                    steps.push(Step::Visit(left));
-                }
-            },
-            Step::Build(node) => {
-                let combined = match node {
-                    HybridFormula::Holds(_) | HybridFormula::Not(_) => continue,
-                    HybridFormula::Always(interval, _) | HybridFormula::Eventually(interval, _) => {
-                        future(interval, done.pop()?)
-                    }
-                    HybridFormula::Historically(interval, _) | HybridFormula::Once(interval, _) => {
-                        past(interval, done.pop()?)
-                    }
-                    HybridFormula::Logic(..) => {
-                        let (right, left) = (done.pop()?, done.pop()?);
-                        greater(left, right)
-                    }
-                    HybridFormula::Until(interval, ..) | HybridFormula::Release(interval, ..) => {
-                        let (right, left) = (done.pop()?, done.pop()?);
-                        future(interval, greater(left, right))
-                    }
-                    HybridFormula::Since(interval, ..) | HybridFormula::Triggered(interval, ..) => {
-                        let (right, left) = (done.pop()?, done.pop()?);
-                        greater(left, past(interval, right))
-                    }
-                };
-                done.push(combined);
             }
         }
+        Ok(Entered::Open(node))
     }
-    done.pop()?
+
+    fn exit(
+        &mut self,
+        formula: Self::Frame,
+        kids: &mut [Self::Out],
+    ) -> Result<Self::Out, Self::Err> {
+        let left = kids[0].take();
+        match formula {
+            HybridFormula::Not(_) => Ok(left),
+            HybridFormula::Always(interval, _) | HybridFormula::Eventually(interval, _) => {
+                self.future(interval, left)
+            }
+            HybridFormula::Historically(interval, _) | HybridFormula::Once(interval, _) => {
+                self.past(interval, left)
+            }
+            HybridFormula::Logic(..) => self.greater(left, kids[1].take()),
+            HybridFormula::Until(interval, ..) | HybridFormula::Release(interval, ..) => {
+                self.future(interval, self.greater(left, kids[1].take())?)
+            }
+            HybridFormula::Since(interval, ..) | HybridFormula::Triggered(interval, ..) => {
+                self.greater(left, self.past(interval, kids[1].take())?)
+            }
+            HybridFormula::Holds(_) => unreachable!("leaves are settled when entered"),
+        }
+    }
 }
 
-/// The greater of two reaches; unbounded when either is.
-fn greater(left: Option<Rational>, right: Option<Rational>) -> Option<Rational> {
-    Some(std::cmp::max(left?, right?))
-}
+impl<E> Reach<'_, E> {
+    fn greater(
+        &self,
+        left: Option<Rational>,
+        right: Option<Rational>,
+    ) -> Result<Option<Rational>, ValueFundingError<E>> {
+        let (Some(left), Some(right)) = (left, right) else {
+            return Ok(None);
+        };
+        let order = match self.before {
+            Some(mut before) => left.compare_with_funding(&right, &mut before)?,
+            None => left.cmp(&right),
+        };
+        Ok(Some(if order.is_gt() { left } else { right }))
+    }
 
-/// A future operator's reach: its interval's upper bound plus the operand's
-/// reach; unbounded with no interval or the upper bound `*`.
-fn future(interval: &Option<HybridInterval>, operand: Option<Rational>) -> Option<Rational> {
-    let upper = interval.as_ref()?.upper.as_ref()?;
-    Some(upper.add(&operand?))
-}
+    fn future(
+        &self,
+        interval: &Option<HybridInterval>,
+        operand: Option<Rational>,
+    ) -> Result<Option<Rational>, ValueFundingError<E>> {
+        let upper = interval
+            .as_ref()
+            .and_then(|interval| interval.upper.as_ref());
+        let (Some(upper), Some(operand)) = (upper, operand) else {
+            return Ok(None);
+        };
+        let reach = match self.before {
+            Some(mut before) => upper.add_with_funding(&operand, &mut before)?,
+            None => upper.add(&operand),
+        };
+        Ok(Some(reach))
+    }
 
-/// A past operator's reach: `max(0, operand - lower)`, `lower` 0 with no
-/// interval. A past operator reads only earlier positions, so it is bounded
-/// with no interval or the upper bound `*`.
-fn past(interval: &Option<HybridInterval>, operand: Option<Rational>) -> Option<Rational> {
-    let lower = interval
-        .as_ref()
-        .map_or_else(zero, |interval| interval.lower.clone());
-    Some(std::cmp::max(zero(), operand?.sub(&lower)))
+    fn past(
+        &self,
+        interval: &Option<HybridInterval>,
+        operand: Option<Rational>,
+    ) -> Result<Option<Rational>, ValueFundingError<E>> {
+        let Some(operand) = operand else {
+            return Ok(None);
+        };
+        let reach = match (interval, self.before) {
+            (Some(interval), Some(mut before)) => {
+                operand.sub_with_funding(&interval.lower, &mut before)?
+            }
+            (Some(interval), None) => operand.sub(&interval.lower),
+            (None, _) => operand,
+        };
+        self.greater(Some(zero()), Some(reach))
+    }
 }

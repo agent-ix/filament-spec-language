@@ -26,7 +26,9 @@ use std::collections::BTreeMap;
 use crate::reader_protocol_projection::preparation::native_type::{
     NativeTypePreparation, NativeTypeProvision,
 };
-use crate::reader_protocol_projection::{integer_range_type, rational_range_type};
+use crate::reader_protocol_projection::{
+    hybrid_range_type_native, integer_range_type, rational_range_type,
+};
 use crate::wire_id::WireGraph;
 
 use filament_contract_model::{
@@ -43,11 +45,11 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
-    hybrid_horizon, ArithmeticOp, CaptureIndex, CheckedFunctionRef, CheckedHybridClaim,
-    CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable,
-    HybridActivation, HybridCapture, HybridClock, HybridFairness, HybridFormula, HybridInterval,
-    HybridModelIndex, HybridTerm, InitialEntry, LogicOp, ModeIndex, ResetConstraint,
-    TransitionIndex, VariableClass, VariableIndex,
+    hybrid_horizon, hybrid_horizon_with_funding, ArithmeticOp, CaptureIndex, CheckedFunctionRef,
+    CheckedHybridClaim, CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp,
+    ContinuousVariable, HybridActivation, HybridCapture, HybridClock, HybridFairness,
+    HybridFormula, HybridInterval, HybridModelIndex, HybridTerm, InitialEntry, LogicOp, ModeIndex,
+    ResetConstraint, TransitionIndex, VariableClass, VariableIndex,
 };
 
 /// The hybrid models and claims of an admitted package.
@@ -1052,15 +1054,37 @@ impl Reader<'_, '_> {
             CheckedNodeKind::ScalarType(ScalarTypeForm::Integer) => Ok(ValueType::Integer),
             // The bounds are the reader's own: one reading of a range node.
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange) => {
+                if let Some(native) = self.native {
+                    return self.native_result(hybrid_range_type_native(node, false, native));
+                }
                 integer_range_type(node).map_err(type_refusal)
             }
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange) => {
+                if let Some(native) = self.native {
+                    return self.native_result(hybrid_range_type_native(node, true, native));
+                }
                 rational_range_type(node).map_err(type_refusal)
             }
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::DecimalRange) => {
+                if let Some(native) = self.native {
+                    return self.native_result(decimal_range_type_with_native(
+                        self.package,
+                        id,
+                        None,
+                        Some(native),
+                    ));
+                }
                 decimal_range_type(self.package, id).map_err(HybridReadError::Fault)
             }
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::FloatRounding) => {
+                if let Some(native) = self.native {
+                    return self.native_result(float_rounding_type_with_native(
+                        self.package,
+                        id,
+                        None,
+                        Some(native),
+                    ));
+                }
                 let rounding = shape(RoundingMode::from_code(text(
                     self.bound(self.body(node)?, "rounding")?,
                 )?))?;
@@ -1167,7 +1191,21 @@ impl Reader<'_, '_> {
             )?;
         }
 
-        let horizon = shape(hybrid_horizon(&formula, clock, &activation).ok())?;
+        let horizon = if let Some(native) = self.native {
+            self.native_result(native.value_result(hybrid_horizon_with_funding(
+                &formula,
+                clock,
+                &activation,
+                &|request| native.value_funding(request),
+                &|| {
+                    native.overflow();
+                    crate::reader_protocol_projection::TypeError::Preparation
+                },
+            )))?
+        } else {
+            hybrid_horizon(&formula, clock, &activation)
+        };
+        let horizon = shape(horizon.ok())?;
         Ok(CheckedHybridClaim {
             model: index,
             profile,
