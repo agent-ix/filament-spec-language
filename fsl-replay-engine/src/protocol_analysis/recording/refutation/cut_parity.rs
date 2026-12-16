@@ -2,7 +2,7 @@
 //! The cut of a recording counterexample and the check that the kept subset
 //! reproduces the deciding row (FR-895-AC-61).
 
-use super::super::recording::{RecordingAssessment, RecordingRefusal, RecordingVerdict};
+use super::super::{RecordingAssessment, RecordingRefusal, RecordingVerdict};
 use ix_trace_rs::implements;
 
 /// Whether the raw replay of a candidate cut has the original deciding row

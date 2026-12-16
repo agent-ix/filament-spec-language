@@ -210,7 +210,7 @@ fn limit_value(limit: &fsl_analyze::protocol_analysis::recording::SessionLimit) 
     json!({"limit": limit.limit, "value": limit.value, "setting": limit.setting})
 }
 
-fn terminal_value(summary: &ProtocolSummary) -> Value {
+fn terminal_value(summary: &ProtocolSummary<'_>) -> Value {
     match summary.terminal.value() {
         TerminalValue::Proved { certification, .. } => {
             json!({"result": "proved", "certification": certification.as_str()})
@@ -355,7 +355,12 @@ fn stream_admitted(
     // FR-853: a tripped handle still opens the stream, so an open refusal
     // wins over the cancellation; no record is then read.
     let mut monitor = match ProtocolMonitor::open(input, request(), cancel) {
-        Err(refusal) if refusal.native_prefix().is_some() => {
+        Err(refusal)
+            if matches!(
+                refusal.native_prefix(),
+                Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(_))
+            ) =>
+        {
             ProtocolMonitor::open(input, request(), &fresh)
         }
         opened => opened,
@@ -369,9 +374,8 @@ fn stream_admitted(
         cancel,
         limits.observation_input_bytes,
     )?;
-    let prefix = monitor.summary();
-    let summary = if prefix.limit.is_some() || counts.stopped.is_some() {
-        prefix
+    let summary = if monitor.summary().limit.is_some() || counts.stopped.is_some() {
+        monitor.summary()
     } else {
         let settled = admitted
             .settle(monitor.recording())
@@ -479,8 +483,10 @@ fn stream(
                 }
             }
             Err(refusal) => {
-                if let Some(cause) = refusal.native_prefix().and(cancel.cause()) {
-                    stopped = Some(cause);
+                if let Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(cause)) =
+                    refusal.native_prefix()
+                {
+                    stopped = Some(*cause);
                     break;
                 }
                 read = read.saturating_add(1);
@@ -513,7 +519,7 @@ fn stream(
 }
 
 #[implements("FR-644-AC-28", "FR-644-AC-34")]
-fn written(summary: &ProtocolSummary, name: &str, counts: &Counts) -> MonitorSummary {
+fn written(summary: &ProtocolSummary<'_>, name: &str, counts: &Counts) -> MonitorSummary {
     let mut protocol = json!({
         "name": name,
         "closure": summary.assessment.closure().state,
@@ -525,7 +531,7 @@ fn written(summary: &ProtocolSummary, name: &str, counts: &Counts) -> MonitorSum
         if let Some(limit) = &summary.limit {
             members.insert("limit".to_owned(), limit_value(limit));
         }
-        if let Some(item) = &summary.item {
+        if let Some(item) = summary.item {
             members.insert("item".to_owned(), item.clone());
         }
     }

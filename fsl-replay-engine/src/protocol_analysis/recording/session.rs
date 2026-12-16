@@ -4,6 +4,7 @@
 //! the finite assessment's own rule bodies.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_foundation::WorkflowInstanceKey;
@@ -31,8 +32,6 @@ pub struct SessionOpen<'s> {
     pub workflow_bindings: Option<RecordingWorkflowBindings>,
     /// The FSpec FR-059 compensation scope limits.
     pub compensation_limits: RecordingCompensationLimits,
-    /// Runs one requirement clause for the route.
-    pub monitor_requirement: RequirementMonitor,
     /// The accounting limits a requirement clause's meter observes.
     pub accounting: ScalarLimits,
     /// `monitor.retained_positions`: the most observations the session keeps.
@@ -100,23 +99,107 @@ pub enum SessionEvent {
 pub struct ProtocolSession<'s, 'a> {
     input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
     cancel: &'s Cancel,
-    name: String,
+    selection: SessionSelection<'s, 'a>,
     tables: Option<JoinTables>,
-    compensation_limits: RecordingCompensationLimits,
-    workflow_bindings: Option<RecordingWorkflowBindings>,
     monitor_requirement: RequirementMonitor,
-    accounting: ScalarLimits,
     retained_positions: u64,
     observation_input_bytes: u64,
-    execution_instance: Option<WorkflowInstanceKey>,
     observations: Vec<Value>,
     local_order: BTreeMap<String, Vec<usize>>,
     correlations: Vec<(usize, usize)>,
     closure: Option<Value>,
     lifecycle: Option<Value>,
     published: Vec<RecordingObligation>,
-    assessment: Option<RecordingAssessment>,
+    assessment: Option<SessionAssessment>,
     limit: Option<SessionLimit>,
+    completion: Option<super::native::NativeRecordingCompletion<'s, 'a, 's>>,
+}
+
+/// Original admitted stream selection. Its only native constructor is `open_native`.
+pub(super) struct NativeSessionBinding<'s, 'a> {
+    pub(super) index: fsl_foundation::RequestIndex,
+    input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
+    cancel: &'s Cancel,
+    name: String,
+    compensation_limits: RecordingCompensationLimits,
+    workflow_bindings: Option<RecordingWorkflowBindings>,
+    accounting: ScalarLimits,
+    execution_instance: Option<WorkflowInstanceKey>,
+}
+
+enum SessionSelection<'s, 'a> {
+    Observed(NativeSessionBinding<'s, 'a>),
+    Native(Arc<NativeSessionBinding<'s, 'a>>),
+}
+
+enum SessionAssessment {
+    Observed(RecordingAssessment),
+    Native(Arc<RecordingAssessment>),
+}
+
+impl SessionAssessment {
+    fn get(&self) -> &RecordingAssessment {
+        match self {
+            Self::Observed(assessment) => assessment,
+            Self::Native(assessment) => assessment,
+        }
+    }
+}
+
+impl<'s, 'a> SessionSelection<'s, 'a> {
+    fn get(&self) -> &NativeSessionBinding<'s, 'a> {
+        match self {
+            Self::Observed(selection) => selection,
+            Self::Native(selection) => selection,
+        }
+    }
+}
+
+fn capture_charge(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    cancel: &Cancel,
+    bytes: usize,
+) -> Result<(), RecordingRefusal> {
+    let original = input.reference_budget().ok_or_else(|| {
+        RecordingRefusal::unavailable("package recording requires original invocation authority")
+    })?;
+    let locus = filament_contract_model::NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::AdapterRow(0),
+        form: "recording_native_assessment",
+    };
+    for (kind, amount) in [
+        (filament_contract_model::NativeJoinChargeKind::Work, 1),
+        (
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            bytes as u128,
+        ),
+    ] {
+        fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
+            original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)?;
+    }
+    Ok(())
+}
+
+fn capture_backend(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    cancel: &Cancel,
+) -> Result<fsl_foundation::BackendId, RecordingRefusal> {
+    const BACKEND: &str = "protocol-analysis";
+    capture_charge(input, cancel, BACKEND.len())?;
+    let mut value = String::new();
+    value.try_reserve_exact(BACKEND.len()).map_err(|_| {
+        RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: BACKEND.len(),
+                },
+            ),
+        ))
+    })?;
+    value.push_str(BACKEND);
+    Ok(fsl_foundation::BackendId::new(value))
 }
 
 fn closed_refusal(member: &'static str) -> RecordingRefusal {
@@ -140,6 +223,29 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
         open: SessionOpen<'_>,
         cancel: &'s Cancel,
+        monitor_requirement: RequirementMonitor,
+    ) -> Result<Self, RecordingRefusal> {
+        Self::open_with(input, open, cancel, monitor_requirement, false)
+    }
+
+    /// Open the fixed native route, retaining the original selection before any step.
+    ///
+    /// # Errors
+    /// Returns the original selection, accounting or recording refusal.
+    pub fn open_native(
+        input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
+        open: SessionOpen<'_>,
+        cancel: &'s Cancel,
+    ) -> Result<Self, RecordingRefusal> {
+        Self::open_with(input, open, cancel, super::monitor_requirement, true)
+    }
+
+    fn open_with(
+        input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
+        open: SessionOpen<'_>,
+        cancel: &'s Cancel,
+        monitor_requirement: RequirementMonitor,
+        native: bool,
     ) -> Result<Self, RecordingRefusal> {
         if input.reference_budget().is_none() {
             return Err(RecordingRefusal::unavailable(
@@ -158,18 +264,36 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             )
         })?;
         let tables = predicate_join_tables(&package, &protocol)?;
-        let mut session = Self {
+        if native {
+            capture_charge(
+                input,
+                cancel,
+                std::mem::size_of::<NativeSessionBinding<'_, '_>>()
+                    + 2 * std::mem::size_of::<usize>(),
+            )?;
+        }
+        let selection = NativeSessionBinding {
+            index: fsl_foundation::RequestIndex::new(0),
             input,
             cancel,
             name: open.protocol.to_owned(),
-            tables: Some(tables),
             compensation_limits: open.compensation_limits,
             workflow_bindings: open.workflow_bindings,
-            monitor_requirement: open.monitor_requirement,
             accounting: open.accounting,
+            execution_instance: open.execution_instance,
+        };
+        let mut session = Self {
+            input,
+            cancel,
+            selection: if native {
+                SessionSelection::Native(Arc::new(selection))
+            } else {
+                SessionSelection::Observed(selection)
+            },
+            tables: Some(tables),
+            monitor_requirement,
             retained_positions: open.retained_positions,
             observation_input_bytes: open.observation_input_bytes,
-            execution_instance: open.execution_instance,
             observations: Vec::new(),
             local_order: BTreeMap::new(),
             correlations: Vec::new(),
@@ -178,8 +302,11 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             published: Vec::new(),
             assessment: None,
             limit: None,
+            completion: None,
         };
-        session.assessment = Some(session.assess(&session.document(None, None, None))?);
+        let assessment = session.assess(&session.document(None, None, None))?;
+        let assessment = session.capture(assessment, None)?;
+        session.assessment = Some(assessment);
         Ok(session)
     }
 
@@ -188,11 +315,43 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         self.assessment
             .as_ref()
             .expect("a session holds the assessment of its empty recording from open")
+            .get()
     }
 
     /// The limit that settled the session `incomplete`, if one did.
     pub fn limit(&self) -> Option<&SessionLimit> {
         self.limit.as_ref()
+    }
+
+    /// Consume the native admitted transition once. Generic sessions never issue one.
+    pub fn take_native_completion(
+        &mut self,
+    ) -> Option<super::native::NativeRecordingCompletion<'s, 'a, 's>> {
+        self.completion.take()
+    }
+
+    fn capture(
+        &mut self,
+        assessment: RecordingAssessment,
+        limit: Option<SessionLimit>,
+    ) -> Result<SessionAssessment, RecordingRefusal> {
+        let SessionSelection::Native(binding) = &self.selection else {
+            return Ok(SessionAssessment::Observed(assessment));
+        };
+        capture_charge(
+            binding.input,
+            binding.cancel,
+            std::mem::size_of::<RecordingAssessment>() + 2 * std::mem::size_of::<usize>(),
+        )?;
+        let backend = capture_backend(binding.input, binding.cancel)?;
+        let assessment = Arc::new(assessment);
+        self.completion = Some(super::native::NativeRecordingCompletion::stream(
+            Arc::clone(binding),
+            Arc::clone(&assessment),
+            limit,
+            backend,
+        ));
+        Ok(SessionAssessment::Native(assessment))
     }
 
     /// The FSpec FR-737 recording document of the evidence admitted so far:
@@ -261,6 +420,22 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         }
         let next = self.observations.len();
         if next as u64 >= self.retained_positions {
+            if let SessionSelection::Native(binding) = &self.selection {
+                let backend = capture_backend(binding.input, binding.cancel)?;
+                let Some(SessionAssessment::Native(assessment)) = self.assessment.as_ref() else {
+                    unreachable!("a native session retains its actual shared assessment")
+                };
+                self.completion = Some(super::native::NativeRecordingCompletion::stream(
+                    Arc::clone(binding),
+                    Arc::clone(assessment),
+                    Some(SessionLimit {
+                        limit: "node count",
+                        value: self.retained_positions,
+                        setting: "monitor.retained_positions",
+                    }),
+                    backend,
+                ));
+            }
             self.limit = Some(SessionLimit {
                 limit: "node count",
                 value: self.retained_positions,
@@ -296,6 +471,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         };
         let document = self.document(Some((&observation, &role, correlates)), None, None);
         let assessment = self.assess(&document)?;
+        let assessment = self.capture(assessment, None)?;
         self.observations.push(observation);
         self.local_order.entry(role).or_default().push(next);
         if let Some(send) = correlates {
@@ -314,6 +490,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         }
         let document = self.document(None, Some(&closure), lifecycle.as_ref());
         let assessment = self.assess(&document)?;
+        let assessment = self.capture(assessment, None)?;
         self.closure = Some(closure);
         self.lifecycle = lifecycle;
         Ok(self.publish(assessment))
@@ -345,7 +522,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         let lifecycle = lifecycle.or(self.lifecycle.as_ref());
         let mut document = json!({
             "format": FORMAT,
-            "protocol": self.name,
+            "protocol": self.selection.get().name,
             "observations": observations,
             "local_order": local_order,
             "correlations": correlations
@@ -354,7 +531,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
                 .collect::<Vec<_>>(),
             "closure": closure,
         });
-        if let Some(instance) = &self.execution_instance {
+        if let Some(instance) = &self.selection.get().execution_instance {
             document["execution_instance"] = serde_json::to_value(instance).unwrap_or(Value::Null);
         }
         if let Some(lifecycle) = lifecycle {
@@ -368,15 +545,15 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             monitor_requirement: self.monitor_requirement,
             population: None,
             capacities: &[],
-            compensation_limits: &self.compensation_limits,
-            execution_instance: self.execution_instance.as_ref(),
-            workflow_bindings: self.workflow_bindings.as_ref(),
+            compensation_limits: &self.selection.get().compensation_limits,
+            execution_instance: self.selection.get().execution_instance.as_ref(),
+            workflow_bindings: self.selection.get().workflow_bindings.as_ref(),
             cancel: self.cancel,
-            accounting: self.accounting,
+            accounting: self.selection.get().accounting,
         };
         assess_with_input(
             &CheckedPackage::PackageBorrowed(self.input),
-            Some(&self.name),
+            Some(&self.selection.get().name),
             document.to_string().as_bytes(),
             selection,
             self.tables.as_ref(),
@@ -387,9 +564,10 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
     /// Take `assessment` as the session's and report the rows it changed.
     #[implements("FR-895-AC-66", "FR-895-AC-71")]
     #[implements("FR-644-AC-27")]
-    fn publish(&mut self, assessment: RecordingAssessment) -> Vec<SessionEvent> {
+    fn publish(&mut self, assessment: SessionAssessment) -> Vec<SessionEvent> {
         let closed = self.closure.is_some();
         let events = assessment
+            .get()
             .obligations
             .iter()
             .filter_map(|row| {
@@ -414,7 +592,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
                 })
             })
             .collect();
-        self.published.clone_from(&assessment.obligations);
+        self.published.clone_from(&assessment.get().obligations);
         self.assessment = Some(assessment);
         events
     }

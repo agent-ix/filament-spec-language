@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original-request native protocol execution and one-time publication.
 
-use std::sync::Arc;
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::{Cancel, ValueFundingError};
@@ -34,6 +34,155 @@ use crate::TerminalRecord;
 use map::SettleProtocolAnalysis as _;
 
 mod map;
+
+/// Read-only recording observations and the ordered terminals of its actual retained prefixes.
+/// There is no conversion back to native execution or caller-selected row input.
+pub struct RecordingArtifact<'r, 'model, 'input> {
+    completion: fsl_replay_engine::protocol_analysis::recording::NativeRecordingCompletion<
+        'r,
+        'model,
+        'input,
+    >,
+    prefix: usize,
+}
+
+impl RecordingArtifact<'_, '_, '_> {
+    /// Share the original full assessment without copying its rows.
+    pub fn assessment(
+        &self,
+    ) -> &Arc<fsl_replay_engine::protocol_analysis::recording::RecordingAssessment> {
+        self.completion.assessment_handle()
+    }
+
+    /// The actual retained prefix count, if the native controller retained it.
+    pub fn prefix_count(&self) -> Option<usize> {
+        self.completion.prefixes().map(<[_]>::len)
+    }
+    /// The same ordered prefix observations, without an issuer input conversion.
+    pub fn prefixes(
+        &self,
+    ) -> Option<&[Arc<fsl_replay_engine::protocol_analysis::recording::RecordingAssessment>]> {
+        self.completion.prefixes()
+    }
+
+    /// Consume the next actual retained prefix's terminal in its original order.
+    pub fn next_prefix(
+        &mut self,
+        backend: Option<BackendId>,
+    ) -> Option<(
+        Arc<fsl_replay_engine::protocol_analysis::recording::RecordingAssessment>,
+        Option<TerminalRecord>,
+    )> {
+        let assessment = self.completion.prefixes()?.get(self.prefix)?;
+        if backend
+            .as_ref()
+            .is_some_and(|backend| backend.as_str() != self.completion.backend())
+        {
+            return None;
+        }
+        self.prefix += 1;
+        let terminal = backend.and_then(|backend| {
+            recording_complete_value(self.completion.request_index(), backend, assessment)
+        });
+        Some((Arc::clone(assessment), terminal))
+    }
+
+    /// Consume the original result into observations; they cannot mint standing.
+    pub fn into_observations(
+        self,
+    ) -> (
+        Arc<fsl_replay_engine::protocol_analysis::recording::RecordingAssessment>,
+        Option<Vec<Arc<fsl_replay_engine::protocol_analysis::recording::RecordingAssessment>>>,
+        Option<
+            Arc<fsl_replay_engine::protocol_analysis::recording::CheckedRecordingCounterexample>,
+        >,
+    ) {
+        self.completion.into_observations()
+    }
+}
+
+fn recording_complete_value(
+    index: RequestIndex,
+    backend: BackendId,
+    assessment: &fsl_replay_engine::protocol_analysis::recording::RecordingAssessment,
+) -> Option<TerminalRecord> {
+    assessment.native_facts()?.instance_recovery_handle()?;
+    let value = match assessment.global().label.as_str() {
+        "proved" => TerminalValue::Proved {
+            basis: fsl_replay_base::proof_result::ProofBasis::Exhaustive,
+            certification: fsl_replay_base::proof_result::Certification::Uncertified,
+        },
+        "refuted" => TerminalValue::Refuted,
+        "inconclusive" => TerminalValue::Inconclusive(
+            fsl_replay_base::proof_result::InconclusiveCause::OpenHistory,
+        ),
+        _ => return Some(TerminalRecord::failed(index, backend)),
+    };
+    Some(crate::settling::checked_record_value(index, backend, value))
+}
+
+/// Consume one actual native recording execution into its original terminal and observations.
+/// A stream prefix never supplies lifecycle proof standing.
+pub fn settle_recording_native<'r, 'model, 'input>(
+    mut completion: fsl_replay_engine::protocol_analysis::recording::NativeRecordingCompletion<
+        'r,
+        'model,
+        'input,
+    >,
+    original_backend: Option<BackendId>,
+) -> (
+    Option<TerminalRecord>,
+    RecordingArtifact<'r, 'model, 'input>,
+) {
+    let index = completion.request_index();
+    let backend = if completion.is_stream_prefix() {
+        completion.take_stream_backend()
+    } else {
+        original_backend
+    };
+    let backend = backend.filter(|backend| backend.as_str() == completion.backend());
+    let assessment = completion.assessment();
+    let terminal = if completion.is_stream_prefix() {
+        backend.map(|backend| {
+            if completion.stream_limit().is_some() {
+                TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
+            } else if assessment.global().complete {
+                TerminalRecord::declined_with(
+                    index,
+                    backend,
+                    fsl_replay_base::proof_result::ProofRefusalCause::IncompleteInput,
+                    fsl_replay_base::proof_result::DeclineCode::Fsl(
+                        fsl_foundation::Code::InvalidRuntimeInput,
+                    ),
+                    filament_semantic_value::catalog::CatalogCode::new(
+                        "invalid_runtime_input",
+                        "missing-member",
+                    ),
+                )
+            } else {
+                let value = if assessment.global().label == "refuted" {
+                    TerminalValue::Refuted
+                } else {
+                    TerminalValue::Inconclusive(
+                        fsl_replay_base::proof_result::InconclusiveCause::OpenHistory,
+                    )
+                };
+                crate::settling::checked_record_value(index, backend, value)
+            }
+        })
+    } else if assessment.global().label == "refuted" && !completion.has_checked_refutation() {
+        None
+    } else {
+        backend.and_then(|backend| recording_complete_value(index, backend, assessment))
+    };
+    (
+        terminal,
+        RecordingArtifact {
+            completion,
+            prefix: 0,
+        },
+    )
+}
 
 #[cfg(test)]
 mod tests;
@@ -174,7 +323,17 @@ impl ProtocolAnalysisArtifact {
 }
 
 /// Execute and publish a native projection under one exclusive original owner.
-#[implements("FR-289-AC-3", "FR-573-AC-1", "FR-573-AC-2", "FR-573-AC-3", "FR-573-AC-4", "FR-573-AC-5", "FR-573-AC-6", "FR-573-AC-7", "FR-1051-AC-43")]
+#[implements(
+    "FR-289-AC-3",
+    "FR-573-AC-1",
+    "FR-573-AC-2",
+    "FR-573-AC-3",
+    "FR-573-AC-4",
+    "FR-573-AC-5",
+    "FR-573-AC-6",
+    "FR-573-AC-7",
+    "FR-1051-AC-43"
+)]
 pub fn settle_protocol_projection(
     index: RequestIndex,
     backend: BackendId,
@@ -250,7 +409,17 @@ fn finish_projection(
 }
 
 /// Execute and publish a native realizability search under its original owner.
-#[implements("FR-289-AC-3", "FR-573-AC-1", "FR-573-AC-2", "FR-573-AC-3", "FR-573-AC-4", "FR-573-AC-5", "FR-573-AC-6", "FR-573-AC-7", "FR-1051-AC-43")]
+#[implements(
+    "FR-289-AC-3",
+    "FR-573-AC-1",
+    "FR-573-AC-2",
+    "FR-573-AC-3",
+    "FR-573-AC-4",
+    "FR-573-AC-5",
+    "FR-573-AC-6",
+    "FR-573-AC-7",
+    "FR-1051-AC-43"
+)]
 pub fn settle_protocol_realizability<'p>(
     index: RequestIndex,
     backend: BackendId,

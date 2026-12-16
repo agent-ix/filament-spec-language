@@ -272,7 +272,7 @@ pub fn read_original_entry<'p>(
         _ => return Err(invalid("/global")),
     }
     if let Some((kept, position, _actual_checked_node, original_record, semantic)) =
-        counterexample_owner
+        counterexample_owner.map(std::sync::Arc::as_ref)
     {
         if facts.instance_recovery().is_none() || assessment.global.label != "refuted" {
             return Err(invalid("/counterexample"));

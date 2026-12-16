@@ -9,8 +9,7 @@ use std::sync::Arc;
 
 use super::obligation_order::{Occurrence, PublicationKey, Subject};
 use super::recording_input::{
-    Requirement,
-    Body, Input as CheckedPackage, Ordering, Protocol as CheckedProtocol,
+    Body, Input as CheckedPackage, Ordering, Protocol as CheckedProtocol, Requirement,
 };
 use super::recording_request::{
     ActivatedRoleMember, ActivatedRolePopulation, RecordingCompensationLimits,
@@ -45,17 +44,22 @@ use causal_prefix::{offered_units, pair_units, value_bytes};
 mod inputs;
 mod requirements;
 pub use requirements::monitor_requirement;
-use inputs::{RecordingCharges, RequirementEnv};
+mod native;
+mod refutation;
 pub use inputs::{
     published_accounting, NativeSubject, RecordingSelection, RequirementMonitor, RequirementRoute,
-    RequirementRun,
-    RequirementVerdict,
+    RequirementRun, RequirementVerdict,
+};
+use inputs::{RecordingCharges, RequirementEnv};
+pub use native::{
+    assess_recording_native, NativeRecordingCompletion, NativeRecordingRequest,
+    NativeRecordingSystem,
 };
 mod lifecycle;
 mod session;
-pub use session::{ProtocolSession, SessionEvent, SessionLimit, SessionOpen, SessionRecord};
 pub use lifecycle::AdmittedRecording;
 pub use lifecycle::RecordingNativeFacts;
+pub use session::{ProtocolSession, SessionEvent, SessionLimit, SessionOpen, SessionRecord};
 
 /// Required native admission operations selected by the original subject's caller.
 pub struct NativeRecordingOperations<M: fsl_eval::simulation::protocol::MemoryModel> {
@@ -95,13 +99,31 @@ pub type RecordingReadCharge = fn(
 
 /// The kept indices, deciding position, checked node, separating witness and
 /// witness JSON of one prepared recording counterexample.
-pub type RecordingCounterexampleOwner = (
+pub type RecordingCounterexampleOwner = Arc<(
     Vec<usize>,
     Option<usize>,
     filament_exact::NodeKey,
     fsl_replay_base::result::SeparatingWitnessRecord,
     serde_json::Value,
-);
+)>;
+
+/// The existing native cut and original owner retained once for publication.
+#[derive(Debug)]
+pub struct CheckedRecordingCounterexample {
+    bytes: Vec<u8>,
+    owner: RecordingCounterexampleOwner,
+}
+
+impl CheckedRecordingCounterexample {
+    /// The actual native candidate bytes, without re-encoding the cut.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+    /// The actual retained candidate, position, checked node, witness and semantic cut.
+    pub fn owner(&self) -> &RecordingCounterexampleOwner {
+        &self.owner
+    }
+}
 
 /// The settled native assessment, and its raw prefixes unless preparation refused.
 type SettledAndPrefixes = (
@@ -373,6 +395,8 @@ pub struct RecordingAssessment {
     native: Option<std::sync::Arc<RecordingNativeFacts>>,
     #[serde(skip)]
     safe_output: Option<std::sync::Arc<RecordingConformanceOutput>>,
+    #[serde(skip)]
+    checked_counterexample: std::sync::OnceLock<Arc<CheckedRecordingCounterexample>>,
 }
 
 impl RecordingAssessment {
@@ -396,12 +420,18 @@ impl RecordingAssessment {
             decisive_finish_absence: false,
             native: None,
             safe_output: None,
+            checked_counterexample: std::sync::OnceLock::new(),
         }
     }
 
     /// Borrow the original ordered obligation observations.
     pub fn obligations(&self) -> &[RecordingObligation] {
         &self.obligations
+    }
+
+    /// Observations of the issuer's checked native cut; no settlement accepts these data.
+    pub fn checked_counterexample(&self) -> Option<&CheckedRecordingCounterexample> {
+        self.checked_counterexample.get().map(Arc::as_ref)
     }
 
     /// Borrow the original recording closure observations.
@@ -2868,6 +2898,7 @@ fn assess_admitted_input<'tables>(
         decisive_finish_absence,
         native: None,
         safe_output: None,
+        checked_counterexample: std::sync::OnceLock::new(),
     };
     Ok((assessment, admitted))
 }
@@ -4107,13 +4138,7 @@ fn assess_obligations(
     compensation_window_obligations(protocol, document, &mut obligations, charge)?;
     await_window_obligations(protocol, document, &mut obligations, charge)?;
     compensation_registration_obligations(protocol, document, &mut obligations)?;
-    requirement_obligations(
-        requirement,
-        package,
-        protocol,
-        document,
-        &mut obligations,
-    )?;
+    requirement_obligations(requirement, package, protocol, document, &mut obligations)?;
     channel_premise_obligations(package, protocol, document, capacities, &mut obligations)?;
     let finish_absence = constraint_obligations(
         package,
@@ -5229,7 +5254,8 @@ fn requirement_obligations(
     obligations: &mut Vec<RecordingObligation>,
 ) -> Result<(), RecordingRefusal> {
     for (requirement_index, requirement) in protocol.requirements.iter().enumerate() {
-        let result = requirement_verdict(requirement_env, package, requirement, protocol, document)?;
+        let result =
+            requirement_verdict(requirement_env, package, requirement, protocol, document)?;
         let (verdict, cause) = match result {
             Some(result) => result,
             _ if requirement_env.closed => {
@@ -5330,18 +5356,17 @@ fn requirement_verdict(
                     continue;
                 };
                 let json = match input.enum_members {
-                    Some(members) => fsl_eval::simulation::model::typed_value_json_with_enum_members(
-                        &value,
-                        input.types,
-                        &[],
-                        members,
-                    ),
-                    None => fsl_eval::simulation::model::typed_value_json(
-                        &value,
-                        input.types,
-                        &[],
-                        &[],
-                    ),
+                    Some(members) => {
+                        fsl_eval::simulation::model::typed_value_json_with_enum_members(
+                            &value,
+                            input.types,
+                            &[],
+                            members,
+                        )
+                    }
+                    None => {
+                        fsl_eval::simulation::model::typed_value_json(&value, input.types, &[], &[])
+                    }
                 };
                 let text = json.as_ref().and_then(sample_document_text);
                 let Some(text) = text else {
@@ -8508,6 +8533,7 @@ mod tests {
                         decisive_finish_absence: false,
                         native: None,
                         safe_output: None,
+                        checked_counterexample: std::sync::OnceLock::new(),
                     })
                 }
             })

@@ -301,6 +301,7 @@ mod tests {
             decisive_finish_absence: false,
             native: None,
             safe_output: None,
+            checked_counterexample: std::sync::OnceLock::new(),
         };
         assert_eq!(assessment.trace_position, Some(0));
         let mut missing = assessment.clone();

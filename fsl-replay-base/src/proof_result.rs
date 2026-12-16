@@ -1920,7 +1920,8 @@ pub struct TerminalStorage<A, D = RecordedDiagnosticStream> {
     /// Genuine authority captured at verdict settlement; never read from wire.
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
-    protocol_analysis_key: Option<std::sync::Arc<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
+    protocol_analysis_key:
+        Option<std::sync::Arc<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
     protocol_analysis_root: Option<RuntimeValuePath>,
     transfer_context: Option<transfer_context::TransferCustody<A>>,
     /// The one diagnostic a `failed` record carries, when its settlement
@@ -1962,7 +1963,8 @@ pub struct TerminalStorageParts<A, D = RecordedDiagnosticStream> {
     load_buffering_diagnostics: Option<D>,
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
-    protocol_analysis_key: Option<std::sync::Arc<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
+    protocol_analysis_key:
+        Option<std::sync::Arc<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
     protocol_analysis_root: Option<RuntimeValuePath>,
     transfer_context: Option<transfer_context::TransferCustody<A>>,
     diagnostic: Option<CatalogCode>,
@@ -2335,7 +2337,6 @@ impl<A> TerminalStorage<A> {
         )]));
         self
     }
-
 }
 
 impl TerminalStorage<core::convert::Infallible> {
@@ -2399,7 +2400,6 @@ impl TerminalStorage<core::convert::Infallible> {
             verdict_cancellation: None,
         })
     }
-
 }
 
 impl<A> TerminalStorage<A> {
@@ -2462,27 +2462,6 @@ impl<A> TerminalStorage<A> {
                 certification,
             },
         )
-    }
-
-    /// ADR-036 PA-20 (FSL FR-573): the record of a settled protocol
-    /// analysis. The engine establishes its native counterexample before
-    /// returning `refuted`; acting-instance projection decisions are typed
-    /// witnesses and other decisive protocol results are replayed. `key`
-    /// retains the native projection or realizability key; `root` retains
-    /// its decisive witness's assessed root. Both are absent for a
-    /// global-conformance settlement. `value` is the settlement's terminal
-    /// value.
-    pub fn of_protocol_analysis(
-        request_index: RequestIndex,
-        backend: BackendId,
-        value: TerminalValue,
-        key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
-        root: Option<RuntimeValuePath>,
-    ) -> Self {
-        let mut record = Self::with_backend(request_index, backend, value);
-        record.protocol_analysis_key = key.map(std::sync::Arc::new);
-        record.protocol_analysis_root = root;
-        record
     }
 
     /// Settle a proof that is not `certified` `inconclusive`,
@@ -3275,7 +3254,6 @@ impl<A> TerminalStorage<A> {
     pub fn into_value(self) -> TerminalValue {
         self.value
     }
-
 
     /// The non-semantic FR-331 warnings, including an absent cross-check.
     #[implements("FR-226-AC-6")]
