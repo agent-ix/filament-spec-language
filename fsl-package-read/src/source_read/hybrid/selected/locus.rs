@@ -5,6 +5,7 @@ use filament_contract_model::{
     CheckedOccurrenceRole, CheckedSourceRegion, CheckedUseLocationSlot, CheckedUseSemanticLocation,
 };
 use fsl_semantics::check::HybridTermHome;
+use ix_trace_rs::implements;
 
 use super::*;
 
@@ -108,6 +109,7 @@ fn fits(child: &CheckedSourceRegion, owner: &CheckedSourceRegion) -> bool {
 }
 
 impl Reader<'_, '_> {
+    #[implements("FR-447-AC-21", "FSpec-FR-322-AC-679")]
     pub(super) fn locations(
         &self,
         model: &CheckedSemanticNodeV2,
@@ -297,6 +299,7 @@ impl Reader<'_, '_> {
         )
     }
 
+    #[implements("FR-447-AC-21")]
     fn claim_location_slot(
         &self,
         locations: &mut Locations,
@@ -538,6 +541,7 @@ impl Reader<'_, '_> {
         })
     }
 
+    #[implements("FSpec-FR-322-AC-679", "FSpec-FR-322-AC-680", "FSpec-FR-322-AC-681")]
     fn assign_occurrences(
         &self,
         locations: &mut Locations,

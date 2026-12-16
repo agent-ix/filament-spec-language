@@ -223,6 +223,7 @@ pub enum ProbeOutcome {
 
 /// Check a submitted certificate over the originally selected hybrid input.
 /// The check owns its expansion, evaluation, work meter and initial containment.
+#[implements("FR-751-AC-1", "FR-751-AC-8")]
 pub fn check_certificate_for(
     input: super::HybridInput<'_>,
     certificate: &HybridCertificate,

@@ -15,6 +15,7 @@ use std::convert::Infallible;
 use filament_contract_model::CheckedUseLocationSlot;
 use filament_exact::{NodeKey, Origin};
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
+use ix_trace_rs::implements;
 
 use super::family::OccurrenceRole;
 use super::lowering::{hybrid_location, HybridSite};
@@ -119,6 +120,7 @@ impl SourceCheckedGraph {
     /// `Compare` and `Logic`; 0 to 2 for `Conditional`; the argument's
     /// position for `Call`. A position inside a called function's body names
     /// the `Call` node.
+    #[implements("FR-447-AC-21", "FSpec-FR-322-AC-679")]
     pub fn hybrid_term_node(&self, home: HybridTermHome, path: &[usize]) -> Option<HybridTermNode> {
         let (root, site) = self.hybrid_term_root(home)?;
         let mut node = root;
@@ -137,6 +139,7 @@ impl SourceCheckedGraph {
 
     /// The inverse of the exact expression occurrence association within one
     /// checked expression home.
+    #[implements("FR-447-AC-21", "FSpec-FR-322-AC-679")]
     pub fn hybrid_term_path_at_occurrence(
         &self,
         home: HybridTermHome,

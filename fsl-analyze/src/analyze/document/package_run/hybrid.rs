@@ -3,10 +3,12 @@
 
 use fsl_package::{HybridReadError, PackageHybridReader, SelectedHybrid, SelectedHybridReadError};
 use fsl_package_base::wire_id::WireGraph;
+use ix_trace_rs::implements;
 
 use super::*;
 use crate::analyze::{hybrid_item, HybridItem};
 
+#[implements("FR-447-AC-20", "FR-447-AC-21")]
 pub(super) fn select(
     reader: &PackageHybridReader<'_>,
     budget: &mut filament_contract_model::NativeJoinBudget,

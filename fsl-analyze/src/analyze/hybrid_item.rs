@@ -114,6 +114,7 @@ pub(super) fn hybrid_item<'a>(
     clippy::too_many_arguments,
     reason = "the package route supplies the same item controls as the source route"
 )]
+#[implements("FR-447-AC-4", "FR-447-AC-20")]
 pub(super) fn package_item<'a>(
     selected: &'a fsl_package::SelectedHybrid,
     bytes: &'a [u8],
@@ -152,6 +153,7 @@ pub(super) fn package_item<'a>(
     clippy::too_many_arguments,
     reason = "one shared execution owner retains all negotiated item controls"
 )]
+#[implements("FR-447-AC-20", "FR-751-AC-1", "FR-751-AC-8")]
 fn run_item<'a>(
     request_index: RequestIndex,
     claim: &'a OccurrenceKey,
@@ -497,6 +499,7 @@ fn unsupported_construct(
     EngineReport::Refused(Refusal::unsupported_construct(detail))
 }
 
+#[implements("FR-447-AC-21", "FSpec-FR-322-AC-679")]
 fn package_locus(
     selected: &fsl_package::SelectedHybrid,
     wire: &WireGraph,

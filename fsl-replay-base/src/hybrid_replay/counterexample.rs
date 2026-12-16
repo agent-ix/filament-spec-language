@@ -466,6 +466,7 @@ pub fn expression_locus_coordinate(
 }
 
 /// Resolve a submitted expression occurrence only within its admitted selection.
+#[implements("FR-447-AC-21", "FSpec-FR-322-AC-679")]
 pub fn selected_expression_locus(
     selection: &fsl_package_read::SelectedHybrid,
     wire: &fsl_package_base::wire_id::WireGraph,

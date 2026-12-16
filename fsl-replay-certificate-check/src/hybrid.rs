@@ -304,6 +304,7 @@ impl SolverResult {
     }
 
     /// Settle the solver result through the original checkers over a selected input.
+    #[implements("FR-447-AC-20", "FR-751-AC-1", "FR-751-AC-8")]
     pub fn settle_certified_for(
         &self,
         input: HybridInput<'_>,
@@ -688,6 +689,7 @@ impl HybridSettlement {
 
     /// Reproduce the submitted counterexample and check its certificate over
     /// the selected input independently of the provider.
+    #[implements("FR-447-AC-20", "FR-751-AC-1")]
     pub fn from_provider_certified_for(
         input: HybridInput<'_>,
         counterexample: HybridCounterexample,

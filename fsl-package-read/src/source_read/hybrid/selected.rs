@@ -5,6 +5,7 @@ use std::cell::{OnceCell, RefCell};
 
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource, TemporalClauseName};
 use filament_exact::{Origin, Role};
+use ix_trace_rs::implements;
 
 use super::*;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
@@ -70,6 +71,7 @@ impl SelectedHybrid {
     /// Resolve an exact term occurrence owned by this selection. The returned
     /// path is relative to its construct. A foreign or ambiguous occurrence
     /// resolves to no term.
+    #[implements("FR-447-AC-21", "FSpec-FR-322-AC-679", "FSpec-FR-322-AC-681")]
     pub fn expression_path(
         &self,
         node: &NodeKey,
@@ -129,6 +131,7 @@ impl PackageHybridReader<'_> {
     /// # Errors
     ///
     /// Preserves the original preparation failure or the selected read refusal.
+    #[implements("FR-447-AC-20", "FR-447-AC-21", "FR-940-AC-67")]
     pub fn select(
         &self,
         name: &str,

@@ -13,6 +13,7 @@ use filament_contract_model::{
 };
 use filament_exact::Cancel;
 use fsl_foundation::{BackendId, RequestIndex};
+use ix_trace_rs::implements;
 use fsl_package_read::input_preparation::{
     InputPreparation, InputPreparationFailure, InputPreparationStop,
 };
@@ -375,6 +376,7 @@ impl HybridProcessRequest {
     /// Compose and validate the existing FR-331 frame for one admitted
     /// package item through the original native allowance.
     #[doc(hidden)]
+    #[implements("FR-447-AC-20", "FR-940-AC-67")]
     #[allow(clippy::too_many_arguments, reason = "The frame binds the exact package, selection, and caller resource owners.")]
     pub fn compose_selected(
         package: &[u8],
@@ -538,6 +540,7 @@ impl HybridProcessRequest {
     /// Read the process request body, admit the package from its base64url
     /// bytes and bind every item's index and claim node to that package. The
     /// member and kind names are the wire's, so this reader is a string edge.
+    #[implements("FR-447-AC-20")]
     #[ix_trace_rs::string_edge]
     pub fn read(
         bytes: &[u8],

@@ -239,6 +239,7 @@ pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead
 /// their owning models. Claims follow request order, including repeats of a
 /// shared clause node. Call indices still refer to the admitted functions in
 /// graph order, as in the general source reader.
+#[implements("FR-447-AC-13", "FR-447-AC-20")]
 pub fn read_hybrid_items(
     package: &CheckedPackageV2,
     wire: &WireGraph,

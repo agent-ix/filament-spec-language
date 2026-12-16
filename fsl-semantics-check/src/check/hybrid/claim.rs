@@ -17,6 +17,7 @@ use fsl_forms::{
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::walk::{fold, fold_with_funding, Entered, Fold, Kids};
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::callee::{kind_of, Callees};
 use super::cause::MalformedReason;
@@ -777,6 +778,7 @@ pub fn hybrid_horizon(
 
 /// Derive the same horizon through the original package preparation owner.
 /// The formula walk, exact arithmetic and native scratch use that allowance.
+#[implements("FR-447-AC-13", "FR-940-AC-67")]
 pub fn hybrid_horizon_with_funding<E>(
     formula: &HybridFormula,
     clock: HybridClock,
