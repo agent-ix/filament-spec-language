@@ -35,7 +35,7 @@ use filament_semantic_value::stop::Stop as ValueStop;
 use fsl_eval::automaton::{PolicyContext, PolicyState, PolicyStateError, StepPolicy};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
-use fsl_eval::simulation::model::{read_prepared_plan_clause, PreparedClauseLetters};
+use fsl_eval::simulation::model::{read_prepared_plan_clause, ClauseSource, PreparedClauseLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
@@ -53,8 +53,14 @@ use super::types::{
 };
 
 /// Why a checked synthesis cannot be judged as a plan.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum PlanReaderError {
+    /// The checker retained the original native preparation failure.
+    #[error(transparent)]
+    PackageInput(Box<fsl_eval::simulation::model::PendingPackageForm>),
+    /// The selected package plan has an unsupported admitted form.
+    #[error("package planning of {0} is not supported")]
+    PackageUnsupported(String),
     /// An original native model constructor stopped before a domain existed.
     #[error("native model construction stopped: {0:?}")]
     Native(fsl_eval::simulation::ExpansionStop),
@@ -152,7 +158,7 @@ pub(crate) struct CheckedPlanReader<'a, T: PlanTerms<'a> = CheckedSynthesis> {
     objective_reads_probability: bool,
     /// The temporal clauses the plan must satisfy, in the request's order
     /// (FSpec FR-803).
-    policies: Vec<&'a TemporalClauseNode>,
+    policies: Vec<ClauseSource<'a>>,
     /// The states of each full-prefix policy trace, by monitor id. The
     /// history adapter preserves activation positions and captures for source
     /// policies outside the compact canonical monitor fragment.
@@ -190,7 +196,14 @@ impl<'a> CheckedPlanReader<'a> {
         node: &TemporalClauseNode,
         time_source: Option<&CheckedTimeSourceRef>,
     ) -> bool {
-        match (node.clause().profile(), node.clause().clock()) {
+        Self::supports_policy(node.clause(), time_source)
+    }
+
+    fn supports_policy(
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
+        time_source: Option<&CheckedTimeSourceRef>,
+    ) -> bool {
+        match (clause.profile(), clause.clock()) {
             (
                 TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension,
                 "model-steps",
@@ -200,7 +213,7 @@ impl<'a> CheckedPlanReader<'a> {
                     filament_checked::model::temporal::TimeSourceKind::Tick { .. } => true,
                     filament_checked::model::temporal::TimeSourceKind::Dense => {
                         fsl_eval::automaton::TimedClaim::with_each_activation_atom(
-                            node.clause(),
+                            clause,
                             u64::MAX,
                         )
                         .is_ok()
@@ -533,6 +546,165 @@ impl<'a> CheckedPlanReader<'a> {
             system,
             operations,
             native_operations,
+            native_timed_guards,
+            direction,
+            goal_reads_final_attributes,
+            goal_reads_time,
+            objective_reads_final_attributes,
+            objective_reads_probability,
+            policies: policies.into_iter().map(ClauseSource::Source).collect(),
+            traces: Vec::new(),
+            positive_policies,
+            canonical_policies,
+            timed,
+            policy_cache: Vec::new(),
+            policy_letters: Vec::new(),
+            policy_instances: None,
+            trace_ids: Vec::new(),
+            last_objective_nan: false,
+            fault: None,
+        })
+    }
+}
+
+impl<'a> CheckedPlanReader<'a, fsl_package_read::BareSynthesis> {
+    /// Bind the original projected terms, independently admitted shape and native model.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn in_package(
+        input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
+        synthesis: &'a fsl_package_read::BareSynthesis,
+        declaration: &str,
+        plan: CheckedPlan,
+        system: &'a ModelSystem<'a>,
+        policies: Vec<ClauseSource<'a>>,
+        time_source: Option<&'a CheckedTimeSourceRef>,
+    ) -> Result<Self, PlanReaderError> {
+        if !synthesis.belongs_to(input.package()) {
+            return Err(PlanReaderError::NotAPlan(declaration.to_owned()));
+        }
+        let unsupported = |form: &str| PlanReaderError::PackageUnsupported(form.to_owned());
+        let positive_policies = policies.iter().all(|policy| {
+            CheckedPlanReader::supports_policy(policy.clause(), time_source)
+        });
+        if !synthesis.domain().upper().is_zero() && !positive_policies {
+            return Err(unsupported("positive-length policy requires a supported clock and plan profile"));
+        }
+        let canonical_policies = positive_policies
+            && policies.iter().all(|policy| StepPolicy::new(policy.clause()).is_some());
+        let shape = plan.shape();
+        let operations = system.operations();
+        let mut operation_indices = BTreeMap::new();
+        let mut random_parameters = Vec::new();
+        let mut native_operations = Vec::new();
+        let mut deletes = false;
+        for (index, operation) in shape.operations().iter().enumerate() {
+            let (_, _, identity) = operations.iter().find(|(owner, name, _)| {
+                operation.declaring() == owner && operation.name() == *name
+            }).ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
+            operation_indices.insert((*identity).to_owned(), index);
+            random_parameters.push(system.random_parameter_positions(identity).collect::<Vec<_>>());
+            native_operations.push((operation.declaring().clone(), operation.name().to_owned()));
+            let signature = system.input().operations.declared_by(operation.declaring().clone())
+                .iter().find(|declared| declared.name() == operation.name())
+                .ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
+            let effect = signature.effect();
+            deletes |= !effect.deletes.is_empty() || effect.deletes_receiver || !effect.deletes_arguments.is_empty();
+            if let Some(result) = signature.result() {
+                if !system.has_native_result_domain(result).map_err(PlanReaderError::Native)?
+                    && system.finite_package_result_values(operation.declaring(), operation.name(), result)
+                        .map_err(|original| PlanReaderError::PackageInput(Box::new(original)))?
+                        .is_none()
+                {
+                    return Err(unsupported(&format!("operation {} has no complete result domain", operation.name())));
+                }
+            }
+        }
+        let has_probability = random_parameters.iter().any(|positions| !positions.is_empty());
+        let types = input.refinement_world().types();
+        let operation_enum = types
+            .composite(shape.step().clone())
+            .and_then(|declaration| match declaration.shape() {
+                CompositeShape::Record(fields) => fields.iter().find(|field| field.name() == "operation"),
+                _ => None,
+            })
+            .and_then(|field| match field.value_type() {
+                ValueType::Enum(shape) => Some(shape),
+                _ => None,
+            })
+            .ok_or_else(|| PlanReaderError::NotAPlan(declaration.to_owned()))?;
+        let direction = match synthesis.objective().map(|objective| objective.direction()) {
+            Some("maximize") => Direction::Maximize,
+            _ => Direction::Minimize,
+        };
+        let goal = synthesis.goal_node();
+        let objective = synthesis.objective_node();
+        let attributes = |node| shape.inline().iter()
+            .any(|name| plan_nodes::reads_field(node, shape.state(), name));
+        let goal_reads_final_attributes = attributes(goal);
+        let objective_reads_final_attributes = objective.is_some_and(attributes);
+        if goal_reads_final_attributes || objective_reads_final_attributes {
+            use fsl_eval::simulation::TransitionSystem;
+            let unique = system.try_initial().map_err(PlanReaderError::Native)?.iter().all(|state| {
+                state.state().populations.values().flat_map(|objects| objects.values())
+                    .filter(|object| system.type_identity(&object.type_identity)
+                        .is_some_and(|identity| types.conforms(identity, shape.grammar().clone())))
+                    .count() == 1
+            });
+            if !unique || deletes {
+                return Err(unsupported("ambiguous grammar-object state-field projection"));
+            }
+        }
+        for policy in &policies {
+            if let Err(NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict))) =
+                system.claim_instances(&policy.clause().over().1)
+            {
+                return Err(PlanReaderError::ConflictingIdentity(conflict));
+            }
+        }
+        let goal_reads_time = plan_nodes::reads_field(goal, shape.plan(), "elapsed")
+            || plan_nodes::reads_field(goal, shape.step(), "delay");
+        let objective_reads_probability = objective
+            .is_some_and(|node| plan_nodes::reads_field(node, shape.plan(), "probability"));
+        let objective_is_elapsed = time_source.is_some()
+            && objective.is_some_and(|node| plan_nodes::is_field(node, shape.plan(), "elapsed"));
+        let dense = time_source.is_some_and(|source| {
+            matches!(source.source(), filament_checked::model::temporal::TimeSourceKind::Dense)
+        });
+        if dense && has_probability && (goal_reads_time || policies.iter()
+            .any(|policy| policy.clause().profile() == TemporalProfile::Timed))
+        {
+            return Err(unsupported("weighted dense plan timing under a timed goal or policy"));
+        }
+        if dense && objective.is_some_and(|node| {
+            plan_nodes::reads_field(node, shape.plan(), "elapsed")
+                || plan_nodes::reads_field(node, shape.step(), "delay")
+        }) && !(direction == Direction::Minimize && objective_is_elapsed) {
+            return Err(unsupported("continuous-delay objective without an independent extremum proof"));
+        }
+        let timed = time_source.map(|source| {
+            fsl_eval::simulation::model::TimedSystem::new(system, source.model())
+                .map(fsl_eval::simulation::model::TimedSystem::retaining_plan_predicate_stops)
+                .map_err(|_| unsupported("the admitted timed model has no timed plan subject"))
+        }).transpose()?;
+        let native_timed_guards = timed.as_ref()
+            .and_then(fsl_eval::simulation::model::TimedSystem::timed_model)
+            .map(|model| model.guards().iter().map(|guard| (
+                guard.operation().declaring().clone(),
+                guard.operation().declaration().name().to_owned(),
+                guard.clause().to_owned(),
+            )).collect::<Vec<_>>().into());
+        Ok(Self {
+            context: input,
+            synthesis,
+            plan: Cow::Owned(plan),
+            types,
+            operation_enum,
+            time_source,
+            has_probability,
+            random_parameters: Cow::Owned(random_parameters),
+            system,
+            operations: operation_indices,
+            native_operations: native_operations.into(),
             native_timed_guards,
             direction,
             goal_reads_final_attributes,
@@ -1339,7 +1511,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     fn prepared_policy_letters(
         &mut self,
         index: usize,
-        node: &'a TemporalClauseNode,
+        node: ClauseSource<'a>,
     ) -> Result<PreparedClauseLetters<'a, 'a>, RuleStop> {
         self.policy_charge(
             filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
@@ -1350,7 +1522,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         }
         let prepared = match self
             .system
-            .prepare_clause_letters_with_meter(node, &mut self.system.evaluation_meter())
+            .prepare_plan_clause_letters(node, &mut self.system.evaluation_meter())
         {
             Ok(letters) => letters,
             Err(fsl_eval::simulation::model::LettersPreparationError::Policy(error)) => {
@@ -1406,22 +1578,19 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
             let instances = policy_instances.as_deref().unwrap_or(&[]);
             let compact_monitor = policy.uses_compact_source_monitor();
-            let identity = (!compact_monitor).then(|| node.identity());
-            let parameter = (!compact_monitor).then(|| node.over());
             let contexts = if compact_monitor {
                 None
             } else {
-                let identity = identity
-                    .as_ref()
-                    .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
-                let parameter = parameter
-                    .as_ref()
-                    .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
+                let (identity, claim, parameter) = node.monitor_context().ok_or_else(|| {
+                    RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                        "plan-policy", "monitor-retains-its-actual-claim-and-binder",
+                    ))
+                })?;
                 let mut contexts = Vec::new();
                 self.policy_capacity(&mut contexts, instances.len())?;
                 contexts.extend(instances.iter().map(|instance| PolicyContext {
                     node: identity,
-                    claim: node.claim(),
+                    claim,
                     parameter,
                     instance: &instance.key,
                 }));

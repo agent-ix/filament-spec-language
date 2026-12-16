@@ -481,6 +481,9 @@ fn check_deterministic_successors<R: PlanRules>(
         if let Err(original) = visited {
             use fsl_eval::simulation::model::NativeCandidateError;
             let stop = match original {
+                NativeCandidateError::Preparation(original) => {
+                    return Err(native_failure(PlanSearchError::PackageInput(Box::new(original))));
+                }
                 NativeCandidateError::Identity(original) => {
                     return Err(stop_cause(original.into()));
                 }
@@ -688,6 +691,9 @@ fn check_probabilistic_successors<R: PlanRules>(
         Err(super::distribution::AdvanceError::Invocation(original)) => {
             return Err(stop_cause(original.into()));
         }
+        Err(super::distribution::AdvanceError::Preparation(original)) => {
+            return Err(native_failure(PlanSearchError::PackageInput(Box::new(original))));
+        }
         Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
             return Err(native_failure(PlanSearchError::RetainedNativeEvaluation(
                 original,
@@ -744,6 +750,9 @@ fn check_probabilistic_successors<R: PlanRules>(
             }
             Err(super::distribution::AdvanceError::Invocation(original)) => {
                 return Err(stop_cause(original.into()));
+            }
+            Err(super::distribution::AdvanceError::Preparation(original)) => {
+                return Err(native_failure(PlanSearchError::PackageInput(Box::new(original))));
             }
             Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
                 return Err(native_failure(PlanSearchError::RetainedNativeEvaluation(

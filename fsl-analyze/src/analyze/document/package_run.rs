@@ -4552,6 +4552,8 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
         | PendingPackageForm::Model(_)
         | PendingPackageForm::Operations(_)
         | PendingPackageForm::TimedProjection(_)
+        | PendingPackageForm::PlanProjection(_)
+        | PendingPackageForm::PlanShape(_)
         | PendingPackageForm::ProbabilisticNodes(_)
         | PendingPackageForm::Probabilistic(_)
         | PendingPackageForm::Reward(_)

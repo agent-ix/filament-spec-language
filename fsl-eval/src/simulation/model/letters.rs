@@ -200,6 +200,8 @@ pub enum ClauseSource<'s> {
         key: &'s NodeKey,
         /// The actual consuming claim, required for plan policies.
         use_claim: Option<&'s filament_semantic_value::provenance::OccurrenceKey>,
+        /// The actual `over` binder used to key a canonical plan monitor.
+        parameter: Option<&'s NodeKey>,
     },
 }
 
@@ -209,6 +211,17 @@ impl<'s> ClauseSource<'s> {
         match self {
             Self::Source(node) => node.clause(),
             Self::Package { clause, .. } => clause,
+        }
+    }
+
+    /// The exact original declaration, claim and binder of this monitor.
+    pub fn monitor_context(self) -> Option<(&'s NodeKey, &'s filament_exact::Origin, &'s NodeKey)> {
+        match self {
+            Self::Source(node) => Some((node.identity(), node.claim(), node.over())),
+            Self::Package { key, use_claim: Some(claim), parameter: Some(parameter), .. } => {
+                Some((key, claim.origin(), parameter))
+            }
+            Self::Package { .. } => None,
         }
     }
 }
@@ -335,7 +348,7 @@ impl<'a> ModelSystem<'a> {
                     &budget,
                 )?)
             }
-            (ClauseSource::Package { clause, key, use_claim: Some(claim) }, None)
+            (ClauseSource::Package { clause, key, use_claim: Some(claim), .. }, None)
                 if claim.node() == key => {
                 let package = self.input().package_owner()
                     .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?.package();
@@ -450,6 +463,7 @@ impl<'a> ModelSystem<'a> {
                 clause,
                 key,
                 use_claim: None,
+                parameter: None,
             },
             identity,
         )
@@ -484,6 +498,7 @@ impl<'a> ModelSystem<'a> {
                 clause,
                 key: claim.node(),
                 use_claim: Some(claim),
+                parameter: None,
             },
             identity,
         )

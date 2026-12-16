@@ -275,6 +275,11 @@ impl Certificate {
 pub fn check_plan_certificate(
     request: PlanCertificateCheckRequest<'_>,
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
+    if let (SubjectPackage::Package(owner), PlanCertificateSelection::Package { package, declaration, policies }) =
+        (request.subject.package, request.selection)
+    {
+        return check_package_plan(request, owner, package, declaration, policies);
+    }
     let PlanCertificateCheckRequest {
         subject,
         selection,
@@ -343,6 +348,74 @@ pub fn check_plan_certificate(
     check_with_rules(
         &system, &mut rules, lengths, transport, budget, cancel, plan_value,
     )
+}
+
+/// Resolve the plan and all its claimed policy occurrences under this checker's
+/// own checked subject before deriving any certificate entries.
+fn check_package_plan<'a>(
+    request: PlanCertificateCheckRequest<'a>,
+    owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
+    declaring: &fsl_package_read::BarePackage<'_>,
+    declaration: &filament_contract_model::CheckedNodeId,
+    policies: &[(&filament_contract_model::CheckedNodeId, filament_semantic_value::provenance::OccurrenceKey)],
+) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
+    use crate::certificate::subject::OwnClause;
+    use fsl_eval::simulation::model::{ClauseSource, FiniteReplayAdmissionError, PendingPackageForm};
+    let invalid = |reason: &str| native_failure(PlanSearchError::CheckerInput(reason.to_owned()));
+    let pending = |original| native_failure(PlanSearchError::PackageInput(Box::new(original)));
+    let PlanCertificateCheckRequest { subject, ledger, transport, budget, cancel, plan_value, .. } = request;
+    let mut input = subject_simulation(subject);
+    if !std::ptr::eq(owner.package(), declaring)
+        || !input.input.package_owner().is_some_and(|actual| std::ptr::eq(owner, actual))
+    {
+        return Err(pending(PendingPackageForm::InvalidBinding));
+    }
+    let projected = owner.project_plan(declaring, declaration, &mut ledger.meter()).map_err(pending)?;
+    let view = owner.plan_view(&projected).map_err(pending)?;
+    let lengths = projected.domain().lower().to_u64().zip(projected.domain().upper().to_u64())
+        .and_then(|(min, max)| PlanLengths::new(min, max))
+        .ok_or_else(|| invalid("checked package plan length domain is out of range"))?;
+    let time = owner.plan_time_source(&projected);
+    input.limits.meter = ledger.limits();
+    let system = ModelSystem::over_plan_model(
+        input, &view.domain_package().model_selection.identity, &ledger, cancel,
+    ).map_err(|original| match original {
+        FiniteReplayAdmissionError::Setup(original) => stop_cause(original.into()),
+        FiniteReplayAdmissionError::Admission(original) => pending(PendingPackageForm::Model(original)),
+    })?;
+    let shape = owner.admit_plan_shape(&projected, view, &system, time).map_err(pending)?;
+    let mut resolved = Vec::new();
+    fsl_eval::automaton::grow_policy_storage(&mut resolved, policies.len(), &mut system.evaluation_meter())
+        .map_err(|original| stop_cause(original.into()))?;
+    for (declaration, claim) in policies {
+        let identity = owner.prepare_node_key(declaring, declaration).map_err(pending)?;
+        if &identity != claim.node() {
+            return Err(pending(PendingPackageForm::InvalidBinding));
+        }
+        let (clause, _) = owner.temporal_run_clause_with_source(claim, u64::MAX)
+            .map_err(|original| native_failure(PlanSearchError::PackagePolicy(Box::new(original))))?;
+        let parameter = owner.plan_policy_parameter(declaration).map_err(pending)?;
+        resolved.push((OwnClause::Package { clause: Box::new(clause), node: identity }, parameter));
+    }
+    let mut policy_sources = Vec::new();
+    fsl_eval::automaton::grow_policy_storage(&mut policy_sources, policies.len(), &mut system.evaluation_meter())
+        .map_err(|original| stop_cause(original.into()))?;
+    policy_sources.extend(resolved.iter().zip(policies).map(|((clause, parameter), (_, claim))| {
+        ClauseSource::Package { clause: clause.clause(), key: claim.node(), use_claim: Some(claim), parameter: Some(parameter) }
+    }));
+    let name = declaring.package().claim_names().unwrap_or_default().iter()
+        .find(|claim| &claim.declaration == declaration)
+        .map(|claim| claim.name.as_ref())
+        .ok_or_else(|| invalid("the plan is absent from its package's named claims"))?;
+    let mut rules = super::reader::CheckedPlanReader::in_package(
+        owner, &projected, name, shape, &system, policy_sources, time,
+    ).map_err(|error| match error {
+        super::reader::PlanReaderError::PackageInput(original) => {
+            native_failure(PlanSearchError::PackageInput(original))
+        }
+        other => invalid(&other.to_string()),
+    })?;
+    check_with_rules(&system, &mut rules, lengths, transport, budget, cancel, plan_value)
 }
 
 /// Check the base transport through a checker-owned rule implementation.

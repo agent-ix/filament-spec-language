@@ -521,11 +521,9 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, TypeError> {
         self.storage(1, std::mem::size_of::<ValueType>())?;
-        fsl_package_base::internal::native_row::value_type(&mut RowFunding(self), locus(), value)?;
-        self.work(0)?;
-        let copied = value.clone();
-        self.work(0)?;
-        Ok(copied)
+        self.apply(|input| {
+            input.value_with_funding(|mut before| value.try_clone_with_funding(&mut before))
+        })
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn copy_effective(&self, value: &EffectiveId) -> Result<EffectiveId, TypeError> {

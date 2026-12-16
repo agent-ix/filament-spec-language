@@ -105,7 +105,10 @@ fn read_request(member: &Json, checked: &CheckedSynthesis) -> Result<PlanRequest
 
 /// Ask the analyze adapter to convert the checked domain to plan lengths.
 fn lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, RunCause> {
-    fsl_analyze::plan_adapter::plan_lengths(checked).map_err(|error| {
+    fsl_analyze::plan_adapter::plan_lengths(checked).map_err(lengths_failure)
+}
+
+fn lengths_failure(error: fsl_analyze::plan_adapter::PlanLengthsError) -> RunCause {
         let reason = match error {
             fsl_analyze::plan_adapter::PlanLengthsError::NonIntegerDomain => {
                 "the plan lengths are not a finite integer range"
@@ -116,7 +119,6 @@ fn lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, RunCause> {
             fsl_analyze::plan_adapter::PlanLengthsError::Empty => "the plan lengths are empty",
         };
         refusal("/request/synthesis/declaration", "invalid-value", reason)
-    })
 }
 
 /// Build the outcome objective from the checked declaration in the analyze adapter.
@@ -125,8 +127,11 @@ fn objective(
     package_name: &str,
     checked: &CheckedSynthesis,
 ) -> Result<PlanObjective, RunCause> {
-    fsl_analyze::plan_adapter::objective(package, package_name, checked).map_err(
-        |error| match error {
+    fsl_analyze::plan_adapter::objective(package, package_name, checked).map_err(objective_failure)
+}
+
+fn objective_failure(error: fsl_analyze::plan_adapter::PlanObjectiveError) -> RunCause {
+    match error {
             fsl_analyze::plan_adapter::PlanObjectiveError::MissingTimeSource => refusal(
                 "/request/synthesis/declaration/objective",
                 "invalid-value",
@@ -141,8 +146,7 @@ fn objective(
                     reason: "the checked objective's quantity unit has no source name".to_owned(),
                 }
             }
-        },
-    )
+    }
 }
 
 /// Run `plan` over the plan synthesis.
@@ -311,7 +315,7 @@ pub(super) fn run(
                 #[cfg(not(feature = "test-support"))]
                 None,
             ),
-            |system, rules, result| render(package, system, rules, result),
+            |system, rules, result| render(Some(package.checked().scope()), system, rules, result),
         )
     })
     .map_err(|failure| {
@@ -428,6 +432,158 @@ pub(super) fn run(
         )),
     )
     .map_err(plan_failure)?;
+    Ok((plan_request::exit_code(result.status), document))
+}
+
+/// Run one state-model synthesis over an already admitted strict package.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_package(
+    bare: &fsl_package::BarePackage<'_>,
+    claim: &filament_contract_model::ClaimNameRow,
+    member: &Json,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    mut budget: filament_contract_model::NativeJoinBudget,
+    intake: &mut Intake<'_>,
+    overrides: &super::RequestOverrides<'_>,
+    started: std::time::Instant,
+) -> super::Result<(u8, Json)> {
+    use fsl_analyze::plan_adapter::{
+        execute_package_plan_with, package_objective, plan_length_range, PlanAdapterError,
+        PlanExecutionError, PlanModelError, PlanRenderFailure,
+    };
+    use fsl_eval::simulation::model::{plan_ledger::PlanLedger, PackageModelInput};
+    let request = PlanRequest::read(member, NATIVE_RUN_POINTER).map_err(request_refusal)
+        .map_err(super::synthesis::after_package_read)?;
+    request.check_grammar(false, NATIVE_RUN_POINTER).map_err(request_refusal)
+        .map_err(super::synthesis::after_package_read)?;
+    let initial = request.initial.as_deref().ok_or_else(|| {
+        super::synthesis::after_package_read(refusal(
+            &format!("{NATIVE_RUN_POINTER}/initial"), "missing-member",
+            "a plan over a state model needs its initial snapshot",
+        ))
+    })?;
+    intake.admit_additional_file(super::FileCategory::Observation)?;
+    let read = fsl_replay::spine::SuppliedObservation::from_document(
+        "synthesis.initial", intake.file(initial, intake.remaining)?,
+    ).map_err(|original| refusal(
+        &format!("{NATIVE_RUN_POINTER}/initial"), "invalid-value", original.reason,
+    ))?;
+    let selection = DocumentSelection {
+        authority: read.reference.authority.clone(),
+        identity: read.reference.identity.clone(),
+    };
+    let mut documents = DocumentProvision::default();
+    documents.insert(read.reference, read.bytes);
+    let subject = SubjectSelection {
+        initial_states: vec![selection.clone()],
+        universes: vec![selection],
+        ..SubjectSelection::default()
+    };
+    let effective = effective_limits(
+        RunRoute::PackageSynthesis,
+        RequestLimits {
+            accounting: scalar_limits(&request, super::call_accounting(&super::wire::Accounting::default())),
+            observation: None,
+        },
+        overrides,
+    )?;
+    let limits = effective.accounting.0;
+    let identity = fsl_foundation::Setting::IdentityInputBytes;
+    let identity = filament_semantic_value::identity_limits::IdentityLimits {
+        input_bytes: overrides.limits.and_then(|limits| limits.get(&identity).copied())
+            .or_else(|| identity.default_bound()).expect("published identity bound"),
+    };
+    let emit_output_bytes = stated_emit(overrides).map_or_else(
+        || u64::try_from(intake.remaining).map_err(|_| method_failure("native output allowance overflow")),
+        Ok,
+    )?;
+    let package = bare.package().name();
+    let pending = |original| super::analyze::package_input_refusal(original, package);
+    let cancel = Cancel::new();
+    let deadline = request.deadline_ms
+        .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()));
+    let (mut result, rendered, objective) = with_deadline(&cancel, deadline, || {
+        let owner = PackageModelInput::of_with_native_budget(
+            bare, packages, effective.spine.model, &cancel, Some(&mut budget),
+        ).map_err(pending)?.with_reference_budget(
+            std::sync::Arc::new(std::sync::Mutex::new(budget)), identity,
+        );
+        let ledger = PlanLedger::from_original_meter(filament_exact::Meter::new(limits).with_cancel(cancel.clone()));
+        let projected = owner.project_plan(bare, &claim.declaration, &mut ledger.meter())
+            .map_err(pending)?;
+        let objective = package_objective(bare, owner.refinement_world(), &projected)
+            .map_err(objective_failure)?;
+        let lengths = plan_length_range(projected.domain()).map_err(lengths_failure)?;
+        let input = owner.input();
+        let binding = subject.binding_with_source_packages(packages, &documents, input.source_packages)
+            .map_err(|ambiguity| RunCause::SynthesisSnapshot {
+                file: initial.to_owned(),
+                record: Box::new(ambiguity.admission_record()),
+            })?;
+        let model = ModelSimulationRequest {
+            input,
+            packages: binding.packages,
+            snapshots: binding.snapshots,
+            initial: binding.initial,
+            universes: binding.universes,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: effective.spine.model,
+                observation: effective.observation,
+                expansion: ExpansionLimits { max_candidates: 0 },
+                meter: limits,
+                emit: fsl_package_base::EmitLimits::new(emit_output_bytes).with_use_location_limits(
+                    effective.spine.package.use_location_work_units,
+                    effective.spine.package.use_location_storage,
+                ),
+            },
+        };
+        let (result, rendered) = execute_package_plan_with(
+            &owner, &claim.declaration, &claim.name, &projected, model, &ledger,
+            &request.policy,
+            fsl_analyze::plan_search::PlanSearchRequest {
+                lengths, limits: request.limits, cancel: &cancel, fault: None,
+            },
+            |system, rules, result| render(None, system, rules, result),
+        ).map_err(|error| match error {
+            PlanRenderFailure::Render(original) => original,
+            PlanRenderFailure::Analysis(original) => match *original {
+                PlanExecutionError::Policy { position, code, cause, reason, .. } => RunCause::SynthesisRequest {
+                    last_stage: None,
+                    path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
+                    code, cause, reason,
+                },
+                PlanExecutionError::Model(PlanModelError::Admission(original)) => pending(
+                    fsl_eval::simulation::model::PendingPackageForm::Model(original),
+                ),
+                PlanExecutionError::Search(PlanAdapterError::Source(PlanReaderError::PackageInput(original)))
+                | PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::PackageInput(original))) => pending(*original),
+                PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::PackagePolicy(original))) => {
+                    super::package_run::clause_form_not_read(*original)
+                }
+                PlanExecutionError::Search(PlanAdapterError::Source(PlanReaderError::PackageUnsupported(reason))) => {
+                    RunCause::SynthesisRequest {
+                        last_stage: Some(fsl_replay::OutcomeStage::S5),
+                        path: format!("{NATIVE_RUN_POINTER}/declaration"),
+                        code: Code::UnsupportedConstruct,
+                        cause: "not-yet-implemented",
+                        reason,
+                    }
+                }
+                PlanExecutionError::Search(PlanAdapterError::Search(original)) => plan_failure(original),
+                original => method_failure(&original.to_string()),
+            },
+        })?;
+        Ok::<_, RunCause>((result, rendered, objective))
+    })?;
+    let document = plan_request::plan_outcome(
+        OutcomeHeader { package, declaration: &claim.name, objective: &objective, limits: &request.limits },
+        &mut result, rendered.as_ref(),
+        Some(&mut fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.work_units, output_bytes: emit_output_bytes,
+            },
+        )),
+    ).map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
 }
 
@@ -578,7 +734,8 @@ fn source_failure(
         }
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
-        PlanReaderError::NotAPlan(_) | PlanReaderError::UnknownOperation(_) => {
+        PlanReaderError::NotAPlan(_) | PlanReaderError::UnknownOperation(_)
+        | PlanReaderError::PackageInput(_) | PlanReaderError::PackageUnsupported(_) => {
             return method_failure(&error.to_string());
         }
         PlanReaderError::ConflictingIdentity(conflict) => {
@@ -754,10 +911,10 @@ fn storage_failure(
 /// The reported plan as the outcome document writes it.
 #[implements("FR-1012-AC-2")]
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-fn render(
-    package: &CheckedPackage,
+fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
+    scope: Option<&filament_checked::model::scope::CheckedScopeView>,
     system: &ModelSystem<'_>,
-    rules: &CheckedPlanReader<'_>,
+    rules: &CheckedPlanReader<'a, T>,
     result: &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
 ) -> Result<Option<RenderedPlan>, RunCause> {
     let reported_plan: Option<&fsl_analyze::plan_search::ReportedPlan<PlanStep>> =
@@ -765,7 +922,6 @@ fn render(
     let Some(reported) = reported_plan else {
         return Ok(None);
     };
-    let scope = package.checked().scope();
     let steps = reported
         .steps
         .iter()
@@ -844,7 +1000,7 @@ fn method_failure(reason: &str) -> RunCause {
 #[implements("FR-1012-AC-2")]
 fn state_document(
     system: &ModelSystem<'_>,
-    scope: &filament_checked::model::scope::CheckedScopeView,
+    scope: Option<&filament_checked::model::scope::CheckedScopeView>,
     state: &ModelSimState,
 ) -> Option<Json> {
     let mut populations = Vec::new();
@@ -856,12 +1012,12 @@ fn state_document(
                 if let Some(value) = object.fields.get(&field.key) {
                     fields.insert(
                         field.name.clone(),
-                        typed_value_json(
-                            value,
-                            scope.types(),
-                            scope.variant_types(),
-                            scope.enums(),
-                        )?,
+                        match scope {
+                            Some(scope) => typed_value_json(
+                                value, scope.types(), scope.variant_types(), scope.enums(),
+                            )?,
+                            None => system.typed_value(value)?,
+                        },
                     );
                 }
             }

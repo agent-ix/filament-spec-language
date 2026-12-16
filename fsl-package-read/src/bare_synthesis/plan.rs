@@ -49,6 +49,70 @@ impl From<crate::bare_slot::BareSelectionFailure> for PlanSynthesisReadFailure {
 }
 
 impl BarePackage<'_> {
+    /// Identify the selected native domain view by its authenticated object identity.
+    /// The selected views are the original owners retained by model admission.
+    pub fn plan_model_view<'a>(
+        &self,
+        synthesis: &BareSynthesis,
+        models: &'a [fsl_semantics::model::intake::NormalizedModel],
+        input: &mut InputPreparation<'_>,
+    ) -> Result<Option<&'a fsl_semantics::model::normalize::EffectiveView>, PlanSynthesisReadFailure> {
+        if !synthesis.belongs_to(self) {
+            return Err(BareProtocolPreparationError::ForeignWorld.into());
+        }
+        let Some(grammar) = synthesis.grammar() else {
+            return Ok(None);
+        };
+        input.value_with_funding(|mut fund| {
+            let mut selected: Option<&fsl_semantics::model::normalize::EffectiveView> = None;
+            for model in models {
+                fund(filament_exact::ValueFundingRequest::Work { units: 1 })
+                    .map_err(filament_exact::ValueFundingError::Policy)?;
+                let view = model.view();
+                for (key, identity) in view.type_identities() {
+                    if grammar.compare_with_funding(identity, &mut fund)?.is_eq()
+                        && view.model_index().is_object_type(key)
+                    {
+                        if selected.is_some_and(|found| !std::ptr::eq(found, view)) {
+                            return Ok(None);
+                        }
+                        selected = Some(view);
+                    }
+                }
+            }
+            Ok(selected)
+        }).map_err(PlanSynthesisReadFailure::Input)
+    }
+
+    /// Admit the existing checked metadata through S3 on the original native input.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit_plan_shape(
+        &self,
+        synthesis: &BareSynthesis,
+        world: &BareWorld,
+        view: &fsl_semantics::model::normalize::EffectiveView,
+        field_model: &fsl_semantics::model::state::StateModel,
+        operations: &filament_checked::model::operation::OperationTable,
+        probabilities: &filament_checked::model::probabilistic::CheckedProbabilisticModel,
+        source: Option<&filament_checked::model::timed::CheckedTimeSourceRef>,
+        input: &mut InputPreparation<'_>,
+    ) -> Result<
+        Result<filament_checked::model::plan::CheckedPlan, fsl_semantics::check::PackagePlanAdmissionFailure>,
+        PlanSynthesisReadFailure,
+    > {
+        use fsl_semantics::check::PackagePlanAdmissionFailure;
+        if !synthesis.belongs_to(self) || !world.belongs_to(self) {
+            return Err(BareProtocolPreparationError::ForeignWorld.into());
+        }
+        let (Some(grammar), Some(candidate)) = (synthesis.grammar(), synthesis.plan_type()) else {
+            return Ok(Err(PackagePlanAdmissionFailure::Malformed("missing-plan-grammar")));
+        };
+        input.value_with_funding(|fund| fsl_semantics::check::admit_package_plan(
+            world.types(), world.enum_members(), view, operations, probabilities,
+            grammar, candidate, source, field_model, fund,
+        )).map_err(PlanSynthesisReadFailure::Input)
+    }
+
     /// Project a retained state clause for the plan result-domain proof using
     /// the same reader, checked terms and original caller session.
     ///

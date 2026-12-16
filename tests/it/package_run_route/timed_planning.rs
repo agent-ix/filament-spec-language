@@ -118,6 +118,7 @@ fn timed_policy_regions_and_actual_captures_agree_between_source_and_package() {
             }),
         );
         compile(directory.path(), &unit, json!({"models":models}));
+        std::fs::remove_file(directory.path().join("unit.native")).unwrap();
         let from_package = run(
             directory.path(),
             json!({
@@ -192,6 +193,7 @@ fn timed_delay_precedes_operation_order_with_disjoint_policy_alternatives() {
         }),
     );
     compile(directory.path(), &unit, json!({"models":models}));
+    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
     let from_package = run(
         directory.path(),
         json!({

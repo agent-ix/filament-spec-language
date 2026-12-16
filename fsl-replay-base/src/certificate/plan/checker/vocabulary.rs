@@ -49,6 +49,10 @@ pub enum PlanCertificateOutcome {
 /// The native failures encountered while independently re-deriving a plan.
 #[derive(Debug)]
 pub enum PlanCertificateCheckFailure {
+    /// An original package read or selected occurrence could not admit.
+    PackageInput(Box<fsl_eval::simulation::model::PendingPackageForm>),
+    /// An actual policy clause could not be selected or prepared.
+    PackagePolicy(Box<fsl_eval::simulation::model::PendingClauseForm>),
     /// The original independent temporal refusal.
     Temporal(fsl_eval::temporal::TemporalRefusal),
     /// The original independent checked call or consuming-use preparation.
@@ -157,7 +161,7 @@ pub enum PlanCertificateSelection<'a> {
         /// The native synthesis request id as it appears in that package.
         declaration: &'a CheckedNodeId,
         /// Native declarations and their actual claim occurrences, in order.
-        policies: Vec<(&'a CheckedNodeId, OccurrenceKey)>,
+        policies: &'a [(&'a CheckedNodeId, OccurrenceKey)],
     },
 }
 

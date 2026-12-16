@@ -1024,6 +1024,7 @@ impl<'a> ModelSystem<'a> {
                 candidate_visitor: None,
                 omitted_preconditions: None,
                 visitor_stopped: std::cell::Cell::new(false),
+                plan_preparation_failure: RefCell::new(None),
                 retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
             }),
             None => walk_of(self, observed.state(), None),

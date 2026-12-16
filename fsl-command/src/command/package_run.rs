@@ -844,7 +844,7 @@ fn package_binding(
 }
 
 #[implements("FR-531-AC-69")]
-fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm) -> RunCause {
+pub(super) fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm) -> RunCause {
     use fsl_eval::simulation::model::PendingClauseForm;
     let error = match refusal {
         PendingClauseForm::Use(refusal) => {

@@ -2582,6 +2582,8 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
             | PendingPackageForm::MultipleTimedPostconditions { .. }
             | PendingPackageForm::Probabilistic(_) => Refusal::Unsupported(NOT_YET),
             PendingPackageForm::SourceModel(_)
+            | PendingPackageForm::PlanProjection(_)
+            | PendingPackageForm::PlanShape(_)
             | PendingPackageForm::TimedProjection(_)
             | PendingPackageForm::ProbabilisticNodes(_) => Refusal::Failed(BROKEN),
         },

@@ -280,6 +280,12 @@ pub trait PlanCertificateChecker<E: std::fmt::Debug, T> {
 /// A plan search that could not produce a result.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanSearchError<E: std::fmt::Debug> {
+    /// Native package preparation refused this plan read.
+    #[error(transparent)]
+    PackageInput(Box<fsl_eval::simulation::model::PendingPackageForm>),
+    /// A native package policy's selected occurrence refused preparation.
+    #[error(transparent)]
+    PackagePolicy(Box<fsl_eval::simulation::model::PendingClauseForm>),
     /// The original plan evaluator's contract fault.
     #[error("native plan evaluation fault: {0:?}")]
     Fault(filament_semantic_value::catalog::InternalFault),
@@ -1248,6 +1254,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     ) -> Stop<O::Stop, O::Retained> {
         use fsl_eval::simulation::model::NativeCandidateError;
         match original {
+            NativeCandidateError::Preparation(original) => {
+                Stop::Error(PlanSearchError::PackageInput(Box::new(original)))
+            }
             NativeCandidateError::Identity(original) => {
                 Stop::Cause(self.ops.stop_cause(original.into()))
             }

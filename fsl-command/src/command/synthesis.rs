@@ -1158,13 +1158,14 @@ fn run_package_synthesis(
     super::package_run::validate_request(request)?;
     let mut spine = overrides.spine_limits();
     requested.apply_i2_work_units(&mut spine);
-    let admitted = super::package_run::admit(
+    let (admitted, mut intake) = super::package_run::admit_files_retaining_intake(
         directory,
         request,
         package_selection,
         dependent_bytes,
-        None,
+        &[],
         &spine,
+        None,
     )?;
     let mut budget = admitted.budget;
     let identities = admitted.identities.unwrap_or_else(|| {
@@ -1192,7 +1193,17 @@ fn run_package_synthesis(
         .map_err(super::analyze::dependency_join_cause)?;
     let claim = select_claim(&admitted.package, requested.declaration.as_deref())?;
     if fsl_package::is_plan_synthesis(&admitted.package, &claim.declaration) {
-        return Err(plan_not_routed());
+        let (exit_code, document) = super::plan_synthesis::run_package(
+            &bare, claim, &requested.member, &admitted.packages, budget, &mut intake,
+            overrides, requested.started,
+        )?;
+        return Ok(super::RunResult {
+            exit_code,
+            value: super::output::NativeResult::synthesis_document(document),
+            outcome: None,
+            requirements: None,
+            sources: crate::Sources::from_sources(admitted.models),
+        });
     }
     let selection = requested.value().map_err(after_package_read)?;
     let accounting = effective_limits(
@@ -1554,16 +1565,6 @@ fn missing_name(reason: &str) -> super::RunCause {
         "missing-name",
         "/request/synthesis/declaration",
         reason,
-    )
-}
-
-/// A plan synthesis selected through a package: the planner judges the
-/// checked source's bodies, which a package does not carry, and a plan never
-/// runs through the value enumerator.
-fn plan_not_routed() -> super::RunCause {
-    not_routed(
-        "/request/synthesis/declaration",
-        "a plan synthesis needs the checked source; select it with a program, not a package",
     )
 }
 

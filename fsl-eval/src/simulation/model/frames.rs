@@ -3018,19 +3018,19 @@ impl Run<'_, '_, '_> {
             if self.walk.diagnostic_value_constructor.is_some() {
                 return Err(stop(BROKEN));
             }
-            let values = self
-                .walk
-                .system
-                .source_package()
-                .and_then(|package| {
-                    self.walk.system.finite_native_result_values(
-                        package,
-                        &self.application.declaring,
-                        &self.application.name,
-                        result_type,
-                    )
-                })
-                .ok_or_else(|| stop(BROKEN))?;
+            let system = self.walk.system;
+            let declaring = &self.application.declaring;
+            let name = &self.application.name;
+            let values = match system.source_package() {
+                Some(package) => system.finite_native_result_values(package, declaring, name, result_type),
+                None if self.walk.candidate_visitor.is_some() => {
+                    system.finite_package_result_values(declaring, name, result_type).map_err(|original| {
+                        *self.walk.plan_preparation_failure.borrow_mut() = Some(original);
+                        stop(BROKEN)
+                    })?
+                }
+                None => None,
+            }.ok_or_else(|| stop(BROKEN))?;
             let values = order_result_candidates(values, self.walk.system.typing())?;
             *self.result_order_cache.borrow_mut() =
                 Some((post_references.to_vec(), values.clone()));

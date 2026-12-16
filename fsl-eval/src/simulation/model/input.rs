@@ -768,6 +768,9 @@ pub enum PendingPackageForm {
     /// The original selected package plan term refused projection.
     #[error(transparent)]
     PlanProjection(fsl_package_read::bare_synthesis::PlanSynthesisReadFailure),
+    /// The original model and projected plan metadata disagree.
+    #[error("native plan declarations do not admit: {0:?}")]
+    PlanShape(fsl_semantics::check::PackagePlanAdmissionFailure),
     /// The retained input was rebound away from its original invocation.
     #[error("the package input does not retain its original invocation binding")]
     InvalidBinding,
@@ -1292,14 +1295,70 @@ impl<'p> PackageModelInput<'p> {
     /// original native invocation and scalar evaluation allowances.
     pub fn project_plan(
         &self,
+        declaring: &BarePackage<'_>,
         declaration: &CheckedNodeId,
         meter: &mut Meter,
     ) -> Result<fsl_package_read::BareSynthesis, PendingPackageForm> {
+        self.prepare_node_key(declaring, declaration)?;
         self.with_plan_projection("plan-synthesis", |preparation| {
-            self.package.project_plan_synthesis_with(
+            declaring.project_plan_synthesis_with(
                 declaration, self.refinement_world(), &self.timed_keys, preparation, meter,
             )
         })
+    }
+
+    /// Select the actual retained world that declares the plan's grammar.
+    pub fn plan_view(
+        &self,
+        projected: &fsl_package_read::BareSynthesis,
+    ) -> Result<&fsl_semantics::model::normalize::EffectiveView, PendingPackageForm> {
+        use fsl_semantics::check::PackagePlanAdmissionFailure as Refusal;
+        let models = self.model.normalized_models()
+            .ok_or(PendingPackageForm::PlanShape(Refusal::Malformed("missing-model-views")))?;
+        self.with_plan_projection("plan-model-selection", |preparation| {
+            self.package.plan_model_view(projected, models, preparation)
+        })?.ok_or(PendingPackageForm::PlanShape(Refusal::Malformed("plan-grammar-model")))
+    }
+
+    /// Select the plan model's native clock from this same prepared model owner.
+    pub fn plan_time_source(
+        &self,
+        synthesis: &fsl_package_read::BareSynthesis,
+    ) -> Option<&CheckedTimeSourceRef> {
+        let grammar = synthesis.grammar()?;
+        self.time_sources.iter().find(|source| {
+            self.model.direct_dense_model_context(source.model_node()).as_ref() == Some(grammar)
+        })
+    }
+
+    /// The authenticated `over` binder of this actual package policy declaration.
+    pub fn plan_policy_parameter(
+        &self,
+        declaration: &CheckedNodeId,
+    ) -> Result<NodeKey, PendingPackageForm> {
+        if !self.original_binding_valid() {
+            return Err(PendingPackageForm::InvalidBinding);
+        }
+        let clause = fsl_package_read::checked_views::temporal_subject(
+            self.package.package(), declaration,
+        ).map_err(|_| PendingPackageForm::InvalidBinding)?;
+        self.prepare_node_key(self.package, clause.over())
+    }
+
+    /// Admit source-free shape metadata on the original native preparation ledger.
+    pub fn admit_plan_shape(
+        &self,
+        projected: &fsl_package_read::BareSynthesis,
+        view: &fsl_semantics::model::normalize::EffectiveView,
+        system: &super::ModelSystem<'_>,
+        source: Option<&CheckedTimeSourceRef>,
+    ) -> Result<filament_checked::model::plan::CheckedPlan, PendingPackageForm> {
+        self.with_plan_projection("plan-shape", |preparation| {
+            self.package.admit_plan_shape(
+                projected, self.refinement_world(), view, &system.model, &self.operations,
+                &self.probabilistic, source, preparation,
+            )
+        })?.map_err(PendingPackageForm::PlanShape)
     }
 
     /// Read an actual selected operation's state postcondition with its
@@ -1323,6 +1382,9 @@ impl<'p> PackageModelInput<'p> {
         project: impl FnOnce(&mut fsl_package_read::input_preparation::InputPreparation<'_>)
             -> Result<T, fsl_package_read::bare_synthesis::PlanSynthesisReadFailure>,
     ) -> Result<T, PendingPackageForm> {
+        if !self.original_binding_valid() {
+            return Err(PendingPackageForm::InvalidBinding);
+        }
         use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
         let unavailable = || InputPreparationFailure::Codec(
             fsl_package_base::wire_id::WireGraphPreparationError::Denied,

@@ -1512,6 +1512,9 @@ pub enum NativeCandidateError {
     /// The caller's original identity projection or funding stopped.
     #[error(transparent)]
     Identity(#[from] crate::automaton::PolicyStateError),
+    /// Original package clause preparation refused before the result was read.
+    #[error(transparent)]
+    Preparation(#[from] PendingPackageForm),
 }
 
 impl From<ExpansionStop> for NativeCandidateError {
@@ -5218,6 +5221,38 @@ impl<'a> ModelSystem<'a> {
             || self
                 .finite_native_result_values(package, declaring, operation, result_type)
                 .is_some())
+    }
+
+    /// The finite result set proved by the package's actual operation-bound
+    /// postcondition. Absence means this fragment proves no completeness.
+    pub fn finite_package_result_values(
+        &self,
+        declaring: &EffectiveId,
+        operation: &str,
+        result_type: &ValueType,
+    ) -> Result<Option<Vec<Value>>, PendingPackageForm> {
+        use crate::value::plan_nodes::ReaderNode;
+        let Some(input) = self.input.package_owner() else {
+            return Ok(None);
+        };
+        for entry in input.state_clauses() {
+            if entry.observation != Observation::Post
+                || !entry.operation.as_ref().is_some_and(|(owner, name)| {
+                    owner == declaring && name == operation
+                })
+            {
+                continue;
+            }
+            let projected = input.project_plan_postcondition(entry, &mut self.evaluation_meter())?;
+            let Some((_, result_slot)) = projected.parameters().iter().find(|(name, _)| name == "result") else {
+                continue;
+            };
+            let root = ReaderNode::root(projected.projection());
+            if let Some(values) = frames::finite_result_conjunct(root, *result_slot, result_type) {
+                return Ok(Some(values));
+            }
+        }
+        Ok(None)
     }
 
     /// Pull only the first member through the ORIGINAL initial generator.

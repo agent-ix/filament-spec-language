@@ -64,6 +64,7 @@ pub use fsl_package_read::analysis_view::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare_synthesis::{
+    PlanSynthesisReadFailure,
     is_plan_synthesis, BareSynthesis, BareSynthesisObjective,
 };
 #[cfg(feature = "std")]

@@ -2136,7 +2136,9 @@ impl ValueInvariantsBatchFailure {
             Pending::MultipleTimedPostconditions { .. } => {
                 ReplayPendingPackageFormKind::MultipleTimedPostconditions
             }
-            Pending::World(_) => ReplayPendingPackageFormKind::World,
+            Pending::World(_) | Pending::PlanProjection(_) | Pending::PlanShape(_) => {
+                ReplayPendingPackageFormKind::World
+            }
             Pending::Model(_) => ReplayPendingPackageFormKind::Model,
             Pending::Operations(_) => ReplayPendingPackageFormKind::Operations,
             Pending::SourceModel(_) => ReplayPendingPackageFormKind::SourceModel,

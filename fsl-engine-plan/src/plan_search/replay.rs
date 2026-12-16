@@ -231,6 +231,9 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                 distribution::AdvanceError::Invocation(original) => {
                     PlanSearchError::rule_stopped(original.into())
                 }
+                distribution::AdvanceError::Preparation(original) => {
+                    PlanSearchError::PackageInput(Box::new(original))
+                }
                 distribution::AdvanceError::RetainedNativeEvaluation(original) => {
                     PlanSearchError::RetainedNativeEvaluation(original)
                 }
@@ -258,6 +261,9 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                     }
                     distribution::AdvanceError::Invocation(original) => {
                         PlanSearchError::rule_stopped(original.into())
+                    }
+                    distribution::AdvanceError::Preparation(original) => {
+                        PlanSearchError::PackageInput(Box::new(original))
                     }
                     distribution::AdvanceError::RetainedNativeEvaluation(original) => {
                         PlanSearchError::RetainedNativeEvaluation(original)
@@ -544,6 +550,9 @@ fn selected_outcome<R, O: PlanOperations<R>>(
         ),
         None => system.visit_plan_candidates(state, operations, None, &mut visitor),
     }.map_err(|original| match original {
+        fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
+            PlanSearchError::PackageInput(Box::new(original))
+        }
         fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
             PlanSearchError::rule_stopped(original.into())
         }

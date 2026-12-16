@@ -9,7 +9,13 @@ use super::{GuardedStep, ModelSimState, PlaceConstraint, TimedState, TimedStop, 
 use crate::automaton::joint_clock::{restrict_clock, JointClockZone};
 use crate::automaton::{subtract_policy_times, AutomatonError, PolicyStateError};
 
-type Reset<'a> = (usize, &'a Rational);
+#[derive(Clone, Copy)]
+enum Offset {
+    Initial(usize),
+    Reset { part: usize, offset: usize },
+}
+
+type Reset = (usize, Offset);
 
 /// An original stop while constructing or reading a native plan region.
 #[derive(Debug, thiserror::Error)]
@@ -61,32 +67,33 @@ where
     }
     let mut stages = Vec::new();
     owner.reserve(&mut stages, invocations.len())?;
-    // Derive native guards and layout effects exactly once per original move
-    // in the word, before using any of its alternative clock constraints.
-    for (index, (call, receiver, arguments)) in invocations.enumerate() {
-        owner.visit()?;
-        let before = &states[index];
-        let post = &states[index + 1];
-        let moves = timed.guarded_steps_for_candidate(before, call, receiver, arguments, post)?;
-        let invariants = timed.invariants(before)?;
-        let urgent = timed.is_urgent(before)?;
-        let following = timed.invariants(post)?;
-        stages.push((moves, invariants, urgent, following));
-    }
-
     let mut roots = Vec::new();
     owner.reserve(&mut roots, initial.clocks().values().len())?;
-    roots.extend(initial.clocks().values().iter().map(|offset| (0, offset)));
+    roots.extend((0..initial.clocks().values().len()).map(|index| (0, Offset::Initial(index))));
     let mut cells = Vec::new();
     owner.reserve(&mut cells, 1)?;
     cells.push((zone, roots));
     let zero = Rational::from_integer(Integer::zero());
-    for (index, (moves, invariants, urgent, following)) in stages.iter().enumerate() {
+    for (index, (call, receiver, arguments)) in invocations.enumerate() {
+        if cells.is_empty() {
+            return Ok(());
+        }
+        owner.visit()?;
+        let before = &states[index];
+        let post = &states[index + 1];
+        let moves = timed.guarded_steps_for_candidate(before, call, receiver, arguments, post)?;
+        if moves.is_empty() {
+            return Ok(());
+        }
+        let invariants = timed.invariants(before)?;
+        let urgent = timed.is_urgent(before)?;
+        let following = timed.invariants(post)?;
+        stages.push(moves);
         let mut next = Vec::new();
         let position = index + 1;
         for (zone, resets) in cells {
             owner.visit()?;
-            let comparison = if *urgent {
+            let comparison = if urgent {
                 ClockOp::Equal
             } else {
                 ClockOp::GreaterOrEqual
@@ -96,21 +103,21 @@ where
                 continue;
             };
             let Some(domain) =
-                restrict_native(timed, owner, domain, position, &resets, invariants)?
+                restrict_native(timed, owner, domain, position, &resets, &invariants, initial, &stages)?
             else {
                 continue;
             };
-            for step in moves {
+            for (alternative, step) in stages[index].iter().enumerate() {
                 for part in step.parts() {
                     let domain = owner.copy_zone(&domain)?;
                     let Some(before) =
-                        restrict_native(timed, owner, domain, position, &resets, part)?
+                        restrict_native(timed, owner, domain, position, &resets, part, initial, &stages)?
                     else {
                         continue;
                     };
-                    let post = reset(owner, &resets, step, position)?;
+                    let post = reset(owner, &resets, step, position, alternative)?;
                     let Some(after) =
-                        restrict_native(timed, owner, before, position, &post, following)?
+                        restrict_native(timed, owner, before, position, &post, &following, initial, &stages)?
                     else {
                         continue;
                     };
@@ -132,8 +139,10 @@ fn restrict_native<Z>(
     owner: &mut Z,
     mut zone: Z::Zone,
     position: usize,
-    resets: &[Reset<'_>],
+    resets: &[Reset],
     constraints: &[PlaceConstraint],
+    initial: &TimedState,
+    stages: &[Vec<GuardedStep>],
 ) -> Result<Option<Z::Zone>, Z::Stop>
 where
     Z: JointClockZone,
@@ -146,6 +155,15 @@ where
             .ok_or(AutomatonError::Invariant {
                 invariant: "original-timed-constraint-has-a-live-clock",
             })?;
+        let offset = match offset {
+            Offset::Initial(index) => initial.clocks().values().get(index),
+            Offset::Reset { part, offset } => stages.get(since - 1)
+                .and_then(|moves| moves.get(part))
+                .and_then(|move_| move_.resets().get(offset))
+                .map(|(_, value)| value),
+        }.ok_or(AutomatonError::Invariant {
+            invariant: "original-timed-constraint-retains-its-clock-offset",
+        })?;
         let bound = subtract_policy_times(timed.system(), constraint.bound(), offset)?;
         let Some(next) = restrict_clock(owner, &zone, position, since, constraint.op(), &bound)?
         else {
@@ -156,12 +174,13 @@ where
     Ok(Some(zone))
 }
 
-fn reset<'a, Z: JointClockZone>(
+fn reset<Z: JointClockZone>(
     owner: &mut Z,
-    before: &[Reset<'a>],
-    move_: &'a GuardedStep,
+    before: &[Reset],
+    move_: &GuardedStep,
     position: usize,
-) -> Result<Vec<Reset<'a>>, Z::Stop> {
+    part: usize,
+) -> Result<Vec<Reset>, Z::Stop> {
     let mut after = Vec::new();
     owner.reserve(&mut after, before.len())?;
     after.extend_from_slice(before);
@@ -172,9 +191,9 @@ fn reset<'a, Z: JointClockZone>(
         owner.visit()?;
         *after.get_mut(to).ok_or_else(bad)? = *before.get(from).ok_or_else(bad)?;
     }
-    for (index, offset) in move_.resets() {
+    for (offset, (index, _)) in move_.resets().iter().enumerate() {
         owner.visit()?;
-        *after.get_mut(*index).ok_or_else(bad)? = (position, offset);
+        *after.get_mut(*index).ok_or_else(bad)? = (position, Offset::Reset { part, offset });
     }
     Ok(after)
 }
