@@ -1634,6 +1634,13 @@ fn a_reset_below_two_collections_holds_a_slot_per_level() {
 #[test]
 #[trace("TC-3045", "FR-230-AC-69")]
 fn selected_clock_guards_keep_each_slot_presence_proof() {
+    fn literal_slot<'w>(wire: &'w Value, slot: &Value) -> &'w str {
+        let literal = target(wire, slot);
+        assert_eq!(literal["node_tag"], "value");
+        assert_eq!(literal["semantic_form"], "literal");
+        assert_eq!(literal["body"]["value_kind"], "integer");
+        literal["body"]["value"].as_str().expect("an integer slot")
+    }
     let document = nested_timer_document();
     let pre = |body: &str| {
         format!("pre G using v on Config::ConfigVersion::attemptUpdate {{ {body} }}\n")
@@ -1649,9 +1656,21 @@ fn selected_clock_guards_keep_each_slot_presence_proof() {
         let emission = emit_checked(&CheckedPackage::link(checked.expect("slot presence is proved")))
             .expect("the guard emits");
         let wire = wire(&emission);
-        let [_guard] = timed(&wire, "clock_guard")[..] else {
+        let [guard] = timed(&wire, "clock_guard")[..] else {
             panic!("one guard");
         };
+        let [part] = member(&guard["body"], "parts")["members"]
+            .as_array()
+            .expect("guard parts")
+            .as_slice()
+        else {
+            panic!("one guard part");
+        };
+        assert!(part["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["name"] != "binders"));
         let [constraint] = timed(&wire, "clock_constraint")[..] else {
             panic!("one positional constraint");
         };
@@ -1660,10 +1679,7 @@ fn selected_clock_guards_keep_each_slot_presence_proof() {
             .expect("literal slots");
         let actual: Vec<_> = slots
             .iter()
-            .map(|slot| {
-                assert_eq!(slot["term"], "literal");
-                slot["value"].as_str().expect("an integer literal")
-            })
+            .map(|slot| literal_slot(&wire, slot))
             .collect();
         assert_eq!(actual, expected_slots);
         read_presence_package(&document, emission.package().bytes(), &wire)
@@ -1697,8 +1713,7 @@ fn selected_clock_guards_keep_each_slot_presence_proof() {
     else {
         panic!("one literal slot");
     };
-    assert_eq!(slot["term"], "literal");
-    assert_eq!(slot["value"], "0");
+    assert_eq!(literal_slot(&wire, slot), "0");
     read_presence_package(&document, emission.package().bytes(), &wire)
         .expect("the positional invariant is strictly admitted");
 

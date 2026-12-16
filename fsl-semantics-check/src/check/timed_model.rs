@@ -932,6 +932,26 @@ impl Clocks<'_> {
             .map(|at| (ClockId::from_index(at), slots))
     }
 
+    /// A literal positional clock read whose slot presence can be justified
+    /// by collection size. A map key needs evidence for that key itself.
+    #[implements("FR-230-AC-69")]
+    fn positional_read(
+        &self,
+        form: &ExpressionForm,
+        id: ExprId,
+        context: &EffectiveId,
+    ) -> Option<(ClockId, Vec<SlotTerm>)> {
+        let (clock, slots) = self.selected(form, id, context)?;
+        self.fields[clock.index()]
+            .path
+            .iter()
+            .all(|step| match step {
+                ClockPlaceStep::Slot(shape) => shape.ordered() && !shape.is_map(),
+                _ => true,
+            })
+            .then_some((clock, slots))
+    }
+
     /// The `Option<Clock>` place the path `self.v` names at `id` of `form`,
     /// for a clause about `context`: the option, read by `present`, written
     /// by a reset or `absent` (FR-230 "Presence bit").
@@ -2478,11 +2498,11 @@ fn clock_atom(
     };
     let span = located.span(id);
     let selected = clocks
-        .selected(located.form, *left, context)
+        .positional_read(located.form, *left, context)
         .map(|(clock, slots)| (clock, slots, op, *right))
         .or_else(|| {
             clocks
-                .selected(located.form, *right, context)
+                .positional_read(located.form, *right, context)
                 .map(|(clock, slots)| (clock, slots, clock_op_mirrored(op), *left))
         });
     if let Some((clock, slots, op, constant)) = selected {
@@ -3769,7 +3789,7 @@ fn unchecked_selector(
                 continue;
             }
             for operand in [*left, *right] {
-                if clocks.selected(form, operand, context).is_some() {
+                if clocks.positional_read(form, operand, context).is_some() {
                     permit_path(operand);
                 }
             }
@@ -4017,7 +4037,7 @@ fn time_invariant(
             fsl_forms::TimeInvariantBoundForm::Clock(bound) => {
                 let root = bound.clock.expression.root_id();
                 let (clock, slots) = if let Some((clock, slots)) =
-                    clocks.selected(&bound.clock, root, context)
+                    clocks.positional_read(&bound.clock, root, context)
                 {
                     (clock, proved_read_slots(&form.guard, &slots).map_err(timed)?)
                 } else {

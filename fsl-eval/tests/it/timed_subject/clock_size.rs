@@ -305,14 +305,18 @@ fn clock_shell() -> Json {
 }
 
 #[test]
-#[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+#[trace("FR-230-AC-67", "FR-230-AC-69", "FSpec-FR-772-AC-4")]
 fn clock_size_reads_the_selected_record_shape_on_source_and_strict_package() {
+    let body = guards("size(self.ts[0].ys)", "size(self.ts) >= 1 and ").replace(
+        "size(self.ts[0].ys) = 2",
+        "size(self.ts[0].ys) = 2 and self.ts[0].ys[1] <= 1 ms",
+    );
     let mut keys = BTreeSet::new();
     for count in 0..=2 {
         let world = world_holding(
             nested_document(),
             "",
-            &guards("size(self.ts[0].ys)", "size(self.ts) >= 1 and "),
+            &body,
             json!({"t": timer(0, None), "ts": {"sequence": [timer(1, Some(count))]}}),
         );
         let key = with_routes(&world, true, |system, budget, cancel| {

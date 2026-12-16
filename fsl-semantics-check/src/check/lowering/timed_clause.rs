@@ -642,7 +642,16 @@ impl Lowering<'_> {
                 })
                 .collect::<Result<Vec<_>, _>>()?
         } else {
-            Vec::new()
+            constraint
+                .slots()
+                .iter()
+                .map(|slot| match slot {
+                    ClockSlotRef::Held(index) => self.slot_literal_node(*index, location),
+                    ClockSlotRef::Family => {
+                        Err(super::fault(location, KeyFault::UnkeyableRequirements))
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?
         };
         Ok(ConstraintNodes {
             target: ConstraintTargetNodes::Place {
