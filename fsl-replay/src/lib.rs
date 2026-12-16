@@ -126,18 +126,32 @@
 //! let _ = TerminalRecord::new(RequestIndex::new(0), TerminalValue::Refuted);
 //! ```
 //!
-//! A replay result supplies the evidence required by the constructor.
+//! A caller-produced replay result cannot construct a native terminal record.
 //!
-//! ```no_run
+//! ```compile_fail,E0599
 //! use fsl_foundation::BackendId;
 //! use fsl_replay::{ReplayResult, RequestIndex, TerminalRecord};
+//! use ix_trace_rs::trace;
 //!
-//! # let replay: ReplayResult = unimplemented!();
-//! let _ = TerminalRecord::new(
-//!     RequestIndex::new(0),
-//!     BackendId::new("backend"),
-//!     replay,
-//! );
+//! #[trace("FR-289-AC-3")]
+//! fn supplied(replay: ReplayResult) {
+//!     let _ = TerminalRecord::new(
+//!         RequestIndex::new(0), BackendId::new("backend"), replay,
+//!     );
+//! }
+//! ```
+//!
+//! The request-data entry performs the original replay before settlement.
+//!
+//! ```
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{ReplayJob, RequestIndex, TerminalRecord};
+//! use fsl_replay::settle::plugin_counterexample_record;
+//! use ix_trace_rs::trace;
+//! #[trace("FR-289-AC-3", "FR-289-AC-4")]
+//! fn replay_original(job: ReplayJob<'_>) -> TerminalRecord {
+//!     plugin_counterexample_record(RequestIndex::new(0), BackendId::new("backend"), job)
+//! }
 //! ```
 //!
 //! A successful proof likewise requires a producing backend.  There is no
