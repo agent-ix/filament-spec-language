@@ -199,7 +199,10 @@ fn owned_protocol_step_charges_remaining_members_after_transition_removal() {
     );
 
     result.expect("valid owned protocol step");
-    assert_eq!(last_work_charge.get(), 36);
+    // After removing the transition and checking the optional send record,
+    // the remaining `post_state` member receives the later 17 * depth charge
+    // (depth 3 for a one-member map). The earlier 12 * depth charge is 36.
+    assert_eq!(last_work_charge.get(), 51);
 }
 
 #[trace("FR-895-AC-57")]
