@@ -62,13 +62,13 @@ const MODEL_ID: &str = "acme/orders";
 const WIDGET: &str = "ix://acme/orders/Widget";
 const WIDGETS: &str = "ix://acme/orders/widgets";
 
-fn checked(packages: &ModelPackageInput) -> CheckedPackage {
+fn checked(source: &str, packages: &ModelPackageInput) -> CheckedPackage {
     let context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-2509"),
         "unit.native",
-        SOURCE_WITH_PLAN.as_bytes(),
+        source.as_bytes(),
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("same real plan source parses");
@@ -114,6 +114,27 @@ fn widget_documents() -> (ModelDocuments, DocumentRef) {
         "origin": {"generated": {"generatorIdentity": WIDGETS,
             "generatorVersion": "1.0.0", "inputIdentities": [WIDGETS]}},
     }]);
+    let widget = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == WIDGET)
+        .expect("the selected model declares Widget");
+    widget["operations"].as_array_mut().unwrap().push(json!({
+        "identity": "ix://acme/orders/Widget/inspect", "name": "inspect",
+        "params": [{
+            "identity": "ix://acme/orders/Widget/inspect/candidate", "name": "candidate",
+            "typeRef": "ix://filament/native/Integer", "presence": "required",
+            "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": {"generated": {"generatorIdentity": "ix://acme/orders/Widget/inspect",
+                "generatorVersion": "1.0.0", "inputIdentities": [WIDGET]}},
+        }],
+        "pre": [], "post": [],
+        "origin": {"source": {"sourceIdentity": "ix://acme/orders/spec", "path": "spec.fspec",
+            "startLine": 1, "startColumn": 1}},
+        "frame": {"modifies": [], "creates": [], "deletes": []},
+    }));
     let mut documents = ModelDocuments::new(serde_json::to_vec(&model).unwrap());
     let initial = documents.write(
         "widget-start",
@@ -201,7 +222,14 @@ fn assert_unknown_claim_refusal(failure: StageFailure<PlanRefusal>) {
 #[trace("FR-753-AC-5")]
 fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     let (documents, initial) = widget_documents();
-    let package = checked(&documents.packages);
+    // The operation supplies a real unbounded argument root. Its guard keeps
+    // the admitted Widget's positive-code state terminal.
+    let source = SOURCE_WITH_PLAN.replacen(
+        "profile p =",
+        "profile v = \"filament.value.complete/v1\";\nprofile p =",
+        1,
+    ) + "pre DisabledInspect using v on Config::Widget::inspect { false }\n";
+    let package = checked(&source, &documents.packages);
     let plans = emit_verification_plans(&package).expect("checked plan emits");
     let bytes = fsl_package::write_verification_plan(&plans[0]).expect("emitted plan writes");
     let plan = read_verification_plan(&package, &bytes).expect("emitted plan reads");
@@ -218,10 +246,9 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
             keys: vec!["widget".to_owned()],
         }],
     });
-    inputs.provision.insert(
-        package.checker_record().source(),
-        SOURCE_WITH_PLAN.as_bytes().to_vec(),
-    );
+    inputs
+        .provision
+        .insert(package.checker_record().source(), source.into_bytes());
     let negotiate = SingleCandidate::default();
     inputs.max_trace_length = None;
     inputs.max_value_bits = None;
@@ -298,6 +325,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     assert_eq!(record.max_cases, 500);
     assert_eq!(record.seed, 7);
     assert_eq!(record.max_trace_length, 8);
+    assert_eq!(record.max_value_bits, Some(8));
     assert!(record.counts.passing > 0);
     assert_eq!(timely_step.status, PlanStatus::Blocked);
     assert_eq!(timely_step.blocked_by.as_deref(), Some("safe"));
@@ -313,7 +341,7 @@ fn native_read_then_execute_refuses_shallow_and_deep_unknown_claims_before_dispa
         .spawn(|| {
             let packages =
                 fsl_model_intake::package_input([MODEL]).expect("the actual selected model admits");
-            let package = checked(&packages);
+            let package = checked(SOURCE_WITH_PLAN, &packages);
             let snapshots = DocumentProvision::new();
             let engines = Engines::fsl().expect("real engine registry admits");
             let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
