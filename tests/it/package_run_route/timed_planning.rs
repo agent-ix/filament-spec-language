@@ -495,6 +495,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
         },
     };
     let subject = checked_subject(&request, Vec::new()).unwrap();
+    check_package_plan_replay_custody(&request);
     let check = |package, declaration, policies| {
         let ledger = PlanLedger::from_original_meter(
             filament_exact::Meter::new(scalar).with_cancel(cancel.clone()),
@@ -1184,4 +1185,173 @@ fn directly_check_excluded_policy(directory: &std::path::Path, unit: &str, lengt
             }
         }
     }
+}
+
+#[test]
+#[trace("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
+fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::RunRequest;
+
+    const MODEL: &str = r#"language "ix:native" edition "1-draft";
+        domain "test/plan-time";
+        object Machine {
+            done: Boolean;
+            mark: Int[0,2];
+            operation advance() modifies self.mark {
+                pre Enabled { self.mark < 2 };
+                post Advanced { self.mark = pre(self.mark) + 1 };
+            }
+        }
+        population machines: Machine;
+    "#;
+    const UNIT: &str = r#"language "ix:native" edition "1-draft";
+        profile v = "filament.value.complete/v1";
+        model M = "test/plan-time";
+        type Lengths = Int[1,2];
+        synthesis Reach using v grammar M::Machine domain Lengths satisfies { Reach.final.mark >= 1 };
+    "#;
+    const WORK: u64 = 100_000;
+    // Admit the first invocation, its goal and its objective. The second
+    // invocation requires another search charge after the winner is stored.
+    const AFTER_BEST: u64 = 3;
+    const FULL_SEARCH: u64 = 100;
+
+    let (directory, _, models, _) = timed_plan_request(MODEL, "holds(c.done)", "on origin", 1);
+    let path = directory.path().join("request.json");
+    std::fs::write(directory.path().join("unit.native"), UNIT).unwrap();
+    let mut source_plan = None;
+    for package in [false, true] {
+        let input = if package {
+            compile(directory.path(), UNIT, json!({"models": models}));
+            assert!(!directory.path().join("unit.native").exists());
+            json!({"package": {"directory": "handoff"}})
+        } else {
+            json!({"program": {"source": source("unit.native")}})
+        };
+        let run = |search_work, accounting_work, cancel: &Cancel| {
+            let mut request = json!({
+                "models": models,
+                "synthesis": {
+                    "declaration": "Reach", "initial": "initial.json",
+                    "limits": {"max_work": search_work},
+                    "accounting": {"work_units": accounting_work},
+                    "i2": {"work_units": 100_000_000_u64},
+                },
+            });
+            request.as_object_mut().unwrap().extend(input.as_object().unwrap().clone());
+            std::fs::write(&path, json!({"format": "native-run/1", "request": request}).to_string()).unwrap();
+            match fsl_command::command::run(&RunRequest {
+                cancel: Some(cancel),
+                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+            }) {
+                Ok(result) => (result.exit_code, serde_json::from_str(&result.value.to_string()).unwrap()),
+                Err(error) => (error.category().exit_code(), error.value().unwrap()),
+            }
+        };
+        let (exit, full) = run(FULL_SEARCH, WORK, &Cancel::new());
+        assert_eq!(exit, 0, "{full}");
+        let full = &full["synthesis"];
+        let plan = &full["plan"];
+        assert_eq!(full["certificate"]["outcome"], "accepted", "{full}");
+        assert_eq!(plan["length"], 1, "{full}");
+        assert_eq!(plan["steps"][0]["operation"], "advance", "{full}");
+        if let Some(source) = &source_plan {
+            assert_eq!(plan, source);
+        } else {
+            source_plan = Some(plan.clone());
+        }
+        let assert_best = |(exit, document): (u8, Value), cause: Value| {
+            let outcome = &document["synthesis"];
+            assert_eq!(exit, 22, "package {package}: {document}");
+            assert_eq!(outcome["status"], "incomplete", "{outcome}");
+            assert_eq!(outcome["plan"], *plan, "{outcome}");
+            assert_eq!(outcome["replay"], json!({"outcome": "reproduced", "steps": 1}), "{outcome}");
+            assert_eq!(outcome["certification"], "uncertified", "{outcome}");
+            assert!(outcome["certificate"].is_null(), "{outcome}");
+            assert_eq!(outcome["cause"], cause, "{outcome}");
+        };
+        let search_cutoff = json!({
+            "type": "limit-reached", "limit": "max_work",
+            "setting": "plan_search.max_work", "value": AFTER_BEST,
+        });
+        let probe = Cancel::new();
+        let _count = probe.count_charges();
+        assert_best(run(AFTER_BEST, WORK, &probe), search_cutoff.clone());
+        let final_poll = probe.charges();
+        assert!(final_poll > 1);
+
+        for (cause, source) in [(CancelCause::Requested, "requested"), (CancelCause::Deadline, "deadline")] {
+            let saved = Arc::new(OnceLock::<Cancel>::new());
+            let handle = Arc::downgrade(&saved);
+            let seen = AtomicU32::new(0);
+            let cancel = Cancel::observing(move || {
+                if seen.fetch_add(1, Ordering::Relaxed) + 1 == final_poll {
+                    handle.upgrade().unwrap().get().unwrap().cancel(cause);
+                }
+            });
+            saved.set(cancel.clone()).unwrap();
+            assert_best(run(AFTER_BEST, WORK, &cancel), json!({"type": "cancelled", "source": source}));
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
+
+        // Measure the smallest original scalar grant that reaches the
+        // known post-best search cutoff. Move only the separate search cap
+        // so the next native scalar charge becomes the first denial.
+        let (mut below, mut exact) = (0, WORK);
+        while below + 1 < exact {
+            let middle = below + (exact - below) / 2;
+            let (exit, document) = run(AFTER_BEST, middle, &Cancel::new());
+            if exit == 22 && document["synthesis"]["cause"] == search_cutoff {
+                exact = middle;
+            } else {
+                below = middle;
+            }
+        }
+        assert_best(run(AFTER_BEST, exact, &Cancel::new()), search_cutoff);
+        assert_best(run(FULL_SEARCH, exact, &Cancel::new()), json!({
+            "type": "limit-reached", "limit": "work_units",
+            "setting": "accounting.work_units", "value": exact,
+        }));
+    }
+}
+
+fn check_package_plan_replay_custody(request: &fsl_eval::simulation::model::ModelSimulationRequest<'_>) {
+    use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter};
+    use fsl_eval::simulation::model::{plan_ledger::PlanLedger, ExpansionLimits, ModelSystem};
+    use fsl_foundation::budget::DiagnosticBudget;
+
+    let search = Cancel::new();
+    let limits = request.limits.meter;
+    let ledger = PlanLedger::from_original_meter(Meter::new(limits).with_cancel(search.clone()));
+    let system = ModelSystem::over_plan_model(request.clone(), "test/plan-time", &ledger, &search).unwrap();
+    let work = || Charge::new(ChargePoint::ModelCandidate).work(Integer::one());
+    ledger.meter().charge(work()).unwrap();
+    let prior = ledger.meter().consumed(LimitKind::WorkUnits);
+    search.cancel(CancelCause::Deadline);
+    assert!(ledger.meter().charge(work()).is_err());
+    {
+        let _replay = system.begin_package_plan_replay().expect("ordinary package replay owns a separate allowance");
+        assert_eq!(*ledger.meter().limits(), limits);
+        assert_eq!(ledger.meter().consumed(LimitKind::WorkUnits), 0);
+        assert_eq!(system.plan_cancel_cause(), None);
+        ledger.meter().charge(work()).unwrap();
+    }
+    assert_eq!(system.plan_cancel_cause(), Some(CancelCause::Deadline));
+    assert_eq!(ledger.meter().consumed(LimitKind::WorkUnits), prior);
+    assert_eq!(ledger.meter().cancel().and_then(Cancel::tripped), Some(CancelCause::Deadline));
+
+    let diagnostic_request = Cancel::new();
+    let grant = DiagnosticBudget::new(1 << 20, limits, &diagnostic_request);
+    let diagnostic = system.for_diagnostics(&grant, ExpansionLimits { max_candidates: 0 });
+    diagnostic.evaluation_meter().charge(work()).unwrap();
+    assert!(diagnostic.begin_package_plan_replay().is_none());
+    diagnostic.evaluation_meter().charge(work()).unwrap();
+    assert_eq!(grant.meter().consumed(LimitKind::WorkUnits), 2);
+    diagnostic_request.cancel(CancelCause::Requested);
+    assert!(diagnostic.evaluation_meter().charge(work()).is_err());
+    assert_eq!(grant.cancellation_cause(), Some(CancelCause::Requested));
 }
