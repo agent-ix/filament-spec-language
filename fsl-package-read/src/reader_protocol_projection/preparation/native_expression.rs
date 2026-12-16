@@ -618,19 +618,21 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
                         }
                     }
                     let mut at = 0;
-                    while at < found.len() {
+                    while let Some(current) = found.get(at) {
                         budget
                             .work(1)
                             .map_err(|_| WireGraphPreparationError::Denied)?;
-                        match super::compare_node_ids(&found[at].node_id, &node.node_id, budget)? {
+                        match super::compare_node_ids(&current.node_id, &node.node_id, budget)? {
                             std::cmp::Ordering::Equal => return Ok(()),
                             std::cmp::Ordering::Greater => break,
-                            std::cmp::Ordering::Less => at += 1,
+                            std::cmp::Ordering::Less => {
+                                at = at.checked_add(1).ok_or(WireGraphPreparationError::SizeOverflow)?;
+                            }
                         }
                     }
                     budget
                         .work(
-                            u64::try_from(found.len() - at)
+                            u64::try_from(found.len().saturating_sub(at))
                                 .map_err(|_| WireGraphPreparationError::SizeOverflow)?,
                         )
                         .map_err(|_| WireGraphPreparationError::Denied)?;

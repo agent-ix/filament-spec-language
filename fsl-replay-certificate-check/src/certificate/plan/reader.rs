@@ -748,7 +748,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 frontier.push(state);
             }
         }
-        for (step, post) in prefix.steps.iter().zip(&prefix.states[1..]) {
+        for (step, post) in prefix.steps.iter().zip(prefix.states.iter().skip(1)) {
             if frontier.is_empty() {
                 break;
             }

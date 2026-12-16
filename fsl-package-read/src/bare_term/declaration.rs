@@ -7,14 +7,16 @@ use ix_trace_rs::implements;
 /// The rank of `node`'s first `claim` occurrence among every `claim`
 /// occurrence of the nodes of `form` in the same source, by the start of
 /// their source-map regions: the node's declaration index in source order.
+///
+/// # Errors
+/// The original declaration rank is outside the supported index range.
 #[implements("FR-226-AC-13")]
 pub(crate) fn declaration_index(
     package: &filament_contract_model::CheckedPackageV2,
     node: &CheckedNodeId,
     form: &str,
-) -> Option<usize> {
+) -> Result<Option<usize>, crate::wire_id::WireGraphPreparationError> {
     declaration_index_using(package, node, form, None)
-        .unwrap_or_else(|_| unreachable!("ordinary declaration ranking has no admission owner"))
 }
 
 /// Rank the same original claim occurrences without copying their identities.

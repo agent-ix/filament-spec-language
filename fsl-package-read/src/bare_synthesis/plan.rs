@@ -33,10 +33,10 @@ pub enum PlanSynthesisReadFailure {
     #[error(transparent)]
     Input(crate::input_preparation::InputPreparationFailure),
     /// Original world or native expression projection refusal.
-    #[error("native plan projection refused: {0:?}")]
+    #[error("native plan projection refused")]
     Projection(BareProtocolPreparationError),
     /// Original S3 shape, world or field-product refusal.
-    #[error("native plan shape refused: {0:?}")]
+    #[error("native plan shape refused: {site}", site = .0.site())]
     Shape(fsl_semantics::check::PackagePlanAdmissionFailure),
 }
 
@@ -322,7 +322,6 @@ impl BarePackage<'_> {
                 }
             }
             let grammar = grammar.ok_or_else(malformed)?;
-            let grammar_node = caller.key(graph, grammar_id)?;
             let candidate_id = admission
                 .group(&node.body, "candidate")?
                 .and_then(reference)
@@ -437,7 +436,6 @@ impl BarePackage<'_> {
                 objective,
                 plan_type: Some(candidate_type),
                 grammar: Some(grammar),
-                grammar_node: Some(grammar_node),
                 population_bounds,
                 owner: self.owner(),
             })
@@ -478,14 +476,14 @@ fn read_plan_population_bounds(
         return Err(malformed());
     };
     let package = bare.package();
-    let mut pairs = members.chunks_exact(2);
-    if !pairs.remainder().is_empty() {
+    let (pairs, remainder) = members.as_chunks::<2>();
+    if !remainder.is_empty() {
         return Err(malformed());
     }
-    for (index, pair) in pairs.by_ref().enumerate() {
+    for (index, [declared, domain]) in pairs.iter().enumerate() {
         admission.work(1)?;
-        let declared = reference(&pair[0]).ok_or_else(&malformed)?;
-        let domain = reference(&pair[1]).ok_or_else(&malformed)?;
+        let declared = reference(declared).ok_or_else(&malformed)?;
+        let domain = reference(domain).ok_or_else(&malformed)?;
         if caller.node_kind(package, declared)?
             != Some(CheckedNodeKind::Relation(RelationForm::Population))
             || caller.node_kind(package, domain)?
@@ -493,8 +491,8 @@ fn read_plan_population_bounds(
         {
             return Err(malformed());
         }
-        for previous in members[..index * 2].chunks_exact(2) {
-            let previous = reference(&previous[0]).ok_or_else(&malformed)?;
+        for [previous, _] in pairs.iter().take(index) {
+            let previous = reference(previous).ok_or_else(&malformed)?;
             if caller.compare_ids(previous, declared)?.is_eq() {
                 return Err(malformed());
             }

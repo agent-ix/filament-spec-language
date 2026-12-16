@@ -5,24 +5,31 @@ use super::{package_read_limit_details, recording_read_code, RunCause, RunError}
 use fsl_foundation::Code;
 use ix_trace_rs::implements;
 
+#[implements("FR-1012-AC-19")]
+pub(super) fn plan_predicate_catalog(
+    original: &fsl_eval::simulation::model::SharedClauseOutcome,
+) -> filament_semantic_value::catalog::CatalogCode {
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_eval::simulation::model::ClauseOutcome;
+    match &**original {
+        ClauseOutcome::KernelRefused(refusal) => refusal.code().zip(refusal.cause()).map_or(
+            CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+            |(code, cause)| CatalogCode::new(code, cause),
+        ),
+        ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => *code,
+        _ => CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+    }
+}
+
 impl RunCause {
     #[implements("FR-1012-AC-19")]
     pub(super) fn plan_timed_predicate_catalog(
         &self,
     ) -> Option<filament_semantic_value::catalog::CatalogCode> {
-        use filament_semantic_value::catalog::CatalogCode;
-        use fsl_eval::simulation::model::ClauseOutcome;
         let Self::PlanTimedPredicate(original) = self else {
             return None;
         };
-        Some(match &**original {
-            ClauseOutcome::KernelRefused(refusal) => refusal.code().zip(refusal.cause()).map_or(
-                CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                |(code, cause)| CatalogCode::new(code, cause),
-            ),
-            ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => *code,
-            _ => CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-        })
+        Some(plan_predicate_catalog(original))
     }
 
     #[implements("FR-1012-AC-19")]
@@ -338,7 +345,10 @@ impl RunError {
                 let code = self
                     .cause
                     .plan_timed_predicate_catalog()
-                    .expect("typed timed predicate");
+                    .unwrap_or(filament_semantic_value::catalog::CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    ));
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(code.cause()),
@@ -350,14 +360,28 @@ impl RunError {
                 ])
             }
             RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => {
-                let code = self
-                    .cause
-                    .plan_transition_catalog()
-                    .expect("typed transition refusal");
-                let details = self
-                    .cause
-                    .plan_transition_details()
-                    .expect("typed fields fit native wire");
+                let code = self.cause.plan_transition_catalog().unwrap_or(
+                    filament_semantic_value::catalog::CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    ),
+                );
+                let details = match self.cause.plan_transition_details() {
+                    Ok(details) => details,
+                    Err(cause) => {
+                        return OutcomeDocument::new(
+                            operation,
+                            None,
+                            filament_semantic_value::catalog::Category::InternalFailure,
+                        )
+                        .with_diagnostics(vec![OutcomeDiagnostic::new(
+                            Some("established-invariant-broken"),
+                            Code::RuntimeInvariant.as_str(),
+                            None,
+                            cause.to_string(),
+                        )]);
+                    }
+                };
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(code.cause()),

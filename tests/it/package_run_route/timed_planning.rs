@@ -888,7 +888,7 @@ fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
                     "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
                 }));
                 for (exit, document) in [from_source, from_package] {
-                    assert_eq!(exit, 20, "{time}, length {length}, {formula}: {document}");
+                    assert_eq!(exit, 21, "{time}, length {length}, {formula}: {document}");
                     assert_eq!(document["code"], "unsupported_construct", "{document}");
                     assert_eq!(document["cause"], "not-yet-implemented", "{document}");
                     super::names(&document, "/request/synthesis/policy/0");

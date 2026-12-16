@@ -47,7 +47,7 @@ pub trait JointClockZone {
 /// # Errors
 /// Original matrix funding and cancellation.
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2", "FR-1012-AC-19")]
-pub fn partition_native_histories<Z: JointClockZone>(
+pub(super) fn partition_native_histories<Z: JointClockZone>(
     owner: &mut Z,
     domain: Z::Zone,
     parts: impl IntoIterator<Item = (usize, Z::Zone)>,

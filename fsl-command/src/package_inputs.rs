@@ -556,6 +556,34 @@ pub(crate) fn compile_inputs(
     parser: &fsl_cst::ParserContext,
     inputs: Inputs,
 ) -> Result<EmittedPackageInputs, Error> {
+    compile_inputs_using(parser, inputs, |_| false)
+}
+
+/// Emit a selected source plan with the original model-supplied step clock.
+#[implements("FR-640-AC-7", "FR-1012-AC-15", "FR-1012-AC-21")]
+pub(crate) fn compile_synthesis_inputs(
+    parser: &fsl_cst::ParserContext,
+    inputs: Inputs,
+    declaration: Option<&str>,
+) -> Result<EmittedPackageInputs, Error> {
+    compile_inputs_using(parser, inputs, |checked| {
+        let graph = checked.package().checker_record();
+        match declaration {
+            Some(name) => graph.syntheses().iter().any(|item| {
+                item.name() == name && item.plan().is_some()
+            }),
+            None => matches!(graph.syntheses(), [item] if item.plan().is_some())
+                && graph.hybrid_syntheses().is_empty(),
+        }
+    })
+}
+
+#[implements("NFR-141-AC-10", "FR-640-AC-7", "FR-1012-AC-15")]
+fn compile_inputs_using(
+    parser: &fsl_cst::ParserContext,
+    inputs: Inputs,
+    model_step_policies: impl FnOnce(&CheckedUnit) -> bool,
+) -> Result<EmittedPackageInputs, Error> {
     let Inputs {
         source_path,
         source_identity,
@@ -613,7 +641,11 @@ pub(crate) fn compile_inputs(
             .map_err(InventoryError::Refused)
     });
     let checked = outcome.map_err(refusal)?.into_value();
-    let selections = clock_selections(&checked, &temporal_selections)?;
+    let selections = clock_selections_using(
+        &checked,
+        &temporal_selections,
+        model_step_policies(&checked),
+    )?;
     let emitted =
         spine::package_with_temporal_selections(&checked, &selections, limits.package, &cancel)
             .map_err(refusal)?
@@ -663,10 +695,19 @@ fn clause_clock_selections(
 
 /// Join each named clock selection to the checked temporal clause or
 /// compensation template of that name.
-#[implements("FR-640-AC-7", "FR-1012-AC-22")]
 pub(crate) fn clock_selections(
     checked: &CheckedUnit,
     selections: &[ClockSelection],
+) -> Result<Vec<fsl_package_base::TemporalClockSelection>, Error> {
+    clock_selections_using(checked, selections, false)
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FR-640-AC-7", "FR-1012-AC-15", "FR-1012-AC-21")]
+fn clock_selections_using(
+    checked: &CheckedUnit,
+    selections: &[ClockSelection],
+    model_step_policies: bool,
 ) -> Result<Vec<fsl_package_base::TemporalClockSelection>, Error> {
     let clauses = checked.package().checked().temporal_clauses();
     let mut joined = Vec::with_capacity(selections.len());
@@ -777,9 +818,9 @@ pub(crate) fn clock_selections(
             selection.clock.clone(),
         ));
     }
-    // Reconstruct native model clock rows when no explicit name supplies
-    // them. Counted model clauses read their model's sequence authority;
-    // each quantified hyper trace retains its own derived row.
+    // A hyper clause's model-derived selections (FR-640) are not written to a
+    // handoff: derive them as the compile does, for each hyper clause no name
+    // selects.
     let graph = checked.package().checker_record();
     let hypers = graph
         .checked()
@@ -797,12 +838,17 @@ pub(crate) fn clock_selections(
         .map(|held| fsl_package_base::internal::temporal_clock_selection_fields(held).3)
         .collect();
     for selection in derived {
-        let (clock, _, _, span, trace) =
+        let (clock, _, source, span, trace) =
             fsl_package_base::internal::temporal_clock_selection_fields(&selection);
         let hyper = hypers.clone().any(|(_, facts)| facts.span() == span);
-        let counted_model_clause =
-            trace.is_none() && matches!(clock, ClockConfiguration::EventPosition { .. });
-        if (hyper || counted_model_clause) && !named.contains(&span) {
+        let step_policy = model_step_policies
+            && source == checked.source().reference()
+            && trace.is_none()
+            && matches!(clock, ClockConfiguration::EventPosition { .. })
+            && clauses.iter().zip(graph.temporal_clause_facts()).any(|(node, facts)| {
+                facts.span() == span && node.clause().clock() == "model-steps"
+            });
+        if (hyper || step_policy) && !named.contains(&span) {
             joined.push(selection);
         }
     }

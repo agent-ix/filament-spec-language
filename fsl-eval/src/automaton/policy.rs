@@ -108,7 +108,7 @@ pub enum PolicyStateError {
         value: u64,
     },
     /// Original native arithmetic/copy capacity or allocation failure.
-    #[error("native policy value operation stopped: {0:?}")]
+    #[error("native policy value copy could not reserve storage")]
     NativeCopy(filament_exact::IdentityCopyError<std::convert::Infallible>),
     /// Original native model key or state-copy refusal.
     #[error(transparent)]

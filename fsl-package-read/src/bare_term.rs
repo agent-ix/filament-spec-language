@@ -1158,6 +1158,7 @@ impl<'p> BarePackage<'p> {
                     clause_id,
                     filament_contract_model::TemporalForm::TemporalClause.as_wire(),
                 )
+                .map_err(|_| fault("original-clause-declaration-index-fits"))?
                 .ok_or_else(malformed)?,
             )
         } else {
@@ -1886,7 +1887,7 @@ impl<'p> BarePackage<'p> {
                 package,
                 &node.node_id,
                 filament_contract_model::StateForm::StateClause.as_wire(),
-            ),
+            ).map_err(|_| fault("original-state-clause-declaration-index-fits"))?,
         }
         .ok_or_else(malformed)?;
         let walker = admission

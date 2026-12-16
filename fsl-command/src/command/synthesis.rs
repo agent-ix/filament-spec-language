@@ -849,7 +849,7 @@ pub(super) fn run_bytes(
         })
         .collect();
     let package_name = super::package_name(source.source().identity());
-    let compiled = crate::package_inputs::compile_inputs(
+    let compiled = crate::package_inputs::compile_synthesis_inputs(
         intake.parser_context(),
         crate::package_inputs::Inputs {
             source_path: directory.join(&program.source.file),
@@ -862,6 +862,7 @@ pub(super) fn run_bytes(
             temporal_selections: Vec::new(),
             limits: spine,
         },
+        requested.declaration.as_deref(),
     )
     .map_err(|error| match error {
         crate::package_inputs::Error::Producer(producer) => match *producer {

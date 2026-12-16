@@ -222,7 +222,10 @@ pub(crate) fn check<R: PlanRules>(
             )
             .map_err(|original| stop_cause(original.into()))?;
             cells.resize_with(entries.len(), || None);
-            cells[0] = Some((
+            let Some(initial) = cells.first_mut() else {
+                return reject(CertificateRule::Initial, 0);
+            };
+            *initial = Some((
                 cell,
                 vec![super::distribution::initial(
                     start.clone(),
@@ -250,16 +253,19 @@ pub(crate) fn check<R: PlanRules>(
         meter.charge()?;
         if !entry_has_valid_prefix(
             system, rules, entries, index, limits,
-            weighted.as_ref().map(|(_, cells)| cells[index].is_some()),
+            weighted.as_ref().map(|(_, cells)| cells.get(index).is_some_and(Option::is_some)),
         )? {
             return reject(CertificateRule::Closure, index);
         }
         if let Some(regions) = &mut dense_regions {
-            if index > 0 && regions[index].is_none() {
+            let Some(region) = regions.get_mut(index) else {
+                return reject(CertificateRule::Closure, index);
+            };
+            if index > 0 && region.is_none() {
                 return reject(CertificateRule::Closure, index);
             }
             if !lengths.contains(entry.key.depth) {
-                regions[index] = None;
+                *region = None;
             }
         }
         let (states, steps) = prefix(entries, index);
@@ -329,10 +335,10 @@ pub(crate) fn check<R: PlanRules>(
                 cancel,
                 weighted
                     .as_ref()
-                    .and_then(|(timing, cells)| cells[index].as_ref().map(|cell| (timing, cell))),
+                    .and_then(|(timing, cells)| cells.get(index)?.as_ref().map(|cell| (timing, cell))),
                 dense_regions
                     .as_mut()
-                    .and_then(|regions| regions[index].take()),
+                    .and_then(|regions| regions.get_mut(index)?.take()),
             )?
             else {
                 return reject(CertificateRule::Closure, index);
@@ -423,7 +429,9 @@ fn entry_has_valid_prefix<R: PlanRules>(
     limits: PlanSearchLimits,
     weighted: Option<bool>,
 ) -> Result<bool, PlanStopCause> {
-    let entry = &entries[index];
+    let Some(entry) = entries.get(index) else {
+        return Ok(false);
+    };
     let clock_matches = match weighted {
         Some(admitted) => admitted && entry.weighted_clock_cell.is_some(),
         None => entry.weighted_clock_cell.is_none(),
@@ -692,7 +700,7 @@ fn check_deterministic_successors<R: PlanRules>(
                 probability: None,
             };
             let Some(cost) = rules
-                .step_cost_typed(&view, extended_steps.len() - 1)
+                .step_cost_typed(&view, steps.len())
                 .map_err(stop_cause)?
             else {
                 continue;
@@ -722,17 +730,23 @@ fn check_deterministic_successors<R: PlanRules>(
         // With no cost dominance the node keeps its accumulated value,
         // which the re-derived step must reproduce.
         let accumulated = entry.key.accumulated.as_ref().and(accumulated);
+        let Some(depth) = entry.key.depth.checked_add(1) else {
+            return Ok(Some(CertificateRule::Closure));
+        };
         if !successor_names_node(
-            rules, successor, &state_key, &next_monitors, entry.key.depth + 1,
+            rules, successor, &state_key, &next_monitors, depth,
             accumulated.as_ref(), (!certificate.merges).then_some(index),
         )? {
             return Ok(Some(CertificateRule::Closure));
         }
         if let Some(regions) = dense_regions.as_deref_mut() {
-            if regions[*target].is_some() {
+            let Some(target_region) = regions.get_mut(*target) else {
+                return Ok(Some(CertificateRule::Closure));
+            };
+            if target_region.is_some() {
                 return Ok(Some(CertificateRule::Closure));
             }
-            regions[*target] = region;
+            *target_region = region;
         }
         if certificate.kind == CertificateKind::Potential
             && !descent_holds(rules, &cost, entry, successor)?
@@ -793,7 +807,7 @@ fn check_probabilistic_successors<R: PlanRules>(
         |original: fsl_eval::simulation::model::PlanRegionFailure| stop_cause(original.into());
     let mut action_sets = Vec::new();
     if let Some((_, cells)) = &weighted {
-        let Some((cell, _)) = &cells[index] else {
+        let Some(Some((cell, _))) = cells.get(index) else {
             return Ok(false);
         };
         let guards = rules.native_timed_guards();
@@ -883,7 +897,7 @@ fn check_probabilistic_successors<R: PlanRules>(
             let Some(timed) = rules.dense_timed_system() else {
                 return Ok(false);
             };
-            let Some((current, previous)) = &cells[index] else {
+            let Some(Some((current, previous))) = cells.get(index) else {
                 return Ok(false);
             };
             let Some(position) = steps.len().checked_add(1) else {
@@ -996,7 +1010,7 @@ fn check_probabilistic_successors<R: PlanRules>(
                     probability: None,
                 };
                 let Some(cost) = rules
-                    .step_cost_typed(&view, extended_steps.len() - 1)
+                    .step_cost_typed(&view, steps.len())
                     .map_err(stop_cause)?
                 else {
                     continue;
@@ -1034,8 +1048,11 @@ fn check_probabilistic_successors<R: PlanRules>(
                 .and_then(|scenario| scenario.outcomes.first())
                 .map(|outcome| outcome.monitors.as_slice())
                 .unwrap_or_default();
+            let Some(depth) = entry.key.depth.checked_add(1) else {
+                return Ok(false);
+            };
             if !successor_names_node(
-                rules, successor, &state_key, next_monitors, entry.key.depth + 1,
+                rules, successor, &state_key, next_monitors, depth,
                 entry.key.accumulated.as_ref().and(accumulated.as_ref()),
                 (!certificate.merges).then_some(index),
             )? {
@@ -1046,15 +1063,18 @@ fn check_probabilistic_successors<R: PlanRules>(
             {
                 return Ok(false);
             }
-            seen[record] = true;
+            let Some(matched) = seen.get_mut(record) else {
+                return Ok(false);
+            };
+            *matched = true;
             if let Some((_, cells)) = &mut weighted {
-                if cells[target].is_some() {
-                    return Ok(false);
-                }
-                let Some(cell) = cell else {
+                let Some((target, cell)) = cells.get_mut(target).zip(cell) else {
                     return Ok(false);
                 };
-                cells[target] = Some((cell, scenarios));
+                if target.is_some() {
+                    return Ok(false);
+                }
+                *target = Some((cell, scenarios));
             }
         }
     }
@@ -1071,8 +1091,8 @@ fn recorded_successor<'entry>(
     state: &[u8],
     mut agrees: impl FnMut(&Entry) -> Result<bool, PlanStopCause>,
 ) -> Result<Option<(usize, usize, &'entry Entry)>, PlanStopCause> {
-    for (record, (recorded, target)) in source.successors.iter().enumerate() {
-        if seen[record] || recorded != step {
+    for (record, ((recorded, target), matched)) in source.successors.iter().zip(seen).enumerate() {
+        if *matched || recorded != step {
             continue;
         }
         let Some(successor) = entries.get(*target) else {

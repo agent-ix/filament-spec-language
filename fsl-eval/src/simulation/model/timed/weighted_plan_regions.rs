@@ -20,7 +20,7 @@ pub struct NativeWeightedPlanHistory {
     /// Actual states in predecessor order, starting with the original initial.
     pub states: Vec<Arc<ModelSimState>>,
     /// The native last-reset timestamp and exact offset of each live place.
-    pub offsets: Vec<(usize, Rational)>,
+    offsets: Vec<(usize, Rational)>,
     /// Exact probability of this history in its adversarial scenario.
     pub probability: Arc<Rational>,
     /// The original parent scenario and history from which this draw was read.

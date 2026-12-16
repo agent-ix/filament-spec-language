@@ -36,8 +36,8 @@ impl PlanZones<'_, '_> {
         phases.push(root);
         for (step, cut) in goals {
             if *step {
-                for position in 1..=self.cut {
-                    phases = self.split_goal_cut(phases, position, position - 1, cut)?;
+                for (previous, position) in (1..=self.cut).enumerate() {
+                    phases = self.split_goal_cut(phases, position, previous, cut)?;
                 }
             } else {
                 phases = self.split_goal_cut(phases, self.cut, 0, cut)?;
@@ -87,7 +87,9 @@ impl PlanZones<'_, '_> {
             return Ok(false);
         }
         for (index, claimed) in claim.0.iter().enumerate() {
-            let actual = self.bound(zone, index / dim, index % dim)?;
+            let row = index.checked_div(dim).ok_or_else(broken)?;
+            let column = index.checked_rem(dim).ok_or_else(broken)?;
+            let actual = self.bound(zone, row, column)?;
             match (actual, claimed) {
                 (None, None) => {}
                 (Some((actual, strict)), Some((expected, expected_strict))) if strict == *expected_strict => {
@@ -95,7 +97,7 @@ impl PlanZones<'_, '_> {
                         admission.integer(expected)?;
                         admission.work(expected.magnitude_bits().min(actual.magnitude_bits()).div_ceil(32).max(1))?;
                         Ok::<_, filament_exact::ReservationDenied>(actual == *expected)
-                    })?.map_err(|_| PolicyStateError::Invalid)?;
+                    })?.map_err(PolicyStateError::from)?;
                     if !same {
                         return Ok(false);
                     }
@@ -153,7 +155,7 @@ impl PlanZones<'_, '_> {
             strict,
             |zone| {
                 fund_plan_matrix(self.system, |admission, _| admission.work(cells as u64))?
-                    .map_err(|_| PolicyStateError::Invalid)?;
+                    .map_err(PolicyStateError::from)?;
                 self.copy_zone(zone)
             },
             shape,
@@ -175,8 +177,8 @@ impl PlanZones<'_, '_> {
         }
         let mut delays = Vec::new();
         self.reserve(&mut delays, self.cut)?;
-        for position in 1..=self.cut {
-            delays.push(self.fix_difference(&mut zone, position - 1, position, &mut scale)?);
+        for (previous, position) in (1..=self.cut).enumerate() {
+            delays.push(self.fix_difference(&mut zone, previous, position, &mut scale)?);
         }
         Ok((delays, endpoint, !open))
     }
@@ -201,7 +203,7 @@ impl PlanZones<'_, '_> {
             let two = Integer::from(2_u64);
             if sum.is_even() {
                 sum.exact_div(
-                    filament_exact::NonZeroInteger::try_from(&two).expect("two is nonzero"),
+                    filament_exact::NonZeroInteger::try_from(&two).map_err(|_| broken())?,
                 )
             } else {
                 zone.double_scale(|next| {
@@ -209,7 +211,7 @@ impl PlanZones<'_, '_> {
                         admission.work(1)?;
                         admission.integer(next)
                     })?
-                    .map_err(|_| PolicyStateError::Invalid)
+                    .map_err(PolicyStateError::from)
                 })?;
                 *scale = scale.mul(&two);
                 sum
@@ -241,7 +243,7 @@ impl JointClockZone for PlanZones<'_, '_> {
 
     fn visit(&mut self) -> Result<(), Self::Stop> {
         fund_plan_matrix(self.system, |admission, _| admission.work(1))?
-            .map_err(|_| PolicyStateError::Invalid)?;
+            .map_err(PolicyStateError::from)?;
         Ok(())
     }
 

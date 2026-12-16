@@ -221,7 +221,8 @@ impl Zone<Integer> {
                 None => None,
             });
         }
-        cells.resize(count - 1, None);
+        let last = count.checked_sub(1).ok_or(ModelKeyError::SizeOverflow)?;
+        cells.resize(last, None);
         cells.push(Some(Integer::one()));
         let mut extended = Self { dim, cells };
         if self.is_empty() {

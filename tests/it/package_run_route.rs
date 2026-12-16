@@ -431,8 +431,10 @@ fn step_profile_plan_tails_agree_between_source_and_strict_package_runs() {
                 );
                 std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
                 let models = json!([{"format":"semantic-ir/2.0.0", "source":source("model.json")}]);
-                let synthesis =
-                    json!({"declaration":"Reach", "initial":"initial.json", "policy":["Policy"]});
+                let synthesis = json!({
+                    "declaration":"Reach", "initial":"initial.json", "policy":["Policy"],
+                    "i2":{"work_units":100_000_000_u64}
+                });
                 let from_source = run(
                     directory.path(),
                     json!({"models":models,"program":{"source":source("unit.native")},"synthesis":synthesis}),
