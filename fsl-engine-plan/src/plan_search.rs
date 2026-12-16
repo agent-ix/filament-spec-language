@@ -13,6 +13,7 @@
 pub mod certificate;
 mod distribution;
 pub mod replay;
+mod dense_tail;
 mod timed_regions;
 mod weighted_timed;
 

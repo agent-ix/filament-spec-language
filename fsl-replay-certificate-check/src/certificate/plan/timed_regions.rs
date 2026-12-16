@@ -16,11 +16,11 @@ use ix_trace_rs::implements;
 
 use crate::certificate::zone::{Zone, ZoneError};
 
-pub(super) struct PlanZones<'s, 'a> {
-    pub(super) system: &'s ModelSystem<'a>,
-    pub(super) cancel: &'s Cancel,
-    pub(super) scale: &'s Integer,
-    pub(super) cut: usize,
+pub(in crate::certificate) struct PlanZones<'s, 'a> {
+    pub(in crate::certificate) system: &'s ModelSystem<'a>,
+    pub(in crate::certificate) cancel: &'s Cancel,
+    pub(in crate::certificate) scale: &'s Integer,
+    pub(in crate::certificate) cut: usize,
 }
 
 impl PlanZones<'_, '_> {
@@ -124,7 +124,7 @@ impl PlanZones<'_, '_> {
         Ok(Some((fsl_eval::automaton::plan_clock_ratio(self.system, &value, self.scale)?, strict)))
     }
 
-    fn bound(
+    pub(in crate::certificate) fn bound(
         &self,
         zone: &Zone<Integer>,
         left: usize,
@@ -137,7 +137,7 @@ impl PlanZones<'_, '_> {
         .map_err(shape)
     }
 
-    fn constrain(
+    pub(in crate::certificate) fn constrain(
         &mut self,
         zone: &mut Zone<Integer>,
         left: usize,

@@ -38,14 +38,14 @@ impl PlanZones<'_, '_> {
         Dbm::admitted_universe(dim, storage).ok_or_else(capacity)
     }
 
-    fn visit_units(&self, units: usize) -> Result<(), PlanRegionFailure> {
+    pub(super) fn visit_units(&self, units: usize) -> Result<(), PlanRegionFailure> {
         fund_plan_matrix(self.system, |admission, _| admission.work(units as u64))?
             .map_err(|_| PolicyStateError::Invalid)?;
         Ok(())
     }
 
     #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
-    fn copy_bound(&self, bound: &Bound) -> Result<Bound, PlanRegionFailure> {
+    pub(super) fn copy_bound(&self, bound: &Bound) -> Result<Bound, PlanRegionFailure> {
         self.visit_units(1)?;
         let Bound::Finite { value, .. } = bound else {
             return Ok(Bound::Infinite);

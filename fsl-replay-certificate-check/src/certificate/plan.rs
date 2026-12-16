@@ -6,7 +6,7 @@ mod checker;
 mod distribution;
 mod event_window;
 mod time_expression;
-mod timed_regions;
+pub(super) mod timed_regions;
 mod weighted_timed;
 pub(crate) mod reader;
 mod types;
