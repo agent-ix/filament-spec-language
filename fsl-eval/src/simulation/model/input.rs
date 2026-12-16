@@ -1166,6 +1166,7 @@ struct TraceInputRequest<'package, 'request> {
     native_budget: Option<&'request mut filament_contract_model::NativeJoinBudget>,
     refinements: Option<&'request [fsl_package_read::refinement_view::RefinementView<'package>]>,
     selected_tasks: Option<&'request [(&'request CheckedNodeId, u64)]>,
+    held_keys: Option<&'package fsl_package_base::wire_id::WireGraph>,
 }
 
 /// The package route's model-check input, built once from a
@@ -1185,7 +1186,7 @@ pub struct PackageModelInput<'p> {
     terminals: Vec<fsl_package_read::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
-    timed_keys: fsl_package_base::wire_id::WireGraph,
+    timed_keys: std::borrow::Cow<'p, fsl_package_base::wire_id::WireGraph>,
     preparation_cancel: filament_exact::Cancel,
     native_preparation_required: bool,
     task_sets: Vec<filament_checked::model::task::CheckedTaskSets>,
@@ -1528,6 +1529,40 @@ impl<'p> PackageModelInput<'p> {
         cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
+        Self::item_inputs_with_keys(
+            package, refinements, selected_tasks, packages, normalization, cancel, native_budget, None,
+        )
+    }
+
+    /// Prepare ordinary siblings using the exact graph already funded by the
+    /// invocation's hybrid selection, when it has one.
+    #[doc(hidden)]
+    pub fn of_item_inputs_with_hybrid_graph(
+        package: &'p BarePackage<'p>,
+        refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
+        selected_tasks: &[(&CheckedNodeId, u64)],
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
+        hybrid: &'p fsl_package_read::PackageHybridReader<'_>,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::item_inputs_with_keys(
+            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
+            hybrid.wire_for(package),
+        )
+    }
+
+    fn item_inputs_with_keys(
+        package: &'p BarePackage<'p>,
+        refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
+        selected_tasks: &[(&CheckedNodeId, u64)],
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
+        held_keys: Option<&'p fsl_package_base::wire_id::WireGraph>,
+    ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
             #[cfg(test)]
             dense_observer: None,
@@ -1541,6 +1576,7 @@ impl<'p> PackageModelInput<'p> {
             native_budget: Some(native_budget),
             refinements,
             selected_tasks: Some(selected_tasks),
+            held_keys,
         })?
         .with_model_object_attributes()
     }
@@ -1570,6 +1606,7 @@ impl<'p> PackageModelInput<'p> {
             native_budget: Some(native_budget),
             refinements: Some(refinements),
             selected_tasks: None,
+            held_keys: None,
         })?;
         input.with_model_object_attributes()
     }
@@ -1663,6 +1700,7 @@ impl<'p> PackageModelInput<'p> {
             native_budget,
             refinements: None,
             selected_tasks: None,
+            held_keys: None,
         })
     }
 
@@ -1685,6 +1723,7 @@ impl<'p> PackageModelInput<'p> {
             mut native_budget,
             refinements,
             selected_tasks,
+            held_keys,
         } = request;
         let native_preparation_required = native_budget.is_some();
         source_objects |= package
@@ -1715,8 +1754,12 @@ impl<'p> PackageModelInput<'p> {
                 node: node.clone(),
             });
         }
-        let timed_keys =
-            package_preparation::timed_keys(package, native_budget.as_deref_mut(), cancel)?;
+        let timed_keys = match held_keys {
+            Some(keys) => std::borrow::Cow::Borrowed(keys),
+            None => std::borrow::Cow::Owned(package_preparation::timed_keys(
+                package, native_budget.as_deref_mut(), cancel,
+            )?),
+        };
         let ProbabilisticParts {
             mut world,
             mut model,

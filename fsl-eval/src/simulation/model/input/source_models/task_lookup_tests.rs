@@ -264,6 +264,7 @@ fn task_availability_observes_cancellation_inside_long_prefix_comparisons() {
                 native_budget: Some(&mut owner_budget),
                 refinements: None,
                 selected_tasks: None,
+                held_keys: None,
             },
         )
         .unwrap();

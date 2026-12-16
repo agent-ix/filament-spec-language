@@ -73,7 +73,7 @@ mod hybrid;
 use super::{
     candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,
     unknown_claim, unknown_option, write_run, AnalyzeDocumentError, ItemReads, ItemSelection,
-    Negotiate, Negotiation, ResolvedClaim, ResolvedItem, SettledParts, SettledRun,
+    Negotiate, Negotiation, ResolvedClaim, ResolvedItem, SettledParts, SettledRun, SettlementGraphs,
     SubjectSelection,
 };
 
@@ -840,7 +840,7 @@ fn with_package_settlement<R>(
     // items all settle by name settles as the source route's does.
     let mut input = runnable
         .then(|| {
-            PackageModelInput::of_item_inputs_cancellable(
+            PackageModelInput::of_item_inputs_with_hybrid_graph(
                 package,
                 (!protocol_refinements.is_empty()).then_some(protocol_refinements.as_slice()),
                 &selected_tasks,
@@ -848,6 +848,7 @@ fn with_package_settlement<R>(
                 limits.subject.normalization,
                 cancel,
                 &mut budget,
+                &hybrid_reader,
             )
         })
         .transpose()
@@ -1635,10 +1636,11 @@ fn with_package_settlement<R>(
                 item_diagnostics,
                 protocol_conformance,
                 precomputed_outcomes,
-                graphs: super::super::DocumentGraphs {
-                    own: hybrid_reader.into_wire().map_or_else(
-                        || super::super::DocumentGraphs::of_bytes(package_bytes),
-                        Ok,
+                graphs: SettlementGraphs {
+                    own: hybrid_reader.wire().map_or_else(
+                        || super::super::DocumentGraphs::of_bytes(package_bytes)
+                            .map(std::borrow::Cow::Owned),
+                        |wire| Ok(std::borrow::Cow::Borrowed(wire)),
                     ),
                     unavailable_nodes: BTreeMap::new(),
                     // FSpec FR-322: an item over a component package, and a

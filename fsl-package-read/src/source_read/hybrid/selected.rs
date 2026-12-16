@@ -137,9 +137,12 @@ impl PackageHybridReader<'_> {
         self.wire.get()
     }
 
-    /// Transfer the invocation's funded graph to the outcome writer.
-    pub fn into_wire(self) -> Option<WireGraph> {
-        self.wire.into_inner()
+    /// Borrow the invocation's funded graph for another input owner of the
+    /// same admission.
+    pub fn wire_for(&self, package: &BarePackage<'_>) -> Option<&WireGraph> {
+        std::ptr::eq(self.package, package.package())
+            .then(|| self.wire.get())
+            .flatten()
     }
 
     fn find_name(
