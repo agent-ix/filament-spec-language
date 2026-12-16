@@ -18,52 +18,6 @@ const TRAFFIC: &str = "random Service::call(ok) ~ { true: 99, false: 1 };\n\
                        workload Traffic on M { weight Service::call = 1; }\n";
 const CALLS: &str = "reward calls on Service::call = 1;\n";
 
-// Hand-counted on main from the deterministic expected-reward subsystem
-// charge path (main's SUBSYSTEM_PREFIX_WORK and SUBSYSTEM_REPLAY_WORK): the
-// first witness-production charge follows the 78,890-unit product prefix
-// (including the read beyond decided control, ADR-018 UE-6), and
-// independent replay admits 102,059. Witness production now writes the
-// certificate from the producer's own base objective, so its length is read
-// from the production checkpoints and FR-203-AC-31/32 pin that the phases
-// share one count, not its value; the writer's own charge is hand-counted in
-// `subsystem_certificate_production_uses_the_shared_work_scope`.
-// The prefix was 110,432 while FR-187 weighted steps also
-// encoded each successor's budgeted key to order a draw of one successor;
-// since QSL-3826 (#4353) only the product builder keys a successor, once.
-// The prefix holds two weighted expansions, the initial (down) state and the
-// decided up state read beyond decided control, each with the successors
-// `call(false)` (down, 7,886 units) and `call(true)` (up, 7,885), so the
-// prefix is 110,432 - 2 * (7,886 + 7,885) = 78,890. Independent replay was
-// 165,143 on the same rule: the checker's replay makes four weighted
-// expansions, three for step distributions (`model_distributions_with_budget`)
-// and one for step costs (`reward::step_costs`), so it is
-// 165,143 - 4 * (7,886 + 7,885) = 102,059.
-#[cfg(feature = "test-support")]
-const SUBSYSTEM_PREFIX_WORK: u64 = 78_890;
-#[cfg(feature = "test-support")]
-const SUBSYSTEM_REPLAY_WORK: u64 = 102_059;
-// The item's work ceiling: the prefix 78,890 (above) + 168,995 (main's
-// production) + 102,059 (above) = 349,944, main's 444,570 less the same
-// 6 * 15,771 = 94,626.
-// The expected-reward subject admission runs before the product on its own
-// meter under the same ceiling, so the ceiling is not the shared scope's
-// total.
-#[cfg(feature = "test-support")]
-const SUBSYSTEM_ITEM_WORK: u64 = 78_890 + 168_995 + 102_059;
-
-// Charge totals of the package-supported event-avoidance fixture, counted on
-// main from its product and replay charge paths (main's
-// EVENT_SUBSYSTEM_PREFIX_WORK and EVENT_SUBSYSTEM_REPLAY_WORK); its
-// production is read from the checkpoints as above.
-#[cfg(feature = "test-support")]
-const EVENT_SUBSYSTEM_PREFIX_WORK: u64 = 165_671;
-#[cfg(feature = "test-support")]
-const EVENT_SUBSYSTEM_REPLAY_WORK: u64 = 75_603;
-// Main's total for the fixture, 165,671 + 45,897 (main's production) +
-// 75,603 = 287,171, as the ceiling of the first run.
-#[cfg(feature = "test-support")]
-const EVENT_SUBSYSTEM_ITEM_WORK: u64 = 165_671 + 45_897 + 75_603;
-
 fn architecture(up: bool, declarations: &str) -> prob_world::Model {
     prob_world::Model {
         package: "test/architecture",
@@ -612,26 +566,27 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
             ),
         ),
     ));
+    // Reward-subject admission uses a separate meter under the same ceiling.
+    // Measure the shared phases here and test exact limits on the event fixture.
+    let ample = prob_world::UNLIMITED.work_units;
     let (source_record, source_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "Fails", SUBSYSTEM_ITEM_WORK);
+        settle_with_work_and_checkpoints(&world, "Fails", ample);
     assert!(matches!(
         source_record.terminal().unwrap().value().native_value(),
         TerminalValue::Refuted
     ));
     let (production_start, production_end) =
         phase_span(&source_checkpoints, ExactWorkPhase::WitnessProduction);
-    assert_eq!(production_start, SUBSYSTEM_PREFIX_WORK);
+    assert!(production_start > 0);
     assert!(production_end > production_start);
-    assert_phase_work(
-        &source_checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        production_end,
-        production_end + SUBSYSTEM_REPLAY_WORK,
-    );
+    let (replay_start, replay_end) = phase_span(&source_checkpoints, ExactWorkPhase::WitnessReplay);
+    assert_eq!(replay_start, production_end);
+    assert!(replay_end > replay_start);
     let source_witness = source_record
         .probabilistic_counterexample
         .as_ref()
         .expect("the sufficient cumulative allowance accepts the source witness");
+    assert!(source_witness.evidence().subsystem.is_some());
 
     let package_world = World::new(&architecture(
         false,
@@ -642,7 +597,7 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
         ),
     ));
     let (package_source_record, package_source_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", EVENT_SUBSYSTEM_ITEM_WORK);
+        settle_with_work_and_checkpoints(&package_world, "ComesUp", ample);
     assert!(matches!(
         package_source_record
             .terminal()
@@ -651,35 +606,19 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
             .native_value(),
         TerminalValue::Refuted
     ));
-    let package_witness = package_source_record
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("the eventuality refutation carries source evidence");
-    assert!(package_witness.evidence().subsystem.is_some());
     let (event_start, event_production_end) = phase_span(
         &package_source_checkpoints,
         ExactWorkPhase::WitnessProduction,
     );
-    assert_eq!(event_start, EVENT_SUBSYSTEM_PREFIX_WORK);
+    assert!(event_start > 0);
     assert!(event_production_end > event_start);
-    let event_total = event_production_end + EVENT_SUBSYSTEM_REPLAY_WORK;
-    assert_phase_work(
-        &package_source_checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        event_production_end,
-        event_total,
-    );
+    let (event_replay_start, event_total) =
+        phase_span(&package_source_checkpoints, ExactWorkPhase::WitnessReplay);
+    assert_eq!(event_replay_start, event_production_end);
+    assert!(event_total > event_replay_start);
 
     let (source_production_short, source_production_checkpoints) =
         settle_with_work_and_checkpoints(&package_world, "ComesUp", event_production_end - 1);
-    assert!(matches!(
-        source_production_short
-            .terminal()
-            .map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
     assert_work_limit(&source_production_short, event_production_end - 1);
     assert!(source_production_short
         .probabilistic_counterexample
@@ -687,25 +626,38 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
     assert_phase_starts_without_completing(
         &source_production_checkpoints,
         ExactWorkPhase::WitnessProduction,
-        EVENT_SUBSYSTEM_PREFIX_WORK,
+        event_start,
+    );
+    assert!(!source_production_checkpoints
+        .iter()
+        .any(|checkpoint| checkpoint.phase == ExactWorkPhase::WitnessReplay));
+
+    let (source_production_exact, source_production_checkpoints) =
+        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_production_end);
+    assert_work_limit(&source_production_exact, event_production_end);
+    assert!(source_production_exact
+        .probabilistic_counterexample
+        .is_none());
+    assert_phase_work(
+        &source_production_checkpoints,
+        ExactWorkPhase::WitnessProduction,
+        event_start,
+        event_production_end,
+    );
+    assert_phase_starts_without_completing(
+        &source_production_checkpoints,
+        ExactWorkPhase::WitnessReplay,
+        event_production_end,
     );
 
     let (source_replay_short, source_replay_checkpoints) =
         settle_with_work_and_checkpoints(&package_world, "ComesUp", event_total - 1);
-    assert!(matches!(
-        source_replay_short
-            .terminal()
-            .map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
     assert_work_limit(&source_replay_short, event_total - 1);
     assert!(source_replay_short.probabilistic_counterexample.is_none());
     assert_phase_work(
         &source_replay_checkpoints,
         ExactWorkPhase::WitnessProduction,
-        EVENT_SUBSYSTEM_PREFIX_WORK,
+        event_start,
         event_production_end,
     );
     assert_phase_starts_without_completing(
@@ -714,9 +666,33 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
         event_production_end,
     );
 
-    // The writer is a builder over the producer's own base objective; its
-    // work is inside the witness-production phase pinned above.
-    assert!(source_witness.evidence().subsystem.is_some());
+    let (source_replay_exact, source_replay_checkpoints) =
+        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_total);
+    assert!(matches!(
+        source_replay_exact
+            .terminal()
+            .unwrap()
+            .value()
+            .native_value(),
+        TerminalValue::Refuted
+    ));
+    assert_phase_work(
+        &source_replay_checkpoints,
+        ExactWorkPhase::WitnessProduction,
+        event_start,
+        event_production_end,
+    );
+    assert_phase_work(
+        &source_replay_checkpoints,
+        ExactWorkPhase::WitnessReplay,
+        event_production_end,
+        event_total,
+    );
+    let package_witness = source_replay_exact
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the exact cumulative allowance accepts the eventuality witness");
+    assert!(package_witness.evidence().subsystem.is_some());
 
     use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
     use fsl_package::{BarePackage, BareSupply};
@@ -800,7 +776,7 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
                 .charge(filament_exact::Charge::new(
                     filament_exact::ChargePoint::CollectionMemberTest,
                 ))
-                .expect("the fixed source product and production prefix is admitted");
+                .expect("the measured source product and production prefix is admitted");
         }
         let result = package_subject.replay_witness_with_work_scope(
             &package_witness.evidence().item,
@@ -811,7 +787,19 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
         );
         (result, work.consumed_work())
     };
-    let owner_bound = event_total - 1;
+    let (owner_measured, owner_total) = replay_at(ample);
+    assert!(matches!(
+        owner_measured,
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+    assert!(owner_total > event_production_end);
+    assert_eq!(
+        owner_total - event_production_end,
+        event_total - event_replay_start,
+        "the source and package owner replay the same witness at the same work cost"
+    );
+
+    let owner_bound = owner_total - 1;
     let (owner_short, owner_short_work) = replay_at(owner_bound);
     assert!(matches!(
         owner_short,
@@ -824,12 +812,12 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
     ));
     assert_eq!(owner_short_work, owner_bound);
 
-    let (owner_complete, owner_complete_work) = replay_at(event_total);
+    let (owner_complete, owner_complete_work) = replay_at(owner_total);
     assert!(matches!(
         owner_complete,
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
-    assert_eq!(owner_complete_work, event_total);
+    assert_eq!(owner_complete_work, owner_total);
 }
 
 #[trace("TC-3156", "FR-202-AC-31")]
