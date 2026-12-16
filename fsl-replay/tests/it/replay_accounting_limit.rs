@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Replay accounting and recompile-limit behavior for TC-921.
 
-use std::collections::BTreeMap;
-
-use filament_exact::ScalarLimits;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::SpineStage;
 use fsl_replay::{
-    call_site, CallSiteUnit, CanonicalAssignment, DependencyInput, DisagreementCause, Identifier,
-    QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequest, ReplayRequestWire,
-    ReplayResultVerdict, ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity,
-    StateEnvironment, WitnessValue,
+    DisagreementCause, ReplayLimits, ReplayRefusal, ReplayRequest, ReplayRequestWire,
+    ReplayResultVerdict, WitnessValue,
 };
+use crate::input_replay_fixture::request_with_value;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -52,100 +48,12 @@ const DECIMAL_LITERAL_LIMIT_SOURCE: &str = "language \"ix:native\" edition \"1-d
     function p using v(x: Decimal[0, 1000; 0, 3; exact]): Boolean pure {\
         x = decimal(123, 3) and x = decimal(1000, 3) }\n";
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
-const OBSERVATION_IDENTITY: &str = "ix://test/observation/tc-921-replay-accounting-limit";
-
-fn source_documents() -> Vec<Vec<u8>> {
-    let invocation = fsl_replay::InvocationDocumentRef {
-        authority: "test".to_owned(),
-        identity: "ix://test/invocation".to_owned(),
-        revision_namespace: "test-revisions".to_owned(),
-        revision: "test-revision-1".to_owned(),
-    };
-    let observation = filament_semantic_value::value_path::ObservationIdentity {
-        authority: "test".to_owned(),
-        identity: OBSERVATION_IDENTITY.to_owned(),
-    };
-    fsl_replay_base::test_support::function_source_documents(&invocation, &observation)
-}
-
 fn request(source_text: &str, function: &str, argument: i64) -> ReplayRequestWire {
     request_with_value(
         source_text,
         function,
         WitnessValue::Integer(i128::from(argument)),
     )
-}
-
-fn request_with_value(source_text: &str, function: &str, value: WitnessValue) -> ReplayRequestWire {
-    let source = SourceIdentity::new("agent-ix", "test:tc-921");
-    let name = QualifiedName::new(vec![Identifier::new(function).expect("function identifier")])
-        .expect("qualified function name");
-    let site = call_site(
-        &fsl_cst::ParserContext::new(),
-        source.clone(),
-        CallSiteUnit::new("fixture".to_owned(), "unit.native", source_text.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &RequestClocks::default(),
-        &name,
-    )
-    .expect("the fixture compiles");
-    ReplayRequestWire {
-        certificate: None,
-        profile_selections: vec![],
-        package: ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes)
-            .expect("the checked package reads"),
-        dependencies: vec![],
-        replay_target: RequestTargetWire::function(name, site.site.declaration.clone()),
-        source: ReplaySource::Input(vec![CanonicalAssignment {
-            parameter: site.site.parameters[0].1.clone(),
-            value,
-        }]),
-        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
-        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: OBSERVATION_IDENTITY.to_owned(),
-        }),
-        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
-        obligation_identity: site.site.obligation_identity().clone(),
-        backend: "kani-backend-1".to_owned(),
-        state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: UNLIMITED,
-        stage_limits: BTreeMap::new(),
-        supplied_limits: None,
-        object_environment: None,
-        declared_domains: Vec::new(),
-        byte_provision: vec![(
-            "agent-ix".to_owned(),
-            "test:tc-921".to_owned(),
-            source_text.as_bytes().to_vec(),
-        )],
-        documents: source_documents(),
-    }
 }
 
 fn execute_as_source(

@@ -22,35 +22,12 @@ pub(crate) fn replay_with_model_input(
     ))
 }
 
-pub(crate) fn settle_plugin_request(
-    wire: fsl_replay::ReplayRequestWire,
-    index: fsl_replay::RequestIndex,
-    backend: fsl_replay::BackendId,
-    limits: fsl_replay::ReplayLimits,
-) -> fsl_replay::TerminalRecord {
-    let packages =
-        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-            .expect("fixture model packages admit");
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
-        },
-    );
-    fsl_replay::settle::plugin_counterexample_record(
-        index,
-        backend,
-        fsl_replay::ReplayJob::new(
-            fsl_replay::decode_replay_request(wire, limits),
-            &packages,
-            limits,
-            &mut output_owner,
-        ),
-    )
-}
-
 #[path = "../../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
+
+#[path = "../../../tests/support/input_replay_fixture.rs"]
+mod input_replay_fixture;
+pub(crate) use input_replay_fixture::settle_plugin_request;
 
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
