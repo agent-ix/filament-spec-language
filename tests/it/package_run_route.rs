@@ -361,7 +361,7 @@ fn step_profile_plan_tails_agree_between_source_and_strict_package_runs() {
                     json!({"models":models,"program":{"source":source("unit.native")},"synthesis":synthesis}),
                 );
                 compile(directory.path(), &unit, json!({"models":models}));
-                std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+                assert!(!directory.path().join("unit.native").exists());
                 let from_package = run(
                     directory.path(),
                     json!({"models":models,"package":{"directory":"handoff"},"synthesis":synthesis}),

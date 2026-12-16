@@ -54,6 +54,7 @@ fn timed_plan_request(
         "language \"ix:native\" edition \"1-draft\"; \
          profile v = \"filament.value.complete/v1\"; \
          profile t = \"filament.temporal.timed/v1\"; \
+         profile temporal = \"filament.temporal.complete/v1\"; \
          model M = \"test/plan-time\"; dimension Time; unit s : Time = rational(1,1); \
          time M dense unit s; type Lengths = Int[{instances},{instances}]; \
          temporal Policy using t over (c: M::Machine) clock \"model-time\" {activation} {{ {formula} }} \
@@ -118,7 +119,7 @@ fn timed_policy_regions_and_actual_captures_agree_between_source_and_package() {
             }),
         );
         compile(directory.path(), &unit, json!({"models":models}));
-        std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+        assert!(!directory.path().join("unit.native").exists());
         let from_package = run(
             directory.path(),
             json!({
@@ -193,7 +194,7 @@ fn timed_delay_precedes_operation_order_with_disjoint_policy_alternatives() {
         }),
     );
     compile(directory.path(), &unit, json!({"models":models}));
-    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+    assert!(!directory.path().join("unit.native").exists());
     let from_package = run(
         directory.path(),
         json!({
@@ -244,7 +245,7 @@ fn an_unused_authored_plan_bound_refuses_the_same_source_and_package_snapshot() 
     assert_eq!(source_result.1["code"], "cardinality_out_of_bound");
     assert_eq!(source_result.1["cause"], "above-maximum");
     compile(directory.path(), &unit, json!({"models":models}));
-    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+    assert!(!directory.path().join("unit.native").exists());
     let package_result = run(
         directory.path(),
         json!({
