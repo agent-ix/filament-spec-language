@@ -139,8 +139,8 @@ impl RefinementRead for PackageRefinement<'_> {
                 .then_some(("generated", occurrence.ordinal))
         }))
     }
-    fn history(&self) -> &[CheckedHistoryRow] {
-        &[]
+    fn history_rows(&self) -> HistoryRows<'_> {
+        HistoryRows::package(&self.histories)
     }
     fn abstract_internal(&self) -> &[AbstractStepClass] {
         &[]

@@ -11,6 +11,12 @@
 //! [`Meter`], reaching `check`'s checked-output state only
 //! through its public accessors, never through a private field (US-009).
 
+#[cfg(feature = "test-support")]
+mod history_update_allocation;
+pub(crate) use bare::evaluate_bare_history_update;
+#[cfg(feature = "test-support")]
+pub use history_update_allocation::with_history_update_allocation_probe;
+
 use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::node::{NodeKind, Visit};
 use fsl_foundation::QualifiedName;
@@ -24,6 +30,7 @@ mod bare;
 mod population;
 #[cfg(feature = "test-support")]
 pub use bare::funded_state::evaluate_funded_state_clause;
+pub(crate) use bare::call_prepared_package_function;
 pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
 pub(crate) use bare::evaluate_join_predicate as evaluate_bare_join_predicate;
 pub(crate) use bare::evaluate_prepared_package_join_with_points_diagnostic;
@@ -497,6 +504,7 @@ pub fn evaluate_refinement_row(
 /// over the step: its model reads observe `post`, except inside `pre(..)`,
 /// where they observe `pre`, as the row's own `reads` say. `bindings` fill
 /// the row's parameters in order, `self` (the receiver) first.
+#[implements("FR-138-AC-11")]
 pub fn evaluate_history_update(
     package: &CheckedPackage,
     row: &filament_checked::model::refinement::CheckedRow,
@@ -508,7 +516,9 @@ pub fn evaluate_history_update(
         .reads()
         .map(|(location, observation)| (location.clone(), observation))
         .collect();
-    Machine::with_pre(
+    #[cfg(feature = "test-support")]
+    let mut allocation = history_update_allocation::reservation();
+    let machine = Machine::with_pre(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
@@ -516,8 +526,13 @@ pub fn evaluate_history_update(
         PreObservation { pre_objects: Some(pre), reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
-    )
-    .run(row.body().root(), row.slots(), bindings)
+    );
+    #[cfg(feature = "test-support")]
+    let machine = match allocation.as_mut() {
+        Some(allocation) => machine.with_ordinary_allocation(allocation),
+        None => machine,
+    };
+    machine.run(row.body().root(), row.slots(), bindings)
 }
 
 /// FR-179: evaluate a checked relation body over one transition per execution.

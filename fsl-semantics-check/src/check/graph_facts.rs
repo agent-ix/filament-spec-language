@@ -172,6 +172,16 @@ impl<'a> SourceRefinement<'a> {
     pub const fn facts(&self) -> &'a RefinementFacts {
         self.facts
     }
+
+    /// The original history row at `position` in canonical evaluation order (FR-138).
+    pub fn history_at_in_read_order(
+        &self,
+        position: usize,
+    ) -> Option<&'a filament_checked::model::refinement::CheckedHistoryRow> {
+        self.refinement
+            .history()
+            .get(*self.facts.history_order.get(position)?)
+    }
 }
 
 impl std::ops::Deref for SourceRefinement<'_> {

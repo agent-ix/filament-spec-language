@@ -65,6 +65,9 @@ pub use resolution_helpers::PendingPackageItem;
 use resolution_helpers::{declaration_pending_family, pending_refinement, protocol_parallel_name};
 mod probability;
 mod schedule;
+mod plan;
+mod claim_resolution;
+pub(crate) use plan::{settle_plan_step, PlanStep};
 mod source_availability;
 mod state_clause;
 mod task_preparation;
@@ -255,6 +258,9 @@ impl PendingFamily {
 /// Why a `package` request settled no document.
 #[derive(Debug, thiserror::Error)]
 pub enum PackageRunError {
+    /// The original selected model-test target preparation failure.
+    #[error(transparent)]
+    ModelTestPreparation(Box<fsl_eval::simulation::model::ModelBasedTestError>),
     /// An admitted claim representation is intentionally excluded by package policy.
     #[error(transparent)]
     Policy(fsl_package::ProbabilityPolicyRefusal),
@@ -417,8 +423,10 @@ enum Named<'s> {
     Value {
         index: RequestIndex,
         name: &'s str,
+        function_name: &'s str,
         selection: &'s ItemSelection,
         claim: Option<OccurrenceKey>,
+        role: Option<filament_contract_model::CheckedOccurrenceRole>,
     },
     /// A `schedulability` item over a task-set claim (FR-246, FR-633).
     Schedule {
@@ -706,6 +714,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-621-AC-42")]
 #[implements("FR-940-AC-28")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
+#[implements("FR-753-AC-9", "FR-753-AC-10")]
 #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
 #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 #[implements("FR-941-AC-15")]
@@ -751,8 +760,10 @@ fn with_package_settlement<R>(
             .map(|(item, selection)| Named::Value {
                 index: item.request_index,
                 name: function,
+                function_name: function,
                 selection,
                 claim: Some(item.claim.clone()),
+                role: Some(filament_contract_model::CheckedOccurrenceRole::Expression),
             })
             .collect()
     } else {
@@ -964,97 +975,6 @@ fn with_package_settlement<R>(
     for item in named {
         match item {
             Named::Simulation(item) => resolved.push(ResolvedItem::Simulation(Box::new(item))),
-            Named::Hyper {
-                index,
-                name,
-                declaration,
-                ordinal,
-                selection,
-            } => match reads.hyper(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved
-                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
-                Resolution::Claim(claim, subject) => {
-                    hyper_claims.push(claim.item.claim.clone());
-                    if claim.item.kind == Capability::TemporalSatisfaction {
-                        if let Some(models) = subject.subject_models() {
-                            hyper_subjects.extend(models.clone());
-                        }
-                    }
-                    routes.insert(index, Route::Hyper(subject));
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::Probability {
-                index,
-                name,
-                declaration,
-                ordinal,
-                selection,
-            } => match reads.probability(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(
-                    selection.settlement(settled, Some(Capability::ProbabilisticSatisfaction)),
-                ),
-                Resolution::Claim(claim, ()) => {
-                    probability_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::Probability);
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::Refinement {
-                index,
-                name,
-                declaration,
-                selection,
-            } => match reads.refinement(index, name, &declaration, selection)? {
-                Resolution::Settled(settled) => resolved
-                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
-                Resolution::Claim(claim, subject) => {
-                    relation_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::Refinement(subject));
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::RefinementOperationContract {
-                index,
-                name,
-                declaration,
-                occurrence,
-                selection,
-            } => match reads.refinement_operation_contract(
-                index,
-                name,
-                &declaration,
-                occurrence,
-                selection,
-            )? {
-                Resolution::Settled(settled) => resolved.push(settled),
-                Resolution::Claim(claim, input) => {
-                    relation_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::OperationContract(input));
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::Relation {
-                index,
-                name,
-                declaration,
-                ordinal,
-                selection,
-            } => match reads.model_relation(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved
-                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
-                Resolution::Claim(claim, RelationRoute::Temporal(subject)) => {
-                    relation_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::Relation(subject));
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-                Resolution::Claim(claim, RelationRoute::OperationContract(input)) => {
-                    relation_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::OperationContract(input));
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::Settled(settled) => resolved.push(settled),
             Named::Composition {
                 index, selection, ..
             } => {
@@ -1070,164 +990,36 @@ fn with_package_settlement<R>(
                 resolved.push(selected.item);
                 groups.push((index, selected.premises));
             }
-            Named::Clause {
-                index,
-                name,
-                claim,
-                selection,
-            } => match reads.clause(index, name, &claim, selection)? {
-                Resolution::Settled(settled) => resolved
-                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
-                Resolution::Claim(claim, ClauseRoute { subject, protocol }) => {
-                    let occurrence = subject.occurrence().clone();
-                    owners.insert(
-                        occurrence.clone(),
-                        owner_of_clause(package, subject.clause()),
-                    );
-                    clause_claims.push(occurrence);
-                    routes.insert(index, Route::Clause { subject, protocol });
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::Deadlock {
-                index,
-                name,
-                kind,
-                selection,
-            } => match reads.deadlock(index, name, kind, selection)? {
-                Resolution::Settled(settled) => resolved
-                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
-                Resolution::Claim(claim, ()) => {
-                    routes.insert(index, Route::Deadlock);
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::ProtocolFreedom {
-                index,
-                name,
-                protocol,
-                selection,
-            } => match reads.protocol_freedom(index, name, &protocol, selection)? {
-                Resolution::Settled(settled) => resolved
-                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
-                Resolution::Claim(claim, (protocol, protocol_key)) => {
-                    routes.insert(
-                        index,
-                        Route::ProtocolFreedom {
-                            protocol,
-                            protocol_key,
-                        },
-                    );
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::ProtocolAnalysis {
-                index,
-                name,
-                selection,
-            } => match reads.protocol_analysis(index, name, selection)? {
-                Resolution::Settled(settled) => resolved.push(selection.early_settlement(settled)),
-                Resolution::Claim(claim, ()) => {
-                    protocol_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::ProtocolAnalysis);
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::SuppliedProtocol {
-                index,
-                name,
-                selection,
-            } => match reads.supplied_protocol(index, name, selection)? {
-                Resolution::Settled(settled) => resolved.push(selection.early_settlement(settled)),
-                Resolution::Claim(claim, ()) => {
-                    protocol_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::SuppliedProtocol(name.to_owned()));
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::StateClause {
-                index,
-                name,
-                declaration,
-                ordinal,
-                selection,
-            } => match reads.state_clause(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved
-                    .push(selection.settlement(settled, Some(Capability::OperationContract))),
-                Resolution::Claim(claim, ()) => {
-                    invariant_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::StateClause);
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
-            Named::Value {
-                index,
-                name,
-                selection,
-                claim,
-            } => resolved.push(resolution_helpers::value_item(
-                reads.value(index, name, selection, claim.as_ref())?,
-                &registry,
-                &mut value_claims,
-                &mut routes,
-            )),
-            Named::Schedule {
-                index,
-                name,
-                declaration,
-                ordinal,
-                selection,
-            } => {
-                let task_failure = task_preparation::refusal(
-                    input.as_ref(),
-                    &reference_budget,
-                    &declaration,
-                    ordinal,
-                    cancel,
-                )?;
-                if let Some(failure) = task_failure {
-                    resolved.push(task_preparation::conversion_refusal(index, name, failure));
-                    continue;
-                }
-                let prepared_task = task_preparation::selection(
-                    input.as_ref(),
-                    &reference_budget,
-                    &declaration,
-                    ordinal,
-                    selection.backend.as_deref(),
-                    cancel,
-                )?;
-                match reads.schedule(
-                    index,
-                    name,
-                    &declaration,
-                    ordinal,
-                    selection,
-                    prepared_task,
-                )? {
-                    Resolution::Settled(settled) => resolved
-                        .push(selection.settlement(settled, Some(Capability::Schedulability))),
-                    Resolution::Claim(claim, route) => {
-                        schedule_claims.push(claim.item.claim.clone());
-                        routes.insert(index, Route::Schedule(Box::new(route)));
-                        resolved.push(ResolvedItem::Claim(claim));
-                    }
-                }
-            }
-            Named::StateGraph {
-                index,
-                name,
-                declaration,
-                ordinal,
-                selection,
-            } => match reads.state_graph(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved
-                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
-                Resolution::Claim(claim, subject) => {
+            selected => match reads.resolve_named(selected, cancel)? {
+                Resolution::Settled(settled) => resolved.push(settled),
+                Resolution::Claim(claim, route) => {
+                    let index = claim.item.request_index;
                     let occurrence = claim.item.claim.clone();
-                    owners.insert(occurrence.clone(), owner_of_graph(package, subject.claim()));
-                    graph_claims.push(occurrence);
-                    routes.insert(index, Route::StateGraph(subject));
+                    match &route {
+                        Some(Route::Hyper(subject)) => {
+                            hyper_claims.push(occurrence);
+                            if claim.item.kind == Capability::TemporalSatisfaction {
+                                if let Some(models) = subject.subject_models() { hyper_subjects.extend(models.clone()); }
+                            }
+                        }
+                        Some(Route::Probability) => probability_claims.push(occurrence),
+                        Some(Route::Refinement(_) | Route::Relation(_) | Route::OperationContract(_)) => relation_claims.push(occurrence),
+                        Some(Route::Clause { subject, .. }) => {
+                            let occurrence = subject.occurrence().clone();
+                            owners.insert(occurrence.clone(), owner_of_clause(package, subject.clause()));
+                            clause_claims.push(occurrence);
+                        }
+                        Some(Route::StateClause) => invariant_claims.push(occurrence),
+                        Some(Route::Value(_)) => value_claims.push(occurrence),
+                        Some(Route::Schedule(_)) => schedule_claims.push(occurrence),
+                        Some(Route::StateGraph(subject)) => {
+                            owners.insert(occurrence.clone(), owner_of_graph(package, subject.claim()));
+                            graph_claims.push(occurrence);
+                        }
+                        Some(Route::ProtocolAnalysis | Route::SuppliedProtocol(_)) => protocol_claims.push(occurrence),
+                        Some(Route::Deadlock | Route::ProtocolFreedom { .. }) | None => {}
+                    }
+                    if let Some(route) = route { routes.insert(index, route); }
                     resolved.push(ResolvedItem::Claim(claim));
                 }
             },
@@ -1724,6 +1516,7 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 #[implements("FR-940-AC-57")]
 #[implements("FR-1048-AC-4")]
 #[implements("FR-940-AC-64")]
+#[implements("FR-940-AC-6", "FR-850-AC-9")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 fn resolve_names<'s>(
@@ -1763,31 +1556,22 @@ fn resolve_names<'s>(
                 .as_ref()
                 .and_then(|temporal| temporal.item_kind)
                 .map(super::ItemKindSelection::kind);
-            match item_kind {
-                Some(ItemKind::LoopInvariant | ItemKind::LoopTermination) => {
-                    if let Some(name) = selection.claim.as_deref() {
-                        if let Some(protocol) = protocol_proof_repeat_name(view, name) {
-                            return Ok(Named::ProtocolFreedom {
-                                index,
-                                name,
-                                protocol,
-                                selection,
-                            });
-                        }
-                    }
-                    return Ok(Named::Settled(unknown_claim(
+            let loop_item = matches!(
+                item_kind,
+                Some(ItemKind::LoopInvariant | ItemKind::LoopTermination)
+            );
+            if loop_item {
+                let Some(name) = selection.claim.as_deref() else {
+                    return Ok(Named::Settled(unknown_claim(index, "")));
+                };
+                if let Some(protocol) = protocol_proof_repeat_name(view, name) {
+                    return Ok(Named::ProtocolFreedom {
                         index,
-                        selection.claim.as_deref().unwrap_or_default(),
-                    )));
+                        name,
+                        protocol,
+                        selection,
+                    });
                 }
-                Some(
-                    ItemKind::Formula
-                    | ItemKind::DeadlockFreedom
-                    | ItemKind::TimeLockFreedom
-                    | ItemKind::RaceFreedom
-                    | ItemKind::Refinement,
-                )
-                | None => {}
             }
             let Some(name) = selection.claim.as_deref() else {
                 if let (Some(super::SIMULATION_KIND), Some(settings)) =
@@ -1903,7 +1687,7 @@ fn resolve_names<'s>(
                 }
             }
             if let Some(row) = clauses.iter().find(|row| row.name.as_ref() == name) {
-                if derived {
+                if derived && !loop_item {
                     return Ok(Named::Settled(unknown_claim(index, name)));
                 }
                 if composition_kind {
@@ -1926,6 +1710,9 @@ fn resolve_names<'s>(
                     claim,
                     selection,
                 });
+            }
+            if loop_item && !models.iter().any(|identity| identity == name) {
+                return Ok(Named::Settled(unknown_claim(index, name)));
             }
             // FR-850-AC-7, FR-940-AC-7: any other claim by its `claim_names`
             // row. An `invariant` state clause runs over the package route's
@@ -2076,31 +1863,34 @@ fn resolve_names<'s>(
                     return Ok(Named::Value {
                         index,
                         name,
+                        function_name: name,
                         selection,
                         claim: None,
+                        role: None,
                     });
                 }
                 return Err(pending(declaration_pending_family(view, declaration)));
             }
             if derived {
                 let selected = models.iter().any(|identity| identity == name);
-                return match (item_kind, selected, models.len()) {
+                return match (item_kind, selected) {
                     (
                         Some(
                             kind @ (ItemKind::DeadlockFreedom
                             | ItemKind::TimeLockFreedom
-                            | ItemKind::RaceFreedom),
+                            | ItemKind::RaceFreedom
+                            | ItemKind::LoopInvariant
+                            | ItemKind::LoopTermination),
                         ),
                         true,
-                        _,
                     ) => Ok(Named::Deadlock {
                         index,
                         name,
                         kind,
                         selection,
                     }),
-                    (_, true, _) => Err(pending(PendingFamily::Derived)),
-                    (_, false, _) => Ok(Named::Settled(model_alias(index, name, &models))),
+                    (_, true) => Err(pending(PendingFamily::Derived)),
+                    (_, false) => Ok(Named::Settled(model_alias(index, name, &models))),
                 };
             }
             if unnamed {
@@ -2512,7 +2302,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             self.limits,
             claim.clone(),
         )
-        .map_err(|refusal| refusal.pending_fact().map_or_else(fault, pending))?;
+        .map_err(|refusal| match refusal {
+            fsl_replay::PackageRefinementRefusal::Preparation(failure) => {
+                input_refusal(PendingPackageForm::Preparation(failure))
+            }
+            refusal => refusal.pending_fact().map_or_else(fault, pending),
+        })?;
         let kind = match selection.kind.as_deref() {
             Some("refinement") | None => Capability::TemporalSatisfaction,
             Some(label) => match capability_from_wire(label) {
@@ -2636,10 +2431,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 return Ok(Resolution::Settled(refusal.settled(index, name)));
             }
         };
-        if temporal
-            .item_kind
-            .is_some_and(|kind| kind.kind() != ItemKind::Formula)
-            && protocol.is_none()
+        if temporal.item_kind.is_some_and(|kind| {
+            !matches!(
+                kind.kind(),
+                ItemKind::Formula | ItemKind::LoopInvariant | ItemKind::LoopTermination
+            )
+        }) && protocol.is_none()
         {
             return Err(PackageRunError::Pending(Box::new(PendingPackageFamily {
                 item: Some(PendingPackageItem::temporal(index, selection)),
@@ -2791,12 +2588,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// family; unsupported parameter shapes keep their typed refusal.
     #[implements("FR-940-AC-13", "FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     #[ix_trace_rs::string_edge]
+    #[implements("FR-753-AC-9")]
     fn value(
         &self,
         index: RequestIndex,
         name: &str,
+        function_name: &str,
         selection: &ItemSelection,
         selected_claim: Option<&OccurrenceKey>,
+        selected_role: Option<filament_contract_model::CheckedOccurrenceRole>,
     ) -> Result<Resolution<Option<PackageValue<'a>>>, PackageRunError> {
         let kind = Capability::ValueValidity;
         let unavailable = |family, note| {
@@ -2840,7 +2640,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             ))
         };
         let (function, claim, semantic_type) =
-            match package_value_claim(self.package, name, selected_claim) {
+            match package_value_claim(self.package, function_name, selected_claim) {
                 None | Some(ValueClaim::Pending { .. }) => return Err(pending()),
                 Some(ValueClaim::NotAForm { function, .. }) => return inapplicable(function),
                 Some(ValueClaim::Clause {
@@ -2860,37 +2660,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
             ClauseTarget::Unread(refusal) => return Err(shape_refusal(format!("{refusal:?}"))),
         };
-        // Induction negotiates over the full declared type, even when it cannot be enumerated.
-        if target.induction().is_none()
-            && target.parameters().iter().any(|parameter| {
-                matches!(
-                    parameter.domain(),
-                    fsl_replay::value_check::ParameterDomain::Unsupported(_)
-                )
-            })
-        {
-            let shape = target
-                .parameters()
-                .iter()
-                .find_map(|parameter| match parameter.domain() {
-                    fsl_replay::value_check::ParameterDomain::Unsupported(_) => {
-                        let nodes = &self.package.package().resolved_graph().nodes;
-                        nodes
-                            .iter()
-                            .find(|node| {
-                                self.package.node_key(&node.node_id).as_ref()
-                                    == Some(&parameter.node())
-                            })
-                            .and_then(|node| {
-                                nodes.iter().find(|ty| ty.node_id == node.semantic_type)
-                            })
-                            .map(|ty| ty.semantic_form.to_string())
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| "unavailable-type".to_owned());
-            return Err(shape_refusal(shape));
-        }
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
         if capability_applies_to_declaration(kind, DeclarationFamily::Value) {
@@ -2904,7 +2673,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 return Ok(Resolution::Settled(refused));
             }
         }
-        let record = if selected_claim.is_some() {
+        let selected_expression = selected_role
+            == Some(filament_contract_model::CheckedOccurrenceRole::Expression);
+        let record = if selected_expression {
             let rows = self
                 .package
                 .requirement_items()
@@ -3909,7 +3680,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// whose identity `name` is, as the source route's `resolve_derived`
     /// resolves it: at the selection's `model_root` anchor with the
     /// `generated` occurrence 0.
-    #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
+    #[implements("FR-124-AC-12", "FR-850-AC-9", "FSpec-FR-368-AC-22")]
     fn deadlock(
         &self,
         index: RequestIndex,
@@ -3932,54 +3703,20 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 )),
             }));
         }
-        let claim = model_deadlock_claim(name)?;
-        // FSpec FR-368-AC-22, FR-124-AC-12: as on the source route's
-        // `resolve_derived`, a subject that reads several model selections has
-        // no anchor, so its item settles `unsupported` with no request item,
-        // and a subject that reads one selection has the item of that
-        // selection only.
         let read = model_read_identities(self.package, self.binding);
-        match read.as_slice() {
-            // The package route's subject is untimed (a timed model is refused
-            // with the model input), so it derives no time-lock or race item.
-            [_] if kind != ItemKind::DeadlockFreedom => {
-                return Ok(Resolution::Settled(invalid_kind(
-                    index,
-                    Some(name),
-                    "inapplicable-kind",
-                )));
-            }
-            [only] if only == name => {
-                // FR-124: an opted-out subject has no item, so the source route
-                // writes none and settles `inapplicable-kind`
-                // (`SubjectReading::opted_out`).
-                if model_opts_out(self.package, name)? {
-                    return Ok(Resolution::Settled(invalid_kind(
-                        index,
-                        Some(name),
-                        "inapplicable-kind",
-                    )));
-                }
-            }
-            [_] => {
-                return Ok(Resolution::Settled(invalid_kind(
-                    index,
-                    Some(name),
-                    "inapplicable-kind",
-                )));
-            }
-            _ => {
-                return Ok(Resolution::Settled(ResolvedItem::Settled {
-                    claim_name: Some(name.to_owned()),
-                    scoped: false,
-                    record: Box::new(TerminalRecord::disposition_unsupported(
-                        index,
-                        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                        Map::new(),
-                    )),
-                }));
-            }
+        if let Some(refusal) =
+            super::named_model_anchor_refusal(index, name, name, read.iter().map(String::as_str))
+        {
+            return Ok(Resolution::Settled(refusal));
         }
+        if kind != ItemKind::DeadlockFreedom || model_opts_out(self.package, name)? {
+            return Ok(Resolution::Settled(invalid_kind(
+                index,
+                Some(name),
+                "inapplicable-kind",
+            )));
+        }
+        let claim = model_deadlock_claim(name)?;
         self.deadlock_item(index, name, claim, selection)
     }
 
@@ -4729,6 +4466,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
 
 /// The typed refusal of a package whose model-check input meets a form the
 /// package route does not read.
+#[implements("FR-753-AC-11")]
 #[implements("FR-531-AC-69")]
 fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
     match refusal {
@@ -4741,7 +4479,9 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
         PendingPackageForm::SourceModel(fault) if fault.operation_effect_cause().is_some() => {
             PackageRunError::SourceOperationEffect(fault)
         }
-        refusal @ (PendingPackageForm::World(_) | PendingPackageForm::ImportedUse(_)
+        refusal @ (PendingPackageForm::InvalidBinding
+        | PendingPackageForm::World(_)
+        | PendingPackageForm::ImportedUse(_)
         | PendingPackageForm::Task(_)
         | PendingPackageForm::Preparation(_)
         | PendingPackageForm::Model(_)

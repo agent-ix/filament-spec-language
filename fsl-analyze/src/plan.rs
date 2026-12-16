@@ -25,10 +25,13 @@ use ix_trace_rs::implements;
 
 use crate::analyze::document::Negotiate;
 use crate::analyze::{
-    analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, Engines, HybridItem, ItemForm,
+    AnalyzeLimits, AnalyzeRequest, ClaimItem, Engines, HybridItem, ItemForm,
     NegotiatedItem, ProbabilisticItem, ProbabilisticLimits, SourceProvision, SubjectBinding,
     TemporalItem,
 };
+
+mod input;
+pub use input::{PackagePlanInput, PlanPackage, ResolvedPlan};
 
 /// Request inputs, with a separate admitted snapshot binding for each step.
 ///
@@ -57,6 +60,32 @@ pub struct PlanInputs<'a> {
 /// A whole-plan preflight refusal; no step has executed.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanRefusal {
+    /// A local domain name has no declaration in its admitted declaring document.
+    #[error("domain {package}::{name} at {pointer}: domain-declaration-not-retained")]
+    UnavailableDomainDeclaration {
+        /// Original domain node pointer relative to the selected plan document.
+        pointer: String,
+        /// Actual admitted declaring package.
+        package: String,
+        /// Requested local declaration spelling, without asserted alias authority.
+        name: String,
+    },
+    /// The original package input stopped whole-plan preflight before dispatch.
+    #[error("package {package} plan input preparation stopped: {failure}")]
+    PackageInput {
+        /// Actual admitted package owner.
+        package: String,
+        /// Original native or selection failure.
+        failure: Box<fsl_eval::simulation::model::PendingPackageForm>,
+    },
+    /// A malformed selected reference in the admitted document.
+    #[error("invalid plan member {pointer}: {reason}")]
+    InvalidMember {
+        /// Pointer relative to the selected document.
+        pointer: String,
+        /// The required fact the document did not name.
+        reason: String,
+    },
     /// The strict plan reader's refusal, including package identity mismatch.
     #[error(transparent)]
     Reader(#[from] VerificationPlanRefusal),
@@ -78,8 +107,16 @@ pub enum PlanRefusal {
 
 impl CatalogCoded for PlanRefusal {
     #[implements("FR-255-AC-68")]
+    #[implements("FR-1039-AC-22", "FR-753-AC-11")]
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
+            Self::UnavailableDomainDeclaration { pointer, package, name } => Some(BTreeMap::from([
+                ("pointer", pointer.clone()), ("package", package.clone()), ("name", name.clone()),
+            ])),
+            Self::PackageInput { failure, .. } => failure.catalog_fields(),
+            Self::InvalidMember { pointer, reason } => Some(BTreeMap::from([
+                ("pointer", pointer.clone()), ("reason", reason.clone()),
+            ])),
             Self::MissingMember { member, step } => Some(BTreeMap::from([
                 ("member", (*member).to_owned()),
                 ("step", step.clone()),
@@ -107,8 +144,12 @@ impl CatalogCoded for PlanRefusal {
         }
     }
     #[implements("FR-255-AC-68")]
+    #[implements("FR-1039-AC-22", "FR-753-AC-11")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
+            Self::UnavailableDomainDeclaration { .. } => CatalogCode::new("unknown_required_feature", "unsupported-feature"),
+            Self::PackageInput { failure, .. } => failure.catalog_code(),
+            Self::InvalidMember { .. } => CatalogCode::new("invalid_runtime_input", "invalid-value"),
             Self::MissingMember { .. } => {
                 CatalogCode::new("invalid_runtime_input", "missing-member")
             }
@@ -179,6 +220,14 @@ impl PlanStatus {
 /// A step's native result, without converting simulation runs into a proof.
 #[derive(Debug)]
 pub enum PlanResult {
+    /// Original tester input failure, consumed once by the request writer.
+    /// Original package adapter failure, consumed once by the command writer.
+    PackageRefused {
+        /// The step's original source position.
+        request_index: RequestIndex,
+        /// The original native failure, consumed by the final output owner once.
+        failure: Option<Box<crate::analyze::document::PackageRunError>>,
+    },
     /// The negotiated item's FR-331 terminal record.
     Analysis(Box<TerminalRecord>),
     /// The simulation item's FR-181 runs.
@@ -238,20 +287,16 @@ pub struct PlanOutcome {
 /// Returns a whole-plan `PlanRefusal` before any step runs. Internal engine
 /// adapter failures remain stage failures.
 #[implements("FR-753-AC-5", "FSpec-FR-331-AC-87")]
+#[implements("FR-753-AC-9", "FR-753-AC-10", "FR-753-AC-11")]
 pub fn execute_plan(
-    package: &CheckedPackage,
-    plan: &VerificationPlan,
+    plan: &ResolvedPlan<'_>,
     inputs: &PlanInputs<'_>,
     engines: &Engines,
     negotiate: &dyn Negotiate,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
 ) -> Result<Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
-    // Re-admit direct callers as well as callers of the document reader.
-    validate_verification_plan(package, plan)
-        .map_err(|cause| StageFailure::Refused(PlanRefusal::Reader(cause)))?;
-    let order = execution_order(plan)?;
-    let consumers = plan_consumers(package, plan, inputs, limits)?;
+    let consumers = plan_consumers(plan, inputs, limits)?;
     if inputs.max_trace_length.is_none() {
         if let Some(step) = consumers.max_trace_length.first().cloned() {
             return Err(StageFailure::Refused(PlanRefusal::MissingMember {
@@ -275,7 +320,7 @@ pub fn execute_plan(
             .map_err(|_| plan_fault("engine-registration"))?;
     }
     let execution = Execution {
-        package,
+        plan,
         inputs,
         consumers: &consumers,
         engines,
@@ -290,7 +335,7 @@ pub fn execute_plan(
             output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
         },
     );
-    let dispositions = settle_in_order(plan, &order, |index| {
+    let dispositions = settle_in_order(plan, &plan.order, |index| {
         execution.run_step(&plan.nodes[index], index, &mut output_owner)
     })?;
     Ok(Staged::new(PlanOutcome {
@@ -356,6 +401,8 @@ pub struct PlanConsumers {
     /// Each `model_check`, `model_based_test`, `simulate` or
     /// `contract_check` step whose claim's subject is a state model.
     pub initial: Vec<String>,
+    /// State-model tester steps that can consume a population universe.
+    pub state_tester_universe: Vec<String>,
     /// Each `model_based_test` or `probabilistic_statistical` step.
     pub seed: Vec<String>,
     /// Each `model_based_test` step whose claim's subject is a state model.
@@ -378,19 +425,19 @@ pub struct PlanConsumers {
 /// consuming step's model; a stage fault when a step names a claim the
 /// package does not hold.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1038-AC-2", "FR-1038-AC-4", "FR-753-AC-8")]
 pub fn plan_consumers(
-    package: &CheckedPackage,
-    plan: &VerificationPlan,
+    plan: &ResolvedPlan<'_>,
     inputs: &PlanInputs<'_>,
     limits: &AnalyzeLimits,
 ) -> Result<PlanConsumers, StageFailure<PlanRefusal>> {
-    let input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+    let input = plan.model_input();
     let mut consumers = PlanConsumers::default();
     let mut admitted_initial = false;
     let mut initial_failure = None;
     for node in &plan.nodes {
         let tester = node.method.name == "model_based_test";
-        let state_subject = consumes_initial(package, node);
+        let (_, _, state_subject) = plan.selected(node);
         if tester || node.method.name == "probabilistic_statistical" {
             consumers.seed.push(node.name.clone());
         }
@@ -398,9 +445,15 @@ pub fn plan_consumers(
             consumers.initial.push(node.name.clone());
         }
         if tester && state_subject {
+            consumers.state_tester_universe.push(node.name.clone());
             consumers.max_trace_length.push(node.name.clone());
         }
-        if tester && !state_subject && value_clause_consumes_bits(package, node)? {
+        let value_bits = match &plan.owner {
+            PlanPackage::Source(package) => tester && node.bound.is_some() && !state_subject
+                && value_clause_consumes_bits(package, plan.selected(node).1)?,
+            PlanPackage::Package(_) => tester && !state_subject && plan.consumes_bits(node),
+        };
+        if value_bits {
             consumers.max_value_bits.push(node.name.clone());
         }
         let Some(binding) = inputs.bindings.get(&node.name) else {
@@ -561,10 +614,12 @@ fn status(record: &TerminalRecord) -> PlanStatus {
 /// FR-824), and a clause over a state model runs from the step's admitted
 /// `initial` binding. The FR-190 record is the step's result.
 #[implements("FR-752-AC-12", "FR-753-AC-6", "FR-752-AC-13", "FR-753-AC-7")]
+#[implements("FR-752-AC-25", "FR-753-AC-10", "FR-753-AC-11")]
 #[ix_trace_rs::string_edge]
 fn model_based_test(
-    package: &CheckedPackage,
+    plan: &ResolvedPlan<'_>,
     node: &VerificationPlanNode,
+    request_index: RequestIndex,
     inputs: &PlanInputs<'_>,
     consumers: &PlanConsumers,
     limits: &AnalyzeLimits,
@@ -600,16 +655,7 @@ fn model_based_test(
     let max_cases = bound
         .parse::<u64>()
         .map_err(|_| plan_fault("invalid-method-bound"))?;
-    let key = claim(package, node).ok_or_else(|| plan_fault("unknown-plan-claim"))?;
-    let graph = package.checker_record();
-    // A Boolean value clause is named by its function's body; the FR-752
-    // entry takes the function's identity.
-    let clause = graph
-        .semantic_graph()
-        .nodes()
-        .find(|declaration| declaration.function_body().as_ref() == Some(key.node()))
-        .map_or_else(|| key.node().clone(), |declaration| declaration.key());
-    let state_subject = consumes_initial(package, node);
+    let (_, clause, state_subject) = plan.selected(node);
     let consumes = |steps: &[String]| steps.contains(&node.name);
     let subject = if state_subject {
         let binding = inputs
@@ -631,7 +677,7 @@ fn model_based_test(
     )
     .map_err(|_| plan_fault("sampler-identity"))?;
     let request = ModelBasedTestRequest {
-        clause: Some(clause),
+        clause: Some(clause.clone()),
         profile,
         seed: inputs.seed.unwrap_or(0),
         max_cases,
@@ -655,9 +701,13 @@ fn model_based_test(
         },
         position_limit: limits.position_limit,
     };
-    let record = match run_model_based_test(package, &request, &NativeAdmission, cancel) {
+    let prepared = match &plan.owner {
+        PlanPackage::Package(package) => package.model.prepare_model_based_target(&request),
+        PlanPackage::Source(_) => Ok(()),
+    };
+    let record = match prepared.and_then(|()| run_model_based_test(plan.tester(), &request, &NativeAdmission, cancel)) {
         Ok(record) => record,
-        Err(refusal) => {
+        Err(fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(refusal)) => {
             // The entry refused the request before any case ran: a refusal
             // as it is outside a plan, never an internal failure.
             let mut settled = not_run(refusal.code, refusal.cause, refusal.member);
@@ -672,6 +722,8 @@ fn model_based_test(
             };
             return Ok(settled);
         }
+        Err(failure) => return Ok(package_disposition(node, request_index,
+            crate::analyze::document::PackageRunError::ModelTestPreparation(Box::new(failure)))),
     };
     let (status, evidence) = match record.result {
         ModelBasedTestEvidence::Tested => (PlanStatus::Tested, Some("tested")),
@@ -695,7 +747,7 @@ fn model_based_test(
 pub(crate) const MODEL_BASED_POSITIONS: u64 = 10_000;
 
 struct Execution<'a> {
-    package: &'a CheckedPackage,
+    plan: &'a ResolvedPlan<'a>,
     inputs: &'a PlanInputs<'a>,
     consumers: &'a PlanConsumers,
     engines: &'a Engines,
@@ -707,6 +759,7 @@ struct Execution<'a> {
 
 impl Execution<'_> {
     #[ix_trace_rs::string_edge]
+    #[implements("FR-753-AC-9", "FR-753-AC-10", "FR-753-AC-11")]
     #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     fn run_step(
         &self,
@@ -714,8 +767,7 @@ impl Execution<'_> {
         index: usize,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<PlanDisposition, StageFailure<PlanRefusal>> {
-        let (package, inputs, engines, registry, negotiate, limits, cancel) = (
-            self.package,
+        let (inputs, engines, registry, negotiate, limits, cancel) = (
             self.inputs,
             self.engines,
             self.registry,
@@ -724,7 +776,7 @@ impl Execution<'_> {
             self.cancel,
         );
         if node.method.name == "model_based_test" {
-            return model_based_test(package, node, inputs, self.consumers, limits, cancel);
+            return model_based_test(self.plan, node, RequestIndex::new(index), inputs, self.consumers, limits, cancel);
         }
         let binding = inputs
             .bindings
@@ -738,7 +790,7 @@ impl Execution<'_> {
             .map_err(|_| plan_fault("invalid-method-bound"))?;
         if node.method.name == "simulate" {
             return simulate(
-                package,
+                self.plan,
                 node,
                 index,
                 binding,
@@ -762,6 +814,33 @@ impl Execution<'_> {
                 details: None,
             }),
         };
+        if let PlanPackage::Package(package) = &self.plan.owner {
+            let (declaring, declaration, callable) = self.plan.package_selection(node)
+                .ok_or_else(|| plan_fault("package-plan-selection"))?;
+            let record = crate::analyze::document::settle_plan_step(
+                crate::analyze::document::PlanStep {
+                    input: package.model, bytes: package.bytes, supply: package.supply,
+                    binding, node, claim: self.plan.selected(node).0,
+                    declaring, declaration, callable,
+                    index: RequestIndex::new(index), backend: inputs.backend.clone(),
+                    backend_options: inputs.backend_options.clone(), certification: inputs.certification,
+                    seed: inputs.seed,
+                    bound,
+                }, engines, registry, negotiate, *limits, cancel, output_owner,
+            );
+            return Ok(match record {
+                Ok(Some(record)) => analysis_disposition(node, record),
+                Ok(None) => unsettled(
+                    PlanStatus::Unsupported,
+                    "invalid_capability",
+                    "inapplicable-kind",
+                    "method",
+                ),
+                Err(failure) => package_disposition(node, RequestIndex::new(index), failure),
+            });
+        }
+        let PlanPackage::Source(package) = &self.plan.owner else { return Err(plan_fault("source-plan-owner")) };
+        let package = *package;
         let (kind, mut form, evidence) = match node.method.name.as_str() {
             "model_check" => (
                 Capability::TemporalSatisfaction,
@@ -795,7 +874,7 @@ impl Execution<'_> {
             "replay" => (Capability::FiniteReplay, None, None),
             _ => return Err(plan_fault("unknown-plan-method")),
         };
-        let key = claim(package, node).ok_or_else(|| plan_fault("unknown-plan-claim"))?;
+        let key = self.plan.selected(node).0.clone();
         if let Some(ItemForm::Probabilistic(probability)) = &mut form {
             if probability.evidence == EvidenceKind::Statistical
                 && package
@@ -897,7 +976,12 @@ impl Execution<'_> {
             certification: inputs.certification,
             invocation: None,
         };
-        let outcome = match analyze(package, &request, engines, limits, cancel) {
+        let mut analysis = crate::analyze::RunInput::source(package);
+        analysis.model = self.plan.model_input();
+        let outcome = match crate::analyze::analyze_bound(
+            analysis, &request.binding, &request.provision, &request.items, &BTreeMap::new(),
+            crate::analyze::AnalyzeExecution { engines, limits, cancel, certification: inputs.certification, source_read: None },
+        ) {
             Ok(staged) => staged.into_value(),
             // The item's binding or provision did not admit: that step is
             // declined, and its siblings still run.
@@ -962,6 +1046,12 @@ impl Execution<'_> {
             );
             record = record.with_diagnostic_detail(detail);
         }
+        Ok(analysis_disposition(node, record))
+    }
+}
+
+#[ix_trace_rs::string_edge]
+fn analysis_disposition(node: &VerificationPlanNode, record: TerminalRecord) -> PlanDisposition {
         let status = status(&record);
         let evidence = match status {
             PlanStatus::Proved | PlanStatus::Refuted | PlanStatus::Measured(_)
@@ -985,13 +1075,61 @@ impl Execution<'_> {
             _ => None,
         }
         .map(str::to_owned);
-        Ok(PlanDisposition {
+        PlanDisposition {
             status,
             method: node.method.name.clone(),
             evidence,
             blocked_by: None,
             result: Some(PlanResult::Analysis(Box::new(record))),
-        })
+        }
+}
+
+#[implements("FR-753-AC-11")]
+fn package_disposition(node: &VerificationPlanNode, request_index: RequestIndex, failure: crate::analyze::document::PackageRunError) -> PlanDisposition {
+    use crate::analyze::document::{AnalyzeDocumentError, PackageRunError};
+    use fsl_eval::simulation::model::PendingPackageForm;
+    let (category, result) = match failure {
+        PackageRunError::Document(original) => match original {
+        AnalyzeDocumentError::Refused(refusal) =>
+            (refusal.document_for(fsl_replay::Operation::Analyze).category(), PlanResult::AnalyzeRefused(*refusal)),
+        AnalyzeDocumentError::ReferenceOutput(error) => (
+            fsl_foundation::Code::from_code(error.catalog_code().code())
+                .map_or(filament_semantic_value::catalog::Category::InternalFailure, |code| code.category()),
+            PlanResult::ReferenceOutput(error),
+        ),
+        original => (filament_semantic_value::catalog::Category::InternalFailure,
+            PlanResult::PackageRefused { request_index, failure: Some(Box::new(PackageRunError::from(original))) }),
+        },
+        failure => {
+            use filament_semantic_value::catalog::Category;
+            let category = match &failure {
+                PackageRunError::ModelTestPreparation(original) => fsl_foundation::Code::from_code(original.catalog_code().code())
+                    .map_or(Category::InternalFailure, |code| code.category()),
+                PackageRunError::Input(PendingPackageForm::Preparation(original)) => original.catalog().0.category(),
+                PackageRunError::ClauseBuild { refusal, .. } => match refusal.as_ref() {
+                    fsl_semantics::check::PackageClauseRefusal::Profile(_) => Category::Unsupported,
+                    fsl_semantics::check::PackageClauseRefusal::Horizon(_)
+                    | fsl_semantics::check::PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(_)) => Category::Incomplete,
+                    _ => Category::InternalFailure,
+                },
+                PackageRunError::Pending(_) | PackageRunError::Input(PendingPackageForm::Form { .. }) => Category::Unsupported,
+                PackageRunError::Input(PendingPackageForm::World(original))
+                    if matches!(original.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(native) if native.limit().is_some()) => Category::Incomplete,
+                _ => Category::InternalFailure,
+            };
+            (category, PlanResult::PackageRefused { request_index, failure: Some(Box::new(failure)) })
+        }
+    };
+    use filament_semantic_value::catalog::Category;
+    PlanDisposition {
+        status: match category {
+            Category::Refusal => PlanStatus::Declined,
+            Category::Unsupported => PlanStatus::Unsupported,
+            Category::Incomplete => PlanStatus::Incomplete,
+            Category::InternalFailure => PlanStatus::Failed,
+            _ => PlanStatus::Inconclusive,
+        },
+        method: node.method.name.clone(), evidence: None, blocked_by: None, result: Some(result),
     }
 }
 
@@ -1033,7 +1171,7 @@ fn probabilistic(
 #[implements("FR-940-AC-61", "FR-277-AC-14")]
 #[implements("FR-262-AC-14")]
 fn simulate(
-    package: &CheckedPackage,
+    plan: &ResolvedPlan<'_>,
     node: &VerificationPlanNode,
     index: usize,
     binding: &SubjectBinding<'_>,
@@ -1059,13 +1197,7 @@ fn simulate(
     };
     use crate::analyze::simulation_item::SimulationFault;
     use filament_semantic_value::catalog::Category;
-    // This step is the invocation boundary for the simulation adapter. It
-    // creates the one finite caller ledger before constructing any runtime.
-    let input = fsl_eval::simulation::model::ModelCheckInput::source(package)
-        .with_reference_budget(
-            std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
-            crate::analyze::reference_output::identity_limits(limits),
-        );
+    let input = plan.model_input();
     let (runs, category) = match crate::analyze::simulation_item::simulate(
         &input,
         binding,
@@ -1178,20 +1310,18 @@ fn consumes_value_bits(
 
 fn value_clause_consumes_bits(
     package: &CheckedPackage,
-    node: &VerificationPlanNode,
+    clause: &filament_exact::NodeKey,
 ) -> Result<bool, StageFailure<PlanRefusal>> {
-    let Some(claim) = claim(package, node) else {
-        return Err(plan_fault("unknown-plan-claim"));
-    };
-    let graph = package.checker_record();
-    for declared in graph
+    for declaring in std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref)) {
+      let graph = declaring.checker_record();
+      for declared in graph
         .semantic_graph()
         .nodes()
         .filter_map(|node| node.declaration())
         .filter_map(|name| name.last())
     {
         let name = declared.as_str();
-        if fsl_replay::value_check::ValueTarget::select(package, name, &claim).is_ok() {
+        if graph.function_identity(name).as_ref() == Some(clause) {
             let callable = graph
                 .checked()
                 .functions()
@@ -1206,6 +1336,7 @@ fn value_clause_consumes_bits(
                 graph.scope().types(),
             );
         }
+      }
     }
     Ok(false)
 }

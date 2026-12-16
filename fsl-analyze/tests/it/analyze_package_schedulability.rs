@@ -193,9 +193,12 @@ fn a_package_schedulability_claim_rejects_a_backend_outside_its_requirements() {
 
 /// FR-246-AC-5, FR-075-AC-23: the package's admitted release relation
 /// reaches candidate resolution, admitting EN-6 for a named task-product
-/// request; a response claim remains unbacked.
+/// request; a response claim remains unbacked. The closed interval-demand
+/// search has no accepted certificate and retains the same incomplete
+/// outcome on the source and package routes (FR-249-AC-19).
 #[trace("TC-3009", "FR-246-AC-5")]
 #[trace("TC-3009", "FR-075-AC-23")]
+#[trace("FR-249-AC-19")]
 #[test]
 fn package_release_backing_admits_task_product_candidates() {
     let declarations = "language \"ix:native\" edition \"1-draft\";\n\
@@ -221,7 +224,19 @@ fn package_release_backing_admits_task_product_candidates() {
     );
     let request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
+    let mut source_request = request.clone();
+    source_request["request"]["items"] = json!([{"claim": "PairFp", "backend": "en-6"}]);
+    source_request["request"]
+        .as_object_mut()
+        .expect("source request members")
+        .remove("invocation");
+    let source = analyze(&ws.write(
+        "analyze-release-source.json",
+        source_request.to_string().as_bytes(),
+    ));
+    let source_document = source.document();
     let (_, bytes) = package_selection(&ws, &request["request"]);
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove the source");
     let package: Value = serde_json::from_slice(&bytes).expect("checked package JSON");
     let rows = package["schedulability_claims"]
         .as_array()
@@ -385,15 +400,6 @@ fn package_release_backing_admits_task_product_candidates() {
         Ok(run) => format!("settled exit={} items={:?}", run.exit_code, run.items),
         Err(error) => format!("refused {error:?}"),
     };
-    assert!(
-        matches!(
-            &result,
-            Err(fsl_analyze::analyze::document::PackageRunError::Pending(pending))
-                if pending.family
-                    == fsl_analyze::analyze::document::PendingFamily::TaskProduct
-        ),
-        "the named EN-6 item reaches the later task-product refusal: {settled}"
-    );
     assert_eq!(
         *capture.candidates.borrow(),
         ["en-6"],
@@ -401,6 +407,36 @@ fn package_release_backing_admits_task_product_candidates() {
         capture.claim.borrow(),
         capture.backend.borrow()
     );
+    let run = result.expect("the release-backed package item is admitted");
+    assert_eq!(source.exit, 22, "{source_document}");
+    assert_eq!(run.exit_code, 22, "{settled}");
+    assert_eq!(source_document["diagnostics"], json!([]));
+    assert_eq!(
+        source_document["items"].as_array().expect("source items"),
+        &run.items,
+        "complete source and package items retain the same limits and outcome"
+    );
+    let [item] = run.items.as_slice() else {
+        panic!("one named task-product item: {settled}");
+    };
+    assert_eq!(item["category"], "incomplete", "{item}");
+    // Omitted BCET gives interval demand 0..1, outside the fixed-work gate.
+    // FR-249's closed-search rule requires this result without an accepted
+    // certificate; it makes no assertion about source-release reachability.
+    assert_eq!(
+        item["record"],
+        json!({
+            "backend": "en-6",
+            "cause": {"kind": "bounded-search-incomplete", "reason": "certificate-unchecked"},
+            "result": "incomplete",
+            "settled_by": "result"
+        }),
+        "{item}"
+    );
+    assert!(item.get("certificate").is_none(), "{item}");
+    assert!(item.get("task_search").is_none(), "{item}");
+    assert!(item["record"].get("task_search").is_none(), "{item}");
+    assert!(item["accounting"].get("reached").is_none(), "{item}");
 }
 
 /// FR-850-AC-3 (negative): package bytes missing the claim rows or nodes

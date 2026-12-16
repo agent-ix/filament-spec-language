@@ -49,6 +49,7 @@ use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{TransitionSystem, BOUND_POSITIONS};
 use fsl_package_base::CheckedPackage;
+use fsl_package_read::input_preparation::{InputPreparationFailure, InputPreparationStop};
 use ix_trace_rs::implements;
 
 use crate::certificate::check::{
@@ -63,7 +64,9 @@ use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
 use crate::refinement::failure::{StepVerdict, Undetermined};
 use crate::refinement::map::EvalFailure;
-use crate::refinement::package::{read_package_refinement, PackageRefinement};
+use crate::refinement::package::{
+    read_package_refinement, PackageRefinement, PackageRefinementRefusal,
+};
 use crate::refinement::protocol_system::{
     protocol_initial, protocol_model_state, protocol_state_key, protocol_successors,
     protocol_transition_key, vocabulary::AbstractProtocolSystem,
@@ -272,15 +275,19 @@ pub(crate) enum Declared<'a> {
     Package(&'a PackageModelInput<'a>, Box<PackageRefinement<'a>>),
 }
 
-/// The refinement of `package` named `name`, or `None`.
+/// The refinement of `package` named `name`, or `None` if it could not be
+/// selected. Keep a refusal of the original history preparation owner.
 #[implements("FR-149-AC-12", "FR-145-AC-1")]
-pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Option<Declared<'a>> {
+pub(crate) fn find_declared<'a>(
+    package: &SubjectPackage<'a>,
+    name: &str,
+) -> Result<Option<Declared<'a>>, Box<InputPreparationFailure>> {
     use filament_contract_model::CheckedTerm;
     use fsl_package_read::analysis_view::AnalysisView;
     let owner = match *package {
         SubjectPackage::Source { package, .. } => {
             let graph = package.checker_record();
-            return graph
+            return Ok(graph
                 .checked()
                 .refinements()
                 .iter()
@@ -291,33 +298,43 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
                         package,
                         fsl_semantics::source::SourceRefinement::new(found, facts),
                     )
-                });
+                }));
         }
         SubjectPackage::Package(owner) => owner,
     };
     let bare = owner.package();
     let package = bare.package();
-    package.resolved_graph().nodes.iter().find_map(|node| {
+    for node in &package.resolved_graph().nodes {
         let Some(CheckedTerm::Refinement { name: row, .. }) = package.term(&node.node_id) else {
-            return None;
+            continue;
         };
         let row: &str = row;
         if row != name {
-            return None;
+            continue;
         }
-        AnalysisView::refinement_with_fairness(bare, &node.node_id)
-            .ok()
-            .and_then(|view| {
-                read_package_refinement(
-                    view,
-                    bare,
-                    owner,
-                    crate::refinement::package::OpenArgumentRows::Refuse,
-                )
-                .ok()
-            })
-            .map(|refinement| Declared::Package(owner, Box::new(refinement)))
-    })
+        let Ok(view) = AnalysisView::refinement_with_fairness(bare, &node.node_id) else {
+            continue;
+        };
+        match read_package_refinement(view, bare, owner, crate::OpenArgumentRows::Refuse) {
+            Ok(refinement) => return Ok(Some(Declared::Package(owner, Box::new(refinement)))),
+            Err(PackageRefinementRefusal::Preparation(failure)) => return Err(failure),
+            Err(_) => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Cancellation may reach the preparation with or without a native allowance.
+pub(crate) fn preparation_cancellation(
+    failure: &InputPreparationFailure,
+) -> Option<filament_exact::CancelCause> {
+    match failure.stop()? {
+        InputPreparationStop::Cancelled(cause)
+        | InputPreparationStop::Native(
+            filament_contract_model::CheckedTraversalBudgetError::Cancelled { cause, .. },
+        ) => Some(cause),
+        InputPreparationStop::Native(_) => None,
+    }
 }
 
 /// FR-149: check `certificate` for `request`'s refinement under `limits` and
@@ -343,8 +360,22 @@ pub fn check_simulation_certificate(
             declared: request.refinement.clone(),
         });
     }
-    let found = find_declared(&request.concrete.package, &request.refinement)
-        .ok_or_else(|| Checker::Simulation.fault("the-claimed-refinement-is-declared"))?;
+    let found = match find_declared(&request.concrete.package, &request.refinement) {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            return Err(Checker::Simulation
+                .fault("the-claimed-refinement-is-declared")
+                .into())
+        }
+        Err(failure) => {
+            if let Some(source) = preparation_cancellation(&failure) {
+                return Ok(TemporalCertificateCheck::Stopped(
+                    fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled { source },
+                ));
+            }
+            return Err(ClosureRefusal::RefinementPreparation(failure).into());
+        }
+    };
     let (declared, world): (&dyn crate::RefinementRead, &dyn crate::RefinementWorld) = match &found
     {
         Declared::Source(package, refinement) => (refinement, *package),

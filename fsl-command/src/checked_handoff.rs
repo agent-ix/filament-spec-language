@@ -449,6 +449,7 @@ pub(crate) fn write_compiled_from_command(
     )
 }
 
+#[implements("FR-517-AC-36")]
 fn write_compiled(
     request: &CheckedHandoffRequest,
     directory: &Path,
@@ -468,6 +469,20 @@ fn write_compiled(
         })?;
     let mut files = tree::Files::new();
     files.insert("checked-package.json", bytes.clone())?;
+    let plans =
+        fsl_package::emit_verification_plans(compiled.checked.package()).map_err(|refusal| {
+            Error::ReadBackDiffers {
+                detail: refusal.to_string(),
+            }
+        })?;
+    for (index, plan) in plans.iter().enumerate() {
+        files.insert(
+            &format!("verification-plans/{index}.json"),
+            fsl_package::write_verification_plan(plan).map_err(|error| Error::ReadBackDiffers {
+                detail: error.to_string(),
+            })?,
+        )?;
+    }
     insert_inputs(
         &mut files,
         &compiled,

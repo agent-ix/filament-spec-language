@@ -310,6 +310,8 @@ pub mod refinement {
     }
     /// Refinement package-provision vocabulary.
     pub mod package {
+        mod history;
+        pub use history::{prepare_package_history, PreparedPackageHistory};
         pub mod vocabulary;
     }
     /// Protocol refinement-system vocabulary.

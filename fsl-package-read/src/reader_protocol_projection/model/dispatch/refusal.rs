@@ -52,10 +52,10 @@ impl ReaderFunction {
         &mut self,
         nodes: &[ReaderProjectedNode],
         package: &str,
-        caller: Option<&dyn ReaderProvision>,
+        caller: Option<MapFunding<'_>>,
     ) -> Result<(), BuildError> {
         if let Some(caller) = caller {
-            caller.work(1).map_err(|_| BuildError::Preparation)?;
+            caller.work(1)?;
         }
         if self.body_location.is_some() || self.dispatch_refusal.is_some() {
             return Ok(());
@@ -63,7 +63,7 @@ impl ReaderFunction {
         for position in walk_following_using(nodes, self.body, |node| node.body_walk_node, caller)?
         {
             if let Some(caller) = caller {
-                caller.work(1).map_err(|_| BuildError::Preparation)?;
+                caller.work(1)?;
             }
             let projected = nodes
                 .get(position)
@@ -71,13 +71,11 @@ impl ReaderFunction {
             if projected.terms().next().is_some() {
                 let fields = match caller {
                     Some(caller) => {
-                        caller
-                            .storage(
-                                std::mem::size_of::<Fields>() + 2 * std::mem::size_of::<usize>(),
-                            )
-                            .map_err(|_| BuildError::Preparation)?;
+                        caller.storage(
+                            std::mem::size_of::<Fields>() + 2 * std::mem::size_of::<usize>(),
+                        )?;
                         Fields {
-                            package: caller.text(package).map_err(|_| BuildError::Preparation)?,
+                            package: caller.text(package)?,
                             node: funded_key(&self.key, caller)?,
                         }
                     }
@@ -95,14 +93,12 @@ impl ReaderFunction {
     }
 }
 
-struct Provision<'a>(&'a dyn ReaderProvision);
+struct Provision<'a>(MapFunding<'a>);
 
 impl Reservation for Provision<'_> {
     #[implements("FR-226-AC-13")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0
-            .permit_allocation(bytes)
-            .map_err(|_| ReservationDenied)
+        self.0.permit(bytes).map_err(|_| ReservationDenied)
     }
 
     #[implements("FR-226-AC-13")]
@@ -110,7 +106,7 @@ impl Reservation for Provision<'_> {
         match request {
             ReservationRequest::Work { units, .. } => self.0.work(units),
             ReservationRequest::Initialized { bytes, .. } => self.0.storage(bytes),
-            ReservationRequest::Capacity { bytes } => self.0.permit_allocation(bytes),
+            ReservationRequest::Capacity { bytes } => self.0.permit(bytes),
             _ => return Ok(()),
         }
         .map_err(|_| ReservationDenied)
@@ -118,7 +114,7 @@ impl Reservation for Provision<'_> {
 }
 
 struct Output<'a> {
-    caller: &'a dyn ReaderProvision,
+    caller: MapFunding<'a>,
     bytes: Vec<u8>,
 }
 
@@ -185,7 +181,7 @@ mod retention {
 }
 
 #[implements("FR-226-AC-13", "FR-096-AC-7")]
-fn funded_key(key: &NodeKey, caller: &dyn ReaderProvision) -> Result<String, BuildError> {
+fn funded_key(key: &NodeKey, caller: MapFunding<'_>) -> Result<String, BuildError> {
     let mut output = Output {
         caller,
         bytes: Vec::new(),

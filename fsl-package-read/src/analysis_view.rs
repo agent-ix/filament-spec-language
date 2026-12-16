@@ -82,7 +82,7 @@ pub trait AnalysisView: sealed::Sealed {
     /// Borrow the original admitted model-refinement rows of this selected node.
     ///
     /// # Errors
-    /// Refuses each unsupported protocol, history, fairness or external-owner form by name.
+    /// Refuses a wrong declaration form or fairness-bearing refinement by name.
     fn refinement<'p>(
         &'p self,
         node: &CheckedNodeId,
@@ -376,15 +376,18 @@ pub trait AnalysisView: sealed::Sealed {
             .collect()
     }
 
-    /// FR-940 "Claim names": the pure function or checked induction predicate
+    /// FR-940 "Claim names": the pure function or checked predicate
     /// a request name selects, with its `declaration` occurrence. The name is matched by the rule
     /// `claim_name` applies ([`qualified_name_matches`]): whole, or by a bare
     /// last segment. `None` for a name no pure function carries, one that
     /// names two, a FR-094 clause function (a source model's `pre` or `post`
     /// body, which carries a `clause` binding and is no request's function),
     /// or a function without exactly one `declaration` occurrence. A name a clause or claim table carries names no function
-    /// node, so it returns `None` here; `claim_name` is asked first.
+    /// node, so it returns `None` here; `claim_name` is asked first. This reads
+    /// metadata; the ordinary call reader separately checks induction-role
+    /// eligibility, while the funded workflow reader admits predicate targets.
     #[implements("FR-940-AC-71", "FSpec-FR-347-AC-1")]
+    #[implements("FR-752-AC-23")]
     fn value_function(&self, name: &str) -> Option<ValueFunction> {
         use filament_contract_model::CheckedOccurrenceRole;
         let mut found = self.package().resolved_graph().nodes.iter().filter(|node| {
@@ -393,7 +396,8 @@ pub trait AnalysisView: sealed::Sealed {
                 let qualified: Vec<&str> =
                     declared.qualified_name.iter().map(AsRef::as_ref).collect();
                 qualified_name_matches(&qualified, name)
-            }) && selectable_function(self.package(), &node.node_id)
+            }) && matches!(self.package().node_kind(&node.node_id),
+                Some(CheckedNodeKind::Function(FunctionForm::PureFunction | FunctionForm::Predicate)))
                 && !is_clause_function(node)
         });
         let node = found.next()?;

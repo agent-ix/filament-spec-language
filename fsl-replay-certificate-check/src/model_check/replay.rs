@@ -321,15 +321,13 @@ fn admit_handoff_package_with_reader(
         evidence
             .insert_dependency_package(artifact.identity.as_str(), std::sync::Arc::clone(&package))
             .map_err(|_| malformed())?;
-        dependencies.push(fsl_package_read::dependency_artifact::DependencyArtifact {
-            identity: artifact.identity.clone(),
+        dependencies.push(fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(
+            artifact.identity.clone(),
             package,
-            bytes: std::sync::Arc::clone(&artifact.bytes),
-            identity_bytes: std::sync::Arc::clone(&artifact.identity_bytes),
-            equality_bytes: std::sync::Arc::clone(&artifact.equality_bytes),
-            identities,
-            equality,
-        });
+            std::sync::Arc::clone(&artifact.bytes),
+            (std::sync::Arc::clone(&artifact.identity_bytes), identities),
+            (std::sync::Arc::clone(&artifact.equality_bytes), equality),
+        ));
     }
     let package = read(bytes, &evidence, limits, budget).map_err(admission_refusal)?;
     // An artifact named as the root is refused whether or not a lock
@@ -776,6 +774,7 @@ pub fn replay_model_subject_from_package<P: FamilyPayload + Borrow<TemporalCount
 
 #[implements("FR-940-AC-6", "FR-850-AC-2")]
 #[implements("FR-1051-AC-43")]
+#[implements("FR-1039-AC-20")]
 fn replay_model_trace_from_package_with_target<
     P: FamilyPayload + Borrow<TemporalCounterexample>,
 >(
@@ -983,11 +982,16 @@ fn replay_model_trace_from_package_with_target<
                 terminals: input.input().terminal_keys(),
             });
         }
-        let (native_clause, _facts) = input
-            .temporal_clause_with_source(
-                envelope.occurrence_key(),
-                filament_semantic_value::checking::CheckingLimits::default().nodes(),
-            )
+        let position_limit = filament_semantic_value::checking::CheckingLimits::default().nodes();
+        let clause = if subject.timed.is_some() || matches!(
+            bare.temporal_clause_profile(envelope.clause_node()),
+            Ok(filament_checked::model::temporal::TemporalProfile::Timed)
+        ) {
+            input.temporal_clause_with_source(envelope.occurrence_key(), position_limit)
+        } else {
+            input.temporal_run_clause_with_source(envelope.occurrence_key(), position_limit)
+        };
+        let (native_clause, _facts) = clause
             .map_err(|refusal| {
                 refused(match refusal.pending_fact() {
                     Some((fact, node)) => ModelTraceRefusal::PendingClauseForm {

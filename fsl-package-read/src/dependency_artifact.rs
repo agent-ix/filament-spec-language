@@ -1,9 +1,65 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Retained authenticated dependency artifacts and their own witnesses (FR-850).
 
+use crate::package_admission::{admit_checked_package_with_catalog, PackageAdmissionRefusal};
+use crate::source_read::AdmittedPackageRead;
 use crate::{ReadEqualityRows, ReadIdentityRows};
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::{
+    AdmissionBinding, CheckedPackageEvidence, CheckedPackageV2, NativeJoinBudget,
+};
+use fsl_package_base::{Emission, V2ReadLimits};
+use fsl_semantics::library::{bundle::DefinitionCatalog, LibraryName};
+use ix_trace_rs::implements;
 use std::sync::Arc;
+
+/// One dependency package and the exact bytes used by its strict read.
+pub struct AdmittedDependencyPackage {
+    package: Arc<CheckedPackageV2>,
+    bytes: Arc<[u8]>,
+}
+
+impl AdmittedDependencyPackage {
+    /// Admit a dependency with the invocation's evidence and budget.
+    ///
+    /// # Errors
+    /// Preserves the original strict-reader refusal and its resource limits.
+    #[implements("FR-1051-AC-43")]
+    pub fn read(
+        bytes: Vec<u8>,
+        evidence: &CheckedPackageEvidence,
+        catalog: &DefinitionCatalog,
+        limits: V2ReadLimits,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<Self, PackageAdmissionRefusal> {
+        let package =
+            admit_checked_package_with_catalog(&bytes, evidence, catalog, limits, budget)?;
+        Ok(Self {
+            package: Arc::new(package),
+            bytes: bytes.into(),
+        })
+    }
+
+    /// Borrow the package admitted by this read.
+    pub fn package(&self) -> &CheckedPackageV2 {
+        &self.package
+    }
+
+    /// Retain a source read's own admitted dependency and original emission.
+    #[implements("FR-1051-AC-43")]
+    pub fn from_source_read<'read>(
+        read: &'read AdmittedPackageRead<'_>,
+        identity: &LibraryName,
+    ) -> Option<(Self, &'read Emission)> {
+        let (package, emission) = read.dependency_read(identity)?;
+        Some((
+            Self {
+                package,
+                bytes: emission.package().bytes().into(),
+            },
+            emission,
+        ))
+    }
+}
 
 /// One admitted library, shared by all import paths through the closure.
 #[derive(Clone, Debug)]
@@ -22,4 +78,52 @@ pub struct DependencyArtifact {
     pub identities: ReadIdentityRows,
     /// Equality rows joined against this library.
     pub equality: ReadEqualityRows,
+    admission: Option<(AdmissionBinding, Arc<[u8]>)>,
+}
+
+impl DependencyArtifact {
+    /// Associate the dependency's witnesses with the original read.
+    #[implements("FR-1051-AC-43")]
+    pub fn from_admission(
+        read: AdmittedDependencyPackage,
+        identities: (Arc<[u8]>, ReadIdentityRows),
+        equality: (Arc<[u8]>, ReadEqualityRows),
+    ) -> Self {
+        let admission = (read.package.admission_binding(), Arc::clone(&read.bytes));
+        let mut artifact = Self::from_transport(
+            read.package.name().to_owned(),
+            read.package,
+            read.bytes,
+            identities,
+            equality,
+        );
+        artifact.admission = Some(admission);
+        artifact
+    }
+
+    /// Hold separately supplied parts for handoff transport and re-admission.
+    pub fn from_transport(
+        identity: String,
+        package: Arc<CheckedPackageV2>,
+        bytes: Arc<[u8]>,
+        (identity_bytes, identities): (Arc<[u8]>, ReadIdentityRows),
+        (equality_bytes, equality): (Arc<[u8]>, ReadEqualityRows),
+    ) -> Self {
+        Self {
+            identity,
+            package,
+            bytes,
+            identity_bytes,
+            equality_bytes,
+            identities,
+            equality,
+            admission: None,
+        }
+    }
+
+    #[implements("FR-1051-AC-43")]
+    pub(crate) fn admitted_bytes(&self) -> Option<&[u8]> {
+        let (binding, bytes) = self.admission.as_ref()?;
+        (self.package.retains(binding) && Arc::ptr_eq(bytes, &self.bytes)).then_some(bytes.as_ref())
+    }
 }

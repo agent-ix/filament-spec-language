@@ -142,7 +142,7 @@ pub use bare::{
 #[cfg(feature = "std")]
 pub use bare_slot::{
     BareProtocolPreparationError, BareProtocolProof, BareSelectionFailure, BareSlot, BareSource,
-    BareSourceOperationFailure, ProtocolProofKind,
+    BareSourceOperationFailure, CallableReadFailure, ProtocolProofKind,
 };
 #[cfg(feature = "std")]
 pub use bare_state_graph::BareStatePredicate;

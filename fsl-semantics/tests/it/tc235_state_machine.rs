@@ -10,6 +10,7 @@ fn lifecycle_state(owner: &str, name: &str) -> Value {
 }
 
 #[trace("FSpec-FR-154-AC-54")]
+#[trace("FR-056-AC-33")]
 #[test]
 fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreign_guards() {
     use fsl_semantics::model::normalize::normalize;
@@ -63,7 +64,10 @@ fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreig
             artifact.as_deref(),
             Some("ix://test/orders/language-source")
         );
-        assert!(span.is_none(), "line/column metadata supplies no byte span");
+        let coordinates = span.expect("the language refusal retains authored coordinates");
+        assert_eq!(coordinates.start.line.get(), 7);
+        assert_eq!(coordinates.start.column.get(), 3);
+        assert_eq!(coordinates.end, coordinates.start);
         assert_eq!(member.to_string(), "TypeDefinition.clauses[0].language");
     }
     for language in ["ocl", "sysml", "fretish", "acme:tla"] {
@@ -486,14 +490,13 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
     assert_eq!(ensures.position, 0);
     assert_eq!(ensures.language, "filament");
     assert_eq!(ensures.text, "self.placed");
-    assert!(
-        ensures.artifact.is_some(),
-        "the clause keeps its artifact id"
-    );
-    assert!(
-        ensures.span.is_none(),
-        "line/column metadata supplies no byte span"
-    );
+    assert_eq!(ensures.artifact.as_deref(), Some("ix://test/orders/source"));
+    let coordinates = ensures
+        .span
+        .expect("the postcondition retains authored coordinates");
+    assert_eq!(coordinates.start.line.get(), 7);
+    assert_eq!(coordinates.start.column.get(), 3);
+    assert_eq!(coordinates.end, coordinates.start);
     record_charges(&package, 22);
 }
 
@@ -665,6 +668,65 @@ fn tc235_m11_state_machine_supertype_meaning_rules() {
         assert_eq!(refusals.len(), 1, "{node}: {refusals:?}");
         assert_unsupported_at(&refusals[0], &id(node), "TypeDefinition.supertypes");
     }
+}
+
+/// A value-type constraint named `supertypes` is a typed declaration refusal,
+/// not a reader-stopping supertype member; intake still reports unrelated
+/// declaration refusals alongside it (FR-056-AC-5).
+#[trace("FR-056-AC-5")]
+#[test]
+fn value_type_supertypes_constraint_keeps_other_intake_refusals() {
+    let document = mutate_k2(|document| {
+        for (type_name, constraint_identity, keyword, operand) in [
+            (
+                "SupertypeNumber",
+                "SupertypeNumber/constraint/supertypes",
+                "supertypes",
+                "1",
+            ),
+            (
+                "OtherNumber",
+                "OtherNumber/constraint/unsupported",
+                "unsupportedBound",
+                "2",
+            ),
+        ] {
+            document["types"].as_array_mut().unwrap().push(declaration(
+                type_name,
+                "value",
+                json!({
+                    "scalar": "integer",
+                    "constraints": [{
+                        "identity": id(constraint_identity),
+                        "keyword": keyword,
+                        "operands": {"value": operand},
+                        "appliesTo": "ix://filament/native/Integer",
+                        "diagnosticCode": format!("constraint.{keyword}"),
+                        "origin": origin(constraint_identity),
+                    }],
+                }),
+            ));
+        }
+    });
+
+    let refusals = normalized_refusals(&document, 23);
+    assert_eq!(refusals.len(), 2, "{refusals:?}");
+    assert!(
+        refusals
+            .iter()
+            .all(|refusal| refusal.code == fsl_foundation::Code::UnsupportedConstruct),
+        "expected two unsupported-construct refusals, got {refusals:?}"
+    );
+    assert_unsupported_at(
+        &refusals[0],
+        &id("OtherNumber/constraint/unsupported"),
+        "TypeDefinition.constraints[0]",
+    );
+    assert_unsupported_at(
+        &refusals[1],
+        &id("SupertypeNumber/constraint/supertypes"),
+        "TypeDefinition.constraints[0]",
+    );
 }
 
 /// M12: the explicit construct meaning is authoritative over a lifecycle or

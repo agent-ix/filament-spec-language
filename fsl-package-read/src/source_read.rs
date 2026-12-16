@@ -385,6 +385,13 @@ pub struct SourceRead<'a> {
 }
 
 impl<'a> SourceRead<'a> {
+    /// Whether this retained read belongs to the genuine checked source owner.
+    /// The read's source/package association is established by its constructor.
+    #[implements("FR-752-AC-24")]
+    pub fn has_source_owner(&self, source: &CheckedPackage) -> bool {
+        std::ptr::eq(self.source, source)
+    }
+
     /// The borrow of `read`, which was read against `domain_packages` and
     /// whose bytes were emitted under `selections`.
     pub fn new(
@@ -474,6 +481,16 @@ impl AdmittedPackageRead<'_> {
     /// callers cannot pair this read with a separately supplied byte slice.
     pub fn canonical_bytes(&self) -> &[u8] {
         self.emission.package().bytes()
+    }
+
+    #[implements("FR-1051-AC-43")]
+    pub(crate) fn dependency_read(
+        &self,
+        identity: &LibraryName,
+    ) -> Option<(Arc<CheckedPackageV2>, &Emission)> {
+        let emission = self.dependency_emissions.get(identity)?;
+        let package = self.dependencies.shared_package(identity)?;
+        Some((package, emission))
     }
 
     /// The admitted package's identity (FR-940 `identity`).
