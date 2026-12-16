@@ -1251,7 +1251,7 @@ fn clock_map_slots_admit_unary_size() {
 #[test]
 #[trace("FSpec-FR-154-AC-48", "FSpec-FR-772-AC-4")]
 fn clock_map_bytes_slots_are_refused_by_the_writer_at_the_clock_place() {
-    let mut document: Json = serde_json::from_slice(&slot_presence_map_document()).unwrap();
+    let mut document: Value = serde_json::from_slice(&slot_presence_map_document()).unwrap();
     let map = document["types"].as_array_mut().unwrap().iter_mut()
         .find(|node| node["kind"] == "map").unwrap();
     map["keys"] = json!("ix://filament/native/Bytes");
