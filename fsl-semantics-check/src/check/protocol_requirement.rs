@@ -26,9 +26,9 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use fsl_forms::{ExprNode, ExpressionForm, ProtocolDeclarationForm, TemporalNodeForm};
-use fsl_foundation::Span;
 
 use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
+use super::source_facts::RequirementSite;
 use super::temporal_clause::TemporalDeclaration;
 use filament_checked::construct;
 use filament_checked::model::protocol::CheckedRequirement;
@@ -135,14 +135,14 @@ pub(crate) fn check(
     protocols: &[ProtocolDeclarationForm],
     temporal: &[TemporalDeclaration],
     declarations: &UnitDeclarations<'_>,
-) -> Result<(Vec<CheckedRequirement>, Vec<Span>), Vec<SemanticCheckRefusal>> {
+) -> Result<(Vec<CheckedRequirement>, Vec<RequirementSite>), Vec<SemanticCheckRefusal>> {
     let Some(protocol) = protocols.get(index) else {
         return Ok((Vec::new(), Vec::new()));
     };
     let mut checked: Vec<CheckedRequirement> = Vec::new();
-    let mut spans: Vec<Span> = Vec::new();
+    let mut sites = Vec::new();
     let mut refusals = Vec::new();
-    for requirement in &protocol.requirements {
+    for (position, requirement) in protocol.requirements.iter().enumerate() {
         let name = &requirement.temporal;
         let Some(&clause) = declarations.temporal.get(name.name.as_str()) else {
             refusals.push(refusal(match declarations.other.get(name.name.as_str()) {
@@ -168,11 +168,11 @@ pub(crate) fn check(
         }
         if !checked.iter().any(|seen| seen.temporal() == clause) {
             checked.push(construct::checked_requirement(clause));
-            spans.push(name.span);
+            sites.push(RequirementSite { span: name.span, position });
         }
     }
     if refusals.is_empty() {
-        Ok((checked, spans))
+        Ok((checked, sites))
     } else {
         Err(refusals)
     }

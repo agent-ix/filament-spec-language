@@ -2193,7 +2193,7 @@ pub fn package_recording_supported(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     name: &str,
 ) -> Result<bool, RecordingRefusal> {
-    Ok(CheckedProtocol::package(input, name)?.is_some())
+    CheckedProtocol::package_supported(input, name)
 }
 
 /// The checked protocol `name` of `package`, from source or package facts.
@@ -6033,7 +6033,7 @@ fn recording_value_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     }
 }
 
-fn recording_value_allocation(requested: usize) -> NativeProtocolPrefixRefusal {
+pub(super) fn recording_value_allocation(requested: usize) -> NativeProtocolPrefixRefusal {
     NativeProtocolPrefixRefusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
         fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
     ))

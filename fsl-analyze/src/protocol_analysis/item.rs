@@ -92,6 +92,21 @@ fn finite_replay_report_fault(
             Box::new(fsl_replay::ReferenceOutputError::UseSource(failure)),
         )),
         ReplayFault::PackageClause(error) => package_clause_failure(*error),
+        ReplayFault::RequirementProvenance(error) => {
+            EngineReport::Refused(Refusal::unsupported_with_detail(
+                CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                [("fact".to_owned(), serde_json::json!(error.to_string()))].into_iter().collect(),
+            ))
+        }
+        ReplayFault::AmbiguousRequirementOwner => EngineReport::Refused(
+            Refusal::unsupported_with_detail(
+                CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                [("fact".to_owned(), serde_json::json!("ambiguous_protocol_requirement_owner"))].into_iter().collect(),
+            ),
+        ),
+        ReplayFault::RequirementPreparation(error) => {
+            EngineReport::Refused(required_preparation_refusal(&error))
+        }
         ReplayFault::Admission(failure) => {
             if let fsl_semantics::model::observation::AdmissionFailure::Refused(record)
             | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) =
@@ -117,6 +132,36 @@ fn finite_replay_report_fault(
         ReplayFault::Protocol | ReplayFault::Broken | ReplayFault::Settlement(_) => {
             finite_replay_fault()
         }
+    }
+}
+
+fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal) -> Refusal {
+    use fsl_replay::NativeProtocolPrefixRefusal as Stop;
+    use super::recording::RecordingRefusal;
+    if let Some((setting, amount, consumed, bound, locus)) = RecordingRefusal::native_prefix_limit(error) {
+        let mut detail = serde_json::Map::from_iter([
+            ("kind".to_owned(), serde_json::json!(setting.kind().catalog_cause())),
+            ("setting".to_owned(), serde_json::json!(setting.name())),
+            ("actual".to_owned(), serde_json::json!(amount)),
+            ("consumed".to_owned(), serde_json::json!(consumed)),
+            ("bound".to_owned(), serde_json::json!(bound)),
+        ]);
+        if let Some(locus) = locus {
+            detail.insert("native_form".to_owned(), serde_json::json!(locus.form));
+        }
+        return Refusal::declined_with_detail(
+            fsl_replay::ProofRefusalCause::Refused,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
+            RecordingRefusal::native_prefix_code(error),
+            detail,
+        );
+    }
+    match error {
+        Stop::Cancelled(source) => Refusal::Incomplete(IncompleteCause::Cancelled { source: *source }),
+        Stop::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+        )) => Refusal::Allocation { requested: *requested, location: None },
+        _ => Refusal::Failed(RecordingRefusal::native_prefix_code(error)),
     }
 }
 

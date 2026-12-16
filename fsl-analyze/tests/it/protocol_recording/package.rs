@@ -48,7 +48,7 @@ fn both_subject_with_probe(
     check: impl Fn(&RecordingAssessment),
     probe: impl FnOnce(&fsl_eval::simulation::model::ModelCheckInput<'_>),
 ) {
-    with_subject_package_input(checked, subject, name, |input, original| {
+    with_subject_package_input(checked, subject, name, None, |input, original| {
         let bytes = recording.to_string();
         probe(input);
         let source =
@@ -87,13 +87,30 @@ pub(crate) fn with_package_input<R>(
         &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
     ) -> R,
 ) -> R {
-    with_subject_package_input(&case.checked, &case.subject(name), name, visit)
+    with_subject_package_input(&case.checked, &case.subject(name), name, None, visit)
+}
+
+pub(crate) fn with_legacy_requirement_input<R>(
+    case: &crate::protocol_system::Case,
+    name: &str,
+    visit: impl FnOnce(&fsl_eval::simulation::model::ModelCheckInput<'_>) -> R,
+) -> R {
+    with_subject_package_input(
+        &case.checked,
+        &case.subject(name),
+        name,
+        Some(|wire| {
+            assert!(wire.as_object_mut().unwrap().remove("protocol_requirement_occurrences").is_some());
+        }),
+        |input, _| visit(input),
+    )
 }
 
 fn with_subject_package_input<R>(
     checked: &fsl_package::CheckedPackage,
     source_subject: &fsl_eval::model_subject::ProtocolSubject<'_>,
     name: &str,
+    edit_wire: Option<fn(&mut Value)>,
     visit: impl FnOnce(
         &fsl_eval::simulation::model::ModelCheckInput<'_>,
         &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
@@ -182,8 +199,14 @@ fn with_subject_package_input<R>(
             .unwrap();
     }
     let original = Arc::new(Mutex::new(V2ReadLimits::fixture().native_join_budget()));
+    let bytes = emitted.package().bytes();
+    let edited = edit_wire.map(|edit| {
+        let mut wire = serde_json::from_slice(bytes).unwrap();
+        edit(&mut wire);
+        serde_json::to_vec(&wire).unwrap()
+    });
     let admitted = match filament_contract_model::read_checked_package_with_budget(
-        emitted.package().bytes(),
+        edited.as_deref().unwrap_or(bytes),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
         &mut original.lock().unwrap(),
@@ -214,11 +237,11 @@ fn with_subject_package_input<R>(
         &cancel,
         Some(&mut original.lock().unwrap()),
     )
-    .unwrap();
-    let input = owner.input().with_reference_budget(
+    .unwrap().with_reference_budget(
         Arc::clone(&original),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
+    let input = owner.input();
     assert!(input.package_owner().is_some());
     visit(&input, &original)
 }

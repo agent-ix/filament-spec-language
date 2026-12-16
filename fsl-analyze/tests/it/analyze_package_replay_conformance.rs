@@ -778,6 +778,94 @@ fn a_required_formula_finite_replay_settles_as_the_source_route() {
     }
 }
 
+#[test]
+#[trace("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-17", "FSpec-FR-464-AC-29")]
+fn finite_replay_reads_both_authored_claims_at_one_structural_node() {
+    let pending = "always holds(k.r1 = k.r1)";
+    let refutes = "always holds(k.r1 != k.r1)";
+    let protocol = crate::protocol_composition::order_requiring(&[
+        ("Unselected", pending),
+        ("Later", refutes),
+        ("Earlier", refutes),
+    ])
+    .replace("requires temporal Unselected;\n", "")
+    .replace(
+        "requires temporal Later;\nrequires temporal Earlier;",
+        "requires temporal Earlier;\nrequires temporal Earlier;\nrequires temporal Later;",
+    );
+    let checked = crate::litmus::package_kernel(&protocol);
+    let clauses = checked.checked().temporal_clauses();
+    let same_node = clauses
+        .iter()
+        .filter(|node| ["Earlier", "Later"].contains(&node.clause().name()))
+        .collect::<Vec<_>>();
+    assert_eq!(same_node.len(), 2);
+    assert_eq!(same_node[0].identity(), same_node[1].identity());
+    assert_ne!(same_node[0].claim(), same_node[1].claim());
+    let steps = crate::protocol_composition::order_steps_over(
+        &checked,
+        &[StepKind::Send, StepKind::Receive, StepKind::Finish],
+    );
+    let reversed = protocol.replace(
+        "requires temporal Earlier;\nrequires temporal Earlier;\nrequires temporal Later;",
+        "requires temporal Later;\nrequires temporal Earlier;\nrequires temporal Earlier;",
+    );
+    assert_ne!(protocol, reversed);
+    let mut first = None;
+    for (identity, text) in [("shared-claim-forward", protocol), ("shared-claim-reverse", reversed)] {
+        let mut trace = trace_document(identity, &steps);
+        trace["initial_state"] = json!(0);
+        let (source, package) = both_routes_with_protocol_expect(
+            identity,
+            &text,
+            json!([{"claim":"Flow","kind":"finite-replay","trace":{"authority":"test","identity":identity}}]),
+            &[("trace.json", trace)],
+            10,
+        );
+        assert_equal(&source, &package);
+        assert_eq!(package.exit, 10);
+        let item = package.item(0);
+        assert_eq!(label(&item), "refuted", "{item}");
+        assert_eq!(item["disposition"]["temporal"]["kind"], "violated", "{item}");
+        assert_eq!(item["replay"]["reproduced"], true, "{item}");
+        let evidence = (item["disposition"]["temporal"].clone(), item["counterexample"].clone());
+        assert_eq!(first.get_or_insert_with(|| evidence.clone()), &evidence);
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-464-AC-30", "FR-941-AC-4")]
+fn legacy_requirements_do_not_guess_a_finite_replay_claim() {
+    let ws = Workspace::new("legacy-replay-requirements");
+    let identity = "legacy-requirement";
+    let protocol = crate::protocol_composition::order_requiring(&[("R", "always holds(k.r1 != k.r1)")]);
+    let path = litmus_request(&ws, &protocol, json!({"items":[{
+        "claim":"Flow","kind":"finite-replay","trace":{"authority":"test","identity":identity}
+    }]}));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut trace = trace_document(identity, &order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]));
+    trace["initial_state"] = json!(0);
+    ws.write("trace.json", &serde_json::to_vec(&trace).unwrap());
+    request["request"]["documents"].as_array_mut().unwrap().push(json!({"file":"trace.json"}));
+    ws.write("analyze.json", &serde_json::to_vec(&request).unwrap());
+    let source = analyze(&path);
+    assert_eq!(source.exit, 10, "{}", source.document());
+    assert_eq!(source.item(0)["replay"]["reproduced"], true);
+    let (members, bytes) = package_selection(&ws, &request["request"]);
+    let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(wire.as_object_mut().unwrap().remove("protocol_requirement_occurrences").is_some());
+    ws.write(&format!("{HANDOFF}/checked-package.json"), &serde_json::to_vec(&wire).unwrap());
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let package = analyze(&ws.write("analyze-package.json", &serde_json::to_vec(&json!({
+        "format":"native-analyze/1", "request": members,
+    })).unwrap()));
+    assert_eq!(package.exit, 21, "{}", package.document());
+    let item = package.item(0);
+    assert_eq!(label(&item), "unsupported", "{item}");
+    assert_eq!(item["record"]["diagnostic"]["detail"]["fact"], "unavailable_protocol_requirement_provenance", "{item}");
+}
+
 #[trace("FR-1051-AC-43", "FR-850-AC-2", "FR-941-AC-4")]
 #[test]
 fn finite_replay_keeps_the_selected_identity_and_its_native_denial_on_both_routes() {

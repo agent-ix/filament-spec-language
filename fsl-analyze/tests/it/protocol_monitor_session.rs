@@ -407,84 +407,139 @@ fn requirements_assess_equally_on_the_source_and_the_package_route() {
 fn required_temporal_shared_node_preserves_the_authored_occurrence() {
     use fsl_package::AnalysisView;
 
-    let case = requirement_case_of(
-        "requires temporal NeverRefused;\nrequires temporal Refused;\n",
-        "temporal Unselected using ev over (a: Ack) clock \"events\" \
+    for (requirements, expected_count) in [
+        (
+            "requires temporal NeverRefused;\nrequires temporal Refused;\n",
+            2,
+        ),
+        (
+            concat!(
+                "requires temporal NeverRefused;\nrequires temporal NeverRefused;\n",
+                "requires temporal Unselected;\nrequires temporal Refused;\n",
+            ),
+            3,
+        ),
+    ] {
+        let case = requirement_case_of(
+            requirements,
+            "temporal Unselected using ev over (a: Ack) clock \"events\" \
          on each (trigger: Ack) when (not trigger.ok) { always[0,0] holds(a.ok) }\n\
          temporal NeverRefused using ev over (a: Ack) clock \"events\" \
          on each (trigger: Ack) when (not trigger.ok) { always[0,0] holds(a.ok) }\n\
          temporal Refused using ev over (a: Ack) clock \"events\" \
          on each (trigger: Ack) { always[0,0] holds(not a.ok) }\n",
-        "",
-    );
-    with_package_input(&case, "Flow", |input, _| {
-        let owner = input.package_owner().expect("package owner");
-        let protocol = input.evaluator.package_protocol("Flow").expect("Flow");
-        let requirements = protocol.protocol.requirements();
-        assert_eq!(requirements.len(), 2);
-        let shared = requirements
-            .iter()
-            .map(|node| {
-                owner
-                    .package()
-                    .temporal_subject(node)
-                    .expect("required node")
-            })
-            .find(|subject| subject.occurrences().len() == 2)
-            .expect("the required clause shares an admitted node");
-        assert!(shared.name_row().is_none());
-        let mut names = shared
-            .occurrences()
-            .iter()
-            .map(|occurrence| shared.name_of(occurrence).expect("occurrence name"))
-            .collect::<Vec<_>>();
-        names.sort_unstable();
-        assert_eq!(names, ["NeverRefused", "Unselected"]);
+            "",
+        );
+        with_package_input(&case, "Flow", |input, _| {
+            let owner = input.package_owner().expect("package owner");
+            let protocol = input.evaluator.package_protocol("Flow").expect("Flow");
+            let requirements = protocol.protocol.requirements();
+            assert_eq!(requirements.len(), 2);
+            let shared = requirements
+                .iter()
+                .map(|node| {
+                    owner
+                        .package()
+                        .temporal_subject(node)
+                        .expect("required node")
+                })
+                .find(|subject| subject.occurrences().len() == 2)
+                .expect("the required clause shares an admitted node");
+            assert!(shared.name_row().is_none());
+            let mut names = shared
+                .occurrences()
+                .iter()
+                .map(|occurrence| shared.name_of(occurrence).expect("occurrence name"))
+                .collect::<Vec<_>>();
+            names.sort_unstable();
+            assert_eq!(names, ["NeverRefused", "Unselected"]);
 
-        let results = [
-            ("closed", RecordingVerdict::Satisfied),
-            ("open", RecordingVerdict::Pending),
-        ]
-        .map(|(closure, verdict)| {
-            let bytes = recording(complete_observations(), local_order(), closure).to_string();
-            let source = fsl_analyze::protocol_analysis::recording::assess_recording(
-                &case.checked,
-                bytes.as_bytes(),
-                Some(&workflow_key()),
-                None,
-            )
-            .expect("the source route assesses the authored requirements");
-            let rows = requirement_verdicts(&source);
-            assert!(
-                rows.contains(&(Some("temporal:1".to_owned()), verdict)),
-                "{closure}: {rows:?}"
-            );
-            assert_eq!(rows.len(), 2, "{closure}: {rows:?}");
-            assert!(
-                rows.contains(&(Some("temporal:2".to_owned()), RecordingVerdict::Violated)),
-                "{closure}: {rows:?}"
-            );
-            let package = recording_assessment_package(
-                input,
-                "Flow",
-                bytes.as_bytes(),
-                Some(&workflow_key()),
-                None,
-                &Default::default(),
-            );
-            eprintln!(
-                "{closure}: source {rows:?}; package {:?}",
-                package.as_ref().map(requirement_verdicts)
-            );
-            (source, package)
+            let results = [
+                ("closed", RecordingVerdict::Satisfied),
+                ("open", RecordingVerdict::Pending),
+            ]
+            .map(|(closure, verdict)| {
+                let bytes = recording(complete_observations(), local_order(), closure).to_string();
+                let source = fsl_analyze::protocol_analysis::recording::assess_recording(
+                    &case.checked,
+                    bytes.as_bytes(),
+                    Some(&workflow_key()),
+                    None,
+                )
+                .expect("the source route assesses the authored requirements");
+                let rows = requirement_verdicts(&source);
+                assert!(
+                    rows.contains(&(Some("temporal:1".to_owned()), verdict)),
+                    "{closure}: {rows:?}"
+                );
+                assert_eq!(rows.len(), expected_count, "{closure}: {rows:?}");
+                assert_eq!(
+                    rows.contains(&(Some("temporal:0".to_owned()), verdict)),
+                    expected_count == 3,
+                    "{closure}: {rows:?}",
+                );
+                assert!(
+                    rows.contains(&(Some("temporal:2".to_owned()), RecordingVerdict::Violated)),
+                    "{closure}: {rows:?}"
+                );
+                let package = recording_assessment_package(
+                    input,
+                    "Flow",
+                    bytes.as_bytes(),
+                    Some(&workflow_key()),
+                    None,
+                    &Default::default(),
+                );
+                eprintln!(
+                    "{closure}: source {rows:?}; package {:?}",
+                    package.as_ref().map(requirement_verdicts)
+                );
+                (source, package)
+            });
+            for (source, package) in results {
+                let package =
+                    package.expect("an admitted required node keeps its authored occurrence");
+                assert_eq!(
+                    serde_json::to_value(package.obligations).expect("package rows"),
+                    serde_json::to_value(source.obligations).expect("source rows")
+                );
+            }
         });
-        for (source, package) in results {
-            let package = package.expect("an admitted required node keeps its authored occurrence");
-            assert_eq!(
-                serde_json::to_value(package.obligations).expect("package rows"),
-                serde_json::to_value(source.obligations).expect("source rows")
-            );
-        }
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-464-AC-30", "FR-895-AC-67")]
+fn legacy_required_temporal_provenance_refuses_only_exact_assessment() {
+    let case = requirement_case("");
+    let bytes = recording(complete_observations(), local_order(), "closed").to_string();
+    let source = fsl_analyze::protocol_analysis::recording::assess_recording(
+        &case.checked,
+        bytes.as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .unwrap();
+    assert_eq!(requirement_verdicts(&source).len(), 2);
+    crate::protocol_recording::package::with_legacy_requirement_input(&case, "Flow", |input| {
+        let activation = input
+            .admitted_package()
+            .unwrap()
+            .protocol_activation_relation();
+        assert_eq!(activation.len(), 2);
+        let refusal = recording_assessment_package(
+            input,
+            "Flow",
+            bytes.as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &Default::default(),
+        )
+        .expect_err("assessment requires the original authored occurrence");
+        assert!(refusal.is_unavailable(), "{refusal:?}");
+        assert!(refusal
+            .to_string()
+            .contains("unavailable_protocol_requirement_provenance"));
     });
 }
 
