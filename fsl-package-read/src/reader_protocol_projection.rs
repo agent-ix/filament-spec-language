@@ -30,7 +30,7 @@ mod callable;
 use crate::wire_id::WireGraph;
 use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, IntegerDivisionOperator,
-    NodeKind, OrderedKind, RecordField, RecordSlot, Visit,
+    NodeKind, OrderedKind, RecordField, Visit,
 };
 #[cfg(any(test, feature = "test-support"))]
 use filament_contract_model::CheckedBodyLocationOrigin;
@@ -55,6 +55,7 @@ use ix_trace_rs::implements;
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 mod collection;
 mod model;
+mod record;
 mod refinement;
 pub(crate) mod operation;
 mod scalar;
@@ -4592,47 +4593,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             },
             children,
         ))
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn record_value(
-        &mut self,
-        id: &CheckedNodeId,
-        members: &[CheckedTerm],
-        context: Context,
-        locals: &NodeMap<usize>,
-    ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
-        let descriptor = self.value_type(id)?;
-        let ValueType::Composite(declaration) = &descriptor else {
-            return Err(fault("reader-aggregate-has-checked-record-type").into());
-        };
-        self.admit_type_copy(&descriptor)?;
-        let declaration = declaration.clone();
-
-        let mut values = Vec::new();
-        for member in members {
-            let CheckedTerm::Binding { name, value, .. } = member else {
-                return Err(fault("reader-record-value-has-checked-field-binding").into());
-            };
-            if !matches!(
-                name.kind(),
-                filament_contract_model::CheckedBindingNameKind::Other(_)
-            ) {
-                return Err(fault("reader-record-value-has-declared-field-names").into());
-            }
-            self.room(&mut values)?;
-            values.push(value.as_ref());
-        }
-        let projected = self.project_terms(id, values.iter().copied(), context, locals)?;
-        let mut slots = Vec::new();
-        let mut children = Vec::new();
-        for child in projected {
-            self.room(&mut slots)?;
-            slots.push(RecordSlot::Present(child));
-            self.room(&mut children)?;
-            children.push(child);
-        }
-        Ok((NodeKind::Record { declaration, slots }, children))
     }
 
     /// `#[string_edge]`: operation names are the admitted wire's fixed

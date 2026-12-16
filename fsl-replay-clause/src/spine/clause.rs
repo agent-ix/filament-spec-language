@@ -3552,8 +3552,8 @@ fn run_frame(
                 evaluate_operation_contracts(run, operation_frame, admitted, meter)
             {
                 checked.report.disposition = disposition;
-                checked.report.usage = ClauseRunUsage::from_meter(meter, admitted.usage);
             }
+            checked.report.usage = ClauseRunUsage::from_meter(meter, admitted.usage);
         }
     }
     settle_frame_fields(&mut checked.report, checked.admitted.as_ref());

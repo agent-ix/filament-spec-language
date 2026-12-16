@@ -2019,6 +2019,12 @@ fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() 
         let (source, package) = from_source_then_package(directory.path(), &model, json!({"clause": clause}));
         assert_eq!(source.0, wanted_exit, "{category}: {source:?}");
         assert_eq!(source.1["disposition"]["category"], category, "{source:?}");
+        if category == "success" {
+            assert_eq!(source.1["usage"]["evaluation_admissions"], 9, "{source:?}");
+            let charges = source.1["usage"]["evaluation_consumed"].as_array().unwrap();
+            let work = charges.iter().find(|charge| charge["kind"] == "work_units").unwrap();
+            assert_eq!(work["consumed"], 9, "{source:?}");
+        }
         assert_eq!(package, source, "{requires}, {ensures}");
     }
 }
@@ -2075,7 +2081,9 @@ fn package_frame_distinguishes_absent_alias_metadata_and_invalid_handoffs() {
     let request = |package: Value| json!({"models": models, "package": package,
         "clause": {"selection": {"frame": {"operation": operation, "invocation": "call"}},
             "observations": {"call": "spine-invocation.json"}}});
-    let (exit, refusal) = run(directory.path(), request(json!({"file": "package.json"})));
+    let (exit, refusal) = run(directory.path(), request(json!({
+        "file": "package.json", "equality": "handoff/equality.json"
+    })));
     assert_eq!(exit, 21, "{refusal}");
     assert_eq!(refusal["code"], "unknown_required_feature", "{refusal}");
     let message = refusal["message"].as_str().unwrap();
@@ -2172,7 +2180,7 @@ fn package_record_result_equals_source_and_a_file_names_the_missing_witness() {
             "call": {"function": "start", "arguments": []}}),
     );
     assert_eq!(exit, 0, "{source_answer}");
-    compile(directory.path(), unit);
+    compile_named(directory.path(), unit, source("unit.native")["identity"].as_str().unwrap());
     let (exit, mut package_answer) = run(
         directory.path(),
         json!({"models": [], "package": {"directory": "handoff"},
