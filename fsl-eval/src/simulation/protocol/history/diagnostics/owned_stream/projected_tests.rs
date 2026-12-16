@@ -33,6 +33,7 @@ fn consuming_real_source_bare_context_exhaustion_preserves_incomplete_after_owne
             let grant = grant();
             let owner = grant.budget(&request);
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
+            let mut output_calls = 0;
             let (stream, output) = diagnostics.produce_with_output(
                 system,
                 IdentityLimits::default(),
@@ -103,9 +104,14 @@ fn consuming_original_setup_budget_stop_projects_without_retry_or_fresh_owner() 
                 IdentityLimits::default(),
                 session,
                 &mut |_, _, _| Ok(()),
-                &mut |_| Ok(()),
+                &mut |actual| {
+                    assert!(actual.shares_owner_with(&owner));
+                    output_calls += 1;
+                    Ok(())
+                },
             );
-            assert!(output.is_none());
+            assert_eq!(output, Some(()));
+            assert_eq!(output_calls, 1);
             let Some(BudgetStop::Limit(limit)) = stream.budget_stop() else {
                 panic!("actual original setup retention denial");
             };

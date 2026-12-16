@@ -40,7 +40,8 @@ fn run(
         // Unit is this component's storage-free point product. The real native
         // point table and actual VM/H still run; this is not Replay encoding.
         &mut |_, _, _| Ok(()),
-        &mut |_| {
+        &mut |actual| {
+            assert!(actual.shares_owner_with(&owner));
             output_calls += 1;
             Ok(())
         },
@@ -109,7 +110,7 @@ fn public_owned_entry_preserves_real_source_and_bare_complete_and_context_exhaus
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
-fn public_owned_entry_preserves_actual_owner_denial_without_output_or_completed_substitute() {
+fn public_owned_entry_preserves_actual_owner_denial_with_one_output_loan() {
     for cancelled in [false, true] {
         super::super::factory_tests::with_systems(|source, bare| {
             for system in [source, bare] {
@@ -117,8 +118,8 @@ fn public_owned_entry_preserves_actual_owner_denial_without_output_or_completed_
                 assert!(!stream.is_complete());
                 assert!(stream.warnings().is_empty());
                 assert_eq!(
-                    calls, 0,
-                    "the original setup stop precedes output reservation"
+                    calls, 1,
+                    "the original setup stop keeps its one output loan"
                 );
                 assert_eq!(stream.usage().retained_bytes, 0);
                 let DiagnosticWarningStream::Incomplete { cause, .. } = &stream.stream else {
@@ -266,7 +267,7 @@ fn only_actual_native_complete_moves_to_a_causeless_shared_stream() {
                         original.budget_stop(),
                         original.native_evaluation()
                     );
-                    assert_eq!(calls, 0);
+                    assert_eq!(calls, 1);
                     assert_eq!(original.usage(), usage);
                     assert!(matches!(
                         original.stream,

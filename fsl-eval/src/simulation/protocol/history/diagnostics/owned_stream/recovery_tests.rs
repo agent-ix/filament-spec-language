@@ -93,7 +93,8 @@ fn late_refusal<'a>(
                 session,
                 // This component's unit projection owns no wire/native storage.
                 |_, _, _| Ok(()),
-                |_| {
+                |actual| {
+                    assert!(actual.shares_owner_with(&owner));
                     calls += 1;
                     Ok(())
                 },
@@ -259,7 +260,7 @@ fn actual_recovered_factory_preserves_zero_exact_neighbor_bounds_and_first_cance
         ));
         assert_eq!(usage.retained_bytes, 0);
         assert_eq!(usage.work_units, 0);
-        assert_eq!(calls, 0, "native setup stops before output reservation");
+        assert_eq!(calls, 1, "native setup stops with the original output loan");
     }
 }
 
