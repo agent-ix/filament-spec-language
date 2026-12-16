@@ -106,7 +106,7 @@ fn with_routes<R: Eq + std::fmt::Debug>(
     source
 }
 
-fn timed<'s, 'a>(system: &'s ModelSystem<'a>) -> TimedSystem<'s, 'a> {
+fn checked_subject<'s, 'a>(system: &'s ModelSystem<'a>) -> TimedSystem<'s, 'a> {
     let [model] = system.input().timed_models else {
         panic!("one original timed model")
     };
@@ -211,7 +211,7 @@ fn clock_size_counts_direct_and_optional_slots_on_source_and_strict_package() {
     for optional in [false, true] {
         let world = flat_collection_world(optional);
         with_routes(&world, true, |system, budget, cancel| {
-            let timed = timed(system);
+            let timed = checked_subject(system);
             let initial = timed
                 .initial_with_budget(IdentityLimits::default(), budget, cancel)
                 .expect("the held slots");
@@ -316,7 +316,7 @@ fn clock_size_reads_the_selected_record_shape_on_source_and_strict_package() {
             json!({"t": timer(0, None), "ts": {"sequence": [timer(1, Some(count))]}}),
         );
         let key = with_routes(&world, true, |system, budget, cancel| {
-            let timed = timed(system);
+            let timed = checked_subject(system);
             let [state] = timed
                 .initial_with_budget(IdentityLimits::default(), budget, cancel)
                 .expect("the supplied shape admits")
@@ -355,7 +355,7 @@ fn clock_size_preserves_the_outer_slot_presence_rule_on_both_routes() {
     );
     assert!(
         matches!(refused, Err(refusals) if refusals.iter().any(|refusal| {
-            matches!(refusal.cause, CheckCause::Unproved(Obligation::Presence))
+            matches!(*refusal.cause, CheckCause::Unproved(Obligation::Presence))
         }))
     );
     let world = world_holding(
@@ -364,7 +364,7 @@ fn clock_size_preserves_the_outer_slot_presence_rule_on_both_routes() {
         json!({"t": timer(0, None), "ts": {"sequence": []}}),
     );
     with_routes(&world, true, |system, budget, cancel| {
-        let timed = timed(system);
+        let timed = checked_subject(system);
         let [state] = timed
             .initial_with_budget(IdentityLimits::default(), budget, cancel)
             .expect("the empty outer sequence admits")
@@ -488,7 +488,7 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
             .expect("canonical owner row");
     let world = world_over(map_document(), "", &guards("size(self.keyed)", ""));
     with_routes(&world, false, |system, budget, cancel| {
-        let timed = timed(system);
+        let timed = checked_subject(system);
         let mut readings = Vec::new();
         for names in [&[][..], &["north"][..], &["north", "west"][..]] {
             let entries: Vec<_> = names
@@ -703,7 +703,7 @@ fn clock_size_reads_the_frame_granted_successor_on_both_routes() {
         json!({"t": timer(0, None)}),
     );
     with_routes(&world, true, |system, budget, cancel| {
-        let timed = timed(system);
+        let timed = checked_subject(system);
         let initial = timed
             .initial_with_budget(IdentityLimits::default(), budget, cancel)
             .unwrap();
@@ -731,7 +731,7 @@ fn clock_size_spends_the_original_meter_at_the_shape_lookup() {
     use filament_exact::ChargeAdmission;
     let world = flat_collection_world(false);
     with_routes(&world, true, |system, budget, cancel| {
-        let timed = timed(system);
+        let timed = checked_subject(system);
         let initial = timed
             .initial_with_budget(IdentityLimits::default(), budget, cancel)
             .unwrap();
