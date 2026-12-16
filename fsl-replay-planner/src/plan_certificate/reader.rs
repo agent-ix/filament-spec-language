@@ -1567,6 +1567,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
 
     #[implements("FR-1012-AC-1", "FR-1012-AC-10", "FR-1012-AC-11", "FSpec-FR-803-AC-8")]
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
+    #[implements("FSpec-FR-370-AC-23")]
     fn canonical_policy(
         &mut self,
         index: usize,
@@ -2826,6 +2827,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     }
 }
 
+#[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
 fn validate_finite_result_domains(
     package: &CheckedPackage,
     synthesis: &CheckedSynthesis,

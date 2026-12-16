@@ -2,7 +2,9 @@
 //! Render native plan refusal details through their existing legacy codec.
 
 use super::{types, RunCause, Value};
+use ix_trace_rs::implements;
 
+#[implements("FR-286-AC-43", "FR-1012-AC-19")]
 pub(super) fn details(cause: &RunCause) -> serde_json::Result<types::Details<'static>> {
     let details = match cause {
         RunCause::PlanTimedPredicate(_) => cause

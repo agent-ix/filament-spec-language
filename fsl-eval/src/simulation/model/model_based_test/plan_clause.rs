@@ -244,6 +244,7 @@ impl ModelTemporalLetters<'_, '_, '_> {
 }
 
 impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
+    #[implements("FSpec-FR-370-AC-23", "FR-1012-AC-18")]
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,

@@ -416,6 +416,7 @@ pub(crate) fn check<R: PlanRules>(
 }
 
 /// Confirm that the entry names its actual state and an earlier parent.
+#[implements("FR-755-AC-2")]
 fn entry_has_valid_prefix<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &R,
@@ -1078,6 +1079,7 @@ fn check_probabilistic_successors<R: PlanRules>(
     Ok(seen.into_iter().all(|matched| matched))
 }
 
+#[implements("FR-755-AC-2")]
 fn successor_names_node<R: PlanRules>(
     rules: &mut R,
     successor: &Entry,
@@ -1096,6 +1098,7 @@ fn successor_names_node<R: PlanRules>(
 }
 
 /// Rule descent: pi(n) is at most cost(a) + pi(n').
+#[implements("FR-755-AC-2")]
 fn descent_holds<R: PlanRules>(
     rules: &mut R,
     cost: &Rational,

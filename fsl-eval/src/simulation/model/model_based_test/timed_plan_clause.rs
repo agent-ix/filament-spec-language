@@ -98,6 +98,7 @@ where
 /// The original letter or use failure, undefined position, native allowance,
 /// or timed translation refusal.
 #[implements("FR-1012-AC-16", "FR-1012-AC-19", "FSpec-FR-809-AC-2")]
+#[implements("FSpec-FR-370-AC-23")]
 pub fn timed_plan_negation_words<'state, E>(
     prepared: &PreparedClauseLetters<'_, '_>,
     instance: &ModelInstance,

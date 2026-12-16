@@ -326,6 +326,7 @@ impl RunCause {
 }
 
 impl RunError {
+    #[implements("FR-286-AC-43", "FR-1012-AC-19")]
     pub(super) fn plan_refusal_document(&self) -> Option<fsl_replay::OutcomeDocument> {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
