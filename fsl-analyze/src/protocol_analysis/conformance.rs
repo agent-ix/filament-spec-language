@@ -4024,7 +4024,7 @@ mod tests {
     #[trace("FR-990-AC-1", "FR-990-AC-15")]
     #[test]
     fn recording_assessment_maps_to_the_shared_conformance_output() {
-        let output = project_recording_output(
+        let output: ProtocolConformanceOutput = project_recording_output(
             &[super::super::recording::RecordingObligation {
                 publication_key: super::super::obligation_order::PublicationKey::new(
                     super::super::obligation_order::Subject::Enabledness(
