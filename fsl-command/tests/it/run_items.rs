@@ -93,7 +93,7 @@ fn add_value_invariant(directory: &Path) {
 
 /// Add TC-1045's small state machine alongside the shared ConfigVersion
 /// package and write an invocation whose post context can violate its frame.
-fn add_context_fixture(directory: &Path) {
+pub(crate) fn add_context_fixture(directory: &Path, unit_file: &str) {
     let model_path = directory.join("spine-model.semantic-ir.json");
     let mut model: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
     let machine = format!("ix://{}/OrderLifecycle", spine::PACKAGE_IDENTITY);
@@ -162,7 +162,7 @@ fn add_context_fixture(directory: &Path) {
         .push(lifecycle_construct);
     std::fs::write(&model_path, serde_json::to_vec(&model).unwrap()).unwrap();
 
-    let unit_path = directory.join("spine-unit.native");
+    let unit_path = directory.join(unit_file);
     let mut unit = std::fs::read_to_string(&unit_path).unwrap();
     unit.push_str("invariant Consistent using v on Config::OrderLifecycle at current { not (self.placed and self.cancelled) }\n");
     std::fs::write(unit_path, unit).unwrap();
@@ -1706,7 +1706,7 @@ fn context_selection_matches_in_process_for_pre_and_post() {
 fn state_machine_context_runs_pre_post_and_checks_post_frame() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Unchanged).unwrap();
-    add_context_fixture(directory.path());
+    add_context_fixture(directory.path(), "spine-unit.native");
     for side in ["pre", "post"] {
         let output = request(
             directory.path(),

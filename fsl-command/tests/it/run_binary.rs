@@ -42,6 +42,7 @@ mod route_monitor;
 mod route_plan_lowering;
 mod route_temp025;
 mod run_items;
+pub(crate) use run_items::add_context_fixture;
 mod run_value_spellings;
 mod run_values;
 mod run_wire;

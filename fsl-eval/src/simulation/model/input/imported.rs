@@ -68,28 +68,94 @@ impl<'a> ModelCheckInput<'a> {
     }
 }
 
+/// An admitted native frame with its exact declaring operation and selected context.
+pub struct PackageOperationFrame<'a> {
+    facts: fsl_semantics::model::observation::FrameFacts,
+    owner: &'a filament_checked::key::DeclarationKey,
+}
+
+impl PackageOperationFrame<'_> {
+    /// The frame facts for the invocation admission owner.
+    pub fn facts(&self) -> &fsl_semantics::model::observation::FrameFacts {
+        &self.facts
+    }
+
+    /// The original declaration that owns this frame and its imported clauses.
+    pub fn owner(&self) -> &filament_checked::key::DeclarationKey {
+        self.owner
+    }
+
+    /// Evaluate the resolved frame of the admitted invocation.
+    ///
+    /// # Errors
+    /// An evaluation fault or an invocation admitted for a different frame.
+    #[implements("FR-1039-AC-19")]
+    pub fn evaluate(
+        &self,
+        invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+    ) -> Result<crate::value::FrameEvaluation, filament_eval::CallFailure> {
+        crate::value::evaluate_bound_frame(
+            &self.facts.frame,
+            self.facts.operation.declaration.effect(),
+            invocation,
+        )
+    }
+}
+
 impl PackageModelInput<'_> {
-    /// Read the carried frame of a resolved declaring operation using the
-    /// already prepared native graph keys.
+    /// Resolve the effective operation in the selecting context and read its
+    /// declaring frame from the admitted package.
     ///
     /// # Errors
     /// The original package selection, budget or cancellation failure.
     #[implements("FR-1039-AC-19")]
     pub fn operation_frame(
         &self,
-        declaring: &filament_checked::key::DeclarationKey,
-        operation: &str,
+        context: filament_exact::EffectiveId,
+        name: &str,
         preparation: &mut InputPreparation<'_>,
-    ) -> Result<Option<filament_exact::NodeKey>, PendingPackageForm> {
-        self.package
-            .operation_frame_node(declaring, operation, preparation)
+    ) -> Result<Option<PackageOperationFrame<'_>>, PendingPackageForm> {
+        use filament_checked::model::operation::OperationLookup;
+        use fsl_semantics::model::observation::{FrameFacts, OperationFacts};
+
+        let OperationLookup::Declared {
+            declaring,
+            operation,
+        } = self
+            .operations
+            .resolve(self.input().types, context.clone(), name)
+        else {
+            return Ok(None);
+        };
+        let Some(owner) = self
+            .model
+            .declaration_key_with_work(&declaring, &mut |units| preparation.work(units.into()))
+            .map_err(InputPreparationFailure::from)?
+        else {
+            return Ok(None);
+        };
+        let Some(node) = self
+            .package
+            .operation_frame_node(owner, name, preparation)
             .map_err(package_form)?
-            .map(|node| {
-                self.timed_keys
-                    .try_key_native(node, preparation)
-                    .map_err(|failure| InputPreparationFailure::from(failure).into())
-            })
-            .transpose()
+        else {
+            return Ok(None);
+        };
+        let frame = self
+            .timed_keys
+            .try_key_native(node, preparation)
+            .map_err(InputPreparationFailure::from)?;
+        Ok(Some(PackageOperationFrame {
+            owner,
+            facts: FrameFacts {
+                context,
+                frame,
+                operation: OperationFacts {
+                    declaring,
+                    declaration: operation.clone(),
+                },
+            },
+        }))
     }
 
     /// The imported operation clauses prepared once from the admitted package.

@@ -3556,11 +3556,13 @@ fn run_frame(
             checked.report.usage = ClauseRunUsage::from_meter(meter, admitted.usage);
         }
     }
-    settle_frame_fields(&mut checked.report, checked.admitted.as_ref());
+    settle_frame_report(&mut checked.report, checked.admitted.as_ref());
     checked.report
 }
 
-fn settle_frame_fields(report: &mut ClauseRunReport, admitted: Option<&AdmittedInvocation<'_>>) {
+#[implements("FR-1039-AC-19")]
+fn settle_frame_report(report: &mut ClauseRunReport, admitted: Option<&AdmittedInvocation<'_>>) {
+    report.basis = undecided_basis(&report.disposition);
     if let (ClauseDisposition::FrameViolation(witness), Some(admitted)) =
         (&report.disposition, admitted)
     {

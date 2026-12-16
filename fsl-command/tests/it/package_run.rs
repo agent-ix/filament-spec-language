@@ -70,6 +70,8 @@ mod backend_conformance {
     }
 }
 
+mod frame_owners;
+
 pub(super) fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:package-run:{file}"),
         "document": "PackageRun", "formal_revision": 1})

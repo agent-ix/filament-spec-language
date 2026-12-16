@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The native frame selection over an admitted package and its original model bindings.
 
-use filament_checked::model::operation::OperationLookup;
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Meter, ScalarLimits, Value};
@@ -15,13 +14,12 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::OperationMemberRecord;
 use fsl_semantics::model::intake::{type_identity_segment, ModelPackageInput};
 use fsl_semantics::model::observation::{
-    admit_prepared_frame_invocation, AdmittedInvocation, DocumentRef, FrameFacts,
-    ObservationLimits, OperationFacts, Provisions,
+    admit_prepared_frame_invocation, AdmittedInvocation, DocumentRef, ObservationLimits, Provisions,
 };
 use ix_trace_rs::implements;
 
 use super::{
-    frame_disposition, settle_frame_fields, undecided_report, CallOutcome, CallValue,
+    frame_disposition, settle_frame_report, undecided_report, CallOutcome, CallValue,
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, OperationContractViolation, OperationName,
     RunBinding, RunRefusal,
 };
@@ -120,38 +118,16 @@ pub fn run_package_frame(
         return Ok(missing());
     };
     let name = request.operation.operation.as_str();
-    let OperationLookup::Declared {
-        declaring,
-        operation,
-    } = input.operations.resolve(input.types, context.clone(), name)
-    else {
-        return Ok(missing());
-    };
-    let Some(owner) = model
-        .refinement_model()
-        .declaration_key_with_work(&declaring, &mut |work| preparation.work(work.into()))
-        .map_err(preparation_failure)?
-    else {
-        return Ok(missing());
-    };
     let Some(frame) = model
-        .operation_frame(owner, name, &mut preparation)
+        .operation_frame(context, name, &mut preparation)
         .map_err(Box::new)?
     else {
         return Ok(missing());
     };
-    let facts = FrameFacts {
-        context,
-        frame,
-        operation: OperationFacts {
-            declaring,
-            declaration: operation.clone(),
-        },
-    };
     let admitted = match admit_prepared_frame_invocation(
         model.refinement_model(),
         input.types,
-        &facts,
+        frame.facts(),
         request.model_limits,
         &request.provisions,
         request.invocation,
@@ -161,15 +137,9 @@ pub fn run_package_frame(
         Err(failure) => return Ok(report(ClauseDisposition::Admit(failure))),
     };
     let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
-    let mut result = report(frame_disposition(
-        fsl_eval::value::bare_evaluate_frame(
-            request.package,
-            input.operations,
-            &facts.frame,
-            &admitted,
-        ),
-        |evaluation| convert_outcome_resolving(evaluation, |_| None, request.sources),
-    ));
+    let mut result = report(frame_disposition(frame.evaluate(&admitted), |evaluation| {
+        convert_outcome_resolving(evaluation, |_| None, request.sources)
+    }));
     if matches!(
         result.disposition,
         ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(true)))
@@ -179,7 +149,9 @@ pub fn run_package_frame(
                 .work(view.view.domain_package().records.len() as u128)
                 .map_err(preparation_failure)?;
         }
-        let declaration = model.refinement_model().operation_declaration(owner, name);
+        let declaration = model
+            .refinement_model()
+            .operation_declaration(frame.owner(), name);
         if let Some(declaration) = declaration {
             if let Some(disposition) = run_contracts(
                 request,
@@ -188,14 +160,13 @@ pub fn run_package_frame(
                 &admitted,
                 &mut preparation,
                 &mut meter,
-            )?
-            {
+            )? {
                 result.disposition = disposition;
             }
         }
     }
     result.usage = ClauseRunUsage::from_meter(&meter, admitted.usage);
-    settle_frame_fields(&mut result, Some(&admitted));
+    settle_frame_report(&mut result, Some(&admitted));
     Ok(result)
 }
 
