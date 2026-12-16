@@ -168,7 +168,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
             let StageFailure::Refused(PlanRefusal::InvalidMember { pointer, .. }) = failure else {
                 panic!("the absent deep claim is a typed document refusal");
             };
-            assert_eq!(pointer, "/nodes/1/claim/occurrence/ordinal");
+            assert_eq!(pointer, "/nodes/1/claim/node/package");
             assert!(negotiate.calls.borrow().is_empty());
             document.nodes[1].method = fsl_package::VerificationPlanMethod::named("model_based_test", true).unwrap();
             let calls = negotiate.calls.borrow().len();
@@ -185,7 +185,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
             let StageFailure::Refused(PlanRefusal::InvalidMember { pointer, .. }) = failure else {
                 panic!("the tester uses that same resolved-document refusal");
             };
-            assert_eq!(pointer, "/nodes/1/claim/occurrence/ordinal");
+            assert_eq!(pointer, "/nodes/1/claim/node/package");
             assert_eq!(negotiate.calls.borrow().len(), calls);
             document.format = "invalid".into();
             document.package = "different-package".into();
