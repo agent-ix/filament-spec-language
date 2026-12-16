@@ -3682,10 +3682,12 @@ impl<'a> Lowering<'a> {
                 super::super::ClausePopulationDraft { declaration, bound },
             );
         }
-        self.clause_populations.insert(
-            location.clone(),
-            (census, populations.into_values().collect()),
-        );
+        let mut populations: Vec<_> = populations.into_values().collect();
+        populations.sort_by(|left, right| {
+            left.bound.as_ref().map(|(label, _, _)| label)
+                .cmp(&right.bound.as_ref().map(|(label, _, _)| label))
+        });
+        self.clause_populations.insert(location.clone(), (census, populations));
         Ok(())
     }
 

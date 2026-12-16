@@ -431,6 +431,10 @@ where
         if reads_steps {
             letters.at_step(position.clone());
         }
+        if reads_position {
+            self.poll()?;
+            letters.begin_position(&self.system.atom_state(state)).map_err(|stop| self.lane_stop(stop))?;
+        }
         let mut guard = None;
         if let Some(when) = (*when).filter(|_| reads_position) {
             self.poll()?;

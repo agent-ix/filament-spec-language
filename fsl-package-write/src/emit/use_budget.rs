@@ -240,7 +240,7 @@ impl UseEmissionBudget {
             body_locations: data.body_locations.clone(),
             clause_population_bounds: data.clause_population_bounds.clone(),
             clause_population_domains: data.clause_population_domains.clone(),
-            selected_function_names: None,
+            selected_function_names: data.selected_function_names.clone(),
             use_locations,
         })
     }

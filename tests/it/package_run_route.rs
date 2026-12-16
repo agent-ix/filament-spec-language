@@ -181,15 +181,6 @@ fn a_context_population_bound_is_preserved_without_reachability() {
     let snapshot_path = directory.path().join("spine-snapshot.json");
     let mut snapshot: Value =
         serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
-    let objects = snapshot["populations"][0]["objects"]
-        .as_array_mut()
-        .unwrap();
-    let mut third = objects[0].clone();
-    third["key"] = json!("third");
-    third["fields"]["versionNumber"] = json!({"integer": "3"});
-    objects.push(third);
-    std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
-
     let models = json!([{"format": "semantic-ir/2.0.0", "source": {
         "file": "spine-model.semantic-ir.json", "authority": "agent-ix",
         "identity": "ix://example/config-version/spine/model", "document": "ConfigVersion",
@@ -201,9 +192,26 @@ fn a_context_population_bound_is_preserved_without_reachability() {
             "anchor": {"kind": "handler", "name": "validate"}}},
         "observations": {"current": "spine-snapshot.json"}
     });
+    std::fs::write(directory.path().join("unit.native"), CONTEXT_BOUND).unwrap();
+    compile(directory.path(), CONTEXT_BOUND, json!({"models": models}));
     let source_request = json!({"models": models, "program": {"source": source("unit.native")},
         "clause": clause});
-    std::fs::write(directory.path().join("unit.native"), CONTEXT_BOUND).unwrap();
+    let package_request = json!({"models": models, "package": {"directory": "handoff"},
+        "clause": clause});
+    let (source_exit, source_value) = run(directory.path(), source_request.clone());
+    let (package_exit, package_value) = run(directory.path(), package_request.clone());
+    assert_eq!(source_exit, 0, "source at the bound: {source_value}");
+    assert_eq!(package_exit, 0, "package at the bound: {package_value}");
+    assert_eq!(package_value["disposition"]["outcome"], source_value["disposition"]["outcome"]);
+
+    let objects = snapshot["populations"][0]["objects"].as_array_mut().unwrap();
+    assert_eq!(objects.len(), 2);
+    let mut third = objects[0].clone();
+    third["key"] = json!("third");
+    third["fields"]["versionNumber"] = json!({"integer": "3"});
+    objects.push(third);
+    std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+
     let (source_exit, source_value) = run(directory.path(), source_request);
     assert_eq!(source_exit, 20, "source route: {source_value}");
     assert_eq!(
@@ -217,9 +225,6 @@ fn a_context_population_bound_is_preserved_without_reachability() {
         "{source_value}"
     );
 
-    compile(directory.path(), CONTEXT_BOUND, json!({"models": models}));
-    let package_request = json!({"models": models, "package": {"directory": "handoff"},
-        "clause": clause});
     let (package_exit, package_value) = run(directory.path(), package_request);
     assert_eq!(package_exit, source_exit, "package route: {package_value}");
     assert_eq!(

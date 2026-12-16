@@ -4535,13 +4535,19 @@ fn checked_term_data(
     // Location rows retain original S3 application keys, just as equality
     // does. Resolve them through the actual timed substitutions, without
     // adding aliases to the graph index used by reverse lookups.
-    term_data.body_locations = body_locations::checked_body_locations(
+    let (locations, names) = body_locations::checked_body_locations(
         graph,
         producer_node_ids,
         nodes,
+        &term_data.dispatch_tables,
         source_keys,
         meter,
     )?;
+    term_data.body_locations = locations;
+    if !names.is_empty() {
+        meter.charge(&names)?;
+        term_data.selected_function_names = Some(names);
+    }
     retain_clause_population_rows(
         graph,
         producer_node_ids,
@@ -4622,19 +4628,19 @@ fn retain_clause_population_rows(
                         .map(|(_, maximum, _)| maximum.to_string().into()),
                 });
             }
-            if let Some((label, _, bound)) = &entry.bound {
-                finite.push((label, CheckedClausePopulationBound {
+            if let Some((_, _, bound)) = &entry.bound {
+                finite.push(CheckedClausePopulationBound {
                     model: model.into(),
                     population: population.into(),
                     bound: emitted.get(bound).ok_or_else(invariant)?.clone(),
-                }));
+                });
             }
         }
-        finite.sort_by(|left, right| left.0.cmp(right.0));
+        domains.sort_by(|left, right| (&left.model, &left.population).cmp(&(&right.model, &right.population)));
         let bounds = CheckedClausePopulationBounds {
             clause: clause.clone(),
             occurrence: occurrence.clone(),
-            bounds: finite.into_iter().map(|(_, bound)| bound).collect(),
+            bounds: finite,
         };
         let census = census.then(|| CheckedClausePopulationDomains {
             clause: clause.clone(),
@@ -6641,6 +6647,9 @@ fn map_term_data_node_ids(
         fix(&mut row.application);
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &mut row.location.origin;
         fix(function);
+    }
+    for row in data.selected_function_names.iter_mut().flatten() {
+        fix(&mut row.function);
     }
     for row in &mut data.clause_population_bounds {
         fix(&mut row.clause);

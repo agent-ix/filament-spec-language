@@ -121,6 +121,15 @@ fn assert_anonymous(node: &Value) {
 /// of `wire` must be: the `Integer` max literal, the `Set<Reference<Order>>`
 /// semantic type over the `Reference<Order>` node, and the dependencies.
 pub(super) fn assert_population_node(wire: &Value, population: &Value, maximum: &str) {
+    assert_population_node_for_member(wire, population, "Order", maximum);
+}
+
+pub(super) fn assert_population_node_for_member(
+    wire: &Value,
+    population: &Value,
+    member: &str,
+    maximum: &str,
+) {
     assert_eq!(population["node_tag"], "bounded_domain");
     assert_anonymous(population);
     let max = binding(population, "max");
@@ -139,14 +148,14 @@ pub(super) fn assert_population_node(wire: &Value, population: &Value, maximum: 
     let reference = node_of(wire, &set["body"]["members"][0]["target"]);
     assert_eq!(reference["semantic_form"], "reference");
     assert_anonymous(reference);
-    let order = model_node(wire, "Order");
-    assert_eq!(reference["body"]["members"][0]["target"], order["node_id"]);
+    let member = model_node(wire, member);
+    assert_eq!(reference["body"]["members"][0]["target"], member["node_id"]);
     // FR-322 "References": a `bounded_domain` node lists exactly its
     // `semantic_type`; the chain `Set<Reference<Order>>` -> `Reference<Order>`
     // -> `Order` is each node's own exact list.
     assert_eq!(population["dependencies"], json!([set["node_id"]]));
     assert_eq!(set["dependencies"], json!([reference["node_id"]]));
-    assert_eq!(reference["dependencies"], json!([order["node_id"]]));
+    assert_eq!(reference["dependencies"], json!([member["node_id"]]));
 }
 
 /// TC-1054 row 5: the member holds `population`,

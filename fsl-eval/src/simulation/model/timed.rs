@@ -4814,6 +4814,13 @@ impl<'b, L> BehaviourLetters<'b, L> {
 impl<L: crate::model_subject::ModelLetters> crate::temporal::TemporalLetters
     for BehaviourLetters<'_, L>
 {
+    fn begin_position(
+        &mut self,
+        position: crate::temporal::TemporalPosition,
+    ) -> Result<(), crate::temporal::LetterStop> {
+        self.letters.begin_temporal_position(self.state_at(position), position)
+    }
+
     fn atom(
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,

@@ -887,6 +887,11 @@ impl ObjectEnvironment {
     /// How many objects the snapshot lists for the population whose
     /// declaration identity is `population`, when it lists that population.
     pub fn population_size(&self, population: &PopulationKey) -> Option<u64> {
+        self.population_size_by_declaration(population.as_str())
+    }
+
+    /// The live count for the given admitted population declaration text.
+    pub fn population_size_by_declaration(&self, population: &str) -> Option<u64> {
         self.population_sizes.get(population).copied()
     }
 

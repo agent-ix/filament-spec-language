@@ -189,6 +189,26 @@ impl From<AtomStop> for LetterStop {
 /// ([`crate::simulation::model::ModelSystem::instances`]), never supplied
 /// here.
 pub trait ModelLetters {
+    /// Admit the live state before reading a generated or replayed letter.
+    fn begin_position(&self, _state: &ModelSimState) -> Result<(), AtomStop> {
+        Ok(())
+    }
+
+    /// Read a generated position's admission, preserving a bound refusal and its position.
+    fn begin_temporal_position(
+        &self,
+        state: &ModelSimState,
+        position: crate::temporal::TemporalPosition,
+    ) -> Result<(), LetterStop> {
+        self.begin_position(state).map_err(|stop| match stop {
+            AtomStop::Refused(outcome) => match *outcome {
+                ClauseOutcome::KernelRefused(refusal) => LetterStop::PopulationRefused { at: position, refusal },
+                outcome => AtomStop::Refused(Box::new(outcome)).into(),
+            },
+            stop => stop.into(),
+        })
+    }
+
     /// The `holds` atom `atom` for `instance` at `state`, charging `meter`.
     /// The implementation reads the bound parameter as the state's own
     /// reference to the object held under the instance's key by the first

@@ -1309,7 +1309,7 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     use filament_checked::model::observation::Observation;
     let (meter, session, identity) = invocation;
     let clause = &projected.clause;
-    let bounds = match population::projected(clause.projection(), observations)? {
+    let bounds = match population::projected(clause, observations)? {
         Preflight::Passed(bounds) => bounds,
         Preflight::Refused(refusal) => return Ok(population::diagnostic_refusal(refusal)),
     };
@@ -2009,9 +2009,7 @@ fn run_state_clause(
         receiver_path,
     } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
-    let bounds = match population::projected(clause.projection(), observations)
-        .map_err(CallFailure::Fault)?
-    {
+    let bounds = match population::projected(clause, observations).map_err(CallFailure::Fault)? {
         Preflight::Passed(bounds) => bounds,
         Preflight::Refused(refusal) => {
             return Ok(population::clause_refusal(refusal, trail, receiver_path))

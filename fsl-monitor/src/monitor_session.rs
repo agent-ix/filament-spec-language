@@ -454,6 +454,20 @@ fn state_fault(what: &'static str) -> Failure {
 /// A carried clause state's refusal as the session's failure.
 fn clause_failure(refusal: ClauseRefusal) -> Failure {
     match refusal {
+        ClauseRefusal::PopulationRefused { position, refusal } => {
+            let Ok(position) = usize::try_from(position) else {
+                return state_fault("population-refusal-position-fits");
+            };
+            let Some(record) = fsl_foundation::diagnostic::kernel_refusal_record(&refusal, None) else {
+                return state_fault("population-refusal-has-a-catalog-record");
+            };
+            let mut fields = record.fields().clone();
+            fields.insert("position", position.to_string());
+            StageFailure::Refused(MonitorRefusal::Admission {
+                position,
+                failure: Box::new(refused(Code::CardinalityOutOfBound, record.code().cause(), fields)),
+            })
+        }
         ClauseRefusal::NativeConstruction(outcome) => {
             StageFailure::Refused(MonitorRefusal::NativeConstruction(outcome))
         }

@@ -1212,6 +1212,9 @@ fn package_disposition(
     meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
+        (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => (
+            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)), Some(at.index()),
+        ),
         // A refused condition is the caller's: the source route's code and
         // cause, located at the package node, which has no source span.
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
@@ -2637,6 +2640,9 @@ fn observed_result_disposition<O>(
     outcome: impl FnOnce(O) -> TemporalVerdict,
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
+        (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => (
+            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)), Some(at.index()),
+        ),
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
             refused_disposition(evaluation, graph, sources, meter),
             Some(at.index()),
@@ -3014,6 +3020,10 @@ fn run_window(
     };
     let undefined = observed.undefined;
     match (observed.stopped, observed.result) {
+        (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => WindowRun {
+            refused_at: Some(at.index()),
+            ..WindowRun::stopped(ClauseDisposition::TemporalRefusal(trace_refusal(refusal)))
+        },
         (Some(HoldsStop::Refused { at, evaluation }), _) => WindowRun {
             refused_at: Some(at.index()),
             ..WindowRun::stopped(refused_disposition(

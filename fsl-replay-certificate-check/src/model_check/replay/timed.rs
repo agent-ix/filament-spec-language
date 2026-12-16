@@ -706,7 +706,7 @@ fn timed_formula(
                 ModelTraceObservation::FamilyIncompleteShared(cause)
             }
             Ok(_) => no_value(),
-            Err(refusal @ TemporalRefusal::NativeConstruction(_)) => {
+            Err(refusal @ (TemporalRefusal::NativeConstruction(_) | TemporalRefusal::PopulationRefused { .. })) => {
                 return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
             }
             Err(TemporalRefusal::Fault(_)) => return Err(fault("temporal-evaluation")),
@@ -762,7 +762,7 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
                 cause: undefined.cause,
             })))
         }
-        Err(refusal @ TemporalRefusal::NativeConstruction(_)) => {
+        Err(refusal @ (TemporalRefusal::NativeConstruction(_) | TemporalRefusal::PopulationRefused { .. })) => {
             Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),

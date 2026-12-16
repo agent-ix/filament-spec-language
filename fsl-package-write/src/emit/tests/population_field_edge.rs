@@ -417,7 +417,7 @@ fn a_population_covering_only_the_operand_type_has_a_clause_bound() {
     let [bound] = populations.as_slice() else {
         panic!("expected one bounded population: {populations:?}");
     };
-    assert_population_node(&lowered.wire, bound, "4");
+    population_bound::assert_population_node_for_member(&lowered.wire, bound, "Rush", "4");
     assert_eq!(type_occurrences(&lowered, bound).len(), 1);
     let rows = lowered.wire["checked_term_data"]["clause_population_bounds"]
         .as_array()
@@ -425,7 +425,24 @@ fn a_population_covering_only_the_operand_type_has_a_clause_bound() {
     let [row] = rows.as_slice() else {
         panic!("expected one clause bound group: {rows:?}");
     };
-    assert_eq!(row["bounds"][0]["bound"], bound["node_id"]);
+    let group: filament_contract_model::CheckedClausePopulationBounds =
+        serde_json::from_value(row.clone()).unwrap();
+    let admitted = lowered.ir.as_ref().unwrap_or_else(|refusal| panic!("strict reader refused: {refusal}"));
+    let bounds: Vec<_> = admitted
+        .clause_population_bounds(&group.clause, &group.occurrence)
+        .expect("clause bound group")
+        .collect();
+    let [entry] = bounds.as_slice() else {
+        panic!("the context is the only finite population");
+    };
+    assert_eq!(entry.population, "ix://acme/orders/rushes");
+    assert_eq!(entry.maximum, 4);
+    let position = lowered.wire["semantic_graph"]["nodes"].as_array().unwrap()
+        .iter().position(|node| node == *bound);
+    assert_eq!(
+        admitted.structural_key(entry.bound),
+        admitted.structural_key_at(position.expect("bounded population is a graph node")),
+    );
 }
 
 /// Row 25 (FR-380-AC-17): the clause is admitted, and its only population

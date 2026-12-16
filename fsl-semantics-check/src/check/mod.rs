@@ -2428,6 +2428,16 @@ impl PackageDeclarations {
 }
 
 impl SourceCheckedGraph {
+    /// Populations checked for the exact claim of a source temporal clause.
+    pub fn temporal_clause_populations(
+        &self,
+        clause: &filament_exact::NodeKey,
+        claim: &filament_exact::Origin,
+    ) -> Option<&[ClausePopulationDraft]> {
+        let site = self.occurrences.resolve(clause.clone(), claim)?;
+        let (census, domains) = self.clause_populations.get(site)?;
+        census.then_some(domains.as_slice())
+    }
 
     /// The population authority of each executable clause, by its exact claim site.
     /// The flag marks a clause whose authority is the standalone census.
