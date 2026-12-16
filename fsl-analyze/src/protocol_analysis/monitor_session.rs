@@ -114,6 +114,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
     /// [`RecordingRefusal`] when the package holds no such protocol or lacks
     /// original invocation authority.
     #[implements("FR-895-AC-64")]
+    #[implements("FR-289-AC-3")]
     pub fn open(
         input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
         open: ProtocolMonitorOpen<'_>,
@@ -151,6 +152,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
     /// # Errors
     /// [`RecordingRefusal`] for this record.
     #[implements("FR-895-AC-66", "FR-644-AC-27")]
+    #[implements("FR-289-AC-3")]
     pub fn step(&mut self, record: ProtocolRecord) -> Result<Vec<ProtocolEvent>, RecordingRefusal> {
         let record = match record {
             ProtocolRecord::Observation {
@@ -194,6 +196,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
     /// retention limit's `incomplete`, or the admitted prefix of a cancelled
     /// stream. No lifecycle is qualified here, so this summary never proves.
     #[implements("FR-895-AC-69", "FR-644-AC-34")]
+    #[implements("FR-289-AC-3")]
     pub fn summary(&self) -> ProtocolSummary<'_> {
         if let Some(settled) = &self.settled {
             return ProtocolSummary {
@@ -232,6 +235,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
     ///
     /// [`AdmittedProtocolMonitor::settle`]: crate::analyze::document::AdmittedProtocolMonitor::settle
     #[implements("FR-644-AC-28", "FR-644-AC-30", "FR-895-AC-64")]
+    #[implements("FR-289-AC-3")]
     pub fn settled_summary(
         &mut self,
         settled: crate::analyze::document::SettledRun,

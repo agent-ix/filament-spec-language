@@ -155,6 +155,7 @@ impl<'s, 'a> SessionSelection<'s, 'a> {
     }
 }
 
+#[implements("FR-895-AC-58", "FR-621-AC-42")]
 fn capture_charge(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     cancel: &Cancel,
@@ -183,6 +184,7 @@ fn capture_charge(
     Ok(())
 }
 
+#[implements("FR-895-AC-58", "FR-621-AC-42")]
 fn capture_backend(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     cancel: &Cancel,
@@ -233,6 +235,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
     ///
     /// # Errors
     /// Returns the original selection, accounting or recording refusal.
+    #[implements("FR-289-AC-3", "FR-895-AC-64")]
     pub fn open_native(
         input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
         open: SessionOpen<'_>,
@@ -241,6 +244,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         Self::open_with(input, open, cancel, super::monitor_requirement, true)
     }
 
+    #[implements("FR-289-AC-3", "FR-895-AC-64")]
     fn open_with(
         input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
         open: SessionOpen<'_>,
@@ -331,6 +335,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         self.completion.take()
     }
 
+    #[implements("FR-289-AC-3", "FR-895-AC-58")]
     fn capture(
         &mut self,
         assessment: RecordingAssessment,
@@ -398,6 +403,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         }
     }
 
+    #[implements("FR-289-AC-3", "FR-895-AC-58", "FR-895-AC-65", "FR-895-AC-68", "FR-895-AC-69")]
     fn observe(
         &mut self,
         observation: Value,
@@ -481,6 +487,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         Ok(self.publish(assessment))
     }
 
+    #[implements("FR-289-AC-3", "FR-895-AC-58", "FR-895-AC-68")]
     fn close(
         &mut self,
         closure: Value,

@@ -489,6 +489,7 @@ impl<'a> AnalyzeSelection<'a> {
 
     /// Copy only the existing native terminal's funded observation form.
     #[implements("FR-621-AC-36", "FR-621-AC-42")]
+    #[implements("FR-289-AC-3")]
     pub fn clone_recording_terminal_observation(
         &self,
         record: &mut fsl_replay::TerminalRecord,

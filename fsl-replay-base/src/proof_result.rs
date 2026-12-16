@@ -3369,6 +3369,7 @@ impl<A> TerminalStorage<A> {
     /// the original resource owner. The original value and diagnostic owners
     /// stay shared; this grants no evidence or result provenance.
     #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
+    #[implements("FR-289-AC-3")]
     pub fn clone_recording_observation(
         &mut self,
         prepared: RecordingObservationStorage,

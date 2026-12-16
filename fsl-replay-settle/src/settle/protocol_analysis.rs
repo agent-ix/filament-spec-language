@@ -35,6 +35,7 @@ use map::SettleProtocolAnalysis as _;
 
 mod map;
 
+#[implements("FR-289-AC-3")]
 fn recording_complete_value(
     index: RequestIndex,
     backend: BackendId,
@@ -67,6 +68,7 @@ fn recording_complete_value(
 ///     let _ = settle_recording_native(observations, None);
 /// }
 /// ```
+#[implements("FR-289-AC-3")]
 pub fn settle_recording_native<'r, 'model, 'input>(
     mut completion: fsl_replay_engine::protocol_analysis::recording::NativeRecordingCompletion<
         'r,

@@ -717,6 +717,7 @@ type RecordingPrefixPublication = (
     reason = "The native entry consumes the actual original selected inputs without a context DTO."
 )]
 #[implements("FR-895-AC-56", "FR-621-AC-42", "FR-990-AC-9")]
+#[implements("FR-289-AC-3")]
 fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
     index: fsl_foundation::RequestIndex,
     input: &super::recording_input::Input<'a, '_>,
@@ -1179,6 +1180,7 @@ fn recording_native_locus(
 }
 
 #[implements("FR-895-AC-58", "FR-896-AC-5", "FR-990-AC-19")]
+#[implements("FR-289-AC-3")]
 fn recording_prefix_observation(
     index: fsl_foundation::RequestIndex,
     assessment: &super::recording::RecordingAssessment,

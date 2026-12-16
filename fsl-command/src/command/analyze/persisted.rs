@@ -293,6 +293,7 @@ impl<'a> AnalyzeCompute<'a> {
     /// # Errors
     /// Preserves the original cause and source provisions.
     #[implements("FR-620-AC-18", "FR-621-AC-36")]
+    #[implements("FR-289-AC-3")]
     pub fn execute_with_facts(self) -> Result<(RunResult, AnalyzeFacts), Box<RunError>> {
         let session = self.session.clone();
         let selection = self.selection.clone();

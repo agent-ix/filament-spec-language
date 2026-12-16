@@ -14,6 +14,7 @@ mod cut_parity;
     "FR-896-AC-12",
     "FR-991-AC-4"
 )]
+#[implements("FR-289-AC-3")]
 pub(super) fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryModel>(
     operations: &super::NativeRecordingOperations<M>,
     assessment: &super::RecordingAssessment,

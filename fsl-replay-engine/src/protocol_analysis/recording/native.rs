@@ -16,6 +16,7 @@ use fsl_eval::simulation::model::ReferenceBudget;
 use fsl_eval::simulation::protocol::{ProtocolSystem, Ra, Sc, Tso};
 use fsl_foundation::{RequestIndex, WorkflowInstanceKey};
 use std::sync::Arc;
+use ix_trace_rs::implements;
 
 /// A borrowed system with one of the three existing concrete native memory owners.
 #[derive(Clone, Copy)]
@@ -59,6 +60,7 @@ impl<'r, 'model, 'input> NativeRecordingRequest<'r, 'model, 'input> {
         clippy::too_many_arguments,
         reason = "The original recording selection and resource owners are retained directly."
     )]
+    #[implements("FR-289-AC-3", "FR-896-AC-12")]
     pub fn bind(
         index: RequestIndex,
         input: &'r Input<'model, 'input>,
@@ -216,9 +218,11 @@ impl<'r, 'model, 'input> NativeRecordingCompletion<'r, 'model, 'input> {
         self.counterexample.is_some()
     }
     /// Consume standing into observations; no issuer accepts those data back.
+    #[implements("FR-289-AC-3")]
     pub fn into_observations(self) -> super::RecordingObservations {
         (self.assessment, self.prefixes, self.counterexample)
     }
+    #[implements("FR-289-AC-3")]
     pub(super) fn stream(
         binding: Arc<super::session::NativeSessionBinding<'r, 'model>>,
         assessment: Arc<RecordingAssessment>,
@@ -288,6 +292,7 @@ fn operations<M: fsl_eval::simulation::protocol::MemoryModel>() -> NativeRecordi
 ///
 /// # Errors
 /// Returns the original selection, ownership, publication or native resource refusal.
+#[implements("FR-289-AC-3", "FR-895-AC-56", "FR-895-AC-61")]
 pub fn assess_recording_native<'r, 'model, 'input>(
     request: NativeRecordingRequest<'r, 'model, 'input>,
     mut before_prefix: impl FnMut(
@@ -314,6 +319,7 @@ pub fn assess_recording_native<'r, 'model, 'input>(
     })
 }
 
+#[implements("FR-289-AC-3", "FR-895-AC-56", "FR-895-AC-61")]
 fn execute<M: fsl_eval::simulation::protocol::MemoryModel + 'static>(
     request: &NativeRecordingRequest<'_, '_, '_>,
     system: &ProtocolSystem<'_, M>,
