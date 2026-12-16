@@ -931,6 +931,7 @@ impl Run<'_, '_, '_> {
     /// counterexample of the first undefined position with a time-divergent
     /// continuation.
     #[implements("FR-230-AC-78")]
+    #[implements("FR-239-AC-9")]
     fn build(&mut self, live: &mut Live<'_>) -> Result<Option<TemporalCounterexample>, Halt> {
         let mut queue = VecDeque::new();
         let mut deferred = None;
@@ -1033,6 +1034,7 @@ impl Run<'_, '_, '_> {
 
     /// The vertices `at`'s edges create, in canonical order, or the
     /// counterexample of an undefined position it reaches.
+    #[implements("FR-1034-AC-3")]
     fn expand_vertex(&mut self, live: &mut Live<'_>, at: usize) -> Result<Expansion, Halt> {
         let vertex = live.product.vertices[at].clone();
         let mut created = Vec::new();
@@ -1214,6 +1216,7 @@ impl Run<'_, '_, '_> {
     /// Store `vertex` unless one with equal state, automaton state, cell
     /// and flags holds an aM-equivalent zone; the new vertex, or `None`
     /// with the edge recorded to the equivalent one.
+    #[implements("FR-239-AC-9")]
     fn add_vertex(
         &mut self,
         live: &mut Live<'_>,
@@ -1990,7 +1993,7 @@ mod tests {
     /// checking the retained candidate. The existing vertex stays intact.
     #[trace("FR-239-AC-9", "FR-239-AC-14")]
     #[test]
-    fn requested_cancel_and_deadline_stop_the_inner_liveness_coverage_check() {
+    fn the_request_budget_and_cancellation_stop_the_inner_liveness_coverage_check() {
         let world = crate::timed_world::world(
             &crate::timed_world::document(&["x"], &[]),
             "profile tt = \"filament.temporal.timed/v1\";\n",
@@ -2006,8 +2009,12 @@ mod tests {
         let instances = system
             .claim_instances(&clause.over().1)
             .expect("claim instances");
-        let instance = &instances.as_slice()[0];
-        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let instance = instances.first();
+        for cause in [
+            Some(CancelCause::Requested),
+            Some(CancelCause::Deadline),
+            None,
+        ] {
             let slot = Arc::new(OnceLock::<Cancel>::new());
             let weak = Arc::downgrade(&slot);
             let remaining = Arc::new(AtomicUsize::new(0));
@@ -2015,7 +2022,7 @@ mod tests {
             let cancel = Cancel::observing(move || {
                 let previous = countdown
                     .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
-                if previous == Ok(1) {
+                if let (Ok(1), Some(cause)) = (previous, cause) {
                     weak.upgrade()
                         .expect("test slot")
                         .get()
@@ -2025,7 +2032,7 @@ mod tests {
             });
             slot.set(cancel.clone()).expect("initialize cancel");
             let limits = ZoneCheckLimits {
-                max_check_work: Some(4),
+                max_check_work: Some(if cause.is_some() { 4 } else { 2 }),
                 ..ZoneCheckLimits::default()
             };
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
@@ -2071,14 +2078,17 @@ mod tests {
             let Err(Halt::Outcome(outcome)) = result else {
                 panic!("coverage must stop")
             };
-            assert!(matches!(
-                *outcome,
-                Searched::Stopped {
-                    cause: ZoneStop::Cancelled,
-                    ..
-                }
-            ));
-            assert_eq!(cancel.tripped(), Some(cause));
+            let Searched::Stopped { cause: stopped, .. } = *outcome else {
+                panic!("coverage must stop without a verdict")
+            };
+            assert_eq!(
+                stopped,
+                cause.map_or(
+                    ZoneStop::LimitReached(ZoneCheckLimit::MaxCheckWork(2)),
+                    |_| ZoneStop::Cancelled,
+                )
+            );
+            assert_eq!(cancel.tripped(), cause);
             assert_eq!(live.product.vertices.len(), 1);
             assert!(live.product.edges.is_empty());
         }

@@ -116,17 +116,19 @@ fn an_explicit_work_bound_stops_the_open_upper_rover_producer() {
         "claim": "MovesAfter200ms",
         "temporal": {"limits": {"max_check_work": 4}}
     }])));
-    let (mut package, _) = package_selection(&ws, &source);
-    package["items"][0]["temporal"]["limits"]
+    let (package, _) = package_selection(&ws, &source);
+    let mut caller = package.clone();
+    caller["items"][0]["temporal"]["limits"]
         .as_object_mut()
         .expect("limits")
         .remove("max_check_work");
     let source = analyze(&request(&ws, source));
-    let package = analyze_under(
-        &request(&ws, package),
+    let package = analyze(&request(&ws, package));
+    let caller = analyze_under(
+        &request(&ws, caller),
         &[(Setting::ZoneCheckMaxCheckWork, 4)],
     );
-    for run in [source, package] {
+    for run in [source, package, caller] {
         let item = run.item(0);
         assert_eq!(run.exit, 22, "{}", run.document());
         assert_eq!(label(&item), "incomplete", "{item}");

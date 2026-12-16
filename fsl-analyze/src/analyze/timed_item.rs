@@ -602,6 +602,7 @@ fn zone_derived<'a>(
                     ObligationKind::DeadlockFreedom,
                 ),
             };
+            let bounds = zone_bounds(&form, read.limits.engines);
             let item = TimedItem {
                 exploration,
                 request: ZoneCheckRequest {
@@ -612,7 +613,7 @@ fn zone_derived<'a>(
                         kind: obligation,
                         reductions: ObligationReductions::default(),
                     },
-                    limits: zone_limits(&zone_bounds(&form, read.limits.engines)),
+                    limits: zone_limits(&bounds),
                     reductions: &form.reductions,
                 },
                 certificate: ZoneCertificateRequest {
@@ -623,7 +624,7 @@ fn zone_derived<'a>(
                     max_clocks,
                     item: certified,
                 },
-                certificate_limits: certificate_limits(&read.limits.engines),
+                certificate_limits: certificate_limits(&bounds),
                 replay: joined_replay(replay, read.input.terminal_keys()),
             };
             settle_zone_item_with_claim(index, item, output_owner, cancel, request_claim)
@@ -677,6 +678,11 @@ mod tests {
             }
         );
         assert_eq!(certificate_limits(&bounds).max_check_work, 3);
+
+        form.max_check_work = std::num::NonZeroU64::new(7);
+        let bounds = zone_bounds(&form, EngineBounds::default());
+        assert_eq!(zone_limits(&bounds).max_check_work, Some(7));
+        assert_eq!(certificate_limits(&bounds).max_check_work, 7);
     }
 
     /// An analyze caller's four distinct `zone_check.*` values reach the EN-6

@@ -63,7 +63,7 @@ pub struct ItemOptions {
     pub max_cases: Option<std::num::NonZeroU64>,
     /// EN-6's work bound for release-backed task-product search (FR-415).
     pub max_task_product_work: Option<std::num::NonZeroU64>,
-    /// FR-418's checker work limit, `zone_check.max_check_work` (FR-461).
+    /// EN-6's search-pass and checker work bound, `zone_check.max_check_work`.
     pub max_check_work: Option<std::num::NonZeroU64>,
     /// A schedulability item's `max_states`: EN-6's symbolic states.
     pub max_states: Option<std::num::NonZeroU64>,
@@ -310,6 +310,8 @@ pub struct TemporalItem {
     pub limits: fsl_replay::ModelCheckLimits,
     /// Model-check budgets explicitly supplied by the caller.
     pub requested_limits: Vec<fsl_replay::ModelCheckLimit>,
+    /// Explicit EN-6 liveness product and certificate checker work bound.
+    pub max_check_work: Option<std::num::NonZeroU64>,
     /// The most successor candidates one expansion enumerates.
     pub max_candidates: u64,
     /// The qualified checker's SMT encoding budgets.
@@ -393,6 +395,7 @@ impl Default for TemporalItem {
             max_depth: None,
             limits: fsl_replay::ModelCheckLimits::default(),
             requested_limits: Vec::new(),
+            max_check_work: None,
             max_candidates: super::DEFAULT_CLAUSE_MAX_CANDIDATES,
             smt_encoding: None,
             reductions: fsl_route::reductions::Reductions::default(),
