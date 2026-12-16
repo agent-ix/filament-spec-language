@@ -124,6 +124,42 @@ pub(super) fn keep_first_two<T>(
     Ok(())
 }
 
+/// Keep the two least complete keys while preserving the fallback's original
+/// first-before-second comparison order and its funded work boundary.
+#[implements("FR-187-AC-3", "FSpec-FR-406-AC-2")]
+pub(super) fn keep_first_two_in_order<T>(
+    [first, second]: &mut [Option<T>; 2],
+    next: T,
+    mut compare: impl FnMut(&T, &T) -> Result<Ordering, ExpansionStop>,
+) -> Result<(), ExpansionStop> {
+    let Some(previous_first) = first.as_ref() else {
+        *first = Some(next);
+        return Ok(());
+    };
+    match compare(&next, previous_first)? {
+        Ordering::Less => {
+            if let Some(previous_first) = first.replace(next) {
+                *second = Some(previous_first);
+                return Ok(());
+            }
+            return Err(stop(BROKEN));
+        }
+        Ordering::Equal => return Err(stop(BROKEN)),
+        Ordering::Greater => {}
+    }
+
+    if let Some(previous_second) = second.as_ref() {
+        match compare(&next, previous_second)? {
+            Ordering::Less => *second = Some(next),
+            Ordering::Equal => return Err(stop(BROKEN)),
+            Ordering::Greater => {}
+        }
+    } else {
+        *second = Some(next);
+    }
+    Ok(())
+}
+
 /// State keys write the attribute values in effective field order. A field
 /// missing from one effect has the common predecessor value recorded by the
 /// other effect. The supported values project to complete JSON objects or
