@@ -5177,6 +5177,11 @@ pub fn read_domain_package(
     if reader_clean {
         if let Some(refusal) = validate_composite_cycles(&document.tree, &records, &type_positions)
         {
+            #[cfg(feature = "test-support")]
+            eprintln!(
+                "QSL-4830 package phase composite={:?}",
+                phase_started.elapsed()
+            );
             return Err(vec![refusal]);
         }
     }
@@ -5960,6 +5965,8 @@ mod composite_cycle_size_tests {
 /// declaration refusals remain available for normalization and charging.
 #[implements("FSpec-FR-154-AC-10", "FSpec-FR-208-AC-4", "FSpec-FR-208-AC-12")]
 fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> Vec<ModelRefusal> {
+    #[cfg(feature = "test-support")]
+    let mut phase_started = std::time::Instant::now();
     let mut refusals = Vec::new();
     let record_for = |node: &str| records.iter().find(|record| record.key().node == node);
     let construct_meanings = meaning_index(document).ok();
@@ -5988,6 +5995,14 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             .enumerate()
             .find(|(_, value)| value.get("identity").and_then(Value::as_str) == Some(node))
     };
+    #[cfg(feature = "test-support")]
+    {
+        eprintln!(
+            "QSL-4830 preflight phase indexes={:?}",
+            phase_started.elapsed()
+        );
+        phase_started = std::time::Instant::now();
+    }
 
     // A clause and an operation share the owning type's member namespace.
     // Preserve that collision at the raw-document admission boundary, where
@@ -6043,6 +6058,14 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             }
         }
     }
+    #[cfg(feature = "test-support")]
+    {
+        eprintln!(
+            "QSL-4830 preflight phase clauses={:?}",
+            phase_started.elapsed()
+        );
+        phase_started = std::time::Instant::now();
+    }
 
     // FR-154 relationship ends target object or process declarations. A
     // value type, relationship, or other declaration is not an endpoint;
@@ -6089,6 +6112,14 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
                 }
             }
         }
+    }
+    #[cfg(feature = "test-support")]
+    {
+        eprintln!(
+            "QSL-4830 preflight phase endpoints={:?}",
+            phase_started.elapsed()
+        );
+        phase_started = std::time::Instant::now();
     }
 
     for record in records {
@@ -6302,6 +6333,14 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             _ => {}
         }
     }
+    #[cfg(feature = "test-support")]
+    {
+        eprintln!(
+            "QSL-4830 preflight phase records={:?}",
+            phase_started.elapsed()
+        );
+        phase_started = std::time::Instant::now();
+    }
 
     for (position, type_value) in document
         .get("types")
@@ -6377,6 +6416,11 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             .cmp(&refusal_node(right))
             .then_with(|| left.detail.cmp(&right.detail))
     });
+    #[cfg(feature = "test-support")]
+    eprintln!(
+        "QSL-4830 preflight phase sort={:?}",
+        phase_started.elapsed()
+    );
     refusals
 }
 
