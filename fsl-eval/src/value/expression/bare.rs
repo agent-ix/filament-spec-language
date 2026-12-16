@@ -4021,7 +4021,7 @@ mod tests {
     #[trace("FR-945-AC-2", "FR-650-AC-6")]
     #[test]
     fn nested_population_parameter_and_result_have_typed_details() {
-        let (source, models) = population_collection_package();
+        let (source, models) = population_collection_package("bare-call-types-test");
         let limits = fsl_package_base::V2ReadLimits::fixture();
         let emit_limits = fsl_package_base::EmitLimits::fixture();
         let original = fsl_package::read_evaluation_package(
@@ -4121,7 +4121,7 @@ mod tests {
     #[trace("FR-945-AC-2", "FR-650-AC-6")]
     #[test]
     fn population_collection_package_refuses_with_typed_details() {
-        let (source, models) = population_collection_package();
+        let (source, models) = population_collection_package("test:qsl-2877:unit");
         let package = include_bytes!("../../../../tests/fixtures/population-collection.checked-package.json");
         let limits = fsl_package_base::V2ReadLimits::fixture();
         let emit_limits = fsl_package_base::EmitLimits::fixture();
