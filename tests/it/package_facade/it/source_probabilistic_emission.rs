@@ -719,7 +719,9 @@ const SECOND_UNIT: &str = "unit s : Time = rational(1000, 1) * ms;\n\
 fn the_declarations_of_each_unit_of_a_package_are_emitted_on_its_own_types() {
     let package = check_units(&[("test:first", FIRST_UNIT), ("test:second", SECOND_UNIT)])
         .unwrap_or_else(|refusals| panic!("S3 admits the units: {refusals:?}"));
-    let (wire, _) = emitted_and_joined(&package);
+    let (mut wire, _) = emitted_and_joined(&package);
+    fsl_package::wire_id::resolve_operand_slots(&mut wire)
+        .expect("each source reference resolves through its holder's operand row");
     let delays = probabilistic(&wire, "delay_distribution");
     assert_eq!(delays.len(), 2);
     assert_eq!(probabilistic(&wire, "random_parameter").len(), 2);
