@@ -72,8 +72,8 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
             output_bytes: u64::MAX,
         },
     );
-    assert_eq!(left.obligations.len(), right.obligations.len());
-    for (left, right) in left.obligations.iter().zip(&right.obligations) {
+    assert_eq!(left.obligations().len(), right.obligations().len());
+    for (left, right) in left.obligations().iter().zip(right.obligations()) {
         assert_eq!(left.obligation, right.obligation);
         assert_eq!(left.verdict, right.verdict);
         assert_eq!(left.cause, right.cause);
@@ -92,17 +92,17 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
         assert_eq!(left.violations.as_slice(), right.violations.as_slice());
         assert_eq!(left.awaiting.as_slice(), right.awaiting.as_slice());
     }
-    assert_eq!(left.closure.state, right.closure.state);
-    assert_eq!(left.closure.producer, right.closure.producer);
-    assert_eq!(left.closure.premises.len(), right.closure.premises.len());
-    for (left, right) in left.closure.premises.iter().zip(&right.closure.premises) {
+    assert_eq!(left.closure().state, right.closure().state);
+    assert_eq!(left.closure().producer, right.closure().producer);
+    assert_eq!(left.closure().premises.len(), right.closure().premises.len());
+    for (left, right) in left.closure().premises.iter().zip(&right.closure().premises) {
         assert_eq!(left.kind, right.kind);
         assert_eq!(left.instance, right.instance);
         assert_eq!(left.node, right.node);
         assert_eq!(left.role_instance, right.role_instance);
     }
-    assert_eq!(left.facts.len(), right.facts.len());
-    for (left, right) in left.facts.iter().zip(&right.facts) {
+    assert_eq!(left.facts().len(), right.facts().len());
+    for (left, right) in left.facts().iter().zip(right.facts()) {
         use fsl_analyze::protocol_analysis::recording::RecordingFact;
         match (left, right) {
             (
@@ -230,11 +230,11 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
             _ => panic!("recording fact variant parity"),
         }
     }
-    assert_eq!(left.global.label, right.global.label);
-    assert_eq!(left.global.basis, right.global.basis);
-    assert_eq!(left.global.complete, right.global.complete);
-    assert_eq!(left.global.cause, right.global.cause);
-    assert_eq!(left.trace_position, right.trace_position);
+    assert_eq!(left.global().label, right.global().label);
+    assert_eq!(left.global().basis, right.global().basis);
+    assert_eq!(left.global().complete, right.global().complete);
+    assert_eq!(left.global().cause, right.global().cause);
+    assert_eq!(left.trace_position(), right.trace_position());
     match (left.native_facts(), right.native_facts()) {
         (Some(left), Some(right)) => {
             assert_eq!(left.evidence_refusal(), right.evidence_refusal());
@@ -1115,7 +1115,7 @@ fn prefix_labels(
 ) -> Vec<String> {
     assessments
         .iter()
-        .map(|assessment| assessment.global.label.clone())
+        .map(|assessment| assessment.global().label.clone())
         .collect()
 }
 
@@ -1126,12 +1126,12 @@ fn assert_violations_persist(
     use fsl_analyze::protocol_analysis::recording::RecordingVerdict;
     for pair in assessments.windows(2) {
         for violated in pair[0]
-            .obligations
+            .obligations()
             .iter()
             .filter(|entry| entry.verdict == RecordingVerdict::Violated)
         {
             let next = pair[1]
-                .obligations
+                .obligations()
                 .iter()
                 .find(|entry| entry.obligation == violated.obligation)
                 .unwrap_or_else(|| panic!("{:?} survives", violated.obligation));
@@ -1200,7 +1200,7 @@ fn incremental_assessment_reports_a_violation_from_the_prefix_that_shows_it() {
     );
     assert_violations_persist(&incremental);
     let note = incremental[1]
-        .obligations
+        .obligations()
         .iter()
         .find(|entry| {
             entry.obligation.kind == "enabledness"
@@ -1326,7 +1326,7 @@ fn enabledness<'a>(
     position: usize,
 ) -> &'a fsl_analyze::protocol_analysis::recording::RecordingObligation {
     assessment
-        .obligations
+        .obligations()
         .iter()
         .find(|entry| {
             entry.obligation.kind == "enabledness"
@@ -3025,10 +3025,10 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
         .expect("incremental item prefixes");
     assert_eq!(item_prefixes.len(), incremental.len());
     for (assessment, prefix) in incremental.iter().zip(item_prefixes) {
-        let obligations = published_obligations(&assessment.obligations);
+        let obligations = published_obligations(assessment.obligations());
         assert_eq!(obligations, prefix["obligations"]);
     }
-    let obligations = published_obligations(&batch.obligations);
+    let obligations = published_obligations(batch.obligations());
     assert_eq!(obligations, item["obligations"]);
 }
 

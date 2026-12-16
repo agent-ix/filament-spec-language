@@ -14,7 +14,7 @@ use crate::protocol_recording_fixture_handoffs::{
 };
 
 fn public_rows(assessment: &RecordingAssessment) -> Value {
-    let mut rows = serde_json::to_value(&assessment.obligations).unwrap();
+    let mut rows = serde_json::to_value(assessment.obligations()).unwrap();
     for row in rows.as_array_mut().unwrap() {
         row["basis"] = json!("observed");
         match row["obligation"]["kind"].as_str() {
@@ -177,7 +177,7 @@ fn source_and_package_lifecycle_refusals_publish_original_rows_and_document_diag
                 json!([{"observation":4,"outcome":"successful"}]),
                 "{route}/{case}"
             );
-            assert_eq!(assessment.closure.state, "open", "{route}/{case}");
+            assert_eq!(assessment.closure().state, "open", "{route}/{case}");
             let request = original_request(ws, route, &recording, root.clone());
             ws.write(
                 "public-refusal-recording.json",

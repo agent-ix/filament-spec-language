@@ -66,7 +66,7 @@ fn close(
 }
 
 fn rows(assessment: &RecordingAssessment) -> Value {
-    serde_json::to_value(&assessment.obligations).expect("rows serialize")
+    serde_json::to_value(&assessment.obligations()).expect("rows serialize")
 }
 
 /// Every row with each witness index sent through `map`, sorted.
@@ -94,7 +94,7 @@ fn mapped_rows(assessment: &RecordingAssessment, map: &[usize]) -> Vec<String> {
         }
     }
     let mut rows: Vec<String> = assessment
-        .obligations
+        .obligations()
         .iter()
         .map(|row| {
             let mut value = serde_json::to_value(row).expect("row serializes");
@@ -110,7 +110,7 @@ fn mapped_rows(assessment: &RecordingAssessment, map: &[usize]) -> Vec<String> {
 /// causal order than the recording's array order.
 fn verdicts(assessment: &RecordingAssessment) -> Vec<(String, Option<String>, String, String)> {
     let mut rows: Vec<_> = assessment
-        .obligations
+        .obligations()
         .iter()
         .map(|row| {
             (
@@ -181,8 +181,8 @@ fn a_causal_order_stream_agrees_with_the_finite_prefixes_and_terminal() {
         .expect("the batch assessment");
         let summary = monitor.summary();
         assert_eq!(rows(&summary.assessment), rows(&batch));
-        assert_eq!(summary.assessment.global, batch.global);
-        assert_eq!(summary.assessment.global.label, "proved");
+        assert_eq!(summary.assessment.global(), batch.global());
+        assert_eq!(summary.assessment.global().label, "proved");
         // No lifecycle was qualified against a native subject, so the finite item
         // publishes this same incomplete-input decline, never a proof.
         assert!(matches!(
@@ -250,7 +250,7 @@ fn a_receive_before_its_send_is_refused_for_that_record_and_admitted_after() {
             mapped_rows(&summary.assessment, &[1, 0, 2, 3]),
             mapped_rows(&batch, &[0, 1, 2, 3]),
         );
-        assert_eq!(summary.assessment.global, batch.global);
+        assert_eq!(summary.assessment.global(), batch.global());
     });
 }
 
@@ -296,7 +296,7 @@ fn requirement_verdicts(
     assessment: &RecordingAssessment,
 ) -> Vec<(Option<String>, RecordingVerdict)> {
     assessment
-        .obligations
+        .obligations()
         .iter()
         .filter(|row| row.obligation.kind == "requirement")
         .map(|row| (row.obligation.node.clone(), row.verdict))
@@ -390,13 +390,13 @@ fn requirements_assess_equally_on_the_source_and_the_package_route() {
                 .find(|(node, _)| node.as_deref() == Some("temporal:0"))
                 .expect("the first requirement row");
             assert_eq!(never_refused.1, wanted);
-            let refused = package.obligations.iter().find(|row| {
+            let refused = package.obligations().iter().find(|row| {
                 row.obligation.kind == "requirement" && row.verdict == RecordingVerdict::Violated
             });
             assert!(
                 refused.is_some() || closure == "open",
                 "{:#?}",
-                package.obligations
+                package.obligations()
             );
         });
     }
@@ -469,7 +469,7 @@ fn assert_duplicate_stream([first, second]: [&str; 2], expected: [(usize, [usize
         )
         .expect("batch");
         let duplicates: Vec<_> = finite
-            .obligations
+            .obligations()
             .iter()
             .filter(|row| row.obligation.kind == "duplicate-effect")
             .collect();
@@ -560,7 +560,7 @@ fn a_satisfied_row_that_becomes_violated_is_provisional_then_settled() {
         assert!(monitor
             .summary()
             .assessment
-            .obligations
+            .obligations()
             .iter()
             .any(|row| row.verdict == RecordingVerdict::Violated));
     });
@@ -754,7 +754,7 @@ fn compensation_of(
     Vec<(usize, String)>,
 ) {
     let row = assessment
-        .obligations
+        .obligations()
         .iter()
         .find(|row| row.obligation.kind == "compensation")
         .expect("a compensation row");
@@ -822,7 +822,7 @@ fn a_window_without_a_reading_is_pending_until_the_closure_makes_it_missing() {
     attempt["clocks"] = json!({});
     let window = |assessment: &RecordingAssessment| {
         let row = assessment
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.obligation.kind == "window")
             .expect("a window row");
@@ -933,7 +933,7 @@ fn w1_windows(
     assessment: &RecordingAssessment,
 ) -> Vec<(RecordingVerdict, Option<RecordingCause>, Vec<usize>)> {
     assessment
-        .obligations
+        .obligations()
         .iter()
         .filter(|row| {
             row.obligation.kind == "window"
@@ -1050,7 +1050,7 @@ fn a_nested_record_sample_decides_on_the_source_route_and_is_refused_on_the_pack
     .expect("the source route reads the nested samples");
     assert_eq!(
         source
-            .obligations
+            .obligations()
             .iter()
             .filter(|row| row.obligation.kind == "requirement")
             .map(|row| (row.verdict, row.cause))
@@ -1151,7 +1151,7 @@ fn insufficient_accounting_is_a_typed_stop_and_only_an_absent_sample_is_missing(
         assert!(monitor
             .summary()
             .assessment
-            .obligations
+            .obligations()
             .iter()
             .all(|row| row.cause != Some(RecordingCause::Missing)));
     });
@@ -1166,7 +1166,7 @@ fn insufficient_accounting_is_a_typed_stop_and_only_an_absent_sample_is_missing(
     let missing = vec![(RecordingVerdict::Violated, Some(RecordingCause::Missing))];
     let requirement_rows = |assessment: &RecordingAssessment| -> Vec<_> {
         assessment
-            .obligations
+            .obligations()
             .iter()
             .filter(|row| row.obligation.kind == "requirement")
             .map(|row| (row.verdict, row.cause))
@@ -1215,7 +1215,7 @@ fn the_prefix_summary_decides_from_the_typed_assessment_result() {
         let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
         observation(&mut monitor, &observations[0], None).expect("admitted");
         let summary = monitor.summary();
-        assert!(!summary.assessment.global.complete);
+        assert!(!summary.assessment.global().complete);
         assert!(
             matches!(summary.terminal.value(), TerminalValue::Inconclusive(_)),
             "{:?}",
@@ -1229,9 +1229,9 @@ fn the_prefix_summary_decides_from_the_typed_assessment_result() {
         close(&mut monitor, &run).expect("closure");
         let summary = monitor.summary();
         assert!(
-            summary.assessment.global.complete,
+            summary.assessment.global().complete,
             "{:?}",
-            summary.assessment.global
+            summary.assessment.global()
         );
         assert!(
             matches!(summary.terminal.value(), TerminalValue::Declined { .. }),
@@ -1245,7 +1245,7 @@ fn the_prefix_summary_decides_from_the_typed_assessment_result() {
         again["keys"] = json!({"message": "m-2", "delivery": "d-2"});
         observation(&mut monitor, &again, None).expect("admitted");
         let summary = monitor.summary();
-        assert!(!summary.assessment.global.complete);
+        assert!(!summary.assessment.global().complete);
         assert!(
             matches!(summary.terminal.value(), TerminalValue::Refuted),
             "{:?}",
@@ -1300,7 +1300,7 @@ fn an_unsampled_requirement_is_pending_while_open_and_missing_once_closed() {
         .expect("the source route assesses");
         let rows = |assessment: &RecordingAssessment| -> Vec<_> {
             assessment
-                .obligations
+                .obligations()
                 .iter()
                 .filter(|row| row.obligation.kind == "requirement")
                 .map(|row| (row.verdict, row.cause))
