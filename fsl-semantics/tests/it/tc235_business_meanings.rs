@@ -1777,6 +1777,26 @@ fn intake_refusals(document: &Value) -> Vec<ModelRefusal> {
     read_k2(document).expect_err("the semantic-IR reader refuses the document")
 }
 
+/// Relationship meaning checks end at intake and retain the authored end
+/// member and the relationship's own source coordinates.
+fn relationship_intake_refusals(document: &Value, expected: &[(&str, &str)]) {
+    let refusals = intake_refusals(document);
+    assert_eq!(refusals.len(), expected.len(), "{refusals:?}");
+    for (refusal, (node, path)) in refusals.iter().zip(expected) {
+        let identity = id(node);
+        assert_malformed_at(refusal, &identity, path);
+        let ModelRefusalCause::IntakeMalformedDeclaration { artifact, span, .. } = &refusal.cause
+        else {
+            unreachable!("assert_malformed_at checks the typed cause");
+        };
+        assert_eq!(artifact.as_deref(), Some(identity.as_str()));
+        let coordinates = span.expect("the relationship retains its authored coordinates");
+        assert_eq!(coordinates.start.line.get(), 1);
+        assert_eq!(coordinates.start.column.get(), 1);
+        assert_eq!(coordinates.end, coordinates.start);
+    }
+}
+
 /// The normalization refusals of a document intake reads, after exactly
 /// `expected_charges` `normalize.record` charges.
 fn normalized_refusals(document: &Value, expected_charges: usize) -> Vec<ModelRefusal> {

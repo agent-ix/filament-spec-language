@@ -81,7 +81,7 @@ fn with_source_absent(use_value: impl FnOnce(&Value)) {
         panic!("the authored absent is an original checked literal");
     };
     assert!(matches!(value, Value::Option(option) if option.payload().is_none()));
-    use_value(&value);
+    use_value(value);
 }
 
 struct Admission<'a> {

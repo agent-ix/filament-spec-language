@@ -13,6 +13,94 @@ use fsl_replay::RenderLimits;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
+#[test]
+#[trace("FR-895-AC-57")]
+fn recording_latched_refusal_carrier_performs_no_allocation_or_new_charge() {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    use fsl_analyze::protocol_analysis::recording::{RecordingAllowanceProbe, RecordingRefusal};
+    use std::error::Error;
+
+    let _ = allocation_counter::measure(|| {});
+    let mut measured_totals = [(0, 0); 2];
+    for (index, (kind, paid, attempt, later_kind)) in [
+        (
+            NativeJoinChargeKind::Work,
+            2,
+            2,
+            NativeJoinChargeKind::Storage,
+        ),
+        (
+            NativeJoinChargeKind::Storage,
+            5,
+            3,
+            NativeJoinChargeKind::Work,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let probe = RecordingAllowanceProbe::new(3, 7);
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(7),
+            form: "recording-package-metadata",
+        };
+        probe.charge(kind, paid, locus).unwrap();
+        let first = probe.charge(kind, attempt, locus).unwrap_err();
+        let before = probe.snapshot();
+        assert_eq!(before.first_denial.unwrap().kind, kind);
+        assert_eq!(before.first_denial.unwrap().amount, attempt);
+        assert_eq!(before.first_denial_locus, Some(locus));
+        assert_eq!(
+            (before.work_consumed, before.storage_consumed),
+            match kind {
+                NativeJoinChargeKind::Work => (2, 0),
+                NativeJoinChargeKind::Storage => (0, 5),
+            }
+        );
+
+        // The preexisting native diagnostic allocation is tracked by QSL-4800.
+        // This PR's control encloses only the refusal carrier's construction.
+        let later = probe
+            .charge(
+                later_kind,
+                999,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(99),
+                    form: "later-refused-copy",
+                },
+            )
+            .unwrap_err();
+        assert_eq!(
+            probe.snapshot(),
+            before,
+            "latched denial changes no ledger state"
+        );
+        assert_eq!(later, first, "later charge retains the first typed stop");
+        assert_eq!(later.native_join(), first.native_join());
+        let original_source = later
+            .source()
+            .unwrap()
+            .downcast_ref::<fsl_package_base::NativeJoinFailure>()
+            .expect("latched denial keeps its concrete native owner source");
+        assert!(std::ptr::eq(original_source, later.native_join().unwrap()));
+        let native = later.native_join().unwrap().clone();
+        let mut carried = None;
+        let measured = allocation_counter::measure(|| {
+            carried = Some(RecordingRefusal::native_denial(native));
+        });
+        let carried = carried.unwrap();
+        assert_eq!(carried, later);
+        assert_eq!(carried.native_join(), first.native_join());
+        assert_eq!(probe.snapshot(), before);
+        measured_totals[index] = (measured.count_total, measured.bytes_total);
+    }
+    assert_eq!(
+        measured_totals,
+        [(0, 0), (0, 0)],
+        "work then storage refusal carrier construction must allocate nothing (count, bytes)"
+    );
+}
+
 /// The spine-model unit with the protocol profile and `run` as the body of
 /// protocol `Decide` over `input: M::Gadget` with role `R`.
 fn unit(run: &str) -> String {

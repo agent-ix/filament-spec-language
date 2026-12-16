@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use filament_contract_model::CheckedNodeId;
 
-use super::caller::{AdmissionStopped, ReaderProvision};
+use super::super::BuildError;
+use super::map_funding::MapFunding;
 
 /// Ordinary readers keep their original BTree contract. The caller-funded
 /// route uses the same native ordering through the SDK's charged comparator;
@@ -20,7 +21,8 @@ pub(in crate::reader_protocol_projection) enum NodeMap<V> {
 
 impl<V> NodeMap<V> {
     #[implements("FR-226-AC-13")]
-    pub(in crate::reader_protocol_projection) fn new(caller: Option<&dyn ReaderProvision>) -> Self {
+    #[implements("FR-752-AC-26")]
+    pub(in crate::reader_protocol_projection) fn new(caller: Option<MapFunding<'_>>) -> Self {
         if caller.is_some() {
             Self::Caller(Vec::new())
         } else {
@@ -29,12 +31,13 @@ impl<V> NodeMap<V> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     fn position(
         entries: &[((usize, CheckedNodeId), V)],
         owner: usize,
         id: &CheckedNodeId,
-        caller: &dyn ReaderProvision,
-    ) -> Result<Result<usize, usize>, AdmissionStopped> {
+        caller: MapFunding<'_>,
+    ) -> Result<Result<usize, usize>, BuildError> {
         let mut low = 0;
         let mut high = entries.len();
         while low < high {
@@ -42,7 +45,7 @@ impl<V> NodeMap<V> {
             let middle = low + (high - low) / 2;
             let ((found_owner, found_id), _) = &entries[middle];
             let order = match found_owner.cmp(&owner) {
-                std::cmp::Ordering::Equal => caller.compare_ids(found_id, id)?,
+                std::cmp::Ordering::Equal => caller.compare(found_id, id)?,
                 other => other,
             };
             match order {
@@ -55,12 +58,13 @@ impl<V> NodeMap<V> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn get(
         &self,
         owner: usize,
         id: &CheckedNodeId,
-        caller: Option<&dyn ReaderProvision>,
-    ) -> Result<Option<&V>, AdmissionStopped> {
+        caller: Option<MapFunding<'_>>,
+    ) -> Result<Option<&V>, BuildError> {
         match self {
             Self::Ordinary(entries) => Ok(entries.get(&(owner, id.clone()))),
             Self::Caller(entries) => {
@@ -74,12 +78,13 @@ impl<V> NodeMap<V> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn get_mut(
         &mut self,
         owner: usize,
         id: &CheckedNodeId,
-        caller: Option<&dyn ReaderProvision>,
-    ) -> Result<Option<&mut V>, AdmissionStopped> {
+        caller: Option<MapFunding<'_>>,
+    ) -> Result<Option<&mut V>, BuildError> {
         match self {
             Self::Ordinary(entries) => Ok(entries.get_mut(&(owner, id.clone()))),
             Self::Caller(entries) => {
@@ -127,13 +132,14 @@ impl<V> NodeMap<V> {
     /// The key's actual copy/move has already been admitted at its producer.
     /// Only the new table entry and its actual insertion work are owed here.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn insert(
         &mut self,
         owner: usize,
         id: CheckedNodeId,
         value: V,
-        caller: Option<&dyn ReaderProvision>,
-    ) -> Result<(), AdmissionStopped> {
+        caller: Option<MapFunding<'_>>,
+    ) -> Result<(), BuildError> {
         match self {
             Self::Ordinary(entries) => {
                 entries.insert((owner, id), value);
@@ -144,8 +150,7 @@ impl<V> NodeMap<V> {
                     Ok(position) => entries[position].1 = value,
                     Err(position) => {
                         caller.work(entries.len() - position)?;
-                        caller.storage(256)?;
-                        caller.allocation(entries.try_reserve_exact(1))?;
+                        caller.table_room(entries)?;
                         entries.insert(position, ((owner, id), value));
                     }
                 }
@@ -157,10 +162,11 @@ impl<V> NodeMap<V> {
 
 impl NodeMap<usize> {
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn max_slot(
         &self,
-        caller: Option<&dyn ReaderProvision>,
-    ) -> Result<Option<usize>, AdmissionStopped> {
+        caller: Option<MapFunding<'_>>,
+    ) -> Result<Option<usize>, BuildError> {
         let mut maximum = None;
         match self {
             Self::Ordinary(entries) => {
@@ -180,10 +186,11 @@ impl NodeMap<usize> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn copy(
         &self,
-        caller: Option<&dyn ReaderProvision>,
-    ) -> Result<Self, AdmissionStopped> {
+        caller: Option<MapFunding<'_>>,
+    ) -> Result<Self, BuildError> {
         match self {
             Self::Ordinary(entries) => Ok(Self::Ordinary(entries.clone())),
             Self::Caller(entries) => {
@@ -192,8 +199,7 @@ impl NodeMap<usize> {
                 for ((owner, id), value) in entries {
                     caller.work(1)?;
                     let id = caller.copy_id(id)?;
-                    caller.storage(256)?;
-                    caller.allocation(copied.try_reserve_exact(1))?;
+                    caller.table_room(&mut copied)?;
                     copied.push(((*owner, id), *value));
                 }
                 Ok(Self::Caller(copied))

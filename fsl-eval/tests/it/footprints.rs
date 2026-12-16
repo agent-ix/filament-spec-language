@@ -10,7 +10,6 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::temporal::FormulaNode;
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ObjectId, ObjectReference, ScalarLimits, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -1200,7 +1199,7 @@ fn atom_reads_expand_nested_pure_calls_to_the_symbolic_over_object() {
         .nodes()
         .iter()
         .enumerate()
-        .find_map(|(index, node)| matches!(node, FormulaNode::Holds { .. }).then_some(index))
+        .find_map(|(index, node)| matches!(node, FormulaNode::Holds).then_some(index))
         .expect("the formula contains its holds atom");
     let (condition, _) = temporal
         .conditions()

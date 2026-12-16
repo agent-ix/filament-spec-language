@@ -430,6 +430,7 @@ fn build_with_indices<'a, P: GraphProvision>(
         finished.push(key);
     }
     Ok(WireGraph {
+        admission: None,
         keys: finished,
         resolved,
         index,

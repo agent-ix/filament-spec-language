@@ -9,6 +9,11 @@
 //! `CheckedBody`, a source graph) reaches any step.
 
 mod join;
+mod refinement_history;
+pub(crate) use refinement_history::evaluate_bare_history_update;
+#[cfg(feature = "test-support")]
+pub(super) mod funded_state;
+use super::population::{self, Preflight};
 pub(crate) use join::{
     evaluate_join_predicate, evaluate_prepared_package_join_with_points_diagnostic,
 };
@@ -45,6 +50,8 @@ use super::{
     QualifiedName, Separation, SuppliedFailure, SuppliedLimits, SuppliedRun,
     ValueInvariantEvaluation,
 };
+mod prepared_function;
+pub(crate) use prepared_function::call_prepared_package_function;
 
 /// Evaluate one package capture with the model activation's observation and
 /// original native ledger, using the same model-read policy as holds and guards.
@@ -1268,7 +1275,7 @@ pub(crate) fn evaluate_prepared_package_state_clause_frame_with_points_diagnosti
     result
 }
 
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FR-380-AC-7")]
 fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
@@ -1302,6 +1309,10 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     use filament_checked::model::observation::Observation;
     let (meter, session, identity) = invocation;
     let clause = &projected.clause;
+    let bounds = match population::projected(clause.projection(), observations)? {
+        Preflight::Passed(bounds) => bounds,
+        Preflight::Refused(refusal) => return Ok(population::diagnostic_refusal(refusal)),
+    };
     let current = match clause.observation() {
         Observation::Current => observations.current.as_ref(),
         Observation::Pre => observations.pre.as_ref(),
@@ -1358,6 +1369,7 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
         &[],
     )
     .with_clock_declarations(declarations)
+    .with_checked_population_bounds(Some(bounds))
     .with_prepared_pre_reads(clause.projection());
     let run = match machine {
         Ok(machine) => {
@@ -1951,8 +1963,21 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
     limits: Option<super::ConsequentObservationLimits>,
     allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    use filament_checked::model::observation::Observation;
     let clause = state_clause(package, name, observations, types)?;
+    run_state_clause(package, &clause, observations, types, meter, limits, allocation)
+}
+
+#[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23", "FR-380-AC-7")]
+fn run_state_clause(
+    package: &BarePackage<'_>,
+    clause: &fsl_package_read::BareStateClause,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+    limits: Option<super::ConsequentObservationLimits>,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<ClauseEvaluation, CallFailure> {
+    use filament_checked::model::observation::Observation;
     let world = package
         .world()
         .map_err(|failure| refusal(package, failure))?;
@@ -1984,6 +2009,14 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
         receiver_path,
     } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
+    let bounds = match population::projected(clause.projection(), observations)
+        .map_err(CallFailure::Fault)?
+    {
+        Preflight::Passed(bounds) => bounds,
+        Preflight::Refused(refusal) => {
+            return Ok(population::clause_refusal(refusal, trail, receiver_path))
+        }
+    };
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
         clause
             .projection()
@@ -2003,6 +2036,7 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
         &[],
     )
     .with_clock_declarations(clock_declarations(package)?)
+    .with_checked_population_bounds(Some(bounds))
     .with_ordinary_allocation(allocation)
     .with_reference_origins(reference_origins)
     .with_trail(trail)
@@ -2454,6 +2488,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         }
     }
 
+    #[implements("FR-1039-AC-20")]
     fn call_supplied(
         &self,
         function: &QualifiedName,
@@ -2463,34 +2498,8 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
         let projection = function_projection(self, function)?;
-        let selected = projection.selected_function().ok_or_else(|| {
-            CallFailure::Fault(InternalFault::new(
-                "FR-945",
-                "bare-call-has-selected-function",
-            ))
-        })?;
-        let parameters = selected
-            .parameters
-            .iter()
-            .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-            .collect::<Vec<_>>();
-        let body_location = selected
-            .body_location
-            .or_else(|| projection.location(selected.body));
         let world = self.world().map_err(|failure| refusal(self, failure))?;
-        super::admit_arguments(&parameters, &arguments, objects, world.types(), run)?;
-        if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::FunctionCall)) {
-            return Ok(Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)),
-                location: body_location.cloned(),
-                losses: Vec::new(),
-                frame_depth: 0,
-                peak_live_occurrences: 0,
-            });
-        }
-        Machine::from_bare_package(&world, objects, meter)
-            .run(ReaderNode::root(&projection), selected.slots, arguments)
-            .map_err(CallFailure::Fault)
+        prepared_function::call(&world, &projection, arguments, objects, meter, run)
     }
 
     fn evaluate(
@@ -3413,13 +3422,13 @@ mod tests {
         )
         .expect("read");
         let rows = fsl_package_read::source_read::identity_rows(
-            &read.emission(),
+            read.emission(),
             read.admitted(),
             &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("rows");
         let equality = fsl_package_read::source_read::equality_witness(
-            &read.emission(),
+            read.emission(),
             read.admitted(),
             &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
         )
@@ -3917,7 +3926,7 @@ mod tests {
         .expect("the package emits and its bytes are admitted");
         let admitted = read.admitted();
         let mut rows_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
-        let rows = fsl_package_read::source_read::identity_rows(&read.emission(), admitted, &mut rows_budget)
+        let rows = fsl_package_read::source_read::identity_rows(read.emission(), admitted, &mut rows_budget)
             .expect("identity rows join the package");
         let mut join_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
         let bare = BarePackage::new(admitted)
@@ -4036,7 +4045,7 @@ mod tests {
         .expect("the checked package with nested-population type nodes admits");
         let mut rows_budget = limits.native_join_budget();
         let rows =
-            fsl_package_read::source_read::identity_rows(&admitted.emission(), admitted.admitted(), &mut rows_budget)
+            fsl_package_read::source_read::identity_rows(admitted.emission(), admitted.admitted(), &mut rows_budget)
                 .expect("identity rows join the admitted bytes");
         let mut join_budget = limits.native_join_budget();
         let bare = BarePackage::new(admitted.admitted())
@@ -4132,7 +4141,7 @@ mod tests {
         .expect("source package emits and is admitted");
         let mut rows_budget = limits.native_join_budget();
         let rows =
-            fsl_package_read::source_read::identity_rows(&original.emission(), original.admitted(), &mut rows_budget)
+            fsl_package_read::source_read::identity_rows(original.emission(), original.admitted(), &mut rows_budget)
                 .expect("identity rows join the package");
         let mut join_budget = limits.native_join_budget();
         let bare = BarePackage::new(original.admitted())

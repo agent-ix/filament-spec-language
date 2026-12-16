@@ -288,9 +288,45 @@ that does not read refuses as "A package that cannot run" states.
 | --- | --- | --- | --- |
 | a state clause that reads the `reaches` model operation | `/request/clause/selection` | `filament.op.model.reaches` | a projection of that operation |
 | `clause` with a `frame` selection | `/request/clause/selection` | `frame-model-alias` | the alias `M` of `M::T::op`, a source declaration |
-| `model_based_test` | `/request/model_based_test` | `model-based-test-package-core` | a model system the tester can run over |
-| `verification_plan` | `/request/verification_plan` | `verification-plan-package-core` | the plan's claim, consumer and step reads |
+| a `verification_plan` step, including a `model_based_test` step, whose local value-domain declaration is not retained | `/request/verification_plan/document/nodes/<i>/domain/node` | `domain-declaration-not-retained` | a declaration identity for the selected local domain name; transparent aliases create no such identity |
 | `items` with a `value_invariants` selection | `/request/items/selections` | `value-invariants-type-invariant-rows` | the type-invariant rows the selection reads |
+
+A transparent source alias such as `type Counts = Int[0,3]` SHALL remain
+resolvable on the source route from its genuine checked-source facts. The
+package route SHALL NOT infer that alias from an equal underlying type, a
+claim parameter, a plan's spelling, caller source text or another package.
+When a plan's domain names an admitted source package and a local declaration
+name, but the complete admitted declaring document contains no such domain
+declaration, the package route SHALL give the located refusal above after
+package admission and before any step dispatch or negotiation. Its reason
+states absence of a retained declaration, not proof that the name was an
+alias. An arbitrary absent local name receives the same refusal and is never
+accepted as an alias or generation domain. An unknown domain package, a
+malformed reference or a forged model-node key keeps FR-753's existing
+invalid-reference refusal. Neither refusal authorizes execution. No alias
+fact, new wire member or source fallback is introduced.
+
+This exclusion applies to the domain carried by a selected plan document;
+the direct `model_based_test` request gains no new `domain` member. A direct
+tester selection with no alias-domain reference continues under FR-752.
+Replacing the unavailable domain with a retained model or value declaration
+SHALL run the same claim through the existing tester/coordinator with the
+original claim identity and evidence ownership. The alias exclusion is not
+source/package outcome parity and SHALL NOT be counted as such.
+
+The `model_based_test` package route SHALL use FR-752's sole tester,
+generation, oracle, replay and shrinker with the admitted package's model
+input; it SHALL NOT refuse the workflow as an unimplemented package core.
+The `verification_plan` route SHALL strictly read the selected separate
+`filament.verification-plan/v1` document against the checked package name
+and use FR-753's existing coordinator. FR-517 writes those documents as
+handoff sidecars without changing the checked-package bytes. Both routes
+SHALL retain the selected claim occurrence, original request index and
+original invocation's native budget, cancellation and evidence ownership.
+The whole resolved plan is preflighted before any step dispatch or input
+consumer effect, as FR-753 specifies. Member-specific unsupported results
+and the explicit exclusions above remain typed at their owning boundary;
+neither route recompiles source or substitutes another evaluator.
 
 ### The requirement items of a package call
 
@@ -417,8 +453,9 @@ reader refusal in the table.
 | FR-1039-AC-17 | A `clause` run over a package of a `temporal` clause over a trace of record samples with no position, and of one over a lasso with no loop position, refuses as the source route refuses the same request (the FR-645 `empty_trace` and `empty_loop` trace refusals, exit 20; the target behaviour: a package holds no source, so its refusal carries the same code, cause, reason and pointer and names the clause but holds no source region), and does not refuse as "not implemented yet". | Test (TC-3019) |
 | FR-1039-AC-18 | A `clause` run over a package of a state clause whose body reads the `reaches` model operation, which the package carries no projection of, refuses `unknown_required_feature`/`unsupported-feature` (exit 21) at `/request/clause/selection`, with a message naming `filament.op.model.reaches`; the same request over the program source runs and settles. | Test (TC-3019) |
 | FR-1039-AC-19 | A `clause` run over a package of a `frame` selection writes the report the source route writes for the same selection. Where the package cannot resolve the operation (it records no alias `M`), the run refuses as "Members a package cannot decide" states, with reason `frame-model-alias` and the operation named in the message, after the package is admitted: a package that does not read refuses exit 20 as every run does, and the same request over the program source runs the frame. | Test (TC-3019) |
-| FR-1039-AC-20 | A `model_based_test` and a `verification_plan` run over a package write the outcome the source route writes. Where the package cannot decide the member, the run refuses as "Members a package cannot decide" states, with reasons `model-based-test-package-core` and `verification-plan-package-core`; the same `model_based_test` request over the program source is read by the tester, not refused as unsupported, and the same `verification_plan` request reaches the plan selection. | Test (TC-3019) |
+| FR-1039-AC-20 | A `model_based_test` and a `verification_plan` run over a package write the outcome the source route writes through FR-752's sole tester and FR-753's sole coordinator. Matching tested records, a reproducible refuting trace and its shrink evidence, a multi-step plan, missing required inputs and exhausted bounds retain their claim, evidence, categories and original indices on both routes. A plan document naming another package refuses before dispatch. Neither member returns an unimplemented package-core barrier; unavailable facts keep their explicit exclusions and member-specific typed outcomes, including AC-22's unavailable domain declaration. | Test |
 | FR-1039-AC-21 | An `items` request over a package whose selections hold a `value_invariants` selection writes the items document the source route writes. Where the package cannot decide it, the request refuses as "Members a package cannot decide" states, with reason `value-invariants-type-invariant-rows`; the same request over the program source runs and writes its items document. | Test (TC-3019) |
+| FR-1039-AC-22 | A checked source importing `lib`'s Boolean callable `Nonneg`, declaring transparent alias `Counts = Int[0,3]` and a `model_based_test` plan step over `Counts`, resolves that alias and runs the original imported claim on the source route. Its emitted handoff and plan, with both program and library source removed, admit the package and then refuse at stage `request`, `unknown_required_feature`/`unsupported-feature`, exit 21, at `/request/verification_plan/document/nodes/0/domain/node`, with reason `domain-declaration-not-retained`, the actual domain package and name, no member outcome, no negotiated or dispatched step and no generated case. Changing only the selected plan's domain to the retained `M::Counter` declaration runs the same imported claim and gives the source route's record and evidence; this positive is distinct from the alias exclusion. An arbitrary absent local domain name in the admitted source package receives the same truthful absence refusal and is never accepted as an alias; an unknown package and a forged model-node key still refuse invalid-reference, exit 20, before dispatch. A malformed checked package selected by the alias plan keeps its strict-reader refusal, exit 20, before this exclusion. A direct tester request gains no domain field and keeps the existing closed request schema. | Test |
 
 ## Dependencies
 

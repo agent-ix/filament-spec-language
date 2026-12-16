@@ -710,8 +710,8 @@ struct SnapshotRead {
     #[serde(rename = "model")]
     _model: SnapshotModel,
     anchor: SnapshotAnchor,
-    #[serde(default)]
-    populations: Vec<SnapshotPopulation>,
+    #[serde(default, rename = "populations")]
+    _populations: Vec<SnapshotPopulation>,
 }
 
 impl SnapshotRead {
@@ -734,8 +734,10 @@ struct SnapshotAnchor {
 
 #[derive(Deserialize)]
 struct SnapshotPopulation {
-    population: PopulationKey,
-    complete: bool,
+    #[serde(rename = "population")]
+    _population: PopulationKey,
+    #[serde(rename = "complete")]
+    _complete: bool,
     #[serde(default, rename = "objects")]
     _objects: Vec<SnapshotObject>,
 }
@@ -1719,10 +1721,7 @@ fn resolve_probabilistic_selection(
     claim: &OccurrenceKey,
     kind: Capability,
 ) -> Result<Option<super::ProbabilisticItem>, ResolvedItem> {
-    let input = match decoded_probabilistic_input(index, name, selection) {
-        Ok(input) => input,
-        Err(refused) => return Err(refused),
-    };
+    let input = decoded_probabilistic_input(index, name, selection)?;
     if input.is_some() && kind != Capability::ProbabilisticSatisfaction {
         return Err(invalid_value(index, name, "probabilistic"));
     }
@@ -2299,8 +2298,7 @@ pub fn resolve_items(
     limits: &AnalyzeLimits,
 ) -> Vec<ResolvedItem> {
     resolve_items_with_protocol_ordinals(
-        package,
-        subject,
+        ItemResolutionSubject { package, subject },
         selections,
         registry,
         units,
@@ -2310,13 +2308,20 @@ pub fn resolve_items(
     )
 }
 
+/// The checked package and original default subject used to resolve request items.
+pub struct ItemResolutionSubject<'package, 'subject> {
+    /// The original checked package whose claims are selected.
+    pub package: &'package CheckedPackage,
+    /// The caller's original default subject selection.
+    pub subject: &'subject SubjectSelection,
+}
+
 /// Resolve items while retaining physical protocol control ordinals from the
 /// emitted package used by a source-fallback route.
 #[implements("FR-940-AC-54", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FSpec-FR-521-AC-2")]
 pub fn resolve_items_with_protocol_ordinals(
-    package: &CheckedPackage,
-    subject: &SubjectSelection,
+    resolution: ItemResolutionSubject<'_, '_>,
     selections: Option<&[ItemSelection]>,
     registry: &Registry,
     units: &[RawSourceRef],
@@ -2324,6 +2329,7 @@ pub fn resolve_items_with_protocol_ordinals(
     limits: &AnalyzeLimits,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
 ) -> Vec<ResolvedItem> {
+    let ItemResolutionSubject { package, subject } = resolution;
     match selections {
         Some(selections) => {
             let mut compositions = composition_item::Context {
@@ -2358,8 +2364,7 @@ pub fn resolve_items_with_protocol_ordinals(
                     for occurrence in occurrences {
                         let index = RequestIndex::new(resolved.len());
                         resolved.push(resolve_one_at_occurrence_with_protocol_ordinals(
-                            package,
-                            subject,
+                            ItemResolutionSubject { package, subject },
                             index,
                             selection,
                             registry,
@@ -2377,8 +2382,7 @@ pub fn resolve_items_with_protocol_ordinals(
                         premises.push((index, selected.premises));
                     }
                     None => resolved.push(resolve_one_at_occurrence_with_protocol_ordinals(
-                        package,
-                        subject,
+                        ItemResolutionSubject { package, subject },
                         index,
                         selection,
                         registry,
@@ -2555,6 +2559,7 @@ mod package_run;
 pub use package_run::simulation_extents;
 pub use package_run::OperationContractFact;
 pub(crate) use package_run::PackageSimulationInput;
+pub(crate) use package_run::{settle_plan_step, PlanStep};
 mod quire_assignment;
 pub(crate) use quire_assignment::QuireAssignmentError;
 pub(crate) mod package_value;
@@ -2813,28 +2818,12 @@ fn resolve_derived(
             )),
         });
     }
-    // FSpec FR-368-AC-22: a subject that reads several selections has no
-    // anchor for its derived items, so the producer settles the item
-    // `unsupported` and writes no request item for it.
     let reads = read_identities(package, binding);
-    if fsl_route::deadlock::SubjectReading::read(graph, |identity| reads.contains(identity))
-        .anchor()
-        .is_err()
+    if let Some(refusal) = named_model_anchor_refusal(index, name, identity, reads.iter().copied())
     {
-        return Some(ResolvedItem::Settled {
-            claim_name: Some(name.to_owned()),
-            scoped: false,
-            record: Box::new(TerminalRecord::disposition_unsupported(
-                index,
-                fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                Map::new(),
-            )),
-        });
+        return Some(refusal);
     }
-    // A named derived item is anchored at the selected model alias, even when
-    // authored temporal items route the request subject through another read.
-    let selected = BTreeSet::from([identity]);
-    let derived = derived_items_for_selections(package, subject, registry, &[], 0, &selected)
+    let derived = derived_items_for_selections(package, subject, registry, &[], 0, &reads)
         .into_iter()
         .find_map(|resolved| match resolved {
             ResolvedItem::Claim(claim)
@@ -2906,6 +2895,29 @@ fn resolve_derived(
         || !own_subject.same_model(subject);
     claim.subject = own_subject;
     Some(ResolvedItem::Claim(claim))
+}
+
+/// The explicit model selection must name the subject's one read identity.
+#[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
+fn named_model_anchor_refusal<'a>(
+    index: RequestIndex,
+    name: &str,
+    identity: &str,
+    mut reads: impl Iterator<Item = &'a str>,
+) -> Option<ResolvedItem> {
+    match (reads.next(), reads.next()) {
+        (Some(only), None) if only == identity => None,
+        (Some(_), None) => Some(invalid_kind(index, Some(name), "inapplicable-kind")),
+        _ => Some(ResolvedItem::Settled {
+            claim_name: Some(name.to_owned()),
+            scoped: false,
+            record: Box::new(TerminalRecord::disposition_unsupported(
+                index,
+                fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                Map::new(),
+            )),
+        }),
+    }
 }
 
 /// FR-246, FR-633: a `schedulable` or `response` claim named by its declared
@@ -6588,9 +6600,11 @@ fn write_run(
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
     let base = super::analyze_document_routed_with_precomputed(
-        &mut records,
-        &outcome.counterexamples,
-        routes,
+        super::RoutedRecordViews {
+            records: &mut records,
+            counterexamples: &outcome.counterexamples,
+            routes,
+        },
         &mut outcome.precomputed_outcomes,
         BTreeMap::new(),
         &outcome.shared_recording_outputs,

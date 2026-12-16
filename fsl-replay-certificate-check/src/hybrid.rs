@@ -673,7 +673,7 @@ impl HybridSettlement {
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
         meter: &mut HybridReplayMeter,
-        mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+        output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     ) -> Result<Self, HybridReplayRefusal> {
         let exhausted = |meter: &HybridReplayMeter| Self::without_counterexample(work_stop(meter));
         let unchecked = certificate.map(CertificateRecord::unchecked);
@@ -748,7 +748,7 @@ impl HybridSettlement {
                                     certificate,
                                     HybridCertificateRule::WorkLimit,
                                     at,
-                                    output_owner.as_deref_mut().expect(
+                                    output_owner.expect(
                                         "a certificate record retains through its request owner",
                                     ),
                                 )
@@ -1082,15 +1082,8 @@ impl SolverBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proof_result::TerminalRecord;
-    use filament_exact::{CancelCause, Integer};
-    use filament_semantic_value::checking::CheckMode;
-    use filament_semantic_value::checking::CheckingLimits;
-    use fsl_foundation::{RequestIndex, SourceIdentity};
-    use fsl_semantics::check::SourceCheckedGraph;
-    use fsl_semantics::check::{CheckedHybridClaim, PackageDeclarations};
+    use filament_exact::Integer;
     use ix_trace_rs::trace;
-    use serde_json::json;
 
     fn horizon(seconds: u64) -> SolverHorizon {
         SolverHorizon::new(Rational::from_integer(Integer::from(seconds))).expect("non-negative")

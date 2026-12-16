@@ -76,7 +76,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, LimitKind, Meter, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
@@ -1558,6 +1558,9 @@ fn closed_undefined(
             }));
         }
         ClosedFirst::NoValue => return Ok(no_value()),
+        ClosedFirst::Meter(limit, cancelled) => {
+            return closed_meter_stop(inputs.meter, limit, cancelled);
+        }
         ClosedFirst::FamilyIncomplete(cause) => {
             return Ok(ModelTraceObservation::FamilyIncomplete(*cause));
         }
@@ -1623,6 +1626,8 @@ enum ClosedFirst {
     Unmatched,
     /// The reading stopped before it found a value.
     NoValue,
+    /// The caller's evaluation meter stopped the reading.
+    Meter(LimitKind, Option<CancelCause>),
     /// A semantic family incomplete result.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// A semantic family incomplete result retained in its original Arc.
@@ -1675,8 +1680,13 @@ fn first_closed_undefined(
             return Ok(Some(ClosedFirst::Unmatched));
         }
         ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
-        ClosedVerdict::MatchUndetermined { .. } | ClosedVerdict::Incomplete { .. } => {
+        ClosedVerdict::MatchUndetermined { .. } => {
             return Ok(Some(ClosedFirst::NoValue));
+        }
+        ClosedVerdict::Incomplete {
+            limit, cancelled, ..
+        } => {
+            return Ok(Some(ClosedFirst::Meter(limit, cancelled)));
         }
         ClosedVerdict::FamilyIncomplete(cause) => {
             return Ok(Some(ClosedFirst::FamilyIncomplete(cause)));
@@ -2182,9 +2192,12 @@ fn closed(
                 }));
             }
             ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
-            ClosedVerdict::MatchUndetermined { .. }
-            | ClosedVerdict::Undefined(_)
-            | ClosedVerdict::Incomplete { .. } => no_value(),
+            ClosedVerdict::MatchUndetermined { .. } | ClosedVerdict::Undefined(_) => no_value(),
+            ClosedVerdict::Incomplete {
+                limit, cancelled, ..
+            } => {
+                return closed_meter_stop(inputs.meter, limit, cancelled);
+            }
             ClosedVerdict::FamilyIncomplete(cause) => {
                 ModelTraceObservation::FamilyIncomplete(*cause)
             }
@@ -2237,10 +2250,35 @@ fn closed(
             PartnerSearch::Stopped(ClosedVerdict::Fault(_)) => {
                 return Err(fault("the-closed-tuple-evaluates"));
             }
+            PartnerSearch::Stopped(ClosedVerdict::Incomplete {
+                limit, cancelled, ..
+            }) => {
+                return closed_meter_stop(inputs.meter, limit, cancelled);
+            }
             PartnerSearch::Stopped(_) | PartnerSearch::Undefined { .. } => no_value(),
             PartnerSearch::Cancelled => no_value(),
         },
     )
+}
+
+/// Return the stop observed by the closed body's meter. A later poll must
+/// not replace an already observed limit with cancellation.
+#[implements("FR-255-AC-1", "FR-183-AC-1")]
+fn closed_meter_stop(
+    meter: ScalarLimits,
+    counter: LimitKind,
+    cancelled: Option<CancelCause>,
+) -> Result<ModelTraceObservation, ReplayRefusal> {
+    if let Some(cause) = cancelled {
+        return Err(ReplayRefusal::Cancelled(cause));
+    }
+    Ok(ModelTraceObservation::Stopped {
+        reached: ReachedLimit {
+            limit: ModelCheckLimit::EvaluationMeter { counter },
+            value: fsl_replay_base::model_check::limits::meter_bound(&meter, counter),
+        },
+        count: None,
+    })
 }
 
 #[cfg(test)]

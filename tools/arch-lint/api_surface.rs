@@ -809,7 +809,7 @@ fn forbidden_module_lines(
 ) -> Result<BTreeSet<usize>> {
     let parsed = match arch_lint::workspace::shared_syntax_path(path) {
         Some(parsed) => parsed?,
-        None => std::sync::Arc::new(
+        None => std::rc::Rc::new(
             syn::parse_file(text).map_err(|source| Error::source_parse(path, source))?,
         ),
     };
@@ -943,6 +943,7 @@ impl<'ast> Visit<'ast> for ModuleReferences<'_> {
 /// excludes `#[cfg(test)]` items; and resolves each site's enclosing function.
 /// Tags each site the same way [`scan_file`] does (`forbidden_patterns` vs.
 /// `call_patterns`).
+#[implements("FR-060-AC-3", "FR-060-AC-10")]
 fn scan_shipped_file(
     path: &Path,
     crate_src: &str,
@@ -957,7 +958,7 @@ fn scan_shipped_file(
     };
     let parsed = match arch_lint::workspace::shared_syntax_path(path) {
         Some(parsed) => parsed?,
-        None => std::sync::Arc::new(
+        None => std::rc::Rc::new(
             syn::parse_file(&text).map_err(|source| Error::source_parse(path, source))?,
         ),
     };
@@ -1165,6 +1166,7 @@ impl<'ast> Visit<'ast> for ConstructorReferences<'_> {
 /// it, is test-only even though the file itself carries no `#[cfg(test)]`.
 /// A declaration with a `#[path]` attribute is not resolved, so its file is
 /// still scanned.
+#[implements("FR-060-AC-10")]
 pub(crate) fn cfg_test_module_declarations(
     modules: &[(PathBuf, String)],
 ) -> Result<BTreeSet<String>> {
@@ -1223,7 +1225,7 @@ pub(crate) fn cfg_test_module_declarations(
             Some(parsed) => parsed?,
             None => {
                 let text = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
-                std::sync::Arc::new(
+                std::rc::Rc::new(
                     syn::parse_file(&text).map_err(|source| Error::source_parse(file, source))?,
                 )
             }
@@ -1552,7 +1554,7 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
                 Some(parsed) => parsed?,
                 None => {
                     let text = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
-                    std::sync::Arc::new(syn::parse_file(&text).map_err(|error| {
+                    std::rc::Rc::new(syn::parse_file(&text).map_err(|error| {
                         Error::new(Code::Usage, format!("{}: {error}", file.display()))
                     })?)
                 }
@@ -1695,7 +1697,7 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
             Some(parsed) => parsed?,
             None => {
                 let text = fs::read_to_string(&lib).map_err(|error| Error::io(&lib, error))?;
-                std::sync::Arc::new(syn::parse_file(&text).map_err(|error| {
+                std::rc::Rc::new(syn::parse_file(&text).map_err(|error| {
                     Error::new(Code::Usage, format!("{}: {error}", lib.display()))
                 })?)
             }

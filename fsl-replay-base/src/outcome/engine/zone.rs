@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! EN-6 outcomes and refusal data consumed by replay-side settlement.
 
-use filament_checked::key::DeclarationKey;
-use fsl_eval::model_subject::ModelInstance;
-use fsl_eval::simulation::model::{ModelKeyError, TimedStop, TimedVacuity};
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_eval::simulation::{ExpansionStop, RequiresBound};
-use fsl_foundation::{Code, ReductionKind};
+use fsl_foundation::Code;
 use fsl_semantics::family::ClassifyFailure;
 
 pub use super::zone_data::{
@@ -16,7 +14,7 @@ use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::outcome::AppliedReduction;
 use crate::result::terminal_data::ReachedLimit;
 use crate::proof_result::refinement_values::Undetermined;
-use crate::proof_result::{SymmetryBrokenCause, SymmetryRefusal};
+use crate::proof_result::SymmetryRefusal;
 use fsl_eval::automaton::AutomatonError;
 use fsl_route::deadlock::ItemObligation;
 

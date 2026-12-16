@@ -170,8 +170,8 @@ impl RefinementRead for SourceRefinement<'_> {
             (origin.role().as_str(), origin.ordinal())
         }))
     }
-    fn history(&self) -> &[CheckedHistoryRow] {
-        self.refinement().history()
+    fn history_rows(&self) -> HistoryRows<'_> {
+        HistoryRows::source(*self)
     }
     fn abstract_internal(&self) -> &[AbstractStepClass] {
         self.facts().abstract_internal()

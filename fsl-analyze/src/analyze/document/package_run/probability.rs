@@ -14,7 +14,7 @@ use super::super::{candidate_list, invalid_kind, unknown_option, ItemSelection, 
 use super::{ClaimReads, PackageRunError, Resolution};
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
-    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    #[implements("FR-940-AC-39", "FR-940-AC-67", "FR-254-AC-16", "FR-254-AC-17")]
     pub(super) fn probability(
         &self,
         index: RequestIndex,
@@ -23,13 +23,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ordinal: u64,
         selection: &ItemSelection,
     ) -> Result<Resolution<()>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(super::AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(super::AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
-        let node = input.prepare_node_key(declaration).map_err(|failure| {
-            super::input_refusal(
-                fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(failure)),
-            )
-        })?;
+        let node = input.prepare_node_key(self.package, declaration).map_err(super::input_refusal)?;
         let occurrence = OccurrenceKey::new(
             node,
             filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
@@ -75,7 +71,27 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     )));
                 }
             };
+        let read_failure = |failure| match failure {
+            fsl_package::ProbabilityReadFailure::Policy(policy) => PackageRunError::Policy(policy),
+            fsl_package::ProbabilityReadFailure::Form(
+                fsl_package::BareClauseRefusal::Pending { fact, node },
+            ) => PackageRunError::Pending(Box::new(super::PendingPackageFamily {
+                item: Some(super::PendingPackageItem::new(index, name, kind)),
+                family: super::PendingFamily::ProbabilityForm(fact),
+                node: Some(node),
+                note: None,
+            })),
+            fsl_package::ProbabilityReadFailure::Form(
+                fsl_package::BareClauseRefusal::Selection(_),
+            ) => fault(),
+            fsl_package::ProbabilityReadFailure::Preparation(original) => super::input_refusal(
+                fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(original)),
+            ),
+        };
         if probability.evidence == EvidenceKind::Statistical {
+            input
+                .probability_claim_policy(&occurrence)
+                .map_err(read_failure)?;
             return Err(PackageRunError::Pending(Box::new(
                 super::PendingPackageFamily {
                     item: Some(super::PendingPackageItem::new(index, name, kind)),
@@ -97,26 +113,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         if prepared.is_none() {
             input
                 .probability_claim_form(&occurrence)
-                .map_err(|failure| match failure {
-                    fsl_package::ProbabilityReadFailure::Form(
-                        fsl_package::BareClauseRefusal::Pending { fact, node },
-                    ) => PackageRunError::Pending(Box::new(super::PendingPackageFamily {
-                        item: Some(super::PendingPackageItem::new(index, name, kind)),
-                        family: super::PendingFamily::ProbabilityForm(fact),
-                        node: Some(node),
-                        note: None,
-                    })),
-                    fsl_package::ProbabilityReadFailure::Form(
-                        fsl_package::BareClauseRefusal::Selection(_),
-                    ) => fault(),
-                    fsl_package::ProbabilityReadFailure::Preparation(original) => {
-                        super::input_refusal(
-                            fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(
-                                original,
-                            )),
-                        )
-                    }
-                })?;
+                .map_err(read_failure)?;
             // A readable form must already have its original prepared pair.
             // Pending forms above keep their existing typed refusal.
             return Err(fault());

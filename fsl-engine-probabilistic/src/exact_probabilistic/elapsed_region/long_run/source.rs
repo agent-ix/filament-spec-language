@@ -437,13 +437,13 @@ impl Source {
 pub enum Error {
     Document(ProbabilityDocumentError),
     Timed(TimedStop),
-    Product(ProductRefusal),
-    Kernel(super::super::super::super::reset_long_run::BuildError),
+    Product(Box<ProductRefusal>),
+    Kernel(Box<super::super::super::super::reset_long_run::BuildError>),
 }
 
 impl From<super::super::super::super::reset_long_run::BuildError> for Error {
     fn from(value: super::super::super::super::reset_long_run::BuildError) -> Self {
-        Self::Kernel(value)
+        Self::Kernel(Box::new(value))
     }
 }
 
@@ -862,7 +862,7 @@ where
                             return Err(ProbabilityDocumentError::UndefinedPredicate(cause).into())
                         }
                         PredicateReading::Refused(cause) => {
-                            return Err(Error::Product(ProductRefusal::PredicateShared(cause)))
+                            return Err(Error::Product(Box::new(ProductRefusal::PredicateShared(cause))))
                         }
                     }
                 }
@@ -885,7 +885,7 @@ where
                     Err(ProbabilityDocumentError::UndefinedPredicate(cause).into())
                 }
                 PredicateReading::Refused(outcome) => {
-                    Err(Error::Product(ProductRefusal::PredicateShared(outcome)))
+                    Err(Error::Product(Box::new(ProductRefusal::PredicateShared(outcome))))
                 }
             },
             None => Err(ProbabilityDocumentError::MalformedMember("predicate_states").into()),
@@ -1658,14 +1658,14 @@ where
                 return Err(ProbabilityDocumentError::Cancelled(cause).into());
             }
             let outcome = finding.retained_refused_evaluation().ok_or_else(|| {
-                Error::Product(ProductRefusal::Internal(
+                Error::Product(Box::new(ProductRefusal::Internal(
                     filament_semantic_value::catalog::InternalFault::new(
                         "general-long-run",
                         "refused-finding-has-evaluation",
                     ),
-                ))
+                )))
             })?;
-            return Err(Error::Product(ProductRefusal::PredicateShared(outcome)));
+            return Err(Error::Product(Box::new(ProductRefusal::PredicateShared(outcome))));
         }
         let actions = self
             .timed
@@ -1676,7 +1676,7 @@ where
                 self.cancel,
             )
             .map_err(|error| Error::Document(self.admission.expansion_refusal(error)))?
-            .map_err(|error| Error::Product(ProductRefusal::UndecidedSuccessor(Box::new(error))))?;
+            .map_err(|error| Error::Product(Box::new(ProductRefusal::UndecidedSuccessor(Box::new(error)))))?;
         consume(self, &physical, &expansion.steps, actions)
     }
 
@@ -1908,9 +1908,9 @@ where
                 Some(true) => return Ok(false),
                 Some(false) => {}
                 None => {
-                    return Err(Error::Kernel(
+                    return Err(Error::Kernel(Box::new(
                         crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage,
-                    ))
+                    )))
                 }
             }
         }
@@ -2014,9 +2014,9 @@ where
                 if examples.contains(&key) {
                     // This diagnostic owner carries model-state examples.
                     // Clock-only ambiguity needs its original timed-key receipt.
-                    return Err(Error::Kernel(
+                    return Err(Error::Kernel(Box::new(
                         crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage,
-                    ));
+                    )));
                 }
                 let at = examples
                     .iter()
@@ -2029,7 +2029,7 @@ where
         } else {
             Vec::new()
         };
-        Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
+        Err(Error::Product(Box::new(ProductRefusal::NotMarkov(Box::new(
             fsl_eval::simulation::model::NotMarkov {
                 state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
                 transition: self.identity(identity)?,
@@ -2050,7 +2050,7 @@ where
                 },
                 post_state_examples: examples,
             },
-        ))))
+        )))))
     }
 }
 
@@ -2417,21 +2417,21 @@ where
         ..
     } = &claim.form()
     else {
-        return Err(Error::Product(ProductRefusal::TimedFormShape {
+        return Err(Error::Product(Box::new(ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
             claim: claim.claim().occurrence().cloned(),
             member: fsl_semantics::check::timed_form_member_path(claim.claim()),
-        }));
+        })));
     };
     if !matches!(
         timed.source().source().clone(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
-        return Err(Error::Product(ProductRefusal::TimedFormShape {
+        return Err(Error::Product(Box::new(ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
             claim: claim.claim().occurrence().cloned(),
             member: fsl_semantics::check::timed_form_member_path(claim.claim()),
-        }));
+        })));
     }
     if scale == 0 || caps.len() != timed.places().len() {
         return Err(ProbabilityDocumentError::MalformedMember("clocks").into());

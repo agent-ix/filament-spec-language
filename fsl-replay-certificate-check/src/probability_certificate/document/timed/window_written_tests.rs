@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projection through the admitted package formula constructor.
 use super::*;
-use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::probabilistic::CheckedTemporalFormula;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::UnaryTemporal;

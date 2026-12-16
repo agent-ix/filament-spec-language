@@ -25,6 +25,7 @@ use super::consequent::{
     ConsequentObservation, ConsequentObservationRefusal, ConsequentState, ContextEntry,
     OccurrenceParts,
 };
+use super::population::{bound_refusal, CheckedBounds};
 use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
 #[cfg(test)]
 use super::s6a::separation::InvocationIdentity;
@@ -565,50 +566,6 @@ fn single_target(
     Ok(elements.pop())
 }
 
-/// FR-380: `objects` lists no more objects of the population `bound` limits
-/// than its authored maximum; otherwise `cardinality_out_of_bound`/
-/// `above-maximum` naming the maximum and the count, as an unbounded
-/// reading of a population with a declared maximum refuses (FR-084).
-fn check_authored_bound(objects: &ObjectEnvironment, bound: &AuthoredBound) -> Result<(), Halt> {
-    match authored_bound_refusal(objects, bound).map_err(Halt::Fault)? {
-        Some(refusal) => Err(Halt::Stop(Stop::Refused(refusal))),
-        None => Ok(()),
-    }
-}
-
-/// The evaluation that refuses with `refusal` and originates nowhere.
-pub(super) fn refused_evaluation(refusal: Refusal) -> Evaluation {
-    Evaluation {
-        outcome: FamilyOutcome::Evaluated(Outcome::Refused(refusal)),
-        location: None,
-        losses: Vec::new(),
-        frame_depth: 0,
-        peak_live_occurrences: 0,
-    }
-}
-
-/// The refusal [`check_authored_bound`] gives, when `objects` lists more
-/// objects of the population than `bound` allows.
-pub(super) fn authored_bound_refusal(
-    objects: &ObjectEnvironment,
-    bound: &AuthoredBound,
-) -> Result<Option<Refusal>, InternalFault> {
-    let Some(count) = objects
-        .population_size(&PopulationKey::from_declaration(&bound.population))
-        .filter(|count| *count > bound.maximum)
-    else {
-        return Ok(None);
-    };
-    let maximum = CardinalityBound::new(0, bound.maximum)
-        .map_err(|_| InternalFault::new("S6a", "authored-population-bound-invalid"))?;
-    Ok(Some(Refusal::CardinalityOutOfBound {
-        violation: BoundViolation::AboveMaximum,
-        kind: CollectionKind::Set,
-        bound: maximum,
-        count,
-    }))
-}
-
 /// The scratch meter for the ordering-part numeric-equality decision. Its
 /// charges do not reach the evaluation's own meter (FR-397 "Evaluate once"),
 /// and this decision retains no projection bytes.
@@ -1062,6 +1019,7 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// and function table, or a bytes-only package's own world (FR-533).
     world: World<'a>,
     objects: &'a ObjectEnvironment,
+    checked_population_bounds: Option<CheckedBounds<'a>>,
     native_funding: Option<NativeFunding<'m>>,
     /// Actual checked/admitted original declarations, never derived from values.
     clock_declarations:
@@ -1233,6 +1191,14 @@ pub(crate) struct ComponentReads<'a> {
     >,
 }
 
+/// The original pre-state environment and observation map for one evaluation.
+pub(crate) struct PreObservation<'o, 'r> {
+    pub(crate) pre_objects: Option<&'o ObjectEnvironment>,
+    pub(crate) reads: Option<
+        &'r std::collections::BTreeMap<Location, filament_checked::model::observation::Observation>,
+    >,
+}
+
 /// A parameter of a claim at a key with no conforming object.
 struct AbsentParameter {
     /// The local slot holding the parameter.
@@ -1257,8 +1223,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             World::Bytes(world),
             None,
             objects,
-            None,
-            None,
+            PreObservation { pre_objects: None, reads: None },
             meter,
             &[],
             EvaluationFamily::Value,
@@ -1300,8 +1265,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             },
             clocks,
             objects,
-            None,
-            None,
+            PreObservation { pre_objects: None, reads: None },
             meter,
             dispatch_tables,
             EvaluationFamily::Value,
@@ -1312,6 +1276,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// body. Evaluation may read those identities at conversion boundaries.
     pub(crate) fn with_formed_units(mut self, formed: &FormedUnits) -> Self {
         formed.seed(&mut self.units);
+        self
+    }
+
+    /// Reuse bounds already checked across this clause's admitted observations.
+    #[implements("FR-380-AC-7", "FR-940-AC-86")]
+    pub(super) fn with_checked_population_bounds(
+        mut self,
+        bounds: Option<CheckedBounds<'a>>,
+    ) -> Self {
+        self.checked_population_bounds = bounds;
         self
     }
 
@@ -1418,13 +1392,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         >,
         objects: &'a ObjectEnvironment,
-        pre_objects: Option<&'a ObjectEnvironment>,
-        reads: Option<
-            &'a std::collections::BTreeMap<
-                Location,
-                filament_checked::model::observation::Observation,
-            >,
-        >,
+        observation: PreObservation<'a, 'a>,
         meter: &'m mut Meter,
         dispatch_tables: &'a [DispatchTable],
     ) -> Self {
@@ -1436,8 +1404,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             },
             clocks,
             objects,
-            pre_objects,
-            reads,
+            observation,
             meter,
             dispatch_tables,
             EvaluationFamily::Protocol,
@@ -1464,8 +1431,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             world,
             None,
             objects,
-            pre_objects,
-            reads,
+            PreObservation { pre_objects, reads },
             meter,
             dispatch_tables,
             EvaluationFamily::Protocol,
@@ -1478,21 +1444,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         >,
         objects: &'a ObjectEnvironment,
-        pre_objects: Option<&'a ObjectEnvironment>,
-        reads: Option<
-            &'a std::collections::BTreeMap<
-                Location,
-                filament_checked::model::observation::Observation,
-            >,
-        >,
+        observation: PreObservation<'a, 'a>,
         meter: &'m mut Meter,
         dispatch_tables: &'a [DispatchTable],
         family: EvaluationFamily,
     ) -> Self {
+        let PreObservation { pre_objects, reads } = observation;
         let enum_members = world.enum_member_index();
         Self {
             world,
             objects,
+            checked_population_bounds: None,
             native_funding: Some(NativeFunding::OrdinaryNoQuota(
                 fsl_foundation::native_allocation::NoQuotaReservation,
             )),
@@ -3873,6 +3835,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         StateModelUndefined::PreconditionFalse(failure),
                     ))));
                 }
+                Self::enter_dispatch(node, body_function)?;
                 let callable = node
                     .callee(self.world.graph(), body_function)
                     .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
@@ -6100,6 +6063,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Population navigation and queries, and dispatch.
     #[implements("FR-063-AC-7")]
+    #[implements("FR-390-AC-11", "FR-390-AC-15", "FR-940-AC-86")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_population_and_dispatch(&mut self, node: N) -> Result<Applied, Halt> {
         let result_origins = ReferenceOrigins::default();
@@ -6216,37 +6180,18 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let mut full_origins = Vec::with_capacity(argument_origins.len() + 1);
                 full_origins.push(receiver_origins);
                 full_origins.extend(argument_origins);
-                let subtype = reference.object_type();
-                // The exact call site that produced this node (`check.rs`'s
-                // `dispatch_call`), never re-derived by searching
-                // `dispatch_operations` for a `table` match: two call sites
-                // can share a table, and a `table`-only search would report
-                // whichever operation happens to come first, not the one
-                // this node's own `receiver.member(args)` actually named.
-                let operation = self
-                    .world
-                    .dispatch_operations()
-                    .get(*operation)
-                    .ok_or_else(|| invariant("dispatch-operation-unresolved"))?;
-                let table_ref = self
-                    .dispatch_tables
-                    .get(*table)
-                    .ok_or_else(|| invariant("dispatch-table-unresolved"))?;
-                charge_dispatch_select(self.meter, table_ref.candidate_count())?;
-                let candidate = table_ref
-                    .linked_for(subtype)
-                    .ok_or_else(|| invariant("dispatch-candidate-unresolved"))?
-                    .clone();
+                let (member, body, guard) =
+                    self.select_dispatch(node, *operation, *table, reference.object_type())?;
                 let mut full_arguments = Vec::with_capacity(arguments.len() + 1);
                 full_arguments.push(Value::Reference(reference.clone()));
                 full_arguments.extend(arguments);
-                match candidate.precondition() {
+                match guard {
                     Some(precondition_function) => {
                         let callable = node
                             .callee(self.world.graph(), precondition_function)
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
                         let selected = node
-                            .callee(self.world.graph(), candidate.body())
+                            .callee(self.world.graph(), body)
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?
                             .name
                             .to_owned();
@@ -6264,10 +6209,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             true,
                         )?;
                         self.push_task(Task::DispatchGuard(Box::new(DispatchGuard {
-                            body_function: candidate.body(),
+                            body_function: body,
                             arguments: full_arguments,
                             failure: PreconditionFailure::new(
-                                operation.member.clone(),
+                                member.to_owned(),
                                 selected,
                                 reference,
                             ),
@@ -6282,7 +6227,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     }
                     None => {
                         let callable = node
-                            .callee(self.world.graph(), candidate.body())
+                            .callee(self.world.graph(), body)
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
                         charge_call(self.meter)?;
                         let next_charge = frame_occurrences(&full_arguments);
@@ -6867,6 +6812,28 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.family == EvaluationFamily::Protocol
     }
 
+    /// Walks outside a clause preflight still enforce their own authored bound.
+    #[implements("FR-380-AC-7")]
+    fn check_walk_bound(
+        &self,
+        node: N,
+        objects: &ObjectEnvironment,
+        bound @ (population, maximum): (&DeclarationKey, u64),
+    ) -> Result<(), Halt> {
+        if self
+            .checked_population_bounds
+            .as_ref()
+            .is_some_and(|checked| checked.covers(bound, node.reader_point()))
+        {
+            return Ok(());
+        }
+        let key = PopulationKey::from_declaration(population);
+        match bound_refusal(objects, &key, maximum).map_err(Halt::Fault)? {
+            Some(refusal) => Err(Halt::Stop(Stop::Refused(refusal))),
+            None => Ok(()),
+        }
+    }
+
     /// FR-107: `reaches(source, target, edge)`, evaluated as
     /// `value-accounting.md`'s "Model and graph evaluation" paragraph
     /// states: charge `graph.expand` for `source` and enqueue it; for each
@@ -6875,6 +6842,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// and otherwise charge `graph.expand` for an undiscovered `t` and
     /// enqueue it; an empty queue gives `false`; then charge
     /// `graph.result-retain`.
+    #[implements("FR-380-AC-7")]
     fn evaluate_reaches(
         &mut self,
         node: N,
@@ -6882,6 +6850,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         target: &ObjectReference,
         edge: &FieldRef,
     ) -> Result<bool, Halt> {
+        if let Some(bound) = node.reader_point().and_then(|(p, i)| p.population_bound(i)) {
+            self.check_walk_bound(node, self.objects_for(node)?, bound)?;
+        }
         charge_named(self.meter, ChargePoint::GraphExpand)?;
         let mut discovered: BTreeSet<ObjectReference> = BTreeSet::new();
         discovered.insert(source.clone());
@@ -6915,6 +6886,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// decided by `resolve` before their `graph.edge`; the target is compared
     /// by whole-key identity and need not be held; `graph.result-retain` is
     /// charged last. No neighbour count is compared with a multiplicity.
+    #[implements("FR-380-AC-7")]
     fn evaluate_reaches_end(
         &mut self,
         node: N,
@@ -6928,8 +6900,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         // FR-380: a population with an authored bound holds at most that
         // many objects; more refuses `cardinality_out_of_bound` before any
         // charge, and is no resource outcome (ADR-014 B-1).
-        if let Some(bound) = population {
-            check_authored_bound(objects, bound)?;
+        if let Some(bound) = population
+            .map(|bound| (&bound.population, bound.maximum))
+            .or_else(|| node.reader_point().and_then(|(p, i)| p.population_bound(i)))
+        {
+            self.check_walk_bound(node, objects, bound)?;
         }
         let refuse =
             |cause: NavigationRefusal| Halt::Family(FamilyResult::Refused(Box::new(cause)));
@@ -8086,6 +8061,7 @@ pub fn convert_text_value(
 }
 
 pub(super) mod node_source;
+mod dispatch;
 pub(super) mod reader_source;
 mod world;
 

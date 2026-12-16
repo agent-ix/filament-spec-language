@@ -211,6 +211,10 @@ pub enum Translation {
 /// The TP-4 engine automaton and its FR-338 state-key context.
 #[derive(Debug)]
 pub struct LivenessTranslation {
+    #[expect(
+        dead_code,
+        reason = "TP-4 translation is fallible and charged before retention; this owned field preserves the public derived Debug."
+    )]
     pub(crate) automaton: PropertyAutomaton,
     pub(crate) keys: BuchiStates,
 }
@@ -316,6 +320,18 @@ pub enum ItemRefusal {
     Automaton(#[from] AutomatonError),
 }
 
+/// Original admitted owners used to translate item instances.
+pub struct ModelCheckInstanceContext<'call, 'subject, 'system> {
+    /// The admitted subject whose package resolves the clause identity.
+    pub subject: &'call ModelSubject<'subject>,
+    /// The admitted model system whose universes supply instances.
+    pub system: &'call ModelSystem<'system>,
+    /// The caller's existing temporal clock selections.
+    pub temporal_clock_selections: &'call [fsl_package_base::TemporalClockSelection],
+    /// The original request cancellation token.
+    pub cancel: &'call Cancel,
+}
+
 impl ModelCheckItem<'_> {
     /// Each instance of the item with its translation, in FR-125's
     /// canonical instance order, derived from `system`'s universes. A
@@ -337,10 +353,12 @@ impl ModelCheckItem<'_> {
     ) -> Result<Vec<Instance>, ItemRefusal> {
         self.build_instances(
             provide,
-            subject,
-            system,
-            temporal_clock_selections,
-            cancel,
+            ModelCheckInstanceContext {
+                subject,
+                system,
+                temporal_clock_selections,
+                cancel,
+            },
             None,
             IdentityLimits::default(),
         )
@@ -358,19 +376,13 @@ impl ModelCheckItem<'_> {
     pub fn instances_for(
         &self,
         provide: ProvidePackage,
-        subject: &ModelSubject<'_>,
-        system: &ModelSystem<'_>,
-        temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
-        cancel: &Cancel,
+        context: ModelCheckInstanceContext<'_, '_, '_>,
         subject_kind: SubjectKind,
         max_automaton_states: u64,
     ) -> Result<Vec<Instance>, ItemRefusal> {
         self.instances_for_with_limits(
             provide,
-            subject,
-            system,
-            temporal_clock_selections,
-            cancel,
+            context,
             subject_kind,
             &ModelCheckLimits {
                 max_automaton_states,
@@ -384,19 +396,13 @@ impl ModelCheckItem<'_> {
     pub fn instances_for_with_limits(
         &self,
         provide: ProvidePackage,
-        subject: &ModelSubject<'_>,
-        system: &ModelSystem<'_>,
-        temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
-        cancel: &Cancel,
+        context: ModelCheckInstanceContext<'_, '_, '_>,
         subject_kind: SubjectKind,
         limits: &ModelCheckLimits,
     ) -> Result<Vec<Instance>, ItemRefusal> {
         self.build_instances(
             provide,
-            subject,
-            system,
-            temporal_clock_selections,
-            cancel,
+            context,
             Some(Tp4 {
                 subject_kind,
                 max_automaton_states: limits.max_automaton_states,
@@ -409,13 +415,16 @@ impl ModelCheckItem<'_> {
     fn build_instances(
         &self,
         provide: ProvidePackage,
-        subject: &ModelSubject<'_>,
-        system: &ModelSystem<'_>,
-        temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
-        cancel: &Cancel,
+        context: ModelCheckInstanceContext<'_, '_, '_>,
         tp4: Option<Tp4>,
         identity: IdentityLimits,
     ) -> Result<Vec<Instance>, ItemRefusal> {
+        let ModelCheckInstanceContext {
+            subject,
+            system,
+            temporal_clock_selections,
+            cancel,
+        } = context;
         match self {
             Self::DeadlockFreedom => Ok(vec![Instance {
                 binding: None,

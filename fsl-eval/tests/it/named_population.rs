@@ -668,7 +668,7 @@ fn holds_atom_metered(
         .formula()
         .nodes()
         .iter()
-        .position(|node| matches!(node, FormulaNode::Holds { .. }))
+        .position(|node| matches!(node, FormulaNode::Holds))
         .map(filament_checked::model::temporal::FormulaNodeId::from_arena_index)
         .expect("a holds atom");
     let watcher = objects
@@ -1008,7 +1008,7 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula.root().index());
     assert!(!matches!(
         formula.nodes()[non_holds.index()],
-        FormulaNode::Holds { .. }
+        FormulaNode::Holds
     ));
     let larger_formula = larger_clause.clause().formula();
     let beyond = filament_checked::model::temporal::FormulaNodeId::from_arena_index(
@@ -1018,7 +1018,7 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
     let valid = formula
         .nodes()
         .iter()
-        .position(|node| matches!(node, FormulaNode::Holds { .. }))
+        .position(|node| matches!(node, FormulaNode::Holds))
         .map(filament_checked::model::temporal::FormulaNodeId::from_arena_index)
         .expect("one holds atom");
     let (objects, _) = admit_trace_snapshot(

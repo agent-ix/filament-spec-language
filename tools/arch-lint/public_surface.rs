@@ -773,10 +773,12 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 package,
                 root,
                 &mut items,
-                &mut pending_reachability,
-                &mut pending_value_types,
-                &mut pending_reexports,
-                &mut pending_wire_variants,
+                PendingApiItems {
+                    reachability: &mut pending_reachability,
+                    value_types: &mut pending_value_types,
+                    reexports: &mut pending_reexports,
+                    wire_variants: &mut pending_wire_variants,
+                },
                 &mut modules,
             )?;
         }
@@ -851,7 +853,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         let mut local_sources = Vec::new();
         for source in &all_sources {
             let canonical = source;
-            let mut syntax = syntax_file(&workspace_root, &source)?;
+            let mut syntax = syntax_file(&workspace_root, source)?;
             let test_references = file_uses(
                 &syntax,
                 &aliases,
@@ -892,7 +894,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                     &mut production_uses,
                 );
             }
-            local_sources.push((module_path(&consumer.root.join("src"), &source), syntax));
+            local_sources.push((module_path(&consumer.root.join("src"), source), syntax));
         }
         local_constructions.extend(locally_constructed_variants(
             consumer,
@@ -1542,18 +1544,28 @@ fn syntax_file(workspace_root: &Path, path: &Path) -> Result<syn::File, String> 
     })
 }
 
+struct PendingApiItems<'reachability, 'values, 'reexports, 'wire> {
+    reachability: &'reachability mut Vec<PendingReachability>,
+    value_types: &'values mut Vec<PendingValueType>,
+    reexports: &'reexports mut Vec<Reexport>,
+    wire_variants: &'wire mut Vec<ApiKey>,
+}
+
 #[implements("FR-060-AC-11")]
 fn collect_api_items(
     workspace_root: &Path,
     package: &Package,
     lib_root: &Path,
     items: &mut BTreeMap<ApiKey, ApiItem>,
-    pending_reachability: &mut Vec<PendingReachability>,
-    pending_value_types: &mut Vec<PendingValueType>,
-    pending_reexports: &mut Vec<Reexport>,
-    pending_wire_variants: &mut Vec<ApiKey>,
+    pending: PendingApiItems<'_, '_, '_, '_>,
     modules: &mut ModuleIndex,
 ) -> Result<(), String> {
+    let PendingApiItems {
+        reachability: pending_reachability,
+        value_types: pending_value_types,
+        reexports: pending_reexports,
+        wire_variants: pending_wire_variants,
+    } = pending;
     let src_root = lib_root.parent().unwrap_or(&package.root);
     let active = active_source_files_with_mode(workspace_root, lib_root, false, true)?;
     let mut resolution_files = BTreeSet::new();
@@ -4572,11 +4584,7 @@ impl UseVisitor<'_> {
                 glob: false,
             }
         };
-        let rest = if self.local_aliases.contains_key(first) {
-            &segments[1..]
-        } else {
-            &segments[1..]
-        };
+        let rest = &segments[1..];
         reference.path.extend(rest.iter().cloned());
         reference.glob = false;
         Some(reference)
@@ -7438,7 +7446,8 @@ mod tests {
     #[trace("FR-060-AC-11")]
     fn workspace_inferred_receivers_follow_declared_shapes_per_fixture() {
         // (name, provider, consumer, [(method, unused)])
-        let rows: [(&str, &str, &str, &[(&str, bool)]); 11] = [
+        type ReceiverFixture<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, bool)]);
+        let rows: [ReceiverFixture<'_>; 11] = [
             (
                 "direct provider method named unwrap",
                 "pub struct Wrapper; pub struct Actual;\nimpl Wrapper { pub fn unwrap(&self) -> Actual { Actual } pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
@@ -9260,7 +9269,8 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
         assert!(scan.items.contains(&mixed_support));
         assert!(scan.unused.contains_key(&mixed_support));
         assert!(paths.contains("ordinary_feature"));
-        for excluded in ["PureTestOnly"] {
+        {
+            let excluded = "PureTestOnly";
             assert!(!scan.items.iter().any(|key| key.path == excluded));
         }
         for retained in [

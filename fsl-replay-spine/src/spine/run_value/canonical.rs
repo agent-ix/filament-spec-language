@@ -121,6 +121,8 @@ impl Position<'_> {
 mod canonical_oracle;
 #[cfg(test)]
 mod conversion_stack_tests;
+#[cfg(test)]
+mod numeric_owner_tests;
 
 /// Completed forms must also be disposed iteratively when a later sibling refuses.
 struct ConvertedJson(Json);

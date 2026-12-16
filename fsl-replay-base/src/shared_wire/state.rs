@@ -4,7 +4,6 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use fsl_eval::simulation::StateKey;
-use ix_trace_rs::implements;
 use serde::de::{Deserialize, Deserializer, Error as _};
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 use serde_json::Value;
@@ -101,7 +100,6 @@ impl<'de> Deserialize<'de> for StateLocus {
 #[cfg(test)]
 mod tests {
     use fsl_eval::simulation::StateKey;
-    use ix_trace_rs::implements;
     use ix_trace_rs::trace;
     use serde_json::json;
 

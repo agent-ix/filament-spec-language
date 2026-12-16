@@ -200,7 +200,7 @@ impl<'p> BarePackage<'p> {
     /// is this package's or an attached library's, before anything is joined;
     /// otherwise the original native join denial, without a partially joined
     /// view.
-    #[implements("FR-531-AC-61")]
+    #[implements("FR-531-AC-61", "FR-1051-AC-43")]
     pub fn with_dependency_artifacts(
         mut self,
         artifacts: &'p [crate::DependencyArtifact],
@@ -221,14 +221,15 @@ impl<'p> BarePackage<'p> {
             });
         }
         for artifact in artifacts {
-            self.dependency_views
-                .push(Self::new(&artifact.package).with_supply(
-                    BareSupply {
-                        identities: &artifact.identities,
-                        equality: Some(&artifact.equality),
-                    },
-                    budget,
-                )?);
+            let mut view = Self::new(&artifact.package);
+            view.canonical_bytes = artifact.admitted_bytes();
+            self.dependency_views.push(view.with_supply(
+                BareSupply {
+                    identities: &artifact.identities,
+                    equality: Some(&artifact.equality),
+                },
+                budget,
+            )?);
         }
         Ok(self)
     }
@@ -421,6 +422,12 @@ impl<'p> BarePackage<'p> {
             })
             .collect();
         canonical.into_iter().cloned().collect()
+    }
+
+    /// Original population identities and their selected member types.
+    #[implements("FR-380-AC-7")]
+    pub(crate) fn population_declarations(&self) -> impl Iterator<Item = &PopulationMembers> {
+        self.populations.iter().flat_map(|entries| entries.values())
     }
 
     /// The selected object declarations, or `Err` when their projection or

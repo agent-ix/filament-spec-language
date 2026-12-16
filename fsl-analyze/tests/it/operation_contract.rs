@@ -16,7 +16,7 @@ use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, Origin, Role};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_analyze::analyze::{
-    analyze_items, contract_item, AnalysisSettlement, AnalyzeItem, AnalyzeRecord, Engines,
+    analyze_items, contract_item, AnalyzeItem, AnalyzeRecord, Engines,
 };
 use fsl_analyze::contract_check::{manifest, select_contract, ContractRequest, ContractTarget};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, PopulationUniverse};

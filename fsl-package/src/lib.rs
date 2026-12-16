@@ -36,9 +36,9 @@ pub use fsl_package_read::{
 };
 
 #[cfg(feature = "std")]
-pub use fsl_package_read::input_preparation;
+pub use fsl_package_read::bare_probability::{ProbabilityPolicyRefusal, ProbabilityReadFailure};
 #[cfg(feature = "std")]
-pub use fsl_package_read::bare_probability::ProbabilityReadFailure;
+pub use fsl_package_read::input_preparation;
 /// FR-286: the package reader's typed refusal catalog pairs.
 #[cfg(feature = "std")]
 pub use fsl_package_read::CATALOG_PAIRS;
@@ -234,6 +234,10 @@ pub use fsl_package_read::protocol_occurrence_key::{
 pub use fsl_package_read::protocol_selection::{ProtocolSlotDescriptor, SlotSelectionFailure};
 #[cfg(feature = "std")]
 pub use fsl_package_read::reader_protocol_projection::admit_exact_type_copy;
+#[cfg(feature = "test-support")]
+pub use fsl_package_read::reader_protocol_projection::{
+    projected_operation_identities, projects_operation,
+};
 #[cfg(feature = "std")]
 pub use fsl_package_read::reader_protocol_projection::{
     MissingLocation, ReaderFunctionBody, ReaderProtocolFunction, ReaderProtocolParameter,
@@ -285,7 +289,7 @@ pub use fsl_package_base::{ClosureProvision, PackageProvision};
 #[cfg(feature = "std")]
 pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinFailure};
 #[cfg(feature = "std")]
-pub use fsl_package_read::dependency_artifact::DependencyArtifact;
+pub use fsl_package_read::dependency_artifact::{AdmittedDependencyPackage, DependencyArtifact};
 #[cfg(feature = "std")]
 pub use fsl_package_read::internal::package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence,

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original observed-temporal settlement and wire retention oracle.
-use super::*;
 use crate::observed_temporal_fixture::{
-    observed_replay_request, replay_observed, rewrite_observed_packet, rewrite_observed_payload,
+    observed_replay_request, replay_observed, rewrite_observed_payload,
     ObservedReplayExpectation,
 };
 use crate::temporal_input_fixture::Unit;
@@ -20,7 +19,10 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         &[0, 1, 2],
         None,
         2,
-        ObservedReplayExpectation::Undefined(cause.clone()),
+        ObservedReplayExpectation::Undefined {
+            cause: cause.clone(),
+            atom_index: None,
+        },
     );
     wrong_cause = rewrite_observed_payload(wrong_cause, |payload| {
         let crate::ObservedTemporalKind::UndefinedEvaluation { cause, .. } = &mut payload.kind
@@ -137,7 +139,10 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         &[0, 1, 2],
         None,
         2,
-        ObservedReplayExpectation::UndefinedAtNode(cause.clone(), 0),
+        ObservedReplayExpectation::Undefined {
+            cause: cause.clone(),
+            atom_index: Some(0),
+        },
     );
     let replayed = replay_observed(wrong_locus, crate::ReplayLimits::default())
         .expect("the mismatched-locus packet is admissible");

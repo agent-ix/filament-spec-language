@@ -47,7 +47,7 @@ pub enum ConcreteTransition {
     /// A model operation.
     Model(ModelTransition),
     /// A protocol step, including its thread, node and message identity.
-    Protocol(ProtocolTransition),
+    Protocol(Box<ProtocolTransition>),
 }
 
 impl ConcreteTransition {

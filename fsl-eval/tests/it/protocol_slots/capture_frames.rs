@@ -101,7 +101,7 @@ fn frame_len(
     member: &str,
     index: usize,
 ) -> usize {
-    fsl_package::evaluation_view::evaluation_view(&package)
+    fsl_package::evaluation_view::evaluation_view(package)
         .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
             node.clone(),
             member,

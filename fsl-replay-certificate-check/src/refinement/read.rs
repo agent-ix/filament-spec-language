@@ -48,16 +48,6 @@ pub(crate) fn abstract_timed_model<'a>(
     refinement_timed_model(input, refinement.abstract_model(), package)
 }
 
-/// Select the concrete timed model using its retained alias and package identity.
-#[implements("FR-480-AC-22")]
-pub(crate) fn concrete_timed_model<'a>(
-    refinement: &dyn RefinementRead,
-    input: &ModelCheckInput<'a>,
-) -> Option<&'a filament_checked::model::timed::CheckedTimedModel> {
-    let (package, _) = refinement.selected_model_packages()?;
-    refinement_timed_model(input, refinement.concrete_model(), package)
-}
-
 /// Require the concrete timed model, preserving the existing typed refusal.
 #[implements("FR-480-AC-22")]
 pub(crate) fn required_concrete_timed_model<'a>(

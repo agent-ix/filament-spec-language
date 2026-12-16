@@ -36,8 +36,7 @@ use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, Ite
 use fsl_replay::{
     CertificateChecker, CertificateRule, CertifiedItem, Combined, GraphEvidence,
     GraphEvidenceEnvelope, GraphReplayResult, GraphReplaySettlement, InstanceRecordStep,
-    InstanceVerdict, ModelTraceSubject, ProfileSelection, ReplayRefusal, ReplayRequestWire,
-    ReplayResult, ReplaySource, RequestTargetWire, StateGraphCertificateDecision,
+    InstanceVerdict, ProfileSelection, ReplayRefusal, StateGraphCertificateDecision,
     StateGraphCertificateForm, StateGraphInstanceOutcome, StateGraphOutcome,
     StateGraphPropertyForm, StateGraphRecord, SubjectIdentity, TerminalValue, TrapClosure,
     WitnessPath, ZoneCertificateRequest, ZoneCertificateVerdict,
@@ -281,6 +280,10 @@ fn run_with_accounting(
         }
         Ok(())
     });
+    #[expect(
+        clippy::result_large_err,
+        reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+    )]
     let settled = match (|| {
         let max_depth = request
             .max_depth
@@ -362,7 +365,10 @@ fn run_with_accounting(
             return match refusal {
                 fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
                     Ok(EngineReport::Refused(match allocation {
-                        Some(record) => Refusal::NativeGraphAllocation { original, record },
+                        Some(record) => Refusal::NativeGraphAllocation {
+                            _original: original,
+                            record,
+                        },
                         None => Refusal::NativeGraphConstruction { original, stop },
                     }))
                 }
@@ -374,7 +380,7 @@ fn run_with_accounting(
         }
         Err(StateGraphPipelineRefusal::ReplayAllocation { original, record }) => {
             return Ok(EngineReport::Refused(Refusal::NativeGraphAllocation {
-                original,
+                _original: original,
                 record,
             }));
         }
@@ -837,6 +843,10 @@ fn run_digital(
 }
 
 #[implements("FR-243-AC-6")]
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 fn digital_state_graph_precheck(
     read: &Run<'_, '_>,
     timed: &TimedSystem<'_, '_>,
@@ -2099,9 +2109,9 @@ fn graph_replay_data<'a>(
     read: &Run<'_, 'a>,
     evidence: GraphEvidence,
     certificate: Option<&fsl_replay::StoredZoneCertificate<ItemObligation<()>>>,
-    digital: bool,
+    _digital: bool,
     cancel: &Cancel,
-    output_owner: &mut OutputAdmission,
+    _output_owner: &mut OutputAdmission,
 ) -> Result<fsl_replay::GraphReplayData<'a>, Box<ReplayRefusal>> {
     let fault =
         |cause: &'static str| Box::new(ReplayRefusal::Fault(InternalFault::new("analyze", cause)));
@@ -2205,10 +2215,12 @@ fn replay_instance(
         )))
     })?;
     data.check(
-        &selected,
-        None,
-        claim,
-        Some(reading),
+        fsl_replay::GraphReplaySelection {
+            selected: &selected,
+            instance: None,
+            claim,
+            reading: Some(reading),
+        },
         read.form.limits,
         cancel,
         output_owner,

@@ -63,8 +63,10 @@ fn sourced(mutate: impl FnOnce(&mut Value)) -> (Value, BTreeMap<String, u64>) {
 }
 
 fn refused(document: &Value) -> Vec<ModelRefusal> {
-    let package = read_k2(document).expect("the semantic-IR reader admits the document");
-    refused_package(&package)
+    match read_k2(document) {
+        Err(refusals) => refusals,
+        Ok(package) => refused_package(&package),
+    }
 }
 
 fn refused_package(package: &DomainPackage) -> Vec<ModelRefusal> {
@@ -412,7 +414,7 @@ fn a_relationship_source_of_another_meaning_keeps_its_origin() {
                 json!([relationship("Money", "owner", "Order")]);
         },
         "relationship/Money-owner-Order",
-        "TypeDefinition.relationships[0]",
+        "TypeDefinition.relationships[0].sourceEnd.type",
     );
 }
 
@@ -426,7 +428,7 @@ fn a_relationship_target_of_another_meaning_keeps_its_origin() {
                 json!([relationship("Fulfilment", "store", "OrderStore")]);
         },
         "relationship/Fulfilment-store-OrderStore",
-        "Relationship.target",
+        "TypeDefinition.relationships[0].targetEnd.type",
     );
 }
 

@@ -1583,7 +1583,7 @@ fn call_evaluated(
     let mut meter = Meter::new(limits);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(function.to_owned()).unwrap(),
+            &QualifiedName::unqualified(function).unwrap(),
             arguments,
             &ObjectEnvironment::default(),
             &mut meter,

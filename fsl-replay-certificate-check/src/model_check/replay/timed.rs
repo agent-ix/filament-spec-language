@@ -763,7 +763,7 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
             })))
         }
         Err(refusal @ TemporalRefusal::NativeConstruction(_)) => {
-            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
+            Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(

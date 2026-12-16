@@ -24,6 +24,7 @@ use fsl_forms::{
     ExactNumberKind, HistoryLiteralForm, HistoryRowForm, NameForm, RefinementForm,
     RefinementRowForm, TypeForm, TypeFormHead,
 };
+use ix_trace_rs::implements;
 use fsl_foundation::Span;
 
 use super::{Checker, RefinementCause, RowContext, RowDraft};
@@ -73,7 +74,9 @@ pub(super) struct Header<'f> {
 
 /// Whether `declared` has a finite domain a history literal can name
 /// (FR-138 "S3": a bounded value type).
-fn bounded(declared: &ValueType) -> bool {
+/// Whether the type can be the bounded carrier of a history field (FR-138).
+#[implements("FR-138-AC-2", "FR-138-AC-9")]
+pub fn history_value_type_is_bounded(declared: &ValueType) -> bool {
     let mut current = declared;
     loop {
         match current {
@@ -185,7 +188,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                     continue;
                 }
             };
-            if !bounded(&declared) {
+            if !history_value_type_is_bounded(&declared) {
                 self.findings.refuse(row.ty.span, mismatch());
                 continue;
             }
@@ -562,11 +565,11 @@ mod stack_safe_history_tests {
             for layers in 0..8 {
                 let declared = options(leaf.clone(), layers);
                 assert_eq!(
-                    bounded(&declared),
+                    history_value_type_is_bounded(&declared),
                     bounded_recursive(&declared),
                     "{declared:?}"
                 );
-                bounded_count += usize::from(bounded(&declared));
+                bounded_count += usize::from(history_value_type_is_bounded(&declared));
             }
         }
         assert_eq!(bounded_count, 16);
@@ -576,8 +579,11 @@ mod stack_safe_history_tests {
     #[test]
     fn stack_safe_history_bounded_deep() {
         on_small_stack(|| {
-            assert!(bounded(&options(int(), 100_000)));
-            assert!(!bounded(&options(ValueType::Integer, 100_000)));
+            assert!(history_value_type_is_bounded(&options(int(), 100_000)));
+            assert!(!history_value_type_is_bounded(&options(
+                ValueType::Integer,
+                100_000
+            )));
         });
     }
 

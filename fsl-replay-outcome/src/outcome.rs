@@ -24,26 +24,23 @@ use self::diagnostic::{
     RecordingDocumentDiagnostics,
 };
 use self::label::{
-    undefined_reason, ItemLabel, Operation, ResultLimit, Stop, OUTCOME_FORMAT, OUTCOME_SCHEMA_1,
+    undefined_reason, ItemLabel, Operation, ResultLimit,
 };
-use self::locus::{DocumentObjectLocus, OutcomeLocus, WireLocus, WireNode};
+#[cfg(test)]
+use self::label::{OUTCOME_FORMAT, OUTCOME_SCHEMA_1};
+use self::locus::{OutcomeLocus, WireLocus, WireNode};
 use self::statistical_wire::statistical_verdict_wire;
-use self::wire_values::{StateGraphInstance, TaskTransitionWire};
+use self::wire_values::StateGraphInstance;
 use fsl_foundation::budget::DiagnosticReadContext;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt as _;
 use fsl_replay_base::outcome::accounting;
 use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
-pub(crate) use fsl_replay_base::outcome::call_record;
-pub(crate) use fsl_replay_base::outcome::call_site_refusal;
 pub(crate) use fsl_replay_base::outcome::diagnostic;
 use fsl_replay_base::outcome::diagnostic::ItemDiagnosticDetail;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnosticExt as _;
 use fsl_replay_base::outcome::diagnostic::RecordingDiagnosticExt as _;
 use fsl_replay_base::outcome::diagnostic::RecordingDocumentDiagnosticsExt as _;
-use fsl_replay_base::outcome::engine;
-pub(crate) use fsl_replay_base::outcome::front_end_refusal;
-pub(crate) use fsl_replay_base::outcome::front_end_values;
 pub(crate) use fsl_replay_base::outcome::label;
 pub(crate) use fsl_replay_base::outcome::locus;
 use fsl_replay_base::outcome::locus::hex_bytes;
@@ -53,7 +50,6 @@ pub(crate) use fsl_replay_base::outcome::wire_values;
 use fsl_replay_base::proof_result::axes::OutcomeAxes;
 use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
 use fsl_replay_base::proof_result::IncompleteCauseExt as _;
-use fsl_replay_base::proof_result::RecordingObservationStorage;
 use fsl_replay_base::proof_result::RetainedUncertifiedProofExt as _;
 use fsl_replay_base::reference_codec::ReferenceOutput;
 use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
@@ -73,60 +69,36 @@ use fsl_replay_spine::spine::call::RunRefusalExt as _;
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 pub(crate) use locus::snapshot_admission_locus;
 
-use attempt_outcome::ConformanceAttemptOutcomeOutput;
+#[cfg(test)]
+use fsl_replay_base::outcome::attempt_outcome::ConformanceAttemptOutcomeOutput;
 use filament_semantic_value::catalog::CatalogCoded;
-use fsl_replay_base::outcome::attempt_outcome;
 pub(crate) use fsl_replay_base::outcome::counterexample;
-use fsl_replay_base::outcome::recording;
 use fsl_replay_base::outcome::recording_header;
 use fsl_replay_base::outcome::recording_header::{
     RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue,
 };
 pub(crate) use fsl_replay_base::outcome::recording_vocabulary;
-use fsl_replay_base::outcome::schema;
 use fsl_replay_base::outcome::schema::outcome_schema;
-pub(crate) use fsl_replay_base::outcome::spine_stage;
-use fsl_replay_base::outcome::unspelled;
-use recording::read_recording_result_entry;
-pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
+#[cfg(test)]
+use fsl_replay_base::outcome::recording::read_recording_result_entry;
 use recording_vocabulary::{
-    ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput,
-    ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformanceProjectionOutput,
-    ConformanceRecordingIdentity, ConformanceRecoveryOutcome, ConformanceReplayOutput, NoPrefix,
+    ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput, ConformanceObligationOutput,
     OutcomeReadError, ProtocolConformanceFrame, PublishedGlobal, PublishedPrefix,
-    PublishedRecording, RecordingConformanceOutput, RecordingResultCause,
+    PublishedRecording, RecordingConformanceOutput,
 };
-use unspelled::UnspelledMember;
+#[cfg(test)]
+use recording_vocabulary::{
+    ConformanceClosureOutput, ConformanceMessageBoundOutput, ConformanceProjectionOutput,
+    ConformanceRecordingIdentity, ConformanceRecoveryOutcome, ConformanceReplayOutput,
+    RecordingResultCause,
+};
 mod proof_basis_funding;
 mod refinement_replay;
-pub(crate) use counterexample::protocol_step_members_with;
-use counterexample::read_protocol_step_owned_with_budget;
-use counterexample::{
-    assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
-    graph_evidence_wire_for_parameters, graph_undefined_occurrence, hyper_counterexample_wire,
-    package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
-    protocol_temporal_wire, read_model_counterexample_wire, read_protocol_counterexample,
-    read_protocol_step, read_protocol_step_owned, read_task_temporal_counterexample,
-    read_task_temporal_document, read_temporal_counterexample, read_temporal_counterexample_in,
-    replay_model_trace_document, state_key_wire, task_product_transition_wire,
-    task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, temporal_wire_from_initial, test_trace_wire,
-    CounterexampleWireError, ModelCounterexampleWire, ProbabilisticValueSchema,
-    ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire, ProtocolWireStep,
-    ReadCounterexample, TaskProductCounterexampleDocument, TemporalCounterexampleReadRefusal,
-    TraceAlphabet,
-};
-pub(crate) use counterexample::{
-    binding_wire, model_clause_wire, write_protocol_temporal, write_temporal, Derived,
-    ProtocolWireKind,
-};
+use counterexample::CounterexampleWireError;
+#[cfg(test)]
+use counterexample::task_source_transition_wire;
+#[cfg(test)]
 use fsl_replay_base::outcome::hint;
-use fsl_replay_base::statistical::wire::{
-    sampled_witness_wire, SampledSpelling, WitnessDeclarations,
-};
-use fsl_replay_certificate_check::certificate::task_product::{
-    replay_task_product_trace, TaskProductTraceReplayRefusal,
-};
 pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
 
 use filament_exact::{CancelCause, Integer};
@@ -137,7 +109,6 @@ use fsl_foundation::diagnostic::{Code, StageFailure, Staged, Stopped};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::RequestIndex;
 use fsl_replay_base::proof_result::solver_basis::{BoundDimension, SolverHorizon};
-use fsl_replay_spine::spine::{read_outcome_diagnostics, OutcomeDiagnosticRead};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
@@ -847,6 +818,7 @@ impl ItemCause {
         }
     }
 
+    #[cfg(test)]
     #[implements("FR-290-AC-16")]
     #[implements("FR-127-AC-20", "FR-940-AC-61")]
     #[implements("FR-630-AC-14")]
@@ -2328,7 +2300,7 @@ impl RecordingFailureStorage {
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<(), NativeProtocolPrefixRefusal> {
         use filament_contract_model::NativeJoinChargeKind;
-        let mut charge = |kind, amount, at| {
+        let charge = |kind, amount, at| {
             fsl_replay_engine::protocol_analysis::admit_recording_read_charge(
                 original, cancel, kind, amount, at,
             )
@@ -2441,7 +2413,7 @@ impl RecordingFailureStorage {
                     },
                 ))
             })?;
-            for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
+            for field in RecordingHeaderStorage::FIELDS {
                 let capacity =
                     if matches!(*field, "pointer" | "locus" | "detail" | "member" | "path") {
                         pointer_capacity
@@ -3851,20 +3823,11 @@ impl OutcomeItem {
         mut self,
         terminal: TerminalRecord,
     ) -> (Self, TerminalRecord) {
-        let mut diagnostic = self.load_buffering_diagnostics.take();
-        let mut terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
-            if original.is_some() {
-                Err((original, ()))
-            } else {
-                Ok(diagnostic.take())
-            }
-        }) {
-            Ok(terminal) => terminal,
-            Err((terminal, ())) => {
-                self.load_buffering_diagnostics = diagnostic;
-                return (self, terminal);
-            }
-        };
+        if terminal.load_buffering_diagnostics().is_some() {
+            return (self, terminal);
+        }
+        let diagnostic = self.load_buffering_diagnostics.take();
+        let mut terminal = terminal.map_load_buffering_diagnostics(|_| diagnostic);
         let mut refreshed = Self::from_terminal(&mut terminal);
         refreshed.diagnostics = std::mem::replace(&mut self.diagnostics, ItemDiagnostics::empty());
         refreshed.notes = std::mem::take(&mut self.notes);
@@ -4869,7 +4832,7 @@ pub struct OmittedWitness {
     /// The witness's trace index.
     #[serde(serialize_with = "serialize_decimal")]
     pub trace: u64,
-    /// [`UnspelledMember::at`].
+    /// [`fsl_replay_base::outcome::unspelled::UnspelledMember::at`].
     pub at: String,
 }
 
@@ -5894,6 +5857,8 @@ fn read_outcome_document_owned_in_context(
     wire: serde_json::Value,
     context: Option<&DiagnosticReadContext<'_>>,
 ) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    use fsl_replay_base::outcome::recording;
+
     let mut accounting_omissions = Vec::new();
     if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
         for (index, item) in items.iter().enumerate() {
@@ -6742,7 +6707,8 @@ impl OutcomeDocument {
     }
 
     /// The document of a `replay` outcome: a settled arm's category at S8,
-    /// or the refusal's category and diagnostic.
+    /// except that an Input arm settled `ReproducedWithoutWitness` has outer
+    /// category `success`; or the refusal's category and diagnostic.
     pub fn from_replay(result: &Result<ReplayResult, ReplayRefusal>) -> Self {
         match result {
             Ok(arm) => {
@@ -6955,6 +6921,7 @@ impl OutcomeDocument {
         })])
     }
 
+    #[implements("FR-862-AC-16")]
     fn from_replay_row(
         arm: &ReplayResult,
         row_position: usize,
@@ -6962,8 +6929,16 @@ impl OutcomeDocument {
     ) -> Self {
         match row {
             Ok(row) => {
-                let mut document =
-                    Self::new(Operation::Replay, Some(OutcomeStage::S8), arm.category());
+                let category = match arm {
+                    ReplayResult::Input(input)
+                        if input.settlement()
+                            == fsl_replay_base::result::InputSettlement::ReproducedWithoutWitness =>
+                    {
+                        Category::Success
+                    }
+                    _ => arm.category(),
+                };
+                let mut document = Self::new(Operation::Replay, Some(OutcomeStage::S8), category);
                 document.result = Some(OutcomeResult::Replayed(ReplayedOutcome {
                     kind: "replayed",
                     results: vec![row],
@@ -7014,7 +6989,7 @@ impl OutcomeDocument {
                 let fields = fsl_replay_base::result::keep_incomplete_fields_json(cause, owner)?;
                 let value_path = cause
                     .source_value_path()
-                    .map(|path| runtime_value_path_json(path, output_owner.as_deref_mut()))
+                    .map(|path| runtime_value_path_json(path, output_owner))
                     .transpose()?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
                     code: cause.code.clone(),
@@ -7294,6 +7269,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         ReplayRefusal::ConsumingUse { .. }
         | ReplayRefusal::NativeProtocolKey(_)
         | ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::NativeClausePreparation(_)
         | ReplayRefusal::InitialMapping(_)
         | ReplayRefusal::NativeExpansion(_)
         | ReplayRefusal::Provision(_)
@@ -10168,6 +10144,7 @@ mod tests {
             input, name, parameter, proved, request, spine, AUTHORITY, IDENTITY,
         };
         use fsl_replay_engine::scalar::{ScalarOutcome, ValueClaim};
+        use fsl_replay_spine::spine::lifecycle::AdmittedModelsExt as _;
 
         let source = proved();
         let packages = fsl_semantics::model::intake::ModelPackageInput::new();
@@ -10179,7 +10156,7 @@ mod tests {
             fsl_replay_spine::spine::call_site::CallSiteUnit::new(
                 "fixture".to_owned(),
                 IDENTITY,
-                source.as_bytes(),
+                compiled.emitted_unit.sources()[0].text().as_bytes(),
             ),
             &packages,
             &fsl_replay_spine::spine::DependencyInput::default(),
@@ -10188,7 +10165,7 @@ mod tests {
         )
         .expect("the real function is located");
         let mut wire = request(
-            source.as_bytes(),
+            compiled.source.text().as_bytes(),
             &compiled,
             function,
             input(parameter(&compiled, "f", 0), 1),
@@ -10206,11 +10183,11 @@ mod tests {
         );
         let report = fsl_replay_engine::execute::replay_value_parity(
             wire,
-            &packages,
+            compiled.models.packages(),
             ValueClaim {
-                generated: ScalarOutcome::Value(filament_exact::Value::Integer(
+                generated: ScalarOutcome::Value(Box::new(filament_exact::Value::Integer(
                     filament_exact::Integer::from(2_i64),
-                )),
+                ))),
             },
             ReplayLimits::default(),
             &mut output,
@@ -11603,3 +11580,6 @@ mod record_wire_tests;
 
 #[cfg(test)]
 mod correction_projection_tests;
+
+#[cfg(test)]
+mod replay_settlement_tests;

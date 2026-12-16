@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Number policy of the recording read that has ordinary items.
 
-use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::NativeJoinChargeKind;
 use filament_exact::{Cancel, CancelCause};
-use fsl_eval::simulation::model::ReferenceBudget;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::cell::Cell;
-use std::sync::{Arc, Mutex};
 
 #[path = "ordinary_item_fixture.rs"]
 mod fixture;

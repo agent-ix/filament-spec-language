@@ -7,17 +7,14 @@ use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::native_row;
 use filament_contract_model::{
     CheckedTraversalBudget, CheckedTraversalCharge, CheckedTraversalFootprint, NativeJoinLocus,
-    NativeJoinLocusSource,
 };
 use filament_exact::{Integer, NodeKeyConstructionError, Rational, Text, TextType};
 
-const LOCUS: NativeJoinLocus = NativeJoinLocus {
-    source: NativeJoinLocusSource::Package,
-    form: "imported-clause-projection",
-};
-
 #[derive(Clone, Copy)]
-struct Input<'a, 'input, 'budget>(&'a RefCell<&'input mut InputPreparation<'budget>>);
+struct Input<'a, 'input, 'budget>(
+    &'a RefCell<&'input mut InputPreparation<'budget>>,
+    NativeJoinLocus,
+);
 
 /// Diagnostic invocations retain their own kernel meter. Model invocations
 /// use the native Rational factory and ordinary checked Text scalar limits.
@@ -95,9 +92,10 @@ impl LiteralOwner for Input<'_, '_, '_> {
 #[implements("FR-940-AC-85")]
 pub(crate) fn with_input<T>(
     context: &RefCell<&mut InputPreparation<'_>>,
+    locus: NativeJoinLocus,
     project: impl FnOnce(&dyn ReaderProvision) -> Result<T, BareProtocolPreparationError>,
 ) -> Result<T, BareProtocolPreparationError> {
-    let mut input = Input(context);
+    let mut input = Input(context, locus);
     let caller = PreparationCaller {
         meter: RefCell::new(input),
         budget: RefCell::new(&mut input),
@@ -113,7 +111,7 @@ impl IntegerDecimalBudget for Input<'_, '_, '_> {
             .borrow_mut()
             .charge(CheckedTraversalCharge::Work {
                 units: units.into(),
-                locus: LOCUS,
+                locus: self.1,
             })
             .map_err(|_| ReservationDenied)
     }
@@ -129,7 +127,7 @@ impl Reservation for Input<'_, '_, '_> {
                     logical_units: bytes as u128,
                     owned_bytes: bytes as u128,
                 },
-                locus: LOCUS,
+                locus: self.1,
             })
             .map_err(|_| ReservationDenied)
     }
@@ -142,7 +140,7 @@ impl DiagnosticPreparationBudget for Input<'_, '_, '_> {
             .borrow_mut()
             .charge(CheckedTraversalCharge::AllocationReservation {
                 bytes,
-                locus: LOCUS,
+                locus: self.1,
             })
             .map_err(|_| ReservationDenied)
     }
@@ -178,17 +176,18 @@ impl DiagnosticPreparationBudget for Input<'_, '_, '_> {
 
     #[implements("FR-940-AC-85")]
     fn retain_type_input(&mut self, ty: &ValueType) -> Result<(), ReservationDenied> {
-        native_row::value_type(&mut **self.0.borrow_mut(), LOCUS, ty).map_err(|_| ReservationDenied)
+        native_row::value_type(&mut **self.0.borrow_mut(), self.1, ty)
+            .map_err(|_| ReservationDenied)
     }
 
     #[implements("FR-940-AC-85")]
     fn retain_unit_input(&mut self, unit: &UnitId) -> Result<(), ReservationDenied> {
-        native_row::unit(&mut **self.0.borrow_mut(), LOCUS, unit).map_err(|_| ReservationDenied)
+        native_row::unit(&mut **self.0.borrow_mut(), self.1, unit).map_err(|_| ReservationDenied)
     }
 
     #[implements("FR-940-AC-85")]
     fn retain_effective_input(&mut self, identity: &EffectiveId) -> Result<(), ReservationDenied> {
-        native_row::effective(&mut **self.0.borrow_mut(), LOCUS, identity)
+        native_row::effective(&mut **self.0.borrow_mut(), self.1, identity)
             .map_err(|_| ReservationDenied)
     }
 

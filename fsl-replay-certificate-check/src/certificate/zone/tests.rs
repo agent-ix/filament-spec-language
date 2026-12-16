@@ -593,7 +593,7 @@ fn checker_zone_closed_hull_matches_independent_matrix_closure() {
     let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
         .with_cancel(cancel.clone());
     let mut storage = 0;
-    let mut rng = Seeded(0x725_c105_ed);
+    let mut rng = Seeded(0x0007_25c1_05ed);
     let mut nonempty = 0;
     for _ in 0..400 {
         let dim = usize::try_from(rng.below(3) + 1).unwrap();

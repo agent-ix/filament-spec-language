@@ -473,8 +473,10 @@ impl DefinitionRole {
             identity: identity.to_owned(),
         }
     }
+    /// Borrow the same authority and identity as [`Self::reference`], so a
+    /// funded reader can check both components without allocating strings.
     #[implements("FR-226-AC-13")]
-    fn reference_parts(self) -> (&'static str, &'static str) {
+    pub fn reference_parts(self) -> (&'static str, &'static str) {
         ("agent-ix", self.identity())
     }
 }

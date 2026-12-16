@@ -467,7 +467,10 @@ equality-witness reasons are those of the equality rows the producer issues for 
 `==` or `!=` application (FR-531 "The equality file"): a package read by a consumer
 that holds no source raises them for a slot whose walk reaches an equality
 application and no other, the walk being the slot walk and the bodies of the
-functions it calls (FR-533 "Equality slots"), not the dependency closure. Over one
+functions it calls (FR-533 "Equality slots"), including each candidate body and
+effective precondition in the reached applications' dispatch tables. A missing
+sibling table SHALL NOT mask these package refusals or extend the walk to
+unrelated declarations. Over one
 supply the three reasons are mutually exclusive: `MissingEqualityWitness` when no
 equality rows are supplied; `ForeignEqualityWitness` when the supplied rows were
 produced for another package (the rows' package name differs from the package's; rows of a different package with the same name are not detected), decided before any row is joined, so foreign rows are
@@ -480,6 +483,12 @@ projection; any package-locus identity-witness refusal SHALL yield no partial
 view or meter charge and SHALL leave the successful I2 read intact.
 This is evaluation-input admission before S6a, category unsupported, exit 21;
 it SHALL yield no partial view and SHALL leave the successful I2 read intact.
+The sole exception to refusal at view creation is missing foreign model term
+locations in a dispatch candidate (QSL-4832): preparation SHALL fund and retain
+the cause for that function, and S6a SHALL return FR-096's `DispatchRefusal`
+only on entry to the selected guard or body, before charging or evaluating
+its terms, preserving prior charges and the call locus, without selecting a
+replacement or entering a body whose guard was false or stopped.
 View creation SHALL accept no `Meter`; it SHALL neither create, replace nor
 charge the caller's evaluation meter. Once a view exists, `read_node` SHALL
 return a complete canonical read or an invariant `InternalFault`, never a
@@ -947,7 +956,7 @@ value; check 6 does not apply to it.
 | FR-390-AC-38 | With one retry-origin row added for the application `order >= 0` of fixture E's `Applied` constraint, at `term_ordinal` 1, the next consecutive ordinal after that group's one ordinal-zero row (I2 admits it), view creation returns `MissingLocationProjection` at the `Node` locus of that application, carrying the retry origin of `Refund`, row index 0, zero visits and the pointer `/checked_term_data/protocol_locations/<index of the added row>/location/origin`, before any view or meter charge. | Test (TC-1070) |
 | FR-390-AC-39 | With the `term_ordinal` of the retry-origin `earlier.tally` row keyed to occurrence 1 changed from 0 to 1 (a group with no ordinal-zero row), the FSpec FR-322 reader refuses at I2 admission with `invalid_package`/`invalid-value` at `/checked_term_data/protocol_locations` (FR-322-AC-291), and no view creation is attempted. | Test (TC-1070) |
 | FR-390-AC-40 | With a retry-origin `earlier.tally` row duplicated (same key, next to the original), the FSpec FR-322 reader refuses at I2 admission with `invalid_package`/`conflicting-definition` at `/checked_term_data/protocol_locations/<index of the duplicate>` (FSpec vector PL-R1-duplicate-term, FR-322-AC-291), and no view creation is attempted. | Test (TC-1070) |
-| FR-390-AC-41 | Inspection finds the identity-to-`NodeKind` map total over the operation identities FR-322 admits for expression nodes, so `MissingOperationProjection` is reachable only through a skew between FR-322 and FR-400; no package can be built that reaches it, so no vector exists. | Inspection |
+| FR-390-AC-41 | The reader covers each admitted expression operation in the writer catalog and every reader identity belongs to that catalog, subject to TC-3311's stated exclusions. The test `missing_dispatch_table_refuses_by_name_instead_of_using_the_declared_body` reaches `MissingOperationProjection` at view creation for a known operation without its table. TC-3311 checks the separate run-time refusal on entry to a selected guard or body. | Test (TC-3311) |
 | FR-390-AC-42 | Over fixture E-C of TC-1070, slots rooted at a `let`, a conditional and a case evaluate through the reader view to the value and ordered charge log of the checked package, and each position's `Location` equals that of the checked package's term. | Test (TC-1070) |
 | FR-390-AC-43 | Over fixture E-C, slots rooted at a dereference and at integer arithmetic (add, negate and divide) and an explicit widening coercion evaluate to the value and ordered charge log of the checked package, with equal `Location` values. | Test (TC-1070) |
 | FR-390-AC-44 | Over fixture E-C, slots rooted at a presence test with its value read, a collection size and containment test, and a record or tuple constructor with a field read evaluate to the value and ordered charge log of the checked package, with equal `Location` values. | Test (TC-1070) |

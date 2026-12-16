@@ -2,7 +2,6 @@
 //! FR-390: evaluate a checked expression selected from an emitted protocol node.
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::dispatch::DispatchTable;
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure, FamilyOutcome};
 use filament_exact::{Meter, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
@@ -442,10 +441,10 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
             StateClauseKind::Precondition => "precondition",
             StateClauseKind::Postcondition => "postcondition",
         },
-        fr400_ac8_effective_id(&state.context()),
+        fr400_ac8_effective_id(state.context()),
         state.operation().is_some(),
         state.parameters().len(),
-        fr400_ac8_node_key(&state.identity()),
+        fr400_ac8_node_key(state.identity()),
         state.claim().role().as_str(),
         state.claim().ordinal(),
         graph.node_key(state.body().root()).map_or_else(|| "none".to_owned(), fr400_ac8_node_key),

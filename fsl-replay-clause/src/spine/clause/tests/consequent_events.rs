@@ -855,13 +855,13 @@ fn observed_source_and_admitted_package_share_native_recording() {
     )
     .expect("read package");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut limits.native_join_budget(),
     )
     .expect("admitted identity rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut limits.native_join_budget(),
     )

@@ -71,7 +71,7 @@ fn assert_refusal(
             ..
         } => {
             assert_eq!(actual, node);
-            assert_eq!(path.to_string(), member);
+            assert_eq!(path.to_string(), member, "{found:?}");
         }
         other => panic!("the typed intake cause must identify {node} at {member}: {other:?}"),
     }
@@ -82,6 +82,30 @@ fn assert_collision_participants(found: &fsl_semantics::model::normalize::ModelR
         found.detail.contains(&key("advance")) && found.detail.contains(&key("other")),
         "both distinct colliding operation identities must be retained: {found:?}"
     );
+}
+
+fn assert_mismatched_parameter_name(document: &[u8]) {
+    let found = refusal(
+        document,
+        "invalid_model_binding",
+        "malformed-declaration",
+        &key("advance"),
+        "TypeDefinition.operations[0].params[0].name",
+    );
+    assert!(found.detail.contains("amount"), "{found:?}");
+    assert!(found.detail.contains("distance"), "{found:?}");
+    assert!(!found.detail.contains("missingField"), "{found:?}");
+    let ModelRefusalCause::IntakeMalformedDeclaration { artifact, span, .. } = &found.cause else {
+        unreachable!("refusal checks the typed malformed declaration");
+    };
+    assert_eq!(
+        artifact.as_deref(),
+        Some(format!("ix://{PACKAGE_IDENTITY}/spec").as_str())
+    );
+    let coordinates = span.expect("the operation retains its authored origin");
+    assert_eq!(coordinates.start.line.get(), 1);
+    assert_eq!(coordinates.start.column.get(), 1);
+    assert_eq!(coordinates.end, coordinates.start);
 }
 
 #[trace("TC-1307", "FR-512-AC-4")]
@@ -153,19 +177,14 @@ fn duplicate_parameter_identity_preempts_an_unresolved_frame() {
 }
 
 #[trace("TC-1307", "FR-512-AC-9", "FR-512-AC-15")]
+#[trace("FR-056-AC-33")]
 #[test]
 fn mismatched_parameter_name_preempts_frame_resolution() {
     let mut parameter = operation_parameter("advance", "amount", INTEGER);
     parameter["name"] = json!("distance");
     let mut op = query("advance", json!([parameter]));
     op["frame"]["modifies"] = json!([key("missingField")]);
-    refusal(
-        &input(vec![op]),
-        "invalid_model_binding",
-        "malformed-declaration",
-        &key("advance/amount"),
-        "TypeDefinition.operations[0].params[0].name",
-    );
+    assert_mismatched_parameter_name(&input(vec![op]));
 }
 
 #[trace("TC-1307", "FR-512-AC-10", "FR-512-AC-11", "FR-512-AC-15")]
@@ -761,6 +780,7 @@ fn unrelated_record_order_keeps_both_equal_name_collision_participants() {
 }
 
 #[trace("TC-1307", "FR-512-AC-9", "FR-512-AC-15", "FR-512-AC-17")]
+#[trace("FR-056-AC-33")]
 #[test]
 fn unrelated_record_order_keeps_mismatched_parameter_name_and_precedence_loci() {
     for bad_frame in [false, true] {
@@ -771,13 +791,7 @@ fn unrelated_record_order_keeps_mismatched_parameter_name_and_precedence_loci() 
             operation["frame"]["modifies"] = json!([key("missingField")]);
         }
         for document in unrelated_record_permutations(&input(vec![operation])) {
-            refusal(
-                &document,
-                "invalid_model_binding",
-                "malformed-declaration",
-                &key("advance/amount"),
-                "TypeDefinition.operations[0].params[0].name",
-            );
+            assert_mismatched_parameter_name(&document);
         }
     }
 }

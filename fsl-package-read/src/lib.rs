@@ -7,8 +7,6 @@ extern crate alloc;
 pub mod input_preparation;
 #[cfg(feature = "std")]
 pub mod source_model_availability;
-#[cfg(feature = "std")]
-use ix_trace_rs::implements;
 
 /// FR-286: the typed refusal pairs emitted by checked-package admission.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
@@ -23,7 +21,7 @@ pub mod refusal_text;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub(crate) mod checked {
-    pub(crate) use fsl_package_base::{CheckedPackage, EmitLimits, EmittedPackage};
+    pub(crate) use fsl_package_base::CheckedPackage;
 }
 
 #[cfg(feature = "std")]
@@ -36,7 +34,7 @@ pub mod bare;
 #[doc(hidden)]
 pub mod bare_probability;
 #[cfg(feature = "std")]
-pub use bare_probability::ProbabilityReadFailure;
+pub use bare_probability::{ProbabilityPolicyRefusal, ProbabilityReadFailure};
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod bare_slot;
@@ -92,8 +90,6 @@ pub mod evaluation_view;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod export;
-#[cfg(all(test, feature = "std"))]
-mod heavy_test;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod introduced_binders;
@@ -146,7 +142,7 @@ pub use bare::{
 #[cfg(feature = "std")]
 pub use bare_slot::{
     BareProtocolPreparationError, BareProtocolProof, BareSelectionFailure, BareSlot, BareSource,
-    BareSourceOperationFailure, ProtocolProofKind,
+    BareSourceOperationFailure, CallableReadFailure, ProtocolProofKind,
 };
 #[cfg(feature = "std")]
 pub use bare_state_graph::BareStatePredicate;
@@ -228,8 +224,6 @@ pub(crate) use analysis_view::*;
 #[cfg(feature = "std")]
 pub(crate) use clock_authority::*;
 #[cfg(feature = "std")]
-pub(crate) use composition_context::*;
-#[cfg(feature = "std")]
 pub(crate) use composition_view::*;
 #[cfg(feature = "std")]
 pub(crate) use dependency_artifact::*;
@@ -248,20 +242,23 @@ pub(crate) use occurrence_source::*;
 #[cfg(feature = "std")]
 pub(crate) use protocol_occurrence::*;
 #[cfg(feature = "std")]
-pub(crate) use protocol_occurrence_key::*;
-#[cfg(feature = "std")]
 pub(crate) use reader_protocol_projection::*;
-#[cfg(feature = "std")]
-pub(crate) use reference_catalog::*;
 #[cfg(feature = "std")]
 pub(crate) use refinement_view::*;
 #[cfg(feature = "std")]
-pub(crate) use source_enum_catalog::{EnumScope, SourceEnumCatalog};
+pub(crate) use source_enum_catalog::SourceEnumCatalog;
 #[cfg(feature = "std")]
-pub(crate) use source_model_read::*;
+#[doc(hidden)]
+pub use source_read::{
+    emitted_hyper_identity, emitted_hyper_wrapper, emitted_state_graph_identity, raw_source_ref,
+    source_region, wire_graph, wire_graph_with,
+};
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub use source_read::*;
+#[cfg(all(feature = "std", feature = "test-support"))]
+#[doc(hidden)]
+pub use source_read::tests;
 
 #[cfg(feature = "std")]
 #[doc(hidden)]

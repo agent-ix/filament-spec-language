@@ -3,7 +3,6 @@
 //! "Timed-model nodes").
 
 use super::super::element_type;
-use filament_checked::model::timed::ClockPlaceStep;
 use ix_trace_rs::trace;
 
 /// SR-1746002 FND-002: a slot row below an `Option<..>` collection, FSL

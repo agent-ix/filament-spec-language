@@ -9,6 +9,7 @@ use super::super::{
     WireIndex, ROWS_POINTER,
 };
 use super::caller::ReaderProvision;
+use super::map_funding::MapFunding;
 use super::node_map::NodeMap;
 use super::LocationAdmission;
 use filament_contract_model::{
@@ -26,7 +27,7 @@ impl Admission<'_> {
     #[implements("FR-226-AC-13")]
     fn work(&self, units: usize) -> Result<(), BuildError> {
         if let Some(caller) = self.0 {
-            caller.work(units).map_err(|_| BuildError::Preparation)?;
+            caller.work(units).map_err(BuildError::from)?;
         }
         Ok(())
     }
@@ -36,10 +37,10 @@ impl Admission<'_> {
         if let Some(caller) = self.0 {
             caller
                 .storage(std::mem::size_of::<T>())
-                .map_err(|_| BuildError::Preparation)?;
+                .map_err(BuildError::from)?;
             caller
                 .allocation(values.try_reserve_exact(1))
-                .map_err(|_| BuildError::Preparation)?;
+                .map_err(BuildError::from)?;
         }
         values.push(value);
         Ok(())
@@ -47,14 +48,14 @@ impl Admission<'_> {
     #[implements("FR-226-AC-13")]
     fn text(&self, original: &str) -> Result<String, BuildError> {
         match self.0 {
-            Some(caller) => caller.text(original).map_err(|_| BuildError::Preparation),
+            Some(caller) => caller.text(original).map_err(BuildError::from),
             None => Ok(original.to_owned()),
         }
     }
     #[implements("FR-226-AC-13")]
     fn copy_id(&self, id: &CheckedNodeId) -> Result<CheckedNodeId, BuildError> {
         match self.0 {
-            Some(caller) => caller.copy_id(id).map_err(|_| BuildError::Preparation),
+            Some(caller) => caller.copy_id(id).map_err(BuildError::from),
             None => Ok(id.clone()),
         }
     }
@@ -64,7 +65,7 @@ impl Admission<'_> {
             Some(caller) => caller
                 .compare_ids(left, right)
                 .map(|order| order.is_eq())
-                .map_err(|_| BuildError::Preparation),
+                .map_err(BuildError::from),
             None => Ok(left == right),
         }
     }
@@ -75,9 +76,7 @@ impl Admission<'_> {
         id: &CheckedNodeId,
     ) -> Result<filament_exact::NodeKey, BuildError> {
         match self.0 {
-            Some(caller) => caller
-                .key(&index.graph, id)
-                .map_err(|_| BuildError::Preparation),
+            Some(caller) => caller.key(&index.graph, id).map_err(BuildError::from),
             None => index.key(id).map_err(BuildError::Fault),
         }
     }
@@ -88,8 +87,7 @@ impl Admission<'_> {
         id: &CheckedNodeId,
     ) -> Result<usize, BuildError> {
         let previous = table
-            .get(0, id, self.0)
-            .map_err(|_| BuildError::Preparation)?
+            .get(0, id, self.0.map(MapFunding::Diagnostic))?
             .copied()
             .unwrap_or(0);
         let next = previous.checked_add(1).ok_or_else(|| {
@@ -99,8 +97,13 @@ impl Admission<'_> {
             BuildError::Preparation
         })?;
         table
-            .insert(0, self.copy_id(id)?, next, self.0)
-            .map_err(|_| BuildError::Preparation)?;
+            .insert(
+                0,
+                self.copy_id(id)?,
+                next,
+                self.0.map(MapFunding::Diagnostic),
+            )
+            .map_err(BuildError::from)?;
         Ok(previous)
     }
     #[implements("FR-226-AC-13")]
@@ -175,6 +178,8 @@ impl Admission<'_> {
             location = LocationAdmission {
                 caller: None,
                 provision: self.0,
+                native: None,
+                failure: None,
             }
             .child(&location, at)
             .map_err(|original| match self.0 {
@@ -208,11 +213,11 @@ impl Admission<'_> {
         };
         let key = self.key(index, application)?;
         let locus = match self.0 {
-            Some(caller) => caller.copy_key(&key).map_err(|_| BuildError::Preparation)?,
+            Some(caller) => caller.copy_key(&key).map_err(BuildError::from)?,
             None => key.clone(),
         };
         if let Some(caller) = self.0 {
-            caller.storage(256).map_err(|_| BuildError::Preparation)?;
+            caller.storage(256).map_err(BuildError::from)?;
         }
         Ok(UnsupportedView {
             package: self.text(package)?,
@@ -239,9 +244,7 @@ impl Admission<'_> {
             self.work(found.package.len())?;
             self.work(1)?;
             if let (Some(left), Some(right)) = (left.locus.key(), found.locus.key()) {
-                caller
-                    .compare_keys(left, right)
-                    .map_err(|_| BuildError::Preparation)?;
+                caller.compare_keys(left, right).map_err(BuildError::from)?;
             }
         }
         Ok(first_refusal(current, Some(found)))
@@ -289,23 +292,32 @@ impl<'a> OriginRows<'a> {
             };
             if !same {
                 admission.work(rows.len() - at)?;
-                admission.push(&mut rows, (name.as_ref(), NodeMap::new(caller)))?;
+                admission.push(
+                    &mut rows,
+                    (
+                        name.as_ref(),
+                        NodeMap::new(caller.map(MapFunding::Diagnostic)),
+                    ),
+                )?;
                 let last = rows.len() - 1;
                 rows[at..=last].rotate_right(1);
             }
             let applications = &mut rows[at].1;
             if applications
-                .get(0, &row.application, caller)
-                .map_err(|_| BuildError::Preparation)?
+                .get(0, &row.application, caller.map(MapFunding::Diagnostic))?
                 .is_none()
             {
                 applications
-                    .insert(0, admission.copy_id(&row.application)?, Vec::new(), caller)
-                    .map_err(|_| BuildError::Preparation)?;
+                    .insert(
+                        0,
+                        admission.copy_id(&row.application)?,
+                        Vec::new(),
+                        caller.map(MapFunding::Diagnostic),
+                    )
+                    .map_err(BuildError::from)?;
             }
             let group = applications
-                .get_mut(0, &row.application, caller)
-                .map_err(|_| BuildError::Preparation)?
+                .get_mut(0, &row.application, caller.map(MapFunding::Diagnostic))?
                 .expect("the same actual application was inserted above");
             // Stable insertion by the original two scalar keys; no private
             // native-ID sorting or unadmitted sort workspace is invoked.
@@ -383,16 +395,16 @@ impl<'a> OriginRows<'a> {
         caller: Option<&dyn ReaderProvision>,
     ) -> Result<Option<UnsupportedView>, BuildError> {
         let admission = Admission(caller);
-        let empty = NodeMap::new(caller);
+        let empty = NodeMap::new(caller.map(MapFunding::Diagnostic));
         let applications = self.applications(origin, &admission)?.unwrap_or(&empty);
         let order = walk_using(&projection.nodes, projection.root, caller)?;
-        let mut visits = NodeMap::new(caller);
+        let mut visits = NodeMap::new(caller.map(MapFunding::Diagnostic));
         for &position in &order {
             for application in projection.nodes[position].terms() {
                 admission.increment(&mut visits, application)?;
             }
         }
-        let mut seen = NodeMap::new(caller);
+        let mut seen = NodeMap::new(caller.map(MapFunding::Diagnostic));
         let mut refusal = None;
         for position in order {
             let mut terms = Vec::new();
@@ -401,16 +413,13 @@ impl<'a> OriginRows<'a> {
             }
             for application in terms {
                 let visit = seen
-                    .get(0, &application, caller)
-                    .map_err(|_| BuildError::Preparation)?
+                    .get(0, &application, caller.map(MapFunding::Diagnostic))?
                     .copied()
                     .unwrap_or(0);
-                let group = applications
-                    .get(0, &application, caller)
-                    .map_err(|_| BuildError::Preparation)?;
+                let group =
+                    applications.get(0, &application, caller.map(MapFunding::Diagnostic))?;
                 let total = visits
-                    .get(0, &application, caller)
-                    .map_err(|_| BuildError::Preparation)?
+                    .get(0, &application, caller.map(MapFunding::Diagnostic))?
                     .copied()
                     .unwrap_or(0);
                 let empty = Vec::new();
@@ -442,9 +451,7 @@ impl<'a> OriginRows<'a> {
                         .as_ref()
                         .ok_or_else(|| fault("protocol-application-has-admitted-key"))?;
                     let key = match caller {
-                        Some(caller) => {
-                            caller.copy_key(key).map_err(|_| BuildError::Preparation)?
-                        }
+                        Some(caller) => caller.copy_key(key).map_err(BuildError::from)?,
                         None => key.clone(),
                     };
                     let role = admission.text(row.occurrence.role.as_wire())?;
@@ -464,8 +471,7 @@ impl<'a> OriginRows<'a> {
         for (_, application, group) in applications.iter() {
             admission.work(1)?;
             let total = visits
-                .get(0, application, caller)
-                .map_err(|_| BuildError::Preparation)?
+                .get(0, application, caller.map(MapFunding::Diagnostic))?
                 .copied()
                 .unwrap_or(0);
             if group.len() > total {
