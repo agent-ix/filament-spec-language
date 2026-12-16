@@ -2,6 +2,7 @@
 //! Explicit facade for ADR-041 rank-3 `check` paths.
 
 pub use fsl_semantics_check::check::{admit_package_plan, PackagePlanAdmissionFailure};
+pub use fsl_semantics_check::check::admit_with_original_union_keys;
 pub use fsl_semantics_check::check::{
     admit_confidence, admit_integer_division, admit_integer_division_with,
     builtin_boolean_type_key, builtin_integer_type_key, builtin_rational_type_key,

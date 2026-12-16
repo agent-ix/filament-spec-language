@@ -4246,6 +4246,77 @@ fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeSh
         })
 }
 
+/// Re-admit the original composite handles, then reattach verified union keys.
+/// Checked package bindings can name a settled key distinct from the handle
+/// used in member types. Topology is checked at the handle before installing
+/// the authenticated final binding.
+///
+/// # Errors
+/// Preserves the caller's funding denial and the semantic-value refusal.
+pub fn admit_with_original_union_keys<B, E>(
+    mut declarations: Vec<CompositeDeclaration>,
+    cancel: Option<&Cancel>,
+    budget: &mut B,
+    mut before: impl FnMut(&mut B, &CompositeDeclaration, &[UnionMemberDeclaration]) -> Result<(), E>,
+    admit: impl FnOnce(&mut B, Vec<CompositeDeclaration>) -> Result<TypeEnvironment, E>,
+) -> Result<TypeEnvironment, filament_semantic_value::declaration::AdmissionWorkError<E>> {
+    use filament_exact::Identifier;
+    use filament_semantic_value::declaration::{AdmissionWorkError, InvalidDeclaration, StorageRequest, StorageUnit};
+
+    let mut seals = Vec::new();
+    let reserve = |count| {
+        AdmissionWorkError::Environment(EnvironmentFailure::Allocation(StorageRequest::new(
+            count, StorageUnit::AdditionalElements,
+        )))
+    };
+    let poll = || {
+        use filament_semantic_value::declaration::{EnvironmentLimit, EnvironmentLimitKind};
+        if cancel.is_some_and(Cancel::poll) {
+            return Err(AdmissionWorkError::Environment(EnvironmentFailure::Limit(
+                EnvironmentLimit::new(EnvironmentLimitKind::WorkUnits, 0, 1),
+            )));
+        }
+        Ok(())
+    };
+    for declaration in &mut declarations {
+        poll()?;
+        let handle = declaration.key();
+        let CompositeShape::Union(members) = declaration.shape() else {
+            continue;
+        };
+        let Some(final_key) = members.first().and_then(UnionMemberDeclaration::member)
+            .map(|member| member.declaration()).filter(|key| *key != &handle)
+        else {
+            continue;
+        };
+        before(budget, declaration, members).map_err(AdmissionWorkError::Caller)?;
+        let malformed = || AdmissionWorkError::Environment(EnvironmentFailure::Refused(InvalidDeclaration {
+            declaration: declaration.name().to_owned(),
+            cause: DeclarationCause::Type(filament_exact::IllTypedCause::TypeMismatch),
+        }));
+        let mut resolved = Vec::new();
+        let mut bindings = Vec::new();
+        resolved.try_reserve_exact(members.len()).map_err(|_| reserve(members.len()))?;
+        bindings.try_reserve_exact(members.len()).map_err(|_| reserve(members.len()))?;
+        seals.try_reserve(1).map_err(|_| reserve(1))?;
+        for member in members {
+            poll()?;
+            let binding = member.member().ok_or_else(&malformed)?;
+            let name = Identifier::new(member.identifier()).map_err(|_| malformed())?;
+            resolved.push(UnionMemberDeclaration::resolved(name, member.positions().to_vec()));
+            bindings.push(binding.clone());
+        }
+        seals.push((handle.clone(), final_key.clone(), bindings));
+        *declaration = CompositeDeclaration::new(handle, declaration.name(), CompositeShape::Union(resolved));
+    }
+    let mut types = admit(budget, declarations).map_err(AdmissionWorkError::Caller)?;
+    for (handle, final_key, members) in seals {
+        poll()?;
+        types.seal_union_verified(handle, final_key, members).map_err(AdmissionWorkError::Environment)?;
+    }
+    Ok(types)
+}
+
 #[implements("FR-056-AC-43", "FR-940-AC-29", "FR-940-AC-67", "FR-940-AC-78")]
 pub(crate) fn dense_model_data_environment(
     view: &crate::model::normalize::EffectiveView,
@@ -4319,14 +4390,7 @@ pub(crate) fn dense_model_data_environment(
         .chain(objects.values().map(|declaration| declaration.name()))
         .map(|name| (name.to_owned(), span))
         .collect();
-    admit_types(
-        composites.into_values().collect(),
-        &objects.into_values().collect::<Vec<_>>(),
-        &spans,
-        limits,
-        cancel,
-    )
-    .map(|admitted| admitted.types.with_units(existing.units().clone()))
+    readmit_package_environment(composites, objects, &spans, limits, cancel, existing)
 }
 
 /// `existing` extended with the selected native object data types of the
@@ -4419,14 +4483,40 @@ pub(crate) fn state_object_environment(
         .chain(objects.values().map(|declaration| declaration.name()))
         .map(|name| (name.to_owned(), span))
         .collect();
-    admit_types(
+    readmit_package_environment(composites, objects, &spans, limits, cancel, existing)
+}
+
+fn readmit_package_environment(
+    composites: BTreeMap<filament_exact::NodeKey, CompositeDeclaration>,
+    objects: BTreeMap<filament_exact::EffectiveId, ObjectTypeDeclaration>,
+    spans: &BTreeMap<String, Span>,
+    limits: TypeEnvironmentLimits,
+    cancel: &Cancel,
+    existing: &TypeEnvironment,
+) -> Result<TypeEnvironment, AssemblyRefusal> {
+    use filament_semantic_value::declaration::AdmissionWorkError;
+
+    admit_with_original_union_keys(
         composites.into_values().collect(),
-        &objects.into_values().collect::<Vec<_>>(),
-        &spans,
-        limits,
-        cancel,
+        Some(cancel),
+        &mut (),
+        |_, _, _| Ok(()),
+        |_, declarations| {
+            admit_types(declarations, &objects.into_values().collect::<Vec<_>>(), spans, limits, cancel)
+                .map(|admitted| admitted.types)
+        },
     )
-    .map(|admitted| admitted.types.with_units(existing.units().clone()))
+    .map(|types| types.with_units(existing.units().clone()))
+    .map_err(|failure| match failure {
+        AdmissionWorkError::Caller(failure) => failure,
+        AdmissionWorkError::Environment(failure) => {
+            let span = match &failure {
+                EnvironmentFailure::Refused(refused) => spans.get(&refused.declaration).copied(),
+                _ => None,
+            }.unwrap_or(Span { start: 0, end: 0 });
+            AssemblyRefusal::one(AssemblyError { span, cause: environment_cause(failure) })
+        }
+    })
 }
 
 /// The type environment the unit's clauses are typed against, with the staged

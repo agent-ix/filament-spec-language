@@ -26,8 +26,10 @@ pub enum RunRoute {
     ValueSynthesis,
     /// A source synthesis of a plan declaration.
     PlanSynthesis,
-    /// A synthesis over a package, which compiles nothing.
+    /// A value synthesis over a package, which compiles nothing.
     PackageSynthesis,
+    /// A plan synthesis over a package and an admitted initial snapshot.
+    PackagePlanSynthesis,
     /// A direct `model_based_test` member.
     ModelBasedTest,
     /// A `refinement_transfer` member.
@@ -79,6 +81,7 @@ impl fmt::Display for RunRoute {
             Self::ValueSynthesis => "value synthesis",
             Self::PlanSynthesis => "plan synthesis",
             Self::PackageSynthesis => "package synthesis",
+            Self::PackagePlanSynthesis => "package plan synthesis",
             Self::ModelBasedTest => "model_based_test",
             Self::RefinementTransfer => "refinement_transfer",
             Self::Monitor => "monitor",
@@ -128,6 +131,8 @@ enum Family {
     Admission,
     /// `expansion.max_candidates`.
     Expansion,
+    /// The original model key input allowance.
+    Identity,
 }
 
 /// The family that holds `setting`, or `None` for a setting no run route
@@ -142,6 +147,7 @@ fn family(setting: Setting) -> Option<Family> {
         | Setting::EmitUseLocationWorkUnits
         | Setting::EmitUseLocationStorage => return Some(Family::Emit),
         Setting::ExpansionMaxCandidates => return Some(Family::Expansion),
+        Setting::IdentityInputBytes => return Some(Family::Identity),
         _ => {}
     }
     if ObservationLimits::default().set_bound(setting, 0) {
@@ -273,6 +279,9 @@ impl RunRoute {
             Self::Synthesis | Self::PlanSynthesis => evaluates(compiling!(Observation)),
             Self::ValueSynthesis => evaluates(compiling!()),
             Self::PackageSynthesis => evaluates(StageSettings::Families(&[Family::Imports])),
+            Self::PackagePlanSynthesis => evaluates(StageSettings::Families(&[
+                Family::Imports, Family::Model, Family::Observation, Family::Emit, Family::Identity,
+            ])),
             Self::ModelBasedTest => evaluates(compiling!(Observation, Expansion)),
             Self::RefinementTransfer | Self::TlLowering | Self::ValueInvariants => {
                 clocked(compiling!(Observation))

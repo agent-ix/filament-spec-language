@@ -1148,7 +1148,12 @@ fn run_package_synthesis(
     cancel: &filament_exact::Cancel,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<super::RunResult> {
-    admit(RunRoute::PackageSynthesis, overrides)?;
+    let route = if requested.has_initial() {
+        RunRoute::PackagePlanSynthesis
+    } else {
+        RunRoute::PackageSynthesis
+    };
+    admit(route, overrides)?;
     exclusive_member(request)?;
     if !request.extensions.is_empty() {
         return Err(refused(

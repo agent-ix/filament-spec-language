@@ -723,6 +723,7 @@ pub use ir::{
 };
 
 pub use assemble::model_operation_table;
+pub use assemble::admit_with_original_union_keys;
 #[cfg(any(test, feature = "test-support"))]
 pub use assemble::model_type_environment;
 pub(crate) use assemble::{dense_model_data_environment, state_object_environment};

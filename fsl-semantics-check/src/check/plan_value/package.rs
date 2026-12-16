@@ -467,6 +467,8 @@ impl<E> Admission<'_, E> {
         let CompositeShape::Union(members) = declaration.shape() else {
             return Err(malformed("receiver-union"));
         };
+        let settled = types.union_key(self.node(key)?)
+            .ok_or_else(|| malformed("receiver-case-identity"))?;
         let mut cases: Vec<(EffectiveId, String)> = Vec::new();
         for (_, owner, _) in operations {
             self.work(1)?;
@@ -495,7 +497,7 @@ impl<E> Admission<'_, E> {
             if !payload.compare_with_funding(owner, &mut self.fund)?.is_eq()
                 || !verified
                     .declaration()
-                    .compare_with_funding(key, &mut self.fund)?
+                    .compare_with_funding(&settled, &mut self.fund)?
                     .is_eq()
             {
                 return Err(malformed("receiver-payload"));

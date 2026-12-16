@@ -486,7 +486,7 @@ pub(super) fn run_package(
         ..SubjectSelection::default()
     };
     let effective = effective_limits(
-        RunRoute::PackageSynthesis,
+        RunRoute::PackagePlanSynthesis,
         RequestLimits {
             accounting: scalar_limits(&request, super::call_accounting(&super::wire::Accounting::default())),
             observation: None,
