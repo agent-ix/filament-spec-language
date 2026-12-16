@@ -25,7 +25,8 @@ pub use fsl_eval_kernel::automaton::{
     PastAgeCounter, PastMemory, PastOperator, Polarity, PositionAutomaton, PropertyAutomaton,
     QualifiedBoundedError, QualifiedBoundedMonitor, SafetyAutomaton, SafetyItem, SafetyState,
     SafetyStates, SafetyTranslation, ShiftCounter, StateContext, StateId, SubjectKind, TimedClaim,
-    Transition, TranslationRefusal, Violated, Window, AUTOMATON_STATE_KEY_V1, MAX_ATOMS,
+    TimedClaimError, Transition, TranslationRefusal, Violated, Window, AUTOMATON_STATE_KEY_V1,
+    MAX_ATOMS,
 };
 pub use timed_window::{
     bounded_formula_verdict, bounded_window_verdict, Atoms, Read, Stamp, Undefined, WindowAtomStop,

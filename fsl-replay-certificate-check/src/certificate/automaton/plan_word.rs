@@ -230,8 +230,8 @@ impl PlanFormula {
             };
             bounds.push(reading);
         }
-        let lowered = lower_plan(clause.formula(), clock.counted(), |index, _| Ok(index))?;
         let mut meter = system.evaluation_meter();
+        let lowered = lower_plan(clause.formula(), clock.counted(), &mut meter)?;
         let mut stable: Vec<i128> = Vec::new();
         grow_policy_storage(&mut stable, lowered.ir.len(), &mut meter)?;
         let mut earliest = 0_i128;

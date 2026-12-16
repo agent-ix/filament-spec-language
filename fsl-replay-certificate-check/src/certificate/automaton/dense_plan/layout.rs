@@ -115,7 +115,10 @@ pub(super) fn compile(
         }
         .into());
     }
-    let lowered = lower_plan(clause.formula(), false, |index, _| Ok(index))?;
+    let lowered = {
+        let mut meter = owner.system.evaluation_meter();
+        lower_plan(clause.formula(), false, &mut meter)?
+    };
     let each = matches!(clause.activation(), Activation::Each { .. });
     if each {
         Atom::new(lowered.atoms.len())?;

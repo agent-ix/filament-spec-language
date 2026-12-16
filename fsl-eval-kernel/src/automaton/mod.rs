@@ -18,6 +18,7 @@ pub(crate) mod past;
 pub(crate) mod qualified_bounded;
 pub(crate) mod state;
 pub(crate) mod timed_claim;
+mod timed_claim_funding;
 pub mod timed_window;
 pub mod translate;
 pub use bounded::{
@@ -49,6 +50,7 @@ pub use state::StateId;
 pub use timed_claim::{
     has_timed_interval, position_automaton, ClockedEdge, PositionAutomaton, TimedClaim,
 };
+pub use timed_claim_funding::TimedClaimError;
 pub use timed_window::{
     IntoWindowAtomReading, Read, Stamp, Undefined, WindowAtomReading, WindowAtomStop, WindowClaim,
     WindowFault, WindowRefusal, WindowState, WindowValue,

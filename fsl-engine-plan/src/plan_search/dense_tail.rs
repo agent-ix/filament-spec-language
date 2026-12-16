@@ -4,12 +4,26 @@
 use super::plan_matrix::{Bound, Matrix};
 use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
-use fsl_eval::automaton::{plan_clock_bound, AutomatonError, Letter, StateId, TimedClaim};
+use fsl_eval::automaton::{
+    plan_clock_bound, AutomatonError, ClockedEdge, Letter, PolicyStateError, StateId, TimedClaim,
+};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlaceConstraint, PlanRegionFailure};
 
 use super::timed_regions::PlanZones;
 
 type Stop = PlanRegionFailure;
+
+fn native_edges(
+    owner: &PlanZones<'_, '_>,
+    native: &mut TimedClaim,
+    state: StateId,
+    letter: Letter,
+) -> Result<Vec<ClockedEdge>, Stop> {
+    let mut meter = owner.system.evaluation_meter();
+    native.plan_successors(state, letter, &mut meter)
+        .map_err(PolicyStateError::from)
+        .map_err(Into::into)
+}
 
 struct Prefix<'a> {
     region: &'a Matrix,
@@ -295,7 +309,7 @@ fn divergent_run(
         let mut after_delay = owner.copy_zone(&entries[cursor].region)?;
         after_delay.elapse(owner)?;
         limit(owner, &mut after_delay, 0, delay, Integer::zero(), true)?;
-        for transition in native.successors(entries[cursor].state, final_letter)? {
+        for transition in native_edges(owner, native, entries[cursor].state, final_letter)? {
             let mut held = owner.copy_zone(&after_delay)?;
             for guard in &transition.guard {
                 owner.visit()?;
@@ -415,7 +429,7 @@ pub(super) fn word_violations(
     owner.reserve(&mut resets, native.clock_count())?;
     resets.resize(native.clock_count(), 0);
     let initial = LivePrefix {
-        state: native.initial()?,
+        state: native.reached_state(0).ok_or_else(broken)?,
         resets,
         schedules: owner.copy_zone(schedules)?,
     };
@@ -426,7 +440,7 @@ pub(super) fn word_violations(
         let mut next = Vec::new();
         for prefix in frontier {
             owner.visit()?;
-            for edge in native.successors(prefix.state, letter)? {
+            for edge in native_edges(owner, native, prefix.state, letter)? {
                 let mut piece = owner.copy_zone(&prefix.schedules)?;
                 for guard in &edge.guard {
                     owner.visit()?;

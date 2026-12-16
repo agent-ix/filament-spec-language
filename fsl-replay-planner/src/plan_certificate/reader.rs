@@ -12,6 +12,7 @@
 //! one the meter denies stops the search `incomplete` (FSpec FR-801).
 
 mod dense_words;
+mod timed_admission;
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::timed::CheckedTimeSourceRef;
@@ -145,7 +146,7 @@ pub struct CheckedPlanReader<
 impl<'a> CheckedPlanReader<'a> {
     /// Admit a step policy for this plan's possible lengths and native clause profile.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-1012-AC-15", "FR-1012-AC-21", "FR-1012-AC-22", "FR-1012-AC-23")]
+    #[implements("FR-1012-AC-15", "FR-1012-AC-21", "FR-1012-AC-22", "FR-1012-AC-23", "FR-1012-AC-24")]
     pub fn admits_policy(
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
         positive: bool,
@@ -153,22 +154,7 @@ impl<'a> CheckedPlanReader<'a> {
     ) -> bool {
         match clause.profile() {
             TemporalProfile::Timed => {
-                use filament_checked::model::temporal::{CheckedInterval, FormulaNode, TimeSourceKind};
-                clause.clock() == "model-time" && clause.fairness().is_empty()
-                    && match time_source.map(CheckedTimeSourceRef::source) {
-                        Some(TimeSourceKind::Tick { .. }) => true,
-                        Some(TimeSourceKind::Dense) => {
-                            fsl_eval::automaton::TimedClaim::with_each_activation_atom(clause, 1).is_ok()
-                        }
-                        None => false,
-                    }
-                    && clause.formula().nodes().iter().all(|node| match node {
-                        FormulaNode::Aggregate => false,
-                        FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
-                            !matches!(interval, Some(CheckedInterval::Steps(_)))
-                        }
-                        _ => true,
-                    })
+                clause.clock() == "model-time" && clause.fairness().is_empty() && time_source.is_some()
             }
             TemporalProfile::InfiniteTrace => !positive || clause.clock() == "model-steps",
             TemporalProfile::EventPositionFalseExtension => {
@@ -2233,6 +2219,19 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             return Ok(instances
                 .iter()
                 .any(|instances| instances.as_ref().is_some_and(|items| items.is_empty())));
+        }
+
+        if let Some(time) = self.time_source {
+            for policy in &self.policies {
+                let clause = policy.clause();
+                if clause.profile() == TemporalProfile::Timed {
+                    timed_admission::admit_timed_policy(
+                        clause,
+                        time.source(),
+                        &mut self.system.evaluation_meter(),
+                    )?;
+                }
+            }
         }
 
         let mut policy_instances = Vec::new();

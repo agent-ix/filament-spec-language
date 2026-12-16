@@ -15,7 +15,10 @@ use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
     FormulaNode, FormulaNodeId, UnaryTemporal,
 };
+use filament_exact::{Charge, ChargePoint, Meter};
 use filament_semantic_value::bound::TemporalUpper;
+use fsl_eval::automaton::{grow_policy_storage, PolicyStateError};
+use fsl_eval::simulation::model::PlanRegionFailure;
 use ix_trace_rs::implements;
 
 use crate::certificate::automaton::error::AutomatonError;
@@ -196,6 +199,99 @@ pub(super) fn invariant(invariant: &'static str) -> AutomatonError {
     AutomatonError::Invariant { invariant }
 }
 
+struct LoweringStorage<'a, W> {
+    meter: Option<&'a mut Meter>,
+    plan_keys: Vec<(Node<W>, AutomatonNodeId)>,
+}
+
+impl<W: Copy + Ord> LoweringStorage<'_, W> {
+    fn visit(&mut self) -> Result<(), PlanRegionFailure> {
+        if let Some(meter) = self.meter.as_mut() {
+            meter
+                .charge(Charge::new(ChargePoint::TemporalVisit))
+                .map_err(PolicyStateError::Accounting)?;
+        }
+        Ok(())
+    }
+
+    fn reserve<T>(&mut self, slots: &mut Vec<T>, extra: usize) -> Result<(), PlanRegionFailure> {
+        if let Some(meter) = self.meter.as_mut() {
+            grow_policy_storage(slots, extra, meter)?;
+        }
+        Ok(())
+    }
+
+    fn initialized<T: Clone>(
+        &mut self,
+        size: usize,
+        initial: T,
+    ) -> Result<Vec<T>, PlanRegionFailure> {
+        let mut slots = Vec::new();
+        self.reserve(&mut slots, size)?;
+        if let Some(meter) = self.meter.as_mut() {
+            meter
+                .charge(
+                    Charge::new(ChargePoint::ModelCandidate)
+                        .work(filament_exact::Integer::from(size)),
+                )
+                .map_err(PolicyStateError::Accounting)?;
+        }
+        slots.resize(size, initial);
+        Ok(slots)
+    }
+
+    fn intern(
+        &mut self,
+        ir: &mut Ir<W>,
+        node: Node<W>,
+        future: bool,
+        core: Option<AutomatonNodeId>,
+    ) -> Result<AutomatonNodeId, PlanRegionFailure> {
+        if self.meter.is_none() {
+            return Ok(ir.intern(node, future, core));
+        }
+        let (mut start, mut end) = (0, self.plan_keys.len());
+        while start < end {
+            self.visit()?;
+            let middle = start + (end - start) / 2;
+            let (known, id) = self.plan_keys[middle];
+            match known.cmp(&node) {
+                std::cmp::Ordering::Less => start = middle + 1,
+                std::cmp::Ordering::Greater => end = middle,
+                std::cmp::Ordering::Equal => return Ok(id),
+            }
+        }
+        self.reserve(&mut ir.nodes, 1)?;
+        self.reserve(&mut ir.has_future, 1)?;
+        self.reserve(&mut ir.cores, 1)?;
+        let meter = self
+            .meter
+            .as_mut()
+            .ok_or_else(|| invariant("metered-arena-has-original-session"))?;
+        meter
+            .charge(
+                Charge::new(ChargePoint::ModelCandidate).work(filament_exact::Integer::from(
+                    self.plan_keys.len() - start + 1,
+                )),
+            )
+            .map_err(PolicyStateError::Accounting)?;
+        grow_policy_storage(&mut self.plan_keys, 1, meter)?;
+        let id = AutomatonNodeId(ir.nodes.len());
+        ir.nodes.push(node);
+        ir.has_future.push(future);
+        ir.cores.push(core.unwrap_or(id));
+        self.plan_keys.insert(start, (node, id));
+        Ok(id)
+    }
+}
+
+fn ordinary_lowering(original: PlanRegionFailure) -> AutomatonError {
+    match original {
+        PlanRegionFailure::Automaton(original) => original,
+        _ => unreachable!("ordinary checker lowering has no original plan ledger"),
+    }
+}
+
 impl<W> Default for Ir<W> {
     fn default() -> Self {
         Self {
@@ -296,13 +392,28 @@ impl<W: Copy + Ord> Ir<W> {
         &mut self,
         operand: AutomatonNodeId,
     ) -> Result<AutomatonNodeId, AutomatonError> {
+        self.not_using(
+            operand,
+            &mut LoweringStorage {
+                meter: None,
+                plan_keys: Vec::new(),
+            },
+        )
+        .map_err(ordinary_lowering)
+    }
+
+    fn not_using(
+        &mut self,
+        operand: AutomatonNodeId,
+        storage: &mut LoweringStorage<'_, W>,
+    ) -> Result<AutomatonNodeId, PlanRegionFailure> {
         if self.has_future(operand) {
-            return Err(invariant("negation-of-state-formula"));
+            return Err(invariant("negation-of-state-formula").into());
         }
         Ok(match self.node(operand)? {
-            Node::Constant(value) => self.constant(!value),
+            Node::Constant(value) => storage.intern(self, Node::Constant(!value), false, None)?,
             Node::Not(inner) => inner,
-            _ => self.intern(Node::Not(operand), false, None),
+            _ => storage.intern(self, Node::Not(operand), false, None)?,
         })
     }
 
@@ -330,6 +441,25 @@ impl<W: Copy + Ord> Ir<W> {
         right: AutomatonNodeId,
         conjunction: bool,
     ) -> Result<AutomatonNodeId, AutomatonError> {
+        self.connective_using(
+            left,
+            right,
+            conjunction,
+            &mut LoweringStorage {
+                meter: None,
+                plan_keys: Vec::new(),
+            },
+        )
+        .map_err(ordinary_lowering)
+    }
+
+    fn connective_using(
+        &mut self,
+        left: AutomatonNodeId,
+        right: AutomatonNodeId,
+        conjunction: bool,
+        storage: &mut LoweringStorage<'_, W>,
+    ) -> Result<AutomatonNodeId, PlanRegionFailure> {
         for (constant, other) in [(left, right), (right, left)] {
             if let Node::Constant(value) = self.node(constant)? {
                 return Ok(if value == conjunction {
@@ -345,7 +475,7 @@ impl<W: Copy + Ord> Ir<W> {
         if self.operands.is_some() {
             let mut operands = self.operands_of(left, conjunction);
             operands.extend(self.operands_of(right, conjunction));
-            return self.fold(operands, conjunction);
+            return Ok(self.fold(operands, conjunction)?);
         }
         let (first, second) = (left.min(right), left.max(right));
         let node = if conjunction {
@@ -354,7 +484,7 @@ impl<W: Copy + Ord> Ir<W> {
             Node::Or(first, second)
         };
         let future = self.has_future(left) || self.has_future(right);
-        Ok(self.intern(node, future, None))
+        storage.intern(self, node, future, None)
     }
 
     /// The flattened operands of `id` read as an `and` (`conjunction`) or an
@@ -397,14 +527,16 @@ impl<W: Copy + Ord> Ir<W> {
         Ok(folded)
     }
 
-    fn past(
+    fn past_using(
         &mut self,
         kind: PastKind,
         window: W,
         left: Option<AutomatonNodeId>,
         right: AutomatonNodeId,
-    ) -> AutomatonNodeId {
-        self.intern(
+        storage: &mut LoweringStorage<'_, W>,
+    ) -> Result<AutomatonNodeId, PlanRegionFailure> {
+        storage.intern(
+            self,
             Node::Past {
                 kind,
                 window,
@@ -424,8 +556,36 @@ impl<W: Copy + Ord> Ir<W> {
         right: AutomatonNodeId,
         shifted: Option<W>,
     ) -> AutomatonNodeId {
-        let core = shifted.map(|core| self.future_with_shift(kind, core, left, right, None));
-        self.intern(
+        self.future_using(
+            kind,
+            window,
+            left,
+            right,
+            shifted,
+            &mut LoweringStorage {
+                meter: None,
+                plan_keys: Vec::new(),
+            },
+        )
+        .unwrap_or_else(|original| {
+            unreachable!("ordinary future interning cannot refuse: {original:?}")
+        })
+    }
+
+    fn future_using(
+        &mut self,
+        kind: FutureKind,
+        window: W,
+        left: Option<AutomatonNodeId>,
+        right: AutomatonNodeId,
+        shifted: Option<W>,
+        storage: &mut LoweringStorage<'_, W>,
+    ) -> Result<AutomatonNodeId, PlanRegionFailure> {
+        let core = shifted
+            .map(|core| self.future_using(kind, core, left, right, None, storage))
+            .transpose()?;
+        storage.intern(
+            self,
             Node::Future {
                 kind,
                 window,
@@ -528,10 +688,11 @@ pub(super) struct Lowered {
 /// Lower `formula`: every `holds` atom becomes a letter atom, `implies`
 /// becomes `or`, and each node is built with its negation.
 pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, AutomatonError> {
-    let (ir, atoms, pairs) = lower_pairs(formula, normal, false, |_, interval| {
+    let (ir, atoms, pairs) = lower_pairs(formula, normal, false, None, |_, interval| {
         let window = Window::of(interval)?;
         Ok((window, (window.lower() != 0).then(|| window.shifted())))
-    })?;
+    })
+    .map_err(ordinary_lowering)?;
     let (positive, negative) = root_pair(formula, &pairs)?;
     let Occurrences {
         occurrences: positive_occurrences,
@@ -566,15 +727,18 @@ pub(super) struct LoweredPlan<W> {
 }
 
 /// Lower one plan policy with its original windows and negative root.
-pub(super) fn lower_plan<W: Copy + Ord>(
+pub(super) fn lower_plan(
     formula: &CheckedFormula,
     past_over_future: bool,
-    mut window: impl FnMut(usize, Option<&CheckedInterval>) -> Result<W, AutomatonError>,
-) -> Result<LoweredPlan<W>, AutomatonError> {
-    let (ir, atoms, pairs) =
-        lower_pairs(formula, false, past_over_future, |position, interval| {
-            window(position, interval).map(|window| (window, None))
-        })?;
+    meter: &mut Meter,
+) -> Result<LoweredPlan<usize>, PlanRegionFailure> {
+    let (ir, atoms, pairs) = lower_pairs(
+        formula,
+        false,
+        past_over_future,
+        Some(meter),
+        |position, _| Ok((position, None)),
+    )?;
     let (_, negative) = root_pair(formula, &pairs)?;
     Ok(LoweredPlan {
         ir,
@@ -600,12 +764,18 @@ fn lower_pairs<W: Copy + Ord>(
     formula: &CheckedFormula,
     normal: bool,
     past_over_future: bool,
+    meter: Option<&mut Meter>,
     mut window: impl FnMut(usize, Option<&CheckedInterval>) -> Result<(W, Option<W>), AutomatonError>,
-) -> Result<LoweredPairs<W>, AutomatonError> {
+) -> Result<LoweredPairs<W>, PlanRegionFailure> {
     let mut ir = if normal { Ir::normal() } else { Ir::default() };
+    let mut storage = LoweringStorage {
+        meter,
+        plan_keys: Vec::new(),
+    };
     let mut atoms = Vec::new();
-    let mut letters = vec![None; formula.nodes().len()];
+    let mut letters = storage.initialized(formula.nodes().len(), None)?;
     for (index, node) in formula.nodes().iter().enumerate() {
+        storage.visit()?;
         if matches!(node, FormulaNode::Holds) {
             let id = formula
                 .node_id(index)
@@ -613,14 +783,16 @@ fn lower_pairs<W: Copy + Ord>(
             if let Some(slot) = letters.get_mut(index) {
                 *slot = Some(Atom::new(atoms.len())?);
             }
+            storage.reserve(&mut atoms, 1)?;
             atoms.push(id);
         }
     }
     // Both polarities of each node, filled from the last node to the first,
     // so every operand's pair exists before its operator's.
     let mut pairs: Vec<Option<(AutomatonNodeId, AutomatonNodeId)>> =
-        vec![None; formula.nodes().len()];
+        storage.initialized(formula.nodes().len(), None)?;
     for (index, node) in formula.nodes().iter().enumerate().rev() {
+        storage.visit()?;
         let pair_of = |operand: FormulaNodeId| {
             pairs
                 .get(operand.index())
@@ -629,18 +801,21 @@ fn lower_pairs<W: Copy + Ord>(
                 .ok_or_else(|| invariant("operands-follow-operator"))
         };
         let pair = match node {
-            FormulaNode::Constant(value) => (ir.constant(*value), ir.constant(!*value)),
+            FormulaNode::Constant(value) => (
+                storage.intern(&mut ir, Node::Constant(*value), false, None)?,
+                storage.intern(&mut ir, Node::Constant(!*value), false, None)?,
+            ),
             FormulaNode::Holds => {
                 let atom = letters
                     .get(index)
                     .copied()
                     .flatten()
                     .ok_or_else(|| invariant("atom-has-letter"))?;
-                let positive = ir.atom(atom);
-                (positive, ir.not(positive)?)
+                let positive = storage.intern(&mut ir, Node::Atom(atom), false, None)?;
+                (positive, ir.not_using(positive, &mut storage)?)
             }
             FormulaNode::Aggregate => {
-                return Err(invariant("aggregate-atom-under-automaton-profile"));
+                return Err(invariant("aggregate-atom-under-automaton-profile").into());
             }
             FormulaNode::Not(operand) => {
                 let (positive, negative) = pair_of(*operand)?;
@@ -648,15 +823,24 @@ fn lower_pairs<W: Copy + Ord>(
             }
             FormulaNode::And(left, right) => {
                 let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
-                (ir.and(lp, rp)?, ir.or(ln, rn)?)
+                (
+                    ir.connective_using(lp, rp, true, &mut storage)?,
+                    ir.connective_using(ln, rn, false, &mut storage)?,
+                )
             }
             FormulaNode::Or(left, right) => {
                 let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
-                (ir.or(lp, rp)?, ir.and(ln, rn)?)
+                (
+                    ir.connective_using(lp, rp, false, &mut storage)?,
+                    ir.connective_using(ln, rn, true, &mut storage)?,
+                )
             }
             FormulaNode::Implies(left, right) => {
                 let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
-                (ir.or(ln, rp)?, ir.and(lp, rn)?)
+                (
+                    ir.connective_using(ln, rp, false, &mut storage)?,
+                    ir.connective_using(lp, rn, true, &mut storage)?,
+                )
             }
             FormulaNode::Unary {
                 operator,
@@ -667,34 +851,52 @@ fn lower_pairs<W: Copy + Ord>(
                 let (window, shifted) = window(index, interval.as_ref())?;
                 match operator {
                     UnaryTemporal::Eventually => (
-                        ir.future_with_shift(
+                        ir.future_using(
                             FutureKind::Eventually,
                             window,
                             None,
                             positive,
                             shifted,
-                        ),
-                        ir.future_with_shift(FutureKind::Always, window, None, negative, shifted),
+                            &mut storage,
+                        )?,
+                        ir.future_using(
+                            FutureKind::Always,
+                            window,
+                            None,
+                            negative,
+                            shifted,
+                            &mut storage,
+                        )?,
                     ),
                     UnaryTemporal::Always => (
-                        ir.future_with_shift(FutureKind::Always, window, None, positive, shifted),
-                        ir.future_with_shift(
+                        ir.future_using(
+                            FutureKind::Always,
+                            window,
+                            None,
+                            positive,
+                            shifted,
+                            &mut storage,
+                        )?,
+                        ir.future_using(
                             FutureKind::Eventually,
                             window,
                             None,
                             negative,
                             shifted,
-                        ),
+                            &mut storage,
+                        )?,
                     ),
                     UnaryTemporal::Once => {
                         check_past_operand(&ir, past_over_future, [positive])?;
-                        let once = ir.past(PastKind::Once, window, None, positive);
-                        (once, ir.not(once)?)
+                        let once =
+                            ir.past_using(PastKind::Once, window, None, positive, &mut storage)?;
+                        (once, ir.not_using(once, &mut storage)?)
                     }
                     UnaryTemporal::Historically => {
                         check_past_operand(&ir, past_over_future, [negative])?;
-                        let once = ir.past(PastKind::Once, window, None, negative);
-                        (ir.not(once)?, once)
+                        let once =
+                            ir.past_using(PastKind::Once, window, None, negative, &mut storage)?;
+                        (ir.not_using(once, &mut storage)?, once)
                     }
                 }
             }
@@ -708,22 +910,52 @@ fn lower_pairs<W: Copy + Ord>(
                 let (window, shifted) = window(index, interval.as_ref())?;
                 match operator {
                     BinaryTemporal::Until => (
-                        ir.future_with_shift(FutureKind::Until, window, Some(lp), rp, shifted),
-                        ir.future_with_shift(FutureKind::Release, window, Some(ln), rn, shifted),
+                        ir.future_using(
+                            FutureKind::Until,
+                            window,
+                            Some(lp),
+                            rp,
+                            shifted,
+                            &mut storage,
+                        )?,
+                        ir.future_using(
+                            FutureKind::Release,
+                            window,
+                            Some(ln),
+                            rn,
+                            shifted,
+                            &mut storage,
+                        )?,
                     ),
                     BinaryTemporal::Release => (
-                        ir.future_with_shift(FutureKind::Release, window, Some(lp), rp, shifted),
-                        ir.future_with_shift(FutureKind::Until, window, Some(ln), rn, shifted),
+                        ir.future_using(
+                            FutureKind::Release,
+                            window,
+                            Some(lp),
+                            rp,
+                            shifted,
+                            &mut storage,
+                        )?,
+                        ir.future_using(
+                            FutureKind::Until,
+                            window,
+                            Some(ln),
+                            rn,
+                            shifted,
+                            &mut storage,
+                        )?,
                     ),
                     BinaryTemporal::Since => {
                         check_past_operand(&ir, past_over_future, [lp, rp])?;
-                        let since = ir.past(PastKind::Since, window, Some(lp), rp);
-                        (since, ir.not(since)?)
+                        let since =
+                            ir.past_using(PastKind::Since, window, Some(lp), rp, &mut storage)?;
+                        (since, ir.not_using(since, &mut storage)?)
                     }
                     BinaryTemporal::Triggered => {
                         check_past_operand(&ir, past_over_future, [ln, rn])?;
-                        let since = ir.past(PastKind::Since, window, Some(ln), rn);
-                        (ir.not(since)?, since)
+                        let since =
+                            ir.past_using(PastKind::Since, window, Some(ln), rn, &mut storage)?;
+                        (ir.not_using(since, &mut storage)?, since)
                     }
                 }
             }

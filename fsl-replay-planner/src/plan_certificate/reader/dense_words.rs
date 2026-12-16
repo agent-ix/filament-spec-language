@@ -23,7 +23,7 @@ use ix_trace_rs::implements;
 ///
 /// The original letter or use failure, undefined position, native allowance,
 /// or timed translation refusal.
-#[implements("FR-1012-AC-16", "FR-1012-AC-19", "FSpec-FR-809-AC-2")]
+#[implements("FR-1012-AC-16", "FR-1012-AC-19", "FR-1012-AC-24", "FSpec-FR-809-AC-2")]
 #[implements("FSpec-FR-370-AC-23")]
 pub(super) fn timed_plan_negation_words<'state, E>(
     prepared: &PreparedClauseLetters<'_, '_>,
@@ -41,7 +41,6 @@ where
 {
     let clause = prepared.clause();
     let letters = prepared.reader();
-    let each = matches!(clause.activation(), Activation::Each { .. });
     let mut environments = Vec::new();
     for (index, state) in states.clone().enumerate() {
         meter
@@ -77,11 +76,8 @@ where
     let mut words = Vec::new();
     grow_policy_storage(&mut words, environments.len(), meter)?;
     for (activation, captures) in environments {
-        let negation = if each {
-            TimedClaim::with_each_activation_atom(clause, max_states)?
-        } else {
-            TimedClaim::new(clause, max_states)?
-        };
+        let negation = TimedClaim::plan_negation(clause, max_states, meter)
+            .map_err(PolicyStateError::from)?;
         let mut word = Vec::new();
         grow_policy_storage(&mut word, states.len(), meter)?;
         for (index, state) in states.clone().enumerate() {

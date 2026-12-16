@@ -94,7 +94,8 @@
 //! one automaton from the clause, so the checker rebuilds what the search
 //! read and never trusts a certificate's automaton (ADR-018 LA-5).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::PlaceConstraint;
@@ -106,13 +107,80 @@ use filament_checked::model::temporal::{
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use filament_semantic_value::bound::TimedInterval;
 use filament_walk::drop_children;
-use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids};
+use fsl_foundation::walk::{debug_tree, DebugField, DebugNode, Entered, Flow, Fold, Kids};
 use ix_trace_rs::implements;
+
+use super::timed_claim_funding::{Funding, TimedClaimError};
+use crate::policy_budget::Budget;
 
 use crate::automaton::error::AutomatonError;
 use crate::automaton::letter::{Atom, Letter};
 use crate::automaton::state::StateId;
 use crate::automaton::translate::{translate_position_negation, PropertyAutomaton};
+
+/// Clausal endpoints were validated by the checked formula owner. Copying
+/// their owned representation need not reconstruct or revalidate an interval.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Window {
+    lower: Rational,
+    lower_closed: bool,
+    upper: Option<Rational>,
+    upper_closed: bool,
+}
+
+impl Window {
+    fn copy_checked(
+        interval: &TimedInterval,
+        funding: Funding<'_, '_>,
+    ) -> Result<Self, TimedClaimError> {
+        let lower = funding.copy_ratio(interval.lower())?;
+        let upper = interval
+            .upper()
+            .map(|end| funding.copy_ratio(end))
+            .transpose()?;
+        Ok(Self {
+            lower,
+            lower_closed: interval.lower_closed(),
+            upper,
+            upper_closed: interval.upper_closed(),
+        })
+    }
+
+    fn lower(&self) -> &Rational {
+        &self.lower
+    }
+
+    fn lower_closed(&self) -> bool {
+        self.lower_closed
+    }
+
+    fn upper(&self) -> Option<&Rational> {
+        self.upper.as_ref()
+    }
+
+    fn upper_closed(&self) -> bool {
+        self.upper_closed
+    }
+
+    fn is_punctual(&self, funding: Funding<'_, '_>) -> Result<bool, TimedClaimError> {
+        self.upper.as_ref().map_or(Ok(false), |upper| {
+            Ok(self
+                .lower
+                .same_with_funding(upper, &mut |request| funding.event(request))?)
+        })
+    }
+
+    fn contains_zero(&self) -> bool {
+        self.lower.is_zero() && self.lower_closed
+    }
+}
+
+fn ordinary_error(original: TimedClaimError) -> AutomatonError {
+    match original {
+        TimedClaimError::Automaton(original) => original,
+        _ => unreachable!("ordinary claim translation carries no native funding policy"),
+    }
+}
 
 /// A formula node of the negation in negation normal form.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -134,13 +202,13 @@ enum Node {
     Until {
         left: usize,
         right: usize,
-        window: Option<TimedInterval>,
+        window: Option<Window>,
     },
     /// `left release_I right`.
     Release {
         left: usize,
         right: usize,
-        window: Option<TimedInterval>,
+        window: Option<Window>,
     },
 }
 
@@ -214,7 +282,7 @@ enum Shape {
 struct Tracker {
     guard: PastExpr,
     witness: PastExpr,
-    window: Option<TimedInterval>,
+    window: Option<Window>,
     /// Read at position 0 only.
     origin: bool,
     shape: Shape,
@@ -235,14 +303,49 @@ struct Config {
     held: Vec<bool>,
     /// The single-instance `until` and `release` nodes with a pending
     /// instance.
-    pending: BTreeSet<usize>,
+    pending: Vec<usize>,
     /// Per block-shaped node with a pending block: its blocks' slots,
     /// oldest first.
-    blocks: BTreeMap<usize, Vec<usize>>,
+    blocks: Vec<(usize, Vec<usize>)>,
     /// Per block-shaped tracker: its blocks' slots, oldest first.
     witnesses: Vec<Vec<usize>>,
     /// Per unbounded `until`: whether the last position fulfilled it.
     fulfilled: Vec<bool>,
+}
+
+impl Config {
+    fn order(&self, other: &Self, funding: Funding<'_, '_>) -> Result<Ordering, TimedClaimError> {
+        funding.work(1)?;
+        let mut order = self.started.cmp(&other.started);
+        if order.is_eq() {
+            order = funding.order(&self.seen, &other.seen)?;
+        }
+        if order.is_eq() {
+            order = funding.order(&self.held, &other.held)?;
+        }
+        if order.is_eq() {
+            order = funding.order(&self.pending, &other.pending)?;
+        }
+        if order.is_eq() {
+            order = funding.order_by(&self.blocks, &other.blocks, |(left, a), (right, b)| {
+                let index = left.cmp(right);
+                if index.is_eq() {
+                    funding.order(a, b)
+                } else {
+                    Ok(index)
+                }
+            })?;
+        }
+        if order.is_eq() {
+            order = funding.order_by(&self.witnesses, &other.witnesses, |a, b| {
+                funding.order(a, b)
+            })?;
+        }
+        if order.is_eq() {
+            order = funding.order(&self.fulfilled, &other.fulfilled)?;
+        }
+        Ok(order)
+    }
 }
 
 /// A transition of a claim automaton: its target, a conjunction of clock
@@ -265,9 +368,9 @@ pub struct TimedClaim {
     root: usize,
     trackers: Vec<Tracker>,
     /// Each interval or block-shaped node's shape.
-    shapes: BTreeMap<usize, Shape>,
+    shapes: Vec<(usize, Shape)>,
     /// Each node's first clock, by node.
-    clocks: BTreeMap<usize, usize>,
+    clocks: Vec<(usize, usize)>,
     clock_count: usize,
     /// The unbounded `until` nodes, one acceptance set each.
     eventualities: Vec<usize>,
@@ -276,37 +379,53 @@ pub struct TimedClaim {
     states: Vec<Config>,
     index: BTreeMap<Config, usize>,
     expanded: BTreeMap<(usize, Letter), Vec<ClockedEdge>>,
+    metered_states: Vec<usize>,
+    metered_expansions: Vec<((usize, Letter), Vec<ClockedEdge>)>,
     max_states: u64,
 }
 
 /// The lowering of a checked formula into the automaton's nodes.
-struct Lowering<'f> {
+struct Lowering<'f, 'a, 'm> {
     formula: &'f CheckedFormula,
+    funding: Funding<'a, 'm>,
     atoms: Vec<FormulaNodeId>,
     nodes: Vec<Node>,
     index: BTreeMap<Node, usize>,
+    metered_index: Vec<(Node, usize)>,
     trackers: Vec<Tracker>,
-    shapes: BTreeMap<usize, Shape>,
+    shapes: Vec<(usize, Shape)>,
 }
 
-impl Lowering<'_> {
-    fn add(&mut self, node: Node) -> usize {
-        if let Some(&at) = self.index.get(&node) {
-            return at;
-        }
+impl Lowering<'_, '_, '_> {
+    fn add(&mut self, node: Node) -> Result<usize, TimedClaimError> {
         let at = self.nodes.len();
-        self.index.insert(node.clone(), at);
-        self.nodes.push(node);
-        at
+        if self.funding.is_metered() {
+            let insertion = match self
+                .funding
+                .locate(&self.metered_index, |(known, _)| Ok(known.cmp(&node)))?
+            {
+                Ok(found) => return Ok(self.metered_index[found].1),
+                Err(position) => position,
+            };
+            self.funding
+                .insert(&mut self.metered_index, insertion, (node.clone(), at))?;
+        } else {
+            if let Some(&at) = self.index.get(&node) {
+                return Ok(at);
+            }
+            self.index.insert(node.clone(), at);
+        }
+        self.funding.push(&mut self.nodes, node)?;
+        Ok(at)
     }
 
     /// An `until` or `release` occurrence of `shape`: never shared with an
     /// equal one elsewhere, whose starts it would mix with its own.
-    fn add_temporal(&mut self, node: Node, shape: Shape) -> usize {
+    fn add_temporal(&mut self, node: Node, shape: Shape) -> Result<usize, TimedClaimError> {
         let at = self.nodes.len();
-        self.nodes.push(node);
-        self.shapes.insert(at, shape);
-        at
+        self.funding.push(&mut self.nodes, node)?;
+        self.funding.push(&mut self.shapes, (at, shape))?;
+        Ok(at)
     }
 
     fn form(&self, id: FormulaNodeId) -> Result<&FormulaNode, AutomatonError> {
@@ -318,13 +437,17 @@ impl Lowering<'_> {
             })
     }
 
-    fn atom(&self, id: FormulaNodeId) -> Result<usize, AutomatonError> {
-        self.atoms
-            .iter()
-            .position(|known| *known == id)
-            .ok_or(AutomatonError::Invariant {
-                invariant: "timed-claim-atom-known",
-            })
+    fn atom(&self, id: FormulaNodeId) -> Result<usize, TimedClaimError> {
+        for (index, &known) in self.atoms.iter().enumerate() {
+            self.funding.work(1)?;
+            if known == id {
+                return Ok(index);
+            }
+        }
+        Err(AutomatonError::Invariant {
+            invariant: "timed-claim-atom-known",
+        }
+        .into())
     }
 
     /// `id` (negated when `!positive`) in negation normal form; `many`
@@ -336,11 +459,12 @@ impl Lowering<'_> {
         polarity: Polarity,
         occurrences: OccurrenceCount,
         depth: NestingDepth,
-    ) -> Result<usize, AutomatonError> {
+    ) -> Result<usize, TimedClaimError> {
         let positive = false;
         let many = false;
         let _ = (polarity, occurrences);
-        fold(
+        let funding = self.funding;
+        funding.walk(
             &mut Lower(self),
             LowerNode {
                 id,
@@ -353,8 +477,9 @@ impl Lowering<'_> {
 
     /// A past-only formula, its inner past operators tracked first;
     /// `deep` when a future operator lies above it.
-    fn past(&mut self, id: FormulaNodeId, deep: bool) -> Result<PastExpr, AutomatonError> {
-        fold(
+    fn past(&mut self, id: FormulaNodeId, deep: bool) -> Result<PastExpr, TimedClaimError> {
+        let funding = self.funding;
+        funding.walk(
             &mut Past {
                 lowering: self,
                 deep,
@@ -369,26 +494,29 @@ impl Lowering<'_> {
         &mut self,
         guard: PastExpr,
         witness: PastExpr,
-        window: Option<TimedInterval>,
+        window: Option<Window>,
         deep: bool,
-    ) -> Result<usize, AutomatonError> {
+    ) -> Result<usize, TimedClaimError> {
         let shape = match &window {
             Some(window) if deep && !from_zero(window) && !open(window) => {
-                if window.is_punctual() {
-                    return Err(AutomatonError::RepeatedPunctualInterval);
+                if window.is_punctual(self.funding)? {
+                    return Err(AutomatonError::RepeatedPunctualInterval.into());
                 }
-                Shape::Blocks(spread(window)? + 1)
+                Shape::Blocks(spread(window, self.funding)? + 1)
             }
             _ => Shape::Single,
         };
-        self.trackers.push(Tracker {
-            guard,
-            witness,
-            window,
-            origin: !deep,
-            shape,
-            clock: None,
-        });
+        self.funding.push(
+            &mut self.trackers,
+            Tracker {
+                guard,
+                witness,
+                window,
+                origin: !deep,
+                shape,
+                clock: None,
+            },
+        )?;
         Ok(self.trackers.len() - 1)
     }
 }
@@ -429,26 +557,26 @@ enum LowerFrame {
     Temporal {
         until: bool,
         unary: bool,
-        window: Option<Box<TimedInterval>>,
+        window: Option<Window>,
         shape: Shape,
     },
 }
 
 /// [`Lowering::lower`] on a heap stack: each node's nodes are added after
 /// its operands', in the order the operands are lowered.
-struct Lower<'l, 'f>(&'l mut Lowering<'f>);
+struct Lower<'l, 'f, 'a, 'm>(&'l mut Lowering<'f, 'a, 'm>);
 
-impl Fold for Lower<'_, '_> {
+impl Fold for Lower<'_, '_, '_, '_> {
     type Node = LowerNode;
     type Frame = LowerFrame;
     type Out = usize;
-    type Err = AutomatonError;
+    type Err = TimedClaimError;
 
     fn enter(
         &mut self,
         node: LowerNode,
         kids: &mut Kids<'_, '_, LowerNode>,
-    ) -> Result<Entered<LowerFrame, usize>, AutomatonError> {
+    ) -> Result<Entered<LowerFrame, usize>, TimedClaimError> {
         let LowerNode {
             id,
             positive,
@@ -462,42 +590,50 @@ impl Fold for Lower<'_, '_> {
             many,
             deep,
         };
-        let form = lowering.form(id)?.clone();
+        lowering.funding.work(1)?;
+        let formula = lowering.formula;
+        let form = formula
+            .nodes()
+            .get(id.index())
+            .ok_or(AutomatonError::Invariant {
+                invariant: "timed-claim-node-in-arena",
+            })?;
         Ok(match form {
             FormulaNode::Constant(value) => {
-                Entered::Done(lowering.add(Node::Const(value == positive)))
+                Entered::Done(lowering.add(Node::Const(*value == positive))?)
             }
             FormulaNode::Holds => {
                 let atom = lowering.atom(id)?;
-                Entered::Done(lowering.add(Node::Lit { atom, positive }))
+                Entered::Done(lowering.add(Node::Lit { atom, positive })?)
             }
             FormulaNode::Aggregate => {
                 return Err(AutomatonError::Invariant {
                     invariant: "timed-claim-no-aggregate",
-                })
+                }
+                .into())
             }
             FormulaNode::Not(inner) => {
-                kids.push(operand(inner, !positive, many, deep));
+                kids.push(operand(*inner, !positive, many, deep));
                 Entered::Open(LowerFrame::Operand)
             }
             FormulaNode::And(left, right) => {
                 kids.extend([
-                    operand(left, positive, many, deep),
-                    operand(right, positive, many, deep),
+                    operand(*left, positive, many, deep),
+                    operand(*right, positive, many, deep),
                 ]);
                 Entered::Open(LowerFrame::Join { and: positive })
             }
             FormulaNode::Or(left, right) => {
                 kids.extend([
-                    operand(left, positive, many, deep),
-                    operand(right, positive, many, deep),
+                    operand(*left, positive, many, deep),
+                    operand(*right, positive, many, deep),
                 ]);
                 Entered::Open(LowerFrame::Join { and: !positive })
             }
             FormulaNode::Implies(left, right) => {
                 kids.extend([
-                    operand(left, !positive, many, deep),
-                    operand(right, positive, many, deep),
+                    operand(*left, !positive, many, deep),
+                    operand(*right, positive, many, deep),
                 ]);
                 Entered::Open(LowerFrame::Join { and: !positive })
             }
@@ -506,42 +642,47 @@ impl Fold for Lower<'_, '_> {
                 interval,
                 operand: inner,
             } => {
-                let window = window(interval.as_ref())?;
+                let window = window_funded(interval.as_ref(), lowering.funding)?;
                 match operator {
                     UnaryTemporal::Eventually | UnaryTemporal::Always => {
                         // `eventually` is `true until`; `always` is
                         // `false release`; negation swaps them.
-                        let eventually = (operator == UnaryTemporal::Eventually) == positive;
-                        let shape = future_shape(window.as_ref(), many, eventually)?;
+                        let eventually = (*operator == UnaryTemporal::Eventually) == positive;
+                        let shape = future_shape_funded(
+                            window.as_ref(),
+                            many,
+                            eventually,
+                            lowering.funding,
+                        )?;
                         // An `until`'s right operand is read once per
                         // instance; a `release`'s at many positions.
-                        kids.push(operand(inner, positive, many || !eventually, true));
+                        kids.push(operand(*inner, positive, many || !eventually, true));
                         Entered::Open(LowerFrame::Temporal {
                             until: eventually,
                             unary: true,
-                            window: window.map(Box::new),
+                            window,
                             shape,
                         })
                     }
                     UnaryTemporal::Once | UnaryTemporal::Historically => {
-                        let witness = lowering.past(inner, deep)?;
+                        let witness = lowering.past(*inner, deep)?;
                         // `once φ` is `true since φ`; `historically φ` is
                         // `not (true since not φ)`.
-                        let tracker = if operator == UnaryTemporal::Once {
+                        let tracker = if *operator == UnaryTemporal::Once {
                             lowering.tracker(PastExpr::Const(true), witness, window, deep)?
                         } else {
                             lowering.tracker(
                                 PastExpr::Const(true),
-                                PastExpr::Not(Box::new(witness)),
+                                PastExpr::Not(lowering.funding.boxed(witness)?),
                                 window,
                                 deep,
                             )?
                         };
-                        let value = (operator == UnaryTemporal::Once) == positive;
+                        let value = (*operator == UnaryTemporal::Once) == positive;
                         Entered::Done(lowering.add(Node::Past {
                             tracker,
                             positive: value,
-                        }))
+                        })?)
                     }
                 }
             }
@@ -551,50 +692,51 @@ impl Fold for Lower<'_, '_> {
                 left,
                 right,
             } => {
-                let window = window(interval.as_ref())?;
+                let window = window_funded(interval.as_ref(), lowering.funding)?;
                 match operator {
                     BinaryTemporal::Until | BinaryTemporal::Release => {
-                        let until = (operator == BinaryTemporal::Until) == positive;
-                        let shape = future_shape(window.as_ref(), many, until)?;
+                        let until = (*operator == BinaryTemporal::Until) == positive;
+                        let shape =
+                            future_shape_funded(window.as_ref(), many, until, lowering.funding)?;
                         // An `until` reads its left operand at many
                         // positions, a `release` its right.
                         kids.extend([
-                            operand(left, positive, many || until, true),
-                            operand(right, positive, many || !until, true),
+                            operand(*left, positive, many || until, true),
+                            operand(*right, positive, many || !until, true),
                         ]);
                         Entered::Open(LowerFrame::Temporal {
                             until,
                             unary: false,
-                            window: window.map(Box::new),
+                            window,
                             shape,
                         })
                     }
                     BinaryTemporal::Since | BinaryTemporal::Triggered => {
                         let (guard, witness) =
-                            (lowering.past(left, deep)?, lowering.past(right, deep)?);
+                            (lowering.past(*left, deep)?, lowering.past(*right, deep)?);
                         // `triggered` is `not (not left since not right)`.
-                        let tracker = if operator == BinaryTemporal::Since {
+                        let tracker = if *operator == BinaryTemporal::Since {
                             lowering.tracker(guard, witness, window, deep)?
                         } else {
                             lowering.tracker(
-                                PastExpr::Not(Box::new(guard)),
-                                PastExpr::Not(Box::new(witness)),
+                                PastExpr::Not(lowering.funding.boxed(guard)?),
+                                PastExpr::Not(lowering.funding.boxed(witness)?),
                                 window,
                                 deep,
                             )?
                         };
-                        let value = (operator == BinaryTemporal::Since) == positive;
+                        let value = (*operator == BinaryTemporal::Since) == positive;
                         Entered::Done(lowering.add(Node::Past {
                             tracker,
                             positive: value,
-                        }))
+                        })?)
                     }
                 }
             }
         })
     }
 
-    fn exit(&mut self, frame: LowerFrame, kids: &mut [usize]) -> Result<usize, AutomatonError> {
+    fn exit(&mut self, frame: LowerFrame, kids: &mut [usize]) -> Result<usize, TimedClaimError> {
         let lowering = &mut *self.0;
         let operand = |at: usize| {
             kids.get(at).copied().ok_or(AutomatonError::Invariant {
@@ -609,7 +751,7 @@ impl Fold for Lower<'_, '_> {
                     Node::And(left, right)
                 } else {
                     Node::Or(left, right)
-                })
+                })?
             }
             LowerFrame::Temporal {
                 until,
@@ -617,9 +759,8 @@ impl Fold for Lower<'_, '_> {
                 window,
                 shape,
             } => {
-                let window = window.map(|window| *window);
                 let (left, right) = if unary {
-                    (lowering.add(Node::Const(until)), operand(0)?)
+                    (lowering.add(Node::Const(until))?, operand(0)?)
                 } else {
                     (operand(0)?, operand(1)?)
                 };
@@ -638,7 +779,7 @@ impl Fold for Lower<'_, '_> {
                         }
                     },
                     shape,
-                )
+                )?
             }
         })
     }
@@ -654,57 +795,60 @@ enum PastFrame {
     /// `once` (`once`) or `historically` of the operand.
     Unary {
         once: bool,
-        window: Option<TimedInterval>,
+        window: Option<Window>,
     },
     /// `since` (`since`) or `triggered` of the operands.
     Binary {
         since: bool,
-        window: Option<TimedInterval>,
+        window: Option<Window>,
     },
 }
 
 /// [`Lowering::past`] on a heap stack: an inner past operator's tracker is
 /// added once its operands are built, before any tracker of an operator
 /// over it.
-struct Past<'l, 'f> {
-    lowering: &'l mut Lowering<'f>,
+struct Past<'l, 'f, 'a, 'm> {
+    lowering: &'l mut Lowering<'f, 'a, 'm>,
     deep: bool,
 }
 
-impl Fold for Past<'_, '_> {
+impl Fold for Past<'_, '_, '_, '_> {
     type Node = FormulaNodeId;
     type Frame = PastFrame;
     type Out = PastExpr;
-    type Err = AutomatonError;
+    type Err = TimedClaimError;
 
     fn enter(
         &mut self,
         id: FormulaNodeId,
         kids: &mut Kids<'_, '_, FormulaNodeId>,
-    ) -> Result<Entered<PastFrame, PastExpr>, AutomatonError> {
-        let form = self.lowering.form(id)?.clone();
+    ) -> Result<Entered<PastFrame, PastExpr>, TimedClaimError> {
+        let funding = self.lowering.funding;
+        funding.work(1)?;
+        let form = self.lowering.form(id)?;
         Ok(match form {
-            FormulaNode::Constant(value) => Entered::Done(PastExpr::Const(value)),
+            FormulaNode::Constant(value) => Entered::Done(PastExpr::Const(*value)),
             FormulaNode::Holds => Entered::Done(PastExpr::Lit(self.lowering.atom(id)?)),
             FormulaNode::Aggregate => {
                 return Err(AutomatonError::Invariant {
                     invariant: "timed-claim-no-aggregate",
-                })
+                }
+                .into())
             }
             FormulaNode::Not(inner) => {
-                kids.push(inner);
+                kids.push(*inner);
                 Entered::Open(PastFrame::Not)
             }
             FormulaNode::And(left, right) => {
-                kids.extend([left, right]);
+                kids.extend([*left, *right]);
                 Entered::Open(PastFrame::And)
             }
             FormulaNode::Or(left, right) => {
-                kids.extend([left, right]);
+                kids.extend([*left, *right]);
                 Entered::Open(PastFrame::Or)
             }
             FormulaNode::Implies(left, right) => {
-                kids.extend([left, right]);
+                kids.extend([*left, *right]);
                 Entered::Open(PastFrame::Implies)
             }
             FormulaNode::Unary {
@@ -712,17 +856,17 @@ impl Fold for Past<'_, '_> {
                 interval,
                 operand,
             } => {
-                let window = window(interval.as_ref())?;
+                let window = window_funded(interval.as_ref(), funding)?;
                 match operator {
                     UnaryTemporal::Once | UnaryTemporal::Historically => {
-                        kids.push(operand);
+                        kids.push(*operand);
                         Entered::Open(PastFrame::Unary {
-                            once: operator == UnaryTemporal::Once,
+                            once: *operator == UnaryTemporal::Once,
                             window,
                         })
                     }
                     UnaryTemporal::Eventually | UnaryTemporal::Always => {
-                        return Err(AutomatonError::PastOverFuture)
+                        return Err(AutomatonError::PastOverFuture.into())
                     }
                 }
             }
@@ -732,17 +876,17 @@ impl Fold for Past<'_, '_> {
                 left,
                 right,
             } => {
-                let window = window(interval.as_ref())?;
+                let window = window_funded(interval.as_ref(), funding)?;
                 match operator {
                     BinaryTemporal::Since | BinaryTemporal::Triggered => {
-                        kids.extend([left, right]);
+                        kids.extend([*left, *right]);
                         Entered::Open(PastFrame::Binary {
-                            since: operator == BinaryTemporal::Since,
+                            since: *operator == BinaryTemporal::Since,
                             window,
                         })
                     }
                     BinaryTemporal::Until | BinaryTemporal::Release => {
-                        return Err(AutomatonError::PastOverFuture)
+                        return Err(AutomatonError::PastOverFuture.into())
                     }
                 }
             }
@@ -753,7 +897,7 @@ impl Fold for Past<'_, '_> {
         &mut self,
         frame: PastFrame,
         kids: &mut [PastExpr],
-    ) -> Result<PastExpr, AutomatonError> {
+    ) -> Result<PastExpr, TimedClaimError> {
         let mut operand = |at: usize| {
             kids.get_mut(at)
                 .map(PastExpr::take)
@@ -762,13 +906,16 @@ impl Fold for Past<'_, '_> {
                 })
         };
         let deep = self.deep;
+        let funding = self.lowering.funding;
         Ok(match frame {
-            PastFrame::Not => PastExpr::Not(Box::new(operand(0)?)),
-            PastFrame::And => PastExpr::And(Box::new(operand(0)?), Box::new(operand(1)?)),
-            PastFrame::Or => PastExpr::Or(Box::new(operand(0)?), Box::new(operand(1)?)),
+            PastFrame::Not => PastExpr::Not(funding.boxed(operand(0)?)?),
+            PastFrame::And => {
+                PastExpr::And(funding.boxed(operand(0)?)?, funding.boxed(operand(1)?)?)
+            }
+            PastFrame::Or => PastExpr::Or(funding.boxed(operand(0)?)?, funding.boxed(operand(1)?)?),
             PastFrame::Implies => PastExpr::Or(
-                Box::new(PastExpr::Not(Box::new(operand(0)?))),
-                Box::new(operand(1)?),
+                funding.boxed(PastExpr::Not(funding.boxed(operand(0)?)?))?,
+                funding.boxed(operand(1)?)?,
             ),
             PastFrame::Unary { once, window } => {
                 let witness = operand(0)?;
@@ -780,12 +927,12 @@ impl Fold for Past<'_, '_> {
                         deep,
                     )?)
                 } else {
-                    PastExpr::Not(Box::new(PastExpr::Tracker(self.lowering.tracker(
+                    PastExpr::Not(funding.boxed(PastExpr::Tracker(self.lowering.tracker(
                         PastExpr::Const(true),
-                        PastExpr::Not(Box::new(witness)),
+                        PastExpr::Not(funding.boxed(witness)?),
                         window,
                         deep,
-                    )?)))
+                    )?))?)
                 }
             }
             PastFrame::Binary { since, window } => {
@@ -793,12 +940,12 @@ impl Fold for Past<'_, '_> {
                 if since {
                     PastExpr::Tracker(self.lowering.tracker(guard, witness, window, deep)?)
                 } else {
-                    PastExpr::Not(Box::new(PastExpr::Tracker(self.lowering.tracker(
-                        PastExpr::Not(Box::new(guard)),
-                        PastExpr::Not(Box::new(witness)),
+                    PastExpr::Not(funding.boxed(PastExpr::Tracker(self.lowering.tracker(
+                        PastExpr::Not(funding.boxed(guard)?),
+                        PastExpr::Not(funding.boxed(witness)?),
                         window,
                         deep,
-                    )?)))
+                    )?))?)
                 }
             }
         })
@@ -806,53 +953,62 @@ impl Fold for Past<'_, '_> {
 }
 
 /// The timed interval an operator reads, `None` for an unbounded one.
-fn window(interval: Option<&CheckedInterval>) -> Result<Option<TimedInterval>, AutomatonError> {
+fn window_funded(
+    interval: Option<&CheckedInterval>,
+    funding: Funding<'_, '_>,
+) -> Result<Option<Window>, TimedClaimError> {
     match interval {
         None => Ok(None),
         // `[0, *]` is the operator with no interval (FR-943).
         Some(CheckedInterval::Timed(interval))
-            if interval.upper().is_none() && from_zero(interval) =>
+            if interval.upper().is_none()
+                && interval.lower().is_zero()
+                && interval.lower_closed() =>
         {
             Ok(None)
         }
-        Some(CheckedInterval::Timed(interval)) => Ok(Some(interval.clone())),
+        Some(CheckedInterval::Timed(interval)) => {
+            Ok(Some(Window::copy_checked(interval, funding)?))
+        }
         Some(CheckedInterval::Steps(_)) => Err(AutomatonError::Invariant {
             invariant: "timed-claim-reads-timed-intervals",
-        }),
+        }
+        .into()),
     }
 }
 
 /// The greatest constant `window` compares a clock with: its upper end, or
 /// its lower end when it has none (FR-1034). Only a bounded window builds
 /// blocks, so the block guards read a real upper end.
-fn upper(window: &TimedInterval) -> Rational {
+fn upper(window: &Window) -> Rational {
     window.upper().unwrap_or_else(|| window.lower()).clone()
 }
 
 /// Whether `window` has no upper end (`[q, *]`, FR-1034): its operator keeps
 /// one lower-bound-only clock however many positions start it.
-fn open(window: &TimedInterval) -> bool {
+fn open(window: &Window) -> bool {
     window.upper().is_none()
 }
 
 /// Whether `window` starts at a closed 0.
-fn from_zero(window: &TimedInterval) -> bool {
-    window.lower() == &zero() && window.lower_closed()
+fn from_zero(window: &Window) -> bool {
+    window.contains_zero()
 }
 
 /// How the pending instances of an `until` (`until`) or `release` with
 /// `window` are kept; `many` when the negation starts it at many positions.
-fn future_shape(
-    window: Option<&TimedInterval>,
+fn future_shape_funded(
+    window: Option<&Window>,
     many: bool,
     until: bool,
-) -> Result<Shape, AutomatonError> {
+    funding: Funding<'_, '_>,
+) -> Result<Shape, TimedClaimError> {
     match window {
         Some(window) if many && !from_zero(window) && !open(window) => {
-            if window.is_punctual() {
-                return Err(AutomatonError::RepeatedPunctualInterval);
+            if window.is_punctual(funding)? {
+                return Err(AutomatonError::RepeatedPunctualInterval.into());
             }
-            let spread = spread(window)?;
+            let spread = spread(window, funding)?;
             Ok(Shape::Blocks(if until {
                 2 * spread + 1
             } else {
@@ -875,19 +1031,26 @@ const MAX_CLOCKS: usize = 64;
 /// one begin within the last `a` (a `release` block, or one parity class
 /// of `until` blocks), so this bounds the copies by the interval's
 /// variability.
-fn spread(window: &TimedInterval) -> Result<usize, AutomatonError> {
-    let width = upper(window).sub(window.lower());
-    let ratio = window
-        .lower()
-        .div(&width)
-        .ok_or(AutomatonError::Invariant {
-            invariant: "timed-claim-non-punctual-width",
-        })?;
+fn spread(window: &Window, funding: Funding<'_, '_>) -> Result<usize, TimedClaimError> {
+    let mut event = |event| funding.event(event);
+    let upper = window.upper().ok_or(AutomatonError::Invariant {
+        invariant: "timed-claim-block-window-has-upper-end",
+    })?;
+    let width = upper.sub_with_funding(window.lower(), &mut event)?;
+    funding.ratio_size(&width)?;
+    let ratio =
+        window
+            .lower()
+            .div_with_funding(&width, &mut event)?
+            .ok_or(AutomatonError::Invariant {
+                invariant: "timed-claim-non-punctual-width",
+            })?;
     let denominator =
         NonZeroInteger::try_from(ratio.denominator()).map_err(|_| AutomatonError::Invariant {
             invariant: "timed-claim-rational-denominator",
         })?;
-    let (floor, remainder) = ratio.numerator().div_mod_floor(denominator);
+    funding.ratio_size(&ratio)?;
+    let (floor, remainder) = funding.divide_floor(ratio.numerator(), denominator)?;
     // At least `floor` blocks of two clocks each: past the limit, refuse
     // before counting, naming that lower bound (saturated when `floor`
     // does not fit a `usize`).
@@ -899,7 +1062,8 @@ fn spread(window: &TimedInterval) -> Result<usize, AutomatonError> {
         return Err(AutomatonError::ClockLimit {
             clocks: floor.saturating_mul(2),
             limit: MAX_CLOCKS,
-        });
+        }
+        .into());
     }
     let strict = window.lower_closed() || window.upper_closed();
     Ok(if strict && remainder.is_zero() {
@@ -910,74 +1074,118 @@ fn spread(window: &TimedInterval) -> Result<usize, AutomatonError> {
 }
 
 /// `b - a` of `window`.
-fn width(window: &TimedInterval) -> Rational {
+fn width(window: &Window) -> Rational {
     upper(window).sub(window.lower())
 }
 
 /// `clock` has reached `window`'s lower end; empty for a closed 0.
-fn lower_ok(window: &TimedInterval, clock: usize) -> Vec<PlaceConstraint> {
+fn lower_ok(
+    window: &Window,
+    clock: usize,
+    funding: Funding<'_, '_>,
+) -> Result<Vec<PlaceConstraint>, TimedClaimError> {
     if from_zero(window) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let op = if window.lower_closed() {
         ClockOp::GreaterOrEqual
     } else {
         ClockOp::Greater
     };
-    vec![PlaceConstraint::new(clock, op, window.lower().clone())]
+    single_guard(clock, op, window.lower(), funding)
 }
 
 /// `clock` has not reached `window`'s lower end; `None` for a closed 0.
-fn lower_fail(window: &TimedInterval, clock: usize) -> Option<Vec<PlaceConstraint>> {
+fn lower_fail(
+    window: &Window,
+    clock: usize,
+    funding: Funding<'_, '_>,
+) -> Result<Option<Vec<PlaceConstraint>>, TimedClaimError> {
     if from_zero(window) {
-        return None;
+        return Ok(None);
     }
     let op = if window.lower_closed() {
         ClockOp::Less
     } else {
         ClockOp::LessOrEqual
     };
-    Some(vec![PlaceConstraint::new(
-        clock,
-        op,
-        window.lower().clone(),
-    )])
+    Ok(Some(single_guard(clock, op, window.lower(), funding)?))
 }
 
 /// `clock` has not passed `window`'s upper end.
-fn upper_ok(window: &TimedInterval, clock: usize) -> Vec<PlaceConstraint> {
+fn upper_ok(
+    window: &Window,
+    clock: usize,
+    funding: Funding<'_, '_>,
+) -> Result<Vec<PlaceConstraint>, TimedClaimError> {
     let op = if window.upper_closed() {
         ClockOp::LessOrEqual
     } else {
         ClockOp::Less
     };
-    vec![PlaceConstraint::new(clock, op, upper(window))]
+    single_guard(
+        clock,
+        op,
+        window.upper().unwrap_or_else(|| window.lower()),
+        funding,
+    )
 }
 
 /// `clock` has passed `window`'s upper end.
-fn upper_fail(window: &TimedInterval, clock: usize) -> Vec<PlaceConstraint> {
+fn upper_fail(
+    window: &Window,
+    clock: usize,
+    funding: Funding<'_, '_>,
+) -> Result<Vec<PlaceConstraint>, TimedClaimError> {
     let op = if window.upper_closed() {
         ClockOp::Greater
     } else {
         ClockOp::GreaterOrEqual
     };
-    vec![PlaceConstraint::new(clock, op, upper(window))]
+    single_guard(
+        clock,
+        op,
+        window.upper().unwrap_or_else(|| window.lower()),
+        funding,
+    )
+}
+
+fn single_guard(
+    clock: usize,
+    op: ClockOp,
+    endpoint: &Rational,
+    funding: Funding<'_, '_>,
+) -> Result<Vec<PlaceConstraint>, TimedClaimError> {
+    let constraint = PlaceConstraint::new(clock, op, funding.copy_ratio(endpoint)?);
+    let mut found = Vec::new();
+    funding.push(&mut found, constraint)?;
+    Ok(found)
 }
 
 /// A block whose first start is `clock` ago can still be discharged at one
 /// position with a start now: some later offset lies in `window` from both.
-fn joins(window: &TimedInterval, clock: usize) -> PlaceConstraint {
+fn joins(
+    window: &Window,
+    clock: usize,
+    funding: Funding<'_, '_>,
+) -> Result<PlaceConstraint, TimedClaimError> {
     let op = if window.lower_closed() && window.upper_closed() {
         ClockOp::LessOrEqual
     } else {
         ClockOp::Less
     };
-    PlaceConstraint::new(clock, op, width(window))
+    let value = funded_width(window, funding)?;
+    Ok(PlaceConstraint::new(clock, op, value))
 }
 
 /// A start now has a window that meets, or touches at a covered point, the
 /// window of a start `clock` ago (`meets`), or does not (`!meets`).
-fn meets(window: &TimedInterval, clock: usize, meets: bool) -> PlaceConstraint {
+fn meets(
+    window: &Window,
+    clock: usize,
+    meets: bool,
+    funding: Funding<'_, '_>,
+) -> Result<PlaceConstraint, TimedClaimError> {
     let touching = window.lower_closed() || window.upper_closed();
     let op = match (meets, touching) {
         (true, true) => ClockOp::LessOrEqual,
@@ -985,12 +1193,46 @@ fn meets(window: &TimedInterval, clock: usize, meets: bool) -> PlaceConstraint {
         (false, true) => ClockOp::Greater,
         (false, false) => ClockOp::GreaterOrEqual,
     };
-    PlaceConstraint::new(clock, op, width(window))
+    let value = funded_width(window, funding)?;
+    Ok(PlaceConstraint::new(clock, op, value))
+}
+
+fn funded_width(window: &Window, funding: Funding<'_, '_>) -> Result<Rational, TimedClaimError> {
+    let upper = window.upper().ok_or(AutomatonError::Invariant {
+        invariant: "timed-claim-block-window-has-upper-end",
+    })?;
+    let width = upper.sub_with_funding(window.lower(), &mut |request| funding.event(request))?;
+    funding.ratio_size(&width)?;
+    Ok(width)
 }
 
 /// The lowest slot of `capacity` not in `taken`.
-fn free_slot(taken: &[usize], capacity: usize) -> Option<usize> {
-    (0..capacity).find(|slot| !taken.contains(slot))
+fn free_slot(
+    taken: &[usize],
+    capacity: usize,
+    funding: Funding<'_, '_>,
+) -> Result<Option<usize>, TimedClaimError> {
+    for slot in 0..capacity {
+        funding.work(1)?;
+        if !has_slot(taken, slot, funding)? {
+            return Ok(Some(slot));
+        }
+    }
+    Ok(None)
+}
+
+fn has_slot(
+    taken: &[usize],
+    slot: usize,
+    funding: Funding<'_, '_>,
+) -> Result<bool, TimedClaimError> {
+    for known in taken {
+        funding.work(1)?;
+        if *known == slot {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn zero() -> Rational {
@@ -1007,52 +1249,25 @@ enum Region {
 
 /// The clock constraints of `region` of `window` on `clock`; `None` when
 /// the region is empty.
-fn region(window: &TimedInterval, clock: usize, region: Region) -> Option<Vec<PlaceConstraint>> {
-    let lower = window.lower().clone();
-    let upper = upper(window);
+fn region(
+    window: &Window,
+    clock: usize,
+    region: Region,
+    funding: Funding<'_, '_>,
+) -> Result<Option<Vec<PlaceConstraint>>, TimedClaimError> {
     match region {
-        Region::Before => {
-            if lower == zero() && window.lower_closed() {
-                return None;
-            }
-            let op = if window.lower_closed() {
-                ClockOp::Less
-            } else {
-                ClockOp::LessOrEqual
-            };
-            Some(vec![PlaceConstraint::new(clock, op, lower)])
-        }
+        Region::Before => lower_fail(window, clock, funding),
         Region::In => {
-            let low = if window.lower_closed() {
-                ClockOp::GreaterOrEqual
-            } else {
-                ClockOp::Greater
-            };
-            let high = if window.upper_closed() {
-                ClockOp::LessOrEqual
-            } else {
-                ClockOp::Less
-            };
-            let mut constraints = Vec::new();
-            if !(lower == zero() && window.lower_closed()) {
-                constraints.push(PlaceConstraint::new(clock, low, lower));
-            }
+            let mut constraints = lower_ok(window, clock, funding)?;
             // An open window has no upper guard (FR-1034).
             if !open(window) {
-                constraints.push(PlaceConstraint::new(clock, high, upper));
+                funding.extend(&mut constraints, upper_ok(window, clock, funding)?)?;
             }
-            Some(constraints)
+            Ok(Some(constraints))
         }
         // An open window never closes.
-        Region::After if open(window) => None,
-        Region::After => {
-            let op = if window.upper_closed() {
-                ClockOp::Greater
-            } else {
-                ClockOp::GreaterOrEqual
-            };
-            Some(vec![PlaceConstraint::new(clock, op, upper)])
-        }
+        Region::After if open(window) => Ok(None),
+        Region::After => Ok(Some(upper_fail(window, clock, funding)?)),
     }
 }
 
@@ -1066,28 +1281,137 @@ struct PastCase {
     held: Vec<bool>,
     /// Per tracker, its witness blocks after the position.
     witnesses: Vec<Vec<usize>>,
-    resets: BTreeSet<usize>,
+    resets: Vec<usize>,
+}
+
+impl PastCase {
+    fn copied(&self, funding: Funding<'_, '_>) -> Result<Self, TimedClaimError> {
+        Ok(Self {
+            guard: copy_guard(&self.guard, funding)?,
+            values: funding.copy(&self.values)?,
+            seen: funding.copy(&self.seen)?,
+            held: funding.copy(&self.held)?,
+            witnesses: copy_slots(&self.witnesses, funding)?,
+            resets: funding.copy(&self.resets)?,
+        })
+    }
 }
 
 /// One branch of a position's expansion.
 #[derive(Clone, Debug)]
 struct Branch {
     guard: Vec<PlaceConstraint>,
-    resets: BTreeSet<usize>,
+    resets: Vec<usize>,
     /// The pending instances kept from the state read.
-    kept: BTreeSet<usize>,
+    kept: Vec<usize>,
     /// The pending instances after the position.
-    pending: BTreeSet<usize>,
+    pending: Vec<usize>,
     /// The blocks after the position, by block-shaped node.
-    blocks: BTreeMap<usize, Vec<usize>>,
+    blocks: Vec<(usize, Vec<usize>)>,
     /// The block-shaped nodes started at the position.
-    started: BTreeSet<usize>,
-    discharged: BTreeSet<usize>,
+    started: Vec<usize>,
+    discharged: Vec<usize>,
     /// The open-window `until` nodes kept pending at a position that holds
     /// their right operand.
-    witnessed: BTreeSet<usize>,
+    witnessed: Vec<usize>,
     /// The formulas the position must satisfy, still to expand.
     now: Vec<usize>,
+}
+
+impl Branch {
+    fn copied(&self, funding: Funding<'_, '_>) -> Result<Self, TimedClaimError> {
+        let mut blocks = Vec::new();
+        for (node, slots) in &self.blocks {
+            funding.push(&mut blocks, (*node, funding.copy(slots)?))?;
+        }
+        Ok(Self {
+            guard: copy_guard(&self.guard, funding)?,
+            resets: funding.copy(&self.resets)?,
+            kept: funding.copy(&self.kept)?,
+            pending: funding.copy(&self.pending)?,
+            blocks,
+            started: funding.copy(&self.started)?,
+            discharged: funding.copy(&self.discharged)?,
+            witnessed: funding.copy(&self.witnessed)?,
+            now: funding.copy(&self.now)?,
+        })
+    }
+}
+
+fn copy_slots(
+    items: &[Vec<usize>],
+    funding: Funding<'_, '_>,
+) -> Result<Vec<Vec<usize>>, TimedClaimError> {
+    let mut result = Vec::new();
+    for item in items {
+        funding.push(&mut result, funding.copy(item)?)?;
+    }
+    Ok(result)
+}
+
+fn copy_guard(
+    items: &[PlaceConstraint],
+    funding: Funding<'_, '_>,
+) -> Result<Vec<PlaceConstraint>, TimedClaimError> {
+    let mut result = Vec::new();
+    for item in items {
+        funding.work(1)?;
+        let bound = funding.copy_ratio(item.bound())?;
+        funding.push(
+            &mut result,
+            PlaceConstraint::new(item.place(), item.op(), bound),
+        )?;
+    }
+    Ok(result)
+}
+
+fn copy_edges(
+    edges: &[ClockedEdge],
+    funding: Funding<'_, '_>,
+) -> Result<Vec<ClockedEdge>, TimedClaimError> {
+    let mut result = Vec::new();
+    for edge in edges {
+        funding.push(
+            &mut result,
+            ClockedEdge {
+                target: edge.target,
+                guard: copy_guard(&edge.guard, funding)?,
+                resets: funding.copy(&edge.resets)?,
+            },
+        )?;
+    }
+    Ok(result)
+}
+
+fn order_guard(
+    left: &PlaceConstraint,
+    right: &PlaceConstraint,
+    funding: Funding<'_, '_>,
+) -> Result<Ordering, TimedClaimError> {
+    funding.work(1)?;
+    let first = (left.place(), left.op()).cmp(&(right.place(), right.op()));
+    if !first.is_eq() {
+        return Ok(first);
+    }
+    Ok(left
+        .bound()
+        .compare_with_funding(right.bound(), &mut |request| funding.event(request))?)
+}
+
+fn order_edge(
+    left: &ClockedEdge,
+    right: &ClockedEdge,
+    funding: Funding<'_, '_>,
+) -> Result<Ordering, TimedClaimError> {
+    funding.work(1)?;
+    let mut first = left.target.cmp(&right.target);
+    if first.is_eq() {
+        first = funding.order_by(&left.guard, &right.guard, |a, b| order_guard(a, b, funding))?;
+    }
+    if first.is_eq() {
+        first = funding.order(&left.resets, &right.resets)?;
+    }
+    Ok(first)
 }
 
 impl TimedClaim {
@@ -1103,47 +1427,72 @@ impl TimedClaim {
     /// [`AutomatonError::PastOverFuture`]; [`AutomatonError::AtomOutOfRange`]
     /// when the letter needs more atoms than it holds.
     pub fn new(clause: &CheckedTemporalClause, max_states: u64) -> Result<Self, AutomatonError> {
-        Self::build(clause, max_states, false)
+        let mut claim =
+            Self::build(clause, max_states, false, Funding::ordinary()).map_err(ordinary_error)?;
+        claim.initial()?;
+        Ok(claim)
     }
 
-    /// Build the producer's plan negation with a letter atom for the actual
-    /// activation under its fixed capture environment.
+    /// Validate the producer's original checked operators and clock layout
+    /// before any policy instance, word, or verdict is considered.
     ///
     /// # Errors
-    /// The same original translation limits as [Self::new], including atom
-    /// capacity for the explicit activation.
-    pub fn with_each_activation_atom(
+    /// The original profile, atom, layout, accounting or storage refusal.
+    pub fn validate_plan_negation(
+        clause: &CheckedTemporalClause,
+        meter: &mut filament_exact::Meter,
+    ) -> Result<(), TimedClaimError> {
+        let budget = Budget::new(meter);
+        Self::build(clause, 0, true, Funding::metered(&budget)).map(drop)
+    }
+
+    /// Lower the producer plan's temporal claim against the active model meter.
+    /// # Errors
+    /// The original profile, clock, atom, accounting or storage refusal.
+    pub fn plan_negation(
         clause: &CheckedTemporalClause,
         max_states: u64,
-    ) -> Result<Self, AutomatonError> {
-        Self::build(clause, max_states, true)
+        meter: &mut filament_exact::Meter,
+    ) -> Result<Self, TimedClaimError> {
+        let budget = Budget::new(meter);
+        let funding = Funding::metered(&budget);
+        let mut claim = Self::build(clause, max_states, true, funding)?;
+        claim.initial_funded(funding)?;
+        Ok(claim)
     }
 
     fn build(
         clause: &CheckedTemporalClause,
         max_states: u64,
         explicit_each_activation: bool,
-    ) -> Result<Self, AutomatonError> {
+        funding: Funding<'_, '_>,
+    ) -> Result<Self, TimedClaimError> {
         if clause.profile() != TemporalProfile::Timed {
             return Err(AutomatonError::ProfileNotTranslated {
                 profile: clause.profile(),
-            });
+            }
+            .into());
         }
         let formula = clause.formula();
-        let atoms: Vec<FormulaNodeId> = formula
-            .nodes()
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| matches!(node, FormulaNode::Holds))
-            .filter_map(|(index, _)| formula.node_id(index))
-            .collect();
+        let mut atoms = Vec::new();
+        for (index, node) in formula.nodes().iter().enumerate() {
+            funding.work(1)?;
+            if matches!(node, FormulaNode::Holds) {
+                let id = formula.node_id(index).ok_or(AutomatonError::Invariant {
+                    invariant: "timed-claim-node-in-arena",
+                })?;
+                funding.push(&mut atoms, id)?;
+            }
+        }
         let mut lowering = Lowering {
             formula,
+            funding,
             atoms,
             nodes: Vec::new(),
             index: BTreeMap::new(),
+            metered_index: Vec::new(),
             trackers: Vec::new(),
-            shapes: BTreeMap::new(),
+            shapes: Vec::new(),
         };
         let each = matches!(clause.activation(), Activation::Each { .. });
         // Under `on each` the negation is read once, at the activating
@@ -1171,12 +1520,12 @@ impl TimedClaim {
                     let lit = lowering.add(Node::Lit {
                         atom: when.index(),
                         positive: true,
-                    });
-                    lowering.add(Node::And(lit, negation))
+                    })?;
+                    lowering.add(Node::And(lit, negation))?
                 }
                 None => negation,
             };
-            let left = lowering.add(Node::Const(true));
+            let left = lowering.add(Node::Const(true))?;
             lowering.add_temporal(
                 Node::Until {
                     left,
@@ -1184,7 +1533,7 @@ impl TimedClaim {
                     window: None,
                 },
                 Shape::Single,
-            )
+            )?
         } else {
             negation
         };
@@ -1201,8 +1550,19 @@ impl TimedClaim {
             Shape::Blocks(capacity) => 2 * capacity,
         };
         let mut clock_count = 0_usize;
-        let mut clocks = BTreeMap::new();
+        let mut clocks = Vec::new();
+        let mut eventualities = Vec::new();
+        let mut clock_shapes = shapes.iter().peekable();
         for (at, node) in nodes.iter().enumerate() {
+            funding.work(1)?;
+            let shape = match clock_shapes.peek() {
+                Some((position, shape)) if *position == at => {
+                    let shape = *shape;
+                    clock_shapes.next();
+                    shape
+                }
+                _ => Shape::Single,
+            };
             if let Node::Until {
                 window: Some(_), ..
             }
@@ -1210,12 +1570,15 @@ impl TimedClaim {
                 window: Some(_), ..
             } = node
             {
-                clocks.insert(at, clock_count);
-                clock_count = clock_count
-                    .saturating_add(span(shapes.get(&at).copied().unwrap_or(Shape::Single)));
+                funding.push(&mut clocks, (at, clock_count))?;
+                clock_count = clock_count.saturating_add(span(shape));
+            }
+            if matches!(node, Node::Until { window, .. } if window.as_ref().is_none_or(open)) {
+                funding.push(&mut eventualities, at)?;
             }
         }
         for tracker in &mut trackers {
+            funding.work(1)?;
             if tracker.window.is_some() {
                 tracker.clock = Some(clock_count);
                 clock_count = clock_count.saturating_add(span(tracker.shape));
@@ -1225,23 +1588,14 @@ impl TimedClaim {
             return Err(AutomatonError::ClockLimit {
                 clocks: clock_count,
                 limit: MAX_CLOCKS,
-            });
+            }
+            .into());
         }
-        let eventualities = nodes
-            .iter()
-            .enumerate()
-            // An `until` with no deadline: no interval, or one with no upper
-            // end (FR-1034).
-            .filter(|(_, node)| {
-                matches!(node, Node::Until { window, .. } if window.as_ref().is_none_or(open))
-            })
-            .map(|(at, _)| at)
-            .collect();
         // Every atom fits the letter.
         if let Some(last) = atoms.len().checked_sub(1) {
             Atom::new(last)?;
         }
-        let mut claim = Self {
+        Ok(Self {
             nodes,
             root,
             trackers,
@@ -1254,10 +1608,10 @@ impl TimedClaim {
             states: Vec::new(),
             index: BTreeMap::new(),
             expanded: BTreeMap::new(),
+            metered_states: Vec::new(),
+            metered_expansions: Vec::new(),
             max_states,
-        };
-        claim.initial()?;
-        Ok(claim)
+        })
     }
 
     /// The `holds` atoms of the clause: atom `i` of the letter is
@@ -1281,7 +1635,7 @@ impl TimedClaim {
     /// `L` and `U` and the scale (FR-242).
     pub fn constants(&self) -> Vec<Rational> {
         let mut constants = vec![zero(); self.clock_count];
-        let mut set = |first: usize, shape: Shape, window: &TimedInterval| {
+        let mut set = |first: usize, shape: Shape, window: &Window| {
             let count = match shape {
                 Shape::Single => 1,
                 Shape::Blocks(capacity) => 2 * capacity,
@@ -1292,7 +1646,7 @@ impl TimedClaim {
                 }
             }
         };
-        for (&node, &clock) in &self.clocks {
+        for &(node, clock) in &self.clocks {
             if let Some(
                 Node::Until {
                     window: Some(window),
@@ -1316,7 +1670,30 @@ impl TimedClaim {
     }
 
     fn shape(&self, node: usize) -> Shape {
-        self.shapes.get(&node).copied().unwrap_or(Shape::Single)
+        self.shapes
+            .binary_search_by_key(&node, |&(id, _)| id)
+            .map_or(Shape::Single, |position| self.shapes[position].1)
+    }
+
+    fn shape_funded(
+        &self,
+        node: usize,
+        funding: Funding<'_, '_>,
+    ) -> Result<Shape, TimedClaimError> {
+        Ok(funding
+            .locate(&self.shapes, |(id, _)| Ok(id.cmp(&node)))?
+            .map_or(Shape::Single, |position| self.shapes[position].1))
+    }
+
+    fn clock_funded(
+        &self,
+        node: usize,
+        funding: Funding<'_, '_>,
+    ) -> Result<Option<usize>, TimedClaimError> {
+        Ok(funding
+            .locate(&self.clocks, |(id, _)| Ok(id.cmp(&node)))?
+            .ok()
+            .map(|position| self.clocks[position].1))
     }
 
     /// Every constant the automaton's guards compare a clock with, which
@@ -1355,16 +1732,31 @@ impl TimedClaim {
     ///
     /// [`AutomatonError::StateLimit`] when the limit admits no state.
     pub fn initial(&mut self) -> Result<StateId, AutomatonError> {
+        self.initial_funded(Funding::ordinary())
+            .map_err(ordinary_error)
+    }
+
+    fn initial_funded(&mut self, funding: Funding<'_, '_>) -> Result<StateId, TimedClaimError> {
+        if !self.states.is_empty() {
+            return Ok(StateId::new(0));
+        }
+        if self.max_states == 0 {
+            return Err(AutomatonError::StateLimit { limit: 0 }.into());
+        }
         let config = Config {
             started: false,
-            seen: vec![false; self.trackers.len()],
-            held: vec![false; self.trackers.len()],
-            pending: BTreeSet::new(),
-            blocks: BTreeMap::new(),
-            witnesses: vec![Vec::new(); self.trackers.len()],
-            fulfilled: vec![true; self.eventualities.len()],
+            seen: funding.fill(self.trackers.len(), false)?,
+            held: funding.fill(self.trackers.len(), false)?,
+            pending: Vec::new(),
+            blocks: Vec::new(),
+            witnesses: funding.fill(self.trackers.len(), Vec::new())?,
+            fulfilled: funding.fill(self.eventualities.len(), true)?,
         };
-        self.intern(config)
+        if funding.is_metered() {
+            self.intern_funded(config, funding)
+        } else {
+            Ok(self.intern(config)?)
+        }
     }
 
     /// The number of acceptance sets: one per `until` with no deadline.
@@ -1402,6 +1794,34 @@ impl TimedClaim {
         Ok(StateId::new(at))
     }
 
+    fn intern_funded(
+        &mut self,
+        config: Config,
+        funding: Funding<'_, '_>,
+    ) -> Result<StateId, TimedClaimError> {
+        if !funding.is_metered() {
+            return Ok(self.intern(config)?);
+        }
+        let position = match funding.locate(&self.metered_states, |at| {
+            self.states[*at].order(&config, funding)
+        })? {
+            Ok(found) => return Ok(StateId::new(self.metered_states[found])),
+            Err(position) => position,
+        };
+        if u64::try_from(self.states.len()).unwrap_or(u64::MAX) >= self.max_states {
+            return Err(AutomatonError::StateLimit {
+                limit: self.max_states,
+            }
+            .into());
+        }
+        let at = self.states.len();
+        funding.push_permit(&mut self.states)?;
+        funding.insert_permit(&mut self.metered_states, position)?;
+        self.states.push(config);
+        self.metered_states.insert(position, at);
+        Ok(StateId::new(at))
+    }
+
     /// The transitions from `from` reading `letter` at a position, ordered
     /// and without repeats.
     ///
@@ -1414,58 +1834,89 @@ impl TimedClaim {
         from: StateId,
         letter: Letter,
     ) -> Result<Vec<ClockedEdge>, AutomatonError> {
-        if let Some(known) = self.expanded.get(&(from.index(), letter)) {
-            return Ok(known.clone());
-        }
+        self.successors_funded(from, letter, Funding::ordinary())
+            .map_err(ordinary_error)
+    }
+
+    /// Expand a native plan claim using the supplied original evaluation meter.
+    /// # Errors
+    /// Original state, work, storage, exact numeric or cancellation refusal.
+    pub fn plan_successors(
+        &mut self,
+        from: StateId,
+        letter: Letter,
+        meter: &mut filament_exact::Meter,
+    ) -> Result<Vec<ClockedEdge>, TimedClaimError> {
+        let budget = Budget::new(meter);
+        self.successors_funded(from, letter, Funding::metered(&budget))
+    }
+
+    fn successors_funded(
+        &mut self,
+        from: StateId,
+        letter: Letter,
+        funding: Funding<'_, '_>,
+    ) -> Result<Vec<ClockedEdge>, TimedClaimError> {
+        let cache_key = (from.index(), letter);
+        let cache_position = if funding.is_metered() {
+            match funding.locate(&self.metered_expansions, |(key, _)| Ok(key.cmp(&cache_key)))? {
+                Ok(found) => return copy_edges(&self.metered_expansions[found].1, funding),
+                Err(missing) => missing,
+            }
+        } else {
+            if let Some(known) = self.expanded.get(&cache_key) {
+                return Ok(known.clone());
+            }
+            0
+        };
         let config = self
             .states
             .get(from.index())
-            .cloned()
             .ok_or(AutomatonError::UnknownState { state: from })?;
         let mut found: Vec<(Config, Vec<PlaceConstraint>, Vec<usize>)> = Vec::new();
-        for case in self.past_cases(&config, letter)? {
-            for branch in self.branches(&config, &case, letter)? {
-                let fulfilled = self
-                    .eventualities
-                    .iter()
-                    .map(|node| {
-                        !config.pending.contains(node)
-                            || branch.discharged.contains(node)
-                            || branch.witnessed.contains(node)
-                    })
-                    .collect();
-                let mut blocks = branch.blocks.clone();
-                blocks.retain(|_, slots| !slots.is_empty());
+        for case in self.past_cases(config, letter, funding)? {
+            for branch in self.branches(config, &case, letter, funding)? {
+                let mut fulfilled = Vec::new();
+                for &node in &self.eventualities {
+                    let discharged = !funding.contains(&config.pending, node)?
+                        || funding.contains(&branch.discharged, node)?
+                        || funding.contains(&branch.witnessed, node)?;
+                    funding.push(&mut fulfilled, discharged)?;
+                }
                 let target = Config {
                     started: true,
-                    seen: case.seen.clone(),
-                    held: case.held.clone(),
-                    pending: branch.pending.clone(),
-                    blocks,
-                    witnesses: case.witnesses.clone(),
+                    seen: funding.copy(&case.seen)?,
+                    held: funding.copy(&case.held)?,
+                    pending: branch.pending,
+                    blocks: branch.blocks,
+                    witnesses: copy_slots(&case.witnesses, funding)?,
                     fulfilled,
                 };
                 // Clocks of no pending instance, block or remembered
                 // witness read nothing until reset: reset them now, so
                 // equal obligations meet in equal zones.
-                let mut resets = branch.resets.clone();
-                for (&node, &clock) in &self.clocks {
-                    match self.shape(node) {
+                let mut resets = branch.resets;
+                for &(node, clock) in &self.clocks {
+                    funding.work(1)?;
+                    match self.shape_funded(node, funding)? {
                         Shape::Single => {
-                            if !target.pending.contains(&node) {
-                                resets.insert(clock);
+                            if !funding.contains(&target.pending, node)? {
+                                funding.include(&mut resets, clock)?;
                             }
                         }
                         Shape::Blocks(capacity) => {
-                            let taken = target.blocks.get(&node).map_or(&[][..], Vec::as_slice);
-                            for slot in (0..capacity).filter(|slot| !taken.contains(slot)) {
-                                resets.insert(clock + 2 * slot);
-                                resets.insert(clock + 2 * slot + 1);
+                            let taken = funding.slots(&target.blocks, node)?;
+                            for slot in 0..capacity {
+                                if !has_slot(taken, slot, funding)? {
+                                    funding.include(&mut resets, clock + 2 * slot)?;
+                                    funding.include(&mut resets, clock + 2 * slot + 1)?;
+                                }
                             }
                         }
                     }
                 }
                 for (at, tracker) in self.trackers.iter().enumerate() {
+                    funding.work(1)?;
                     let Some(clock) = tracker.clock else {
                         continue;
                     };
@@ -1474,145 +1925,184 @@ impl TimedClaim {
                             if !target.seen.get(at).copied().unwrap_or(false)
                                 || target.held.get(at).copied().unwrap_or(false)
                             {
-                                resets.insert(clock);
+                                funding.include(&mut resets, clock)?;
                             }
                         }
                         Shape::Blocks(capacity) => {
                             let taken = target.witnesses.get(at).map_or(&[][..], Vec::as_slice);
-                            for slot in (0..capacity).filter(|slot| !taken.contains(slot)) {
-                                resets.insert(clock + 2 * slot);
-                                resets.insert(clock + 2 * slot + 1);
+                            for slot in 0..capacity {
+                                if !has_slot(taken, slot, funding)? {
+                                    funding.include(&mut resets, clock + 2 * slot)?;
+                                    funding.include(&mut resets, clock + 2 * slot + 1)?;
+                                }
                             }
                         }
                     }
                 }
-                let mut guard = branch.guard.clone();
-                guard.sort();
-                guard.dedup();
-                if !satisfiable(&guard) {
+                let mut guard = branch.guard;
+                funding.sort_unique(&mut guard, |a, b| order_guard(a, b, funding))?;
+                if !satisfiable(&guard, funding)? {
                     continue;
                 }
-                found.push((target, guard, resets.into_iter().collect()));
+                funding.push(&mut found, (target, guard, resets))?;
             }
         }
-        found.sort();
-        found.dedup();
-        let mut edges = Vec::with_capacity(found.len());
+        funding.sort_unique(
+            &mut found,
+            |(left, a_guard, a_resets), (right, b_guard, b_resets)| {
+                let mut order = left.order(right, funding)?;
+                if order.is_eq() {
+                    order =
+                        funding.order_by(a_guard, b_guard, |a, b| order_guard(a, b, funding))?;
+                }
+                if order.is_eq() {
+                    order = funding.order(a_resets, b_resets)?;
+                }
+                Ok(order)
+            },
+        )?;
+        let mut edges = Vec::new();
         for (target, guard, resets) in found {
-            let target = self.intern(target)?;
-            edges.push(ClockedEdge {
-                target,
-                guard,
-                resets,
-            });
+            let target = self.intern_funded(target, funding)?;
+            funding.push(
+                &mut edges,
+                ClockedEdge {
+                    target,
+                    guard,
+                    resets,
+                },
+            )?;
         }
-        edges.sort();
-        edges.dedup();
-        self.expanded.insert((from.index(), letter), edges.clone());
+        funding.sort_unique(&mut edges, |left, right| order_edge(left, right, funding))?;
+        if funding.is_metered() {
+            let copy = copy_edges(&edges, funding)?;
+            funding.insert(
+                &mut self.metered_expansions,
+                cache_position,
+                (cache_key, copy),
+            )?;
+        } else {
+            self.expanded.insert(cache_key, edges.clone());
+        }
         Ok(edges)
     }
 
     /// The past trackers' cases at a position reading `letter`.
-    fn past_cases(&self, config: &Config, letter: Letter) -> Result<Vec<PastCase>, AutomatonError> {
-        let mut cases = vec![PastCase {
-            guard: Vec::new(),
-            values: Vec::with_capacity(self.trackers.len()),
-            seen: Vec::with_capacity(self.trackers.len()),
-            held: Vec::with_capacity(self.trackers.len()),
-            witnesses: Vec::with_capacity(self.trackers.len()),
-            resets: BTreeSet::new(),
-        }];
+    fn past_cases(
+        &self,
+        config: &Config,
+        letter: Letter,
+        funding: Funding<'_, '_>,
+    ) -> Result<Vec<PastCase>, TimedClaimError> {
+        let mut cases = Vec::new();
+        funding.push(
+            &mut cases,
+            PastCase {
+                guard: Vec::new(),
+                values: Vec::new(),
+                seen: Vec::new(),
+                held: Vec::new(),
+                witnesses: Vec::new(),
+                resets: Vec::new(),
+            },
+        )?;
         for (at, tracker) in self.trackers.iter().enumerate() {
-            let mut next = Vec::with_capacity(cases.len());
+            funding.work(1)?;
+            let mut next = Vec::new();
             for case in cases {
+                funding.work(1)?;
                 if let (Shape::Blocks(capacity), Some(window), Some(clock)) =
                     (tracker.shape, &tracker.window, tracker.clock)
                 {
-                    let witness = past_value(&tracker.witness, letter, &case.values)?;
-                    let guard = past_value(&tracker.guard, letter, &case.values)?;
+                    let witness =
+                        past_value_funded(&tracker.witness, letter, &case.values, funding)?;
+                    let guard = past_value_funded(&tracker.guard, letter, &case.values, funding)?;
                     let previous = match (config.started && guard, config.witnesses.get(at)) {
-                        (true, Some(slots)) => slots.clone(),
-                        _ => Vec::new(),
+                        (true, Some(slots)) => slots.as_slice(),
+                        _ => &[],
                     };
                     for (mut case, slots, value) in
-                        witness_blocks(window, clock, capacity, &previous, witness, case)
+                        witness_blocks(window, clock, capacity, previous, witness, case, funding)?
                     {
-                        case.values.push(value);
-                        case.seen.push(false);
-                        case.held.push(false);
-                        case.witnesses.push(slots);
-                        next.push(case);
+                        funding.push(&mut case.values, value)?;
+                        funding.push(&mut case.seen, false)?;
+                        funding.push(&mut case.held, false)?;
+                        funding.push(&mut case.witnesses, slots)?;
+                        funding.push(&mut next, case)?;
                     }
                     continue;
                 }
                 let mut case = case;
-                case.witnesses.push(Vec::new());
+                funding.push(&mut case.witnesses, Vec::new())?;
                 if tracker.origin && config.started {
                     // Read at position 0 only.
-                    let mut case = case;
-                    case.values.push(false);
-                    case.seen.push(false);
-                    case.held.push(false);
-                    next.push(case);
+                    funding.push(&mut case.values, false)?;
+                    funding.push(&mut case.seen, false)?;
+                    funding.push(&mut case.held, false)?;
+                    funding.push(&mut next, case)?;
                     continue;
                 }
-                let witness = past_value(&tracker.witness, letter, &case.values)?;
-                let guard = past_value(&tracker.guard, letter, &case.values)?;
+                let witness = past_value_funded(&tracker.witness, letter, &case.values, funding)?;
+                let guard = past_value_funded(&tracker.guard, letter, &case.values, funding)?;
                 let previous = config.started && config.seen.get(at).copied().unwrap_or(false);
                 if let (Some(window), Some(clock)) = (
                     tracker.window.as_ref().filter(|window| open(window)),
                     tracker.clock,
                 ) {
                     let held = config.started && config.held.get(at).copied().unwrap_or(false);
-                    next.extend(open_tracker_cases(
-                        case,
-                        window,
-                        clock,
-                        OpenRead {
-                            settles: matches!(tracker.guard, PastExpr::Const(true)),
-                            held,
-                            previous,
-                            guard,
-                            witness,
-                        },
-                    ));
+                    funding.extend(
+                        &mut next,
+                        open_tracker_cases(
+                            case,
+                            window,
+                            clock,
+                            OpenRead {
+                                settles: matches!(tracker.guard, PastExpr::Const(true)),
+                                held,
+                                previous,
+                                guard,
+                                witness,
+                            },
+                            funding,
+                        )?,
+                    )?;
                     continue;
                 }
-                case.held.push(false);
+                funding.push(&mut case.held, false)?;
                 if witness {
-                    let mut case = case;
-                    case.values
-                        .push(tracker.window.as_ref().is_none_or(|w| w.contains(&zero())));
-                    case.seen.push(true);
+                    funding.push(
+                        &mut case.values,
+                        tracker.window.as_ref().is_none_or(Window::contains_zero),
+                    )?;
+                    funding.push(&mut case.seen, true)?;
                     if let Some(clock) = tracker.clock {
-                        case.resets.insert(clock);
+                        funding.include(&mut case.resets, clock)?;
                     }
-                    next.push(case);
+                    funding.push(&mut next, case)?;
                 } else if !guard || !previous {
-                    let mut case = case;
-                    case.values.push(false);
-                    case.seen.push(false);
-                    next.push(case);
+                    funding.push(&mut case.values, false)?;
+                    funding.push(&mut case.seen, false)?;
+                    funding.push(&mut next, case)?;
                 } else {
                     match (&tracker.window, tracker.clock) {
                         (Some(window), Some(clock)) => {
                             for (inside, part) in [(true, Region::In), (false, Region::After)] {
-                                let Some(constraints) = region(window, clock, part) else {
+                                let Some(constraints) = region(window, clock, part, funding)?
+                                else {
                                     continue;
                                 };
-                                let mut case = case.clone();
-                                case.guard.extend(constraints);
-                                case.values.push(inside);
+                                let mut case = case.copied(funding)?;
+                                funding.extend(&mut case.guard, constraints)?;
+                                funding.push(&mut case.values, inside)?;
                                 // An expired witness stays expired.
-                                case.seen.push(inside);
-                                next.push(case);
+                                funding.push(&mut case.seen, inside)?;
+                                funding.push(&mut next, case)?;
                             }
                         }
                         _ => {
-                            let mut case = case;
-                            case.values.push(true);
-                            case.seen.push(true);
-                            next.push(case);
+                            funding.push(&mut case.values, true)?;
+                            funding.push(&mut case.seen, true)?;
+                            funding.push(&mut next, case)?;
                         }
                     }
                 }
@@ -1628,25 +2118,28 @@ impl TimedClaim {
         config: &Config,
         case: &PastCase,
         letter: Letter,
-    ) -> Result<Vec<Branch>, AutomatonError> {
+        funding: Funding<'_, '_>,
+    ) -> Result<Vec<Branch>, TimedClaimError> {
+        let mut now = Vec::new();
+        if !config.started {
+            funding.push(&mut now, self.root)?;
+        }
         let start = Branch {
-            guard: case.guard.clone(),
-            resets: case.resets.clone(),
-            kept: BTreeSet::new(),
-            pending: BTreeSet::new(),
-            blocks: BTreeMap::new(),
-            started: BTreeSet::new(),
-            discharged: BTreeSet::new(),
-            witnessed: BTreeSet::new(),
-            now: if config.started {
-                Vec::new()
-            } else {
-                vec![self.root]
-            },
+            guard: copy_guard(&case.guard, funding)?,
+            resets: funding.copy(&case.resets)?,
+            kept: Vec::new(),
+            pending: Vec::new(),
+            blocks: Vec::new(),
+            started: Vec::new(),
+            discharged: Vec::new(),
+            witnessed: Vec::new(),
+            now,
         };
-        let mut branches = vec![start];
+        let mut branches = Vec::new();
+        funding.push(&mut branches, start)?;
         // The pending instances, each in its clock's region.
         for &node in &config.pending {
+            funding.work(1)?;
             let (left, right, window, until) = match self.nodes.get(node) {
                 Some(Node::Until {
                     left,
@@ -1661,23 +2154,26 @@ impl TimedClaim {
                 _ => {
                     return Err(AutomatonError::Invariant {
                         invariant: "timed-claim-pending-is-temporal",
-                    })
+                    }
+                    .into())
                 }
             };
-            let regions: Vec<(Region, Vec<PlaceConstraint>)> =
-                match (window, self.clocks.get(&node)) {
-                    (Some(window), Some(&clock)) => [Region::Before, Region::In, Region::After]
-                        .into_iter()
-                        .filter_map(|part| region(window, clock, part).map(|c| (part, c)))
-                        .collect(),
-                    _ => vec![(Region::In, Vec::new())],
-                };
+            let mut regions = Vec::new();
+            if let (Some(window), Some(clock)) = (window, self.clock_funded(node, funding)?) {
+                for part in [Region::Before, Region::In, Region::After] {
+                    if let Some(guard) = region(window, clock, part, funding)? {
+                        funding.push(&mut regions, (part, guard))?;
+                    }
+                }
+            } else {
+                funding.push(&mut regions, (Region::In, Vec::new()))?;
+            }
             let lower_only = window.is_some_and(open);
             let mut next = Vec::new();
             for branch in branches {
                 for (part, constraints) in &regions {
-                    let mut base = branch.clone();
-                    base.guard.extend(constraints.iter().cloned());
+                    let mut base = branch.copied(funding)?;
+                    funding.extend(&mut base.guard, copy_guard(constraints, funding)?)?;
                     // FR-1034: an open-window `until` keeps its newest
                     // instance, which implies the older ones; a run that keeps
                     // it pending at a position holding its right operand
@@ -1686,46 +2182,46 @@ impl TimedClaim {
                     // set), as its left operand holds at every later
                     // position and the right one infinitely often.
                     if until && lower_only && *part != Region::After {
-                        let mut witness = base.clone();
-                        witness.now.push(left);
-                        witness.now.push(right);
-                        witness.kept.insert(node);
-                        witness.pending.insert(node);
-                        witness.witnessed.insert(node);
-                        next.push(witness);
+                        let mut witness = base.copied(funding)?;
+                        funding.push(&mut witness.now, left)?;
+                        funding.push(&mut witness.now, right)?;
+                        funding.include(&mut witness.kept, node)?;
+                        funding.include(&mut witness.pending, node)?;
+                        funding.include(&mut witness.witnessed, node)?;
+                        funding.push(&mut next, witness)?;
                     }
                     match (until, part) {
                         (true, Region::After) => {}
                         (true, Region::Before) => {
                             let mut keep = base;
-                            keep.now.push(left);
-                            keep.kept.insert(node);
-                            keep.pending.insert(node);
-                            next.push(keep);
+                            funding.push(&mut keep.now, left)?;
+                            funding.include(&mut keep.kept, node)?;
+                            funding.include(&mut keep.pending, node)?;
+                            funding.push(&mut next, keep)?;
                         }
                         (true, Region::In) => {
-                            let mut discharge = base.clone();
-                            discharge.now.push(right);
-                            discharge.discharged.insert(node);
-                            next.push(discharge);
+                            let mut discharge = base.copied(funding)?;
+                            funding.push(&mut discharge.now, right)?;
+                            funding.include(&mut discharge.discharged, node)?;
+                            funding.push(&mut next, discharge)?;
                             let mut keep = base;
-                            keep.now.push(left);
-                            keep.kept.insert(node);
-                            keep.pending.insert(node);
-                            next.push(keep);
+                            funding.push(&mut keep.now, left)?;
+                            funding.include(&mut keep.kept, node)?;
+                            funding.include(&mut keep.pending, node)?;
+                            funding.push(&mut next, keep)?;
                         }
-                        (false, Region::After) => next.push(base),
+                        (false, Region::After) => funding.push(&mut next, base)?,
                         (false, before_or_in) => {
                             if *before_or_in == Region::In {
-                                base.now.push(right);
+                                funding.push(&mut base.now, right)?;
                             }
-                            let mut escape = base.clone();
-                            escape.now.push(left);
-                            next.push(escape);
+                            let mut escape = base.copied(funding)?;
+                            funding.push(&mut escape.now, left)?;
+                            funding.push(&mut next, escape)?;
                             let mut keep = base;
-                            keep.kept.insert(node);
-                            keep.pending.insert(node);
-                            next.push(keep);
+                            funding.include(&mut keep.kept, node)?;
+                            funding.include(&mut keep.pending, node)?;
+                            funding.push(&mut next, keep)?;
                         }
                     }
                 }
@@ -1733,52 +2229,54 @@ impl TimedClaim {
             branches = next;
         }
         // The pending blocks, oldest first.
-        for (&node, slots) in &config.blocks {
-            let (left, right, window, until, base) = self.blocked(node)?;
+        for (node, slots) in &config.blocks {
+            funding.work(1)?;
+            let node = *node;
+            let (left, right, window, until, base) = self.blocked(node, funding)?;
             for &slot in slots {
                 let (first, last) = (base + 2 * slot, base + 2 * slot + 1);
                 let mut next = Vec::new();
                 for branch in branches {
                     let keep = |mut branch: Branch| {
-                        branch.blocks.entry(node).or_default().push(slot);
-                        branch
+                        funding.keep_slot(&mut branch.blocks, node, slot)?;
+                        Ok::<_, TimedClaimError>(branch)
                     };
                     if until {
                         // Alive while its first start's window lasts; it
                         // may be discharged where its last start's window
                         // has begun.
                         let mut alive = branch;
-                        alive.guard.extend(upper_ok(window, first));
-                        let mut discharge = alive.clone();
-                        discharge.guard.extend(lower_ok(window, last));
-                        push_now(&mut discharge, right);
-                        next.push(discharge);
-                        push_now(&mut alive, left);
-                        next.push(keep(alive));
+                        funding.extend(&mut alive.guard, upper_ok(window, first, funding)?)?;
+                        let mut discharge = alive.copied(funding)?;
+                        funding.extend(&mut discharge.guard, lower_ok(window, last, funding)?)?;
+                        push_now(&mut discharge, right, funding)?;
+                        funding.push(&mut next, discharge)?;
+                        push_now(&mut alive, left, funding)?;
+                        funding.push(&mut next, keep(alive)?)?;
                     } else {
-                        let before = lower_fail(window, first);
-                        let mut inside = lower_ok(window, first);
-                        inside.extend(upper_ok(window, last));
+                        let before = lower_fail(window, first, funding)?;
+                        let mut inside = lower_ok(window, first, funding)?;
+                        funding.extend(&mut inside, upper_ok(window, last, funding)?)?;
                         for (guard, holds) in before
                             .map(|guard| (guard, false))
                             .into_iter()
                             .chain([(inside, true)])
                         {
-                            let mut base = branch.clone();
-                            base.guard.extend(guard);
+                            let mut base = branch.copied(funding)?;
+                            funding.extend(&mut base.guard, guard)?;
                             if holds {
-                                push_now(&mut base, right);
+                                push_now(&mut base, right, funding)?;
                             }
-                            let mut escape = base.clone();
-                            push_now(&mut escape, left);
-                            next.push(escape);
-                            next.push(keep(base));
+                            let mut escape = base.copied(funding)?;
+                            push_now(&mut escape, left, funding)?;
+                            funding.push(&mut next, escape)?;
+                            funding.push(&mut next, keep(base)?)?;
                         }
                         // Past every start's window: done.
                         let mut after = branch;
-                        after.guard.extend(lower_ok(window, first));
-                        after.guard.extend(upper_fail(window, last));
-                        next.push(after);
+                        funding.extend(&mut after.guard, lower_ok(window, first, funding)?)?;
+                        funding.extend(&mut after.guard, upper_fail(window, last, funding)?)?;
+                        funding.push(&mut next, after)?;
                     }
                 }
                 branches = next;
@@ -1787,79 +2285,82 @@ impl TimedClaim {
         // The formulas the position must satisfy.
         let mut done = Vec::new();
         while let Some(mut branch) = branches.pop() {
+            funding.work(1)?;
             let Some(node) = branch.now.pop() else {
-                done.push(branch);
+                funding.push(&mut done, branch)?;
                 continue;
             };
             match self.nodes.get(node) {
-                Some(Node::Const(true)) => branches.push(branch),
+                Some(Node::Const(true)) => funding.push(&mut branches, branch)?,
                 Some(Node::Const(false)) | None => {}
                 Some(Node::Lit { atom, positive }) => {
                     if letter.holds(Atom::new(*atom)?) == *positive {
-                        branches.push(branch);
+                        funding.push(&mut branches, branch)?;
                     }
                 }
                 Some(Node::Past { tracker, positive }) => {
                     if case.values.get(*tracker).copied() == Some(*positive) {
-                        branches.push(branch);
+                        funding.push(&mut branches, branch)?;
                     }
                 }
                 Some(Node::And(left, right)) => {
-                    branch.now.push(*left);
-                    branch.now.push(*right);
-                    branches.push(branch);
+                    funding.push(&mut branch.now, *left)?;
+                    funding.push(&mut branch.now, *right)?;
+                    funding.push(&mut branches, branch)?;
                 }
                 Some(Node::Or(left, right)) => {
-                    let mut other = branch.clone();
-                    branch.now.push(*left);
-                    other.now.push(*right);
-                    branches.push(branch);
-                    branches.push(other);
+                    let mut other = branch.copied(funding)?;
+                    funding.push(&mut branch.now, *left)?;
+                    funding.push(&mut other.now, *right)?;
+                    funding.push(&mut branches, branch)?;
+                    funding.push(&mut branches, other)?;
                 }
                 Some(Node::Until { left, .. } | Node::Release { left, .. })
-                    if matches!(self.shape(node), Shape::Blocks(_)) =>
+                    if matches!(self.shape_funded(node, funding)?, Shape::Blocks(_)) =>
                 {
                     // A block-shaped start, once per position.
-                    if !branch.started.insert(node) {
-                        branches.push(branch);
+                    if !funding.include(&mut branch.started, node)? {
+                        funding.push(&mut branches, branch)?;
                         continue;
                     }
                     let left = *left;
                     let (_, _, window, until, base) = self.blocked(node)?;
-                    let Shape::Blocks(capacity) = self.shape(node) else {
+                    let Shape::Blocks(capacity) = self.shape_funded(node, funding)? else {
                         continue;
                     };
-                    let slots = branch.blocks.get(&node).cloned().unwrap_or_default();
+                    let slots = funding.slots(&branch.blocks, node)?;
                     // A start's window misses 0, so it reads nothing now.
                     if !until {
-                        let mut escape = branch.clone();
-                        escape.now.push(left);
-                        branches.push(escape);
+                        let mut escape = branch.copied(funding)?;
+                        funding.push(&mut escape.now, left)?;
+                        funding.push(&mut branches, escape)?;
                     } else {
-                        branch.now.push(left);
+                        funding.push(&mut branch.now, left)?;
                     }
                     let newest = slots
                         .last()
                         .map(|slot| (base + 2 * slot, base + 2 * slot + 1));
-                    let mut fresh = branch.clone();
+                    let free = free_slot(slots, capacity, funding)?;
+                    let mut fresh = branch.copied(funding)?;
                     if let Some((first, last)) = newest {
                         let mut join = branch;
-                        join.guard.push(if until {
-                            joins(window, first)
+                        let overlap = if until {
+                            joins(window, first, funding)?
                         } else {
-                            meets(window, last, true)
-                        });
-                        join.resets.insert(last);
-                        branches.push(join);
+                            meets(window, last, true, funding)?
+                        };
+                        funding.push(&mut join.guard, overlap)?;
+                        funding.include(&mut join.resets, last)?;
+                        funding.push(&mut branches, join)?;
                         if !until {
-                            fresh.guard.push(meets(window, last, false));
+                            funding.push(&mut fresh.guard, meets(window, last, false, funding)?)?;
                         }
                     }
-                    if let Some(slot) = free_slot(&slots, capacity) {
-                        fresh.blocks.entry(node).or_default().push(slot);
-                        fresh.resets.insert(base + 2 * slot);
-                        fresh.resets.insert(base + 2 * slot + 1);
-                        branches.push(fresh);
+                    if let Some(slot) = free {
+                        funding.keep_slot(&mut fresh.blocks, node, slot)?;
+                        funding.include(&mut fresh.resets, base + 2 * slot)?;
+                        funding.include(&mut fresh.resets, base + 2 * slot + 1)?;
+                        funding.push(&mut branches, fresh)?;
                     }
                 }
                 Some(Node::Until {
@@ -1867,47 +2368,47 @@ impl TimedClaim {
                     right,
                     window,
                 }) => {
-                    if window.as_ref().is_none_or(|w| w.contains(&zero())) {
-                        let mut now = branch.clone();
-                        now.now.push(*right);
-                        branches.push(now);
+                    if window.as_ref().is_none_or(Window::contains_zero) {
+                        let mut now = branch.copied(funding)?;
+                        funding.push(&mut now.now, *right)?;
+                        funding.push(&mut branches, now)?;
                     }
-                    branch.now.push(*left);
+                    funding.push(&mut branch.now, *left)?;
                     // With an upper end from a closed 0 the older instance
                     // implies the one started now; with no upper end the one
                     // started now implies the older (FR-1034), so it is kept
                     // and its clock reset.
                     let newest = window.as_ref().is_some_and(open);
-                    if newest || !branch.pending.contains(&node) {
-                        branch.pending.insert(node);
-                        if let Some(&clock) = self.clocks.get(&node) {
-                            branch.resets.insert(clock);
+                    if newest || !funding.contains(&branch.pending, node)? {
+                        funding.include(&mut branch.pending, node)?;
+                        if let Some(clock) = self.clock_funded(node, funding)? {
+                            funding.include(&mut branch.resets, clock)?;
                         }
                     }
-                    branches.push(branch);
+                    funding.push(&mut branches, branch)?;
                 }
                 Some(Node::Release {
                     left,
                     right,
                     window,
                 }) => {
-                    if window.as_ref().is_none_or(|w| w.contains(&zero())) {
-                        branch.now.push(*right);
+                    if window.as_ref().is_none_or(Window::contains_zero) {
+                        funding.push(&mut branch.now, *right)?;
                     }
-                    let mut escape = branch.clone();
-                    escape.now.push(*left);
-                    branches.push(escape);
+                    let mut escape = branch.copied(funding)?;
+                    funding.push(&mut escape.now, *left)?;
+                    funding.push(&mut branches, escape)?;
                     // With an upper end the instance started now implies an
                     // older one; with no upper end the older implies it
                     // (FR-1034), so the older keeps its clock.
                     let oldest = window.as_ref().is_some_and(open);
-                    if !(oldest && branch.pending.contains(&node)) {
-                        if let Some(&clock) = self.clocks.get(&node) {
-                            branch.resets.insert(clock);
+                    if !(oldest && funding.contains(&branch.pending, node)?) {
+                        if let Some(clock) = self.clock_funded(node, funding)? {
+                            funding.include(&mut branch.resets, clock)?;
                         }
                     }
-                    branch.pending.insert(node);
-                    branches.push(branch);
+                    funding.include(&mut branch.pending, node)?;
+                    funding.push(&mut branches, branch)?;
                 }
             }
         }
@@ -1921,11 +2422,12 @@ impl TimedClaim {
     fn blocked(
         &self,
         node: usize,
-    ) -> Result<(usize, usize, &TimedInterval, bool, usize), AutomatonError> {
+        funding: Funding<'_, '_>,
+    ) -> Result<(usize, usize, &Window, bool, usize), TimedClaimError> {
         let broken = AutomatonError::Invariant {
             invariant: "timed-claim-block-has-interval-and-clock",
         };
-        let base = *self.clocks.get(&node).ok_or(broken)?;
+        let base = self.clock_funded(node, funding)?.ok_or(broken)?;
         match self.nodes.get(node) {
             Some(Node::Until {
                 left,
@@ -1937,16 +2439,21 @@ impl TimedClaim {
                 right,
                 window: Some(window),
             }) => Ok((*left, *right, window, false, base)),
-            _ => Err(broken),
+            _ => Err(broken.into()),
         }
     }
 }
 
 /// Adds `node` to what the position must satisfy, once.
-fn push_now(branch: &mut Branch, node: usize) {
-    if !branch.now.contains(&node) {
-        branch.now.push(node);
+fn push_now(
+    branch: &mut Branch,
+    node: usize,
+    funding: Funding<'_, '_>,
+) -> Result<(), TimedClaimError> {
+    if !has_slot(&branch.now, node, funding)? {
+        funding.push(&mut branch.now, node)?;
     }
+    Ok(())
 }
 
 /// A block-shaped tracker's cases at a position: from its blocks
@@ -1956,58 +2463,61 @@ fn push_now(branch: &mut Branch, node: usize) {
 /// begins a new one. Each case is the past case extended, the blocks after
 /// the position and the tracker's value.
 fn witness_blocks(
-    window: &TimedInterval,
+    window: &Window,
     base: usize,
     capacity: usize,
     previous: &[usize],
     witness: bool,
     case: PastCase,
-) -> Vec<(PastCase, Vec<usize>, bool)> {
-    let mut partial = vec![(case, Vec::new(), false)];
+    funding: Funding<'_, '_>,
+) -> Result<Vec<(PastCase, Vec<usize>, bool)>, TimedClaimError> {
+    let mut partial = Vec::new();
+    funding.push(&mut partial, (case, Vec::new(), false))?;
     for &slot in previous {
+        funding.work(1)?;
         let (first, last) = (base + 2 * slot, base + 2 * slot + 1);
         let mut next = Vec::new();
         for (case, slots, value) in partial {
-            if let Some(guard) = lower_fail(window, first) {
-                let mut before = (case.clone(), slots.clone(), value);
-                before.0.guard.extend(guard);
-                before.1.push(slot);
-                next.push(before);
+            if let Some(guard) = lower_fail(window, first, funding)? {
+                let mut before = (case.copied(funding)?, funding.copy(&slots)?, value);
+                funding.extend(&mut before.0.guard, guard)?;
+                funding.push(&mut before.1, slot)?;
+                funding.push(&mut next, before)?;
             }
-            let mut inside = (case.clone(), slots.clone(), true);
-            inside.0.guard.extend(lower_ok(window, first));
-            inside.0.guard.extend(upper_ok(window, last));
-            inside.1.push(slot);
-            next.push(inside);
+            let mut inside = (case.copied(funding)?, funding.copy(&slots)?, true);
+            funding.extend(&mut inside.0.guard, lower_ok(window, first, funding)?)?;
+            funding.extend(&mut inside.0.guard, upper_ok(window, last, funding)?)?;
+            funding.push(&mut inside.1, slot)?;
+            funding.push(&mut next, inside)?;
             let mut after = (case, slots, value);
-            after.0.guard.extend(lower_ok(window, first));
-            after.0.guard.extend(upper_fail(window, last));
-            next.push(after);
+            funding.extend(&mut after.0.guard, lower_ok(window, first, funding)?)?;
+            funding.extend(&mut after.0.guard, upper_fail(window, last, funding)?)?;
+            funding.push(&mut next, after)?;
         }
         partial = next;
     }
     if !witness {
-        return partial;
+        return Ok(partial);
     }
     let mut found = Vec::new();
     for (case, slots, value) in partial {
-        let mut fresh = (case.clone(), slots.clone(), value);
+        let mut fresh = (case.copied(funding)?, funding.copy(&slots)?, value);
         if let Some(&newest) = slots.last() {
             let last = base + 2 * newest + 1;
             let mut join = (case, slots, value);
-            join.0.guard.push(meets(window, last, true));
-            join.0.resets.insert(last);
-            found.push(join);
-            fresh.0.guard.push(meets(window, last, false));
+            funding.push(&mut join.0.guard, meets(window, last, true, funding)?)?;
+            funding.include(&mut join.0.resets, last)?;
+            funding.push(&mut found, join)?;
+            funding.push(&mut fresh.0.guard, meets(window, last, false, funding)?)?;
         }
-        if let Some(slot) = free_slot(&fresh.1, capacity) {
-            fresh.1.push(slot);
-            fresh.0.resets.insert(base + 2 * slot);
-            fresh.0.resets.insert(base + 2 * slot + 1);
-            found.push(fresh);
+        if let Some(slot) = free_slot(&fresh.1, capacity, funding)? {
+            funding.push(&mut fresh.1, slot)?;
+            funding.include(&mut fresh.0.resets, base + 2 * slot)?;
+            funding.include(&mut fresh.0.resets, base + 2 * slot + 1)?;
+            funding.push(&mut found, fresh)?;
         }
     }
-    found
+    Ok(found)
 }
 
 /// What an open-window tracker reads at a position.
@@ -2030,93 +2540,133 @@ struct OpenRead {
 /// lower end.
 fn open_tracker_cases(
     case: PastCase,
-    window: &TimedInterval,
+    window: &Window,
     clock: usize,
     read: OpenRead,
-) -> Vec<PastCase> {
+    funding: Funding<'_, '_>,
+) -> Result<Vec<PastCase>, TimedClaimError> {
     let mut case = case;
     if read.held {
-        case.values.push(true);
-        case.seen.push(true);
-        case.held.push(true);
-        return vec![case];
+        funding.push(&mut case.values, true)?;
+        funding.push(&mut case.seen, true)?;
+        funding.push(&mut case.held, true)?;
+        let mut found = Vec::new();
+        funding.push(&mut found, case)?;
+        return Ok(found);
     }
     if read.previous && read.guard {
-        let mut found = Vec::with_capacity(2);
+        let mut found = Vec::new();
         for (inside, part) in [(false, Region::Before), (true, Region::In)] {
-            let Some(constraints) = region(window, clock, part) else {
+            let Some(constraints) = region(window, clock, part, funding)? else {
                 continue;
             };
-            let mut case = case.clone();
-            case.guard.extend(constraints);
-            case.values.push(inside);
-            case.seen.push(true);
-            case.held.push(inside && read.settles);
-            found.push(case);
+            let mut case = case.copied(funding)?;
+            funding.extend(&mut case.guard, constraints)?;
+            funding.push(&mut case.values, inside)?;
+            funding.push(&mut case.seen, true)?;
+            funding.push(&mut case.held, inside && read.settles)?;
+            funding.push(&mut found, case)?;
         }
-        return found;
+        return Ok(found);
     }
     if read.witness {
-        case.values.push(window.contains(&zero()));
-        case.seen.push(true);
-        case.held.push(false);
-        case.resets.insert(clock);
+        funding.push(&mut case.values, window.contains_zero())?;
+        funding.push(&mut case.seen, true)?;
+        funding.push(&mut case.held, false)?;
+        funding.include(&mut case.resets, clock)?;
     } else {
-        case.values.push(false);
-        case.seen.push(false);
-        case.held.push(false);
+        funding.push(&mut case.values, false)?;
+        funding.push(&mut case.seen, false)?;
+        funding.push(&mut case.held, false)?;
     }
-    vec![case]
+    let mut found = Vec::new();
+    funding.push(&mut found, case)?;
+    Ok(found)
 }
 
 /// Whether a conjunction of single-clock constraints has a solution.
-fn satisfiable(guard: &[PlaceConstraint]) -> bool {
-    let mut by_clock: BTreeMap<usize, Vec<&PlaceConstraint>> = BTreeMap::new();
-    for constraint in guard {
-        by_clock
-            .entry(constraint.place())
-            .or_default()
-            .push(constraint);
-    }
-    by_clock.values().all(|constraints| {
-        // The interval of values: lower end and whether it is open, upper.
-        let mut low = (zero(), false);
-        let mut high: Option<(Rational, bool)> = None;
-        for constraint in constraints {
-            let value = constraint.bound().clone();
-            let tighten_low = |low: &mut (Rational, bool), open: bool| {
-                if value > low.0 || (value == low.0 && open) {
-                    *low = (value.clone(), open);
+fn satisfiable(
+    guard: &[PlaceConstraint],
+    funding: Funding<'_, '_>,
+) -> Result<bool, TimedClaimError> {
+    let zero = zero();
+    let order = |a: &Rational, b: &Rational| {
+        a.compare_with_funding(b, &mut |request| funding.event(request))
+            .map_err(TimedClaimError::from)
+    };
+    let mut constraints = guard.iter().peekable();
+    while let Some(first) = constraints.peek() {
+        funding.work(1)?;
+        let place = first.place();
+        let mut lower = (&zero, false);
+        let mut upper: Option<(&Rational, bool)> = None;
+        while let Some(test) = constraints.peek() {
+            funding.work(1)?;
+            if test.place() != place {
+                break;
+            }
+            let value = test.bound();
+            if matches!(
+                test.op(),
+                ClockOp::Greater | ClockOp::GreaterOrEqual | ClockOp::Equal
+            ) {
+                let opened = test.op() == ClockOp::Greater;
+                let relation = order(value, lower.0)?;
+                if relation.is_gt() || relation.is_eq() && opened {
+                    lower = (value, opened);
                 }
-            };
-            let tighten_high = |high: &mut Option<(Rational, bool)>, open: bool| match high {
-                Some((at, was_open)) if value > *at || (value == *at && *was_open) => {}
-                _ => *high = Some((value.clone(), open)),
-            };
-            match constraint.op() {
-                ClockOp::Less => tighten_high(&mut high, true),
-                ClockOp::LessOrEqual => tighten_high(&mut high, false),
-                ClockOp::Equal => {
-                    tighten_low(&mut low, false);
-                    tighten_high(&mut high, false);
+            }
+            if matches!(
+                test.op(),
+                ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
+            ) {
+                let opened = test.op() == ClockOp::Less;
+                let replace = match upper {
+                    None => true,
+                    Some((current, was_open)) => {
+                        let relation = order(value, current)?;
+                        relation.is_lt() || relation.is_eq() && !was_open
+                    }
+                };
+                if replace {
+                    upper = Some((value, opened));
                 }
-                ClockOp::GreaterOrEqual => tighten_low(&mut low, false),
-                ClockOp::Greater => tighten_low(&mut low, true),
+            }
+            constraints.next();
+        }
+        if let Some((upper, opened)) = upper {
+            let relation = order(lower.0, upper)?;
+            if relation.is_gt() || relation.is_eq() && (opened || lower.1) {
+                return Ok(false);
             }
         }
-        match high {
-            None => true,
-            Some((upper, open)) => low.0 < upper || (low.0 == upper && !open && !low.1),
-        }
-    })
+    }
+    Ok(true)
 }
 
 /// A past formula's value at the position, the trackers before it valued.
 ///
 /// `and` and `or` short-circuit: an operand the left one decides is not
 /// read, so a fault in it is not raised.
+#[cfg(any(test, feature = "test-support"))]
 fn past_value(expr: &PastExpr, letter: Letter, values: &[bool]) -> Result<bool, AutomatonError> {
-    fold(&mut PastValue { letter, values }, expr)
+    past_value_funded(expr, letter, values, Funding::ordinary()).map_err(ordinary_error)
+}
+
+fn past_value_funded(
+    expr: &PastExpr,
+    letter: Letter,
+    values: &[bool],
+    funding: Funding<'_, '_>,
+) -> Result<bool, TimedClaimError> {
+    funding.walk(
+        &mut PastValue {
+            letter,
+            values,
+            funding,
+        },
+        expr,
+    )
 }
 
 /// The connective of an open [`PastValue`] node.
@@ -2127,23 +2677,25 @@ enum Connective {
     Or,
 }
 
-/// [`past_value`] on a heap stack.
-struct PastValue<'v> {
+/// [`past_value_funded`] on the same explicit heap walk used for lowering.
+struct PastValue<'v, 'a, 'm> {
     letter: Letter,
     values: &'v [bool],
+    funding: Funding<'a, 'm>,
 }
 
-impl<'e> Fold for PastValue<'e> {
+impl<'e> Fold for PastValue<'e, '_, '_> {
     type Node = &'e PastExpr;
     type Frame = Connective;
     type Out = bool;
-    type Err = AutomatonError;
+    type Err = TimedClaimError;
 
     fn enter(
         &mut self,
         expr: &'e PastExpr,
         kids: &mut Kids<'_, '_, &'e PastExpr>,
-    ) -> Result<Entered<Connective, bool>, AutomatonError> {
+    ) -> Result<Entered<Connective, bool>, TimedClaimError> {
+        self.funding.work(1)?;
         Ok(match expr {
             PastExpr::Const(value) => Entered::Done(*value),
             PastExpr::Lit(atom) => Entered::Done(self.letter.holds(Atom::new(*atom)?)),
@@ -2171,14 +2723,16 @@ impl<'e> Fold for PastValue<'e> {
         &mut self,
         connective: &mut Connective,
         child: &bool,
-    ) -> Result<Flow, AutomatonError> {
+    ) -> Result<Flow, TimedClaimError> {
+        self.funding.work(1)?;
         Ok(match (*connective, *child) {
             (Connective::And, false) | (Connective::Or, true) => Flow::Skip,
             _ => Flow::Continue,
         })
     }
 
-    fn exit(&mut self, connective: Connective, kids: &mut [bool]) -> Result<bool, AutomatonError> {
+    fn exit(&mut self, connective: Connective, kids: &mut [bool]) -> Result<bool, TimedClaimError> {
+        self.funding.work(1)?;
         Ok(match connective {
             Connective::Not => kids.first().is_some_and(|value| !value),
             Connective::And => kids.iter().all(|value| *value),
@@ -2358,7 +2912,7 @@ mod tests {
     }
 
     /// The recursive lowering the walks replaced, kept as their oracle.
-    impl Lowering<'_> {
+    impl Lowering<'_, '_, '_> {
         /// `id` (negated when `!positive`) in negation normal form; `many`
         /// when the negation starts it at many positions, `deep` when a future
         /// operator lies above it.
@@ -2368,18 +2922,19 @@ mod tests {
             positive: bool,
             many: bool,
             deep: bool,
-        ) -> Result<usize, AutomatonError> {
+        ) -> Result<usize, TimedClaimError> {
             let form = self.form(id)?.clone();
             Ok(match form {
-                FormulaNode::Constant(value) => self.add(Node::Const(value == positive)),
+                FormulaNode::Constant(value) => self.add(Node::Const(value == positive))?,
                 FormulaNode::Holds => {
                     let atom = self.atom(id)?;
-                    self.add(Node::Lit { atom, positive })
+                    self.add(Node::Lit { atom, positive })?
                 }
                 FormulaNode::Aggregate => {
                     return Err(AutomatonError::Invariant {
                         invariant: "timed-claim-no-aggregate",
-                    })
+                    }
+                    .into())
                 }
                 FormulaNode::Not(inner) => self.lower_recursive(inner, !positive, many, deep)?,
                 FormulaNode::And(left, right) => {
@@ -2391,7 +2946,7 @@ mod tests {
                         Node::And(left, right)
                     } else {
                         Node::Or(left, right)
-                    })
+                    })?
                 }
                 FormulaNode::Or(left, right) => {
                     let (left, right) = (
@@ -2402,7 +2957,7 @@ mod tests {
                         Node::Or(left, right)
                     } else {
                         Node::And(left, right)
-                    })
+                    })?
                 }
                 FormulaNode::Implies(left, right) => {
                     let (left, right) = (
@@ -2413,25 +2968,30 @@ mod tests {
                         Node::Or(left, right)
                     } else {
                         Node::And(left, right)
-                    })
+                    })?
                 }
                 FormulaNode::Unary {
                     operator,
                     interval,
                     operand,
                 } => {
-                    let window = window(interval.as_ref())?;
+                    let window = window_funded(interval.as_ref(), Funding::ordinary())?;
                     match operator {
                         UnaryTemporal::Eventually | UnaryTemporal::Always => {
                             // `eventually` is `true until`; `always` is
                             // `false release`; negation swaps them.
                             let eventually = (operator == UnaryTemporal::Eventually) == positive;
-                            let shape = future_shape(window.as_ref(), many, eventually)?;
+                            let shape = future_shape_funded(
+                                window.as_ref(),
+                                many,
+                                eventually,
+                                Funding::ordinary(),
+                            )?;
                             // An `until`'s right operand is read once per
                             // instance; a `release`'s at many positions.
                             let operand =
                                 self.lower_recursive(operand, positive, many || !eventually, true)?;
-                            let left = self.add(Node::Const(eventually));
+                            let left = self.add(Node::Const(eventually))?;
                             self.add_temporal(
                                 if eventually {
                                     Node::Until {
@@ -2447,7 +3007,7 @@ mod tests {
                                     }
                                 },
                                 shape,
-                            )
+                            )?
                         }
                         UnaryTemporal::Once | UnaryTemporal::Historically => {
                             let witness = self.past_recursive(operand, deep)?;
@@ -2467,7 +3027,7 @@ mod tests {
                             self.add(Node::Past {
                                 tracker,
                                 positive: value,
-                            })
+                            })?
                         }
                     }
                 }
@@ -2477,11 +3037,16 @@ mod tests {
                     left,
                     right,
                 } => {
-                    let window = window(interval.as_ref())?;
+                    let window = window_funded(interval.as_ref(), Funding::ordinary())?;
                     match operator {
                         BinaryTemporal::Until | BinaryTemporal::Release => {
                             let until = (operator == BinaryTemporal::Until) == positive;
-                            let shape = future_shape(window.as_ref(), many, until)?;
+                            let shape = future_shape_funded(
+                                window.as_ref(),
+                                many,
+                                until,
+                                Funding::ordinary(),
+                            )?;
                             // An `until` reads its left operand at many
                             // positions, a `release` its right.
                             let (left, right) = (
@@ -2503,7 +3068,7 @@ mod tests {
                                     }
                                 },
                                 shape,
-                            )
+                            )?
                         }
                         BinaryTemporal::Since | BinaryTemporal::Triggered => {
                             let (guard, witness) = (
@@ -2525,7 +3090,7 @@ mod tests {
                             self.add(Node::Past {
                                 tracker,
                                 positive: value,
-                            })
+                            })?
                         }
                     }
                 }
@@ -2538,7 +3103,7 @@ mod tests {
             &mut self,
             id: FormulaNodeId,
             deep: bool,
-        ) -> Result<PastExpr, AutomatonError> {
+        ) -> Result<PastExpr, TimedClaimError> {
             let form = self.form(id)?.clone();
             Ok(match form {
                 FormulaNode::Constant(value) => PastExpr::Const(value),
@@ -2546,7 +3111,8 @@ mod tests {
                 FormulaNode::Aggregate => {
                     return Err(AutomatonError::Invariant {
                         invariant: "timed-claim-no-aggregate",
-                    })
+                    }
+                    .into())
                 }
                 FormulaNode::Not(inner) => {
                     PastExpr::Not(Box::new(self.past_recursive(inner, deep)?))
@@ -2568,7 +3134,7 @@ mod tests {
                     interval,
                     operand,
                 } => {
-                    let window = window(interval.as_ref())?;
+                    let window = window_funded(interval.as_ref(), Funding::ordinary())?;
                     match operator {
                         UnaryTemporal::Once | UnaryTemporal::Historically => {
                             let witness = self.past_recursive(operand, deep)?;
@@ -2589,7 +3155,7 @@ mod tests {
                             }
                         }
                         UnaryTemporal::Eventually | UnaryTemporal::Always => {
-                            return Err(AutomatonError::PastOverFuture)
+                            return Err(AutomatonError::PastOverFuture.into())
                         }
                     }
                 }
@@ -2599,7 +3165,7 @@ mod tests {
                     left,
                     right,
                 } => {
-                    let window = window(interval.as_ref())?;
+                    let window = window_funded(interval.as_ref(), Funding::ordinary())?;
                     match operator {
                         BinaryTemporal::Since | BinaryTemporal::Triggered => {
                             let (guard, witness) = (
@@ -2618,7 +3184,7 @@ mod tests {
                             }
                         }
                         BinaryTemporal::Until | BinaryTemporal::Release => {
-                            return Err(AutomatonError::PastOverFuture)
+                            return Err(AutomatonError::PastOverFuture.into())
                         }
                     }
                 }
@@ -2692,9 +3258,10 @@ mod tests {
         RepeatedPunctualInterval,
     }
 
-    fn lowering(formula: &CheckedFormula) -> Lowering<'_> {
+    fn lowering(formula: &CheckedFormula) -> Lowering<'_, 'static, 'static> {
         Lowering {
             formula,
+            funding: Funding::ordinary(),
             atoms: formula
                 .nodes()
                 .iter()
@@ -2704,12 +3271,13 @@ mod tests {
                 .collect(),
             nodes: Vec::new(),
             index: BTreeMap::new(),
+            metered_index: Vec::new(),
             trackers: Vec::new(),
-            shapes: BTreeMap::new(),
+            shapes: Vec::new(),
         }
     }
 
-    fn built(lowering: &Lowering<'_>) -> String {
+    fn built(lowering: &Lowering<'_, '_, '_>) -> String {
         format!(
             "{:?} {:?} {:?} {:?}",
             lowering.nodes, lowering.index, lowering.trackers, lowering.shapes
