@@ -80,12 +80,12 @@ fn cases() -> Vec<(&'static str, String, &'static str)> {
             witness(format!(
                 r#"{{"kind":"record","declaration":{ID},"fields":[{{"name":@,"slot":{{"kind":"absent"}}}}]}}"#
             )),
-            at_value,
+            "/source/assignments/0/value/fields/0/name",
         ),
         (
             "source",
             witness(r#"{"kind":"sequence","elements":[{"kind":"boolean","value":@}]}"#.into()),
-            at_value,
+            "/source/assignments/0/value/elements/0",
         ),
         (
             "source",

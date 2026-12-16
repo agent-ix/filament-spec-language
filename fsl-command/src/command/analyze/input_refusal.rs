@@ -2,6 +2,8 @@
 //! Original admitted-input failures retain their command catalog and bound.
 
 use super::*;
+use fsl_analyze::analyze::document::PendingFamily;
+use fsl_package::UnreadModelForm;
 use ix_trace_rs::implements;
 
 #[implements("FR-620-AC-21")]
@@ -32,12 +34,19 @@ pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &
             pointer: None,
             message: refusal.to_string(),
         },
-        PackageRunError::Pending(pending) => RunCause::AnalyzeNotYetImplemented {
-            member: "package",
-            detail: pending.detail(),
-            locus: pending.locus(),
-            item: pending.item.map(Box::new),
-        },
+        PackageRunError::Pending(pending) => {
+            if let PendingFamily::ModelForm(form) = pending.family {
+                if let Some(refusal) = missing_model_identities(form) {
+                    return refusal;
+                }
+            }
+            RunCause::AnalyzeNotYetImplemented {
+                member: "package",
+                detail: pending.detail(),
+                locus: pending.locus(),
+                item: pending.item.map(Box::new),
+            }
+        }
         PackageRunError::Document(error) => document_cause(error),
         PackageRunError::Composition { node, refusal } => {
             package_composition_cause(&node, &refusal)
@@ -204,12 +213,13 @@ pub(in crate::command) fn package_input_refusal(
                 message,
             }
         }
-        PendingPackageForm::Form { form, node: _ } => RunCause::AnalyzeNotYetImplemented {
-            member: "package",
-            item: None,
-            detail: format!(": the {} form has no package form yet", form.name()),
-            locus: None,
-        },
+        PendingPackageForm::Form { form, .. } => missing_model_identities(form)
+            .unwrap_or_else(|| RunCause::AnalyzeNotYetImplemented {
+                member: "package",
+                item: None,
+                detail: format!(": the {} form has no package form yet", form.name()),
+                locus: None,
+            }),
         PendingPackageForm::MultipleTimedPreconditions { node, count } => {
             RunCause::AnalyzeAmbiguousTimedPrecondition { node, count }
         }
@@ -228,18 +238,51 @@ pub(in crate::command) fn package_input_refusal(
     }
 }
 
+/// Enumeration and variant readers require joined rows from the handoff.
+#[implements("FR-1039-AC-23")]
+fn missing_model_identities(form: UnreadModelForm) -> Option<RunCause> {
+    match form {
+        UnreadModelForm::Enumeration | UnreadModelForm::Variant => Some(RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::InvalidPackage,
+            cause: Some("missing-file".to_owned()),
+            pointer: Some("/request/package".to_owned()),
+            message: format!(
+                "required evidence from identities.json is missing for the {} form. \
+                 Select the complete checked handoff with package.directory.",
+                form.name(),
+            ),
+        }),
+        UnreadModelForm::State
+        | UnreadModelForm::TimedModel
+        | UnreadModelForm::TimedGuardFamilies
+        | UnreadModelForm::Hybrid
+        | UnreadModelForm::SourceObject => None,
+    }
+}
+
 /// Preserve the original native first stop through the shared input boundary.
 #[implements("FR-940-AC-67", "FR-940-AC-76")]
+#[implements("FR-753-AC-11")]
 pub(in crate::command) fn preparation_cause(
     failure: fsl_package::input_preparation::InputPreparationFailure,
 ) -> RunCause {
+    use filament_contract_model::CheckedTraversalBudgetError;
+    use fsl_package::input_preparation::InputPreparationStop;
+
     let (code, cause) = failure.catalog();
     let message = match failure.limit() {
         Some(limit) => format!(
             "stage_limit_exceeded: {}: {limit:?}; {failure:?}",
             limit.setting()
         ),
-        None => failure.to_string(),
+        None => match failure.stop() {
+            Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+                paid,
+                locus,
+                ..
+            })) => format!("{failure}; paid: {paid:?}, locus: {locus:?}"),
+            _ => failure.to_string(),
+        },
     };
     RunCause::AnalyzePackage {
         code,
