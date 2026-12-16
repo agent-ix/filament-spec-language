@@ -153,6 +153,7 @@ pub(crate) fn admits(clause: &CheckedTemporalClause, timed: bool) -> bool {
 }
 
 /// Check the tick fragment before any initial state reaches a policy word.
+#[implements("FR-1012-AC-21", "FR-1012-AC-23")]
 pub(in crate::certificate) fn validate_ticks(
     clause: &CheckedTemporalClause,
     meter: &mut Meter,

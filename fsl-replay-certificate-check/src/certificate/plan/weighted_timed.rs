@@ -260,6 +260,7 @@ impl Cell {
 }
 
 impl Timing {
+    #[implements("FR-1012-AC-18", "FR-1012-AC-24")]
     pub(super) fn goal_regions(
         &self,
         system: &ModelSystem<'_>,
