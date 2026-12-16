@@ -4623,9 +4623,12 @@ fn policy_diamond_world(formula: &str, unit_contracts: bool) -> World {
 /// Inline requires disable operations before their states, and inline ensures
 /// admit only their exact post-states, independently of the synthesis goal.
 #[test]
+#[trace("FR-1012-AC-19", "FR-262-AC-14")]
 fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
+    use filament_exact::{ChargePoint, LimitKind};
+    use fsl_eval::automaton::PolicyStateError;
     use fsl_eval::simulation::model::{
-        NativeCandidateControl as Control, NativeCandidateEvent as Event,
+        NativeCandidateControl as Control, NativeCandidateEvent as Event, NativeCandidateVisit,
     };
     let world = policy_diamond_world("always holds(c.number >= 0)", false);
     let system = world_system(&world);
@@ -4690,22 +4693,49 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
         assert_eq!(disabled, expected_disabled, "pre-state {before}");
     }
     assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
-    // The imported-contract relation retains the native request's budget
-    // and cancellation stops, rather than reporting an empty relation.
+    let start = system.try_initial().unwrap().remove(0);
+    // Invocation identity is funded before the operation callback.
+    system.begin_plan_replay(UNLIMITED);
+    let mut at_operation = None;
+    let visited = system
+        .visit_plan_candidates(&start, &order, None, &mut |event| {
+            assert!(matches!(event, Event::Begin(_)));
+            at_operation = Some(system.evaluation_meter().consumed(LimitKind::WorkUnits));
+            Control::Stop
+        })
+        .unwrap();
+    assert_eq!(visited, NativeCandidateVisit::Stopped);
+    let at_operation = at_operation.expect("the first admitted operation was reached");
+    assert!(at_operation > 0);
     system.share_evaluation_meter(ScalarLimits {
         work_units: 0,
         ..UNLIMITED
     });
     let stopped = system
-        .visit_plan_candidates(
-            &system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")[0],
-            &order,
-            None,
-            &mut |_| Control::Continue,
-        )
+        .visit_plan_candidates(&start, &order, None, &mut |_| panic!("identity stopped first"))
         .unwrap_err();
+    let NativeCandidateError::Identity(PolicyStateError::Accounting(identity)) = stopped else {
+        panic!("expected the original candidate identity stop: {stopped:?}");
+    };
+    assert_eq!(identity.limit_kind, LimitKind::WorkUnits);
+    assert_eq!(identity.limit, 0);
+    assert_eq!(identity.consumed, 0);
+    assert_eq!(identity.next_charge, Integer::from(75_u64));
+    assert_eq!(identity.charge_point, ChargePoint::ModelCandidate);
+
+    system.share_evaluation_meter(ScalarLimits {
+        work_units: at_operation,
+        ..UNLIMITED
+    });
+    let mut began = false;
+    let stopped = system
+        .visit_plan_candidates(&start, &order, None, &mut |event| {
+            assert!(matches!(event, Event::Begin(_)));
+            began = true;
+            Control::Continue
+        })
+        .unwrap_err();
+    assert!(began);
     let NativeCandidateError::Expansion(stopped) = stopped else {
         panic!("expected the original expansion stop: {stopped:?}");
     };
@@ -4715,20 +4745,16 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
             filament_exact::LimitKind::WorkUnits
         ))
     );
+    assert_eq!(system.evaluation_meter().consumed(LimitKind::WorkUnits), at_operation);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         system.begin_plan_replay(UNLIMITED);
         let cancel = Cancel::new();
-        system.cancel_plan_with(&cancel);
-        cancel.cancel(cause);
         let stopped = system
-            .visit_plan_candidates(
-                &system
-                    .try_initial()
-                    .expect("the fixture native initial domain constructs")[0],
-                &order,
-                Some(&cancel),
-                &mut |_| Control::Continue,
-            )
+            .visit_plan_candidates(&start, &order, Some(&cancel), &mut |event| {
+                assert!(matches!(event, Event::Begin(_)));
+                cancel.cancel(cause);
+                Control::Continue
+            })
             .unwrap_err();
         let NativeCandidateError::Expansion(stopped) = stopped else {
             panic!("expected the original cancellation stop: {stopped:?}");
