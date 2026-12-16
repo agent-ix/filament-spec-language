@@ -1395,16 +1395,17 @@ fn digital_closed_refusal(timed: &TimedSystem<'_, '_>) -> Option<Refusal> {
     let locus = fsl_replay::digital_closed_constraint(timed)?;
     let mut detail = serde_json::Map::new();
     match locus {
-        fsl_semantics::check::TimedSite::Source(span) => {
-            detail.insert(
-                "strict_constraint".to_owned(),
-                serde_json::json!({"start": span.start, "end": span.end}),
-            );
-        }
         fsl_semantics::check::TimedSite::PackageOrigin(node) => {
             detail.insert(
                 "strict_constraint".to_owned(),
                 serde_json::json!({"package_node": node.to_string()}),
+            );
+        }
+        source => {
+            let span = source.source_span()?;
+            detail.insert(
+                "strict_constraint".to_owned(),
+                serde_json::json!({"start": span.start, "end": span.end}),
             );
         }
     }
