@@ -5357,7 +5357,7 @@ impl<'a> ModelSystem<'a> {
     /// FR-190 bounded roots, retaining each declared value type rather than
     /// reducing non-enumerable domains to the requires-bound marker type.
     /// Includes operation results, which are computed rather than generated.
-    pub fn generation_domains(&self) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
+    fn generation_domains(&self) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
         self.member_domains(true, 0)
     }
 
