@@ -75,17 +75,18 @@ fn record(
     case.settle(&selection, outcome, false, None, output_admission)
 }
 
-fn warnings(
+fn warning_count(
     body: &str,
     model: MemoryModelName,
     output_admission: &mut OutputAdmission,
-) -> fsl_replay::RecordWarnings {
+) -> usize {
     record(
         &Case::with_three_cells(&unit(body)),
         model,
         output_admission,
     )
-    .warnings
+    .warnings()
+    .len()
 }
 
 /// FR-226-AC-1: under `ra`, `t`'s relaxed load of `x` followed by its
@@ -134,7 +135,7 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
     assert_eq!(settled.label(), ResultLabel::Proved);
     assert_eq!(settled.basis(), SettlementBasis::ClosedScope);
     assert!(
-        matches!(settled.value, TerminalValue::Proved { .. }),
+        matches!(settled.value(), TerminalValue::Proved { .. }),
         "{:?}",
         settled.value()
     );
@@ -199,19 +200,19 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
     ];
     for (name, body) in none {
         assert!(
-            warnings(&body, Ra, &mut output_admission).is_empty(),
+            warning_count(&body, Ra, &mut output_admission) == 0,
             "{name}"
         );
     }
     // A release fence is no acquire: the shape stays.
     assert_eq!(
-        warnings(&fence("release"), Ra, &mut output_admission).len(),
+        warning_count(&fence("release"), Ra, &mut output_admission),
         1
     );
 
     for model in [Sc, Tso] {
         assert!(
-            warnings(&shape, model, &mut output_admission).is_empty(),
+            warning_count(&shape, model, &mut output_admission) == 0,
             "{model:?}"
         );
     }
@@ -292,7 +293,7 @@ fn the_shapes_follow_every_path_through_a_branch() {
     ];
     for (name, body, expected) in cases {
         assert_eq!(
-            warnings(&body, Ra, &mut output_admission).len(),
+            warning_count(&body, Ra, &mut output_admission),
             expected,
             "{name}"
         );
@@ -340,7 +341,7 @@ fn a_pre_check_that_cannot_classify_the_subject_fails_the_item() {
         &mut output_admission,
     );
     assert!(matches!(
-        settled.value,
+        settled.value(),
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
     ));
     let failed = case.settle_naming(
@@ -373,8 +374,8 @@ fn a_repeat_body_runs_at_most_its_maximum() {
             "repeat L by w visible () max {max} while {{ true }} sequence B {{ {body} }} exhausted sequence O {{ }}"
         )
     };
-    assert!(warnings(&repeated(1), Ra, &mut output_admission).is_empty());
-    assert_eq!(warnings(&repeated(2), Ra, &mut output_admission).len(), 1);
+    assert_eq!(warning_count(&repeated(1), Ra, &mut output_admission), 0);
+    assert_eq!(warning_count(&repeated(2), Ra, &mut output_admission), 1);
 }
 
 /// The terminal record and JSON preserve the producer's exact warning
@@ -813,7 +814,7 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
         &mut output_admission,
     );
     assert!(matches!(
-        inconclusive.value,
+        inconclusive.value(),
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
     ));
     assert_eq!(inconclusive.basis(), SettlementBasis::Unsettled);

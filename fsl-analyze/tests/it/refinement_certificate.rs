@@ -1086,7 +1086,7 @@ fn an_accepted_certificate_settles_certified() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified
@@ -1126,11 +1126,11 @@ fn a_rejected_certificate_settles_inconclusive() {
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-        record.value
+        record.value()
     else {
-        panic!("expected certificate rejection: {:?}", record.value);
+        panic!("expected certificate rejection: {:?}", record.value());
     };
-    assert_eq!(rule, CertificateRule::PostDiffers);
+    assert_eq!(*rule, CertificateRule::PostDiffers);
     assert!(matches!(
         at.as_locus(),
         CertificateLocus::SimulationStep {
@@ -1174,7 +1174,7 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        stopped.value,
+        stopped.value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxTransitions,
             value: 1,
@@ -1195,7 +1195,7 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        stale.value,
+        stale.value(),
         TerminalValue::Inconclusive(InconclusiveCause::StaleDependency {
             requested: StaleIdentity::Refinement(requested),
             recompiled: StaleIdentity::Refinement(recompiled),
@@ -1459,7 +1459,7 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
 }

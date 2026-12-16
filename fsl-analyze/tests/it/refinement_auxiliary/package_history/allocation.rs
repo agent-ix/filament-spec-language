@@ -90,7 +90,7 @@ fn assert_route(
         .expect("the analyze safety result settles");
     assert_eq!(record.label(), ResultLabel::Inconclusive);
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::MappingUndetermined)
     ));
     assert!(record.counterexample().is_none());

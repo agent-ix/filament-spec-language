@@ -329,9 +329,11 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
-    settle_refinement_safety(outcome.safety, &replay_request, &mut output_admission)
-        .expect("the fixture native construction succeeds")
-        .value
+    let record = settle_refinement_safety(outcome.safety, &replay_request, &mut output_admission)
+        .expect("the fixture native construction succeeds");
+    fsl_replay::model_terminal(record, fsl_replay::RequestIndex::new(0), fsl_replay::BackendId::new("en-1"))
+        .expect("the actual original model record retains its terminal value")
+        .into_value()
 }
 
 /// A stand-in for CG's SMT backend (ADR-018 EN-2, EN-3), registered from a

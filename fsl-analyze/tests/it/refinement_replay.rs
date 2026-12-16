@@ -384,7 +384,7 @@ fn a_violated_half_settles_refuted_once_it_replays() {
     let outcome = check(&subject);
     let record = settle(&subject, outcome);
     assert!(matches!(record.value(), TerminalValue::Refuted));
-    let Some(counterexample) = record.counterexample else {
+    let Some(counterexample) = record.into_counterexample() else {
         panic!("a refutation carries its counterexample");
     };
     assert!(matches!(
@@ -1885,7 +1885,7 @@ fn an_undefined_abstract_guard_under_an_any_row_replays_and_settles_refuted() {
         "{settlement:?}"
     );
     assert!(matches!(
-        settle(&subject, outcome).value,
+        settle(&subject, outcome).value(),
         TerminalValue::Refuted
     ));
 }
