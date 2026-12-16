@@ -552,12 +552,12 @@ const FILTER_WRITE: &str = "self.ts = filter(e in pre(self.ts): e.n > 0)";
 
 fn filter_body() -> String {
     only(
-        &["work"],
+        &["reply", "work"],
         &format!(
-            "pre Original using v on M::Call::work {{ size(self.ts) >= 3 and \
-                 size(self.ts[0].ys) = 0 and size(self.ts[1].ys) = 2 and size(self.ts[2].ys) = 1 }}\n\
-             post Filter using v on M::Call::work {{ {FILTER_WRITE} }}\n\
-             post Exact using v on M::Call::work {{ size(self.ts) >= 2 and \
+            "pre Before using v on M::Call::reply {{ self.x <= 1 ms and size(self.ts) >= 3 and \
+                 size(self.ts[0].ys) = 0 }}\n\
+             post Filter using v on M::Call::reply {{ {FILTER_WRITE} }}\n\
+             pre After using v on M::Call::work {{ self.x <= 1 ms and size(self.ts) >= 2 and \
                  size(self.ts) = 2 and size(self.ts[0].ys) = 2 and size(self.ts[1].ys) = 1 }}"
         ),
     )
@@ -565,13 +565,13 @@ fn filter_body() -> String {
 
 fn filter_document() -> Vec<u8> {
     let mut document: Json = serde_json::from_slice(&nested_document()).unwrap();
-    let work = document["types"][1]["operations"]
+    let reply = document["types"][1]["operations"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|operation| operation["name"] == "work")
+        .find(|operation| operation["name"] == "reply")
         .unwrap();
-    work["frame"]["modifies"] = json!([ident("Call/ts")]);
+    reply["frame"]["modifies"] = json!([ident("Call/ts")]);
     document.to_string().into_bytes()
 }
 
@@ -619,15 +619,23 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
         .expect("the original caller funds the Source filter")
         .expect("the Source filter expansion completes");
     let [step] = expansion.steps.as_slice() else {
-        panic!("the exact Source postcondition admits one step: {expansion:?}");
+        panic!("the initial Source shape admits only the filter step: {expansion:?}");
     };
-    assert_operation(step, "work");
+    assert_operation(step, "reply");
     assert_eq!(
         model_key(&system, step.post(), &mut budget, &cancel),
         canonical(&expected)
     );
     assert_eq!(timed.live_clocks(state.discrete()), 12);
     assert_eq!(timed.live_clocks(step.post()), 10);
+    let after = timed
+        .guarded_expansion_with_budget(step.post(), IdentityLimits::default(), &mut budget, &cancel)
+        .unwrap()
+        .unwrap();
+    let [work] = after.steps.as_slice() else {
+        panic!("only work reads the two retained successor shapes: {after:?}");
+    };
+    assert_operation(work, "work");
 }
 
 #[test]
@@ -729,7 +737,23 @@ fn clock_size_reads_the_frame_granted_successor_on_both_routes() {
 #[trace("FR-226-AC-13", "FSpec-FR-772-AC-4")]
 fn clock_size_spends_the_original_meter_at_the_shape_lookup() {
     use filament_exact::ChargeAdmission;
-    let world = flat_collection_world(false);
+    let world = world_holding(
+        ungranted(
+            cells_document(
+                vec![],
+                vec![("q", CLOCK.to_owned(), Some(shape(Some(2), true, false)))],
+                &[],
+                &[],
+            ),
+            &["phase", "inflight", "late", "x"],
+        ),
+        "",
+        &only(
+            &["work"],
+            "pre ReadSlots using v on M::Call::work { self.x <= 1 ms and size(self.q) = 1 }",
+        ),
+        json!({"t": timer(0, None)}),
+    );
     with_routes(&world, true, |system, budget, cancel| {
         let timed = checked_subject(system);
         let initial = timed

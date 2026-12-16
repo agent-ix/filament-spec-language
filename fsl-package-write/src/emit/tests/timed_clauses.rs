@@ -1218,22 +1218,34 @@ fn slot_presence_map_document() -> Vec<u8> {
 #[trace("FSpec-FR-772-AC-4")]
 fn clock_map_slots_admit_unary_size() {
     let document = slot_presence_map_document();
-    let (_, checked) = checked(
-        &document,
-        "pre Count using v on Config::ConfigVersion::attemptUpdate { size(self.q) = 1 }\n",
-    );
-    let emission = emit_checked(&CheckedPackage::link(checked.expect("unary map size checks")))
-        .expect("map size emits");
-    let wire = wire(&emission);
-    let size = nodes(&wire).iter().find(|node| {
-        node["body"]["operation"]["identity"] == "filament.op.collection.size"
-    }).expect("ordinary collection size");
-    let [operand] = size["body"]["arguments"].as_array().unwrap().as_slice() else {
-        panic!("unary size");
-    };
-    let slots = target(&wire, operand);
-    assert_eq!(slots["body"]["operation"]["identity"], "filament.op.option.slots");
-    read_presence_package(&document, emission.package().bytes(), &wire).unwrap();
+    for size in ["size(self.q)", "size<Cardinality>(self.q)"] {
+        let (_, checked) = checked(&document, &format!(
+            "type Cardinality = Int[0, 2];\n\
+             pre Count using v on Config::ConfigVersion::attemptUpdate {{ {size} = 1 }}\n"
+        ));
+        let emission = emit_checked(&CheckedPackage::link(checked.expect("unary map size checks")))
+            .expect("map size emits");
+        let wire = wire(&emission);
+        let application = nodes(&wire).iter().find(|node| {
+            node["body"]["operation"]["identity"] == "filament.op.collection.size"
+        }).expect("ordinary collection size");
+        let [operand] = application["body"]["arguments"].as_array().unwrap().as_slice() else {
+            panic!("unary size");
+        };
+        let slots = target(&wire, operand);
+        assert_eq!(slots["body"]["operation"]["identity"], "filament.op.option.slots");
+        let result_type = &application["body"]["result_type"];
+        assert_eq!(application["body"]["operation"]["member"]["kind"], "type_argument");
+        assert_eq!(&application["body"]["operation"]["member"]["declaration"], result_type);
+        if size.starts_with("size<") {
+            let narrowing = nodes(&wire).iter().find(|node| {
+                node["body"]["operation"]["identity"] == "filament.op.numeric.narrow"
+                    && node["body"]["arguments"][0]["target"] == application["node_id"]
+            }).expect("the explicit Integer range converts the size result");
+            assert_ne!(&narrowing["body"]["result_type"], result_type);
+        }
+        read_presence_package(&document, emission.package().bytes(), &wire).unwrap();
+    }
 }
 
 #[test]
