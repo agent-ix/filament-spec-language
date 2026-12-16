@@ -339,6 +339,7 @@ fn a_strict_package_plan_keeps_the_original_operation_identity_refusal() {
     assert_eq!(original["bound"], "512", "{legacy}");
     assert_eq!(original["site"], json!({"type":"operation"}), "{legacy}");
     assert!(original["actual"].as_str().unwrap().parse::<u64>().unwrap() > 512, "{legacy}");
-    let outcome = fsl_command::outcome_format::outcome_document_value(&denial.outcome_document()).unwrap();
+    let bytes = fsl_command::outcome_format::outcome_document_bytes(&denial.outcome_document()).unwrap();
+    let outcome: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(outcome["diagnostics"][0]["details"], *original, "{outcome}");
 }
