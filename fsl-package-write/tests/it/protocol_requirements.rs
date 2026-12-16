@@ -17,13 +17,14 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const MODEL: &[u8] = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
-const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\nmodel M = \"acme/orders\";\n";
+const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n";
+const MODEL_SELECTION: &str = "model M = \"acme/orders\";\n";
 const TEMPORAL: &str = "profile inf = \"filament.temporal.infinite-trace/v1\";\n";
 const CARRIER: &str = "protocol_requirement_occurrences";
 
 fn checked(name: &str, order: [usize; 3]) -> CheckedPackage {
     let predicate = format!(
-        "{HEADER}{TEMPORAL}profile v = \"filament.value.complete/v1\";\n\
+        "{HEADER}{TEMPORAL}profile v = \"filament.value.complete/v1\";\n{MODEL_SELECTION}\
          predicate Positive using v(amount: Boolean): Boolean {{ amount }}\n\
          temporal Earlier using inf over (view: M::Widget) clock \"model-steps\" \
          on origin {{ always holds(Positive(true)) }}\n"
@@ -34,7 +35,11 @@ fn checked(name: &str, order: [usize; 3]) -> CheckedPackage {
          on each (started: M::Widget) when (Positive(true)) {{ always holds(Positive(true)) }}\n"
         )
     };
-    let claims = format!("{HEADER}{TEMPORAL}{}{}", temporal("Due"), temporal("Twin"));
+    let claims = format!(
+        "{HEADER}{TEMPORAL}{MODEL_SELECTION}{}{}",
+        temporal("Due"),
+        temporal("Twin")
+    );
     let protocol = |name, requirements| {
         format!(
         "protocol {name} using p over (view: M::Widget) on origin {{\n\
@@ -44,7 +49,7 @@ fn checked(name: &str, order: [usize; 3]) -> CheckedPackage {
     )
     };
     let controls = format!(
-        "{HEADER}profile p = \"filament.protocol.finite-global/v1\";\n{}{}",
+        "{HEADER}profile p = \"filament.protocol.finite-global/v1\";\n{MODEL_SELECTION}{}{}",
         protocol(
             "Flow",
             "requires temporal Due;\nrequires temporal Due;\nrequires temporal Twin;"
