@@ -139,6 +139,28 @@ fn an_explicit_work_bound_stops_the_open_upper_rover_producer() {
     }
 }
 
+/// An expired request cannot certify or replay either open-upper claim.
+#[trace("FR-620-AC-6", "FR-239-AC-9")]
+#[test]
+fn an_expired_request_deadline_stops_open_upper_rover_analysis() {
+    let ws = Workspace::new("open-upper-rover-deadline");
+    rover(&ws);
+    let mut source = request_members(Some(json!([{"claim": "StopsAfter200ms"}])));
+    source["deadline_ms"] = json!(0);
+    let (package, _) = package_selection(&ws, &source);
+    for selection in [source, package] {
+        let run = analyze(&request(&ws, selection));
+        let item = run.item(0);
+        assert_eq!(run.exit, 22, "{}", run.document());
+        assert_eq!(label(&item), "incomplete", "{item}");
+        assert_eq!(
+            item["record"]["cause"],
+            json!({"kind": "cancelled", "source": "deadline"}),
+            "{item}"
+        );
+    }
+}
+
 /// An older dense product used one model-time unit for the observer.
 /// Its certificate still checks under the same rule that accepts 200 ms.
 #[trace("FR-245-AC-2", "FR-1034-AC-3")]
