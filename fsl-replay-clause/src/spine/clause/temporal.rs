@@ -21,7 +21,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::temporal::{
     evaluate_observed_decisive, DecisiveAtom, DecisiveSearch, DecisiveStop, FirstUndefined,
     HoldsStop, ObservedPositions, ProgressedRefusal, TemporalOutcome, TemporalOutcomeView,
-    TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause,
+    TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause,
     UndefinedEvaluation,
 };
 use fsl_foundation::diagnostic::Code;
@@ -1623,9 +1623,15 @@ pub(crate) fn with_subject_counterexample(
         _ => false,
     };
     if needs {
-        match counterexample(node.clause(), trace, &report.disposition, first_undefined) {
-            Some(built) => report.counterexample = Some(built.into()),
-            None => {
+        let verdict = match &report.disposition {
+            ClauseDisposition::Temporal(verdict) => Some(verdict),
+            _ => None,
+        };
+        match fsl_replay_engine::observed_counterexample::with_observed_counterexample(
+            node.clause(), trace, verdict, first_undefined,
+        ) {
+            Ok(Some(built)) => report.counterexample = Some(built.into()),
+            Ok(None) => {
                 report.disposition = ClauseDisposition::EvaluateFault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "temporal",
@@ -1633,6 +1639,7 @@ pub(crate) fn with_subject_counterexample(
                     ),
                 );
             }
+            Err(fault) => report.disposition = ClauseDisposition::EvaluateFault(fault),
         }
     }
 }
