@@ -34,13 +34,11 @@ pub use timed_window::{
 };
 
 pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, StepPolicy};
-pub(crate) use policy_native::{copy_policy_integer, policy_number};
-
 pub use policy_native::{
-    append_policy_stamp, append_policy_state, copy_policy_delay, copy_policy_stamps,
+    append_policy_stamp, append_policy_state, copy_policy_delay, copy_policy_integer, copy_policy_stamps,
     copy_policy_trace, fund_plan_matrix, grow_policy_storage, plan_clause_clock_bounds, plan_clock_bound, plan_clock_grid, plan_clock_ratio,
     retain_complete_plan_actions,
     plan_stamps, policy_plan_tail_diverges, policy_states_equal, policy_tick_duration,
-    policy_timed_initial, policy_timed_trace, retain_policy_trace, subtract_policy_times,
+    policy_number, policy_timed_initial, policy_timed_trace, retain_policy_trace, subtract_policy_times,
     PolicyTraceIndex,
 };

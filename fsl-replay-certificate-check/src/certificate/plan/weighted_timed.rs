@@ -3,7 +3,7 @@
 
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_eval::automaton::joint_clock::{
-    partition_goal_comparisons, read_clocked_word, JointClockZone,
+    read_clocked_word, JointClockZone,
 };
 use fsl_eval::automaton::{
     copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_grid, policy_states_equal,
@@ -170,9 +170,9 @@ impl Timing {
         let mut schedules = Vec::new();
         let mut rows = claimed.iter();
         let mut matches = true;
-        partition_goal_comparisons(&mut owner, zone, cut, &self.goals, |owner, phase| {
+        for phase in owner.goal_cells(zone, &self.goals)? {
             read_clocked_word(
-                owner,
+                &mut owner,
                 phase,
                 cut,
                 self.expiry,
@@ -189,8 +189,8 @@ impl Timing {
                     }
                     Ok(())
                 },
-            )
-        })?;
+            )?;
+        }
         Ok((matches && rows.next().is_none()).then_some(schedules))
     }
 }

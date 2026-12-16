@@ -46,8 +46,11 @@ pub fn copy_policy_delay(
 
 /// Apply existing Exact numeric work and storage events to the current
 /// policy's scalar allowance, preserving the first native refusal.
+///
+/// # Errors
+/// The exact numeric allocation, capacity or original scalar stop.
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
-pub(crate) fn policy_number<T>(
+pub fn policy_number<T>(
     system: &ModelSystem<'_>,
     calculate: impl FnOnce(&mut dyn FnMut(
         filament_exact::ValueFundingRequest,
@@ -99,8 +102,11 @@ pub fn retain_complete_plan_actions(
 }
 
 /// Copy an exact integer factor into its rational representation.
+///
+/// # Errors
+/// The original scalar or native copy stop.
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
-pub(crate) fn copy_policy_integer(
+pub fn copy_policy_integer(
     system: &ModelSystem<'_>,
     value: &Integer,
 ) -> Result<Rational, PolicyStateError> {

@@ -3,7 +3,7 @@
 
 use filament_exact::{Cancel, Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::automaton::joint_clock::{partition_goal_comparisons, read_clocked_word, JointClockZone};
+use fsl_eval::automaton::joint_clock::{read_clocked_word, JointClockZone};
 use fsl_eval::automaton::{
     fund_plan_matrix, grow_policy_storage, plan_clock_bound, plan_clock_grid, policy_states_equal,
     policy_timed_initial, AutomatonError, Letter, PolicyStateError, TimedClaim,
@@ -24,6 +24,54 @@ pub(super) struct PlanZones<'s, 'a> {
 }
 
 impl PlanZones<'_, '_> {
+    /// Partition this checker-owned cell at every independently derived cut.
+    #[implements("FR-1012-AC-18", "FSpec-FR-808-AC-2")]
+    pub(super) fn goal_cells(
+        &mut self,
+        root: Zone<Integer>,
+        goals: &[(bool, Rational)],
+    ) -> Result<Vec<Zone<Integer>>, PlanRegionFailure> {
+        let mut phases = Vec::new();
+        self.reserve(&mut phases, 1)?;
+        phases.push(root);
+        for (step, cut) in goals {
+            if *step {
+                for position in 1..=self.cut {
+                    phases = self.split_goal_cut(phases, position, position - 1, cut)?;
+                }
+            } else {
+                phases = self.split_goal_cut(phases, self.cut, 0, cut)?;
+            }
+        }
+        Ok(phases)
+    }
+
+    #[implements("FR-1012-AC-18", "FSpec-FR-808-AC-2")]
+    fn split_goal_cut(
+        &mut self,
+        phases: Vec<Zone<Integer>>,
+        position: usize,
+        start: usize,
+        cut: &Rational,
+    ) -> Result<Vec<Zone<Integer>>, PlanRegionFailure> {
+        let mut result = Vec::new();
+        for phase in phases {
+            self.visit()?;
+            // The wire visits the equality cell before the two strict sides.
+            let equal = match self.intersect(&phase, position, start, cut, false, false)? {
+                Some(upper) => self.intersect(&upper, position, start, cut, true, false)?,
+                None => None,
+            };
+            let below = self.intersect(&phase, position, start, cut, false, true)?;
+            let above = self.intersect(&phase, position, start, cut, true, true)?;
+            for cell in [equal, below, above].into_iter().flatten() {
+                self.reserve(&mut result, 1)?;
+                result.push(cell);
+            }
+        }
+        Ok(result)
+    }
+
     pub(super) fn universe(&mut self) -> Result<Zone<Integer>, PlanRegionFailure> {
         let dim = self.cut.checked_add(1).ok_or_else(capacity)?;
         let zone = fund_plan_matrix(self.system, |admission, cancel| {
@@ -307,11 +355,10 @@ pub(super) fn native_regions<'a, 'state>(
         &mut owner,
         root,
         |owner, zone, _| {
-            partition_goal_comparisons(owner, zone, cut, goals, |owner, cell| {
-                owner.reserve(&mut phases, 1)?;
-                phases.push(cell);
-                Ok(())
-            })
+            let cells = owner.goal_cells(zone, goals)?;
+            owner.reserve(&mut phases, cells.len())?;
+            phases.extend(cells);
+            Ok(())
         },
     )?;
     Ok((!phases.is_empty()).then_some(Regions {

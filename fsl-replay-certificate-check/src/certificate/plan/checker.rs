@@ -362,7 +362,10 @@ pub fn check_plan_certificate(
         policies,
         scalar_limits,
     )
-    .map_err(|error| native_failure(PlanSearchError::CheckerInput(error.to_string())))?;
+    .map_err(|error| match error {
+        super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
+        other => native_failure(PlanSearchError::CheckerInput(other.to_string())),
+    })?;
     check_with_rules(
         &system, &mut rules, lengths, transport, budget, cancel, plan_value,
     )
@@ -475,6 +478,7 @@ fn check_package_plan<'a>(
     let mut rules = super::reader::CheckedPlanReader::in_package(
         owner, &projected, name, shape, &system, policy_sources, time,
     ).map_err(|error| match error {
+        super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
         super::reader::PlanReaderError::PackageInput(original) => {
             native_failure(PlanSearchError::PackageInput(original))
         }

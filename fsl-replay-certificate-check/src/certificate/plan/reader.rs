@@ -58,6 +58,9 @@ pub(crate) enum PlanReaderError {
     /// The checker retained the original native preparation failure.
     #[error(transparent)]
     PackageInput(Box<fsl_eval::simulation::model::PendingPackageForm>),
+    /// Independent term interpretation stopped on the original policy ledger.
+    #[error(transparent)]
+    Policy(#[from] fsl_eval::automaton::PolicyStateError),
     /// The selected package plan has an unsupported admitted form.
     #[error("package planning of {0} is not supported")]
     PackageUnsupported(String),
@@ -157,6 +160,7 @@ pub(crate) struct CheckedPlanReader<
     direction: Direction,
     goal_reads_final_attributes: bool,
     goal_reads_time: bool,
+    elapsed_minimum: bool,
     objective_reads_final_attributes: bool,
     objective_reads_probability: bool,
     /// The temporal clauses the plan must satisfy, in the request's order
@@ -476,28 +480,18 @@ impl<'a> CheckedPlanReader<'a> {
         let goal = synthesis.satisfies().root();
         let goal_reads_time = plan_nodes::reads_field(goal, shape.plan(), "elapsed")
             || plan_nodes::reads_field(goal, shape.step(), "delay");
-        if native_time_source.is_some_and(|source| {
+        let dense = native_time_source.is_some_and(|source| {
             matches!(
                 source.source(),
                 filament_checked::model::temporal::TimeSourceKind::Dense
             )
-        }) {
-            if let Some(body) = synthesis.objective() {
-                let root = body.root();
-                let reads_continuous_time = plan_nodes::reads_field(root, shape.plan(), "elapsed")
-                    || plan_nodes::reads_field(root, shape.step(), "delay");
-                if reads_continuous_time
-                    && !(direction == Direction::Minimize
-                        && plan_nodes::elapsed_objective_increases(root, shape.plan()))
-                {
-                    return Err(PlanReaderError::UnsupportedForm {
-                        form: "continuous-delay objective without an independent extremum proof"
-                            .to_owned(),
-                        location: root.location().clone(),
-                    });
-                }
-            }
-        }
+        });
+        let objective = synthesis.objective().map(CheckedBody::root);
+        let elapsed_minimum = elapsed_minimum(objective, plan, direction, dense, system)?
+            .ok_or_else(|| PlanReaderError::UnsupportedForm {
+                form: "continuous-delay objective without an independent extremum proof".to_owned(),
+                location: objective.unwrap_or(goal).location().clone(),
+            })?;
         Ok(Self {
             context: (package, scope.scope_view()),
             types,
@@ -514,6 +508,7 @@ impl<'a> CheckedPlanReader<'a> {
             direction,
             goal_reads_final_attributes,
             goal_reads_time,
+            elapsed_minimum,
             objective_reads_final_attributes,
             objective_reads_probability,
             policies: policies.into_iter().map(ClauseSource::Source).collect(),
@@ -633,14 +628,8 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
         let dense = time_source.is_some_and(|source| {
             matches!(source.source(), filament_checked::model::temporal::TimeSourceKind::Dense)
         });
-        if dense && objective.is_some_and(|node| {
-            plan_nodes::reads_field(node, shape.plan(), "elapsed")
-                || plan_nodes::reads_field(node, shape.step(), "delay")
-        }) && !(direction == Direction::Minimize && objective.is_some_and(|node| {
-            plan_nodes::elapsed_objective_increases(node, shape.plan())
-        })) {
-            return Err(unsupported("continuous-delay objective without an independent extremum proof"));
-        }
+        let elapsed_minimum = elapsed_minimum(objective, &plan, direction, dense, system)?
+            .ok_or_else(|| unsupported("continuous-delay objective without an independent extremum proof"))?;
         let timed = time_source.map(|source| {
             fsl_eval::simulation::model::TimedSystem::new(system, source.model())
                 .map(fsl_eval::simulation::model::TimedSystem::retaining_plan_predicate_stops)
@@ -669,6 +658,7 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
             direction,
             goal_reads_final_attributes,
             goal_reads_time,
+            elapsed_minimum,
             objective_reads_final_attributes,
             objective_reads_probability,
             policies,
@@ -684,6 +674,28 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
             fault: None,
         })
     }
+}
+
+#[implements("FR-1012-AC-18", "FSpec-FR-808-AC-3")]
+fn elapsed_minimum<'a, N: PlanNode<'a>>(
+    objective: Option<N>,
+    plan: &CheckedPlan,
+    direction: Direction,
+    dense: bool,
+    system: &ModelSystem<'_>,
+) -> Result<Option<bool>, PolicyStateError> {
+    let Some(node) = objective.filter(|_| dense) else {
+        return Ok(Some(false));
+    };
+    let shape = plan.shape();
+    if !plan_nodes::reads_field(node, shape.plan(), "elapsed")
+        && !plan_nodes::reads_field(node, shape.step(), "delay")
+    {
+        return Ok(Some(false));
+    }
+    Ok((direction == Direction::Minimize
+        && super::time_expression::has_elapsed_minimum(node, shape.plan(), shape.step(), system)?)
+        .then_some(true))
 }
 
 impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
@@ -724,14 +736,13 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         if !self.goal_reads_time {
             return Ok(Vec::new());
         }
-        plan_nodes::plan_time_boundaries(
+        super::time_expression::goal_cuts(
             self.synthesis.goal_node(),
             self.plan.shape().plan(),
             self.plan.shape().step(),
             self.system,
         )
-        .map_err(|original| self.policy_stop(original))?
-        .ok_or_else(|| RuleStop::NativePolicy(PolicyStateError::UnsupportedGoalComparison))
+        .map_err(|original| self.policy_stop(original))
     }
 
     /// Read the selected timed clauses' original capture environments.
@@ -2206,10 +2217,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     }
 
     fn minimizes_elapsed(&self) -> bool {
-        self.direction == Direction::Minimize
-            && self.synthesis.objective_node().is_some_and(|node| {
-                plan_nodes::elapsed_objective_increases(node, self.plan.shape().plan())
-            })
+        self.elapsed_minimum
     }
 
     #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-3")]

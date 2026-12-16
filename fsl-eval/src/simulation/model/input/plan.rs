@@ -161,7 +161,7 @@ impl PackageModelInput<'_> {
         };
         let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
         let Ok(mut budget) = original.lock() else {
-            return Err(unavailable());
+            return Err(unavailable().into());
         };
         let mut preparation = InputPreparation::new(
             Some(&mut *budget),
