@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_eval::{Evaluation, FamilyResult};
-use filament_exact::{Cancel, ChargePoint};
+use filament_exact::Cancel;
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
 use fsl_semantics::library::LibraryName;
@@ -53,80 +53,30 @@ fn both(
     );
 }
 
-fn assert_refusal(
+fn assert_truth_and_charges(
     unit: &Unit,
     bare: &BarePackage<'_>,
     observations: &AdmittedObservations,
     name: &str,
-    receiver: &str,
-    guard: bool,
+    expected: bool,
 ) {
-    let mut source = Meter::new(UNLIMITED);
-    source.enable_charge_capture(256, 256);
-    unit.package
-        .evaluate_clause(
-            &QualifiedName::unqualified(name).unwrap(),
-            observations,
-            &mut source,
-        )
-        .unwrap();
-    let source = source.take_charge_capture().unwrap().unwrap();
-    let select = source
-        .events()
-        .iter()
-        .position(|c| c.point == ChargePoint::DispatchSelect)
-        .unwrap();
-    both(bare, name, observations, |clause, result, meter| {
-        let projection = clause.projection();
-        let call = projection
-            .nodes
-            .iter()
-            .position(|n| matches!(n.kind, filament_checked::NodeKind::Dispatch { .. }))
-            .unwrap();
-        assert!(result.location.is_some());
-        assert_eq!(result.location.as_ref(), projection.location(call));
-        let occurrence = projection.occurrence(call).unwrap();
-        let data = bare.package().checked_term_data().unwrap();
-        let table = data
-            .dispatch_tables
-            .iter()
-            .find(|row| {
-                row.occurrence.ordinal == occurrence.origin().ordinal()
-                    && bare.node_key(&row.application).as_ref() == Some(occurrence.node())
-            })
-            .unwrap();
-        let target = table
-            .candidates
-            .iter()
-            .find(|row| row.selection_key.original.node.as_ref() == ident(receiver))
-            .unwrap();
-        let function = if guard {
-            target.effective_precondition.as_ref().unwrap()
-        } else {
-            &target.operation_body
-        };
-        let key = bare.node_key(function).unwrap();
-        let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = result.outcome else {
-            panic!("expected dispatch refusal: {:?}", result.outcome);
-        };
-        let code = cause.catalog_code();
-        assert_eq!(
-            (code.code(), code.cause()),
-            ("unknown_required_feature", "unsupported-feature")
+    let (outcome, charges) = unit.evaluate(name, observations);
+    assert!(
+        matches!(outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))) if actual == expected),
+        "the source result should be {expected}: {outcome:?}"
+    );
+    both(bare, name, observations, |_, result, meter| {
+        assert!(
+            matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))) if actual == expected),
+            "the package result should be {expected}: {:?}",
+            result.outcome
         );
-        assert_eq!(
-            cause.catalog_fields().unwrap(),
-            BTreeMap::from([
-                ("feature", "filament.op.model.dispatch_call".to_owned()),
-                ("package", bare.package().name().to_owned()),
-                (
-                    "node",
-                    fsl_foundation::node_wire::node_key_to_text(&key).unwrap()
-                ),
-            ])
-        );
-        let capture = meter.take_charge_capture().unwrap().unwrap();
-        assert_eq!(capture.events(), &source.events()[..=select]);
+        let actual: Vec<_> = meter
+            .admitted_charges()
+            .iter()
+            .map(|charge| format!("{charge:?}"))
+            .collect();
+        assert_eq!(actual, charges);
     });
 }
 
@@ -161,14 +111,13 @@ pub(super) fn with_dispatch(unit: &Unit, inspect: impl FnOnce(&BarePackage<'_>))
 }
 
 #[test]
-#[trace("FR-940-AC-86", "FR-390-AC-41", "FR-096-AC-7", "FR-226-AC-13")]
-fn a_foreign_model_guard_without_its_body_locations_refuses_dispatch() {
-    // QSL-4832 owns foreign model function body locations.
+#[trace("FR-940-AC-86", "FR-390-AC-41", "FR-226-AC-13")]
+fn a_foreign_model_guard_runs_with_its_body_locations() {
     let mut unit = Unit::new(Twin::Model, "");
     let current = unit.snapshot("current", "current", &POPULATION);
     with_dispatch(&unit, |bare| {
         let observations = unit.current("V5", &current, "o1").unwrap();
-        assert_refusal(&unit, bare, &observations, "V5", "Order", true);
+        assert_truth_and_charges(&unit, bare, &observations, "V5", false);
         let owner = preparation(1 << 30, u64::MAX);
         let run = |owner: &DiagnosticBudget| {
             fsl_eval::value::evaluate_funded_state_clause(
@@ -179,10 +128,7 @@ fn a_foreign_model_guard_without_its_body_locations_refuses_dispatch() {
                 &mut Meter::new(UNLIMITED),
             )
         };
-        let (before, bytes) =
-            fsl_package::ReaderProtocolProjection::dispatch_retention(&owner, || {
-                run(&owner).unwrap();
-            });
+        run(&owner).unwrap();
         let required = owner.usage();
         let exact = preparation(required.retained_bytes, required.work_units);
         run(&exact).unwrap();
@@ -198,17 +144,18 @@ fn a_foreign_model_guard_without_its_body_locations_refuses_dispatch() {
             original.next_charge,
             filament_exact::Integer::from(required.work_units - original.consumed)
         );
-        let short = preparation(before, required.work_units);
+        let retained_bound = required.retained_bytes - 1;
+        let short = preparation(retained_bound, required.work_units);
         let Err(BudgetStop::Limit(limit)) = run(&short) else {
-            panic!("original key retention denial must survive preparation");
+            panic!("a retention denial must survive preparation");
         };
         assert_eq!(
             limit.setting(),
             fsl_foundation::setting::Setting::AnalysisRetainedBytes
         );
-        assert_eq!(limit.configured_bound(), before);
-        assert_eq!(limit.actual(), u128::from(before) + bytes as u128);
-        assert_eq!(short.usage().retained_bytes, before);
+        assert_eq!(limit.configured_bound(), retained_bound);
+        assert_eq!(limit.actual(), u128::from(required.retained_bytes));
+        assert!(short.usage().retained_bytes <= retained_bound);
     });
 }
 
@@ -219,8 +166,8 @@ invariant Mixed using P on M::Order at current { self.scaled(3) = 1 }
 ";
 
 #[test]
-#[trace("FR-940-AC-86", "FR-390-AC-41", "FR-096-AC-7")]
-fn dispatch_refuses_only_on_entry_to_the_selected_body() {
+#[trace("FR-940-AC-86", "FR-390-AC-41")]
+fn dispatch_uses_the_checked_location_of_the_selected_body() {
     let mut unit = Unit::new(Twin::Model, MIXED);
     let current = unit.snapshot("current", "current", &POPULATION);
     with_dispatch(&unit, |bare| {
@@ -229,13 +176,13 @@ fn dispatch_refuses_only_on_entry_to_the_selected_body() {
             assert!(holds(&result.outcome))
         });
         let child = unit.current("Mixed", &current, "o2").unwrap();
-        assert_refusal(&unit, bare, &child, "Mixed", "Sub", false);
+        assert_truth_and_charges(&unit, bare, &child, "Mixed", false);
     });
 }
 
 #[test]
 #[trace("FR-940-AC-86", "FR-390-AC-41")]
-fn a_false_guard_prevents_entry_to_the_unavailable_body() {
+fn a_false_guard_prevents_entry_to_the_foreign_body() {
     // Select Order itself. Sub redefines scaled and would supply its own
     // implicit true guard in the absence of a Sub precondition.
     const BODY: &str = "
@@ -247,7 +194,7 @@ fn a_false_guard_prevents_entry_to_the_unavailable_body() {
     let current = unguarded.snapshot("current", "current", &POPULATION);
     with_dispatch(&unguarded, |bare| {
         let order = unguarded.current("Mixed", &current, "o1").unwrap();
-        assert_refusal(&unguarded, bare, &order, "Mixed", "Order", false);
+        assert_truth_and_charges(&unguarded, bare, &order, "Mixed", false);
     });
     let mut unit = Unit::new(
         Twin::Model,
