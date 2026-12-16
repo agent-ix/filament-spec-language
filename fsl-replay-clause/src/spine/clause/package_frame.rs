@@ -100,6 +100,18 @@ pub fn run_package_frame(
     else {
         return Ok(missing());
     };
+    if request
+        .package
+        .has_direct_process_frame(
+            identity,
+            &request.operation.object,
+            &request.operation.operation,
+            &mut preparation,
+        )
+        .map_err(|failure| Box::new(PendingPackageForm::from(failure)))?
+    {
+        return Err(PackageFrameFailure::ProcessPopulation);
+    }
     let model = PackageModelInput::of_with_native_budget(
         request.package,
         request.packages,
