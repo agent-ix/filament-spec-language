@@ -11,11 +11,13 @@ use filament_semantic_value::{
     location::ExpressionOwner,
 };
 use fsl_forms::{ExprNode, ExpressionSpans, FieldInitializer, NameForm};
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 use super::super::authoring::{
-    binding_site, CandidateObservation, ResolvedDeclarationType, ScopeObservation, State, Target,
+    binding_site, CandidateObservation, HyperNamespace, ResolvedDeclarationType, ScopeObservation,
+    State, Target,
 };
 use super::super::call_target::{resolve_with_import, ResolvedTarget};
 use super::super::family::Application;
@@ -31,10 +33,16 @@ impl<'a> Typer<'a> {
         self
     }
 
+    /// Identify the authored spans of a body whose semantic lookup is ownerless.
+    pub(crate) fn with_authoring_source(mut self, source: Option<&'a RawSourceRef>) -> Self {
+        self.authoring_source = source.filter(|_| self.scope.authoring.is_some());
+        self
+    }
+
     fn authoring(&self) -> Option<&AuthoringObservation> {
         self.scope.authoring.as_ref().filter(|query| {
-            self.source_owner
-                .as_ref()
+            self.authoring_source
+                .or(self.source_owner.as_ref())
                 .or(self.scope.primary_source.as_ref())
                 == Some(query.source().reference())
         })
@@ -116,13 +124,13 @@ impl<'a> Typer<'a> {
         });
     }
 
-    pub(super) fn observe_hyper_root(&self, name: &NameForm, location: &Location) {
+    fn observe_hyper_root(&self, namespace: HyperNamespace, name: &NameForm, location: &Location) {
         let Some(query) = self.authoring() else {
             return;
         };
         if query.admit_source_work() {
             let body = Location::root(location.origin.clone());
-            query.hyper_role_use(&body, &name.name, name.span, None, false);
+            query.hyper_role_use(&body, namespace, &name.name, name.span, None);
         }
     }
 
@@ -136,7 +144,7 @@ impl<'a> Typer<'a> {
         let Some(query) = self.authoring() else {
             return;
         };
-        self.observe_hyper_root(trace, location);
+        self.observe_hyper_root(HyperNamespace::Trace, trace, location);
         let record = query.hyper_record_type(&Location::root(location.origin.clone()), &trace.name);
         let Some(record) = record else {
             return;
@@ -165,7 +173,7 @@ impl<'a> Typer<'a> {
         let Some(query) = self.authoring() else {
             return;
         };
-        self.observe_hyper_root(execution, location);
+        self.observe_hyper_root(HyperNamespace::Execution, execution, location);
         let Some(span) = span else {
             return;
         };

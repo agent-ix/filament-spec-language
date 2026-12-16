@@ -89,6 +89,47 @@ fn authoring_observes_one_check_without_changing_stage_work_or_emission() {
     assert_eq!(answer.replacement.end, point + "size".len());
 }
 
+#[test]
+#[trace("FSpec-TC-223", "FSpec-FR-303-AC-5")]
+fn ordinary_dedicated_conditions_match_the_observed_check() {
+    use fsl_semantics::check::PositionProfile;
+
+    const TEMPORAL: &str = "filament.temporal.event-position.false-extension/v1";
+    const PROTOCOL: &str = "filament.protocol.finite-global/v1";
+    let temporal = format!(
+        "{HEADER}profile t = \"{TEMPORAL}\";
+         temporal Watch using t over (signal: Boolean) clock \"events\" on origin {{
+             capture spare: Boolean = signal;
+             holds(signal and spare)
+         }}"
+    );
+    let protocol = format!(
+        "{HEADER}object Actor {{ population actors; }}
+         protocol Pipe using Complete over (input: Boolean) on origin {{
+             role R on Actor;
+             run sequence Main {{ }}
+             finish End as (outcome: Boolean) {{ input and outcome }};
+         }}"
+    );
+    for (source, expected, expression, names) in [
+        (temporal, TEMPORAL, "signal and spare", ["signal", "spare"]),
+        (protocol, PROTOCOL, "input and outcome", ["input", "outcome"]),
+    ] {
+        let point = source.find(expression).unwrap();
+        let (profile, answer) = authoring_completion_preserves_check(&source, point);
+        assert_eq!(
+            profile,
+            Some(PositionProfile::Scoped { effective: expected.into(), provider: expected.into() }),
+        );
+        let [first, second] = answer.candidates.as_slice() else {
+            panic!("both dedicated condition binders: {answer:?}");
+        };
+        assert_eq!([first.spelling.as_str(), second.spelling.as_str()], names);
+        assert_eq!(first.owner, second.owner);
+        assert_ne!(first.declaration, second.declaration);
+    }
+}
+
 fn authoring_completion_preserves_check(
     bytes: &str,
     point: usize,

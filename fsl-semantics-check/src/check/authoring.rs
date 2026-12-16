@@ -216,7 +216,7 @@ pub(crate) struct State {
     >,
     pub(crate) owner_records: BTreeMap<filament_semantic_value::location::ExpressionOwner, usize>,
     pub(crate) owners: BTreeMap<filament_semantic_value::location::ExpressionOwner, OccurrenceKey>,
-    pub(crate) hyper_bindings: BTreeMap<ExpressionLocation, BTreeMap<String, HyperRole>>,
+    hyper_bindings: BTreeMap<ExpressionLocation, HyperBindings>,
     pub(crate) hyper_domains: BTreeMap<(ExpressionLocation, HyperBindingSlot), NodeKey>,
     pub(crate) hyper_token_spans: BTreeMap<(usize, usize), Span>,
     operation_parameters: BTreeMap<(EffectiveId, String, usize), Span>,
@@ -267,8 +267,27 @@ pub(crate) struct CandidateObservation {
     pub(crate) admitted_type: Option<ResolvedDeclarationType>,
 }
 
+type HyperBindings = BTreeMap<HyperNamespace, BTreeMap<String, HyperRole>>;
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum HyperNamespace {
+    Trace,
+    Parameter,
+    Execution,
+}
+
+impl HyperBindingSlot {
+    fn namespace(self) -> HyperNamespace {
+        match self {
+            Self::Trace(_) => HyperNamespace::Trace,
+            Self::Parameter(_) => HyperNamespace::Parameter,
+            Self::Execution(_) => HyperNamespace::Execution,
+        }
+    }
+}
+
 #[derive(Debug)]
-pub(crate) struct HyperRole {
+struct HyperRole {
     binding: HyperBindingSlot,
     value_type: Option<ValueType>,
     model: Option<String>,
@@ -596,6 +615,7 @@ impl AuthoringObservation {
         });
     }
 
+    #[implements("FSpec-FR-303-AC-4", "FSpec-FR-303-AC-5")]
     pub(crate) fn hyper_binding(
         &self,
         body: &ExpressionLocation,
@@ -607,7 +627,7 @@ impl AuthoringObservation {
         self.with_state(|state| {
             if !state.charge(
                 1,
-                size_of::<(ExpressionLocation, String, HyperRole)>()
+                size_of::<(ExpressionLocation, HyperNamespace, String, HyperRole)>()
                     .saturating_add(token.name.len())
                     .saturating_add(model.map_or(0, str::len)),
             ) {
@@ -625,6 +645,8 @@ impl AuthoringObservation {
             state
                 .hyper_bindings
                 .entry(body.clone())
+                .or_default()
+                .entry(binding.namespace())
                 .or_default()
                 .insert(
                     token.name.clone(),
@@ -676,16 +698,17 @@ impl AuthoringObservation {
         else {
             return;
         };
-        self.hyper_role_use(owner, trace, span, model, false);
+        self.hyper_role_use(owner, HyperNamespace::Trace, trace, span, model);
     }
 
-    pub(crate) fn hyper_role_use(
+    #[implements("FSpec-FR-303-AC-4", "FSpec-FR-303-AC-5")]
+    pub(super) fn hyper_role_use(
         &self,
         owner: &ExpressionLocation,
+        namespace: HyperNamespace,
         selected: &str,
         span: Span,
         model: Option<&str>,
-        use_own_model: bool,
     ) {
         if self.kind() == AuthoringQueryKind::Completion && !self.contains(span) {
             return;
@@ -694,14 +717,17 @@ impl AuthoringObservation {
             if !state.charge(1, 0) {
                 return;
             }
-            let Some(bindings) = state.hyper_bindings.remove(owner) else {
+            let Some(namespaces) = state.hyper_bindings.remove(owner) else {
                 return;
             };
-            let Some(role) = bindings.get(selected) else {
-                state.hyper_bindings.insert(owner.clone(), bindings);
+            let Some((bindings, role)) = namespaces
+                .get(&namespace)
+                .and_then(|bindings| Some((bindings, bindings.get(selected)?)))
+            else {
+                state.hyper_bindings.insert(owner.clone(), namespaces);
                 return;
             };
-            let model = if use_own_model {
+            let model = if namespace == HyperNamespace::Parameter {
                 role.model.as_deref()
             } else {
                 model
@@ -714,13 +740,11 @@ impl AuthoringObservation {
                 }
             } else if state.profile.is_some() && state.charge(1, size_of::<ScopeObservation>()) {
                 let mut candidates = Vec::new();
-                let namespace = std::mem::discriminant(&role.binding);
-                for (spelling, candidate) in &bindings {
+                for (spelling, candidate) in bindings {
                     if !state.charge(1, 0) {
                         break;
                     }
-                    if std::mem::discriminant(&candidate.binding) != namespace
-                        || model.is_some_and(|model| candidate.model.as_deref() != Some(model))
+                    if model.is_some_and(|model| candidate.model.as_deref() != Some(model))
                     {
                         continue;
                     }
@@ -751,7 +775,7 @@ impl AuthoringObservation {
                     candidates,
                 });
             }
-            state.hyper_bindings.insert(owner.clone(), bindings);
+            state.hyper_bindings.insert(owner.clone(), namespaces);
         });
     }
 
@@ -761,7 +785,7 @@ impl AuthoringObservation {
         parameter: &str,
         span: Span,
     ) {
-        self.hyper_role_use(owner, parameter, span, None, true);
+        self.hyper_role_use(owner, HyperNamespace::Parameter, parameter, span, None);
     }
 
     pub(crate) fn hyper_record_type(
@@ -776,6 +800,7 @@ impl AuthoringObservation {
             match state
                 .hyper_bindings
                 .get(owner)?
+                .get(&HyperNamespace::Trace)?
                 .get(name)?
                 .value_type
                 .as_ref()?

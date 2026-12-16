@@ -2656,6 +2656,7 @@ struct Local {
 pub(crate) struct Typer<'a> {
     scope: &'a Scope,
     authoring_spans: Option<&'a fsl_forms::ExpressionSpans>,
+    authoring_source: Option<&'a RawSourceRef>,
     source_owner: Option<fsl_foundation::source::provenance::RawSourceRef>,
     domain_owner: Option<&'a DeclarationKey>,
     complete_value: bool,
@@ -3442,6 +3443,7 @@ impl<'a> Typer<'a> {
         Self {
             scope,
             authoring_spans: None,
+            authoring_source: None,
             source_owner: None,
             domain_owner: None,
             complete_value: scope.complete_value,

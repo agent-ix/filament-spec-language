@@ -1418,7 +1418,6 @@ pub(super) fn type_named_body(
         ClauseKind::Invariant,
     )
     .with_cancel(input.cancel)
-    .with_source_owner(input.unit.cloned())
     .with_authoring_spans(Some(&form.spans))
     .with_context(cx.reborrow(input.scope));
     if options.protocol_capture_definedness {

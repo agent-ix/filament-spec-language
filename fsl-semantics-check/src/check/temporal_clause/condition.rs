@@ -621,7 +621,7 @@ fn type_condition(
             ClauseKind::Invariant,
         )
         .with_cancel(input.cancel)
-        .with_source_owner(input.unit.cloned())
+        .with_authoring_source(input.unit)
         .with_authoring_spans(Some(&condition.spans))
         .with_context(cx.reborrow(input.scope))
         // FR-391: a `holds` atom and a guard are population positions.
