@@ -162,6 +162,8 @@ fn a_source_model_and_a_selected_model_keep_distinct_timed_roots() {
     let roots = TimedModelNodes::from_admitted(&admitted).expect("both roots project");
     assert_eq!(roots.len(), 2);
     let module = "M_example_u2F_config_u2D_version";
+    let source_path = ["M_agent_u2D_ix", module, "Timed"];
+    let selected_path = [module, "Timed"];
     let graph = checked.checker_record();
     for (index, source) in graph.time_sources().iter().enumerate() {
         let model = crate::wire_id::structural_id(&source.model_node);
@@ -177,8 +179,8 @@ fn a_source_model_and_a_selected_model_keep_distinct_timed_roots() {
         );
         assert_eq!(root.metadata.node_id.ordinal, 0);
         let (expected_path, expected_unit): (&[&str], _) = match source.model.as_str() {
-            "Local" => (&["M_agent_u2D_ix", module, "Timed"], "s"),
-            "Config" => (&[module, "Timed"], "ms"),
+            "Local" => (&source_path, "s"),
+            "Config" => (&selected_path, "ms"),
             other => panic!("unexpected time subject {other}"),
         };
         assert_eq!(source.unit, expected_unit);

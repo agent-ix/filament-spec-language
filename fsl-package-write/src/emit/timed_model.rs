@@ -65,7 +65,7 @@ pub(crate) fn from_checked_time_source(
         .path
         .iter()
         .map(|segment| match segment {
-            CheckedNodePathSegment::Name(name) => Ok(name.clone()),
+            CheckedNodePathSegment::Name(name) => Ok(Box::<str>::from(name.as_ref())),
             _ => Err(EmitRefusal::TimedModelWriterInvariant(
                 "a declared timed root must have a name path",
             )),
