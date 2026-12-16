@@ -580,11 +580,12 @@ fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() 
 #[trace("FR-447-AC-17", "FR-447-AC-20")]
 fn package_hybrid_ignores_unselected_capture_and_runs_an_ordinary_sibling() {
     let unit = braking(&format!(
-        "{}
-         profile v = \"filament.value.complete/v1\";\n+         function Ordinary using v(b: Boolean): Boolean pure {{ b or not b }}\n+         temporal Unread using p over (h: Braking) clock \"model-time\" \
-         on each (q: Braking) {{ capture unused: Rational[0, 20; 1, 1] = q.v; always holds(h.v < 30) }}",
+        r#"{}
+         function Ordinary using v(b: Boolean): Boolean pure {{ b or not b }}
+         temporal Unread using p over (h: Braking) clock "model-time"
+         on each (q: Braking) {{ capture unused: Rational[0, 20; 1, 1] = q.v; always holds(h.v < 30) }}"#,
         claim("Bounded", "always holds(h.v < 30)"),
-    ));
+    )).replace("hybrid Braking", "profile v = \"filament.value.complete/v1\";\nhybrid Braking");
     let items = json!([
         {"claim": "Bounded", "backend": "fsl-hybrid-reference"},
         {"claim": "Ordinary", "kind": "value-validity"},

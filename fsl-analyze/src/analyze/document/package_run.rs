@@ -980,6 +980,10 @@ fn with_package_settlement<R>(
                         settled, Some(Capability::TemporalSatisfaction),
                     )),
                     Resolution::Claim(claim, ()) => {
+                        owners.insert(
+                            claim.item.claim.clone(),
+                            Some(selected.model().node.package().to_owned()),
+                        );
                         clause_claims.push(claim.item.claim.clone());
                         hybrid_items.insert(index, selected);
                         resolved.push(ResolvedItem::Claim(claim));
