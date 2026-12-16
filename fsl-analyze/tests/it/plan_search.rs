@@ -6593,7 +6593,8 @@ fn independent_fixed_plan_rules_reject_forged_goal_free_answers() {
         let system = world_system(&world);
         let synthesis = &world.package.checker_record().syntheses()[0];
         let policy = &world.package.checked().temporal_clauses()[0];
-        let selection = fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &[policy]).unwrap();
+        let policies = [policy];
+        let selection = fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &policies);
         let mut checker = CheckedPackagePlanCertificateChecker::new(
             fsl_replay::checked_subject(&world.subject_populations(&[("counters", &["c"])], UNLIMITED).simulation, Vec::new()).unwrap(),
             fsl_replay::PlanCertificateSelection::Source(selection),
@@ -6663,8 +6664,8 @@ fn independent_dense_plan_rules_reject_flipped_idle_tail_labels() {
         let system = world_system(&world);
         let synthesis = &world.package.checker_record().syntheses()[0];
         let policy = &world.package.checked().temporal_clauses()[0];
-        let selection =
-            fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &[policy]).unwrap();
+        let policies = [policy];
+        let selection = fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &policies);
         let mut checker = CheckedPackagePlanCertificateChecker::new(
             fsl_replay::checked_subject(
                 &world
@@ -6729,8 +6730,8 @@ fn an_unbounded_dense_source_window_holds_on_every_divergent_tail() {
     let system = world_system(&world);
     let synthesis = &world.package.checker_record().syntheses()[0];
     let policy = &world.package.checked().temporal_clauses()[0];
-    let selection =
-        fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &[policy]).unwrap();
+    let policies = [policy];
+    let selection = fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &policies);
     let mut checker = CheckedPackagePlanCertificateChecker::new(
         fsl_replay::checked_subject(
             &world
