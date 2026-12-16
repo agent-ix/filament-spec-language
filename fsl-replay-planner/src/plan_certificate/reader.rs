@@ -1005,7 +1005,8 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                         if self
                             .random_parameters
                             .get(operation_index)
-                            .map_or(&[], Vec::as_slice)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default()
                             .contains(&position) =>
                     {
                         Some(FieldValue::Absent)
