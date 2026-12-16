@@ -1248,8 +1248,9 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
 
                 system.begin_plan_replay(scalar);
                 let cancel = Cancel::new();
+                system.cancel_plan_with(&cancel);
                 let stopped = system
-                    .visit_plan_candidates(&initial, &rules.operations, Some(&cancel), &mut |event| {
+                    .visit_plan_candidates(&initial, &rules.operations, None, &mut |event| {
                         assert!(matches!(event, Event::Begin(_)));
                         cancel.cancel(CancelCause::Deadline);
                         Control::Continue

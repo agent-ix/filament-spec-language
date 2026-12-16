@@ -4753,14 +4753,13 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
                 Control::Continue
             })
             .unwrap_err();
-        let NativeCandidateError::Expansion(stopped) = stopped else {
-            panic!("expected the original cancellation stop: {stopped:?}");
-        };
+        assert!(
+            matches!(stopped, NativeCandidateError::Cancelled(original) if original == cause),
+            "expected the original cancellation stop: {stopped:?}"
+        );
         assert_eq!(
-            stopped.limit,
-            Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
-                filament_exact::LimitKind::WorkUnits
-            ))
+            system.evaluation_meter().consumed(LimitKind::WorkUnits),
+            at_operation
         );
         assert_eq!(system.plan_cancel_cause(), Some(cause));
     }

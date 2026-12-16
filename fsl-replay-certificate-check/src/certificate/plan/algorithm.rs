@@ -2,7 +2,7 @@
 //! FR-650's checker-side verification of the base plan-certificate transport.
 
 use filament_exact::{Cancel, Rational};
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NativeCandidateError};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
@@ -20,6 +20,34 @@ use super::types::{
 use super::weighted_timed;
 
 type CheckedWeightedCell = (weighted_timed::Cell, Vec<PlanScenario>);
+
+fn native_candidate_stop(
+    original: NativeCandidateError,
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+) -> PlanStopCause {
+    use fsl_eval::automaton::PolicyStateError;
+
+    match original {
+        NativeCandidateError::Preparation(original) => {
+            native_failure(PlanSearchError::PackageInput(Box::new(original)))
+        }
+        NativeCandidateError::Identity(original) => stop_cause(original.into()),
+        NativeCandidateError::ContractAccounting(original) => {
+            stop_cause(PolicyStateError::Accounting(original).into())
+        }
+        NativeCandidateError::Cancelled(original) => PlanStopCause::Cancelled(original),
+        NativeCandidateError::Expansion(original) => {
+            if let Some(cause) = cancel.cause() {
+                return PlanStopCause::Cancelled(cause);
+            }
+            match expansion_stop(original, system) {
+                Stop::Cause(cause) => cause,
+                Stop::Error(original) => native_failure(original),
+            }
+        }
+    }
+}
 
 fn zero() -> Rational {
     Rational::from_integer(filament_exact::Integer::from(0_i64))
@@ -587,32 +615,7 @@ fn check_deterministic_successors<R: PlanRules>(
         if let Some(stop) = denied {
             return Err(stop);
         }
-        if let Err(original) = visited {
-            use fsl_eval::simulation::model::NativeCandidateError;
-            let stop = match original {
-                NativeCandidateError::Preparation(original) => {
-                    return Err(native_failure(PlanSearchError::PackageInput(Box::new(original))));
-                }
-                NativeCandidateError::Identity(original) => {
-                    return Err(stop_cause(original.into()));
-                }
-                NativeCandidateError::ContractAccounting(original) => {
-                    let stop = fsl_eval::automaton::PolicyStateError::Accounting(original);
-                    return Err(stop_cause(stop.into()));
-                }
-                NativeCandidateError::Cancelled(original) => {
-                    return Err(PlanStopCause::Cancelled(original));
-                }
-                NativeCandidateError::Expansion(original) => original,
-            };
-            if let Some(cause) = cancel.cause() {
-                return Err(PlanStopCause::Cancelled(cause));
-            }
-            match expansion_stop(stop, system) {
-                Stop::Cause(cause) => return Err(cause),
-                Stop::Error(original) => return Err(native_failure(original)),
-            }
-        }
+        visited.map_err(|original| native_candidate_stop(original, system, cancel))?;
     } else {
         let expansion = match system.successors(&entry.state) {
             Ok(expansion) => expansion,
