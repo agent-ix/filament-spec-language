@@ -269,6 +269,15 @@ pub(super) fn append_time_source_nodes(
             // A clock place is S3's node, emitted with the graph.
             let key = admitted_key(keys, &node.node_id)?;
             if existing_node_ids.contains(&key) {
+                if super::timed_model::is_root(&node) {
+                    let first = nodes
+                        .iter()
+                        .find(|first| first.node_id == node.node_id)
+                        .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                            "a repeated timed key has no node",
+                        ))?;
+                    return Err(super::timed_model::duplicate_root(first, &node));
+                }
                 continue;
             }
             if node.occurrences.is_empty() {
