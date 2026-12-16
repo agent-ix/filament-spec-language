@@ -1334,9 +1334,13 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
     // Keep the emitted graph and both authored transition rows. Co-locate
     // the rows at one of their admitted regions to exercise known ambiguity.
     let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
-    let transition = wire["semantic_graph"]["nodes"].as_array().unwrap().iter()
-        .find(|node| node["semantic_form"] == "hybrid_transition")
-        .expect("the duplicated transition's structural node")["node_id"].clone();
+    let transitions: Vec<_> = wire["semantic_graph"]["nodes"].as_array().unwrap().iter()
+        .filter(|node| node["semantic_form"] == "hybrid_transition")
+        .map(|node| (&node["node_id"], &node["occurrences"])).collect();
+    let transition = transitions.iter()
+        .find(|(_, occurrences)| occurrences.as_array().is_some_and(|occurrences| occurrences.len() == 2))
+        .unwrap_or_else(|| panic!("expected an interned transition with two authored uses: {transitions:?}"))
+        .0.clone();
     let rows: Vec<_> = wire["source_map"].as_array_mut().unwrap().iter_mut()
         .filter(|row| row["node_id"] == transition && row["role"] == "expression").collect();
     let [first, second] = rows.try_into().unwrap_or_else(|rows: Vec<_>| {
