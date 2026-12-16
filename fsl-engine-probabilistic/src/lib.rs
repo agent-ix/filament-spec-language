@@ -47,16 +47,13 @@ macro_rules! test_support_public {
 #[path = "../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
 #[cfg(test)]
-#[path = "../../fsl-analyze/tests/support/claims.rs"]
-mod test_claims;
-#[cfg(test)]
 #[path = "../../fsl-analyze/src/test_ids.rs"]
 mod test_ids;
 #[cfg(test)]
 #[path = "../../fsl-analyze/src/test_support.rs"]
 mod test_support;
 #[cfg(test)]
-#[path = "../../fsl-analyze/tests/support/timed_hand_models.rs"]
+#[path = "../../fsl-analyze/tests/support/timed_hand_model_core.rs"]
 mod timed_hand_models;
 #[cfg(test)]
 #[path = "../../fsl-analyze/tests/support/timed_world.rs"]

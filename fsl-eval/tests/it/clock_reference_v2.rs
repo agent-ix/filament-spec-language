@@ -652,7 +652,7 @@ fn capture(
     index: usize,
     name: &str,
 ) -> Value {
-    let view = fsl_package::evaluation_view::evaluation_view(&package);
+    let view = fsl_package::evaluation_view::evaluation_view(package);
     let observation = view.admit_protocol_observation(
         &filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
@@ -888,13 +888,13 @@ fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
     )
     .expect("actual package read");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -992,13 +992,13 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
     )
     .expect("actual package read");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1130,13 +1130,13 @@ fn actual_clock_references_roundtrip_as_data_through_source_and_bare() {
     )
     .expect("Source emits and strict reader admits");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("identity rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1330,13 +1330,13 @@ fn removing_x_never_rebinds_its_actual_reference_to_y_at_the_reused_ordinal() {
     )
     .expect("changed emitted package reads");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1477,13 +1477,13 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
     )
     .expect("actual checked package emits and reads");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("identity rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1725,13 +1725,13 @@ fn declared_table_collision_refuses_both_origins_and_aliases_admit_on_both_route
     )
     .expect("actual read");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -1851,13 +1851,13 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
     )
     .expect("the foundation emits and its strict reader admits");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("actual identity rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -2557,13 +2557,13 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
     )
     .expect("package read");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -2737,7 +2737,7 @@ fn observe<'p>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
 ) -> ObservationAdmission<fsl_package::AdmittedProtocolObservation<'p>> {
-    fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
+    fsl_package::evaluation_view::evaluation_view(package).admit_protocol_observation(
         &filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         },

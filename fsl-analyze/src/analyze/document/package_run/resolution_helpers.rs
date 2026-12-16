@@ -3,9 +3,9 @@
 use ix_trace_rs::implements;
 
 use super::{
-    AnalysisView, BTreeMap, Capability, CheckedNodeId, ExtentClassification, ItemSelection,
-    OccurrenceKey, PackageRunError, PackageValue, PendingFamily, PendingPackageFamily, Registry,
-    RequestIndex, Resolution, ResolvedItem, Route, SubjectSelection,
+    AnalysisView, Capability, CheckedNodeId, ExtentClassification, ItemSelection,
+    PackageRunError, PackageValue, PendingFamily, PendingPackageFamily, Registry,
+    RequestIndex, Resolution, ResolvedItem, SubjectSelection,
 };
 
 /// The selected item whose projection stopped package admission. Capture
@@ -151,21 +151,19 @@ pub(super) fn default_derived_items(
 pub(super) fn value_item<'a>(
     resolution: Resolution<Option<PackageValue<'a>>>,
     registry: &Registry,
-    claims: &mut Vec<OccurrenceKey>,
-    routes: &mut BTreeMap<RequestIndex, Route<'a>>,
-) -> ResolvedItem {
+) -> Resolution<Option<PackageValue<'a>>> {
     let (claim, value) = match resolution {
-        Resolution::Settled(item) => return item,
-        Resolution::Claim(claim, None) => return ResolvedItem::Claim(claim),
+        Resolution::Settled(item) => return Resolution::Settled(item),
+        Resolution::Claim(claim, None) => return Resolution::Claim(claim, None),
         Resolution::Claim(claim, Some(value)) => (claim, value),
     };
-    let induction = value.target.induction().is_some();
-    claims.push(claim.item.claim.clone());
-    routes.insert(claim.item.request_index, Route::Value(Box::new(value)));
-    if induction {
-        super::super::induction::negotiate(registry, claim)
+    if value.target.induction().is_some() {
+        match super::super::induction::negotiate(registry, claim) {
+            ResolvedItem::Claim(claim) => Resolution::Claim(claim, Some(value)),
+            settled => Resolution::Settled(settled),
+        }
     } else {
-        ResolvedItem::Claim(claim)
+        Resolution::Claim(claim, Some(value))
     }
 }
 

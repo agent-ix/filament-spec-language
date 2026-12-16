@@ -59,7 +59,7 @@ fn inc() -> QualifiedName {
 }
 
 fn integer(value: i64) -> ScalarOutcome {
-    ScalarOutcome::Value(Value::Integer(Integer::from(value)))
+    ScalarOutcome::Value(Value::Integer(Integer::from(value)).into())
 }
 
 /// FR-484-AC-11: the lock holds the two rows, the packet and the request

@@ -80,6 +80,7 @@ fn world_with_items(
         // The subject reads `test/vault-other` alone: its snapshot holds no
         // population of `test/vault`.
         let mut body: Value = serde_json::from_slice(&snapshot).expect("snapshot JSON");
+        body["model"]["identity"] = json!(OTHER);
         body["populations"]
             .as_array_mut()
             .expect("populations")
@@ -467,9 +468,9 @@ fn hyper_claims_keep_their_per_alias_deadlock_item() {
     }
 }
 
-/// A subject that reads the second model alone settles as the source route
-/// settles it (the source route declines `invalid_model_binding` for want of
-/// per-model snapshot provisions), so the package route adds no outcome.
+/// The subject reads the second model alone. Its own transition and terminal
+/// declaration are sufficient to prove its deadlock-freedom item.
+#[trace("FR-124-AC-12", "FSpec-FR-368-AC-22")]
 #[trace("TC-2410", "FR-850-AC-2")]
 #[test]
 fn a_subject_reading_the_second_model_alone_settles_as_the_source_route() {
@@ -477,9 +478,17 @@ fn a_subject_reading_the_second_model_alone_settles_as_the_source_route() {
         "package-deadlock-two-models-second",
         Vault::Terminal,
         Reads::Second,
-        "",
+        "pre FreshOther using v on N::Vault::step { self.l = 0 }\n\
+         post StepOther using v on N::Vault::step { self.l = i }\n\
+         terminal DoneOther using v on N when { self.l = 1 };\n\
+         terminal Unread using v on V any;",
         &json!([deadlock_item(OTHER)]),
     );
+    let item = source.item(0);
+    assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(label(&item), "proved", "{item}");
+    assert_eq!(item["record"]["certification"], "certified", "{item}");
+    assert_eq!(item["request"]["claim"]["node"]["package"], OTHER, "{item}");
     assert_equal(&source, &package);
 }
 
@@ -634,13 +643,11 @@ fn derived_items_over_a_subject_reading_both_models_settle_unsupported_as_the_so
     assert_equal(&source, &package);
 }
 
-/// FSpec FR-368-AC-22, FR-124-AC-12: an untimed subject derives neither a
-/// time-lock nor a race item, so those kinds settle `inapplicable-kind` on both
-/// routes whether the unit selects one model or two and whichever model the
-/// item names, with no request item; beside them the deadlock item of the read
-/// model still runs.
+/// An untimed subject derives neither a time-lock nor a race item. An
+/// explicit deadlock item is inapplicable on an unread model even when
+/// the read model has opted out of its own deadlock item.
 #[trace("TC-519", "FR-124-AC-12")]
-#[trace("TC-2410", "FR-850-AC-2")]
+#[trace("TC-2410", "FR-850-AC-9")]
 #[test]
 fn untimed_derived_kinds_settle_inapplicable_as_the_source_route() {
     for (name, reads, target) in [
@@ -676,6 +683,61 @@ fn untimed_derived_kinds_settle_inapplicable_as_the_source_route() {
     }
 }
 
+#[test]
+#[trace("FR-124-AC-12", "FSpec-FR-368-AC-22")]
+fn named_model_derived_items_preserve_the_subject_and_refusal_order() {
+    for (suffix, reads, expected) in [
+        ("first", Reads::First, "inapplicable-kind"),
+        ("both", Reads::Both, "unsupported-requested-capability"),
+    ] {
+        for kind in ["deadlock-freedom", "time-lock-freedom"] {
+            let mut depth = derived_item(OTHER, kind);
+            depth["temporal"]["max_depth"] = json!(1);
+            let (source, package) = both_routes(
+                &format!("package-named-model-{suffix}-{kind}"),
+                Vault::Terminal,
+                reads,
+                "terminal Unread using v on N any;",
+                &json!([
+                    derived_item(OTHER, kind),
+                    depth,
+                    deadlock_item(PACKAGE),
+                    derived_item(PACKAGE, "time-lock-freedom"),
+                ]),
+            );
+            let mismatch_code = if matches!(reads, Reads::Both) {
+                "unsupported_projection"
+            } else {
+                "invalid_capability"
+            };
+            for (index, code, cause) in [
+                (0, mismatch_code, expected),
+                (1, "invalid_runtime_input", "invalid-value"),
+            ] {
+                let item = source.item(index);
+                assert_eq!(item["claim_name"], OTHER, "{item}");
+                assert_eq!(item["request_index"], index, "{item}");
+                assert_eq!(item["record"]["diagnostic"]["code"], code, "{item}");
+                assert_eq!(item["record"]["diagnostic"]["cause"], cause, "{item}");
+                assert!(item["request"].is_null(), "{item}");
+                assert!(item["certificate"].is_null(), "{item}");
+            }
+            let subject_item = source.item(2);
+            if matches!(reads, Reads::First) {
+                assert_eq!(label(&subject_item), "refuted", "{subject_item}");
+                assert_eq!(subject_item["replay"]["reproduced"], true, "{subject_item}");
+                assert_eq!(
+                    source.item(3)["record"]["diagnostic"]["cause"],
+                    "inapplicable-kind"
+                );
+            } else {
+                assert_eq!(label(&subject_item), "unsupported", "{subject_item}");
+            }
+            assert_equal(&source, &package);
+        }
+    }
+}
+
 /// FSpec FR-368-AC-20: a derived item of any kind that carries `max_depth` is
 /// `invalid-request` before the anchor or the kind is considered, on both routes.
 #[trace("TC-519", "FR-124-AC-12")]
@@ -704,4 +766,34 @@ fn a_derived_item_with_max_depth_is_invalid_before_kind_as_the_source_route() {
             "truth": null, "settlement": "unavailable"})
     );
     assert_equal(&source, &package);
+}
+
+#[test]
+#[trace("FR-850-AC-5")]
+fn a_loop_item_without_a_protocol_resolves_known_names_as_the_source_route() {
+    for (name, target, code, cause, exit) in [
+        ("model", PACKAGE, "invalid_capability", "inapplicable-kind", 20),
+        (
+            "clause",
+            "Plain",
+            "unsupported_construct",
+            "not-yet-implemented",
+            21,
+        ),
+        ("missing", "Missing", "invalid_capability", "unknown-claim", 20),
+    ] {
+        let (source, package) = both_routes(
+            &format!("package-loop-without-protocol-{name}"),
+            Vault::Terminal,
+            Reads::One,
+            "temporal Plain using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(true) }\n",
+            &json!([derived_item(target, "loop-invariant")]),
+        );
+        let item = source.item(0);
+        assert_eq!(source.exit, exit, "{item}");
+        assert_eq!(item["record"]["diagnostic"]["code"], code, "{item}");
+        assert_eq!(item["record"]["diagnostic"]["cause"], cause, "{item}");
+        assert_eq!(item["request"].is_object(), target == "Plain", "{item}");
+        assert_equal(&source, &package);
+    }
 }

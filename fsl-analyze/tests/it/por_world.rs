@@ -478,7 +478,7 @@ impl Fixture {
         let clause = &self.clauses[index];
         let evaluator_clause = clause;
         let nodes = translate(
-            &evaluator_clause,
+            evaluator_clause,
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )

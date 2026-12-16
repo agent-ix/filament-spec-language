@@ -339,14 +339,8 @@ fn trace_snapshot(
                 for field in &fields {
                     let tla_name = crate::mangle("fld_", &field.name);
                     let raw = encoded.get(&tla_name)?;
-                    let value = snapshot_value(
-                        raw,
-                        &field.value_type,
-                        field.optional,
-                        &type_node,
-                        system,
-                        name_map,
-                    )?;
+                    let value =
+                        snapshot_value(raw, &field.value_type, field.optional, system, name_map)?;
                     snapshot_fields.insert(field.name.clone(), value);
                 }
                 if encoded.len() != snapshot_fields.len() {
@@ -383,7 +377,6 @@ fn snapshot_value(
     raw: &Value,
     value_type: &ValueType,
     optional: bool,
-    owner_node: &str,
     system: &ModelSystem<'_>,
     name_map: &[Value],
 ) -> Option<Value> {
@@ -423,23 +416,40 @@ fn snapshot_value(
             let matches = shape
                 .variants()
                 .filter_map(|variant| {
-                    let suffix = format!("_{}", crate::mangle("", variant.case()));
-                    name_map.iter().find_map(|entry| {
-                        (entry["binding"].as_str() == Some(owner_node)
-                            && entry["name"].as_str().is_some_and(|name| {
-                                name.starts_with("e_") && name.ends_with(&suffix)
-                            }))
-                        .then(|| entry["name"].as_str())
-                        .flatten()
-                        .filter(|name| *name == text)
-                        .map(|_| variant)
-                    })
+                    let token = crate::lower::enum_member_name(variant.case());
+                    if text != token {
+                        return None;
+                    }
+                    let owner =
+                        fsl_foundation::node_wire::node_key_to_text(variant.owner()).ok()?;
+                    let matches = name_map
+                        .iter()
+                        .filter(|entry| {
+                            entry["name"].as_str() == Some(token.as_str())
+                                && entry["binding"].as_str() == Some(owner.as_str())
+                        })
+                        .count();
+                    (matches == 1).then_some(variant)
                 })
                 .collect::<Vec<_>>();
             let [variant] = matches.as_slice() else {
                 return None;
             };
-            let enum_type = fsl_foundation::node_wire::node_key_to_text(variant.owner()).ok()?;
+            let mut owner_path = variant.owner().view().path();
+            let (
+                Some(filament_exact::PathSegmentView::Text("model")),
+                Some(filament_exact::PathSegmentView::Text("variant_type")),
+                Some(filament_exact::PathSegmentView::Text(enum_type)),
+                None,
+            ) = (
+                owner_path.next(),
+                owner_path.next(),
+                owner_path.next(),
+                owner_path.next(),
+            )
+            else {
+                return None;
+            };
             Some(json!({"variant":{"type":enum_type,"case":variant.case()}}))
         }
         ValueType::Float(float_type) if float_type.width() == IeeeWidth::Binary64 => {

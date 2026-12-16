@@ -11,6 +11,7 @@ use ix_trace_rs::implements;
 
 use super::super::{fault, BuildError, Location, NodeKind, Origin, ReaderProtocolProjection};
 use super::caller::{AdmissionStopped, ReaderProvision};
+use super::map_funding::MapFunding;
 use super::LocationAdmission;
 
 /// This adapter only translates the original traversal events. Work, logical
@@ -35,23 +36,20 @@ impl CheckedTraversalBudget for Traversal<'_> {
 }
 
 struct Admission<'a> {
-    caller: Option<&'a dyn ReaderProvision>,
+    caller: Option<MapFunding<'a>>,
 }
 impl Admission<'_> {
     #[implements("FR-226-AC-13")]
     fn wire(&self, original: WireGraphPreparationError) -> BuildError {
         match self.caller {
-            Some(caller) => {
-                caller.fail(original.into());
-                BuildError::Preparation
-            }
+            Some(caller) => caller.codec_failure(original),
             None => BuildError::Fault(fault("body-location-coordinates-fit")),
         }
     }
     #[implements("FR-226-AC-13")]
     fn work(&self, units: usize) -> Result<(), BuildError> {
         if let Some(caller) = self.caller {
-            caller.work(units).map_err(|_| BuildError::Preparation)?;
+            caller.work(units)?;
         }
         Ok(())
     }
@@ -59,12 +57,7 @@ impl Admission<'_> {
     fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), BuildError> {
         self.work(1)?;
         if let Some(caller) = self.caller {
-            caller
-                .storage(std::mem::size_of::<T>())
-                .map_err(|_| BuildError::Preparation)?;
-            caller
-                .allocation(values.try_reserve_exact(1))
-                .map_err(|_| BuildError::Preparation)?;
+            caller.room(values)?;
         }
         values.push(value);
         Ok(())
@@ -74,9 +67,9 @@ impl Admission<'_> {
         self.work(1)?;
         match self.caller {
             Some(caller) => caller
-                .compare_ids(left, right)
+                .compare(left, right)
                 .map(|order| order.is_eq())
-                .map_err(|_| BuildError::Preparation),
+                .map_err(BuildError::from),
             None => Ok(left == right),
         }
     }
@@ -84,15 +77,7 @@ impl Admission<'_> {
     fn text(&self, original: &str) -> Result<String, BuildError> {
         self.work(original.len())?;
         if let Some(caller) = self.caller {
-            caller
-                .storage(original.len())
-                .map_err(|_| BuildError::Preparation)?;
-            let mut copy = String::new();
-            caller
-                .allocation(copy.try_reserve_exact(original.len()))
-                .map_err(|_| BuildError::Preparation)?;
-            copy.push_str(original);
-            Ok(copy)
+            caller.text(original)
         } else {
             Ok(original.to_owned())
         }
@@ -100,20 +85,37 @@ impl Admission<'_> {
     #[implements("FR-226-AC-13")]
     fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, BuildError> {
         match self.caller {
-            Some(caller) => caller
-                .copy_id(original)
-                .map_err(|_| BuildError::Preparation),
+            Some(caller) => caller.copy_id(original).map_err(BuildError::from),
             None => Ok(original.clone()),
         }
     }
     #[implements("FR-226-AC-13")]
     fn location_copy(&self, original: &Location) -> Result<Location, BuildError> {
-        LocationAdmission {
+        self.with_location_admission(|admission| admission.copy(original))
+    }
+
+    #[implements("FR-752-AC-26")]
+    fn with_location_admission<T>(
+        &self,
+        visit: impl FnOnce(&mut LocationAdmission<'_>) -> Result<T, WireGraphPreparationError>,
+    ) -> Result<T, BuildError> {
+        let mut admission = LocationAdmission {
             caller: None,
-            provision: self.caller,
+            provision: match self.caller {
+                Some(MapFunding::Diagnostic(caller)) => Some(caller),
+                _ => None,
+            },
+            native: match self.caller {
+                Some(MapFunding::Native(native)) => Some(native),
+                _ => None,
+            },
+            failure: None,
+        };
+        let result = visit(&mut admission);
+        match admission.failure.take() {
+            Some(original) => Err(original),
+            None => result.map_err(|original| self.wire(original)),
         }
-        .copy(original)
-        .map_err(|original| self.wire(original))
     }
     #[implements("FR-226-AC-13")]
     fn location(
@@ -160,30 +162,66 @@ impl Admission<'_> {
                 Some(above) => &built[above].1,
                 None => &root,
             };
-            let mut admission = LocationAdmission {
-                caller: None,
-                provision: self.caller,
-            };
             if built.get(step).is_some_and(|(held, _)| *held == index) {
-                admission
-                    .charge_child(parent)
-                    .map_err(|original| self.wire(original))?;
+                self.with_location_admission(|admission| admission.charge_child(parent))?;
             } else {
-                let child = admission
-                    .child(parent, index)
-                    .map_err(|original| self.wire(original))?;
+                let child =
+                    self.with_location_admission(|admission| admission.child(parent, index))?;
                 built.truncate(step);
-                built.push((index, child));
+                self.push(built, (index, child))?;
             }
         }
         built.truncate(path.len());
-        Ok(built.last().map_or(root, |(_, location)| location.clone()))
+        match built.last() {
+            Some((_, location)) => self.location_copy(location),
+            None => Ok(root),
+        }
     }
 }
 
 enum Cursor<'p, 'c> {
     Existing(CheckedBodyLocations<'p>),
-    Caller(CheckedBodyLocationsWithBudget<'p, Traversal<'c>>),
+    Caller(CheckedBodyLocationsWithBudget<'p, FundedTraversal<'c>>),
+}
+
+pub(in crate::reader_protocol_projection) struct FundedTraversal<'a>(
+    pub(in crate::reader_protocol_projection) MapFunding<'a>,
+);
+impl CheckedTraversalBudget for FundedTraversal<'_> {
+    type Error = BuildError;
+    #[implements("FR-752-AC-26")]
+    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
+        match event {
+            CheckedTraversalCharge::Work { units, .. } => {
+                self.0.work(usize::try_from(units).map_err(|_| {
+                    self.0
+                        .codec_failure(WireGraphPreparationError::SizeOverflow)
+                })?)
+            }
+            CheckedTraversalCharge::Storage { footprint, .. } => match self.0 {
+                MapFunding::Native(native) => native
+                    .storage(
+                        usize::try_from(footprint.logical_units).map_err(|_| {
+                            self.0
+                                .codec_failure(WireGraphPreparationError::SizeOverflow)
+                        })?,
+                        usize::try_from(footprint.owned_bytes).map_err(|_| {
+                            self.0
+                                .codec_failure(WireGraphPreparationError::SizeOverflow)
+                        })?,
+                    )
+                    .map_err(BuildError::from),
+                MapFunding::Diagnostic(_) => {
+                    self.0
+                        .storage(usize::try_from(footprint.owned_bytes).map_err(|_| {
+                            self.0
+                                .codec_failure(WireGraphPreparationError::SizeOverflow)
+                        })?)
+                }
+            },
+            CheckedTraversalCharge::AllocationReservation { bytes, .. } => self.0.permit(bytes),
+        }
+    }
 }
 impl<'p, 'c> Cursor<'p, 'c> {
     #[implements("FR-226-AC-13")]
@@ -202,7 +240,7 @@ impl<'p, 'c> Cursor<'p, 'c> {
                     .map_err(|_| fault("admitted-body-locations-reconstruct").into())
             }
             Some(caller) => package
-                .body_locations_with_budget(function, Traversal(caller))
+                .body_locations_with_budget(function, FundedTraversal(caller))
                 .map(Self::Caller)
                 .map_err(|original| cursor_error(caller, original)),
         }
@@ -230,11 +268,11 @@ impl<'p, 'c> Cursor<'p, 'c> {
 
 #[implements("FR-226-AC-13")]
 fn cursor_error(
-    caller: &dyn ReaderProvision,
-    original: CheckedBodyLocationCursorError<AdmissionStopped>,
+    caller: MapFunding<'_>,
+    original: CheckedBodyLocationCursorError<BuildError>,
 ) -> BuildError {
     let original = match original {
-        CheckedBodyLocationCursorError::Budget(_) => return BuildError::Preparation,
+        CheckedBodyLocationCursorError::Budget(original) => return original,
         CheckedBodyLocationCursorError::Read(original) => {
             CheckedBodyLocationCursorError::Read(original)
         }
@@ -242,8 +280,7 @@ fn cursor_error(
             CheckedBodyLocationCursorError::Allocation { requested, source }
         }
     };
-    caller.fail(WireGraphPreparationError::Body(original).into());
-    BuildError::Preparation
+    caller.codec_failure(WireGraphPreparationError::Body(original))
 }
 
 struct Captured {
@@ -256,10 +293,11 @@ struct Captured {
 /// reader in both modes. All captured rows of one function are reconstructed
 /// before its projected application nodes receive any location.
 #[implements("FR-226-AC-13")]
+#[implements("FR-752-AC-26")]
 pub(in crate::reader_protocol_projection) fn locate(
     projection: &mut ReaderProtocolProjection,
     package: &CheckedPackageV2,
-    caller: Option<&dyn ReaderProvision>,
+    caller: Option<MapFunding<'_>>,
 ) -> Result<(), BuildError> {
     let Some(data) = package.checked_term_data() else {
         return Ok(());
@@ -354,17 +392,12 @@ pub(in crate::reader_protocol_projection) fn locate(
                 continue;
             };
             for application in node.terms() {
-                let visit = seen
-                    .get(0, application, caller)
-                    .map_err(|_| BuildError::Preparation)?
-                    .copied()
-                    .unwrap_or(0_u64);
+                let visit = seen.get(0, application, caller)?.copied().unwrap_or(0_u64);
                 let id = admission.copy_id(application)?;
                 let next = visit
                     .checked_add(1)
                     .ok_or_else(|| admission.wire(WireGraphPreparationError::SizeOverflow))?;
-                seen.insert(0, id, next, caller)
-                    .map_err(|_| BuildError::Preparation)?;
+                seen.insert(0, id, next, caller)?;
                 let mut rank = 0;
                 let mut selected = None;
                 for row in &captured {
@@ -387,9 +420,7 @@ pub(in crate::reader_protocol_projection) fn locate(
                         .as_ref()
                         .ok_or_else(|| fault("captured-body-application-has-admitted-key"))?;
                     let key = match caller {
-                        Some(caller) => caller
-                            .copy_key(original_key)
-                            .map_err(|_| BuildError::Preparation)?,
+                        Some(caller) => caller.copy_key(original_key).map_err(BuildError::from)?,
                         None => original_key.clone(),
                     };
                     let role = row.occurrence.role.as_wire();

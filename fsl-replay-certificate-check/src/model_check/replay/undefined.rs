@@ -75,7 +75,7 @@ mod tests {
             evaluation: Arc::new(ClauseOutcome::KernelUndefined(Undefined::DivisionByZero)),
         };
         assert!(first_undefined(&[]).is_none());
-        assert!(first_undefined(&[refused.clone()]).is_none());
+        assert!(first_undefined(std::slice::from_ref(&refused)).is_none());
         let found = first_undefined(&[refused.clone(), undefined("U1"), undefined("U2")]);
         assert!(matches!(
             found,

@@ -88,6 +88,7 @@ engine-probe = ["fsl-eval/engine-probe", "fsl-engine-explicit/engine-probe"]
 # Unit tests exercise the shared producer kernel's scripted test seam.
 fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
 fsl-forms = { path = "../fsl-forms" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "8414e7dc96b94bd46938c0ce7bde45a8f4c0cd02" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"
 fsl-definitional-reference = { path = "../fsl-definitional-reference", features = ["test-support"] }

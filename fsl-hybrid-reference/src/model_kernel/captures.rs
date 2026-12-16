@@ -7,7 +7,7 @@ use super::interval;
 use super::resources::{Resources, Stop};
 use super::source::Source;
 use filament_exact::{Integer, Rational, ValueType};
-use fsl_replay::{HybridBox, HybridTri, TermLocus, UndefinedCause};
+use fsl_replay::{HybridBox, HybridTri};
 use fsl_semantics::check::{CheckedHybridClaim, HybridActivation};
 
 pub(super) struct Context<'a> {
@@ -18,10 +18,7 @@ pub(super) struct Context<'a> {
 pub(super) enum Status {
     Ready,
     Maybe,
-    Undefined {
-        locus: TermLocus,
-        cause: UndefinedCause,
-    },
+    Undefined,
 }
 
 impl Context<'_> {
@@ -87,7 +84,7 @@ pub(super) fn context<'g, 'a>(
     for (index, capture) in claim.captures.iter().enumerate() {
         let cursor = source.root(&capture.value);
         match definedness::read(source, cursor, &context.reads(state), &zero(), resources)? {
-            Def::No { locus, cause } => return Ok((context, Status::Undefined { locus, cause })),
+            Def::No { .. } => return Ok((context, Status::Undefined)),
             Def::Maybe => status = Status::Maybe,
             Def::Yes => {}
         }
@@ -106,10 +103,7 @@ pub(super) fn context<'g, 'a>(
         if below || above {
             return Ok((
                 context,
-                Status::Undefined {
-                    locus: TermLocus::default(),
-                    cause: UndefinedCause::OutsideCaptureRange { capture: index },
-                },
+                Status::Undefined,
             ));
         }
         let inside = bound

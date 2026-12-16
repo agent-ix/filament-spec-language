@@ -23,7 +23,7 @@ use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use std::marker::PhantomData;
 
-use super::evaluate::Machine;
+use super::evaluate::{Machine, PreObservation};
 use super::{CallFailure, ClauseSetup, Meter};
 
 #[cfg(feature = "test-support")]
@@ -184,8 +184,7 @@ impl Walk<'_, '_, '_> {
             graph,
             Some(self.clocks),
             self.setup.current,
-            self.setup.pre,
-            Some(&reads),
+            PreObservation { pre_objects: self.setup.pre, reads: Some(&reads) },
             self.meter,
             graph.dispatch_tables(),
         )

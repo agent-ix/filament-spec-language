@@ -92,5 +92,5 @@ fn published_json(path: &str) -> Value {
     let bytes = filament_specification::published_files("proposals/")
         .find_map(|(published_path, bytes)| (published_path == path).then_some(bytes))
         .unwrap_or_else(|| panic!("published FSpec file {path} exists"));
-    serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{path} is JSON: {error}"))
+    serde_json::from_slice(bytes).unwrap_or_else(|error| panic!("{path} is JSON: {error}"))
 }

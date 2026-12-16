@@ -1798,7 +1798,7 @@ mod tests {
             &cancel,
         )
         .unwrap();
-        let mut keys = vec![waiting, active.clone()];
+        let mut keys = [waiting, active.clone()];
         keys.sort();
         let mut expected: ProbabilityCertificateDocument = super::super::tests::document();
         expected.cyclic_dtmc = true;

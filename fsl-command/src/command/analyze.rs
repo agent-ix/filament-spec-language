@@ -14,8 +14,8 @@ use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
     resolve_items_with_protocol_ordinals, settle_prove_run, with_admitted_analyze,
     with_admitted_package_analyze, with_admitted_package_prove, AdmittedAnalyze,
-    AnalyzeDocumentError, AnalyzeRun, AnalyzeSelection, ItemSelection, Negotiate, PackageRun,
-    PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
+    AnalyzeDocumentError, AnalyzeRun, AnalyzeSelection, ItemResolutionSubject, ItemSelection,
+    Negotiate, PackageRun, PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::protocol_analysis::SuppliedTrace;
@@ -577,6 +577,7 @@ fn package_composition_cause(
 #[implements("FR-620-AC-19")]
 #[implements("FR-620-AC-22")]
 #[implements("FR-964-AC-5")]
+#[implements("FR-1051-AC-43")]
 fn run_package_with<R>(
     selection: PackageSelection,
     negotiate: &dyn Negotiate,
@@ -718,6 +719,7 @@ fn run_package_with<R>(
 /// A selected clause is distinct from an absent claim name, including when
 /// its checked form reaches a stage limit.
 #[implements("FR-940-AC-6")]
+#[implements("FR-753-AC-11")]
 fn package_clause_refusal(
     node: fsl_package::CheckedNodeId,
     refusal: fsl_semantics::check::PackageClauseRefusal,
@@ -2812,9 +2814,9 @@ fn with_settled_items<'u, R>(
             pointer: None,
             message: ambiguity.to_string(),
         })?;
+    let subject = &routed.subject;
     let mut resolved = resolve_items_with_protocol_ordinals(
-        package,
-        &routed.subject,
+        ItemResolutionSubject { package, subject },
         routed.items.as_deref(),
         &registry,
         &labels,

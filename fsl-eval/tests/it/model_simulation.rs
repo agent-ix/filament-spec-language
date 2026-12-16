@@ -38,6 +38,16 @@ use fsl_semantics::model::state::{ModelState, StateModel};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
+#[track_caller]
+fn expect_model_request_refusal(
+    original: fsl_eval::simulation::model::ModelBasedTestError,
+) -> fsl_eval::simulation::model::ModelBasedTestRefusal {
+    match original {
+        fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(refusal) => *refusal,
+        original => panic!("expected the request-refusal branch, got {original:?}"),
+    }
+}
+
 #[path = "model_simulation/deep_state_key.rs"]
 mod deep_state_key;
 mod evaluator_closure_cases;
@@ -47,6 +57,8 @@ mod mbt_generate;
 mod mbt_shrink;
 #[path = "model_simulation/model_based_run.rs"]
 mod model_based_run;
+#[path = "model_simulation/model_based_preparation.rs"]
+mod model_based_preparation;
 #[path = "model_simulation/reference_literals.rs"]
 mod reference_literals;
 
@@ -480,7 +492,7 @@ fn request<'a>(
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits { max_candidates },
-            meter: meter,
+            meter,
             emit: fsl_package::EmitLimits::fixture(),
         },
     }

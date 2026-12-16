@@ -1346,7 +1346,7 @@ mod tests {
     #[test]
     fn the_fold_reads_as_the_recursive_reading_did() {
         let package = package();
-        let graph = package.checked();
+        let _graph = package.checked();
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);
         let (mut compared, mut refused, mut unbound, mut restored) = (0, 0, 0, 0);
         for round in 0..4000 {

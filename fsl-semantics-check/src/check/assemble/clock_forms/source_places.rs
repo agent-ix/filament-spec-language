@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Clock components retained from source type forms before data projection.
 
-use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
+use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{CollectionKind, NodeKey, ValueType};

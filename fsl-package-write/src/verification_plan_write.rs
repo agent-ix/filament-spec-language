@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::ser::{CompactFormatter, Formatter};
 
 use crate::verification_plan::{
-    self, VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey,
+    VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey,
     VerificationPlanEdge, VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
     VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanSource,
     VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
@@ -247,26 +247,10 @@ fn claim_site_in_graph(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-753-AC-8")]
 fn method_semantics(name: &str, bounded: bool) -> VerificationPlanMethod {
-    let (kind, evidence_kind) = match name {
-        "model_check" => ("temporal-satisfaction", vec!["proof", "refutation"]),
-        "contract_check" => ("operation-contract", vec!["proof", "refutation"]),
-        "value_check" => ("value-validity", vec!["proof", "refutation"]),
-        "probabilistic_exact" => ("probabilistic-satisfaction", vec!["exact"]),
-        "probabilistic_statistical" => ("probabilistic-satisfaction", vec!["statistical"]),
-        "hybrid_solver" => ("temporal-satisfaction", vec!["solver-result"]),
-        "schedulability" => ("schedulability", vec!["proof", "refutation"]),
-        "model_based_test" => ("temporal-satisfaction", vec!["tested", "refutation"]),
-        "simulate" => ("temporal-satisfaction", vec!["simulation-runs"]),
-        "replay" => ("finite-replay", vec!["replay-disposition"]),
-        _ => unreachable!("S3 admits only the closed verification method vocabulary"),
-    };
-    VerificationPlanMethod {
-        name: name.into(),
-        kind: kind.into(),
-        extent: if bounded { "bounded" } else { "unbounded" }.into(),
-        evidence_kind: evidence_kind.into_iter().map(Into::into).collect(),
-    }
+    VerificationPlanMethod::named(name, bounded)
+        .expect("S3 admits only the closed verification method vocabulary")
 }
 
 #[implements("FR-753-AC-3", "FR-356-AC-14")]

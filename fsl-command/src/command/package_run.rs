@@ -17,6 +17,9 @@ use fsl_replay::CertificationPolicy;
 
 use super::{output, wire, FileCounts, Result, RunCause, RunResult};
 
+mod model_test;
+mod plan;
+
 /// The FR-517 files a `{directory}` selection reads.
 const PACKAGE_FILE: &str = "checked-package.json";
 
@@ -60,6 +63,7 @@ struct LoweringWork {
 
 /// What a package run does once the package is admitted.
 enum Work {
+    Plan(Box<plan::Work>),
     /// FR-945: call a function the package names.
     Call(
         Box<fsl_replay::spine::Call>,
@@ -73,6 +77,8 @@ enum Work {
     State(Box<StateWork>),
     /// FR-1039: run a function the package names as a clause claim.
     Claim(Box<ClaimWork>),
+    /// A model test over the admitted model input and original request limits.
+    ModelTest(Box<model_test::Work>),
 }
 
 /// A `clause` run over a selected package: the clause, the trace it reads and
@@ -148,8 +154,9 @@ impl PreparedPackageRun {
     #[implements("FR-287-AC-15")]
     pub(super) fn operation(&self) -> fsl_replay::Operation {
         match self.work {
+            Work::Plan(_) => fsl_replay::Operation::Analyze,
             Work::Clause(_) | Work::State(_) | Work::Claim(_) => fsl_replay::Operation::Monitor,
-            Work::Call(..) | Work::Lowering(_) => fsl_replay::Operation::Execute,
+            Work::Call(..) | Work::Lowering(_) | Work::ModelTest(_) => fsl_replay::Operation::Execute,
         }
     }
 
@@ -345,18 +352,10 @@ pub(super) fn prepare(
         ));
     }
     if request.verification_plan.is_some() {
-        return Err(unsupported_over_package(
-            "/request/verification_plan",
-            "verification-plan-package-core",
-            "a verification plan is not run over a package: the plan's claim, consumer and step reads have no package form",
-        ));
+        return plan::prepare(directory, request, package, dependent_bytes, overrides);
     }
     if request.model_based_test.is_some() {
-        return Err(unsupported_over_package(
-            "/request/model_based_test",
-            "model-based-test-package-core",
-            "a model-based test is not run over a package: the tester has no package model system",
-        ));
+        return model_test::prepare(directory, request, package, dependent_bytes, overrides, cache);
     }
     if let Some(clause) = &request.clause {
         return prepare_clause(
@@ -711,19 +710,28 @@ fn prepare_clause(
     })
 }
 
+struct ClauseInputs<'packages, 'sources> {
+    packages: &'packages fsl_semantics::model::intake::ModelPackageInput,
+    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    sources: &'sources [fsl_foundation::Source],
+}
+
 /// Run the clause of a prepared `clause` request over the package's own
 /// nodes and evaluator.
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
 fn execute_clause(
     bare: &fsl_package::BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    sources: &[fsl_foundation::Source],
+    inputs: ClauseInputs<'_, '_>,
     native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     work: ClauseWork,
     emit_output_bytes: u64,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
+    let ClauseInputs {
+        packages,
+        model_limits,
+        sources,
+    } = inputs;
     let not_read = |reason: String| invalid("clause.selection", reason);
     let model = if matches!(work.trace, fsl_replay::spine::TraceInput::Timed { .. }) {
         fsl_eval::simulation::model::PackageModelInput::of_timed_trace(bare, packages, model_limits)
@@ -1051,15 +1059,31 @@ pub(super) fn admit_files(
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
 ) -> Result<AdmittedCommandPackage> {
+    let (core, budget, mut intake) = admit_core_cached(
+        directory, request, package, dependent_bytes, files.len(), stage, cache,
+    )?;
+    finish_admit_files(core, budget, &mut intake, request, files, stage)
+}
+
+#[implements("FR-255-AC-51", "FR-1039-AC-16", "FR-660-AC-10")]
+fn admit_core_cached<'d>(
+    directory: &'d Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    observations: usize,
+    stage: &fsl_replay::spine::SpineLimits,
+    cache: Option<&AdmissionCache>,
+) -> Result<(AdmissionCore, filament_contract_model::NativeJoinBudget, super::Intake<'d>)> {
     let cached = cache.and_then(AdmissionCache::get);
-    let (core, budget, mut intake) = match cached {
+    let (core, budget, intake) = match cached {
         Some(core) => {
             let mut intake = super::intake_with_bytes(
                 directory,
                 FileCounts {
                     programs: 0,
                     models: 0,
-                    observations: files.len(),
+                    observations,
                     extensions: 0,
                 },
                 dependent_bytes,
@@ -1074,7 +1098,7 @@ pub(super) fn admit_files(
                 request,
                 package,
                 dependent_bytes,
-                files.len(),
+                observations,
                 stage,
             )?;
             if let Some(cache) = cache {
@@ -1083,6 +1107,17 @@ pub(super) fn admit_files(
             (core, budget, intake)
         }
     };
+    Ok((core, budget, intake))
+}
+
+fn finish_admit_files(
+    core: AdmissionCore,
+    budget: filament_contract_model::NativeJoinBudget,
+    intake: &mut super::Intake<'_>,
+    request: &wire::Request,
+    files: &[&str],
+    stage: &fsl_replay::spine::SpineLimits,
+) -> Result<AdmittedCommandPackage> {
     let relationship_navigation = if let Some(selection) = request
         .call
         .as_ref()
@@ -1506,6 +1541,8 @@ pub(super) fn execute_with_settle(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-945-AC-1")]
+#[implements("FR-1039-AC-20")]
+#[implements("FR-1051-AC-43")]
 fn execute_inner(
     prepared: PreparedPackageRun,
     settle: Option<&super::settle::Settle<'_>>,
@@ -1530,6 +1567,7 @@ fn execute_inner(
     } = prepared;
     let identities = selected_identities(&package, &packages, model_limits, identities)?;
     let bare = fsl_package::BarePackage::new(&package)
+        .with_canonical_bytes(&package_bytes)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {
             package
@@ -1545,6 +1583,37 @@ fn execute_inner(
         .map_err(super::analyze::dependency_join_cause)?;
     let mut claim_selection = None;
     let (call, requirements) = match work {
+        Work::Plan(work) => {
+            let identity_bytes = identities.to_bytes(bare.package()).map_err(|original| {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "package-plan", "admitted-identity-witness-is-encodable",
+                    ).with_named(vec![("source", format!("{original:?}"))]),
+                )))
+            })?;
+            let equality_bytes = equality.as_ref().map(|rows| rows.to_bytes(bare.package()))
+                .transpose().map_err(|original| {
+                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "package-plan", "admitted-equality-witness-is-encodable",
+                        ).with_named(vec![("source", format!("{original:?}"))]),
+                    )))
+                })?;
+            let settle = settle.ok_or(RunCause::AnalyzeFault)?;
+            let mut result = plan::execute(&bare, &package_bytes, fsl_replay::HandoffSupply {
+                dependencies: &dependencies, identities: &identity_bytes,
+                equality: equality_bytes.as_deref(), definition_catalog: &definition_catalog,
+            }, &packages, budget, item_limits, certification, *work, settle)?;
+            result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+            return Ok(result);
+        }
+        Work::ModelTest(work) => {
+            let cancel = filament_exact::Cancel::new();
+            let mut result = model_test::execute(&bare, &packages, model_limits, budget, *work,
+                settle.map_or(&cancel, |settle| settle.cancel))?;
+            result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+            return Ok(result);
+        }
         Work::Call(call, requirements) => (*call, requirements),
         Work::Claim(work) => {
             if let Some(report) =
@@ -1574,9 +1643,11 @@ fn execute_inner(
         Work::Clause(work) => {
             let mut result = execute_clause(
                 &bare,
-                &packages,
-                model_limits,
-                &sources,
+                ClauseInputs {
+                    packages: &packages,
+                    model_limits,
+                    sources: &sources,
+                },
                 std::sync::Arc::new(std::sync::Mutex::new(budget)),
                 *work,
                 emit_output_bytes,

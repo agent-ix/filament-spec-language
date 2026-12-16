@@ -27,13 +27,14 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
     ReferenceBudget,
 };
-use fsl_eval::simulation::protocol::{PackageProtocolProgram, ProtocolTransition};
+use fsl_eval::simulation::protocol::PackageProtocolProgram;
+#[cfg(test)]
+use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
     replay_model_subject, replay_model_trace_with_temporal_selections,
-    replay_protocol_trace_from_model_subject_package, replay_protocol_trace_from_package,
     CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelSubjectTarget,
     ModelTraceReplayResult, ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject,
     QualifiedName, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
@@ -50,7 +51,7 @@ use super::items::{
 };
 use super::request::ProtocolBinding;
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
-use crate::analyze::derived_item::{derived_target, NoLetters};
+use crate::analyze::derived_item::NoLetters;
 use crate::analyze::protocol_item::over_instance;
 use crate::model_check::{manifest as en1, ModelCheckRequest, ProtocolCheckRequest};
 
@@ -443,7 +444,7 @@ impl<'a> ClauseSubject<'a> {
 
     fn settlement_replay_data(
         &self,
-        timed: Option<fsl_replay::TimedReplay>,
+        _timed: Option<fsl_replay::TimedReplay>,
     ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
         let name = clause_name(self.node)
             .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")))?;
@@ -1353,6 +1354,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// The package clause subject with the run's caller-selected invocation
     /// identity for a function-target protocol replay.
     #[implements("FR-620-AC-17")]
+    #[implements("FR-1039-AC-20")]
     pub fn new_with_invocation(
         inputs: super::PackageItemInputs<'a>,
         claim: &OccurrenceKey,
@@ -1372,12 +1374,12 @@ impl<'a> PackageClauseSubject<'a> {
         input
             .admitted_package()
             .ok_or(ClauseItemRefusal::UnknownClause)?;
-        let (source_clause, facts) = package
-            .temporal_clause_with_source(
-                claim,
-                filament_semantic_value::checking::CheckingLimits::default().nodes(),
-            )
-            .map_err(ClauseItemRefusal::from)?;
+        let positions = filament_semantic_value::checking::CheckingLimits::default().nodes();
+        let (source_clause, facts) = if run.max_depth.is_some() {
+            package.temporal_run_clause_with_source(claim, positions)
+        } else {
+            package.temporal_clause_with_source(claim, positions)
+        }.map_err(ClauseItemRefusal::from)?;
         let identity = fsl_replay::ClauseIdentity::of_admitted(package.package(), &source_clause)
             .map_err(|_| ClauseItemRefusal::UnknownClause)?;
         named(source_clause.name())?;
@@ -1732,10 +1734,6 @@ impl<'a> PackageClauseSubject<'a> {
         self.replay_with_timing(payload, self.replay_timing(), cancel, output_owner)
     }
 
-    fn settlement_clocks(&self) -> fsl_replay::SettlementClockSelection {
-        fsl_replay::SettlementClockSelection::RetainedNative
-    }
-
     fn replay_timing(&self) -> Option<fsl_replay::TimedReplay> {
         self.facts
             .time_binding()
@@ -1782,19 +1780,6 @@ impl<'a> PackageClauseSubject<'a> {
         )
     }
 
-    /// FR-128's replay of `payload` over the package bytes and the handoff
-    /// supply: the request carries the package and the subject's documents
-    /// and no source provision.
-    #[implements("FR-128-AC-20")]
-    fn replay(
-        &self,
-        payload: &TemporalCounterexample,
-        cancel: &filament_exact::Cancel,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        self.replay_with_timing(payload, None, cancel, output_owner)
-    }
-
     #[implements("FR-940-AC-6", "FR-850-AC-2")]
     fn replay_with_timing(
         &self,
@@ -1838,8 +1823,10 @@ impl<'a> PackageClauseSubject<'a> {
             output_owner,
         )?;
         fsl_replay::replay_model_trace_from_package(
-            wire,
-            self.binding.packages,
+            fsl_replay::ReplayRequestInput {
+                wire,
+                packages: self.binding.packages,
+            },
             self.supply,
             &ModelTraceSubject {
                 timed,
@@ -1851,9 +1838,11 @@ impl<'a> PackageClauseSubject<'a> {
                 stutter_closure: selects_stutter_closure(self.temporal.as_ref()),
             },
             &envelope,
-            replay_budget(&self.input),
-            self.limits.replay,
-            cancel,
+            fsl_replay::ReplayControls {
+                reference_budget: replay_budget(&self.input),
+                replay_limits: self.limits.replay,
+                cancel,
+            },
         )
     }
 }
@@ -2206,10 +2195,12 @@ impl<'a> PackageProtocolWork<'a> {
                     None => report,
                 };
                 super::items::settle_protocol_item_with_diagnostics(
-                    index,
-                    Capability::TemporalSatisfaction,
-                    engine,
-                    claim,
+                    super::items::ProtocolSettlementTarget {
+                        index,
+                        kind: Capability::TemporalSatisfaction,
+                        engine,
+                        claim,
+                    },
                     ProtocolItem {
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request,
@@ -2217,10 +2208,12 @@ impl<'a> PackageProtocolWork<'a> {
                         engines: self.limits.engines,
                         replay,
                     },
-                    None,
-                    &self.form.reductions,
-                    output_owner,
-                    cancel,
+                    super::items::ProtocolSettlementInputs {
+                        constraint: None,
+                        reductions: &self.form.reductions,
+                        owner: output_owner,
+                        cancel,
+                    },
                     diagnostic,
                     transform,
                 )

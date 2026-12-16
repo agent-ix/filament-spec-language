@@ -41,11 +41,12 @@ use crate::clause_request_fixture::config_version_invocation_selection;
 use crate::clause_compile_fixture::{compose, compiled};
 use crate::composition_fixture::ComposedUnit;
 use crate::nodes_fixture::{PACKAGE_IDENTITY, node_type, population_identity, domain_document,
-    unit_and_packages, model_header_json, snapshot_bytes, no_cycle_selection, request, no_cycle_request};
-use crate::clause_request_fixture::{config_version_invocation_bytes, document_ref_and_bytes};
+    unit_and_packages, snapshot_bytes, no_cycle_selection, request, no_cycle_request};
+use crate::clause_request_fixture::config_version_invocation_bytes;
 use crate::clause_request_fixture::{source, document_identity_json,
-    config_version_request_for, config_version_request, config_version_document_ref,
+    config_version_request_for, config_version_request,
     config_version_objects, config_version_snapshot, config_version_current_selection};
+use crate::temporal_fixture::{config_version_document_ref, document_ref_and_bytes};
 use crate::config_version_fixture::{
     CONFIG_VERSION_PACKAGE_IDENTITY, config_version_type, config_version_population_identity,
     version_number_type, config_version_domain_document, config_version_domain_document_with_operations,
@@ -2463,6 +2464,8 @@ fn tc466_step3_reaches_target_true_self_a_target_a_over_the_loop() {
 /// over the chain) through real FR-106 admission, charging `meter` instead
 /// of a fresh one -- the seam sub-case (e) needs.
 fn evaluate_step3_case_a_with_meter(meter: &mut Meter) -> filament_eval::Evaluation {
+    use fsl_replay_spine::spine::lifecycle::AdmittedModelsExt as _;
+
     let documents = probe_documents(&config_version_step3_chain_objects(), "a", "c");
     let (unit, packages) = config_version_step3_unit_and_packages();
     let compiled = compose(
@@ -2488,7 +2491,7 @@ fn evaluate_step3_case_a_with_meter(meter: &mut Meter) -> filament_eval::Evaluat
     let observations = admit_clause_observations(
         package.checker_record(),
         clause,
-        &packages,
+        compiled.models.packages(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         &provisions,
         &selection,
@@ -3309,7 +3312,7 @@ fn a_fault_on_the_frame_node_refuses_the_whole_config_version_package() {
 /// the graph-reading test above only sees the in-process `SemanticGraph`,
 /// so replacing that arm's body with `{}` would still pass every other
 /// test here while the emitted frame stopped naming ConfigVersion as a
-/// dependency, violating FR-340. This decodes `compiled.emitted.bytes()`
+/// dependency, violating FR-340. This decodes the retained emission bytes
 /// directly, the one non-ignored assertion on the emitted wire.
 #[trace("TC-462", "FR-105-AC-2")]
 #[test]
@@ -3332,8 +3335,8 @@ fn s4_emitted_frame_node_lists_configversion_in_dependencies() {
         .key();
     let expected_id = wire_node_id(config_version_node.clone());
 
-    let wire: serde_json::Value =
-        serde_json::from_slice(compiled.emitted.bytes()).expect("emitted bytes are JSON");
+    let wire: serde_json::Value = serde_json::from_slice(compiled.emitted_unit.package().bytes())
+        .expect("emitted bytes are JSON");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic_graph.nodes is an array");

@@ -256,8 +256,10 @@ struct ActivationFields {
     cutoff: IntervalInput,
     // Explicit inclusion of the original strict-read progress/closure/completeness.
     proofs: [bool; 3],
-    contributions: (Option<(String, Vec<String>)>, Option<(String, Vec<String>)>),
+    contributions: ActivationContributions,
 }
+
+type ActivationContributions = (Option<(String, Vec<String>)>, Option<(String, Vec<String>)>);
 
 /// Original byte paths and independent constructor coordinates for each role.
 #[derive(Deserialize)]

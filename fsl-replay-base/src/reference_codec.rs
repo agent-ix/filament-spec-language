@@ -51,10 +51,11 @@ pub(crate) fn typed_reference(reference: &ObjectReference) -> Option<Value> {
 pub struct TaskProductWireError;
 
 #[cfg(any(test, feature = "test-support"))]
+/// Original scalar and carrier resource fixtures and their unit controls.
 pub mod resource_tests;
 
 #[cfg(test)]
-#[path = "../../examples/config-version/spine_unit.rs"]
+#[path = "../../examples/config-version/spine_unit_data.rs"]
 #[allow(
     dead_code,
     reason = "the shared model input is used with a scoped reference test unit"
@@ -774,23 +775,32 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
 }
 
 test_support_public!(pub(crate),
+/// The original model or call runtime used for reference conversion.
 enum ReferenceRuntime<'c, 'r> {
+    /// A selected model with its actual runtime input.
     Model(&'c ModelSystem<'r>),
+    /// A call's admitted object environment.
     Call(&'c ObjectEnvironment),
 }
 );
 
 test_support_public!(pub(crate),
+/// The operation for which a reference is being projected.
 #[derive(Clone, Copy)]
 enum ReferencePurpose {
+    /// Encode a native reference into its public representation.
     Encode,
+    /// Encode a reference specifically for its wire carrier.
     EncodeWire,
+    /// Restore a wire reference into its native owner.
     Restore,
+    /// Inspect the reference supplied by a backend.
     InspectBackend,
 }
 );
 
 test_support_public!(pub(crate),
+/// Original scalar resources and member locus shared by nested conversion.
 struct Scope<'a, 'n> {
     budget: &'a mut dyn IntegerDecimalBudget,
     cancel: &'a Cancel,
@@ -1582,6 +1592,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
     }
 
     test_support_public!(pub(crate),
+    /// Convert a reference while restoring the original normalization owner.
     fn reference_for(
         &self,
         value: &Value,
@@ -2487,18 +2498,25 @@ impl filament_canonical::Sink for Output<'_, '_> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
+/// Shared finite scalar budget fixtures and their unit controls.
 pub mod tests {
     use filament_exact::{Integer, IntegerDecimalBudget, Meter, Reservation, ReservationDenied};
     use fsl_eval::simulation::model::{ModelKeyBudget, ModelRestoreBudget};
 
+    /// The fixture's original meter and cumulative storage/work counters.
     pub struct Budget {
+        /// Scalar arithmetic meter used by the conversion.
         pub meter: Meter,
+        /// Storage still available to reserve.
         pub storage_left: usize,
+        /// Work still available to admit.
         pub work_left: u64,
+        /// Storage admitted so far, without refunds.
         pub storage_used: usize,
     }
 
     impl Budget {
+        /// Start the fixture with these storage and work allowances.
         pub fn new(storage_left: usize, work_left: u64) -> Self {
             Self {
                 meter: Meter::new(crate::limits::spine_limits::default_accounting(work_left)),
@@ -2551,94 +2569,6 @@ pub mod tests {
         }
     }
 
-}
-
-#[cfg(test)]
-mod identity_tests {
-    use super::tests::Budget;
-    use super::{ReferenceCodecError, ReferenceFailure, Scope};
-    use filament_exact::Cancel;
-    use fsl_eval::simulation::model::ModelKeyError;
-
-    /// Trace: FSpec-FR-181
-    #[test]
-    fn reference_identity_preserves_unicode_and_hex_looking_text() {
-        let mut budget = Budget::new(4096, 4096);
-        let cancel = Cancel::new();
-        let mut scope = Scope {
-            budget: &mut budget,
-            cancel: &cancel,
-            normalization_owner: None,
-            path: String::new(),
-            max_depth: 64,
-        };
-        assert_eq!(scope.hex_encode("雪🙂ab").unwrap(), "e99baaf09f99826162");
-        assert_eq!(scope.hex_decode("e99baaf09f99826162").unwrap(), "雪🙂ab");
-        assert_eq!(scope.hex_encode("ab").unwrap(), "6162");
-        assert_eq!(scope.hex_decode("6162").unwrap(), "ab");
-    }
-
-    /// Trace: FSpec-FR-181
-    #[test]
-    fn reference_identity_refuses_noncanonical_hex_and_non_utf8_octets() {
-        for malformed in ["", "0", "0A", "gg", "ff", "c080", "eda080"] {
-            let mut budget = Budget::new(4096, 4096);
-            let cancel = Cancel::new();
-            let mut scope = Scope {
-                budget: &mut budget,
-                cancel: &cancel,
-                normalization_owner: None,
-                path: "/identity".to_owned(),
-                max_depth: 64,
-            };
-            assert!(
-                matches!(scope.hex_decode(malformed), Err(ReferenceCodecError::Refused { reason: ReferenceFailure::InvalidIdentity, pointer }) if pointer == "/identity"),
-                "{malformed}"
-            );
-        }
-    }
-
-    /// Trace: FSpec-FR-181
-    #[test]
-    fn reference_identity_denies_storage_and_work_before_output_allocation() {
-        for (storage, work) in [(0, 4096), (4096, 0)] {
-            let mut budget = Budget::new(storage, work);
-            let cancel = Cancel::new();
-            let mut scope = Scope {
-                budget: &mut budget,
-                cancel: &cancel,
-                normalization_owner: None,
-                path: "/identity".to_owned(),
-                max_depth: 64,
-            };
-            assert!(
-                matches!(scope.hex_encode("雪"), Err(ReferenceCodecError::Key { source: ModelKeyError::Denied, pointer }) if pointer == "/identity")
-            );
-            assert_eq!(budget.storage_used, 0);
-        }
-    }
-
-    /// Trace: FSpec-FR-181
-    #[test]
-    fn reference_closed_wire_charges_member_text_before_comparing_it() {
-        let mut map = serde_json::Map::new();
-        map.insert("x".repeat(1024), serde_json::Value::Null);
-        let value = serde_json::Value::Object(map);
-        let mut budget = Budget::new(0, 1);
-        let cancel = Cancel::new();
-        let mut scope = Scope {
-            budget: &mut budget,
-            cancel: &cancel,
-            normalization_owner: None,
-            path: "/argument".to_owned(),
-            max_depth: 64,
-        };
-        assert!(
-            matches!(scope.closed(&value, &["type"]), Err(ReferenceCodecError::Key { source: ModelKeyError::Denied, pointer }) if pointer == "/argument")
-        );
-        assert_eq!(budget.work_left, 0);
-        assert_eq!(budget.storage_used, 0);
-    }
 }
 
 /// Materialize only bytes from the original sealed native/plain integer writer.
@@ -2734,5 +2664,93 @@ impl<'s, 'c, 'm, 'r> ReferenceScope<'s, 'c, 'm, 'r> {
     /// The resource scope shared by the conversion and its test oracle.
     pub fn fixture_scope(&mut self) -> &mut Scope<'s, 'm> {
         &mut self.scope
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::tests::Budget;
+    use super::{ReferenceCodecError, ReferenceFailure, Scope};
+    use filament_exact::Cancel;
+    use fsl_eval::simulation::model::ModelKeyError;
+
+    /// Trace: FSpec-FR-181
+    #[test]
+    fn reference_identity_preserves_unicode_and_hex_looking_text() {
+        let mut budget = Budget::new(4096, 4096);
+        let cancel = Cancel::new();
+        let mut scope = Scope {
+            budget: &mut budget,
+            cancel: &cancel,
+            normalization_owner: None,
+            path: String::new(),
+            max_depth: 64,
+        };
+        assert_eq!(scope.hex_encode("雪🙂ab").unwrap(), "e99baaf09f99826162");
+        assert_eq!(scope.hex_decode("e99baaf09f99826162").unwrap(), "雪🙂ab");
+        assert_eq!(scope.hex_encode("ab").unwrap(), "6162");
+        assert_eq!(scope.hex_decode("6162").unwrap(), "ab");
+    }
+
+    /// Trace: FSpec-FR-181
+    #[test]
+    fn reference_identity_refuses_noncanonical_hex_and_non_utf8_octets() {
+        for malformed in ["", "0", "0A", "gg", "ff", "c080", "eda080"] {
+            let mut budget = Budget::new(4096, 4096);
+            let cancel = Cancel::new();
+            let mut scope = Scope {
+                budget: &mut budget,
+                cancel: &cancel,
+                normalization_owner: None,
+                path: "/identity".to_owned(),
+                max_depth: 64,
+            };
+            assert!(
+                matches!(scope.hex_decode(malformed), Err(ReferenceCodecError::Refused { reason: ReferenceFailure::InvalidIdentity, pointer }) if pointer == "/identity"),
+                "{malformed}"
+            );
+        }
+    }
+
+    /// Trace: FSpec-FR-181
+    #[test]
+    fn reference_identity_denies_storage_and_work_before_output_allocation() {
+        for (storage, work) in [(0, 4096), (4096, 0)] {
+            let mut budget = Budget::new(storage, work);
+            let cancel = Cancel::new();
+            let mut scope = Scope {
+                budget: &mut budget,
+                cancel: &cancel,
+                normalization_owner: None,
+                path: "/identity".to_owned(),
+                max_depth: 64,
+            };
+            assert!(
+                matches!(scope.hex_encode("雪"), Err(ReferenceCodecError::Key { source: ModelKeyError::Denied, pointer }) if pointer == "/identity")
+            );
+            assert_eq!(budget.storage_used, 0);
+        }
+    }
+
+    /// Trace: FSpec-FR-181
+    #[test]
+    fn reference_closed_wire_charges_member_text_before_comparing_it() {
+        let mut map = serde_json::Map::new();
+        map.insert("x".repeat(1024), serde_json::Value::Null);
+        let value = serde_json::Value::Object(map);
+        let mut budget = Budget::new(0, 1);
+        let cancel = Cancel::new();
+        let mut scope = Scope {
+            budget: &mut budget,
+            cancel: &cancel,
+            normalization_owner: None,
+            path: "/argument".to_owned(),
+            max_depth: 64,
+        };
+        assert!(
+            matches!(scope.closed(&value, &["type"]), Err(ReferenceCodecError::Key { source: ModelKeyError::Denied, pointer }) if pointer == "/argument")
+        );
+        assert_eq!(budget.work_left, 0);
+        assert_eq!(budget.storage_used, 0);
     }
 }

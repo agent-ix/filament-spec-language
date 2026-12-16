@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#![cfg(test)]
-//! Test-only composition of the four public lifecycle operations.
+// Test-only composition of the four public lifecycle operations.
 use fsl_replay_spine::spine::lifecycle::{check_units_controlled, CheckControls};
 use fsl_replay_spine::spine::{
     admit_parsed_unit_list, check, package, parse, refusal_or_fault, select, select_units,
@@ -16,7 +15,6 @@ use std::{collections::BTreeMap, sync::Arc};
 /// One unit through all four operations, over a handle nobody cancels: the
 /// compile the spine's unit tests use to build their fixtures. Production
 /// callers compose the operations themselves.
-#[derive(Debug)]
 pub struct ComposedUnit {
     /// The S4 in-process package.
     pub package: Arc<pkg::CheckedPackage>,
@@ -30,6 +28,20 @@ pub struct ComposedUnit {
     pub checked: CheckedUnit,
     /// The admitted model set selected for this unit.
     pub models: AdmittedModels,
+}
+
+impl std::fmt::Debug for ComposedUnit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ComposedUnit")
+            .field("package", &self.package)
+            .field("emitted", &self.emitted)
+            .field("emitted_unit", &self.emitted_unit)
+            .field("source", &self.source)
+            .field("checked", &self.checked)
+            .field("models", &self.models)
+            .finish()
+    }
 }
 
 /// [`ComposedUnit`] of `bytes` under `limits`.
@@ -181,12 +193,4 @@ fn record_declarations(package: &pkg::CheckedPackage) {
             });
         }
     }
-}
-
-/// The `declaration` occurrence of the callable `callable` in a package
-/// [`compose`]d on this thread.
-pub fn composed_declaration(
-    callable: &filament_exact::NodeKey,
-) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
-    DECLARATIONS.with(|declarations| declarations.borrow().get(callable).cloned())
 }

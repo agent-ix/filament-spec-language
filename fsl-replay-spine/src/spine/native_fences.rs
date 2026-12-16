@@ -5,7 +5,7 @@ pub(crate) use crate::outcome::front_end_values::FenceCheckCause;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
-use fsl_foundation::{Code, Diagnostic, Source, SourceIdentity};
+use fsl_foundation::{Code, Source, SourceIdentity};
 use ix_trace_rs::implements;
 
 use super::{

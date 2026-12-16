@@ -227,9 +227,9 @@ fn witnesses(
     admitted: &CheckedPackageV2,
     budget: &mut NativeJoinBudget,
 ) -> (ReadIdentityRows, ReadEqualityRows, Arc<[u8]>, Arc<[u8]>) {
-    let identities = fsl_package::identity_rows(&emission, admitted, budget)
+    let identities = fsl_package::identity_rows(emission, admitted, budget)
         .expect("actual emitted identity rows");
-    let equality = fsl_package::equality_witness(&emission, admitted, budget)
+    let equality = fsl_package::equality_witness(emission, admitted, budget)
         .expect("actual emitted equality rows");
     assert_eq!(
         identities.declarations().is_empty(),
@@ -454,15 +454,13 @@ compose Sys rule {rule}{profile_alias} {{
             let bytes: Arc<[u8]> = owner.emission.package().bytes().into();
             let (identities, equality, identity_bytes, equality_bytes) =
                 witnesses(&owner.emission, &package, &mut setup);
-            dependencies.push(DependencyArtifact {
-                identity: owner.identity.to_string(),
+            dependencies.push(DependencyArtifact::from_transport(
+                owner.identity.to_string(),
                 package,
                 bytes,
-                identity_bytes,
-                equality_bytes,
-                identities,
-                equality,
-            });
+                (identity_bytes, identities),
+                (equality_bytes, equality),
+            ));
             owner_emissions.push(owner.emission.clone());
         }
         drop(read);

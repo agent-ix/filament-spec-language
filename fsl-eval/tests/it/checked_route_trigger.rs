@@ -161,7 +161,7 @@ fn distinct_identities_stay_two_instances_and_a_capture_is_not_shared() {
     }
     let a = assess(&env, &asked, &[settled]);
     let a = a.result();
-    assert_eq!(identities(&a), [IDA.to_vec(), IDB.to_vec()]);
+    assert_eq!(identities(a), [IDA.to_vec(), IDB.to_vec()]);
     assert_eq!(a.truth, None, "A reads only its own entry");
     asked.trigger = Some(ident(IDB));
     let b = assess(&env, &asked, &[settled]);
@@ -186,7 +186,7 @@ fn a_repeated_delivery_keeps_one_instance_with_both_receipts() {
     twice.trigger = Some(ident(IDA));
     let result = assess(&env, &twice, &[]);
     let result = result.result();
-    assert_eq!(identities(&result), [IDA.to_vec()]);
+    assert_eq!(identities(result), [IDA.to_vec()]);
     let receipts: Vec<&[u8]> = result.instances[0]
         .receipts
         .iter()
@@ -207,7 +207,7 @@ fn a_repeated_delivery_keeps_one_instance_with_both_receipts() {
     later.ledger = Some(first.ledger.clone());
     let later = assess(&env, &later, &[]);
     let later = later.result();
-    assert_eq!(identities(&later), [IDA.to_vec()]);
+    assert_eq!(identities(later), [IDA.to_vec()]);
     assert_eq!(later.ledger.instance_count(), 1);
     assert_eq!(later.instances[0].receipts.len(), 2);
     assert_eq!(
@@ -235,7 +235,7 @@ fn one_changed_identity_byte_is_a_new_instance_and_leaves_the_old_one() {
     changed.ledger = Some(seeded.ledger.clone());
     let changed = assess(&env, &changed, &[]);
     let changed = changed.result();
-    assert_eq!(identities(&changed), [IDC.to_vec()]);
+    assert_eq!(identities(changed), [IDC.to_vec()]);
     assert_ne!(changed.instances[0].identity, kept.identity);
     assert_eq!(changed.ledger.instance_count(), 3);
     let retained = changed
@@ -271,11 +271,11 @@ fn no_other_field_substitutes_for_the_identity() {
     // Receipt varied.
     let receipt = assess(&env, &one(arrival(IDA, "r9", "p", "5")), &[]);
     let receipt = receipt.result();
-    assert_eq!(identities(&receipt), [IDA.to_vec()]);
+    assert_eq!(identities(receipt), [IDA.to_vec()]);
     // Capture varied (payload equal): the first capture is kept.
     let capture = assess(&env, &one(arrival(IDA, "r1", "p", "9")), &[]);
     let capture = capture.result();
-    assert_eq!(identities(&capture), [IDA.to_vec()]);
+    assert_eq!(identities(capture), [IDA.to_vec()]);
     assert_eq!(
         capture.instances[0]
             .environment
@@ -310,7 +310,7 @@ fn no_other_field_substitutes_for_the_identity() {
     for (name, second) in [("anchor", other_anchor), ("guard", guard_false)] {
         let result = assess(&env, &one(second), &[]);
         let result = result.result();
-        assert_eq!(identities(&result), [IDA.to_vec()], "{name}");
+        assert_eq!(identities(result), [IDA.to_vec()], "{name}");
         let instance = &result.instances[0];
         assert_eq!(instance.state, InstanceState::Active, "{name}");
         assert_eq!(instance.receipts.len(), 2, "{name}");
@@ -328,7 +328,7 @@ fn no_other_field_substitutes_for_the_identity() {
     first.control = Some(node("c1"));
     let first = assess(&mapped, &first, &[]);
     let first = first.result();
-    assert_eq!(identities(&first), [IDA.to_vec()]);
+    assert_eq!(identities(first), [IDA.to_vec()]);
     let mut second = request(&mapped, at_t0(&[]));
     second.deliveries = vec![arrival(IDA, "r2", "p", "5")];
     second.trigger = Some(ident(IDA));
@@ -336,7 +336,7 @@ fn no_other_field_substitutes_for_the_identity() {
     second.ledger = Some(first.ledger.clone());
     let second = assess(&mapped, &second, &[]);
     let second = second.result();
-    assert_eq!(identities(&second), [IDA.to_vec()]);
+    assert_eq!(identities(second), [IDA.to_vec()]);
     assert_eq!(second.ledger.instance_count(), 1);
     assert_eq!(second.instances[0].receipts.len(), 2);
     // Every other field equal, distinct identities: two instances.
@@ -344,7 +344,7 @@ fn no_other_field_substitutes_for_the_identity() {
     distinct.deliveries = vec![arrival(IDA, "r1", "p", "5"), arrival(IDB, "r1", "p", "5")];
     distinct.trigger = Some(ident(IDA));
     assert_eq!(
-        identities(&assess(&env, &distinct, &[]).result()),
+        identities(assess(&env, &distinct, &[]).result()),
         [IDA.to_vec(), IDB.to_vec()]
     );
     // A version-like prefix is part of the opaque bytes, never translated.
@@ -355,7 +355,7 @@ fn no_other_field_substitutes_for_the_identity() {
     ];
     prefixed.trigger = Some(ident(IDA));
     assert_eq!(
-        identities(&assess(&env, &prefixed, &[]).result()),
+        identities(assess(&env, &prefixed, &[]).result()),
         [IDA.to_vec(), b"v2:trg-A".to_vec()]
     );
 }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer views of the original source and admitted refinement members.
 
-use filament_checked::model::refinement::CheckedHistoryRow;
 use filament_checked::model::refinement::CheckedStepTarget;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_replay_base::refinement::read::vocabulary::{
@@ -32,13 +31,6 @@ pub fn step_simulation_occurrences(
                     .then_some(("generated", row.ordinal))
             }))
         }
-    }
-}
-
-pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[CheckedHistoryRow] {
-    match refinement.member_view() {
-        RefinementMemberView::Source(owner) => owner.history(),
-        RefinementMemberView::Package(_) => &[],
     }
 }
 

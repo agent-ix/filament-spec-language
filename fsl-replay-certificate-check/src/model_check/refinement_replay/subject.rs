@@ -8,7 +8,9 @@ use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::budget::Budget;
 use ix_trace_rs::implements;
 
-use crate::certificate::simulation::{find_declared, Declared, SimulationCertificateRequest};
+use crate::certificate::simulation::{
+    find_declared, preparation_cancellation, Declared, SimulationCertificateRequest,
+};
 use crate::execute::refusal::ReplayRefusal;
 use crate::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
@@ -85,6 +87,16 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
         &request.subject.concrete.package,
         &request.subject.refinement,
     )
+    .map_err(|failure| {
+        preparation_cancellation(&failure).map_or_else(
+            || {
+                ReplayRefusal::RefinementSubject(Box::new(ProtocolSystemsRefusal::Package(
+                    Box::new(fsl_eval::simulation::model::PendingPackageForm::Preparation(failure)),
+                )))
+            },
+            ReplayRefusal::Cancelled,
+        )
+    })?
     .ok_or_else(|| ReplayRefusal::UnknownRefinement {
         refinement: request.subject.refinement.clone(),
     })?;

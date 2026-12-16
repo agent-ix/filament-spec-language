@@ -28,6 +28,18 @@ pub struct GraphReplayData<'a> {
     pub limits: ReplayLimits,
 }
 
+/// Borrowed graph evidence bound to the original checked owner.
+pub struct GraphReplaySelection<'s, 'p, 'i, 'c, 'r> {
+    /// Original checked subject and its resources.
+    pub selected: &'s CheckedSubject<'p>,
+    /// Original expected native instance, when present.
+    pub instance: Option<&'i fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+    /// Original claim occurrence.
+    pub claim: &'c OccurrenceKey,
+    /// Original selected timing, when present.
+    pub reading: Option<&'r TimedReplay>,
+}
+
 fn fault(cause: &'static str) -> ReplayRefusal {
     ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
         "replay", cause,
@@ -42,14 +54,17 @@ impl GraphReplayData<'_> {
     #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
     pub fn check(
         self,
-        selected: &CheckedSubject<'_>,
-        instance: Option<&fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
-        claim: &OccurrenceKey,
-        reading: Option<&TimedReplay>,
+        selection: GraphReplaySelection<'_, '_, '_, '_, '_>,
         model_limits: ModelCheckLimits,
         cancel: &Cancel,
         owner: &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
+        let GraphReplaySelection {
+            selected,
+            instance,
+            claim,
+            reading,
+        } = selection;
         fsl_replay_certificate_check::model_check::replay::poll_cancel(cancel)?;
         use crate::settlement_replay::TraceReplayRoute;
         if self.envelope.occurrence_key() != claim {
@@ -153,15 +168,30 @@ impl GraphReplayData<'_> {
         };
         let result = match package_transport {
             None => crate::source_replay::replay_model_graph_with_cancel_and_temporal_selections(
-                wire, selected.binding.packages, &subject, &emission_selections,
-                provision.as_ref().ok_or_else(|| fault("graph-source-provision"))?,
-                instance,
+                wire,
+                crate::source_replay::GraphSourceReplayEvidence {
+                    packages: selected.binding.packages,
+                    subject: &subject,
+                    provision: provision.as_ref().ok_or_else(|| fault("graph-source-provision"))?,
+                    expected: instance,
+                },
+                &emission_selections,
                 selected.reference_budget.clone(), model_limits.identity, self.limits, cancel,
             )?,
             Some((_, supply)) => fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_from_package(
-                wire, selected.binding.packages, supply, &subject,
+                fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
+                    wire,
+                    packages: selected.binding.packages,
+                },
+                supply,
+                &subject,
                 instance,
-                selected.reference_budget.clone(), model_limits.identity, self.limits, cancel,
+                fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls {
+                    reference_budget: selected.reference_budget.clone(),
+                    identity: model_limits.identity,
+                    replay_limits: self.limits,
+                    cancel,
+                },
             )?,
         };
         match result {

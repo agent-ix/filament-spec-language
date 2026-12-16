@@ -68,3 +68,5 @@ mod host_allocation_tests {
 }
 #[cfg(test)]
 pub(crate) mod fixture;
+#[cfg(test)]
+mod stage_limit_fixture;

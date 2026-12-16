@@ -23,11 +23,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         field_declaration: &CheckedNodeId,
         field_name: &str,
     ) -> Result<(EffectiveId, bool), BuildError> {
-        Ok(match self.preparation {
+        Ok(match self.map_funding() {
             Some(caller) => {
-                let fields = caller
-                    .object_fields(self.admitted(), field_declaration)
-                    .map_err(|_| BuildError::Preparation)?;
+                let fields = caller.object_fields(self.admitted(), field_declaration)?;
                 let mut selected_field = None;
                 for field in fields.fields() {
                     if self.same_text(field.name(), field_name)? {
@@ -38,8 +36,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let field =
                     selected_field.ok_or_else(|| fault("reader-field-member-is-admitted"))?;
                 let declaring = caller
-                    .structural_key(self.admitted(), field.declaring_node_id())
-                    .map_err(|_| BuildError::Preparation)?
+                    .structural_key(self.admitted(), field.declaring_node_id())?
                     .ok_or_else(|| fault("reader-field-declaration-is-admitted"))?;
                 let types = self.types();
                 let owner = match types.selected(declaring) {
@@ -47,15 +44,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                         self.copy_effective(owner)?
                     }
                     _ => {
-                        caller.check().map_err(|_| BuildError::Preparation)?;
+                        caller.check()?;
                         return Err(fault("reader-field-declaration-is-admitted").into());
                     }
                 };
                 let optional = match field.member_type() {
                     Some(reader) => matches!(
-                        caller
-                            .member_type(reader)
-                            .map_err(|_| BuildError::Preparation)?,
+                        caller.member_type(reader)?,
                         filament_contract_model::CheckedMemberTypeView::Option(_)
                     ),
                     None => false,
@@ -123,8 +118,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 return Err(fault("reader-upcast-has-binder").into());
             };
             let slot = locals
-                .get(0, target, self.preparation)
-                .map_err(|_| BuildError::Preparation)?
+                .get(0, target, self.map_funding())?
                 .ok_or_else(|| fault("reader-upcast-binder-is-in-scope"))?;
             return Ok((NodeKind::Local(*slot), Vec::new()));
         }
@@ -176,8 +170,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 Some(SelectedExactIdentity::Object(owner)) => Some(owner),
                 _ => None,
             });
-        if let Some(caller) = self.preparation {
-            caller.check().map_err(|_| BuildError::Preparation)?;
+        if let Some(caller) = self.map_funding() {
+            caller.check()?;
         }
         self.copy_effective(owner.ok_or_else(|| fault("reader-model-object-is-admitted"))?)
     }

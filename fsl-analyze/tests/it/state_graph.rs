@@ -4472,8 +4472,10 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
             &["a", "b", "c"],
             document,
             &["a", "b", "c"],
-            ReplayLimits::default(),
-            &mut graph_output_owner,
+            crate::graph_world::GraphReplayControls {
+                limits: ReplayLimits::default(),
+                output_owner: &mut graph_output_owner,
+            },
         )
     };
     assert!(matches!(
@@ -4539,8 +4541,10 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
             &["a"],
             document,
             &["a"],
-            ReplayLimits::default(),
-            &mut graph_output_owner,
+            crate::graph_world::GraphReplayControls {
+                limits: ReplayLimits::default(),
+                output_owner: &mut graph_output_owner,
+            },
         )
     };
     let claim_identity = |result: &Result<_, fsl_replay::ReplayRefusal>| {

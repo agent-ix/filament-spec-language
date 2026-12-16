@@ -160,7 +160,7 @@ pub(crate) use crate::product_action::key_scope::ModelKeyScope;
 pub(super) use key::admit_general_node_with_scope;
 pub(super) use key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
-    model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
+    model_product_key, model_product_key_with_budget,
     reset_product_key_with_budget,
 };
 
@@ -3334,7 +3334,7 @@ pub(super) fn check_threshold_at(
     }
     poll(cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -3353,7 +3353,7 @@ pub(super) fn check_threshold_at(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        },
+        }),
     ))
 }
 

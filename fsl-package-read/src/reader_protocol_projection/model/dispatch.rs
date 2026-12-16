@@ -37,12 +37,12 @@ impl ReaderProtocolProjection {
     pub(in super::super) fn retain_dispatch_locations(
         &mut self,
         package: &str,
-        caller: Option<&dyn ReaderProvision>,
+        caller: Option<MapFunding<'_>>,
     ) -> Result<(), BuildError> {
         for call in &self.dispatch {
             for table in &call.tables {
                 if let Some(caller) = caller {
-                    caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    caller.work(1)?;
                 }
                 for candidate in &table.candidates {
                     for index in std::iter::once(candidate.body).chain(candidate.guard) {
@@ -194,8 +194,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     ) -> Result<Table, BuildError> {
         let function = |target: &CheckedNodeId| {
             self.function_indexes
-                .get(self.owner, target, self.preparation)
-                .map_err(|_| BuildError::Preparation)?
+                .get(self.owner, target, self.map_funding())?
                 .copied()
                 .ok_or_else(|| self.unsupported_operation(id, "filament.op.model.dispatch_call"))
         };

@@ -2302,7 +2302,7 @@ pub(super) fn acceptance(
     side: ProbabilityBoundSide,
     bytes: &[u8],
 ) -> ExactProbabilityCertificateCheck {
-    ExactProbabilityCertificateCheck::Accepted(ExactProbabilityAcceptance {
+    ExactProbabilityCertificateCheck::Accepted(Box::new(ExactProbabilityAcceptance {
         initial_values: None,
         bound: None,
         policy: Vec::new(),
@@ -2312,7 +2312,7 @@ pub(super) fn acceptance(
             values: document.values.clone(),
         },
         document: Some(bytes.to_vec().into_boxed_slice()),
-    })
+    }))
 }
 
 #[implements("FR-203-AC-30", "FR-1043-AC-1")]

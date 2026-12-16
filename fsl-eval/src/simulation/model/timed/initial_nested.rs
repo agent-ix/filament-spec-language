@@ -370,7 +370,7 @@ impl TimedSystem<'_, '_> {
         match policy {
             Some(policy) => fill(policy)?,
             None => {
-                let token = self.system.plan_cancel_handle().unwrap_or_else(Cancel::new);
+                let token = self.system.plan_cancel_handle().unwrap_or_default();
                 funded(
                     &mut self.system.evaluation_meter(),
                     cancel.unwrap_or(&token),
@@ -457,7 +457,7 @@ impl TimedSystem<'_, '_> {
             Some(policy) => collect(policy),
             None => under_meter(
                 &meter,
-                &self.system.plan_cancel_handle().unwrap_or_else(Cancel::new),
+                &self.system.plan_cancel_handle().unwrap_or_default(),
                 collect,
             ),
         }

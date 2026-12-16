@@ -276,7 +276,7 @@ fn ms(value: u64) -> Rational {
 fn at_fixture(fixture: &Fixture, stamps: &[u64], levels: &[i64], position: u64) -> TemporalOutcome {
     let trace = TimedTrace::new(stamps.iter().copied().map(ms).collect()).expect("a timed trace");
     let mut letters = Levels {
-        fixture: &fixture,
+        fixture,
         levels: levels.to_vec(),
         undefined_at: None,
     };

@@ -55,13 +55,25 @@ impl NativeRowErrorCode {
 /// Budget refusals retain the original owner charge and non-owning locus. The
 /// envelope deliberately owns no message, node or context map: it must remain
 /// returnable when the caller has no storage allowance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Copy, Eq, PartialEq, thiserror::Error)]
 #[error("native selected row refused: {code:?} at {locus:?}")]
 pub struct NativeRowError {
     code: NativeRowErrorCode,
-    denied: Option<NativeJoinDeniedCharge>,
+    // Keep all denial bits without imposing u128's alignment on the carrier.
+    amount: [u64; 2],
     locus: Option<NativeJoinLocus>,
-    configured_bound: Option<u64>,
+    configured_bound: u64,
+}
+
+impl core::fmt::Debug for NativeRowError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("NativeRowError")
+            .field("code", &self.code)
+            .field("denied", &self.denied())
+            .field("locus", &self.locus)
+            .field("configured_bound", &self.configured_bound())
+            .finish()
+    }
 }
 
 /// Convert one selected source collection row to the corresponding contract
@@ -122,7 +134,15 @@ impl NativeRowError {
     /// The owner's original first unpaid resource and attempted amount.
     #[must_use]
     pub fn denied(self) -> Option<NativeJoinDeniedCharge> {
-        self.denied
+        let kind = match self.code {
+            NativeRowErrorCode::WorkLimit => NativeJoinChargeKind::Work,
+            NativeRowErrorCode::StorageLimit => NativeJoinChargeKind::Storage,
+            NativeRowErrorCode::IncompleteEnum => return None,
+        };
+        Some(NativeJoinDeniedCharge {
+            kind,
+            amount: u128::from(self.amount[0]) | (u128::from(self.amount[1]) << 64),
+        })
     }
 
     /// The owner's original non-owning denial locus.
@@ -134,7 +154,12 @@ impl NativeRowError {
     /// Original configured ceiling for the owner's denied resource.
     #[must_use]
     pub fn configured_bound(self) -> Option<u64> {
-        self.configured_bound
+        match self.code {
+            NativeRowErrorCode::WorkLimit | NativeRowErrorCode::StorageLimit => {
+                Some(self.configured_bound)
+            }
+            NativeRowErrorCode::IncompleteEnum => None,
+        }
     }
 
     #[doc(hidden)]
@@ -144,12 +169,12 @@ impl NativeRowError {
                 NativeJoinChargeKind::Work => NativeRowErrorCode::WorkLimit,
                 NativeJoinChargeKind::Storage => NativeRowErrorCode::StorageLimit,
             },
-            denied: Some(denied),
+            amount: [denied.amount as u64, (denied.amount >> 64) as u64],
             locus: budget.first_unpaid_locus(),
-            configured_bound: Some(match denied.kind {
+            configured_bound: match denied.kind {
                 NativeJoinChargeKind::Work => budget.work_limit(),
                 NativeJoinChargeKind::Storage => budget.storage_limit(),
-            }),
+            },
         }
     }
 
@@ -157,9 +182,9 @@ impl NativeRowError {
     pub fn incomplete_enum(locus: NativeJoinLocus) -> Self {
         Self {
             code: NativeRowErrorCode::IncompleteEnum,
-            denied: None,
+            amount: [0; 2],
             locus: Some(locus),
-            configured_bound: None,
+            configured_bound: 0,
         }
     }
 }
@@ -713,5 +738,113 @@ mod error_catalog_tests {
             None
         );
         assert_eq!(NativeRowErrorCode::from_code(""), None);
+    }
+}
+
+#[cfg(test)]
+mod refusal_storage_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    const LOCUS: NativeJoinLocus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(usize::MAX),
+        form: "selected-row",
+    };
+
+    #[test]
+    #[trace("FR-531-AC-30")]
+    fn compact_refusal_preserves_full_denial_facts_and_original_debug() {
+        for (kind, code) in [
+            (NativeJoinChargeKind::Work, NativeRowErrorCode::WorkLimit),
+            (
+                NativeJoinChargeKind::Storage,
+                NativeRowErrorCode::StorageLimit,
+            ),
+        ] {
+            for bound in [0, u64::MAX] {
+                let (work, storage) = match kind {
+                    NativeJoinChargeKind::Work => (bound, u64::MAX - bound),
+                    NativeJoinChargeKind::Storage => (u64::MAX - bound, bound),
+                };
+                for located in [false, true] {
+                    let mut budget = NativeJoinBudget::new(work, storage);
+                    if located {
+                        budget
+                            .accounted_charge(NativeJoinChargeKind::Work, u128::MAX, LOCUS)
+                            .expect_err("the full-width attempt exceeds either original bound");
+                    }
+                    let locus = located.then_some(LOCUS);
+                    for amount in [
+                        0,
+                        1,
+                        u128::from(u64::MAX),
+                        u128::from(u64::MAX) + 1,
+                        u128::MAX,
+                    ] {
+                        let denied = NativeJoinDeniedCharge { kind, amount };
+                        let refusal = NativeRowError::exhausted(denied, &budget);
+                        let copied = refusal;
+                        assert_eq!(copied, refusal);
+                        assert_eq!(refusal.code(), code);
+                        assert_eq!(refusal.denied(), Some(denied));
+                        assert_eq!(refusal.locus(), locus);
+                        assert_eq!(refusal.configured_bound(), Some(bound));
+                        assert_eq!(
+                            format!("{refusal:?}"),
+                            format!(
+                                "NativeRowError {{ code: {code:?}, denied: {:?}, locus: {locus:?}, configured_bound: {:?} }}",
+                                Some(denied), Some(bound)
+                            )
+                        );
+                    }
+                }
+            }
+        }
+        let incomplete = NativeRowError::incomplete_enum(LOCUS);
+        assert_eq!(incomplete.code(), NativeRowErrorCode::IncompleteEnum);
+        assert_eq!(incomplete.denied(), None);
+        assert_eq!(incomplete.configured_bound(), None);
+        assert_eq!(incomplete.locus(), Some(LOCUS));
+        assert_eq!(
+            format!("{incomplete:?}"),
+            format!("NativeRowError {{ code: IncompleteEnum, denied: None, locus: {:?}, configured_bound: None }}", Some(LOCUS))
+        );
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30")]
+    fn latched_row_refusal_keeps_the_first_owner_without_allocating() {
+        let _ = allocation_counter::measure(|| {});
+        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
+            let mut budget = NativeJoinBudget::new(0, 0);
+            let denied = budget
+                .accounted_charge(kind, u128::MAX, LOCUS)
+                .expect_err("the original caller cannot fund the first row charge");
+            let consumed = budget.consumed();
+            let later_kind = match kind {
+                NativeJoinChargeKind::Work => NativeJoinChargeKind::Storage,
+                NativeJoinChargeKind::Storage => NativeJoinChargeKind::Work,
+            };
+            let later_locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "later-row",
+            };
+            let mut retained = None;
+            let mut later = None;
+            let allocations = allocation_counter::measure(|| {
+                retained = NativeRowError::from_budget(&budget);
+                later = Some(budget.row_charge(later_locus, later_kind, 1));
+            });
+            assert_eq!(allocations.count_total, 0);
+            assert_eq!(allocations.bytes_total, 0);
+            assert_eq!(budget.consumed(), consumed);
+            assert_eq!(budget.first_unpaid(), Some(denied));
+            assert_eq!(budget.first_unpaid_locus(), Some(LOCUS));
+            for refusal in [retained.unwrap(), later.unwrap().unwrap_err()] {
+                assert_eq!(refusal.denied(), Some(denied));
+                assert_eq!(refusal.locus(), Some(LOCUS));
+                assert_eq!(refusal.configured_bound(), Some(0));
+            }
+        }
     }
 }

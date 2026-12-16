@@ -28,7 +28,6 @@ use crate::family::CheckContext;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::observation::Observation;
 use filament_checked::CheckedBody;
-use filament_checked::CheckedNode;
 use filament_exact::{Cancel, EffectiveId, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
@@ -96,11 +95,6 @@ pub(crate) struct AtomCondition {
     pub(crate) components: BTreeMap<Location, usize>,
 }
 
-impl AtomCondition {
-    pub(crate) fn root(&self) -> CheckedNode<'_> {
-        self.body.root()
-    }
-}
 
 /// The checked condition of one `match` conjunct.
 #[derive(Clone, Debug, PartialEq)]

@@ -151,7 +151,8 @@ use crate::shared_wire::diagnostic::output_admission_catalog;
 use crate::spine;
 
 #[implements("FR-630-AC-13", "FR-940-AC-76", "FR-531-AC-69")]
-fn refinement_package_catalog(
+#[implements("FR-1051-AC-43")]
+fn native_package_input_catalog(
     refusal: &fsl_eval::simulation::model::PendingPackageForm,
 ) -> (Code, Option<&'static str>) {
     use fsl_eval::simulation::model::PendingPackageForm as Input;
@@ -169,6 +170,7 @@ fn refinement_package_catalog(
         )
     };
     match refusal {
+        Input::InvalidBinding => (Code::InvalidModelBinding, Some("malformed-declaration")),
         Input::ImportedUse(failure) => (
             Code::from_code(failure.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
             Some(failure.catalog_cause()),
@@ -355,6 +357,7 @@ impl ReplayRefusal {
             Self::NativeProtocolKey(original) => native_protocol_key_catalog(original).0,
             Self::NativeClause(original) => Code::from_code(native_clause_catalog(original).code())
                 .unwrap_or(Code::RuntimeInvariant),
+            Self::NativeClausePreparation(original) => native_package_input_catalog(original).0,
             Self::InitialMapping(original) => {
                 Code::from_code(initial_mapping_catalog(original).code())
                     .unwrap_or(Code::RuntimeInvariant)
@@ -471,7 +474,7 @@ impl ReplayRefusal {
                     Open::Subject(Subject::InitialConstruction(refusal)) => refusal.code(),
                     Open::Capacity(refusal) => refusal.code(),
                     Open::Protocol(refusal) => refusal.code(),
-                    Open::Package(refusal) => refinement_package_catalog(refusal).0,
+                    Open::Package(refusal) => native_package_input_catalog(refusal).0,
                     Open::BudgetUnavailable => Code::RuntimeInvariant,
                     Open::UnboundCapacity(_) => Code::InvalidRuntimeInput,
                 }
@@ -538,6 +541,7 @@ impl ReplayRefusal {
         match self {
             Self::NativeProtocolKey(original) => native_protocol_key_catalog(original).1,
             Self::NativeClause(original) => Some(native_clause_catalog(original).cause()),
+            Self::NativeClausePreparation(original) => native_package_input_catalog(original).1,
             Self::InitialMapping(original) => Some(initial_mapping_catalog(original).cause()),
             Self::NativeExpansion(stop) => Some(stop.cause.cause()),
             Self::Provision(_) => None,
@@ -591,7 +595,7 @@ impl ReplayRefusal {
                     Open::Subject(Subject::InitialConstruction(refusal)) => Some(refusal.cause()),
                     Open::Capacity(refusal) => Some(refusal.cause()),
                     Open::Protocol(refusal) => Some(refusal.cause()),
-                    Open::Package(refusal) => refinement_package_catalog(refusal).1,
+                    Open::Package(refusal) => native_package_input_catalog(refusal).1,
                     Open::BudgetUnavailable => Some("established-invariant-broken"),
                 }
             }
@@ -699,7 +703,7 @@ impl ReplayRefusal {
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
             Self::NativeProtocolKey(_) => None,
-            Self::NativeClause(_) => None,
+            Self::NativeClause(_) | Self::NativeClausePreparation(_) => None,
             Self::PackageWireRead(
                 filament_canonical::ReadError::NumberOutOfRange { pointer, .. }
                 | filament_canonical::ReadError::DuplicateName { pointer, .. },

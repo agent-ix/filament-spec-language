@@ -5,6 +5,7 @@
 use filament_exact::ScalarLimits;
 use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 
+/// Finite scalar budgets used by the shared replay test fixtures.
 pub const fn scalar_limits() -> ScalarLimits {
     ScalarLimits {
         integer_bits: 65_536,

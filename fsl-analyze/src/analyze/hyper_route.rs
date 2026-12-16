@@ -15,7 +15,7 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
-    replay_hyper_trace_tuple, settle_hyper_check, BoundCovers, HyperOutcome, HyperReplayRequest,
+    settle_hyper_check, BoundCovers, HyperOutcome, HyperReplayRequest,
     IncompleteCause, InconclusiveCause, RunStats, UndecidedCause,
 };
 use fsl_route::Mode;
@@ -1154,11 +1154,13 @@ impl ReplayEnvelope<'_, '_> {
         };
         match fsl_replay::replay_model_graph_with_cancel_and_temporal_selections(
             wire,
-            self.binding.packages,
-            &subject,
+            fsl_replay::GraphSourceReplayEvidence {
+                packages: self.binding.packages,
+                subject: &subject,
+                provision: &package_provision,
+                expected: None,
+            },
             &selections,
-            &package_provision,
-            None,
             super::clause_item::replay_budget(&self.simulation.input),
             self.form.limits.identity,
             self.limits.replay,

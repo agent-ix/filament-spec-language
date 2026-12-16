@@ -529,7 +529,7 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
             .as_ref()
             .expect("the cyclic refutation retains its optimum certificate")
             .as_bytes();
-        let decoded: Value = serde_json::from_slice(&document).expect("proof document");
+        let decoded: Value = serde_json::from_slice(document).expect("proof document");
         let post = decoded["conditional"]["post"]["values"]
             .as_array()
             .expect("post value rows");
@@ -593,7 +593,7 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
             "literal abandon row for {name}"
         );
         assert!(matches!(
-            world.checker().check_document(claims, &item, &document,
+            world.checker().check_document(claims, &item, document,
                 limits,
                 &Cancel::new(),
             )
@@ -716,9 +716,9 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
         json!(["reset"]),
         "the root policy makes progress into the active graph"
     );
-    for index in 0..policy.len() {
+    for (index, row) in policy.iter_mut().enumerate() {
         if index != root_index {
-            policy[index]["choice"] = json!(["reset"]);
+            row["choice"] = json!(["reset"]);
         }
     }
     assert_eq!(
@@ -733,9 +733,9 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
         .as_array_mut()
         .expect("reset ranks");
     ranks[root_index]["rank"] = json!(1);
-    for index in 0..ranks.len() {
+    for (index, row) in ranks.iter_mut().enumerate() {
         if index != root_index {
-            ranks[index]["rank"] = json!(2);
+            row["rank"] = json!(2);
         }
     }
     let bytes = serde_json::to_vec(&document).expect("proof re-encodes");

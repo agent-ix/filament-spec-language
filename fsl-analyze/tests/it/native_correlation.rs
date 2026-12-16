@@ -1171,8 +1171,10 @@ fn replay_both(
     native.byte_provision.clear();
     let packages = crate::model_intake_support::packages_for_wire(&native);
     check(fsl_replay::replay_protocol_trace_from_package(
-        native,
-        &packages,
+        fsl_replay::ReplayRequestInput {
+            wire: native,
+            packages: &packages,
+        },
         fsl_replay::HandoffSupply {
             dependencies: &[],
             identities: &identities,
@@ -1181,9 +1183,11 @@ fn replay_both(
         },
         &trace,
         &envelope,
-        None,
-        ReplayLimits::default(),
-        &filament_exact::Cancel::new(),
+        fsl_replay::ReplayControls {
+            reference_budget: None,
+            replay_limits: ReplayLimits::default(),
+            cancel: &filament_exact::Cancel::new(),
+        },
     ));
 }
 

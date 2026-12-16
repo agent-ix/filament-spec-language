@@ -1233,6 +1233,7 @@ dependencies = [
  "fsl-replay-certificate-check",
  "fsl-route",
  "fsl-semantics",
+ "fsv-failing-allocator",
  "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "num-bigint",
@@ -2015,7 +2016,6 @@ dependencies = [
 name = "fsl-replay"
 version = "0.3.0"
 dependencies = [
- "allocation-counter",
  "base64 0.22.1",
  "filament-canonical",
  "filament-checked",

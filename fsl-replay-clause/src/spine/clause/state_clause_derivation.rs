@@ -204,6 +204,18 @@ fn classify_clause_outcome(
     }
 }
 
+fn classify_with_range_violations(
+    range_violations: Vec<OutOfRange>,
+    disposition: ClauseDisposition,
+    witness: Option<SeparatingWitnessRecord>,
+    stopped_call: Option<ExpressionLocation>,
+) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
+    if !range_violations.is_empty() {
+        return Err(DerivationRefusal::RangeViolation(range_violations));
+    }
+    classify_clause_outcome(disposition, witness, stopped_call)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,16 +341,4 @@ mod tests {
                 if expression == call && cause == "division-by-zero"
         ));
     }
-}
-
-fn classify_with_range_violations(
-    range_violations: Vec<OutOfRange>,
-    disposition: ClauseDisposition,
-    witness: Option<SeparatingWitnessRecord>,
-    stopped_call: Option<ExpressionLocation>,
-) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    if !range_violations.is_empty() {
-        return Err(DerivationRefusal::RangeViolation(range_violations));
-    }
-    classify_clause_outcome(disposition, witness, stopped_call)
 }

@@ -26,6 +26,8 @@ use crate::refinement_aux::{
     UNLIMITED, WRITES,
 };
 
+mod package_history;
+
 fn run(world: &World<'_>) -> SafetyOutcome {
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {

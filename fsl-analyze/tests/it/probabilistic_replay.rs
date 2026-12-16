@@ -461,7 +461,7 @@ fn witness_limits_and_final_acceptance_cancellation_never_yield_tokens() {
         .remove(0);
         assert!(matches!(
             &(record.terminal().unwrap().value()),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: _cause })
         ));
         assert!(record.probabilistic_counterexample.is_none());
     }
@@ -812,7 +812,7 @@ fn cancellation_at_the_en5_replay_acceptance_boundary_has_no_evidence() {
         let record = run(&cancel);
         assert!(matches!(
             &(record.terminal().unwrap().value()),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: _cause })
         ));
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());

@@ -113,17 +113,17 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
         .expect("equality rows")
         .to_bytes(&admitted)
         .expect("equality bytes");
-    DependencyArtifact {
-        identity: admitted.name().to_owned(),
-        identities: fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget)
-            .expect("the identity file reads"),
-        equality: fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted)
-            .expect("the equality file reads"),
-        package: Arc::new(admitted),
-        bytes: emission.package().bytes().into(),
-        identity_bytes: identity_bytes.into(),
-        equality_bytes: equality_bytes.into(),
-    }
+    let identities = fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget)
+        .expect("the identity file reads");
+    let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted)
+        .expect("the equality file reads");
+    DependencyArtifact::from_transport(
+        admitted.name().to_owned(),
+        Arc::new(admitted),
+        emission.package().bytes().into(),
+        (identity_bytes.into(), identities),
+        (equality_bytes.into(), equality),
+    )
 }
 
 /// `artifact`, supplied under the identity `identity` with its bytes unchanged.
@@ -273,8 +273,10 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         stutter_closure: false,
     };
     replay_model_graph_from_package(
-        wire,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        fsl_replay::ReplayRequestInput {
+            wire,
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+        },
         HandoffSupply {
             dependencies,
             identities: &root.identity_bytes,
@@ -283,12 +285,14 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         },
         &subject,
         None,
-        None,
-        filament_semantic_value::identity_limits::IdentityLimits {
+        fsl_replay::GraphReplayControls {
+            reference_budget: None,
+            identity: filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 1 << 20,
         },
-        ReplayLimits::default(),
-        &filament_exact::Cancel::new(),
+            replay_limits: ReplayLimits::default(),
+            cancel: &filament_exact::Cancel::new(),
+        },
     )
     .expect_err("the claim names no claim of the package")
 }

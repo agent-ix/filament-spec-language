@@ -5,7 +5,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use super::cross_check_vocabulary::tool_name;
-use super::{CrossCheckRun, TerminalRecord};
+use super::CrossCheckRun;
 use crate::shared_wire::TransitionIdentity;
 
 /// A warning a terminal record keeps, in FSpec FR-331's `Warning` spelling.

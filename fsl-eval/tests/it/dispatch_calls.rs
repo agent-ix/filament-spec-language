@@ -9,18 +9,14 @@
 //! here from `crate::model::checked_dispatch`) linking a real model family
 //! and evaluating a dispatched call through it.
 
-#[macro_use]
-#[path = "support/cause_assertions.rs"]
-mod cause_assertions;
+use crate::cause_assertions;
 
 use std::collections::BTreeMap;
 
 use ix_trace_rs::trace;
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::dispatch::DispatchCandidate;
 use filament_checked::model::dispatch::DispatchOperation;
-use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_eval::{CallFailure, Evaluation};
@@ -1493,7 +1489,7 @@ fn d06_bridge_false_precondition_reports_the_dispatched_calls_own_locus_not_the_
 }
 
 /// Two distinct dispatch operations (`size`, `weight`) that happen to share
-/// one [`DispatchTable`] index: dispatching through `weight` must report
+/// one [`DispatchTable`](filament_checked::model::dispatch::DispatchTable) index: dispatching through `weight` must report
 /// `PreconditionFailure.operation == "weight"`, not `"size"`, so the
 /// reported operation always comes from this node's own `operation` index
 /// (set once, at `check.rs`'s `dispatch_call`) rather than being re-derived

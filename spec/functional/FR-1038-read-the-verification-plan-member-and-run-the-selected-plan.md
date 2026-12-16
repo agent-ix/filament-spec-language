@@ -92,6 +92,11 @@ coordinator when `execute` holds, and write FSpec FR-824's
   When `initial` is absent, FSL SHALL give each consuming state-subject step
   FR-120's complete initial-state domain over the admitted finite population
   universes from `universe_snapshot` and FR-752's FR-190 value domains.
+- The consumer set for `universe_snapshot` SHALL contain only state-subject
+  `model_based_test` steps, independently of the broader `initial` consumer
+  set. When a caller supplies `universe_snapshot` to a plan with no such
+  tester, FSL SHALL refuse it as `unknown-member` before opening that snapshot
+  file, on both routes.
 - FSL SHALL refuse `universe_snapshot`, `initial`, `seed`, `max_trace_length` or `max_value_bits`
   on a selected plan with no step that consumes it, `unknown-member` at its
   pointer.

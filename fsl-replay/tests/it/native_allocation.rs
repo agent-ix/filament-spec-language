@@ -10,10 +10,13 @@ use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{admit_current_snapshot, ObservationLimits};
 use ix_trace_rs::trace;
 
-#[path = "../../../tests/support/native_clock.rs"]
-mod native_clock;
-#[path = "../../../tests/support/ring_queue.rs"]
-mod ring_queue;
+use crate::ring_world::ring_queue;
+
+mod native_clock {
+    use super::ring_queue::{node, CLOCKS};
+
+    include!("../../../tests/support/native_clock_snapshots.rs");
+}
 
 #[global_allocator]
 static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
@@ -71,8 +74,8 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
     )
     .expect("the original heap Integer snapshot admits");
     let reference = environment
-        .population_members(&PopulationKey::decode(native_clock::node(
-            native_clock::CLOCKS,
+        .population_members(&PopulationKey::decode(ring_queue::node(
+            ring_queue::CLOCKS,
             "calls",
         )))
         .and_then(|members| members.first())

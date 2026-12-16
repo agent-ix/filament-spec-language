@@ -381,7 +381,7 @@ fn guard_families_deep_local_reader_and_family_owned_traits_use_heap_walks() {
             let mut depth = 0;
             while let Some(family) = cursor.families.first() {
                 assert_eq!(family.domain, node);
-                assert_eq!(family.binders, [node.clone()]);
+                assert_eq!(family.binders.as_slice(), std::slice::from_ref(&node));
                 assert_eq!(family.quantifier, Quantifier::Each);
                 cursor = &family.parts[0];
                 depth += 1;

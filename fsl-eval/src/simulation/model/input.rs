@@ -22,15 +22,16 @@ mod package_preparation;
 #[cfg(test)]
 mod policy_tests;
 mod prepared_facts;
+mod refinement_history;
 mod source_models;
 mod task_selection;
+mod value_worlds;
 use source_models::UnavailableSourceModels;
-
 use filament_checked::model::probabilistic::{
     CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
 };
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
@@ -43,6 +44,18 @@ use filament_contract_model::CheckedNodeId;
 use filament_eval::{CallFailure, Evaluation};
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+
+/// Preserve a real poisoned owner as an invariant; never recover its contents.
+#[implements("FR-752-AC-25", "FR-752-AC-26")]
+pub(in crate::simulation::model) fn poisoned_input_lock<T>(
+    lock: &'static str,
+    original: std::sync::PoisonError<T>,
+) -> InternalFault {
+    InternalFault::new("model-input", "original-input-lock-is-available").with_named(vec![
+        ("lock", lock.to_owned()),
+        ("source", original.to_string()),
+    ])
+}
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::CheckedPackage;
@@ -327,6 +340,7 @@ impl<'a> ModelCheckInput<'a> {
     /// to every runtime cloned from this input. Resource metadata grants no
     /// declaration or evaluator authority.
     #[must_use]
+    #[implements("FR-752-AC-24")]
     pub fn with_reference_budget(
         mut self,
         budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
@@ -362,6 +376,7 @@ impl<'a> ModelCheckInput<'a> {
     /// The source route's input (FR-531): every table read from the source
     /// package's `CheckedGraph`, and the package itself as the evaluator.
     #[implements("FR-940-AC-61")]
+    #[implements("FR-752-AC-24")]
     pub fn source(package: &'a CheckedPackage) -> Self {
         let graph = package.checked();
         let scope = graph.scope();
@@ -598,13 +613,15 @@ impl<'a> ModelCheckInput<'a> {
     ) -> Result<Option<(NodeKey, bool)>, InternalFault> {
         let fault = || InternalFault::new("contract-check", "operation-owner-is-admitted");
         if let Some(package) = self.source_package() {
-            let checked = package.checked();
-            let Some(frame) = checked.operation_frames().iter().find(|frame| {
+            let Some((package, frame)) = std::iter::once(package)
+                .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+                .find_map(|package| package.checked().operation_frames().iter().find(|frame| {
                 frame.operation().declaring() == declaring
                     && frame.operation().declaration().name() == name
-            }) else {
+                }).map(|frame| (package, frame))) else {
                 return Ok(None);
             };
+            let checked = package.checked();
             let key = filament_checked::model::operation::OperationKey {
                 declaring: checked
                     .object_type_key(declaring)
@@ -748,6 +765,9 @@ fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> Pend
 /// Why the package route built no model-check input (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingPackageForm {
+    /// The retained input was rebound away from its original invocation.
+    #[error("the package input does not retain its original invocation binding")]
+    InvalidBinding,
     /// An imported clause could not join its admitted consuming-use locations.
     #[error(transparent)]
     ImportedUse(Box<fsl_package_read::occurrence_source::UseSourceRefusal>),
@@ -883,6 +903,11 @@ struct ProbabilisticParts<'p> {
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
 }
 
+struct ProbabilisticPackageInputs<'p, 'i> {
+    package: &'p BarePackage<'p>,
+    packages: &'i fsl_semantics::model::intake::ModelPackageInput,
+}
+
 impl<'p> ProbabilisticParts<'p> {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
@@ -895,8 +920,7 @@ impl<'p> ProbabilisticParts<'p> {
         "FR-940-AC-77"
     )]
     fn read(
-        package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        inputs: ProbabilisticPackageInputs<'p, '_>,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         source_objects: bool,
@@ -904,6 +928,7 @@ impl<'p> ProbabilisticParts<'p> {
         mut native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Self, PendingPackageForm> {
+        let ProbabilisticPackageInputs { package, packages } = inputs;
         let mut world = if let Some(budget) = native_budget.as_deref_mut() {
             if source_objects {
                 package.world_with_source_objects_and_native_budget(budget)
@@ -1006,7 +1031,7 @@ impl<'p> ProbabilisticParts<'p> {
                 },
             )));
         }
-        unavailable_sources.retain_available(&mut nodes, native_budget.as_deref_mut(), cancel)?;
+        unavailable_sources.retain_available(&mut nodes, native_budget, cancel)?;
         let (probabilistic, _) =
             package_probabilistic_model(&model, &operations, &nodes, Vec::new())
                 .map_err(PendingPackageForm::Probabilistic)?;
@@ -1175,6 +1200,9 @@ pub struct PackageModelInput<'p> {
     package: &'p BarePackage<'p>,
     imported_clauses: Vec<fsl_package_read::BareImportedOperationClause>,
     world: std::sync::Arc<fsl_package_read::BareWorld>,
+    value_worlds: std::sync::Mutex<Vec<std::sync::Arc<fsl_package_read::BareWorld>>>,
+    value_parameters: std::sync::Mutex<Vec<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>)>>,
+    pub(in crate::simulation::model) model_test_preparation: std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
@@ -1186,6 +1214,7 @@ pub struct PackageModelInput<'p> {
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
     timed_keys: fsl_package_base::wire_id::WireGraph,
+    dependency_keys: std::sync::Mutex<Vec<(usize, fsl_package_base::wire_id::WireGraph)>>,
     preparation_cancel: filament_exact::Cancel,
     native_preparation_required: bool,
     task_sets: Vec<filament_checked::model::task::CheckedTaskSets>,
@@ -1197,6 +1226,8 @@ pub struct PackageModelInput<'p> {
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
     reference_budget: Option<ReferenceBudget>,
+    original_reference_budget: Option<ReferenceBudget>,
+    reference_rebound: bool,
 }
 
 impl<'p> PackageModelInput<'p> {
@@ -1218,16 +1249,23 @@ impl<'p> PackageModelInput<'p> {
     /// # Errors
     /// Retains the original caller stop and native structural codec failure.
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    #[implements("FR-752-AC-26")]
+    #[implements("FR-1051-AC-43")]
     pub fn prepare_node_key(
         &self,
+        declaring: &BarePackage<'_>,
         declaration: &CheckedNodeId,
-    ) -> Result<NodeKey, fsl_package_read::input_preparation::InputPreparationFailure> {
-        if self.native_preparation_required && self.reference_budget.is_none() {
-            return Err(
-                fsl_package_read::input_preparation::InputPreparationFailure::Codec(
-                    fsl_package_base::wire_id::WireGraphPreparationError::Denied,
-                ),
-            );
+    ) -> Result<NodeKey, PendingPackageForm> {
+        if !std::ptr::eq(declaring, self.package) {
+            if !self.original_binding_valid() {
+                return Err(PendingPackageForm::InvalidBinding);
+            }
+            return self.prepare_dependency_node_key(declaring, declaration);
+        }
+        if (self.native_preparation_required || self.reference_budget.is_some())
+            && !self.original_binding_valid()
+        {
+            return Err(PendingPackageForm::InvalidBinding);
         }
         let run = |budget| {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
@@ -1240,18 +1278,15 @@ impl<'p> PackageModelInput<'p> {
             );
             self.timed_keys
                 .try_key_native(declaration, &mut preparation)
-                .map_err(Into::into)
+                .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)
         };
         match &self.reference_budget {
             Some((original, _)) => {
-                let mut budget = original.lock().map_err(|_| {
-                    fsl_package_read::input_preparation::InputPreparationFailure::Codec(
-                        fsl_package_base::wire_id::WireGraphPreparationError::Denied,
-                    )
-                })?;
-                run(Some(&mut *budget))
+                let mut budget = original.lock().map_err(|original| PendingPackageForm::World(Box::new(
+                    fsl_package_read::SlotSelectionFailure::Fault(poisoned_input_lock("reference-budget", original)).into())))?;
+                run(Some(&mut *budget)).map_err(PendingPackageForm::from)
             }
-            None => run(None),
+            None => run(None).map_err(PendingPackageForm::from),
         }
     }
 
@@ -1366,13 +1401,37 @@ impl<'p> PackageModelInput<'p> {
 
     /// Carry the already consumed invocation ledger into package runtimes.
     #[must_use]
+    #[implements("FR-752-AC-26")]
     pub fn with_reference_budget(
         mut self,
         budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
-        self.reference_budget = Some((budget, identity));
+        let binding = (budget, identity);
+        match &self.original_reference_budget {
+            None => self.original_reference_budget = Some(binding.clone()),
+            Some(original) if std::sync::Arc::ptr_eq(&original.0, &binding.0)
+                && original.1 == binding.1 => {}
+            Some(_) => self.reference_rebound = true,
+        }
+        self.reference_budget = Some(binding);
         self
+    }
+
+    #[implements("FR-752-AC-26")]
+    pub(in crate::simulation::model) fn original_binding_valid(&self) -> bool {
+        !self.reference_rebound && self.original_reference_budget.as_ref()
+            .zip(self.reference_budget.as_ref()).is_some_and(|(original, actual)| {
+                std::sync::Arc::ptr_eq(&original.0, &actual.0) && original.1 == actual.1
+            })
+    }
+
+    pub(in crate::simulation::model) fn model_test_cancel(&self) -> &filament_exact::Cancel {
+        &self.preparation_cancel
+    }
+
+    pub(in crate::simulation::model) fn model_test_reference_budget(&self) -> Option<&ReferenceBudget> {
+        self.reference_budget.as_ref()
     }
     /// Borrow the world constructed by this input's original admission.
     /// No declaration, type environment or budget is rebuilt for mapping rows.
@@ -1728,8 +1787,7 @@ impl<'p> PackageModelInput<'p> {
             unit_names,
             clock_declarations,
         } = ProbabilisticParts::read(
-            package,
-            packages,
+            ProbabilisticPackageInputs { package, packages },
             normalization,
             cancel,
             source_objects,
@@ -1933,6 +1991,7 @@ impl<'p> PackageModelInput<'p> {
             terminals,
             timed_models,
             timed_keys,
+            dependency_keys: std::sync::Mutex::new(Vec::new()),
             preparation_cancel,
             native_preparation_required,
             task_sets,
@@ -1941,7 +2000,12 @@ impl<'p> PackageModelInput<'p> {
             unavailable_sources,
             time_sources,
             reference_budget: None,
+            original_reference_budget: None,
+            reference_rebound: false,
             clock_declarations,
+            value_worlds: std::sync::Mutex::new(Vec::new()),
+            value_parameters: std::sync::Mutex::new(Vec::new()),
+            model_test_preparation: std::sync::Mutex::new(Default::default()),
         })
     }
 
@@ -1974,8 +2038,7 @@ impl<'p> PackageModelInput<'p> {
             });
         }
         Ok(ProbabilisticParts::read(
-            package,
-            packages,
+            ProbabilisticPackageInputs { package, packages },
             normalization,
             &filament_exact::Cancel::new(),
             true,
@@ -2121,15 +2184,25 @@ impl<'p> PackageModelInput<'p> {
         claim: &OccurrenceKey,
         position_limit: u64,
     ) -> Result<fsl_semantics::source::ClauseCheck, PendingClauseForm> {
+        self.temporal_run_clause_for_owner(self.package, claim, position_limit)
+    }
+
+    #[implements("FR-940-AC-39", "FR-752-AC-26")]
+    pub(in crate::simulation::model) fn temporal_run_clause_for_owner(
+        &self,
+        declaring: &BarePackage<'_>,
+        claim: &OccurrenceKey,
+        position_limit: u64,
+    ) -> Result<fsl_semantics::source::ClauseCheck, PendingClauseForm> {
         let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
             let mut budget = shared
                 .lock()
                 .map_err(|_| PendingClauseForm::BudgetUnavailable)?;
-            self.package
+            declaring
                 .temporal_clause_run_form_for_use(claim, &mut budget)
                 .map_err(PendingClauseForm::Use)?
         } else {
-            self.package
+            declaring
                 .temporal_clause_run_form(claim)
                 .map_err(PendingClauseForm::Read)?
         };
@@ -2853,12 +2926,15 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     ) -> Result<super::ReferenceBindings, super::LettersRefusal>;
 
     /// Literal identities whose bindings must agree across components.
+    /// Optionally retains each package atom's trace components from the
+    /// same projection for closed tuple evaluation.
     ///
     /// # Errors
     /// Refuses package literal forms without an authenticated binding projection.
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
+        package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal>;
 
     /// Evaluate a hyper atom with the component's admitted reference bindings.
@@ -3937,6 +4013,7 @@ impl ModelEvaluator for CheckedPackage {
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
+        _package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
         Ok(
             super::hyper_letters::reference_literals(self.checked(), clause)
@@ -4396,10 +4473,11 @@ type HyperLiteralRestrictions = (
     BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
 );
 
-#[implements("FR-487-AC-13", "FR-1000-AC-10")]
+#[implements("FR-487-AC-13", "FR-1000-AC-10", "FR-940-AC-17")]
 fn package_hyper_literal_restrictions(
     package: &BarePackage<'_>,
     clause: &CheckedHyperClause,
+    mut package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
 ) -> Result<HyperLiteralRestrictions, super::LettersRefusal> {
     let claim = clause
         .occurrence()
@@ -4417,6 +4495,10 @@ fn package_hyper_literal_restrictions(
         let term = package
             .project_hyper_holds(&claim, index)
             .map_err(super::LettersRefusal::PackageHyperReferenceProjection)?;
+        if let Some(components) = package_components.as_deref_mut() {
+            let reads: BTreeSet<_> = term.component_reads().values().copied().collect();
+            components.insert(index, reads.into_iter().collect());
+        }
         let mut index = 0;
         while let Some(kind) = term.projection().kind(index) {
             if let filament_checked::node::NodeKind::ReferenceLiteral {
@@ -4845,7 +4927,7 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &CheckedHyperClause,
         system: &super::ModelSystem<'_>,
     ) -> Result<super::ReferenceBindings, super::LettersRefusal> {
-        let (mut literals, mut barred) = package_hyper_literal_restrictions(self, clause)?;
+        let (mut literals, mut barred) = package_hyper_literal_restrictions(self, clause, None)?;
         literals.retain(|(object_type, _)| system.model.type_key(object_type.clone()).is_some());
         barred.retain(|literal| system.model.type_key(literal.object_type.clone()).is_some());
         super::ReferenceBindings::with_literals(
@@ -4867,8 +4949,10 @@ impl ModelEvaluator for BarePackage<'_> {
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
+        package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
-        package_hyper_literal_restrictions(self, clause).map(|(literals, _)| literals)
+        package_hyper_literal_restrictions(self, clause, package_components)
+            .map(|(literals, _)| literals)
     }
 
     #[implements("FR-487-AC-13", "FR-940-AC-72")]
