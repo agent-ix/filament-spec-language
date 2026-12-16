@@ -2007,20 +2007,6 @@ impl<'a> PackageProtocolWork<'a> {
                             detail,
                         )));
                     }
-                    Err(fsl_eval::simulation::protocol::PackageProgramRefusal::Correlation {
-                        node,
-                    }) => {
-                        let mut detail = serde_json::Map::new();
-                        detail.insert("fact".to_owned(), serde_json::json!("correlation"));
-                        detail.insert("node".to_owned(), serde_json::json!(node));
-                        return Ok(EngineReport::Refused(Refusal::unsupported_with_detail(
-                            filament_semantic_value::catalog::CatalogCode::new(
-                                "unsupported_construct",
-                                "not-yet-implemented",
-                            ),
-                            detail,
-                        )));
-                    }
                     Err(fsl_eval::simulation::protocol::PackageProgramRefusal::CorrelationProvenance(cause)) => {
                         let mut detail = serde_json::Map::new();
                         detail.insert("fact".to_owned(), serde_json::json!(cause.as_str()));
@@ -2037,25 +2023,6 @@ impl<'a> PackageProtocolWork<'a> {
                         let mut detail = serde_json::Map::new();
                         detail.insert("fact".to_owned(), serde_json::json!("repeat-proof"));
                         detail.insert("node".to_owned(), serde_json::json!(node));
-                        return Ok(EngineReport::Refused(Refusal::unsupported_with_detail(
-                            filament_semantic_value::catalog::CatalogCode::new(
-                                "unsupported_construct",
-                                "not-yet-implemented",
-                            ),
-                            detail,
-                        )));
-                    }
-                    Err(fsl_eval::simulation::protocol::PackageProgramRefusal::RoleLifetime {
-                        node,
-                        lifetime,
-                    }) => {
-                        let mut detail = serde_json::Map::new();
-                        detail.insert(
-                            "fact".to_owned(),
-                            serde_json::json!("replicated-role-lifetime"),
-                        );
-                        detail.insert("node".to_owned(), serde_json::json!(node));
-                        detail.insert("lifetime".to_owned(), serde_json::json!(lifetime));
                         return Ok(EngineReport::Refused(Refusal::unsupported_with_detail(
                             filament_semantic_value::catalog::CatalogCode::new(
                                 "unsupported_construct",

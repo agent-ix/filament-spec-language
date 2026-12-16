@@ -26,5 +26,6 @@ pub mod recording;
 pub mod recording_input;
 pub mod recording_request;
 pub mod recording_workflow_bindings;
+mod required_clause;
 pub mod step_view;
 pub mod subject;

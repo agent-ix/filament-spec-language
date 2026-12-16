@@ -19,7 +19,7 @@ use std::{
 };
 
 use filament_contract_model::{
-    encode_checked_package_v2_with_type_invariant_forms, ApplicationOperator,
+    encode_checked_package_v2_with_protocol_requirement_occurrences, ApplicationOperator,
     CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionObject,
     CheckedAbstractionParameter, CheckedAbstractionPopulation, CheckedArtifactRef,
     CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
@@ -7784,8 +7784,9 @@ pub fn emit_timed_models(
         ),
         ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
+    let protocol_requirements = protocol_requirements::carried_rows(base, &mut use_budget)?;
     let package = fsl_package_base::internal::emitted_package(base.name(), &lock, |name| {
-        encode_checked_package_v2_with_type_invariant_forms(
+        encode_checked_package_v2_with_protocol_requirement_occurrences(
             name,
             &lock,
             &semantic_graph,
@@ -7806,6 +7807,7 @@ pub fn emit_timed_models(
             correlation_rows.as_deref(),
             (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
             type_invariant_forms.as_deref(),
+            protocol_requirements.as_deref(),
             &capability_report,
             &diagnostics,
             fsl_package_base::internal::canonical_limits(limits),
@@ -8792,6 +8794,10 @@ fn emit_package_nodes(
         .and_then(|frames| operation_effect_rows(frames, &nodes));
     let operation_body_rows = operation_body_rows(graph, &emitted_node_ids, &nodes);
     let correlation_rows = protocol_correlation_rows(graph, &producer_node_ids, &source_map)?;
+    let protocol_requirements = protocol_requirements::rows(graph, &producer_node_ids, use_budget)?;
+    if !protocol_requirements.is_empty() {
+        meter.charge(&protocol_requirements)?;
+    }
     let streaming_views = nodes
         .iter()
         .map(|node| correspondence_views_by_id.get(&node.node_id).copied())
@@ -8866,7 +8872,7 @@ fn emit_package_nodes(
         graph.checked().package_name(),
         &lock,
         |name| {
-            encode_checked_package_v2_with_type_invariant_forms(
+            encode_checked_package_v2_with_protocol_requirement_occurrences(
                 name,
                 &lock,
                 &semantic_graph,
@@ -8890,6 +8896,7 @@ fn emit_package_nodes(
                 Some(&correlation_rows),
                 (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
                 type_invariant_forms.as_deref(),
+                (!protocol_requirements.is_empty()).then_some(protocol_requirements.as_slice()),
                 &capability_report,
                 &diagnostics,
                 fsl_package_base::internal::canonical_limits(limits),
@@ -13899,6 +13906,7 @@ pub use request::{
 };
 use request::{emit_placed, purpose};
 mod reference_sets;
+mod protocol_requirements;
 mod time_source_lookup;
 mod time_source_nodes;
 mod timed_order;

@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use filament_checked::model::protocol::EdgeKind;
 use filament_checked::model::protocol::Port;
 use filament_exact::NodeKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
 use super::recording::RecordingRoleInstance;
@@ -79,7 +80,7 @@ pub enum Subject {
         template: NodeKey,
     },
     /// A checked requirement.
-    Requirement(NodeKey),
+    Requirement(OccurrenceKey),
     /// A checked fact used for closure.
     ClosureFact(NodeKey),
     /// The overall closure obligation.
@@ -99,7 +100,8 @@ impl Subject {
             | Self::Control(node)
             | Self::Window { node, .. }
             | Self::Compensation { effect: node, .. } => Some(&node.anchor),
-            Self::Channel(node) | Self::Requirement(node) | Self::ClosureFact(node) => Some(node),
+            Self::Channel(node) | Self::ClosureFact(node) => Some(node),
+            Self::Requirement(claim) => Some(claim.node()),
             Self::Closure => None,
         }
     }

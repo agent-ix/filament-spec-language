@@ -10,6 +10,12 @@
 use filament_exact::NodeKey;
 use fsl_foundation::Span;
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RequirementSite {
+    pub(crate) span: Span,
+    pub(crate) position: usize,
+}
+
 /// The FSL-only facts of one checked protocol.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProtocolFacts {
@@ -17,7 +23,7 @@ pub struct ProtocolFacts {
     pub(crate) await_spans: Vec<Span>,
     pub(crate) compensation_spans: Vec<Span>,
     pub(crate) relationship_spans: Vec<Span>,
-    pub(crate) requirement_spans: Vec<Span>,
+    pub(crate) requirement_sites: Vec<RequirementSite>,
     pub(crate) terminal_node: Option<NodeKey>,
 }
 
@@ -47,7 +53,12 @@ impl ProtocolFacts {
     /// The span of the requirement at `index` of
     /// `CheckedProtocol::requirements`.
     pub fn requirement_span(&self, index: usize) -> Option<Span> {
-        self.requirement_spans.get(index).copied()
+        self.requirement_sites.get(index).map(|site| site.span)
+    }
+
+    /// The first authored position of the indexed checked requirement.
+    pub fn requirement_position(&self, index: usize) -> Option<usize> {
+        self.requirement_sites.get(index).map(|site| site.position)
     }
 
     /// FR-205-AC-1: the lowered terminal obligation node, when the protocol

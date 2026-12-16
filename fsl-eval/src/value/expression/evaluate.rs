@@ -3835,7 +3835,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         StateModelUndefined::PreconditionFalse(failure),
                     ))));
                 }
-                Self::enter_dispatch(node, body_function)?;
                 let callable = node
                     .callee(self.world.graph(), body_function)
                     .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;

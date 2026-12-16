@@ -245,7 +245,7 @@ impl super::super::PackageModelInput<'_> {
         })?;
         let mut preparation = InputPreparation::new(
             Some(&mut budget),
-            self.model_test_cancel(),
+            self.preparation_cancel(),
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form,
