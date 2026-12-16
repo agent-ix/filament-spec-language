@@ -58,8 +58,11 @@ fn install_flow(model: &mut Value, case: Option<FlowCase>) {
     let step = format!("{OWNER}/receive");
     let mut clauses = Vec::new();
     let (requires, ensures): (&[&str], &[&str]) = match case {
-        None | Some(FlowCase::ContractsPass) => (&["true", "true"], &["true", "true"]),
-        Some(FlowCase::ContractViolation) => (&["true", "false"], &["false", "true"]),
+        None => (&["true", "true"], &["true", "true"]),
+        // One metered Boolean connective per clause. A bare literal does
+        // not demonstrate that the caller actually evaluated the clause.
+        Some(FlowCase::ContractsPass) => (&["not false", "not false"], &["not false", "not false"]),
+        Some(FlowCase::ContractViolation) => (&["not false", "not true"], &["not true", "not false"]),
         _ => (&[], &[]),
     };
     let mut names = |kind, bodies: &[&str]| -> Vec<String> {
@@ -267,12 +270,15 @@ fn populated_process_frames_return_the_same_complete_result_and_exit() {
                     "{message}"
                 );
             }
-            FlowCase::ContractsPass => assert_eq!(package.1["usage"]["evaluation_admissions"], 4),
+            FlowCase::ContractsPass => {
+                assert_eq!(package.1["usage"]["evaluation_admissions"], 4, "{package:?}");
+            }
             FlowCase::ContractViolation => {
                 let contract = &disposition["operation_contract"];
                 assert_eq!(contract["operation"]["node"], format!("{OWNER}/go"));
                 assert_eq!(contract["position"], 1);
                 assert_eq!(contract["member"], "Operation.pre[1]");
+                assert_eq!(package.1["usage"]["evaluation_admissions"], 2, "{package:?}");
             }
             FlowCase::FrameViolation => {
                 let witness = &disposition["refusal"]["frame_witness"];

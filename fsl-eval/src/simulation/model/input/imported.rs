@@ -96,7 +96,6 @@ pub struct PackageOperationFrame<'a> {
     frame: filament_exact::NodeKey,
     operation: &'a filament_checked::model::operation::OperationDeclaration,
     owner: &'a filament_checked::key::DeclarationKey,
-    owner_form: filament_contract_model::ModelForm,
 }
 
 impl PackageOperationFrame<'_> {
@@ -112,11 +111,6 @@ impl PackageOperationFrame<'_> {
     /// The original declaration that owns this frame and its imported clauses.
     pub fn owner(&self) -> &filament_checked::key::DeclarationKey {
         self.owner
-    }
-
-    /// The admitted kind of this frame's declaring model node.
-    pub fn owner_form(&self) -> filament_contract_model::ModelForm {
-        self.owner_form
     }
 
     /// Evaluate the resolved frame of the admitted invocation.
@@ -169,7 +163,7 @@ impl PackageModelInput<'_> {
         else {
             return Ok(None);
         };
-        let Some((node, owner_form)) = self
+        let Some(node) = self
             .package
             .operation_frame_node(owner, name, preparation)
             .map_err(package_form)?
@@ -182,7 +176,6 @@ impl PackageModelInput<'_> {
             .map_err(InputPreparationFailure::from)?;
         Ok(Some(PackageOperationFrame {
             owner,
-            owner_form,
             context,
             frame,
             operation,
