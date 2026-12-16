@@ -223,6 +223,7 @@ pub(crate) fn clock_type_identity(
                     ValueType::Integer => pending.push(Part::Text("Integer")),
                     ValueType::Uuid => pending.push(Part::Text("UUID")),
                     ValueType::Timestamp => pending.push(Part::Text("Timestamp")),
+                    ValueType::Bytes => pending.push(Part::Text("Bytes")),
                     key => pending.push(Part::Value(key)),
                 }
             }
