@@ -315,7 +315,7 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
 
 #[cfg(test)]
 mod tests {
-    use super::{attach, lineage, view, Attachment, Lineage};
+    use super::{lineage, view, Lineage};
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
