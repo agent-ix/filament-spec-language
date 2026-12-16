@@ -27,6 +27,69 @@ pub(in crate::certificate) struct PlanZones<'s, 'a> {
 }
 
 impl PlanZones<'_, '_> {
+    pub(in crate::certificate) fn order_dense(
+        &self,
+        left: &Integer,
+        right: &Integer,
+    ) -> Result<std::cmp::Ordering, PlanRegionFailure> {
+        fsl_eval::automaton::policy_number(self.system, |mut funding| {
+            left.compare_with_funding(right, &mut funding)
+        }).map_err(Into::into)
+    }
+
+    pub(in crate::certificate) fn add_dense(
+        &self,
+        left: &Integer,
+        right: &Integer,
+    ) -> Result<Integer, PlanRegionFailure> {
+        self.dense_integer(|admission| left.add_reserved(right, admission))
+    }
+
+    pub(in crate::certificate) fn subtract_dense(
+        &self,
+        left: &Integer,
+        right: &Integer,
+    ) -> Result<Integer, PlanRegionFailure> {
+        self.dense_integer(|admission| left.sub_reserved(right, admission))
+    }
+
+    pub(in crate::certificate) fn divide_dense(
+        &self,
+        value: &Integer,
+        divisor: filament_exact::NonZeroInteger<'_>,
+    ) -> Result<(Integer, Integer), PlanRegionFailure> {
+        fund_plan_matrix(self.system, |admission, _| {
+            value.div_mod_floor_reserved(divisor, admission)
+        })?.map_err(dense_number_stop)
+    }
+
+    fn dense_integer(
+        &self,
+        work: impl FnOnce(&mut dyn fsl_eval::simulation::model::ModelKeyBudget) -> Result<Integer, filament_exact::IntegerReserveError>,
+    ) -> Result<Integer, PlanRegionFailure> {
+        let value = fund_plan_matrix(self.system, |admission, _| work(admission))?
+            .map_err(dense_number_stop)?;
+        fund_plan_matrix(self.system, |admission, _| admission.integer(&value))?
+            .map_err(PolicyStateError::from)?;
+        Ok(value)
+    }
+
+    /// Use the exact scalar event stream for every addition in a dense policy
+    /// clock constraint, including its contradiction check and closure.
+    pub(in crate::certificate) fn constrain_dense(
+        &self,
+        zone: &mut Zone<Integer>,
+        left: usize,
+        right: usize,
+        value: &Integer,
+        strict: bool,
+    ) -> Result<(), PlanRegionFailure> {
+        fund_plan_matrix(self.system, |admission, cancel| {
+            zone.constrain_integer_with_budget(left, right, value, strict, admission, cancel)
+        })?
+        .map_err(|original| PolicyStateError::NativeKey(original).into())
+    }
+
     /// Partition this checker-owned cell at every independently derived cut.
     #[implements("FR-1012-AC-18", "FSpec-FR-808-AC-2")]
     pub(super) fn goal_cells(
@@ -228,6 +291,14 @@ impl PlanZones<'_, '_> {
             return Err(broken());
         }
         rational(value, scale)
+    }
+}
+
+fn dense_number_stop(original: filament_exact::IntegerReserveError) -> PlanRegionFailure {
+    match original {
+        filament_exact::IntegerReserveError::Denied => PolicyStateError::Invalid.into(),
+        filament_exact::IntegerReserveError::Allocation { requested } =>
+            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation { requested }).into(),
     }
 }
 

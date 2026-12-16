@@ -1032,12 +1032,6 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
             "optimal",
         ),
         (
-            0,
-            "on origin",
-            "eventually(3 s,*) holds(not c.done)",
-            "optimal",
-        ),
-        (
             1,
             "on origin",
             "always[0 s,1 s] holds(not c.done) and eventually[2 s,2 s] holds(c.done)",
@@ -1047,6 +1041,12 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
             1,
             "on each (q: M::Machine) when (q.done)",
             "capture e: Boolean = q.done; always[0 s,1 s] holds(c.done = e)",
+            "optimal",
+        ),
+        (
+            0,
+            "on origin",
+            "eventually(3 s,*) holds(not c.done)",
             "optimal",
         ),
     ] {
@@ -1126,15 +1126,11 @@ fn dense_plan_guard_capture_and_atom_cannot_read_physical_clock_values() {
                 "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
             }),
         );
-        assert_eq!(exit, 21, "{formula}: {result}");
+        assert_eq!(exit, 20, "{formula}: {result}");
         assert_eq!(result["stage"], "check", "{result}");
-        assert!(
-            matches!(
-                result["code"].as_str(),
-                Some("missing_declaration" | "invalid_timed_model" | "ill_typed")
-            ),
-            "{result}"
-        );
+        assert_eq!(result["code"], "ill_typed", "{result}");
+        assert_eq!(result["cause"], "type-mismatch", "{result}");
+        assert!(result["message"].as_str().is_some_and(|message| message.contains("has no field `age`")), "{result}");
         assert!(result["synthesis"].is_null(), "{result}");
     }
 }

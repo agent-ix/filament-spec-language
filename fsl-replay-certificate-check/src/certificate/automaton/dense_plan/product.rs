@@ -106,7 +106,7 @@ fn ages<S>(owner: &mut PlanZones<'_, '_>, cut: &Cut<'_, S>) -> Result<Cell, Stop
             let earlier = cut.origin(right, owner.cut);
             let later = cut.origin(left, owner.cut);
             if let Some((bound, strict)) = owner.bound(cut.schedules, earlier, later)? {
-                owner.constrain(&mut zone, left, right, &bound, strict)?;
+                owner.constrain_dense(&mut zone, left, right, &bound, strict)?;
             }
         }
     }
@@ -126,7 +126,7 @@ fn pull_back<S>(
             let earlier = cut.origin(right, owner.cut);
             let later = cut.origin(left, owner.cut);
             if let Some((bound, strict)) = owner.bound(clock_region, left, right)? {
-                owner.constrain(&mut schedules, earlier, later, &bound, strict)?;
+                owner.constrain_dense(&mut schedules, earlier, later, &bound, strict)?;
                 if schedules.is_empty() {
                     return Ok(None);
                 }
@@ -145,7 +145,7 @@ fn restrict(
     strict: bool,
 ) -> Result<Option<Cell>, Stop> {
     let mut child = owner.copy_zone(zone)?;
-    owner.constrain(&mut child, left, right, bound, strict)?;
+    owner.constrain_dense(&mut child, left, right, bound, strict)?;
     Ok((!child.is_empty()).then_some(child))
 }
 
@@ -185,14 +185,17 @@ fn classes(
                 // Keep integral equalities and open gaps of x_left-x_right,
                 // plus both saturated rays. The reverse differences carry
                 // the same information.
-                let mut threshold = ceiling.neg();
+                let mut threshold = owner.subtract_dense(&Integer::zero(), ceiling)?;
                 if let Some((opposite, _)) = owner.bound(&cell.possible, right, left)? {
-                    threshold = threshold.max(opposite.neg());
+                    let lower = owner.subtract_dense(&Integer::zero(), &opposite)?;
+                    if owner.order_dense(&lower, &threshold)?.is_gt() {
+                        threshold = lower;
+                    }
                 }
                 // If thresholds were skipped, establish the lower edge
                 // of the first possible region before opening its gap.
-                if &threshold > ceiling {
-                    let opposite = ceiling.neg();
+                if owner.order_dense(&threshold, ceiling)?.is_gt() {
+                    let opposite = owner.subtract_dense(&Integer::zero(), ceiling)?;
                     if let Some(saturated) =
                         region_split(owner, &cell, right, left, &opposite, true)?
                     {
@@ -202,7 +205,7 @@ fn classes(
                     continue;
                 }
                 let mut current = Some(cell);
-                while &threshold <= ceiling {
+                while !owner.order_dense(&threshold, ceiling)?.is_gt() {
                     owner.visit()?;
                     let Some(cell) = current.take() else {
                         break;
@@ -212,7 +215,7 @@ fn classes(
                         owner.reserve(&mut refined, 1)?;
                         refined.push(below);
                     }
-                    let opposite = threshold.neg();
+                    let opposite = owner.subtract_dense(&Integer::zero(), &threshold)?;
                     if let Some(lower) = region_split(owner, &cell, right, left, &opposite, false)?
                     {
                         if let Some(equal) =
@@ -223,7 +226,7 @@ fn classes(
                         }
                     }
                     current = region_split(owner, &cell, right, left, &opposite, true)?;
-                    threshold = threshold.add(&Integer::one());
+                    threshold = owner.add_dense(&threshold, &Integer::one())?;
                 }
                 if let Some(cell) = current {
                     owner.reserve(&mut refined, 1)?;
@@ -251,7 +254,7 @@ fn accepting<S: Eq>(
 ) -> Result<bool, Stop> {
     let progress = machine.clock_count().checked_add(1).ok_or_else(broken)?;
     let delay = progress.checked_add(1).ok_or_else(broken)?;
-    let one = owner.scale.neg();
+    let one = owner.subtract_dense(&Integer::zero(), owner.scale)?;
     let mut nodes = Vec::new();
     owner.reserve(&mut nodes, 1)?;
     nodes.push(Node {
@@ -263,14 +266,18 @@ fn accepting<S: Eq>(
     while index < nodes.len() {
         owner.visit()?;
         let mut at_letter = owner.copy_zone(&nodes[index].zone)?;
+        fund_plan_matrix(owner.system, |admission, _| {
+            admission.work(at_letter.dim() as u64)
+        })?
+        .map_err(PolicyStateError::from)?;
         at_letter.up();
         // This measures the actual delay to the next letter. Prefix steps
         // instead read their independently derived timestamps.
-        owner.constrain(&mut at_letter, 0, delay, &Integer::zero(), true)?;
+        owner.constrain_dense(&mut at_letter, 0, delay, &Integer::zero(), true)?;
         for edge in machine.successors(&nodes[index].state, final_letter, owner)? {
             let mut after_guard = owner.copy_zone(&at_letter)?;
             for test in &edge.guards {
-                owner.constrain(
+                owner.constrain_dense(
                     &mut after_guard,
                     test.left,
                     test.right,
@@ -313,7 +320,12 @@ fn accepting<S: Eq>(
                     let mut recorded = None;
                     for (existing, node) in nodes.iter().enumerate() {
                         owner.visit()?;
-                        if node.state == edge.target && node.zone == region {
+                        if node.state == edge.target
+                            && fund_plan_matrix(owner.system, |admission, cancel| {
+                                node.zone.same_dense_zone(&region, admission, cancel)
+                            })?
+                            .map_err(PolicyStateError::NativeKey)?
+                        {
                             recorded = Some(existing);
                             break;
                         }
@@ -431,7 +443,11 @@ pub(super) fn violating<S: Eq>(
     if cut.resets.len() != machine.clock_count() || cut.schedules.dim() != owner.cut + 1 {
         return Err(broken());
     }
-    let ceiling = maximum.max(owner.scale);
+    let ceiling = if owner.order_dense(maximum, owner.scale)?.is_lt() {
+        owner.scale
+    } else {
+        maximum
+    };
     let initial = ages(owner, cut)?;
     let mut violating = Vec::new();
     for region in classes(owner, initial, ceiling)? {
@@ -494,7 +510,7 @@ pub(super) fn violating_word<S: Eq>(
                     owner.visit()?;
                     let left = branch.clock_origin(test.left, position)?;
                     let right = branch.clock_origin(test.right, position)?;
-                    owner.constrain(&mut schedules, right, left, &test.bound, test.strict)?;
+                    owner.constrain_dense(&mut schedules, right, left, &test.bound, test.strict)?;
                     if schedules.is_empty() {
                         break;
                     }

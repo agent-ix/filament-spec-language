@@ -2,7 +2,7 @@
 //! Independent position transitions for the dense policy negation.
 
 use filament_exact::Integer;
-use fsl_eval::automaton::{fund_plan_matrix, Atom, AutomatonError, PolicyStateError};
+use fsl_eval::automaton::{Atom, AutomatonError};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlanRegionFailure};
 
 use super::{
@@ -253,15 +253,10 @@ impl Test {
         bound: &Integer,
         strict: bool,
     ) -> Result<Self, Stop> {
-        fund_plan_matrix(owner.system, |admission, _| {
-            admission.integer(bound)?;
-            admission.work(bound.magnitude_bits().div_ceil(32).max(1))
-        })?
-        .map_err(|_| PolicyStateError::Invalid)?;
         Ok(Self {
             left,
             right,
-            bound: bound.clone(),
+            bound: owner.add_dense(bound, &Integer::zero())?,
             strict,
         })
     }
@@ -280,11 +275,8 @@ fn split(
     let left = branch.age(left);
     let right = branch.age(right);
     if left == right {
-        let holds = if strict {
-            Integer::zero() < *bound
-        } else {
-            Integer::zero() <= *bound
-        };
+        let order = owner.order_dense(&Integer::zero(), bound)?;
+        let holds = order.is_lt() || (!strict && order.is_eq());
         return Ok(if holds {
             (Some(branch), None)
         } else {
@@ -293,7 +285,13 @@ fn split(
     }
     let mut rejected = branch.copy(owner)?;
     let test = Test::owned(owner, left, right, bound, strict)?;
-    let opposite = Test::owned(owner, right, left, &bound.neg(), !strict)?;
+    let negated = owner.subtract_dense(&Integer::zero(), bound)?;
+    let opposite = Test {
+        left: right,
+        right: left,
+        bound: negated,
+        strict: !strict,
+    };
     append(owner, &mut branch.tests, test)?;
     append(owner, &mut rejected.tests, opposite)?;
     Ok((Some(branch), Some(rejected)))
@@ -333,14 +331,8 @@ fn window(
         append(owner, &mut result, (branch, WindowPosition::After))?;
     }
     if let Some(branch) = not_after {
-        let (within, before) = split(
-            owner,
-            branch,
-            0,
-            lower,
-            &boundary.lower.neg(),
-            !boundary.lower_closed,
-        )?;
+        let bound = owner.subtract_dense(&Integer::zero(), &boundary.lower)?;
+        let (within, before) = split(owner, branch, 0, lower, &bound, !boundary.lower_closed)?;
         if let Some(branch) = within {
             append(owner, &mut result, (branch, WindowPosition::Within))?;
         }
@@ -459,14 +451,10 @@ fn merge_union(
     let mut output = Vec::new();
     if let Some(last_slot) = branch.control.live[id].last().copied() {
         let boundary = layout.boundary.as_ref().ok_or_else(invalid)?;
-        let width = boundary
-            .upper
-            .as_ref()
-            .ok_or_else(invalid)?
-            .sub(&boundary.lower);
+        let width = boundary.width.as_ref().ok_or_else(invalid)?;
         let (_, last) = layout.slot(last_slot).ok_or_else(invalid)?;
         let strict = !boundary.lower_closed && !boundary.upper_closed;
-        let (join, fresh) = split(owner, branch, last, 0, &width, strict)?;
+        let (join, fresh) = split(owner, branch, last, 0, width, strict)?;
         if let Some(mut join) = join {
             join.reset(owner, last)?;
             append(owner, &mut output, join)?;

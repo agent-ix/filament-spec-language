@@ -202,29 +202,51 @@ pub fn plan_clock_bound(
     start: usize,
     bound: &Rational,
 ) -> Result<(usize, usize, Integer), PolicyStateError> {
+    let value = fund_plan_matrix(system, |admission, cancel| {
+        let value = scaled_clock_integer(admission, cancel, scale, bound)?;
+        if position <= cut && start <= cut {
+            return Ok(value);
+        }
+        let time = Integer::from(position.saturating_sub(cut) as u64);
+        let origin = Integer::from(start.saturating_sub(cut) as u64);
+        let difference = time.sub_reserved(&origin, admission)
+            .map_err(integer_operation_error)?;
+        let adjustment = difference.mul_reserved(scale, admission)
+            .map_err(integer_operation_error)?;
+        let value = value.sub_reserved(&adjustment, admission)
+            .map_err(integer_operation_error)?;
+        admission.integer(&value)?;
+        Ok(value)
+    })??;
+    Ok((position.min(cut), start.min(cut), value))
+}
+
+fn scaled_clock_integer(
+    admission: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+    scale: &Integer,
+    bound: &Rational,
+) -> Result<Integer, PolicyStateError> {
+    cancel.poll();
+    if let Some(cause) = cancel.tripped() {
+        return Err(PolicyStateError::Cancelled(cause));
+    }
     let Some(denominator) = filament_exact::NonZeroInteger::try_from(bound.denominator()).ok()
     else {
         return Err(PolicyStateError::Invalid);
     };
-    fund_plan_matrix(system, |admission, _| {
-        admission.integer(scale)?;
-        admission.integer(bound.numerator())?;
-        admission.integer(bound.denominator())?;
-        admission.work(1)
-    })??;
-    let (factor, remainder) = scale.div_rem_truncating(denominator);
+    admission.integer(scale)?;
+    admission.integer(bound.numerator())?;
+    admission.integer(bound.denominator())?;
+    let (factor, remainder) = scale.div_mod_floor_reserved(denominator, admission)
+        .map_err(integer_operation_error)?;
     if !remainder.is_zero() {
         return Err(PolicyStateError::Invalid);
     }
-    let tail_position = Integer::from(position.saturating_sub(cut) as u64);
-    let tail_start = Integer::from(start.saturating_sub(cut) as u64);
-    // The dense idle tail advances one native time unit at each position.
-    let value = bound
-        .numerator()
-        .mul(&factor)
-        .sub(&tail_position.sub(&tail_start).mul(scale));
-    fund_plan_matrix(system, |admission, _| admission.integer(&value))??;
-    Ok((position.min(cut), start.min(cut), value))
+    let value = bound.numerator().mul_reserved(&factor, admission)
+        .map_err(integer_operation_error)?;
+    admission.integer(&value)?;
+    Ok(value)
 }
 
 /// Read the original tick operation and exact period on the plan session.
@@ -721,6 +743,11 @@ impl Reservation for SystemAdmission<'_, '_> {
         }
         self.with_original(|original| original.reserve(bytes))
     }
+
+    #[implements("FR-1012-AC-19")]
+    fn mechanical_work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        IntegerDecimalBudget::work(self, units)
+    }
 }
 impl IntegerDecimalBudget for SystemAdmission<'_, '_> {
     #[implements("FR-1012-AC-19")]
@@ -760,17 +787,8 @@ pub fn plan_clock_scale<'goal>(
     let system = timed.system();
     let mut scale = Integer::one();
     let mut include = |bound: &Rational| -> Result<(), PolicyStateError> {
-        let denominator = bound.denominator();
-        let common = scale.gcd(denominator);
-        let Ok(divisor) = filament_exact::NonZeroInteger::try_from(&common) else {
-            return Err(PolicyStateError::Invalid);
-        };
-        scale = scale.exact_div(divisor).mul(denominator);
-        fund_plan_matrix(system, |admission, _| {
-            admission.work(1)?;
-            admission.integer(&scale)
-        })?
-        .map_err(PolicyStateError::from)
+        scale = include_clock_denominator(system, &scale, bound.denominator())?;
+        Ok(())
     };
     let mut parts = Vec::new();
     for guard in timed.model().guards() {
@@ -808,4 +826,42 @@ pub fn plan_clock_scale<'goal>(
         include(bound)?;
     }
     Ok(scale)
+}
+fn integer_operation_error(original: filament_exact::IntegerReserveError) -> PolicyStateError {
+    match original {
+        filament_exact::IntegerReserveError::Denied => PolicyStateError::Invalid,
+        filament_exact::IntegerReserveError::Allocation { requested } => {
+            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation {
+                requested,
+            })
+        }
+    }
+}
+
+fn include_clock_denominator(
+    system: &ModelSystem<'_>,
+    scale: &Integer,
+    denominator: &Integer,
+) -> Result<Integer, PolicyStateError> {
+    fund_plan_matrix(system, |admission, cancel| {
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(PolicyStateError::Cancelled(cause));
+        }
+        admission.integer(scale)?;
+        admission.integer(denominator)?;
+        let gcd = scale
+            .gcd_reserved(denominator, admission)
+            .map_err(integer_operation_error)?;
+        let divisor = filament_exact::NonZeroInteger::try_from(&gcd)
+            .map_err(|_| PolicyStateError::Invalid)?;
+        let reduced = scale
+            .exact_div_reserved(divisor, admission)
+            .map_err(integer_operation_error)?;
+        let common = reduced
+            .mul_reserved(denominator, admission)
+            .map_err(integer_operation_error)?;
+        admission.integer(&common)?;
+        Ok(common)
+    })?
 }

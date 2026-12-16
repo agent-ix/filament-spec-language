@@ -41,7 +41,7 @@ pub(in crate::certificate) fn bad_schedules(
     let mut program = layout::compile(prepared.clause(), owner)?;
     let system = owner.system;
     let mut result = Vec::new();
-    let bound = program.maximum.clone();
+    let bound = owner.add_dense(&program.maximum, &Integer::zero())?;
     for (index, &state) in states.iter().enumerate() {
         if index != 0 && !program.each {
             break;

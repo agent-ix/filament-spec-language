@@ -122,6 +122,29 @@ impl Exact for i64 {
 type Cell<W> = Option<W>;
 
 impl Zone<Integer> {
+    pub(crate) fn same_dense_zone(
+        &self,
+        other: &Self,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<bool, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        budget.work(1)?;
+        if self.dim != other.dim {
+            return Ok(false);
+        }
+        for (left, right) in self.cells.iter().zip(&other.cells) {
+            cancel.poll();
+            if let Some(cause) = cancel.tripped() {
+                return Err(ModelKeyError::Cancelled(cause));
+            }
+            if tighter_integer(left, right, budget)? || tighter_integer(right, left, budget)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Refine the integral scale by two, keeping strict inequalities strict.
     /// The caller supplies the original admission for the new bound.
     pub(crate) fn double_scale<E>(
@@ -2334,4 +2357,125 @@ mod funded_bound_tests {
             assert_eq!(storage, spent);
         }
     }
+}
+
+impl Zone<Integer> {
+    /// Tighten one dense policy bound while reserving every exact scalar sum
+    /// on the original model ledger before materializing it.
+    pub(crate) fn constrain_integer_with_budget(
+        &mut self,
+        left: usize,
+        right: usize,
+        bound: &Integer,
+        strict: bool,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        self.check_clock(left).map_err(|_| ModelKeyError::SizeOverflow)?;
+        self.check_clock(right).map_err(|_| ModelKeyError::SizeOverflow)?;
+        budget.work(self.dim as u64)?;
+        budget.integer(bound)?;
+        let doubled = sum_integer(bound, bound, false, budget, cancel)?;
+        let encoded = if strict {
+            doubled
+        } else {
+            sum_integer(&doubled, &Integer::one(), false, budget, cancel)?
+        };
+        let new = Some(encoded);
+        if self.is_empty() || !tighter_integer(&new, self.cell(left, right), budget)? {
+            return Ok(());
+        }
+        let loop_bound = add_cell_integer(self.cell(right, left), &new, budget, cancel)?;
+        if tighter_integer(&loop_bound, &zero_le(), budget)? {
+            self.make_empty();
+            return Ok(());
+        }
+        let prior = self.clone_with_budget(budget, cancel)?;
+        for row in 0..self.dim {
+            let through = add_cell_integer(prior.cell(row, left), &new, budget, cancel)?;
+            for column in 0..self.dim {
+                cancel.poll();
+                if let Some(cause) = cancel.tripped() {
+                    return Err(ModelKeyError::Cancelled(cause));
+                }
+                budget.work(1)?;
+                let candidate = add_cell_integer(&through, prior.cell(right, column), budget, cancel)?;
+                if tighter_integer(&candidate, prior.cell(row, column), budget)? {
+                    self.cells[row * self.dim + column] = candidate;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+fn sum_integer(
+    left: &Integer,
+    right: &Integer,
+    subtract: bool,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<Integer, fsl_eval::simulation::model::ModelKeyError> {
+    use fsl_eval::simulation::model::ModelKeyError;
+    cancel.poll();
+    if let Some(cause) = cancel.tripped() {
+        return Err(ModelKeyError::Cancelled(cause));
+    }
+    let next = if subtract {
+        left.sub_reserved(right, budget)
+    } else {
+        left.add_reserved(right, budget)
+    };
+    let next = next.map_err(|original| match original {
+        filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
+        filament_exact::IntegerReserveError::Allocation { requested } => {
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested,
+            })
+        }
+    })?;
+    budget.integer(&next)?;
+    Ok(next)
+}
+
+fn add_cell_integer(
+    left: &Cell<Integer>,
+    right: &Cell<Integer>,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<Cell<Integer>, fsl_eval::simulation::model::ModelKeyError> {
+    let (Some(left), Some(right)) = (left, right) else {
+        return Ok(None);
+    };
+    let combined = sum_integer(left, right, false, budget, cancel)?;
+    let exact = if left.is_even() && right.is_even() {
+        combined
+    } else {
+        sum_integer(&combined, &Integer::one(), true, budget, cancel)?
+    };
+    Ok(Some(exact))
+}
+
+fn tighter_integer(
+    left: &Cell<Integer>,
+    right: &Cell<Integer>,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+) -> Result<bool, fsl_eval::simulation::model::ModelKeyError> {
+    use fsl_eval::simulation::model::ModelKeyError;
+    use filament_exact::{IdentityCopyError, ValueFundingRequest};
+    let (Some(left), Some(right)) = (left, right) else {
+        budget.work(1)?;
+        return Ok(left.is_some());
+    };
+    let order = left.compare_with_funding(right, &mut |event| match event {
+        ValueFundingRequest::Work { units } => budget.work(units).map_err(ModelKeyError::from),
+        ValueFundingRequest::Reserve { bytes } => budget.reserve(bytes).map_err(ModelKeyError::from),
+        ValueFundingRequest::InitializeInteger { .. } | ValueFundingRequest::InitializePayload { .. } => Ok(()),
+    }).map_err(|original| match original {
+        IdentityCopyError::Policy(error) => error,
+        IdentityCopyError::Capacity { .. } => ModelKeyError::SizeOverflow,
+        IdentityCopyError::Allocation { requested } =>
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }),
+    })?;
+    Ok(order.is_lt())
 }

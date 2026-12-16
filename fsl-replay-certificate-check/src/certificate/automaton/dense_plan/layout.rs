@@ -5,9 +5,7 @@ use filament_checked::model::temporal::{
     Activation, CheckedInterval, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
 };
 use filament_exact::{Integer, NonZeroInteger, Rational};
-use fsl_eval::automaton::{
-    fund_plan_matrix, plan_clock_bound, Atom, AutomatonError, PolicyStateError,
-};
+use fsl_eval::automaton::{plan_clock_bound, Atom, AutomatonError};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlanRegionFailure};
 
 use super::super::formula::{lower_plan, AutomatonNodeId, FutureKind, Ir, Node};
@@ -66,6 +64,7 @@ pub(super) struct Boundary {
     pub(super) lower_closed: bool,
     pub(super) upper: Option<Integer>,
     pub(super) upper_closed: bool,
+    pub(super) width: Option<Integer>,
 }
 
 impl Boundary {
@@ -255,7 +254,7 @@ impl Layout<'_, '_, '_, '_> {
                 clocks_per_slot: 0,
             });
         };
-        let boundary = Boundary {
+        let mut boundary = Boundary {
             lower: self.scaled(interval.lower())?,
             lower_closed: interval.lower_closed(),
             upper: interval
@@ -263,19 +262,24 @@ impl Layout<'_, '_, '_, '_> {
                 .map(|value| self.scaled(value))
                 .transpose()?,
             upper_closed: interval.upper_closed(),
+            width: None,
         };
-        self.program.maximum = self
-            .program
-            .maximum
-            .clone()
-            .max(boundary.upper.as_ref().unwrap_or(&boundary.lower).clone());
+        let endpoint = boundary.upper.as_ref().unwrap_or(&boundary.lower);
+        if self
+            .owner
+            .order_dense(&self.program.maximum, endpoint)?
+            .is_lt()
+        {
+            self.program.maximum = self.owner.add_dense(endpoint, &Integer::zero())?;
+        }
         let (slots, clocks_per_slot) = match &boundary.upper {
             Some(upper) if repeated && !boundary.from_zero() => {
-                let width = upper.sub(&boundary.lower);
+                let width = self.owner.subtract_dense(upper, &boundary.lower)?;
                 if width.is_zero() {
                     return Err(AutomatonError::RepeatedPunctualInterval.into());
                 }
                 let spread = self.spread(&boundary, &width)?;
+                boundary.width = Some(width);
                 let slots = if until {
                     spread.saturating_mul(2)
                 } else {
@@ -305,21 +309,8 @@ impl Layout<'_, '_, '_, '_> {
     }
 
     fn spread(&self, boundary: &Boundary, width: &Integer) -> Result<usize, Stop> {
-        fund_plan_matrix(self.owner.system, |admission, _| {
-            admission.integer(&boundary.lower)?;
-            admission.integer(width)?;
-            admission.work(
-                boundary
-                    .lower
-                    .magnitude_bits()
-                    .div_ceil(32)
-                    .max(1)
-                    .saturating_mul(width.magnitude_bits().div_ceil(32).max(1)),
-            )
-        })?
-        .map_err(|_| PolicyStateError::Invalid)?;
         let width = NonZeroInteger::try_from(width).map_err(|_| invalid())?;
-        let (floor, remainder) = boundary.lower.div_mod_floor(width);
+        let (floor, remainder) = self.owner.divide_dense(&boundary.lower, width)?;
         let floor = floor
             .to_u64()
             .and_then(|value| usize::try_from(value).ok())

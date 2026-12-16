@@ -19,7 +19,7 @@ fn intersection(
         for j in 0..right.dim() {
             owner.visit()?;
             if let Some((bound, strict)) = owner.bound(right, i, j)? {
-                owner.constrain(&mut overlap, i, j, &bound, strict)?;
+                owner.constrain_dense(&mut overlap, i, j, &bound, strict)?;
             }
         }
     }
@@ -45,12 +45,13 @@ pub(in crate::certificate::plan) fn subtract(
             }
             if let Some((bound, strict)) = owner.bound(removed, left, right)? {
                 let mut outside = owner.copy_zone(&current)?;
-                owner.constrain(&mut outside, right, left, &bound.neg(), !strict)?;
+                let complement = owner.subtract_dense(&Integer::zero(), &bound)?;
+                owner.constrain_dense(&mut outside, right, left, &complement, !strict)?;
                 if !outside.is_empty() {
                     owner.reserve(remainder, 1)?;
                     remainder.push(outside);
                 }
-                owner.constrain(&mut current, left, right, &bound, strict)?;
+                owner.constrain_dense(&mut current, left, right, &bound, strict)?;
             }
         }
     }
@@ -100,7 +101,7 @@ pub(super) fn valid(
         for (index, bound) in bounds.iter().enumerate() {
             owner.visit()?;
             if let Some((value, strict)) = bound {
-                owner.constrain(&mut zone, index / dim, index % dim, value, *strict)?;
+                owner.constrain_dense(&mut zone, index / dim, index % dim, value, *strict)?;
             }
         }
         if zone.is_empty() {
