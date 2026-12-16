@@ -48,11 +48,6 @@ pub(super) fn execute(
         PackageFrameFailure::Model(failure) => {
             super::super::analyze::package_input_refusal(*failure, bare.package().name())
         }
-        unsupported @ PackageFrameFailure::ProcessPopulation => unsupported_over_package(
-            "/request/clause/selection",
-            "frame-process-population",
-            &format!("{operation}: {unsupported}"),
-        ),
         missing @ PackageFrameFailure::MissingContract { .. } => unsupported_over_package(
             "/request/clause/selection",
             "frame-operation-contract",

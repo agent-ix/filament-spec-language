@@ -41,7 +41,7 @@ pub(in crate::check) struct Lowered {
         BTreeMap<(NodeKey, Location), ir::EqualityProducerIdentity>,
     pub(in crate::check) dispatch_producer_decisions:
         BTreeMap<(NodeKey, Location), ir::DispatchProducerDecision>,
-    pub(in crate::check) clause_populations: BTreeMap<Location, (bool, Vec<ClausePopulationDraft>)>,
+    pub(in crate::check) clause_populations: BTreeMap<Location, ClausePopulationAuthority>,
     pub(in crate::check) model_correspondence:
         filament_checked::model::correspondence::ModelCorrespondence,
     pub(in crate::check) identities: Vec<Option<NodeKey>>,

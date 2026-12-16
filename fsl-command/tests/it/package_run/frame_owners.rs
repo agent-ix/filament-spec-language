@@ -14,6 +14,9 @@ use crate::config_version_spine::spine;
 #[path = "frame_owners/alias_controls.rs"]
 mod alias_controls;
 
+#[path = "frame_owners/process_controls.rs"]
+mod process_controls;
+
 #[path = "../../support/config_version_context.rs"]
 mod config_version_context;
 
@@ -114,73 +117,4 @@ fn package_frame_selects_the_state_machine_and_rejects_the_wrong_context() {
             if wrong_context { 20 } else { 0 },
         );
     }
-}
-
-#[test]
-#[trace("FR-1039-AC-19")]
-fn package_frame_names_the_unsupported_process_population() {
-    const OWNER: &str = "ix://example/config-version/Flow";
-    let origin = |identity: &str| {
-        json!({"generated": {
-            "generatorIdentity": identity, "generatorVersion": "1.0.0", "inputIdentities": [identity]
-        }})
-    };
-    let directory = tempfile::tempdir().unwrap();
-    let models = compile_config_version_with_model(directory.path(), Case::Unchanged, |path| {
-        edit_json(path, |model| {
-            let constructs = model["constructs"].as_array_mut().unwrap();
-            let mut construct = constructs
-                .iter()
-                .find(|item| item["kind"]["name"] == "object_type")
-                .unwrap()
-                .clone();
-            construct["kind"]["name"] = json!("process");
-            construct["construct"]["meaning"] = json!("filament.meaning.model.process/v1");
-            construct["construct"]["members"] =
-                json!({"identityFields": "required", "steps": "required"});
-            constructs.push(construct);
-            let field = format!("{OWNER}/flag");
-            let operation = format!("{OWNER}/go");
-            let step = format!("{OWNER}/receive");
-            model["types"].as_array_mut().unwrap().push(json!({
-                "identity": OWNER, "displayName": OWNER,
-                "kind": {"module": "example/config-version", "name": "process"},
-                "roles": [], "origin": origin(OWNER), "constraints": [], "extensions": [], "unknownPolicy": "reject",
-                "identityFields": [field],
-                "fields": [{"identity": field, "name": "flag", "typeRef": "ix://filament/native/Boolean",
-                    "presence": "required", "nullable": false, "defaultKind": "none",
-                    "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
-                    "origin": origin(&field)}],
-                "operations": [{"identity": operation, "name": "go", "params": [], "pre": [], "post": [],
-                    "frame": {"modifies": [], "creates": [], "deletes": []}, "origin": origin(&operation)}],
-                "steps": [{"identity": step, "name": "receive", "stepKind": "command",
-                    "consumes": [], "emits": [], "origin": origin(&step)}],
-            }));
-        });
-        append_clause(
-            directory.path(),
-            "pre FrameGo using v on Config::Flow::go { true }",
-        );
-    });
-    std::fs::remove_file(directory.path().join("program.fsl")).unwrap();
-    let operation = "Config::Flow::go";
-    let (exit, refusal) = run(
-        directory.path(),
-        json!({
-            "models": models, "package": {"directory": "handoff"},
-            "clause": {"selection": {"frame": {"operation": operation, "invocation": "call"}},
-                "observations": {"call": "spine-invocation.json"}}
-        }),
-    );
-    assert_eq!(exit, 21, "{refusal}");
-    assert_eq!(refusal["code"], "unknown_required_feature", "{refusal}");
-    assert_eq!(refusal["cause"], "unsupported-feature", "{refusal}");
-    assert_eq!(refusal["stage"], "request", "{refusal}");
-    assert_eq!(
-        refusal["details"]["path"], "/request/clause/selection",
-        "{refusal}"
-    );
-    let message = refusal["message"].as_str().unwrap();
-    assert!(message.contains(operation), "{message}");
-    assert!(message.contains("frame-process-population"), "{message}");
 }

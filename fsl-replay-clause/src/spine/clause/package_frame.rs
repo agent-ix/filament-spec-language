@@ -54,9 +54,6 @@ pub enum PackageFrameFailure {
     /// The original model input preparation stop.
     #[error(transparent)]
     Model(#[from] Box<PendingPackageForm>),
-    /// The operation-contract carrier cannot admit a process population's member type.
-    #[error("the checked package cannot represent the process population member type")]
-    ProcessPopulation,
     /// A selected operation's declared contract has no corresponding projection.
     #[error("the package holds no checked {kind:?} clause at position {position}")]
     MissingContract {
@@ -100,18 +97,6 @@ pub fn run_package_frame(
     else {
         return Ok(missing());
     };
-    if request
-        .package
-        .has_direct_process_frame(
-            identity,
-            &request.operation.object,
-            &request.operation.operation,
-            &mut preparation,
-        )
-        .map_err(|failure| Box::new(PendingPackageForm::from(failure)))?
-    {
-        return Err(PackageFrameFailure::ProcessPopulation);
-    }
     let model = PackageModelInput::of_with_native_budget(
         request.package,
         request.packages,
@@ -139,9 +124,6 @@ pub fn run_package_frame(
     else {
         return Ok(missing());
     };
-    if frame.owner_form() == filament_contract_model::ModelForm::Process {
-        return Err(PackageFrameFailure::ProcessPopulation);
-    }
     let admitted = match admit_prepared_frame_invocation(
         model.refinement_model(),
         input.types,

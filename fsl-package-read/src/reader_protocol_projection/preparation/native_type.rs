@@ -11,6 +11,7 @@ use filament_contract_model::{
 };
 use filament_exact::{EffectiveId, NodeKey, UnitId, ValueType};
 use ix_trace_rs::implements;
+use fsl_semantics::model::state::StateModel;
 
 use super::super::TypeError;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
@@ -19,6 +20,7 @@ use crate::wire_id::{WireGraph, WireGraphPreparationError};
 /// Primitive funding of the original type interpretation. No evaluator or
 /// diagnostic custody capability is implied by this native input capability.
 pub(crate) trait NativeTypeProvision {
+    fn work_at(&self, units: usize, locus: NativeJoinLocus) -> Result<(), TypeError>;
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn node<'p>(
         &self,
@@ -59,6 +61,12 @@ pub(crate) trait NativeTypeProvision {
     ) -> Result<Option<CheckedNodeKind>, TypeError>;
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, TypeError>;
     fn copy_effective(&self, value: &EffectiveId) -> Result<EffectiveId, TypeError>;
+    fn model_type_identity(
+        &self,
+        model: &StateModel,
+        package: &str,
+        node: &str,
+    ) -> Result<Option<EffectiveId>, TypeError>;
     fn copy_unit(&self, value: &UnitId) -> Result<UnitId, TypeError>;
     fn copy_node(&self, value: &NodeKey) -> Result<NodeKey, TypeError>;
     fn growth(&self, length: usize, capacity: usize, width: usize) -> Result<usize, TypeError>;
@@ -424,6 +432,26 @@ impl fsl_package_base::internal::native_row::NativeRowFunding for RowFunding<'_,
 }
 
 impl NativeTypeProvision for NativeTypePreparation<'_> {
+    fn work_at(&self, units: usize, locus: NativeJoinLocus) -> Result<(), TypeError> {
+        self.apply(|input| input.at_locus(locus, |input| input.work(units as u128)).map_err(Into::into))
+    }
+    #[implements("FR-1039-AC-19", "FR-940-AC-77")]
+    fn model_type_identity(
+        &self,
+        model: &StateModel,
+        package: &str,
+        node: &str,
+    ) -> Result<Option<EffectiveId>, TypeError> {
+        let owner = filament_checked::key::DeclarationKey {
+            package: self.text(package)?,
+            node: self.text(node)?,
+        };
+        self.apply(|preparation| {
+            model.type_identity_with_work(&owner, &mut |units| preparation.work(units.into()))?
+                .map(|identity| preparation.copy_effective(identity))
+                .transpose()
+        })
+    }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn parse_integer(&self, text: &str) -> Result<Option<filament_exact::Integer>, TypeError> {
         use filament_exact::{

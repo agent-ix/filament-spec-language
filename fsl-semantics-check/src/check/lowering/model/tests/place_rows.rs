@@ -296,6 +296,7 @@ fn a_native_scalar_map_key_renders_as_its_bare_name() {
         (ValueType::Boolean, "Boolean"),
         (ValueType::Uuid, "UUID"),
         (ValueType::Timestamp, "Timestamp"),
+        (ValueType::Bytes, "Bytes"),
     ] {
         let map = ValueType::Map(std::sync::Arc::new(
             MapType::new(key, ValueType::Integer, None).expect("a leaf key"),
