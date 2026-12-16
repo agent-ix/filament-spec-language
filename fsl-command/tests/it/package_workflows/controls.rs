@@ -36,7 +36,10 @@ verify Release using v {
         assert_eq!(exit, 0, "{admitted}");
         let step = &admitted["verification_plan"]["dispositions"]["tested"];
         assert_eq!(step["status"], "tested", "{step}");
-        assert!(step["result"]["provenance"]["max_value_bits"].is_null());
+        assert_eq!(
+            step["result"]["provenance"].get("max_value_bits"),
+            Some(&Value::Null)
+        );
 
         let mut extraneous = request.clone();
         extraneous["verification_plan"]["max_value_bits"] = json!(2);
