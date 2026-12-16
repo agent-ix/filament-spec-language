@@ -176,6 +176,7 @@ pub fn replay<R, O: PlanOperations<R>>(
 #[implements("FR-262-AC-14")]
 #[implements("FSpec-FR-808-AC-1")]
 #[implements("FR-259-AC-7")]
+#[implements("FR-226-AC-13")]
 fn replay_probabilistic<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
     ops: &O,

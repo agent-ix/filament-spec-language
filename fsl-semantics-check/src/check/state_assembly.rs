@@ -343,6 +343,7 @@ fn dense_declaration_count(view: &crate::model::normalize::EffectiveView) -> usi
         .count()
 }
 
+#[implements("FR-940-AC-67", "FR-1012-AC-20")]
 fn original_union_key_work(types: &TypeEnvironment) -> u64 {
     use filament_semantic_value::declaration::CompositeShape;
 

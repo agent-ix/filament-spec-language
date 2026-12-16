@@ -20,6 +20,7 @@ use filament_semantic_value::declaration::{
     AdmissionWorkError, CompositeShape, EnvironmentFailure, FieldDeclaration, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
+use ix_trace_rs::implements;
 
 use crate::model::domain_package::{DomainPackageRecord, OperationMemberRecord, PopulationRecord};
 use crate::model::intake::{member_identity_name, type_identity_segment};
@@ -448,6 +449,7 @@ impl<E> Admission<'_, E> {
         Ok(())
     }
 
+    #[implements("FR-1012-AC-20")]
     fn receivers(
         &mut self,
         types: &TypeEnvironment,

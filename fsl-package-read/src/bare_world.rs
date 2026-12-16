@@ -83,6 +83,7 @@ impl BareWorld {
     /// Add one declaration recovered from an admitted model selection while
     /// preserving the package's existing composites and unit table.
     #[implements("FR-106-AC-72")]
+    #[implements("FR-533-AC-5")]
     pub(crate) fn with_model_object(
         mut self,
         declaration: filament_semantic_value::declaration::ObjectTypeDeclaration,
@@ -269,6 +270,7 @@ fn fault(invariant: &'static str) -> BareSelectionFailure {
     ))
 }
 
+#[implements("FR-533-AC-5", "FR-1012-AC-20", "FR-1044-AC-16")]
 fn admit_world_types(
     composites: Vec<CompositeDeclaration>,
     objects: impl IntoIterator<Item = filament_semantic_value::declaration::ObjectTypeDeclaration>,
@@ -497,6 +499,7 @@ impl BarePackage<'_> {
     #[implements("FR-940-AC-29")]
     #[implements("FR-1044-AC-16")]
     #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
+    #[implements("FR-1012-AC-20")]
     fn world_of(
         &self,
         source_objects: bool,

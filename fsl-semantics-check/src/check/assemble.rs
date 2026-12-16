@@ -4253,6 +4253,7 @@ fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeSh
 ///
 /// # Errors
 /// Preserves the caller's funding denial and the semantic-value refusal.
+#[implements("FR-533-AC-5", "FR-1012-AC-20")]
 pub fn admit_with_original_union_keys<B, E>(
     mut declarations: Vec<CompositeDeclaration>,
     cancel: Option<&Cancel>,
@@ -4486,6 +4487,7 @@ pub(crate) fn state_object_environment(
     readmit_package_environment(composites, objects, &spans, limits, cancel, existing)
 }
 
+#[implements("FR-940-AC-66", "FR-940-AC-67", "FR-1012-AC-20")]
 fn readmit_package_environment(
     composites: BTreeMap<filament_exact::NodeKey, CompositeDeclaration>,
     objects: BTreeMap<filament_exact::EffectiveId, ObjectTypeDeclaration>,

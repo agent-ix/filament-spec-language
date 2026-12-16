@@ -1064,6 +1064,7 @@ fn goal_holds<R: PlanRules>(
     Ok(true)
 }
 
+#[implements("FR-1012-AC-18", "FR-1012-AC-19", "FSpec-FR-808-AC-3")]
 fn timed_value<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,

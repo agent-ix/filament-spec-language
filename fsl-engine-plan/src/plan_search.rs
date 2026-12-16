@@ -1634,6 +1634,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         Ok(true)
     }
 
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-3")]
     fn evaluate_timed_goal(&mut self, index: usize) -> Result<(), Stop<O::Stop, O::Retained>> {
         use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
         let (states, steps) = self.prefix_of(index);

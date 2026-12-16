@@ -833,6 +833,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     #[implements("FR-262-AC-14", "FR-1012-AC-19")]
+    #[implements("FR-1012-AC-18", "FSpec-FR-808-AC-2")]
     fn timed_frontier_of_prefix(
         &self,
         prefix: &PlanView<'_>,
