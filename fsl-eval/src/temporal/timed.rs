@@ -448,6 +448,23 @@ impl Evaluator<'_> {
         Ok(order.is_gt() || (interval.lower_closed() && order.is_eq()))
     }
 
+    /// Whether the finite recording reaches the upper edge of `window`.
+    /// Tick-plan evaluation funds this rational comparison on its original
+    /// meter; ordinary finite-prefix evaluation keeps its existing path.
+    #[implements("FR-1012-AC-23")]
+    fn complete_by(&mut self, window: Window<'_>, offset: &Rational) -> Result<bool, Stop> {
+        if !self.fund_plan_word {
+            return Ok(window.complete_by(offset));
+        }
+        let Some(upper) = window.0.and_then(TimedInterval::upper) else {
+            return Ok(false);
+        };
+        let order = plan_funding::number(self.meter, |mut fund| {
+            upper.compare_with_funding(offset, &mut fund)
+        })?;
+        Ok(!order.is_gt())
+    }
+
     /// `eventually`/`until` at `i` (`always`/`release` when `dual`): the
     /// witness `witness`, guarded by `guard` over the positions before it.
     fn future(
@@ -486,15 +503,20 @@ impl Evaluator<'_> {
         // A position past the prefix has a stamp of at least the last one.
         let last_index = self.stamps.len().checked_sub(1).ok_or_else(|| broken("trace-not-empty"))?;
         let last = self.difference(last_index, &here, true)?;
-        let through_remainder = self
-            .trace_through
-            .as_ref()
-            .map(|through| through.sub(&here));
-        if self.reaches(window, &last)?
-            && through_remainder
-                .as_ref()
-                .is_none_or(|remaining| !window.complete_by(remaining))
-        {
+        let through_remainder = match self.trace_through {
+            Some(through) if self.fund_plan_word => {
+                Some(plan_funding::number(self.meter, |mut fund| {
+                    through.sub_with_funding(&here, &mut fund)
+                })?)
+            }
+            Some(through) => Some(through.sub(&here)),
+            None => None,
+        };
+        let incomplete_through = match through_remainder.as_ref() {
+            Some(remaining) => !self.complete_by(window, remaining)?,
+            None => true,
+        };
+        if self.reaches(window, &last)? && incomplete_through {
             acc = acc.max(held.min(Tri::Unknown));
         }
         Ok(acc.flip(dual))
@@ -793,6 +815,94 @@ pub(super) fn evaluate_activation_at<L: TemporalLetters>(
         });
     }
     evaluate_formula_at(clause.formula(), trace, position, letters, meter, true)
+}
+
+#[cfg(test)]
+mod through_funding_tests {
+    use super::*;
+    use filament_exact::ScalarLimits;
+    use ix_trace_rs::trace;
+
+    fn rational(numerator: u64, denominator: u64) -> Rational {
+        Rational::from_integer(Integer::from(numerator))
+            .div(&Rational::from_integer(Integer::from(denominator)))
+            .expect("non-zero denominator")
+    }
+
+    fn evaluator<'a>(meter: &'a mut Meter) -> Evaluator<'a> {
+        Evaluator {
+            stamps: &[],
+            tail: None,
+            trace_through: None,
+            meter,
+            fund_plan_word: true,
+            values: Vec::new(),
+        }
+    }
+
+    #[trace("FR-1012-AC-23")]
+    #[test]
+    fn finite_through_completeness_keeps_the_closed_upper_boundary() {
+        let interval = filament_semantic_value::bound::TimedInterval::new(
+            rational(0, 1),
+            true,
+            rational(1, 1),
+            true,
+        ).expect("valid interval");
+        let window = Window(Some(&interval));
+        for (through, complete) in [
+            (rational(1, 2), false),
+            (rational(1, 1), true),
+            (rational(3, 2), true),
+        ] {
+            let trace = TimedTrace::through(vec![rational(0, 1)], through.clone())
+                .expect("valid finite through trace");
+            let mut meter = Meter::new(crate::test_support::scalar_limits());
+            let mut evaluator = Evaluator {
+                stamps: &trace.stamps,
+                tail: None,
+                trace_through: trace.through.as_ref(),
+                meter: &mut meter,
+                fund_plan_word: true,
+                values: vec![vec![Tri::False]],
+            };
+            assert_eq!(
+                evaluator
+                    .future(0, window, None, 0, false)
+                    .unwrap_or_else(|_| panic!("funded finite through evaluation is admitted")),
+                if complete { Tri::False } else { Tri::Unknown },
+                "through={through}",
+            );
+        }
+    }
+
+    #[trace("FR-1012-AC-23")]
+    #[test]
+    fn finite_through_comparison_keeps_the_first_meter_denial() {
+        let interval = filament_semantic_value::bound::TimedInterval::new(
+            rational(0, 1),
+            true,
+            rational(1, 1),
+            true,
+        ).expect("valid interval");
+        let mut limits: ScalarLimits =
+            *Meter::new(crate::test_support::scalar_limits()).limits();
+        limits.work_units = 0;
+        let mut meter = Meter::new(limits);
+        assert!(matches!(
+            evaluator(&mut meter).complete_by(Window(Some(&interval)), &rational(1, 1)),
+            Err(Stop::Incomplete(_)),
+        ));
+
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let mut meter = Meter::new(crate::test_support::scalar_limits()).with_cancel(cancel.clone());
+        assert!(matches!(
+            evaluator(&mut meter).complete_by(Window(Some(&interval)), &rational(1, 1)),
+            Err(Stop::Incomplete(_)),
+        ));
+        assert_eq!(cancel.tripped(), Some(filament_exact::CancelCause::Requested));
+    }
 }
 
 /// Enumerate the prefix, every transient loop copy and one settled loop copy.
