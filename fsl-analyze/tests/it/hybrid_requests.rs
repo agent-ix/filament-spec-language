@@ -439,7 +439,11 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
     let identity = std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap();
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).unwrap();
     let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
-    let selections = serde_json::from_value::<Vec<_>>(members["items"].clone()).unwrap();
+    let selections = [fsl_analyze::analyze::document::ItemSelection {
+        claim: Some("Bounded".to_owned()),
+        backend: Some("hybrid-fixture".to_owned()),
+        ..Default::default()
+    }];
     let (engine, seen) = answering("hybrid-fixture", |_| panic!("preparation must stop"));
     let mut engines = Engines::fsl().unwrap();
     engines.with(engine).unwrap();
