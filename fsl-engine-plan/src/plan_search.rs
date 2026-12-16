@@ -288,7 +288,7 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
     #[error(transparent)]
     PackagePolicy(Box<fsl_eval::simulation::model::PendingClauseForm>),
     /// The original plan evaluator's contract fault.
-    #[error("native plan evaluation fault: {0:?}")]
+    #[error("native plan evaluation fault in {} ({})", .0.stage(), .0.invariant())]
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The request owner refused projected fields or path materialization.
     #[error("plan output materialization stopped: {0}")]
@@ -311,8 +311,8 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
     /// The original canonical encoder stopped under this operation's allowance.
     #[error(transparent)]
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
-    /// The support key's requested capacity is not representable.
-    #[error("plan support key storage stopped: {0:?}")]
+    /// The support key's original capacity or allocation refusal.
+    #[error("plan support key storage stopped ({})", KeyStorageDisplay(.0))]
     NativeKeyStorage(filament_exact::IdentityCopyError<std::convert::Infallible>),
     /// A transition key could not be encoded.
     #[error("a transition key could not be encoded")]
@@ -352,6 +352,24 @@ impl<E: std::fmt::Debug> PlanSearchError<E> {
 
     fn rule_stopped(stop: E) -> Self {
         Self::RuleStopped(Box::new(stop))
+    }
+}
+
+struct KeyStorageDisplay<'a>(&'a filament_exact::IdentityCopyError<std::convert::Infallible>);
+
+impl std::fmt::Display for KeyStorageDisplay<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use filament_exact::IdentityCopyError;
+
+        match self.0 {
+            IdentityCopyError::Capacity { requested } => {
+                write!(formatter, "capacity overflow for {requested} bytes")
+            }
+            IdentityCopyError::Allocation { requested } => {
+                write!(formatter, "allocation denied for {requested} bytes")
+            }
+            IdentityCopyError::Policy(original) => match *original {},
+        }
     }
 }
 
