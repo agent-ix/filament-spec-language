@@ -203,6 +203,16 @@ edges, automaton states and stored zone bytes.
   stated both by an item member and by the caller's `zone_check.*` setting is
   refused as FR-255 states. On an item that reads no timed model these
   members bound its own engine and state no `zone_check.*` setting.
+- **Liveness work.** An explicit `zone_check.max_check_work` bound from
+  the caller or item SHALL also bound the liveness product before
+  certification or replay. Its counter is shared by the claim and
+  admission products across all instances. Charge one work unit per
+  expanded vertex, idle check, guard part, proposed vertex and coverage
+  comparison, polling the original request's cancellation handle before
+  those operations. The product and the independent certificate checker
+  each measure their own work against the supplied bound. Without a supplied
+  bound the product uses the published symbolic budgets and cancellation,
+  and the checker keeps its published work bound.
 - **Task-product symbolic pass.** The symbolic pass over a task product SHALL
   charge each symbolic state, symbolic transition, stored zone byte and
   retained byte (`analysis.retained_bytes`) before storing it, each distinct
