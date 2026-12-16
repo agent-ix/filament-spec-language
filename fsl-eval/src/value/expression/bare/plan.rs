@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 /// # Errors
 /// The original evaluator's contract fault.
 #[implements("FSpec-FR-802-AC-7")]
-pub fn evaluate_bare_plan_node(
+pub(in crate::value::expression) fn evaluate_bare_plan_node(
     world: &BareWorld,
     node: ReaderNode<'_>,
     mut frame: Vec<Option<Value>>,

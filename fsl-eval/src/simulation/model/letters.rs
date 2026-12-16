@@ -665,11 +665,6 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
 }
 
 impl ClauseLetters<'_, '_> {
-    /// The exact canonical identity of a capture on the original plan subject.
-    pub(super) fn plan_capture_key(&self, value: &Value) -> Result<Vec<u8>, AtomStop> {
-        self.preparation.system.value_key(value).map_err(AtomStop::Encoding)
-    }
-
     /// Take the original checked-package call failure after the letter engine
     /// stops. Its admission diagnostic and package locus are kept intact.
     #[implements("FR-1012-AC-19")]

@@ -12,9 +12,7 @@ use crate::automaton::{
 };
 use crate::simulation::model::{Action, Draw, ModelSimState};
 
-use super::{
-    native_plan_regions, PlanRegionFailure, TimedState, TimedStop, TimedSystem,
-};
+use super::{native_plan_regions, TimedState, TimedStop, TimedSystem};
 
 /// The actual state word and native reset origins of one positive draw history.
 #[derive(Clone, Debug)]
