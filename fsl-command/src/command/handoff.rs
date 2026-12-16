@@ -349,6 +349,7 @@ pub(super) fn supply_extension_definitions(
 }
 
 #[implements("FR-110-AC-16")]
+#[implements("FR-1051-AC-43")]
 pub(super) fn admit(
     intake: &mut Intake<'_>,
     directory: &str,
@@ -504,27 +505,31 @@ pub(super) fn admit(
             continue;
         };
         let file = format!("{}/checked-package.json", package.directory);
-        let read = fsl_package::admit_checked_package_with_catalog(
-            &package.bytes,
+        let read = fsl_package::AdmittedDependencyPackage::read(
+            package.bytes,
             &evidence,
             definition_catalog,
             limits,
             &mut budget,
         )
         .map_err(|error| package_failure(&file, error))?;
-        if read.name() != package.identity {
+        if read.package().name() != package.identity {
             return Err(refusal(&file, "conflicting-definition", None, &package.identity).into());
         }
         let identity_file = format!("{}/identities.json", package.directory);
         let equality_file = format!("{}/equality.json", package.directory);
         let identity_bytes = read_file(intake, directory, &identity_file, true)?;
         let equality_bytes = read_file(intake, directory, &equality_file, true)?;
-        let identities = identities(&identity_bytes, &read, &mut budget, &identity_file)?;
-        let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, &read)
+        let identities = identities(&identity_bytes, read.package(), &mut budget, &identity_file)?;
+        let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, read.package())
             .map_err(|error| refusal(&equality_file, "refused-file", None, error))?;
-        let read = Arc::new(read);
+        let artifact = fsl_package::DependencyArtifact::from_admission(
+            read,
+            (identity_bytes.into(), identities),
+            (equality_bytes.into(), equality),
+        );
         evidence
-            .insert_dependency_package(identity.as_str(), Arc::clone(&read))
+            .insert_dependency_package(identity.as_str(), Arc::clone(&artifact.package))
             .map_err(|error| {
                 refusal(
                     &file,
@@ -541,15 +546,7 @@ pub(super) fn admit(
                 }
             }
         }
-        dependencies.push(fsl_package::DependencyArtifact {
-            identity,
-            package: read,
-            bytes: package.bytes.into(),
-            identity_bytes: identity_bytes.into(),
-            equality_bytes: equality_bytes.into(),
-            identities,
-            equality,
-        });
+        dependencies.push(artifact);
     }
     let package = fsl_package::admit_checked_package_with_catalog(
         &bytes,
@@ -960,13 +957,6 @@ mod tests {
                 .native
                 .limit()
                 .expect("the native owner attaches its typed stage limit");
-            assert!(
-                matches!(
-                    refusal.native,
-                    fsl_package_base::NativeJoinFailure::Limit(_)
-                ),
-                "{refusal:?}"
-            );
             assert_eq!(refusal.native.setting(), Some(setting), "{refusal:?}");
             assert_eq!(original.setting(), setting, "{refusal:?}");
             assert_eq!(original.configured_bound(), completed - 1, "{refusal:?}");
@@ -983,8 +973,7 @@ mod tests {
             );
             // The closure holds no enum rows, so the pass ends in the
             // identity/type projection, which owns the last charge.
-            let fsl_package_base::NativeJoinFailure::Projection(projection) =
-                refusal.native.native()
+            let fsl_package_base::NativeJoinCause::Projection(projection) = refusal.native.native()
             else {
                 panic!("the original projection owner is preserved: {refusal:?}");
             };

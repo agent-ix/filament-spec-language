@@ -3,21 +3,21 @@
 //! package whose random parameters and workloads are declared on source
 //! object types, read from the emitted bytes alone (QSL-2716). The route is
 //! given no source package: it rebuilds them from the package's source-object
-//! rows. The rebuilt packages hold each type's direct fields and each
-//! operation's joined effect frame, and no population, so the model-check
-//! input of such a package stays refused (FR-940-AC-6).
+//! rows. Model input retains projected declarations and receiver effects
+//! alongside random parameters and workloads. Population names remain in
+//! their admitted source-object identity rows.
 
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_package::{
-    BarePackage, BareSupply, CheckedPackage, EmitLimits, SourceModelFault, UnreadModelForm,
-    V2ReadLimits,
+    BarePackage, BareSupply, CheckedPackage, EmitLimits, SourceModelFault, V2ReadLimits,
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_units_with_cancel, ModelPackageInput};
 use ix_trace_rs::trace;
+use std::collections::BTreeMap;
 
 mod input_preparation;
 
@@ -122,7 +122,7 @@ fn through_doctored_rows<T>(
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
     let mut rows_budget = V2ReadLimits::fixture().native_join_budget();
-    let rows = fsl_package::identity_rows(&read.emission(), admitted, &mut rows_budget)
+    let rows = fsl_package::identity_rows(read.emission(), admitted, &mut rows_budget)
         .expect("the identity rows join the package");
     let text = String::from_utf8(rows.to_bytes(admitted).expect("the rows write"))
         .expect("the rows are text");
@@ -334,28 +334,102 @@ fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
     });
 }
 
-/// FR-940-AC-6: a package whose source objects hold a field, a population and
-/// an operation with an effect frame is refused by the model-check input at
-/// the row's node: the rebuilt source package holds no population to step.
-/// Its probabilistic model still rebuilds.
-#[trace("TC-3012", "FR-940-AC-6")]
+/// FR-740-AC-6: the model-check input retains source-object declarations,
+/// receiver effects and probabilistic descriptors. The admitted identity row
+/// separately preserves the authored population's wire identity.
+#[trace("TC-3012", "FR-740-AC-6")]
 #[test]
-fn the_model_check_input_over_a_stepping_source_object_is_refused() {
+fn the_model_check_input_retains_source_object_declarations_and_effects() {
     let package = checked(
         "object O { n: Int[0, 3]; population os; operation step(k: Int[1, 3]) modifies self.n; }\n\
          random O::step(k) ~ { 1: 1, 3: 3 };\n\
          workload W on O { weight O::step = 1; }\n",
     );
     through_the_route("source-object-probabilistic", &package, |bare| {
-        let Err(PendingPackageForm::Form { form, node }) =
-            PackageModelInput::of(bare, &packages(), ModelNormalizationLimits::default())
-        else {
-            panic!("the model-check input is refused");
+        let input = PackageModelInput::of(bare, &packages(), ModelNormalizationLimits::default())
+            .expect("the carried source-object declarations admit");
+        let owners = input
+            .refinement_model()
+            .normalized_models()
+            .expect("the original normalized owners are retained");
+        let [owner] = owners else {
+            panic!("one retained source model, found {}", owners.len())
         };
-        assert_eq!(form, UnreadModelForm::SourceObject);
+        assert!(owner.source, "the retained owner is source-owned");
+        let table = fsl_semantics::model::state::ModelDeclarationTable::from_view(owner.view());
+        let [source] = package.source_packages() else {
+            panic!("one original source model")
+        };
+        assert_eq!(table.selection, source.model_selection);
+        let expected: BTreeMap<_, _> = source
+            .records
+            .iter()
+            .filter(|record| {
+                matches!(
+                    record,
+                    fsl_semantics::model::domain_package::DomainPackageRecord::ObjectType(_)
+                        | fsl_semantics::model::domain_package::DomainPackageRecord::FieldMember(_)
+                        | fsl_semantics::model::domain_package::DomainPackageRecord::OperationMember(_)
+                )
+            })
+            .map(|record| (record.key().clone(), record.clone()))
+            .collect();
+        assert_eq!(expected.len(), 3, "the exact object, field and operation");
+        assert_eq!(table.records, expected);
+        let objects: Vec<_> = table.object_types().collect();
+        let [(object, identity)] = objects.as_slice() else {
+            panic!("one retained object type")
+        };
+        assert_eq!(object.node, "ix://source/source-object-probabilistic/O");
+        let [row] = bare
+            .supply()
+            .expect("the admitted supply")
+            .identities
+            .source_objects()
+        else {
+            panic!("one authenticated source-object identity row");
+        };
+        assert_eq!(row.source_identity.as_ref(), "O");
+        let [population] = row.populations.as_slice() else {
+            panic!("the authored population remains in its identity row");
+        };
+        assert_eq!(population.name.as_ref(), "os");
+        assert!(!population.symmetric);
+        let consumer = input.input();
+        assert_eq!(consumer.model_selections, [table.selection.clone()]);
+        let steps = consumer.operations.declared_by(identity.clone());
         assert_eq!(
-            Some(&node),
-            bare.first_unread_model_form().map(|(_, node)| node)
+            steps.len(),
+            1,
+            "the simulation table retains exactly the declared step"
+        );
+        let step = &steps[0];
+        assert_eq!(step.name(), "step");
+        let step_key = filament_checked::key::DeclarationKey {
+            package: object.package.clone(),
+            node: format!("{}/step", object.node),
+        };
+        let Some(fsl_semantics::model::domain_package::DomainPackageRecord::OperationMember(
+            declared,
+        )) = table.records.get(&step_key)
+        else {
+            panic!("the exact original step declaration is retained");
+        };
+        assert_eq!(&declared.owner, *object);
+        assert_eq!(step.effect(), &declared.effect);
+        assert_eq!(
+            step.effect().receiver_modifies,
+            vec![filament_checked::key::DeclarationKey {
+                package: object.package.clone(),
+                node: format!("{}/n", object.node),
+            }]
+        );
+        assert!(step.effect().modifies.is_empty());
+        assert!(step.effect().creates.is_empty());
+        assert!(step.effect().deletes.is_empty());
+        assert_equal_to_s3(
+            consumer.probabilistic,
+            package.checked().probabilistic_model(),
         );
     });
     let model = rebuilt("source-object-probabilistic", &package)

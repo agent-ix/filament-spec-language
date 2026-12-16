@@ -159,19 +159,23 @@ fn universal_parity(bound: u64, expected: &str) {
 fn on_both_routes(name: &str, body: &str, items: Value) -> (Run, Run) {
     let ws = Workspace::new(name);
     let source = analyze(&counter_request(&ws, body, items.clone()));
-    let (members, _) = package_selection(&ws, &request_members(Some(items)));
-    ws.write("program.fsl", b"not a native unit");
+    let package = from_handoff(&ws, &request_members(Some(items)));
+    (source, package)
+}
+
+fn from_handoff(ws: &Workspace, request: &Value) -> Run {
+    let (members, _) = package_selection(ws, request);
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove authored source");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
         .expect("remove retained sources");
-    let package = analyze(
+    analyze(
         &ws.write(
             "package-analyze.json",
             json!({"format": "native-analyze/1", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
-    );
-    (source, package)
+    )
 }
 
 /// FR-940-AC-72: the package hyper evaluator admits and replays the same
@@ -289,7 +293,7 @@ fn a_package_hyper_reference_literal_outside_the_population_is_refused_before_ob
     let body = "hyper NamesMissing using t0 over behaviours (c: M::Counter) \
         forall trace a of M forall trace b of M \
         { always holds(c = M::Counter#\"ghost\") }";
-    let request = counter_request(&ws, body, items.clone());
+    let _request = counter_request(&ws, body, items.clone());
     let (members, _) = package_selection(&ws, &request_members(Some(items)));
     ws.write("program.fsl", b"not a native unit");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
@@ -341,6 +345,71 @@ fn a_hyper_subject_that_intends_every_terminal_state_adds_no_deadlock_item() {
         );
         assert_eq!(run.item(0)["record"]["result"], "proved", "{document}");
         assert_eq!(run.exit, 0, "{document}");
+    }
+}
+
+#[trace("FR-232-AC-1")]
+#[test]
+fn a_named_time_lock_item_keeps_the_hyper_subjects_distinct_deadlock_item() {
+    use crate::analyze_cli_support::{counter_snapshot, request_over};
+    use crate::counter::{document, unit_text_with_profiles, CONTRACT, PACKAGE};
+
+    let body = "dimension Time; unit ms : Time = rational(1, 1);\n\
+        time M dense unit ms;\n\
+        hyper Equal using t0 over behaviours (c: M::Counter) \
+        forall trace a of M forall trace b of M \
+        { always holds(c.value @ a <= 3 and c.value @ b <= 3) }";
+    let ws = Workspace::new("package-hyper-time-lock-sibling");
+    let unit = unit_text_with_profiles(
+        PACKAGE,
+        "profile t = \"filament.temporal.complete/v1\";\n",
+        &format!("{CONTRACT}{body}"),
+    );
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &document(false),
+        &[counter_snapshot(&[("a", 0)])],
+        json!({"items": [
+            {"claim": "Equal"},
+            {"claim": PACKAGE, "temporal": {"item_kind": "time-lock-freedom"}}
+        ]}),
+    );
+    let source = analyze(&source_path);
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(source_path).expect("source request"))
+            .expect("source request JSON");
+    let package = from_handoff(&ws, &request["request"]);
+    for (run, count, hyper_result) in [(source, 4, "proved"), (package, 3, "unsupported")] {
+        let document = run.document();
+        let items = document["items"].as_array().expect("settled items");
+        assert_eq!(items.len(), count, "{document}");
+        let [hyper, time_lock, deadlock, ..] = items.as_slice() else {
+            unreachable!("the request settled at least three items");
+        };
+        assert_eq!(hyper["claim_name"], "Equal", "{document}");
+        assert_eq!(hyper["request"]["temporal"]["item_kind"], "formula", "{document}");
+        assert_eq!(label(hyper), hyper_result, "{document}");
+        if hyper_result == "unsupported" {
+            assert_eq!(
+                hyper["record"]["diagnostic"]["code"], "unsupported_projection",
+                "{document}"
+            );
+        }
+        assert_eq!(label(time_lock), "proved", "{document}");
+        assert_eq!(time_lock["record"]["certification"], "certified", "{document}");
+        assert_eq!(
+            time_lock["request"]["claim"], deadlock["request"]["claim"],
+            "{document}"
+        );
+        assert_eq!(
+            time_lock["request"]["temporal"]["item_kind"], "time-lock-freedom",
+            "{document}"
+        );
+        assert_eq!(
+            deadlock["request"]["temporal"]["item_kind"], "deadlock-freedom",
+            "{document}"
+        );
     }
 }
 
@@ -422,7 +491,7 @@ fn check_universal_atoms_and_certificate<'a>(
     ws: &Workspace,
     bare: &'a BarePackage<'a>,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    (clause, facts): (
+    (clause, _facts): (
         &filament_checked::model::hyper::CheckedHyperClause,
         &fsl_semantics::source::HyperClauseFacts,
     ),
@@ -437,7 +506,7 @@ fn check_universal_atoms_and_certificate<'a>(
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
     };
-    use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+    use fsl_eval::simulation::{StateKeySet, SubjectSystem, TransitionSystem};
     use fsl_replay::{
         check_package_hyper_closure, HyperOutcome, ModelCheckLimits, PackageHyperClosureRequest,
         ProductClosure, ProductClosureCheck,
@@ -485,13 +554,13 @@ fn check_universal_atoms_and_certificate<'a>(
     let source_system = ModelSystem::new(source_simulation).expect("source system");
     let package_letters = CheckedHyperLetters::for_evaluator(
         bare,
-        &evaluator_clause,
+        evaluator_clause,
         vec![&package_system, &package_system],
     )
     .expect("package letters");
     let source_letters = CheckedHyperLetters::new(
         source,
-        &source_evaluator_clause,
+        source_evaluator_clause,
         vec![&source_system, &source_system],
     )
     .expect("source letters");
@@ -512,9 +581,11 @@ fn check_universal_atoms_and_certificate<'a>(
         .into_iter()
         .next()
         .expect("initial state");
-    let mut seen = std::collections::BTreeSet::from([package_system
+    let initial_key = package_system
         .canonical_state_key(&initial)
-        .expect("initial key")]);
+        .expect("initial key");
+    let mut seen = StateKeySet::default();
+    seen.insert(initial_key);
     let mut states = vec![initial];
     let mut cursor = 0;
     while let Some(state) = states.get(cursor).cloned() {
@@ -541,7 +612,7 @@ fn check_universal_atoms_and_certificate<'a>(
             for (index, formula) in clause.formula().nodes().iter().enumerate() {
                 if !matches!(
                     formula,
-                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                    filament_checked::model::temporal::FormulaNode::Holds
                 ) {
                     continue;
                 }
@@ -576,7 +647,7 @@ fn check_universal_atoms_and_certificate<'a>(
     if !holds {
         return;
     }
-    let subjects = vec![ModelSubject {
+    let subjects = [ModelSubject {
         simulation,
         proof_bounds: Vec::new(),
     }];
@@ -594,13 +665,13 @@ fn check_universal_atoms_and_certificate<'a>(
         },
         meter: UNLIMITED,
     };
-    let matcher = CheckedStepMatch::for_evaluator(bare, &evaluator_clause);
+    let matcher = CheckedStepMatch::for_evaluator(bare, evaluator_clause);
     let outcome = check_hyper(
         HyperCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
-            evaluator_clause: &evaluator_clause,
+            evaluator_clause: evaluator_clause,
             subjects: subjects
                 .iter()
                 .map(|subject| ModelSubject {

@@ -284,6 +284,7 @@ fn unavailable_root_join_and_consumption_deny_on_the_original_paid_prefix() {
                     &keys,
                     &mut consumed,
                     &mut InputPreparation::new(Some(&mut original), &cancel, phase_locus()),
+                    false,
                 )
                 .unwrap_err();
             let InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
@@ -368,6 +369,7 @@ fn unavailable_root_cancellation_occurs_inside_the_original_join_and_consumption
                     &keys,
                     &mut consumed,
                     &mut InputPreparation::new(Some(&mut original), &cancel, phase_locus()),
+                    false,
                 )
                 .unwrap_err();
             let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {

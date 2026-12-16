@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Recording facts retain either source bodies or admitted package slots.
 
+#![expect(
+    clippy::result_large_err,
+    reason = "FR-895-AC-57 requires allocation-free latched refusals from fsl_engine_protocol::protocol_analysis::recording: actual RecordingRefusal/PrefixRefusal are 272/288 bytes; historical candidate minima with retained pointer/position/output are 160/176, native PrefixBudget 96. Different large-error origins require separate justification."
+)]
+
 use std::collections::BTreeMap;
 
 use filament_checked::model::protocol::CheckedControlTree;
@@ -1357,7 +1362,7 @@ pub(super) fn admit_package_metadata(
         ));
     };
     let mut budget = original.lock().map_err(|_| {
-        RecordingRefusal::fault(
+        RecordingRefusal::static_fault(
             "recording-package-original-budget",
             "original native-join allowance is unavailable",
         )
@@ -1430,7 +1435,7 @@ pub(super) fn admit_package_metadata(
 }
 
 /// Charge the same original raw facade allowance and preserve its first denial.
-#[implements("FR-991-AC-4")]
+#[implements("FR-991-AC-4", "FR-895-AC-57")]
 pub(super) fn raw_budget_charge(
     budget: &mut fsl_package::NativeJoinBudget,
     kind: filament_contract_model::NativeJoinChargeKind,

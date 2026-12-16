@@ -902,7 +902,7 @@ mod tests {
 
     /// Every item allowed to hand back an owned stage-output type, by
     /// (file, `Self` type, name), and why.
-    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 36] = [
+    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 37] = [
         // S3: the checker, every entry point of `S3_ENTRY_NAMES`.
         (
             S3_CONSTRUCTOR.file,
@@ -955,6 +955,13 @@ mod tests {
             "fsl-semantics-check/src/check/retaining/assembly.rs",
             None,
             "assemble",
+        ),
+        // Assembly retains the already checked graph while attaching its
+        // generated emission keys; this helper constructs no graph.
+        (
+            "fsl-semantics-check/src/check/retaining/assembly.rs",
+            None,
+            "retain_emission_keys",
         ),
         // S3 (QSL-4167): the source-use-budget entry. It charges the budget,
         // then delegates to `check_with_protocol_continuation_and_cancel` or
@@ -1386,12 +1393,14 @@ mod tests {
             .enums
             .iter()
             .flat_map(|item| {
-                item.variants.iter().filter_map(|(variant, fields)| {
-                    (!task_set_label(item, variant)
-                        && fields.len() == 1
-                        && fields[0].type_names.contains("QualifiedName"))
-                    .then(|| (item.name.clone(), variant.clone()))
-                })
+                item.variants
+                    .iter()
+                    .filter(|(variant, fields)| {
+                        !task_set_label(item, variant)
+                            && fields.len() == 1
+                            && fields[0].type_names.contains("QualifiedName")
+                    })
+                    .map(|(variant, _)| (item.name.clone(), variant.clone()))
             })
             .collect();
         assert_eq!(

@@ -305,6 +305,7 @@ impl From<LetterStop> for Stop {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
+            LetterStop::PopulationRefused { at, refusal } => Self::Refused(TemporalRefusal::PopulationRefused { at, refusal }),
             LetterStop::NativeConstruction(outcome) => {
                 Self::Refused(TemporalRefusal::NativeConstruction(outcome))
             }
@@ -604,6 +605,13 @@ impl Evaluator<'_> {
     }
 }
 
+#[derive(Default)]
+struct ReadAtoms {
+    undefined: Option<UndefinedEvaluation>,
+    insufficient: Option<InsufficientDataEvaluation>,
+    population_refusal: Option<(TemporalPosition, filament_exact::Refusal)>,
+}
+
 /// Read every atom of `formula` at every represented position of the
 /// trace, in position order and then atom order, stopping at the first
 /// undefined atom: it and every later position read `Unknown`. The unrolled
@@ -614,13 +622,7 @@ fn read_atoms<L: TemporalLetters>(
     letters: &mut L,
     represented: usize,
     loop_start: usize,
-) -> Result<
-    (
-        Option<UndefinedEvaluation>,
-        Option<InsufficientDataEvaluation>,
-    ),
-    Stop,
-> {
+) -> Result<ReadAtoms, Stop> {
     let atoms: Vec<usize> = formula
         .nodes()
         .iter()
@@ -628,10 +630,19 @@ fn read_atoms<L: TemporalLetters>(
         .filter(|(_, node)| matches!(node, FormulaNode::Holds))
         .map(|(index, _)| index)
         .collect();
-    let mut insufficient = None;
+    let mut read = ReadAtoms::default();
     for position in 0..represented {
         let at =
             TemporalPosition::new(u64::try_from(position).map_err(|_| broken("position-in-u64"))?);
+        match super::letters::enter_position(letters, at, evaluator.meter) {
+            Ok(()) => {}
+            Err(LetterStop::PopulationRefused { refusal, .. }) => {
+                read.population_refusal = Some((at, refusal));
+                return Ok(read);
+            }
+            Err(LetterStop::Refused) => return Err(Stop::Refused(TemporalRefusal::ConditionRefused { at })),
+            Err(stop) => return Err(stop.into()),
+        }
         for &atom in &atoms {
             evaluator.charge()?;
             let id = formula
@@ -641,8 +652,8 @@ fn read_atoms<L: TemporalLetters>(
                 AtomReading::True => Tri::True,
                 AtomReading::False => Tri::False,
                 AtomReading::Undefined(UndefinedCause::InsufficientData(data)) => {
-                    if insufficient.is_none() {
-                        insufficient = Some(InsufficientDataEvaluation { at, atom: id, data });
+                    if read.insufficient.is_none() {
+                        read.insufficient = Some(InsufficientDataEvaluation { at, atom: id, data });
                     }
                     Tri::Unknown
                 }
@@ -653,7 +664,8 @@ fn read_atoms<L: TemporalLetters>(
                             values.resize(evaluator.stamps.len(), Tri::Unknown);
                         }
                     }
-                    return Ok((Some(UndefinedEvaluation { at, cause }), insufficient));
+                    read.undefined = Some(UndefinedEvaluation { at, cause });
+                    return Ok(read);
                 }
             };
             let slot = evaluator
@@ -675,7 +687,7 @@ fn read_atoms<L: TemporalLetters>(
             }
         }
     }
-    Ok((None, insufficient))
+    Ok(read)
 }
 
 /// Evaluate `clause`'s formula at `position` of the timed `trace`, ignoring
@@ -814,7 +826,7 @@ fn evaluate_formula_at<L: TemporalLetters>(
         represented,
         loop_start,
     ) {
-        Ok((value, undefined, insufficient)) => Ok(match (value, undefined, insufficient) {
+        Ok((value, read)) => Ok(match (value, read.undefined, read.insufficient) {
             (_, Some(undefined), _) => TemporalOutcome::Undefined(undefined),
             (Tri::False, None, None) => TemporalOutcome::Violated { at: position },
             (_, None, Some(insufficient)) => TemporalOutcome::InsufficientData(insufficient),
@@ -837,16 +849,33 @@ fn evaluate<L: TemporalLetters>(
     at: usize,
     represented: usize,
     loop_start: usize,
-) -> Result<
-    (
-        Tri,
-        Option<UndefinedEvaluation>,
-        Option<InsufficientDataEvaluation>,
-    ),
-    Stop,
-> {
-    let (undefined, insufficient) =
-        read_atoms(formula, evaluator, letters, represented, loop_start)?;
+) -> Result<(Tri, ReadAtoms), Stop> {
+    let mut read = read_atoms(formula, evaluator, letters, represented, loop_start)?;
+    if let Some((denied, refusal)) = read.population_refusal.take() {
+        // An earlier violation is usable only if the admitted prefix proves
+        // it without the denied stamp, the lasso, or recording completeness.
+        let admitted = usize::try_from(denied.index()).unwrap_or(0);
+        if at < admitted {
+            evaluator.stamps = &evaluator.stamps[..admitted];
+            evaluator.tail = None;
+            evaluator.trace_through = None;
+            if matches!(solve_formula(formula, evaluator, at), Ok(Tri::False)) {
+                return Ok((Tri::False, read));
+            }
+        }
+        return Err(Stop::Refused(TemporalRefusal::PopulationRefused {
+            at: denied,
+            refusal,
+        }));
+    }
+    Ok((solve_formula(formula, evaluator, at)?, read))
+}
+
+fn solve_formula(
+    formula: &CheckedFormula,
+    evaluator: &mut Evaluator<'_>,
+    at: usize,
+) -> Result<Tri, Stop> {
     for (index, node) in formula.nodes().iter().enumerate().rev() {
         if matches!(node, FormulaNode::Holds) {
             continue;
@@ -861,11 +890,7 @@ fn evaluate<L: TemporalLetters>(
             *slot = value;
         }
     }
-    Ok((
-        evaluator.value(formula.root().index(), at)?,
-        undefined,
-        insufficient,
-    ))
+    evaluator.value(formula.root().index(), at)
 }
 
 /// The stamps of `trace`'s lasso with its loop repeated until every node's

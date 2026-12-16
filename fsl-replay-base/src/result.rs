@@ -1943,7 +1943,6 @@ pub trait ReplayResultExt: Sized {
 }
 
 impl ReplayResultExt for ReplayResult {
-    #[must_use]
     fn with_function_parameter_paths(self, paths: Vec<RuntimeValuePath>) -> Self {
         match self {
             Self::Witness(result) => Self::Witness(result.with_function_parameter_paths(paths)),
@@ -2054,7 +2053,7 @@ mod tests {
 
     fn projected_test_fields() -> filament_semantic_value::catalog::projection::ProjectedFields {
         use filament_semantic_value::catalog::projection::{
-            incomplete_fields_with_funding, FieldFormatter, ProjectedFields, ProjectionFailure,
+            incomplete_fields_with_funding, FieldFormatter, ProjectionFailure,
         };
         use filament_semantic_value::incomplete::IncompleteCoded;
         use std::convert::Infallible;

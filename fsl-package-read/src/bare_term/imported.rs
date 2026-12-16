@@ -216,6 +216,7 @@ impl BarePackage<'_> {
                     owner_index: position,
                     binders,
                     projection,
+                    population_bounds: None,
                 },
             });
         }
@@ -328,6 +329,10 @@ impl BarePackage<'_> {
         .with_populations_prepared(self)?;
         let result = crate::reader_protocol_projection::preparation::caller::with_input(
             &context,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "imported-clause-projection",
+            },
             |caller| {
                 let (keys, parameters) = frame;
                 let projection = walker.project_term_with(root, keys, 0, owner, caller)?;

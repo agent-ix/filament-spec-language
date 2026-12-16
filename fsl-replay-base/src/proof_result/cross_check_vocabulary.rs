@@ -6,7 +6,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{InconclusiveCause, TerminalRecord};
+use super::InconclusiveCause;
 
 /// A solver's result for the shared SMT query, in FSpec FR-331's spelling.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

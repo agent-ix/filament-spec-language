@@ -21,6 +21,7 @@
 use filament_exact::NodeKey;
 
 use super::FamilyPayload;
+#[cfg(test)]
 use crate::target::FrameOperation;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::provenance::OccurrenceKey;

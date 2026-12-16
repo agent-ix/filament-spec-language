@@ -37,7 +37,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
 use fsl_eval::simulation::model::{read_prepared_plan_clause, ClauseSource, PreparedClauseLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
-use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
+use fsl_eval::simulation::NotSimulated;
 use fsl_eval::temporal::AtomReading;
 use fsl_eval::value::plan_is_step_sum as is_step_sum;
 use fsl_eval::value::plan_reads_field as reads_field;
@@ -47,7 +47,7 @@ use fsl_semantics::model::state::StateObject;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
-use num_traits::{CheckedMul, One};
+use num_traits::One;
 
 use super::types::{
     Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanRules, PlanStep, PlanView,
@@ -1265,24 +1265,23 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 return None;
             }
             let value = Value::Reference(reference.clone());
-            if let Some(handle) = shape.receiver_union() {
-                let (_, case) = shape
-                    .receiver_cases()
-                    .iter()
-                    .find(|(ty, _)| ty == operation.declaring())?;
-                let CompositeShape::Union(members) = self.types.composite(handle.clone())?.shape()
-                else {
-                    return None;
-                };
-                let member = members
-                    .iter()
-                    .find(|member| member.identifier() == case.as_str())?
-                    .member()?
-                    .clone();
-                Some(UnionValue::from_admitted(member, vec![value]))
-            } else {
+            let handle = shape.receiver_union()?;
+            let (_, case) = shape
+                .receiver_cases()
+                .iter()
+                .find(|(ty, _)| ty == operation.declaring())?;
+            let CompositeShape::Union(members) = self.types
+                .composite(handle.clone())?
+                .shape()
+            else {
                 return None;
-            }
+            };
+            let member = members
+                .iter()
+                .find(|member| member.identifier() == case.as_str())?
+                .member()?
+                .clone();
+            Some(UnionValue::from_admitted(member, vec![value]))
         } else {
             if step.receiver().is_some() {
                 return None;

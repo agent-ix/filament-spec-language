@@ -4,7 +4,7 @@
 //! located expression trees built node by node, so a test runs a walk over
 //! an expression of any depth without the checker's earlier stages.
 
-use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
+use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;

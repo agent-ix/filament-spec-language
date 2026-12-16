@@ -7,7 +7,6 @@ use filament_exact::{LimitKind, ScalarLimits};
 use ix_trace_rs::implements;
 
 use crate::limits::model_check_limits::ModelCheckLimits;
-use crate::limits::statistical_limits::StatisticalLimit;
 
 /// FR-166's published default seed, which a request that names none runs
 /// under (FSpec FR-392, ADR-022 QS-7).

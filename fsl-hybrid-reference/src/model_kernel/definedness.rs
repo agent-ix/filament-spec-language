@@ -15,6 +15,13 @@ use super::source::{Cursor, Entered, Instruction, RangeRole, Source};
 #[derive(Clone, Debug)]
 pub(super) enum Def {
     Yes,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "FSpec-FR-193-AC-12's existing zero_division_keeps_its_original_locus_and_false_and_skips_it unit reader checks both original facts; production uses definedness while retaining the same payload flow."
+        )
+    )]
     No {
         locus: TermLocus,
         cause: UndefinedCause,
@@ -300,10 +307,8 @@ mod tests {
         );
         let mut source = Source::new(&graph);
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 9,
-            consumed: 5,
-        };
+        let mut meter = HybridReplayMeter::new(9);
+        meter.consumed = 5;
         let mut resources = Resources {
             meter: &mut meter,
             cancel: &cancel,

@@ -5,9 +5,7 @@ use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
-use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, AnalysisSettlement, DispositionKind, Engines,
-};
+use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, DispositionKind, Engines};
 use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
@@ -66,7 +64,7 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     let context = monitor_context(claim, Some(&binding.reference)).unwrap();
     let evaluator_formula = formula.formula();
     let monitor =
-        fsl_eval::automaton::QualifiedBoundedMonitor::new(&evaluator_formula, &context, u64::MAX)
+        fsl_eval::automaton::QualifiedBoundedMonitor::new(evaluator_formula, &context, u64::MAX)
             .unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
     let reading = system

@@ -16,7 +16,7 @@ use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, Role
 use fsl_eval::simulation::model::plan_ledger::PlanLedger;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, over_reference, Capacities, MemoryModel, ProtocolFairness,
+    live_instance_bound, Capacities, MemoryModel, ProtocolFairness,
     ProtocolRefusal, ProtocolSystem, ProtocolTransition, ResolvedMemory, SubjectMemory,
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
@@ -29,7 +29,6 @@ use fsl_replay_base::model_check::counterexample::{
     undefined_finding, CounterexampleKind, ModelStep, TemporalCounterexample, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
 use fsl_replay_base::outcome::counterexample::ProtocolWire;
 use fsl_replay_base::shared_wire::{
     join_pointer, protocol_send_record_wire, protocol_transition_wire, StateLocus, WireDefectKind,
@@ -151,8 +150,11 @@ use cancellation_probe::{visit, Event};
 pub struct FiniteReplayLimits {
     /// Original effective model identity and checker ceilings.
     pub model_check: ModelCheckLimits,
+    /// The caller's original model execution and normalization allowances.
     pub subject: fsl_eval::simulation::model::SubjectRunLimits,
+    /// The independent replay reader's original limits.
     pub replay: fsl_replay_base::bounds::ReplayLimits,
+    /// The selected function target when this replay derives from a target request.
     pub derived_target: Option<QualifiedName>,
 }
 
@@ -571,6 +573,7 @@ pub enum ReplayFault<S> {
 }
 
 impl<S> ReplayFault<S> {
+    /// Preserve unavailable native-join authority; classify other letter refusals as broken.
     pub fn letters(error: fsl_eval::simulation::model::LettersRefusal) -> Self {
         match error {
             fsl_eval::simulation::model::LettersRefusal::NativeJoinBudgetUnavailable => {
@@ -615,9 +618,13 @@ struct Formula<'c, 'a> {
 /// One required clause from the selected intake, evaluated by the shared
 /// temporal engine with that intake's admitted expression letters.
 pub enum RequiredClause<'a> {
+    /// A clause retained by the original checked-source intake.
     Source(&'a CheckedTemporalClauseNode),
+    /// A clause and its consuming occurrence read from admitted package facts.
     Package {
+        /// The admitted temporal clause evaluated by the shared engine.
         clause: Box<filament_checked::model::temporal::CheckedTemporalClause>,
+        /// The package occurrence whose expression letters this clause consumes.
         occurrence: OccurrenceKey,
     },
 }
@@ -1004,14 +1011,20 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
 /// The bindings the claim's protocol subject is over: the model simulation
 /// request of the analyze subject, and the protocol the claim names.
 pub struct ReplaySubject<'a, 'b> {
+    /// The checked package that owns the selected protocol.
     pub package: &'a CheckedPackage,
+    /// The original model input and its native ownership authorities.
     pub input: &'b fsl_eval::simulation::model::ModelCheckInput<'a>,
+    /// The caller's selected model, snapshots, initial states and universes.
     pub binding: &'b SubjectBinding<'a>,
+    /// The unchanged limits selected for this finite replay.
     pub limits: &'b FiniteReplayLimits,
+    /// The protocol whose transitions the supplied trace records.
     pub protocol: &'a CheckedProtocol,
 }
 
 impl<'a> ReplaySubject<'a, '_> {
+    /// Build the simulation request from this subject's original input and bindings.
     pub fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
@@ -1137,7 +1150,7 @@ impl<'a> ReplaySubject<'a, '_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         required
-            .sort_by_cached_key(|node| fsl_package_base::wire_id::structural_id(&node.identity()));
+            .sort_by_cached_key(|node| fsl_package_base::wire_id::structural_id(node.identity()));
         Ok(required)
     }
 
@@ -1229,7 +1242,9 @@ impl<'a> ReplaySubject<'a, '_> {
 /// protocol subject: the record carries the counterexample and its replay.
 #[derive(Debug)]
 pub struct RefutedClaim<R> {
+    /// The native record retaining the refutation and its independent replay.
     pub record: Box<R>,
+    /// The replayed protocol subject's wire description, when retained.
     pub subject: Option<ProtocolWire>,
 }
 
@@ -1297,6 +1312,21 @@ pub enum FiniteReplayReport<R> {
     },
 }
 
+/// Why the native finite-replay evaluation could not be projected.
+#[derive(Debug)]
+pub enum FiniteReplayEvaluationError {
+    /// The native evaluator refused without returning a protocol trace end.
+    NativeReplayRefused,
+}
+
+type FiniteReplayTemporalResult = Result<
+    (
+        Result<TemporalOutcome, TemporalRefusal>,
+        Option<(u64, UndefinedLocus)>,
+    ),
+    fsl_eval::simulation::ExpansionStop,
+>;
+
 /// Analyzer-owned document work injected at the finite-replay boundary.
 /// Requests and results contain only protocol/replay domain types.
 /// A native evaluator supplies no settlement operation or replay callback.
@@ -1325,18 +1355,10 @@ pub trait FiniteReplayEvaluator {
     ) -> Result<Self::Evaluation, PolicyStateError>;
 
     /// Project native evaluation only after the consuming letters' use check.
+    /// A native replay refusal returns [`FiniteReplayEvaluationError::NativeReplayRefused`].
     fn finish_evaluation(
         evaluated: Self::Evaluation,
-    ) -> Result<
-        Result<
-            (
-                Result<TemporalOutcome, TemporalRefusal>,
-                Option<(u64, UndefinedLocus)>,
-            ),
-            fsl_eval::simulation::ExpansionStop,
-        >,
-        (),
-    >;
+    ) -> Result<FiniteReplayTemporalResult, FiniteReplayEvaluationError>;
 }
 
 /// Admitted package facts and replay supply retained by a finite-replay item.
@@ -1358,6 +1380,7 @@ pub struct PackageFiniteReplay<'a, 'b> {
 }
 
 impl<'a> PackageFiniteReplay<'a, '_> {
+    /// Build the simulation request using the admitted package's original input.
     pub fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
             input: self.package.input(),

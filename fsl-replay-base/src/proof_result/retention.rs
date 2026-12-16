@@ -115,6 +115,8 @@ pub fn shared_storage_bytes<T>() -> usize {
     .size()
 }
 
+type SharedValueResult<T> = Result<(T, Arc<TerminalValue>), Box<(T, OutputAdmissionFailure)>>;
+
 impl<A, D> super::TerminalStorage<A, D> {
     /// Share only this record's own value, preserving its evidence and backend.
     /// A second share reuses the admitted source.
@@ -125,7 +127,7 @@ impl<A, D> super::TerminalStorage<A, D> {
     pub fn try_share_value(
         self,
         owner: &mut OutputAdmission,
-    ) -> Result<(Self, Arc<TerminalValue>), Box<(Self, OutputAdmissionFailure)>> {
+    ) -> SharedValueResult<Self> {
         if let TerminalValue::Shared(value) = &self.value {
             let source = Arc::clone(value);
             return Ok((self, source));
@@ -196,8 +198,8 @@ impl TerminalValue {
         Ok((Self::Shared(Arc::clone(&original)), Self::Shared(original)))
     }
 
-    /// Initialized retained storage under the existing header/payload policy;
     test_support_public!(pub(crate),
+    /// Initialized retained storage under the existing header/payload policy;
     /// this is not a promise about an allocator's private reservation size.
     #[implements("FSpec-FR-331-AC-87")]
     fn retention_bytes() -> usize {

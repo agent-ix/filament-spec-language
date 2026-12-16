@@ -516,6 +516,11 @@ struct Candidate<K, S> {
     post: Option<ModelSimState>,
 }
 
+type PlanSearchResult<S, E, T> = Result<PlanResult<S, E, T>, PlanSearchError<E>>;
+type NativeReplayResult<S, E> = Result<(ReportedPlan<S>, Rational), PlanSearchError<E>>;
+type CandidateEvaluation<K, S, E, T> = Result<Vec<Candidate<K, S>>, Stop<E, T>>;
+type StepEvaluation<V, E, T> = Result<V, Stop<E, T>>;
+
 /// A charge or an evaluation stopped the search.
 enum Stop<E: std::fmt::Debug, T> {
     Cause(PlanStopCause<E, T>),
@@ -564,7 +569,7 @@ pub fn search<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Ret
     ops: &O,
     checker: &mut C,
     request: PlanSearchRequest<'_>,
-) -> Result<PlanResult<O::Step, O::Stop, O::Retained>, PlanSearchError<O::Stop>> {
+) -> PlanSearchResult<O::Step, O::Stop, O::Retained> {
     let initial = system.try_initial().map_err(PlanSearchError::expansion)?;
     if initial.len() != 1 {
         return Err(PlanSearchError::InitialStates(initial.len()));
@@ -876,7 +881,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     fn candidates(
         &mut self,
         state: &ModelSimState,
-    ) -> Result<Vec<Candidate<O::StepKey, O::Step>>, Stop<O::Stop, O::Retained>> {
+    ) -> CandidateEvaluation<O::StepKey, O::Step, O::Stop, O::Retained> {
         let expansion = self
             .system
             .successors(state)
@@ -890,7 +895,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .successors
             .into_iter()
             .map(|(step, post)| {
-                let step = self.ops.from_transition(step);
+                let step = self.ops.wrap_transition(step);
                 Ok(Candidate {
                     key: (self.ops.step_key(self.rules, &step)?, None),
                     step,
@@ -907,7 +912,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 .push(candidate.step.clone());
         }
         for step in identities {
-            let step = self.ops.from_transition(step);
+            let step = self.ops.wrap_transition(step);
             let key = self
                 .ops
                 .step_key(self.rules, &step)
@@ -958,7 +963,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                         outcome,
                     } => self
                         .ops
-                        .from_native(transition.clone(), outcome, receiver, arguments, system)
+                        .retain_native_step(transition.clone(), outcome, receiver, arguments, system)
                         .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))
                         .and_then(|step| {
                             let (states, steps) = self.prefix_of(parent);
@@ -1138,7 +1143,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             };
             let step = self
                 .ops
-                .from_action(&action, draw, self.system)
+                .retain_action_step(&action, draw, self.system)
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             let (states, steps) = self.prefix_of(parent);
             let prefix = PlanPrefix {
@@ -1175,7 +1180,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     fn actions_at(
         &mut self,
         state: &ModelSimState,
-    ) -> Result<Option<Vec<Action>>, Stop<O::Stop, O::Retained>> {
+    ) -> StepEvaluation<Option<Vec<Action>>, O::Stop, O::Retained> {
         use fsl_eval::simulation::model::{
             ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
         };
@@ -1289,7 +1294,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         &mut self,
         scenario: &PlanScenario,
         identity: &ScheduledIdentity,
-    ) -> Result<Option<Vec<PlanScenario>>, Stop<O::Stop, O::Retained>> {
+    ) -> StepEvaluation<Option<Vec<PlanScenario>>, O::Stop, O::Retained> {
         let mut partials = vec![PlanScenario {
             outcomes: Vec::new(),
         }];
@@ -1940,7 +1945,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     fn stopped(
         mut self,
         cause: PlanStopCause<O::Stop, O::Retained>,
-    ) -> Result<PlanResult<O::Step, O::Stop, O::Retained>, PlanSearchError<O::Stop>> {
+    ) -> PlanSearchResult<O::Step, O::Stop, O::Retained> {
         if let PlanStopCause::NativeFailure(original) = cause {
             return Err(*original);
         }
@@ -1982,7 +1987,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     fn replayed(
         &mut self,
         index: usize,
-    ) -> Result<(ReportedPlan<O::Step>, Rational), PlanSearchError<O::Stop>> {
+    ) -> NativeReplayResult<O::Step, O::Stop> {
         self.ops.begin_replay(self.rules);
         let lengths = self.request.lengths;
         let (plan, value) = match self.request.fault {
@@ -2035,7 +2040,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     #[implements("FR-1011-AC-2")]
     fn settle(
         mut self,
-    ) -> Result<PlanResult<O::Step, O::Stop, O::Retained>, PlanSearchError<O::Stop>> {
+    ) -> PlanSearchResult<O::Step, O::Stop, O::Retained> {
         if let Some((state, clause)) = self.undefined.take() {
             // A contract conjunction has no value at a reachable state, so
             // the exploration is not known complete: never `optimal` or

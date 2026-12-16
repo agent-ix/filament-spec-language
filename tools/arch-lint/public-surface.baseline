@@ -5407,7 +5407,6 @@ baseline	fsl-analyze	function	analyze::exact::partial_document::partial_lower_pr
 baseline	fsl-analyze	function	analyze::subject_bindings
 baseline	fsl-analyze	function	plan_adapter::admit_plan_model
 baseline	fsl-analyze	function	plan_adapter::check_plan_policy_populations
-baseline	fsl-analyze	function	plan_adapter::search_plan
 baseline	fsl-analyze	function	plan_adapter::select_plan_policies
 baseline	fsl-analyze	function	protocol_analysis::recording::assess_recording_with_population
 baseline	fsl-analyze	function	protocol_analysis::recording::assess_selected_recording_against_decision
@@ -5484,7 +5483,6 @@ baseline	fsl-analyze	method	monitor_root::progress::ProgressSelectionRefusalCode
 baseline	fsl-analyze	method	monitor_root::progress::ProgressSelectionRefusalCode::as_str
 baseline	fsl-analyze	method	monitor_root::progress::ProgressSelectionRefusalCode::from_code
 baseline	fsl-analyze	method	plan::PlanStatus::satisfies_requires
-baseline	fsl-analyze	method	plan_adapter::PlanAdapterInput::new
 baseline	fsl-analyze	method	plan_adapter::PlanObjective::direction
 baseline	fsl-analyze	method	plan_adapter::PlanObjective::expression
 baseline	fsl-analyze	method	protocol_analysis::conformance::ConformanceReplayRefusal::cause
@@ -5542,7 +5540,6 @@ baseline	fsl-analyze	struct	analyze::MissingTerminalDiagnostic
 baseline	fsl-analyze	struct	analyze::RequestRequirement
 baseline	fsl-analyze	struct	analyze::invariant_item::PackageInvariantSubject
 baseline	fsl-analyze	struct	analyze::invariant_item::PackageItemInputs
-baseline	fsl-analyze	struct	plan_adapter::PlanAdapterInput
 baseline	fsl-analyze	struct	provider::ScalarSmtInvocation
 baseline	fsl-analyze	struct	transfer_adapter::TransferExecutionInput
 baseline	fsl-analyze	trait	provider::ScalarSmtExecutionEvidence

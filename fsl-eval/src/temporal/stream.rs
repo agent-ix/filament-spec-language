@@ -302,6 +302,13 @@ enum Reading {
 /// Why a position could not be read; the stream is unchanged.
 #[derive(Debug)]
 pub enum StreamStop {
+    /// An authored population bound denied advancing the stream.
+    PopulationRefused {
+        /// The position that did not enter the stream.
+        at: TemporalPosition,
+        /// The original cardinality refusal.
+        refusal: filament_exact::Refusal,
+    },
     /// The stream is unchanged after this original physical allocation failure.
     NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// The meter ran out or the caller cancelled.
@@ -513,6 +520,7 @@ impl ClauseStream {
                 Ok(())
             }
             Err(Stop::NativeConstruction(outcome)) => Err(StreamStop::NativeConstruction(outcome)),
+            Err(Stop::PopulationRefused(at, refusal)) => Err(StreamStop::PopulationRefused { at, refusal }),
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
             Err(Stop::FamilyIncomplete(cause)) => {
                 self.ended = Some(Ended::FamilyIncomplete(std::sync::Arc::from(cause)));
@@ -527,6 +535,7 @@ impl ClauseStream {
                     Stop::NativeConstruction(outcome) => {
                         return Err(StreamStop::NativeConstruction(outcome))
                     }
+                    Stop::PopulationRefused(at, refusal) => return Err(StreamStop::PopulationRefused { at, refusal }),
                     Stop::WindowLimit(limit) => Ended::WindowLimit(limit),
                     Stop::Window(refusal) => Ended::Window(refusal),
                     Stop::Encoding(error) => Ended::Encoding(error),
@@ -563,7 +572,10 @@ impl ClauseStream {
                 captured: clause.capture_site(),
                 deferred: &[],
             };
-            reader.read(source, at, TemporalPosition::new(index), meter)?
+            reader.read(source, at, TemporalPosition::new(index), meter).map_err(|stop| match stop {
+                Stop::PopulationRefused(_, refusal) => Stop::PopulationRefused(TemporalPosition::new(index), refusal),
+                stop => stop,
+            })?
         } else {
             super::engine::PositionLetter::default()
         };
@@ -580,6 +592,9 @@ impl ClauseStream {
             Some(PositionStop::Refused(position)) => {
                 self.stopped = Some(index);
                 self.refused = Some(*position);
+            }
+            Some(PositionStop::PopulationRefused(at, refusal)) => {
+                return Err(Stop::PopulationRefused(*at, refusal.clone()));
             }
         }
         // From the first stopped position on, every atom reads unknown, as
@@ -1140,7 +1155,7 @@ impl ClauseStream {
             match letter.stop {
                 Some(PositionStop::Undefined(undefined)) => self.undefined = Some(undefined),
                 Some(PositionStop::Refused(position)) => self.refused = Some(position),
-                None => {}
+                Some(PositionStop::PopulationRefused(..)) | None => {}
             }
         }
     }
@@ -1287,6 +1302,7 @@ fn refusal(stop: Stop) -> TemporalRefusal {
     match stop {
         Stop::NativeConstruction(outcome) => TemporalRefusal::NativeConstruction(outcome),
         Stop::ConditionRefused(at) => TemporalRefusal::ConditionRefused { at },
+        Stop::PopulationRefused(at, refusal) => TemporalRefusal::PopulationRefused { at, refusal },
         Stop::Window(refusal) => TemporalRefusal::Window(refusal),
         Stop::Encoding(error) => TemporalRefusal::Encoding(error),
         Stop::Fault(internal) => TemporalRefusal::Fault(internal),
@@ -1776,6 +1792,7 @@ mod walk_tests {
             Stop::Incomplete(_) => "incomplete".to_owned(),
             Stop::FamilyIncomplete(_) => "family-semantic-incomplete".to_owned(),
             Stop::ConditionRefused(_) => "condition-refused".to_owned(),
+            Stop::PopulationRefused(..) => "population-refused".to_owned(),
             Stop::WindowLimit(_) => "window-limit".to_owned(),
             Stop::Window(_) => "window".to_owned(),
         }

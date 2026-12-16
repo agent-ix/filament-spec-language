@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, CancelCause};
 use fsl_replay::{
     replay, CallSiteUnit, CanonicalAssignment, DependencyInput, Identifier, QualifiedName,
-    ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequest, ReplayRequestWire, ReplaySource,
+    ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
     RequestClocks, RequestTargetWire, SourceIdentity, StateEnvironment, WitnessValue,
 };
 use ix_trace_rs::trace;

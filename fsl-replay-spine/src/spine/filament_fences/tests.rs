@@ -88,7 +88,7 @@ fn run_with_alias(
     cancel: &Cancel,
     alias: &str,
 ) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
-    let admitted = admit(entries, limits, cancel).map_err(|failure| match failure {
+    let admitted = admit(entries, limits, cancel).map_err(|failure| match *failure {
         fsl_model_intake::InventoryPackageFailure::InputLimit(limit) => {
             fsl_foundation::diagnostic::StageFailure::Limit(limit)
         }
@@ -146,7 +146,7 @@ fn admit(
     entries: &[Entry],
     limits: CheckLimits,
     cancel: &Cancel,
-) -> Result<fsl_model_intake::InventoryPackage, fsl_model_intake::InventoryPackageFailure> {
+) -> Result<fsl_model_intake::InventoryPackage, Box<fsl_model_intake::InventoryPackageFailure>> {
     let inventory: Vec<_> = entries
         .iter()
         .map(|entry| fsl_model_intake::ArtifactInput {
@@ -161,6 +161,7 @@ fn admit(
         limits.spine.model.intake.input_bytes,
         cancel,
     )
+    .map_err(Box::new)
 }
 
 fn clauses() -> Vec<(&'static str, &'static str)> {

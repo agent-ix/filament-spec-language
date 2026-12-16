@@ -138,9 +138,11 @@ fn source_and_package_lifecycle_refusals_publish_original_rows_and_document_diag
                 system,
                 &serde_json::to_vec(&recording).unwrap(),
                 &identity,
-                &Default::default(),
-                Some(&selected),
-                None,
+                fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                    compensation_limits: &Default::default(),
+                    execution_instance: Some(&selected),
+                    workflow_bindings: None,
+                },
                 budget,
                 cancel,
                 NativeJoinLocus {

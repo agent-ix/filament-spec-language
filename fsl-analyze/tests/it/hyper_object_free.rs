@@ -8,7 +8,6 @@ use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCause,
     CheckedPackageRefusalCode, CheckedPackageV2, CheckedPackageV2ReadResult, JsonPointer,
 };
-use fsl_model_intake::package_input;
 use ix_trace_rs::trace;
 use serde_json::Value;
 

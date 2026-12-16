@@ -19,14 +19,14 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode, ModelTraceRefusal,
-    ModelTraceReplayResult, ProofRefusalCause, RefinementTraceSettlement, ReplayRefusal,
-    SubjectRefusal, TemporalCounterexample, TerminalValue, UnavailabilityCause,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode,
+    ProofRefusalCause, ReplayRefusal,
+    SubjectRefusal, TerminalValue, UnavailabilityCause,
     ZoneCertificateRequest,
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
-    SubjectIdentity, SubjectPackage, ZoneCertificateRefusal,
+    SubjectIdentity, SubjectPackage,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::request::{DerivedLimit, DerivedLimits, ItemKind, RequestItem, RequirementItem};
@@ -411,15 +411,19 @@ pub(super) fn run_protocol_item(
         en1::BACKEND_ID,
         move |cancel, engine, claim, diagnostic, owner| {
             settle_protocol_item_with_diagnostics(
-                index,
-                Capability::TemporalSatisfaction,
-                engine,
-                claim,
+                ProtocolSettlementTarget {
+                    index,
+                    kind: Capability::TemporalSatisfaction,
+                    engine,
+                    claim,
+                },
                 item,
-                None,
-                &fsl_route::reductions::Reductions::default(),
-                owner,
-                cancel,
+                ProtocolSettlementInputs {
+                    constraint: None,
+                    reductions: &fsl_route::reductions::Reductions::default(),
+                    owner,
+                    cancel,
+                },
                 diagnostic,
                 std::convert::identity,
             )
@@ -488,35 +492,64 @@ pub(super) fn settle_protocol_item(
     Ok(report.with_accounting(accounting))
 }
 
+/// Identity and claim borrowed by one protocol settlement.
+pub(super) struct ProtocolSettlementTarget<'engine, 'claim> {
+    pub(super) index: RequestIndex,
+    pub(super) kind: Capability,
+    pub(super) engine: &'engine super::Engine,
+    pub(super) claim: Option<&'claim OccurrenceKey>,
+}
+
+test_support_public!(pub(crate),
+/// Borrowed selection and original controls for one protocol settlement.
+struct ProtocolSettlementInputs<'constraint, 'reductions, 'owner, 'cancel> {
+    /// Optional caller-selected constraint.
+    pub constraint: Option<&'constraint str>,
+    /// The original requested reductions.
+    pub reductions: &'reductions fsl_route::reductions::Reductions,
+    /// The original output admission owner.
+    pub owner: &'owner mut OutputAdmission,
+    /// The caller's cancellation handle.
+    pub cancel: &'cancel Cancel,
+});
+
 /// Settle a protocol item through the request-wide native producer when its
 /// admitted route requires diagnostics; otherwise keep the legacy result path.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn settle_protocol_item_with_diagnostics<T>(
-    index: RequestIndex,
-    kind: Capability,
-    engine: &super::Engine,
-    claim: Option<&OccurrenceKey>,
+    target: ProtocolSettlementTarget<'_, '_>,
     item: ProtocolItem<'_>,
-    constraint: Option<&str>,
-    reductions: &fsl_route::reductions::Reductions,
-    owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    inputs: ProtocolSettlementInputs<'_, '_, '_, '_>,
     diagnostic: Option<super::DiagnosticExecution<'_>>,
     transform: T,
 ) -> Result<EngineReport, AnalyzeRefusal>
 where
     T: FnOnce(EngineReport) -> EngineReport,
 {
+    let ProtocolSettlementTarget {
+        index,
+        kind,
+        engine,
+        claim,
+    } = target;
+    let ProtocolSettlementInputs {
+        constraint,
+        reductions,
+        owner,
+        cancel,
+    } = inputs;
     let Some(diagnostic) = diagnostic else {
         return settle_protocol_item(index, item, constraint, reductions, owner, cancel)
             .map(transform);
     };
     let original = settle_protocol_item_retaining_native_with(
         item,
-        constraint,
-        reductions,
-        owner,
-        cancel,
+        ProtocolSettlementInputs {
+            constraint,
+            reductions,
+            owner,
+            cancel,
+        },
         (index, kind, engine, claim.cloned()),
         diagnostic.load_buffering,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -710,10 +743,7 @@ where
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub fn settle_protocol_item_retaining_native(
     item: ProtocolItem<'_>,
-    constraint: Option<&str>,
-    reductions: &fsl_route::reductions::Reductions,
-    owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    inputs: ProtocolSettlementInputs<'_, '_, '_, '_>,
     context: (
         RequestIndex,
         Capability,
@@ -725,10 +755,7 @@ pub fn settle_protocol_item_retaining_native(
 ) -> Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal> {
     settle_protocol_item_retaining_native_with(
         item,
-        constraint,
-        reductions,
-        owner,
-        cancel,
+        inputs,
         context,
         diagnostics,
         identity,
@@ -742,10 +769,7 @@ pub fn settle_protocol_item_retaining_native(
 #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-621-AC-37")]
 pub(crate) fn settle_protocol_item_retaining_native_with<T>(
     item: ProtocolItem<'_>,
-    constraint: Option<&str>,
-    reductions: &fsl_route::reductions::Reductions,
-    owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    inputs: ProtocolSettlementInputs<'_, '_, '_, '_>,
     context: (
         RequestIndex,
         Capability,
@@ -759,6 +783,12 @@ pub(crate) fn settle_protocol_item_retaining_native_with<T>(
 where
     T: FnOnce(EngineReport) -> EngineReport,
 {
+    let ProtocolSettlementInputs {
+        constraint,
+        reductions,
+        owner,
+        cancel,
+    } = inputs;
     let applicable = super::diagnostics::uses_ra(&item.request.subject.memory);
     let spill = item.request.spill_memory_ceiling_bytes;
     let constraint_node = constraint.or(item.request.constraint).and_then(|name| {
@@ -2069,6 +2099,10 @@ pub(crate) fn conflicting_identity(
 /// outcome, in FR-125's order, for the routes that settle through this module;
 /// the model-check, statistical, SMT and product-checker routes keep their own
 /// matches over their own refusal types.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 pub(crate) enum InstanceStop {
     /// The item settles `inconclusive` with this cause.
     Inconclusive(fsl_replay::InconclusiveCause),

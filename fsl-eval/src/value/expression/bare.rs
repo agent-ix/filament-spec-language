@@ -9,8 +9,8 @@
 //! `CheckedBody`, a source graph) reaches any step.
 
 mod join;
-mod prepared_function;
-pub(crate) use prepared_function::call_prepared_package_function;
+mod refinement_history;
+pub(crate) use refinement_history::evaluate_bare_history_update;
 #[cfg(feature = "test-support")]
 pub(super) mod funded_state;
 use super::population::{self, Preflight};
@@ -50,6 +50,8 @@ use super::{
     QualifiedName, Separation, SuppliedFailure, SuppliedLimits, SuppliedRun,
     ValueInvariantEvaluation,
 };
+mod prepared_function;
+pub(crate) use prepared_function::call_prepared_package_function;
 
 /// Evaluate one package capture with the model activation's observation and
 /// original native ledger, using the same model-read policy as holds and guards.
@@ -1327,7 +1329,7 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     use filament_checked::model::observation::Observation;
     let (meter, session, identity) = invocation;
     let clause = &projected.clause;
-    let bounds = match population::projected(clause.projection(), observations)? {
+    let bounds = match population::projected(clause, observations)? {
         Preflight::Passed(bounds) => bounds,
         Preflight::Refused(refusal) => return Ok(population::diagnostic_refusal(refusal)),
     };
@@ -2027,9 +2029,7 @@ fn run_state_clause(
         receiver_path,
     } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
-    let bounds = match population::projected(clause.projection(), observations)
-        .map_err(CallFailure::Fault)?
-    {
+    let bounds = match population::projected(clause, observations).map_err(CallFailure::Fault)? {
         Preflight::Passed(bounds) => bounds,
         Preflight::Refused(refusal) => {
             return Ok(population::clause_refusal(refusal, trail, receiver_path))
@@ -3331,6 +3331,7 @@ mod tests {
         let fields = document["types"][1]["fields"]
             .as_array_mut()
             .expect("ConfigVersion fields");
+        let clock_position = fields.len();
         let mut clock = fields[0].clone();
         clock["identity"] = serde_json::json!("ix://example/config-version/ConfigVersion/x");
         clock["name"] = serde_json::json!("x");
@@ -3440,13 +3441,13 @@ mod tests {
         )
         .expect("read");
         let rows = fsl_package_read::source_read::identity_rows(
-            &read.emission(),
+            read.emission(),
             read.admitted(),
             &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("rows");
         let equality = fsl_package_read::source_read::equality_witness(
-            &read.emission(),
+            read.emission(),
             read.admitted(),
             &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
         )
@@ -3609,7 +3610,7 @@ mod tests {
             serde_json::to_vec(&snapshot).expect("snapshot JSON"),
         )]);
         let observation = if clock_field {
-            let failure = read
+            let projected = read
                 .admitted()
                 .project_selected_type_declarations(
                     bare.identities()
@@ -3618,14 +3619,35 @@ mod tests {
                     equality.source_units(),
                     &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
                 )
-                .expect_err(
-                    "the original Clock field has no selected exact object-field representation",
-                );
-            assert_eq!(
-                failure.code,
-                filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType,
-            );
-            assert_eq!(failure.form.as_deref(), Some("object_field_type"));
+                .expect("the original clock field has its own selected projection");
+            let identity = "ix://example/config-version/ConfigVersion";
+            let object = projected
+                .objects()
+                .iter()
+                .find(|object| object.original_identity() == identity)
+                .expect("the original ConfigVersion object");
+            assert!(object.declared_fields().iter().all(|field| field.name() != "x"));
+            let [clock] = object.declared_clock_fields() else {
+                panic!("ConfigVersion declares one clock");
+            };
+            let (node, member) = clock.clock_place();
+            let owner = read
+                .admitted()
+                .resolved_graph()
+                .nodes
+                .iter()
+                .find(|candidate| candidate.node_id == *node)
+                .expect("the original object node that declares the clock");
+            assert!(matches!(
+                owner.owner.as_ref(),
+                Some(filament_contract_model::CheckedNodeOwner::Model { node, .. })
+                    if node.as_ref() == identity
+            ));
+            assert_eq!(clock.name(), "x");
+            assert_eq!(clock.presence(), filament_exact::Presence::Required);
+            assert_eq!(clock.authored_position(), clock_position);
+            assert_eq!(member, "ix://example/config-version/ConfigVersion/x");
+            assert_eq!(clock.original_identity(), member);
             None
         } else {
             read.admitted()
@@ -3944,7 +3966,7 @@ mod tests {
         .expect("the package emits and its bytes are admitted");
         let admitted = read.admitted();
         let mut rows_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
-        let rows = fsl_package_read::source_read::identity_rows(&read.emission(), admitted, &mut rows_budget)
+        let rows = fsl_package_read::source_read::identity_rows(read.emission(), admitted, &mut rows_budget)
             .expect("identity rows join the package");
         let mut join_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
         let bare = BarePackage::new(admitted)
@@ -4063,7 +4085,7 @@ mod tests {
         .expect("the checked package with nested-population type nodes admits");
         let mut rows_budget = limits.native_join_budget();
         let rows =
-            fsl_package_read::source_read::identity_rows(&admitted.emission(), admitted.admitted(), &mut rows_budget)
+            fsl_package_read::source_read::identity_rows(admitted.emission(), admitted.admitted(), &mut rows_budget)
                 .expect("identity rows join the admitted bytes");
         let mut join_budget = limits.native_join_budget();
         let bare = BarePackage::new(admitted.admitted())
@@ -4159,7 +4181,7 @@ mod tests {
         .expect("source package emits and is admitted");
         let mut rows_budget = limits.native_join_budget();
         let rows =
-            fsl_package_read::source_read::identity_rows(&original.emission(), original.admitted(), &mut rows_budget)
+            fsl_package_read::source_read::identity_rows(original.emission(), original.admitted(), &mut rows_budget)
                 .expect("identity rows join the package");
         let mut join_budget = limits.native_join_budget();
         let bare = BarePackage::new(original.admitted())

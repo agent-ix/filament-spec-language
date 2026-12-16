@@ -315,7 +315,7 @@ fn fallback_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> (Vec<u
     (ranks, ranking.ranking.representative.len())
 }
 
-struct UnmeteredBudget;
+pub(crate) struct UnmeteredBudget;
 
 impl SourceUseBudget for UnmeteredBudget {
     type Error = Infallible;

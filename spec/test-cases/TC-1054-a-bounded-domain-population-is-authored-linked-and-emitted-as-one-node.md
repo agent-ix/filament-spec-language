@@ -24,7 +24,7 @@ Catches a bound that is parsed and then ignored by the requirements record, a
 population node built over the population's canonical member type instead of
 the near end's type, a link written as `null` or a second node for the same
 `(E, N)`, a link for an unbounded population (which re-keys every existing
-reachability node), a bound that emits a node no reachability walks, a
+reachability node), a bound for an unused population that emits a node, a
 bound converted into a resource outcome, a field-edge reachability emitted
 without its link, and a link derived from a sequence's `[l, u]` or from the
 operand's subtype instead of the edge's type, a walked population taken
@@ -55,7 +55,7 @@ to 28 add to `Order` the fields `chief: Reference<Order>`,
 | 6 | row 4 with `[0]` | the node with `max` `0`; admitted and selected |
 | 7 | row 4 without the `bound` | the reachability's member holds exactly `kind`, `declaration` and `name`, with no `population` key; the package holds no `model_population` node; the application's node id equals the one TC-1047 row 1 records |
 | 8 | row 4 with a second invariant `reaches(self, self, outgoing)` over `Order/link` | both applications carry the same `population` id; the package holds one population node |
-| 9 | `bound OrdersBound on M::orders [3]`, `bound PeopleBound on M::people [2]` and the invariant of row 4 | the reachability carries the `orders` link only; no node is emitted for `people`, which no reachability walks, and no `Type` occurrence for its `[2]` |
+| 9 | `bound OrdersBound on M::orders [3]`, `bound PeopleBound on M::people [2]` and the invariant of row 4 | the reachability carries the `orders` link only. The clause uses no `people` population, so its bound emits neither a node nor a `Type` occurrence for `[2]` |
 | 10 | `bound OrdersBound on M::orders [3]` and `invariant NoLoopRush using V on M::Rush at current { not reaches(self, self, next) }` | the node is the `Population<Order>[3]` node of row 5, not a `Population<Rush>[3]` node: the near end's type `Order`, not the clause's context type, names it |
 | 11 | row 4 plus `function f using V(p: Population<M::Order>[3]): Integer pure { 0 }` | one `model_population` node holding two `Type` occurrences, ordinals 0 and 1 in ascending source order, one `source_map` row each; the link names the node |
 | 12 | row 4 plus a bound `[3]` on a second population `staff` with member type `Order` | the clause refuses `ambiguous_declaration`/`ambiguous-name` at its `on` naming `orders` and `staff` (FR-104-AC-5); a reachability-only claim over `E` `Order` refuses the same at the form |
@@ -70,7 +70,7 @@ to 28 add to `Order` the fields `chief: Reference<Order>`,
 | 21 | **FavLoop** with a second population `staff` of member type `Order` | `ambiguous_declaration`/`ambiguous-name` at the `reaches`, family not `StateModel`, naming `orders` and `staff` in ascending `DeclarationKey` order |
 | 22 | row 16 plus `invariant NoLoop using V on M::Order at current { not reaches(self, self, next) }` in one package | both applications carry the same `population` id; the package holds one population node with one `Type` occurrence at the `[4]` span |
 | 23 | `bound OrdersBound on M::orders [4]` under `filament.model.complete/v1` with `invariant RushTrail using V on M::Rush at current { not reaches(self, self, trail) }` | the member `declaration` is the `Rush` node; the link names the `Population<Order>[4]` node, not a `Population<Rush>[4]` node |
-| 24 | R with `orders` replaced by `rushes` of member type `Rush`, `bound RushesBound on M::rushes [4]`, and row 23's invariant | no `population` key; no `Population<Rush>[4]` or `Population<Order>[4]` node |
+| 24 | R with `orders` replaced by `rushes` of member type `Rush`, `bound RushesBound on M::rushes [4]`, and row 23's invariant | The reachability has no `population` key and emits no walked `Population<Order>[4]` node. The exact clause occurrence links its context bound `Population<Rush>[4]`, with one `Type` occurrence at `[4]` |
 | 25 | row 24, and row 24 without the bound | each clause admitted; the record's only population domain is `rushes`, the context domain; no refusal |
 | 26 | `bound OrdersBound on M::orders [4]` and **FavLoop** | the record holds `people` as an unbounded domain and `orders` as `Population(Some(4))` |
 | 27 | row 26, evaluated over an observation whose `orders` population holds 4 objects, and over one holding 5 | the first is decided as for an unbounded population; the second refuses `cardinality_out_of_bound`/`above-maximum` naming 4 and 5 (`bound` `[0, 4]`, `collection` `set`, `count` `5`) |

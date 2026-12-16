@@ -638,6 +638,7 @@ fn invalid_clause_owner_and_nested_namespace_are_refused() {
                     }),
                 },
                 direction: RelationshipDirection::SourceToTarget,
+                composite: false,
             }),
             DomainPackageRecord::Population(PopulationRecord {
                 key: DeclarationKey::fixture("model.Orders"),
@@ -726,6 +727,7 @@ fn a_refused_relationship_names_its_declared_slot() {
             source: end(Some("source")),
             target: end(None),
             direction: RelationshipDirection::SourceToTarget,
+            composite: false,
         })
     };
     let package = package(vec![
@@ -953,6 +955,7 @@ fn operation_signature_admits_records_and_refuses_non_type_names() {
                 source: end.clone(),
                 target: end,
                 direction: RelationshipDirection::SourceToTarget,
+                composite: false,
             }),
             DomainPackageRecord::OperationMember(OperationMemberRecord {
                 key: operation_key.clone(),

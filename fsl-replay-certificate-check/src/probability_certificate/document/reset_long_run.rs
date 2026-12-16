@@ -3303,7 +3303,7 @@ pub(super) fn check(
     }
     poll(cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
                 instances: Some(vec![None; coverage.len()]),
                 values: coverage,
@@ -3321,7 +3321,7 @@ pub(super) fn check(
             document: Some(bytes.into()),
             bound: None,
             policy: Vec::new(),
-        },
+        }),
     ))
 }
 

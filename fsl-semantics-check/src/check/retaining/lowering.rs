@@ -41,6 +41,7 @@ pub(in crate::check) struct Lowered {
         BTreeMap<(NodeKey, Location), ir::EqualityProducerIdentity>,
     pub(in crate::check) dispatch_producer_decisions:
         BTreeMap<(NodeKey, Location), ir::DispatchProducerDecision>,
+    pub(in crate::check) clause_populations: BTreeMap<Location, (bool, Vec<ClausePopulationDraft>)>,
     pub(in crate::check) model_correspondence:
         filament_checked::model::correspondence::ModelCorrespondence,
     pub(in crate::check) identities: Vec<Option<NodeKey>>,
@@ -404,6 +405,7 @@ fn lower_imported_operation_clauses(
             body: clause.body().root(),
             body_slots: &facts.slot_names,
             population_types: &facts.population_types,
+            claims: &[],
             execution_point: None,
             imported_operation_position: Some(position),
         };
@@ -763,7 +765,7 @@ fn lower_in_order(
         register_protocol_sites(protocol, checked, &mut *type_spans, &mut *site_spans);
     }
     let protocol_inputs =
-        match protocol_reference::inputs(&self_protocols, &protocol_places, &checked_protocols) {
+        match protocol_reference::inputs(self_protocols, protocol_places, checked_protocols) {
             Ok(inputs) => Some(inputs),
             Err(refusal) => {
                 refusals.push(refusal);
@@ -796,7 +798,7 @@ fn lower_in_order(
             .map(|protocol| protocol.source_index)
             .collect(),
     );
-    let order = lowering::dependency_order(&function_edges, &protocol_edges, &temporal_edges);
+    let order = lowering::dependency_order(function_edges, &protocol_edges, &temporal_edges);
     let mut lower_protocol = |lowering: &mut lowering::Lowering<'_>,
                               _refusals: &mut Vec<SemanticCheckRefusal>,
                               index: usize,
@@ -882,7 +884,7 @@ fn lower_in_order(
                     lower_temporal(
                         lowering,
                         &mut *refusals,
-                        &checked_temporal,
+                        checked_temporal,
                         *index,
                         &mut lowered_temporal,
                     );
@@ -925,7 +927,7 @@ fn lower_in_order(
                         lower_temporal(
                             lowering,
                             &mut *refusals,
-                            &checked_temporal,
+                            checked_temporal,
                             *index,
                             &mut lowered_temporal,
                         );
@@ -1016,7 +1018,7 @@ fn operation_sites(work: &Work<'_>) -> Sites {
         .iter()
         .enumerate()
         .map(|(protocol_index, bindings)| {
-            let source_protocol_index = original_protocol_index(&protocol_places, protocol_index);
+            let source_protocol_index = original_protocol_index(protocol_places, protocol_index);
             (0..bindings.len())
                 .map(|attempt_index| {
                     root(Origin::ProtocolAttempt {
@@ -1031,7 +1033,7 @@ fn operation_sites(work: &Work<'_>) -> Sites {
         .iter()
         .enumerate()
         .map(|(protocol_index, bindings)| {
-            let source_protocol_index = original_protocol_index(&protocol_places, protocol_index);
+            let source_protocol_index = original_protocol_index(protocol_places, protocol_index);
             (0..bindings.len())
                 .map(|attempt_index| {
                     lowering::protocol_attempt_operation_location(
@@ -1055,7 +1057,7 @@ fn operation_sites(work: &Work<'_>) -> Sites {
                 .iter()
                 .map(|template| {
                     root(Origin::TypeDeclaration {
-                        name: lowering::compensation_origin(&checked.name, &template.name()),
+                        name: lowering::compensation_origin(&checked.name, template.name()),
                     })
                 })
                 .collect()
@@ -1194,7 +1196,7 @@ fn lower_anchors(
                     form.spans.declaration.start,
                     lowering::AnchorInput {
                         declaring: operation.declaring().clone(),
-                        operation: &operation.declaration(),
+                        operation: operation.declaration(),
                         location,
                         reference,
                     },
@@ -1208,7 +1210,7 @@ fn lower_anchors(
         .zip(attempt_reference_locations.iter())
         .enumerate()
     {
-        let source_protocol_index = original_protocol_index(&protocol_places, protocol_index);
+        let source_protocol_index = original_protocol_index(protocol_places, protocol_index);
         for ((bound, location), reference) in bindings.iter().zip(locations).zip(references) {
             let source_order = self_protocols
                 .get(source_protocol_index)
@@ -1218,7 +1220,7 @@ fn lower_anchors(
                 source_order,
                 lowering::AnchorInput {
                     declaring: bound.operation.declaring().clone(),
-                    operation: &bound.operation.declaration(),
+                    operation: bound.operation.declaration(),
                     location,
                     reference,
                 },
@@ -1258,7 +1260,7 @@ fn lower_anchors(
         for (template, location) in checked.obligations.compensations().iter().zip(locations) {
             anchors.push(lowering::AnchorInput {
                 declaring: template.operation().declaring().clone(),
-                operation: &template.operation().declaration(),
+                operation: template.operation().declaration(),
                 location,
                 reference: location,
             });
@@ -1423,7 +1425,7 @@ fn lower_clauses_and_attempts(
         .map(|(index, form)| (form.spans.declaration.start, Lowerable::Clause(index)))
         .collect();
     for (protocol_index, bindings) in protocol_bindings.iter().enumerate() {
-        let source_protocol_index = original_protocol_index(&protocol_places, protocol_index);
+        let source_protocol_index = original_protocol_index(protocol_places, protocol_index);
         let declarations = self_protocols
             .get(source_protocol_index)
             .map(|protocol| protocol.declarations.as_slice())
@@ -1437,7 +1439,7 @@ fn lower_clauses_and_attempts(
         }
     }
     for (protocol_index, checked) in checked_protocols.iter().enumerate() {
-        let source_protocol_index = original_protocol_index(&protocol_places, protocol_index);
+        let source_protocol_index = original_protocol_index(protocol_places, protocol_index);
         let forms = self_protocols
             .get(source_protocol_index)
             .map(|protocol| protocol.compensations.as_slice())
@@ -1492,7 +1494,7 @@ fn lower_clauses_and_attempts(
                         .as_ref()
                         .map(|operation| lowering::AnchorInput {
                             declaring: operation.declaring().clone(),
-                            operation: &operation.declaration(),
+                            operation: operation.declaration(),
                             location,
                             reference: location,
                         }),
@@ -1500,6 +1502,7 @@ fn lower_clauses_and_attempts(
                     body: typed.body.root(),
                     body_slots: &typed.slot_names,
                     population_types: &typed.population_types,
+                    claims: &typed.claims,
                     execution_point: form.execution_point.clone(),
                     imported_operation_position: None,
                 };
@@ -1526,7 +1529,7 @@ fn lower_clauses_and_attempts(
                     location,
                     anchor: lowering::AnchorInput {
                         declaring: bound.operation.declaring().clone(),
-                        operation: &bound.operation.declaration(),
+                        operation: bound.operation.declaration(),
                         location,
                         reference: location,
                     },
@@ -1555,7 +1558,7 @@ fn lower_clauses_and_attempts(
                     location,
                     anchor: lowering::AnchorInput {
                         declaring: template.operation().declaring().clone(),
-                        operation: &template.operation().declaration(),
+                        operation: template.operation().declaration(),
                         location,
                         reference: location,
                     },
@@ -1659,8 +1662,8 @@ fn lower_relations(
             relation,
             anchors: &anchors,
             subjects: &subjects,
-            state_forms: &state_clause_forms,
-            state_nodes: &lowered_clauses,
+            state_forms: state_clause_forms,
+            state_nodes: lowered_clauses,
         }) {
             Ok(lowered) => lowered_relations.push(lowered),
             Err(refusal) => {
@@ -1688,7 +1691,7 @@ fn lower_relations(
                     location,
                     context: form.context.clone(),
                     declaring: operation.declaring().clone(),
-                    operation: &operation.declaration(),
+                    operation: operation.declaration(),
                     has_execution_point: form.execution_point.is_some(),
                     lowered: lowered.as_ref()?,
                 })
@@ -1786,7 +1789,7 @@ fn lower_attempt_protocols(
                     .collect()
             })
             .collect();
-        match protocol_reference::inputs(&self_protocols, &protocol_places, &checked_protocols) {
+        match protocol_reference::inputs(self_protocols, protocol_places, checked_protocols) {
             Ok(inputs) => {
                 // QSL-4214: lower a temporal clause with protocol fairness
                 // targets when the protocol that requires it is keyed. It
@@ -1809,7 +1812,7 @@ fn lower_attempt_protocols(
                         lower_temporal(
                             lowering,
                             &mut *refusals,
-                            &checked_temporal,
+                            checked_temporal,
                             dense,
                             &mut *lowered_temporal,
                         );
@@ -1842,7 +1845,7 @@ fn lower_attempt_protocols(
         lower_temporal(
             lowering,
             &mut *refusals,
-            &checked_temporal,
+            checked_temporal,
             index,
             &mut *lowered_temporal,
         );
@@ -2082,7 +2085,7 @@ fn lower_claims<'l>(
     }
     // FSpec FR-640: the nodes each checked random parameter and
     // workload refers to.
-    let lowered_rewards = match lowering.probabilistic_declarations(&probabilistic_model) {
+    let lowered_rewards = match lowering.probabilistic_declarations(probabilistic_model) {
         Ok(keys) => keys,
         Err(refusal) => {
             refusals.push(refusal);
@@ -2094,7 +2097,7 @@ fn lower_claims<'l>(
     };
     // FR-498: each checked probabilistic claim's node.
     let lowered_probabilistic =
-        match lowering.probabilistic_claims(&probabilistic_model, &lowered_rewards) {
+        match lowering.probabilistic_claims(probabilistic_model, &lowered_rewards) {
             Ok(keys) => Some(keys),
             Err(refusal) => {
                 refusals.push(refusal);
@@ -2320,7 +2323,7 @@ fn lower_declarations(
         };
         let input = lowering::TimedClauseInput {
             model,
-            clause_locations: &clause_locations,
+            clause_locations,
             declaration: &declaration,
             part_site: &part_site,
             invariant_site: &invariant_site,
@@ -2363,7 +2366,7 @@ fn lower_declarations(
     // FR-094: selected model type references root their named units even
     // when no expression reaches a unit-typed member.
     if let Err(refusal) =
-        lowering.model_type_unit_nodes(&check::declared_unit_ids(&self_units, &package_unit_ids))
+        lowering.model_type_unit_nodes(&check::declared_unit_ids(self_units, package_unit_ids))
     {
         refusals.push(refusal);
         if cancel.tripped().is_some() {
@@ -2389,7 +2392,7 @@ fn lower_declarations(
     }
     // FR-094 "Dimension equivalence": one node per admitted equivalence,
     // whether or not a quantity type names either dimension.
-    if let Err(refusal) = lowering.dimension_equivalence_nodes(&self_dimension_equivalences) {
+    if let Err(refusal) = lowering.dimension_equivalence_nodes(self_dimension_equivalences) {
         refusals.push(refusal);
         if cancel.tripped().is_some() {
             return Err(Halt);
@@ -2603,6 +2606,7 @@ fn settle(
         mut equality_producer_data,
         mut equality_producer_identities,
         mut dispatch_producer_decisions,
+        clause_populations,
         model_correspondence,
         identities,
         binders,
@@ -2614,6 +2618,7 @@ fn settle(
         lowered.equality_producer_data,
         lowered.equality_producer_identities,
         lowered.dispatch_producer_decisions,
+        lowered.clause_populations,
         lowered.correspondence,
         lowered.functions,
         lowered.binders,
@@ -2702,6 +2707,7 @@ fn settle(
         equality_producer_data,
         equality_producer_identities,
         dispatch_producer_decisions,
+        clause_populations,
         model_correspondence,
         identities,
         operation_frames,

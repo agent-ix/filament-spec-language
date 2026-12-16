@@ -1935,7 +1935,7 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
     assert!(matches!(exploration.outcome, Outcome::Exhaustive(_)));
     assert_findings_same(
         &exploration.findings,
-        &vec![fsl_eval::simulation::StateFindings {
+        &[fsl_eval::simulation::StateFindings {
             state: key("2"),
             depth: 1,
             findings: NonEmptyVec::new("f".to_owned(), []),
@@ -1952,7 +1952,7 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
     let ordered = explore_474(&several, hundred_limits(), None);
     assert_findings_same(
         &ordered.findings,
-        &vec![
+        &[
             fsl_eval::simulation::StateFindings {
                 state: key("1"),
                 depth: 1,
@@ -2105,7 +2105,7 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
     );
     assert_findings_same(
         &trace.findings,
-        &vec![fsl_eval::simulation::StateFindings {
+        &[fsl_eval::simulation::StateFindings {
             state: key("2"),
             depth: 1,
             findings: NonEmptyVec::new("f".to_owned(), []),

@@ -7,7 +7,7 @@ use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, AnalysisSettlement, DispositionKind, Engines,
+    analyze_items, exact_probabilistic_item, DispositionKind, Engines,
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;

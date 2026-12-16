@@ -1289,10 +1289,12 @@ fn check_safety<'a>(
         let (mut instances, root_cancelled) = if certified {
             match request.item.instances_for_with_limits(
                 fsl_package::provide_package,
-                &request.subject,
-                &system,
-                request.temporal_clock_selections,
-                cancel,
+                fsl_replay_base::model_check::item::ModelCheckInstanceContext {
+                    subject: &request.subject,
+                    system: &system,
+                    temporal_clock_selections: request.temporal_clock_selections,
+                    cancel,
+                },
                 SubjectKind::Ordinary,
                 &request.limits,
             ) {
@@ -1913,10 +1915,12 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
     let (mut instances, root_cancelled) = if certified {
         let instances = request.item.instances_for_with_limits(
             fsl_package::provide_package,
-            &subject.model,
-            &model,
-            request.temporal_clock_selections,
-            cancel,
+            fsl_replay_base::model_check::item::ModelCheckInstanceContext {
+                subject: &subject.model,
+                system: &model,
+                temporal_clock_selections: request.temporal_clock_selections,
+                cancel,
+            },
             SubjectKind::Protocol,
             &request.limits,
         );
@@ -2003,9 +2007,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             subject,
             Sc,
             loop_proof_target,
-            finalizer,
-            (&meter, max_candidates, live_instances),
-            accounting,
+            ProtocolFinalization {
+                finalizer,
+                policy: (&meter, max_candidates, live_instances),
+                accounting,
+            },
             |system, finalizer, mut accounting| {
                 let bound = system.has_channels().then_some(MemoryBound {
                     member: MemoryBoundMember::MaxMessages,
@@ -2032,9 +2038,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 subject,
                 tso,
                 loop_proof_target,
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                accounting,
+                ProtocolFinalization {
+                    finalizer,
+                    policy: (&meter, max_candidates, live_instances),
+                    accounting,
+                },
                 |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(
@@ -2063,9 +2071,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 subject,
                 ra,
                 loop_proof_target,
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                accounting,
+                ProtocolFinalization {
+                    finalizer,
+                    policy: (&meter, max_candidates, live_instances),
+                    accounting,
+                },
                 |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
@@ -2085,21 +2095,30 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
     Ok(built)
 }
 
+struct ProtocolFinalization<'f, 'm, 'a, F> {
+    finalizer: &'f mut F,
+    policy: (&'m filament_exact::ScalarLimits, u64, u64),
+    accounting: Option<&'a mut Result<ItemAccounting, AccountingError>>,
+}
+
 #[implements("FR-226-AC-13")]
 fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
     model: ModelSystem<'a>,
     subject: &'a ProtocolSubject<'a>,
     memory: M,
     loop_proof_target: Option<fsl_eval::simulation::protocol::ProtocolLoopProofTarget>,
-    finalizer: &mut F,
-    policy: (&filament_exact::ScalarLimits, u64, u64),
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    finalization: ProtocolFinalization<'_, '_, '_, F>,
     success: impl FnOnce(
         ProtocolSystem<'a, M>,
         &mut F,
         Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> F::Output,
 ) -> F::Output {
+    let ProtocolFinalization {
+        finalizer,
+        policy,
+        accounting,
+    } = finalization;
     let (meter, max_candidates, live_instances) = policy;
     let Some(definition) = subject
         .model
@@ -2273,9 +2292,11 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 subject,
                 ra,
                 None,
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                accounting.as_deref_mut(),
+                ProtocolFinalization {
+                    finalizer,
+                    policy: (&meter, max_candidates, live_instances),
+                    accounting: accounting.as_deref_mut(),
+                },
                 |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
@@ -2324,9 +2345,11 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 subject,
                 tso,
                 None,
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                accounting.as_deref_mut(),
+                ProtocolFinalization {
+                    finalizer,
+                    policy: (&meter, max_candidates, live_instances),
+                    accounting: accounting.as_deref_mut(),
+                },
                 |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
@@ -2370,9 +2393,11 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
             subject,
             Sc,
             None,
-            finalizer,
-            (&meter, max_candidates, live_instances),
-            accounting.as_deref_mut(),
+            ProtocolFinalization {
+                finalizer,
+                policy: (&meter, max_candidates, live_instances),
+                accounting,
+            },
             |system, finalizer, mut accounting| {
                 let system = system
                     .with_channel_message_bound(channel_bound)
@@ -6269,6 +6294,19 @@ where
                 Some((_, ParentStep::Stutter)) | None => self.system.step_position(None),
                 Some((_, ParentStep::Reconstruct { .. })) => None,
             });
+        }
+        if reads_position {
+            self.poll()?;
+            let state = node.state.as_ref().expect("new nodes retain their state while read");
+            letters.begin_position(&self.system.atom_state(state)).map_err(|stop| {
+                match atom_refusal(stop) {
+                    Ok(refusal) => Halt::Refusal(refusal),
+                    Err(incomplete) => Self::stopped(
+                        ModelCheckLimit::EvaluationMeter { counter: incomplete.limit_kind },
+                        incomplete.limit,
+                    ).into(),
+                }
+            })?;
         }
         // UE-1: a guarded activation's condition is read before the atoms.
         if let Some(when) = (*when).filter(|_| reads_position) {

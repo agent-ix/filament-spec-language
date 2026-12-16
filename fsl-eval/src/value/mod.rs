@@ -14,6 +14,10 @@
 pub mod collections;
 pub mod composite;
 mod expression;
+pub(crate) use expression::temporal_population_refusal;
+pub(crate) use expression::evaluate_bare_history_update;
+#[cfg(feature = "test-support")]
+pub use expression::with_history_update_allocation_probe;
 #[cfg(feature = "test-support")]
 pub use expression::evaluate_funded_state_clause;
 pub(crate) use expression::call_prepared_package_function;

@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::construct;
 use filament_checked::model::protocol::{
-    CheckedConnection, CheckedRelationship, ConnectionDirection,
+    CheckedRelationship, ConnectionDirection,
 };
 use filament_exact::ValueType;
 use filament_semantic_value::location::{
@@ -36,6 +36,9 @@ use super::lowering::AdmittedModel;
 use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
 use crate::model::domain_package::{DomainPackageRecord, RelationshipRecord};
 use filament_checked::key::DeclarationKey;
+
+type CheckedRelationships =
+    Result<(Vec<CheckedRelationship>, Vec<Span>), Vec<(Span, SemanticCheckRefusal)>>;
 
 /// The provider's spelling of a declared connection direction.
 fn connection_direction(
@@ -156,7 +159,7 @@ pub(crate) fn check(
     protocol: &ProtocolDeclarationForm,
     models: &[AdmittedModel],
     scope: &Scope,
-) -> Result<(Vec<CheckedRelationship>, Vec<Span>), Vec<(Span, SemanticCheckRefusal)>> {
+) -> CheckedRelationships {
     let mut refusals = Vec::new();
     let mut spans = Vec::new();
     let mut by_name: BTreeMap<&str, Vec<Span>> = BTreeMap::new();

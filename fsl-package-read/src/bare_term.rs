@@ -1694,6 +1694,7 @@ pub struct BareStateClause {
     owner_index: usize,
     binders: Vec<NodeKey>,
     projection: ReaderProtocolProjection,
+    population_bounds: Option<Vec<(filament_checked::key::DeclarationKey, u64)>>,
 }
 
 impl BareStateClause {
@@ -1713,6 +1714,11 @@ impl BareStateClause {
     /// The clause body's evaluator nodes.
     pub fn projection(&self) -> &ReaderProtocolProjection {
         &self.projection
+    }
+
+    /// The exact claim occurrence's bounds in producer order, present for ordinary clauses.
+    pub fn population_bounds(&self) -> Option<&[(filament_checked::key::DeclarationKey, u64)]> {
+        self.population_bounds.as_deref()
     }
 
     /// The state clause's binders in declaration order, with `self` first.
@@ -1903,6 +1909,50 @@ impl<'p> BarePackage<'p> {
         };
         validate(&mut projection, &root, &node.node_id)?;
         projection.bind_state_dispatch(package, &node.node_id, clause, name, admission)?;
+        let mut population_bounds = Vec::new();
+        let imported = operation
+            .imported_operation_clause()
+            .map_err(|_| malformed())?
+            .is_some();
+        if !imported {
+            let mut occurrence = None;
+            for claim in package.claim_names().unwrap_or_default() {
+                admission.work(1)?;
+                let same = match admission.0 {
+                    Some(caller) => caller.compare_ids(&claim.declaration, &node.node_id)?.is_eq(),
+                    None => claim.declaration == node.node_id,
+                };
+                if !same || claim.occurrence.role != filament_contract_model::CheckedOccurrenceRole::Claim {
+                    continue;
+                }
+                admission.work(name.len())?;
+                admission.work(claim.qualified_name.len())?;
+                let mut path = claim.qualified_name.iter().map(AsRef::<str>::as_ref);
+                let matches = if name.contains("::") {
+                    path.eq(name.split("::"))
+                } else {
+                    path.next_back() == Some(name)
+                };
+                if matches && occurrence.replace(&claim.occurrence).is_some() {
+                    return Err(malformed());
+                }
+            }
+            let occurrence = occurrence.ok_or_else(malformed)?;
+            if let Some(data) = package.checked_term_data() {
+                admission.work(data.clause_population_bounds.len())?;
+            }
+            let bounds = package
+                .clause_population_bounds(&node.node_id, occurrence)
+                .ok_or_else(malformed)?;
+            for bound in bounds {
+                admission.work(1)?;
+                let declaration = filament_checked::key::DeclarationKey {
+                    package: admission.text(bound.model)?,
+                    node: admission.text(bound.population)?,
+                };
+                admission.push(&mut population_bounds, (declaration, bound.maximum))?;
+            }
+        }
         if let Some(caller) = admission.0 {
             caller.work(1)?;
             caller.storage(8)?;
@@ -1923,6 +1973,7 @@ impl<'p> BarePackage<'p> {
             owner_index: index,
             binders: keys,
             projection,
+            population_bounds: (!imported).then_some(population_bounds),
         })
     }
 

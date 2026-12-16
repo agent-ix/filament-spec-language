@@ -5,7 +5,8 @@ use fsl_semantics::model::observation::{admit_current_snapshot, DocumentRef, Obs
 use serde_json::json;
 
 pub(crate) struct Fixture {
-    pub(crate) compiled: crate::spine::ComposedUnit,
+    // Keep the original checked closure through the fixture's lifetime.
+    pub(crate) _compiled: crate::spine::ComposedUnit,
     pub(crate) objects: ObjectEnvironment,
 }
 
@@ -55,5 +56,8 @@ pub(crate) fn fixture(work: Option<u64>) -> Fixture {
         ObservationLimits::default(),
     )
     .expect("genuine snapshot admission");
-    Fixture { compiled, objects }
+    Fixture {
+        _compiled: compiled,
+        objects,
+    }
 }

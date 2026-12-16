@@ -1191,6 +1191,14 @@ pub(crate) struct ComponentReads<'a> {
     >,
 }
 
+/// The original pre-state environment and observation map for one evaluation.
+pub(crate) struct PreObservation<'o, 'r> {
+    pub(crate) pre_objects: Option<&'o ObjectEnvironment>,
+    pub(crate) reads: Option<
+        &'r std::collections::BTreeMap<Location, filament_checked::model::observation::Observation>,
+    >,
+}
+
 /// A parameter of a claim at a key with no conforming object.
 struct AbsentParameter {
     /// The local slot holding the parameter.
@@ -1215,8 +1223,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             World::Bytes(world),
             None,
             objects,
-            None,
-            None,
+            PreObservation { pre_objects: None, reads: None },
             meter,
             &[],
             EvaluationFamily::Value,
@@ -1258,8 +1265,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             },
             clocks,
             objects,
-            None,
-            None,
+            PreObservation { pre_objects: None, reads: None },
             meter,
             dispatch_tables,
             EvaluationFamily::Value,
@@ -1386,13 +1392,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         >,
         objects: &'a ObjectEnvironment,
-        pre_objects: Option<&'a ObjectEnvironment>,
-        reads: Option<
-            &'a std::collections::BTreeMap<
-                Location,
-                filament_checked::model::observation::Observation,
-            >,
-        >,
+        observation: PreObservation<'a, 'a>,
         meter: &'m mut Meter,
         dispatch_tables: &'a [DispatchTable],
     ) -> Self {
@@ -1404,8 +1404,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             },
             clocks,
             objects,
-            pre_objects,
-            reads,
+            observation,
             meter,
             dispatch_tables,
             EvaluationFamily::Protocol,
@@ -1432,8 +1431,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             world,
             None,
             objects,
-            pre_objects,
-            reads,
+            PreObservation { pre_objects, reads },
             meter,
             dispatch_tables,
             EvaluationFamily::Protocol,
@@ -1446,17 +1444,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         >,
         objects: &'a ObjectEnvironment,
-        pre_objects: Option<&'a ObjectEnvironment>,
-        reads: Option<
-            &'a std::collections::BTreeMap<
-                Location,
-                filament_checked::model::observation::Observation,
-            >,
-        >,
+        observation: PreObservation<'a, 'a>,
         meter: &'m mut Meter,
         dispatch_tables: &'a [DispatchTable],
         family: EvaluationFamily,
     ) -> Self {
+        let PreObservation { pre_objects, reads } = observation;
         let enum_members = world.enum_member_index();
         Self {
             world,

@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::exact_probabilistic::private_scenarios::Scenario;
-use crate::exact_probabilistic::route::ProbabilityOperations;
 use ix_trace_rs::{implements, trace};
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
@@ -29,7 +28,7 @@ fn fraction(numerator: u64, denominator: u64) -> Rational {
 fn episode<'model, S: Scenario<'model>>(index: usize, scenario: &mut S) -> Vec<Planned> {
     let (request, claim, _) = scenario.fixture(index);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")

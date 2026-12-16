@@ -172,8 +172,8 @@ pub use fsl_package_read::refusal_text;
 pub use fsl_package_read::source_read::{
     clause_roots, read_hybrids, read_terminal, read_terminals, resolve_clause_root,
     resolve_terminals, AdmittedPackageRead, ClauseRoot, EvaluationWitnessSupplier,
-    EvaluationWitnesses, HybridRead, HybridReadError, PackageTerminal, PackageTerminalDeclaration,
-    ReadHybridClaim, ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, SourceRead,
+    EvaluationWitnesses, HybridExpressionLocation, HybridExpressionOccurrence, HybridOccurrenceCount, HybridRead, HybridReadError, PackageHybridReader, PackageTerminal, PackageTerminalDeclaration,
+    ReadHybridClaim, ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, SelectedHybrid, SelectedHybridReadError, SourceRead,
     SourceWitnessSupplier, TerminalResolveRefusal, WitnessSupplyFailure,
 };
 #[cfg(feature = "std")]
@@ -288,9 +288,9 @@ pub mod test_support {
 #[cfg(all(feature = "std", feature = "test-support"))]
 pub use fsl_package_base::{ClosureProvision, PackageProvision};
 #[cfg(feature = "std")]
-pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinFailure};
+pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinCause, NativeJoinFailure};
 #[cfg(feature = "std")]
-pub use fsl_package_read::dependency_artifact::DependencyArtifact;
+pub use fsl_package_read::dependency_artifact::{AdmittedDependencyPackage, DependencyArtifact};
 #[cfg(feature = "std")]
 pub use fsl_package_read::internal::package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence,

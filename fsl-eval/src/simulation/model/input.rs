@@ -22,22 +22,22 @@ mod package_preparation;
 #[cfg(test)]
 mod policy_tests;
 mod prepared_facts;
+mod refinement_history;
 mod source_models;
 mod task_selection;
 mod value_worlds;
+pub use prepared_facts::PreparedTimedSource;
 use source_models::UnavailableSourceModels;
-
 use filament_checked::model::probabilistic::{
-    CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
+    CheckedProbabilisticModel, CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
 };
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::{OperationDeclaration, OperationTable};
-use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
 use filament_contract_model::CheckedNodeId;
@@ -909,6 +909,11 @@ struct ProbabilisticParts<'p> {
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
 }
 
+struct ProbabilisticPackageInputs<'p, 'i> {
+    package: &'p BarePackage<'p>,
+    packages: &'i fsl_semantics::model::intake::ModelPackageInput,
+}
+
 impl<'p> ProbabilisticParts<'p> {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
@@ -921,8 +926,7 @@ impl<'p> ProbabilisticParts<'p> {
         "FR-940-AC-77"
     )]
     fn read(
-        package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        inputs: ProbabilisticPackageInputs<'p, '_>,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         source_objects: bool,
@@ -930,6 +934,7 @@ impl<'p> ProbabilisticParts<'p> {
         mut native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Self, PendingPackageForm> {
+        let ProbabilisticPackageInputs { package, packages } = inputs;
         let mut world = if let Some(budget) = native_budget.as_deref_mut() {
             if source_objects {
                 package.world_with_source_objects_and_native_budget(budget)
@@ -1032,7 +1037,7 @@ impl<'p> ProbabilisticParts<'p> {
                 },
             )));
         }
-        unavailable_sources.retain_available(&mut nodes, native_budget.as_deref_mut(), cancel)?;
+        unavailable_sources.retain_available(&mut nodes, native_budget, cancel)?;
         let (probabilistic, _) =
             package_probabilistic_model(&model, &operations, &nodes, Vec::new())
                 .map_err(PendingPackageForm::Probabilistic)?;
@@ -1192,6 +1197,8 @@ struct TraceInputRequest<'package, 'request> {
     native_budget: Option<&'request mut filament_contract_model::NativeJoinBudget>,
     refinements: Option<&'request [fsl_package_read::refinement_view::RefinementView<'package>]>,
     selected_tasks: Option<&'request [(&'request CheckedNodeId, u64)]>,
+    held_keys: Option<&'package fsl_package_base::wire_id::WireGraph>,
+    ordinary_item_scope: bool,
 }
 
 /// The package route's model-check input, built once from a
@@ -1214,7 +1221,7 @@ pub struct PackageModelInput<'p> {
     terminals: Vec<fsl_package_read::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
-    timed_keys: fsl_package_base::wire_id::WireGraph,
+    timed_keys: std::borrow::Cow<'p, fsl_package_base::wire_id::WireGraph>,
     dependency_keys: std::sync::Mutex<Vec<(usize, fsl_package_base::wire_id::WireGraph)>>,
     preparation_cancel: filament_exact::Cancel,
     native_preparation_required: bool,
@@ -1718,6 +1725,46 @@ impl<'p> PackageModelInput<'p> {
         cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
+        Self::item_inputs_with_keys(
+            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
+            None, true,
+        )
+    }
+
+    /// Prepare ordinary siblings using the exact graph already funded by the
+    /// invocation's hybrid selection, when it has one. Whole-package
+    /// observations still require the complete package input form.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments, reason = "The shared constructor receives the original item and graph owners.")]
+    pub fn of_item_inputs_with_hybrid_graph(
+        package: &'p BarePackage<'p>,
+        refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
+        selected_tasks: &[(&CheckedNodeId, u64)],
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
+        hybrid: &'p fsl_package_read::PackageHybridReader<'_>,
+        whole_package_observation: bool,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::item_inputs_with_keys(
+            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
+            hybrid.wire_for(package), !whole_package_observation,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "The shared constructor receives the original item and graph owners.")]
+    fn item_inputs_with_keys(
+        package: &'p BarePackage<'p>,
+        refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
+        selected_tasks: &[(&CheckedNodeId, u64)],
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
+        held_keys: Option<&'p fsl_package_base::wire_id::WireGraph>,
+        ordinary_item_scope: bool,
+    ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
             #[cfg(test)]
             dense_observer: None,
@@ -1731,6 +1778,8 @@ impl<'p> PackageModelInput<'p> {
             native_budget: Some(native_budget),
             refinements,
             selected_tasks: Some(selected_tasks),
+            held_keys,
+            ordinary_item_scope,
         })?
         .with_model_object_attributes()
     }
@@ -1760,6 +1809,8 @@ impl<'p> PackageModelInput<'p> {
             native_budget: Some(native_budget),
             refinements: Some(refinements),
             selected_tasks: None,
+            held_keys: None,
+            ordinary_item_scope: false,
         })?;
         input.with_model_object_attributes()
     }
@@ -1853,6 +1904,8 @@ impl<'p> PackageModelInput<'p> {
             native_budget,
             refinements: None,
             selected_tasks: None,
+            held_keys: None,
+            ordinary_item_scope: false,
         })
     }
 
@@ -1875,6 +1928,8 @@ impl<'p> PackageModelInput<'p> {
             mut native_budget,
             refinements,
             selected_tasks,
+            held_keys,
+            ordinary_item_scope,
         } = request;
         let native_preparation_required = native_budget.is_some();
         source_objects |= package
@@ -1891,9 +1946,14 @@ impl<'p> PackageModelInput<'p> {
                     )),
                 )))
             })?;
-            package
-                .first_unread_protocol_refinement_form(refinements, None, budget)
-                .map_err(|original| PendingPackageForm::World(Box::new(original)))?
+            let unread = if ordinary_item_scope {
+                package.first_unread_item_protocol_refinement_form(refinements, None, budget)
+            } else {
+                package.first_unread_protocol_refinement_form(refinements, None, budget)
+            };
+            unread.map_err(|original| PendingPackageForm::World(Box::new(original)))?
+        } else if ordinary_item_scope {
+            package.first_unread_item_observation_form(source_objects)
         } else if source_objects {
             package.first_unread_source_object_form()
         } else {
@@ -1905,8 +1965,12 @@ impl<'p> PackageModelInput<'p> {
                 node: node.clone(),
             });
         }
-        let timed_keys =
-            package_preparation::timed_keys(package, native_budget.as_deref_mut(), cancel)?;
+        let timed_keys = match held_keys {
+            Some(keys) => std::borrow::Cow::Borrowed(keys),
+            None => std::borrow::Cow::Owned(package_preparation::timed_keys(
+                package, native_budget.as_deref_mut(), cancel,
+            )?),
+        };
         let ProbabilisticParts {
             mut world,
             mut model,
@@ -1918,8 +1982,7 @@ impl<'p> PackageModelInput<'p> {
             unit_names,
             clock_declarations,
         } = ProbabilisticParts::read(
-            package,
-            packages,
+            ProbabilisticPackageInputs { package, packages },
             normalization,
             cancel,
             source_objects,
@@ -1936,9 +1999,13 @@ impl<'p> PackageModelInput<'p> {
                     )),
                 )))
             })?;
-            if let Some((form, node)) = package
-                .first_unread_protocol_refinement_form(refinements, Some(&model), budget)
-                .map_err(|original| PendingPackageForm::World(Box::new(original)))?
+            let unread = if ordinary_item_scope {
+                package.first_unread_item_protocol_refinement_form(refinements, Some(&model), budget)
+            } else {
+                package.first_unread_protocol_refinement_form(refinements, Some(&model), budget)
+            };
+            if let Some((form, node)) =
+                unread.map_err(|original| PendingPackageForm::World(Box::new(original)))?
             {
                 return Err(PendingPackageForm::Form {
                     form,
@@ -2170,8 +2237,7 @@ impl<'p> PackageModelInput<'p> {
             });
         }
         Ok(ProbabilisticParts::read(
-            package,
-            packages,
+            ProbabilisticPackageInputs { package, packages },
             normalization,
             &filament_exact::Cancel::new(),
             true,
@@ -2680,6 +2746,18 @@ const PACKAGE_FORM: InternalFault = InternalFault::new("FR-940", "package-form-o
 /// route, the package route through [`CheckedPackageEvaluation`] over the
 /// package's forms.
 pub trait ModelEvaluator: sealed::Sealed + Sync {
+    /// Check the exact temporal clause's authored bounds against one live observation.
+    ///
+    /// # Errors
+    /// The selected package clause has no admitted identity or bound inventory.
+    fn temporal_population_refusal(
+        &self,
+        clause: &CheckedTemporalClause,
+        key: &NodeKey,
+        claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+        count_for: &dyn Fn(&str, &str) -> Option<u64>,
+    ) -> Result<Option<filament_exact::Refusal>, InternalFault>;
+
     /// Read an aggregate consuming component through the existing expression evaluator.
     /// An absent optional filter is `None`.
     ///
@@ -3059,12 +3137,15 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     ) -> Result<super::ReferenceBindings, super::LettersRefusal>;
 
     /// Literal identities whose bindings must agree across components.
+    /// Optionally retains each package atom's trace components from the
+    /// same projection for closed tuple evaluation.
     ///
     /// # Errors
     /// Refuses package literal forms without an authenticated binding projection.
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
+        package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal>;
 
     /// Evaluate a hyper atom with the component's admitted reference bindings.
@@ -3746,6 +3827,27 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 }
 
 impl ModelEvaluator for CheckedPackage {
+    fn temporal_population_refusal(
+        &self,
+        _clause: &CheckedTemporalClause,
+        key: &NodeKey,
+        claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+        count_for: &dyn Fn(&str, &str) -> Option<u64>,
+    ) -> Result<Option<filament_exact::Refusal>, InternalFault> {
+        let domains = claim
+            .filter(|claim| claim.node() == key)
+            .and_then(|claim| self.checker_record().temporal_clause_populations(key, claim.origin()))
+            .into_iter()
+            .flatten();
+        crate::value::temporal_population_refusal(
+            domains.filter_map(|domain| {
+                let (_, max, _) = domain.bound.as_ref()?;
+                Some((domain.declaration.package.as_str(), domain.declaration.node.as_str(), *max))
+            }),
+            count_for,
+        )
+    }
+
     #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(
         &self,
@@ -4143,6 +4245,7 @@ impl ModelEvaluator for CheckedPackage {
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
+        _package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
         Ok(
             super::hyper_letters::reference_literals(self.checked(), clause)
@@ -4602,10 +4705,11 @@ type HyperLiteralRestrictions = (
     BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
 );
 
-#[implements("FR-487-AC-13", "FR-1000-AC-10")]
+#[implements("FR-487-AC-13", "FR-1000-AC-10", "FR-940-AC-17")]
 fn package_hyper_literal_restrictions(
     package: &BarePackage<'_>,
     clause: &CheckedHyperClause,
+    mut package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
 ) -> Result<HyperLiteralRestrictions, super::LettersRefusal> {
     let claim = clause
         .occurrence()
@@ -4623,6 +4727,10 @@ fn package_hyper_literal_restrictions(
         let term = package
             .project_hyper_holds(&claim, index)
             .map_err(super::LettersRefusal::PackageHyperReferenceProjection)?;
+        if let Some(components) = package_components.as_deref_mut() {
+            let reads: BTreeSet<_> = term.component_reads().values().copied().collect();
+            components.insert(index, reads.into_iter().collect());
+        }
         let mut index = 0;
         while let Some(kind) = term.projection().kind(index) {
             if let filament_checked::node::NodeKind::ReferenceLiteral {
@@ -4668,6 +4776,37 @@ fn collect_bare_temporal_literals(
 }
 
 impl ModelEvaluator for BarePackage<'_> {
+    fn temporal_population_refusal(
+        &self,
+        clause: &CheckedTemporalClause,
+        key: &NodeKey,
+        claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+        count_for: &dyn Fn(&str, &str) -> Option<u64>,
+    ) -> Result<Option<filament_exact::Refusal>, InternalFault> {
+        use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
+        let declaration = self.temporal_clause_node(key).map_err(|_| {
+            InternalFault::new("temporal.population", "clause-has-an-admitted-node")
+        })?;
+        let Some(row) = self.package().temporal_clause_names().into_iter().flatten().find(|row| {
+            &row.declaration == declaration && row.name.as_ref() == clause.name()
+                && claim.is_none_or(|claim| {
+                    claim.node() == key && claim.origin().role().as_str() == "claim"
+                        && claim.origin().ordinal() == row.occurrence
+                })
+        }) else {
+            // FR-402 temporal wrappers have no standalone claim in this table.
+            return Ok(None);
+        };
+        let occurrence = CheckedOccurrence { role: CheckedOccurrenceRole::Claim, ordinal: row.occurrence };
+        let bounds = self.package().clause_population_bounds(declaration, &occurrence).ok_or_else(|| {
+            InternalFault::new("temporal.population", "clause-has-an-admitted-bound-inventory")
+        })?;
+        crate::value::temporal_population_refusal(
+            bounds.map(|bound| (bound.model, bound.population, bound.maximum)),
+            count_for,
+        )
+    }
+
     #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(
         &self,
@@ -5051,7 +5190,7 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &CheckedHyperClause,
         system: &super::ModelSystem<'_>,
     ) -> Result<super::ReferenceBindings, super::LettersRefusal> {
-        let (mut literals, mut barred) = package_hyper_literal_restrictions(self, clause)?;
+        let (mut literals, mut barred) = package_hyper_literal_restrictions(self, clause, None)?;
         literals.retain(|(object_type, _)| system.model.type_key(object_type.clone()).is_some());
         barred.retain(|literal| system.model.type_key(literal.object_type.clone()).is_some());
         super::ReferenceBindings::with_literals(
@@ -5073,8 +5212,10 @@ impl ModelEvaluator for BarePackage<'_> {
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
+        package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
-        package_hyper_literal_restrictions(self, clause).map(|(literals, _)| literals)
+        package_hyper_literal_restrictions(self, clause, package_components)
+            .map(|(literals, _)| literals)
     }
 
     #[implements("FR-487-AC-13", "FR-940-AC-72")]

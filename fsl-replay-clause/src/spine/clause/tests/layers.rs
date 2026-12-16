@@ -461,10 +461,10 @@ fn every_form_under(identity: &str) {
             Err(refusal) => match *refusal {
                 CompileRefusal::Assembly { refusal } => refusal
                     .errors()
-                    .cloned()
-                    .filter(|error| {
+                    .filter(|&error| {
                         matches!(error.cause, AssemblyCause::UnsupportedLayerForm { .. })
                     })
+                    .cloned()
                     .collect(),
                 _ => Vec::new(),
             },

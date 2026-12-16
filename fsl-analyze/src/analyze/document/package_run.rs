@@ -25,11 +25,14 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::timed::CheckedTimeSourceRef;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::RoleBinding;
-use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingPackageForm};
+use fsl_eval::simulation::model::{
+    PackageModelInput, PendingClauseForm, PendingPackageForm, PreparedTimedSource,
+};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{AnalysisView, BarePackage, CheckedNodeId, UnreadModelForm};
 use fsl_replay::value_check::ValueTarget;
@@ -71,11 +74,12 @@ pub(crate) use plan::{settle_plan_step, PlanStep};
 mod source_availability;
 mod state_clause;
 mod task_preparation;
+mod hybrid;
 
 use super::{
     candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,
     unknown_claim, unknown_option, write_run, AnalyzeDocumentError, ItemReads, ItemSelection,
-    Negotiate, Negotiation, ResolvedClaim, ResolvedItem, SettledParts, SettledRun,
+    Negotiate, Negotiation, ResolvedClaim, ResolvedItem, SettledParts, SettledRun, SettlementGraphs,
     SubjectSelection,
 };
 
@@ -270,6 +274,9 @@ pub enum PackageRunError {
     /// The package's model-check input retained its typed refusal.
     #[error(transparent)]
     Input(#[from] PendingPackageForm),
+    /// A selected model's exact construct lacks the admitted expression occurrences it requires.
+    #[error(transparent)]
+    HybridOccurrenceCount(Box<fsl_package::HybridOccurrenceCount>),
     /// A source-object operation has no unique joined FR-496 effect row.
     #[error("the package source operation effect row is invalid: {0}")]
     SourceOperationEffect(Box<fsl_package::SourceModelFault>),
@@ -293,12 +300,12 @@ pub enum PackageRunError {
     },
     /// The run was refused or faulted as the source route's is.
     #[error(transparent)]
-    Document(Box<AnalyzeDocumentError>),
+    Document(AnalyzeDocumentError),
 }
 
 impl From<AnalyzeDocumentError> for PackageRunError {
     fn from(original: AnalyzeDocumentError) -> Self {
-        Self::Document(Box::new(original))
+        Self::Document(original)
     }
 }
 
@@ -334,6 +341,12 @@ pub struct PackageRun<'a> {
 
 /// One item as the package's name tables resolve it.
 enum Named<'s> {
+    Hybrid {
+        index: RequestIndex,
+        name: &'s str,
+        selected: Box<fsl_package::SelectedHybrid>,
+        selection: &'s ItemSelection,
+    },
     Simulation(super::super::SimulationItem),
     Hyper {
         index: RequestIndex,
@@ -453,6 +466,7 @@ enum Route<'a> {
     ProtocolAnalysis,
     SuppliedProtocol(String),
     Deadlock,
+    TimeLock(&'a CheckedTimeSourceRef),
     /// An authored clause read from its original admitted requirement row.
     StateClause,
     StateGraph(Box<PackageStateGraphSubject<'a>>),
@@ -615,7 +629,7 @@ impl<'v> AdmittedProtocolMonitor<'v> {
     pub fn settle(self, recording: Vec<u8>) -> Result<SettledRun, PackageRunError> {
         self.recording
             .set(recording)
-            .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?;
+            .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
         self.admitted.execute().map(|(_, settled)| settled)
     }
 }
@@ -750,6 +764,7 @@ fn with_package_settlement<R>(
         .then(|| default_selections(package, &binding, &subject, &limits))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
+    let hybrid_reader = package.hybrid_reader();
     let named = if let Some((function, call_items)) = call {
         if call_items.len() != items.len() {
             return Err(AnalyzeDocumentError::Fault.into());
@@ -767,7 +782,7 @@ fn with_package_settlement<R>(
             })
             .collect()
     } else {
-        resolve_names(package, items)?
+        resolve_names(package, items, &hybrid_reader, &mut budget, cancel)?
     };
     // FR-1044: admit each selected composition's facts before constructing
     // owning worlds, so their native work and world work share this ledger.
@@ -786,7 +801,8 @@ fn with_package_settlement<R>(
     }
     let runnable = named
         .iter()
-        .any(|named| !matches!(named, Named::Settled(_)));
+        .any(|named| !matches!(named, Named::Settled(_) | Named::Hybrid { .. }));
+    let whole_package_observation = named.iter().any(|item| matches!(item, Named::Simulation(_)));
     let mut protocol_refinements = Vec::new();
     for selected in &named {
         let Named::Refinement {
@@ -843,7 +859,7 @@ fn with_package_settlement<R>(
     // items all settle by name settles as the source route's does.
     let mut input = runnable
         .then(|| {
-            PackageModelInput::of_item_inputs_cancellable(
+            PackageModelInput::of_item_inputs_with_hybrid_graph(
                 package,
                 (!protocol_refinements.is_empty()).then_some(protocol_refinements.as_slice()),
                 &selected_tasks,
@@ -851,6 +867,8 @@ fn with_package_settlement<R>(
                 limits.subject.normalization,
                 cancel,
                 &mut budget,
+                &hybrid_reader,
+                whole_package_observation,
             )
         })
         .transpose()
@@ -876,9 +894,7 @@ fn with_package_settlement<R>(
             .dependency_views()
             .iter()
             .find(|view| view.package().name() == artifact.identity)
-            .ok_or(PackageRunError::Document(Box::new(
-                AnalyzeDocumentError::Fault,
-            )))?;
+            .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
         component_packages.push(ComponentPackage {
             artifact,
             admitted_before,
@@ -889,7 +905,7 @@ fn with_package_settlement<R>(
     for component in &component_packages {
         let mut budget = reference_budget
             .lock()
-            .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?;
+            .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let input = PackageModelInput::of_item_inputs_cancellable(
             component.package,
             None,
@@ -974,12 +990,34 @@ fn with_package_settlement<R>(
     let mut relation_claims: Vec<OccurrenceKey> = Vec::new();
     let mut schedule_claims: Vec<OccurrenceKey> = Vec::new();
     let mut probability_claims: Vec<OccurrenceKey> = Vec::new();
+    let mut hybrid_items = BTreeMap::new();
     for item in named {
         match item {
+            Named::Hybrid { index, name, selected, selection } => {
+                match hybrid::resolve(&reads, index, name, &selected, selection)? {
+                    Resolution::Settled(settled) => resolved.push(selection.settlement(
+                        settled, Some(Capability::TemporalSatisfaction),
+                    )),
+                    Resolution::Claim(claim, ()) => {
+                        owners.insert(
+                            claim.item.claim.clone(),
+                            Some(selected.model().node.package().to_owned()),
+                        );
+                        clause_claims.push(claim.item.claim.clone());
+                        hybrid_items.insert(index, selected);
+                        resolved.push(ResolvedItem::Claim(claim));
+                    }
+                }
+            }
             Named::Simulation(item) => resolved.push(ResolvedItem::Simulation(Box::new(item))),
-            Named::Composition { index, selection, .. } => {
-                let facts = facts.get(&index).ok_or_else(|| PackageRunError::from(AnalyzeDocumentError::Fault))?;
-                let selected = super::composition_item::select(&compositions, facts, index, selection);
+            Named::Composition {
+                index, selection, ..
+            } => {
+                let facts = facts
+                    .get(&index)
+                    .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
+                let selected =
+                    super::composition_item::select(&compositions, facts, index, selection);
                 if let ResolvedItem::Composition(claim) = &selected.item {
                     composition_claims.push(claim.claim.item.claim.clone());
                     declared_mismatches.insert(index, facts.declared_mismatch.clone());
@@ -1014,7 +1052,8 @@ fn with_package_settlement<R>(
                             graph_claims.push(occurrence);
                         }
                         Some(Route::ProtocolAnalysis | Route::SuppliedProtocol(_)) => protocol_claims.push(occurrence),
-                        Some(Route::Deadlock | Route::ProtocolFreedom { .. }) | None => {}
+                        Some(Route::Deadlock | Route::TimeLock(_) | Route::ProtocolFreedom { .. })
+                        | None => {}
                     }
                     if let Some(route) = route { routes.insert(index, route); }
                     resolved.push(ResolvedItem::Claim(claim));
@@ -1172,8 +1211,10 @@ fn with_package_settlement<R>(
                     })
                 };
                 let Some(owner) = owner else { return Ok(None) };
+                let held = std::ptr::eq(owner, package).then(|| hybrid_reader.wire()).flatten();
                 let row = owner.package().requirement_items().iter().find(|row| {
-                    owner.node_key(&row.claim).as_ref() == Some(item.claim.node())
+                    held.map_or_else(|| owner.node_key(&row.claim), |wire| wire.key(&row.claim).ok()).as_ref()
+                        == Some(item.claim.node())
                         && row.occurrence.role.as_wire() == item.claim.origin().role().as_str()
                         && row.occurrence.ordinal == item.claim.origin().ordinal()
                         && serde_json::to_value(row.kind).ok().as_ref()
@@ -1213,9 +1254,10 @@ fn with_package_settlement<R>(
         !binding.initial.is_empty() && is_invariant(claim)
     });
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
+    let hybrid_process_budget = reference_budget.clone();
     let execute = Box::new(|| {
         let mut analyzed = Vec::with_capacity(negotiated.len());
-        if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
+        let work = if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
             // A provider's request over the package carries the admitted bytes
             // and their dependency closure, read once for every item it decides.
             let provider_decides = |item: &NegotiatedItem| {
@@ -1256,7 +1298,15 @@ fn with_package_settlement<R>(
                 source_observation: source_observation.as_ref(),
                 streamed,
             };
-            for item in &negotiated {
+            Some(work)
+        } else {
+            None
+        };
+        for item in &negotiated {
+            if let Some(selected) = hybrid_items.get(&item.item.request_index) {
+                let wire = hybrid_reader.wire().ok_or(AnalyzeDocumentError::Fault)?;
+                analyzed.push(hybrid::item(selected, package_bytes, wire, supply, &hybrid_process_budget, item, engines, limits)?);
+            } else if let Some(work) = &work {
                 let route = routes.remove(&item.item.request_index);
                 analyzed.push(work.item(route, item, cancel));
             }
@@ -1387,8 +1437,12 @@ fn with_package_settlement<R>(
                 item_diagnostics,
                 protocol_conformance,
                 precomputed_outcomes,
-                graphs: super::super::DocumentGraphs {
-                    own: super::super::DocumentGraphs::of_bytes(package_bytes),
+                graphs: SettlementGraphs {
+                    own: hybrid_reader.wire().map_or_else(
+                        || super::super::DocumentGraphs::of_bytes(package_bytes)
+                            .map(std::borrow::Cow::Owned),
+                        |wire| Ok(std::borrow::Cow::Borrowed(wire)),
+                    ),
                     unavailable_nodes: BTreeMap::new(),
                     // FSpec FR-322: an item over a component package, and a
                     // composition's component slots, index the graph of the
@@ -1513,11 +1567,15 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 #[implements("FR-940-AC-57")]
 #[implements("FR-1048-AC-4")]
 #[implements("FR-940-AC-64")]
+#[implements("FR-940-AC-6", "FR-850-AC-9")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
+    hybrid_reader: &fsl_package::PackageHybridReader<'_>,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+    cancel: &Cancel,
 ) -> Result<Vec<Named<'s>>, PackageRunError> {
     let clauses = view.clause_names();
     let declared = view.declared_names();
@@ -1530,6 +1588,13 @@ fn resolve_names<'s>(
     let mut named = Vec::with_capacity(selections.len());
     for selection in selections {
         let index = RequestIndex::new(named.len());
+        let unknown_kind = selection.kind.as_deref()
+            .is_some_and(|label| capability_from_wire(label).is_err());
+        let selected_hybrid = if unknown_kind {
+            None
+        } else {
+            hybrid::select(hybrid_reader, budget, cancel, selection)?
+        };
         if let Some(item) =
             selection.recording_refusal(index, selection_on_each(view, selection)?, |name| {
                 resolution_helpers::temporal_declaration(view, name)
@@ -1552,31 +1617,22 @@ fn resolve_names<'s>(
                 .as_ref()
                 .and_then(|temporal| temporal.item_kind)
                 .map(super::ItemKindSelection::kind);
-            match item_kind {
-                Some(ItemKind::LoopInvariant | ItemKind::LoopTermination) => {
-                    if let Some(name) = selection.claim.as_deref() {
-                        if let Some(protocol) = protocol_proof_repeat_name(view, name) {
-                            return Ok(Named::ProtocolFreedom {
-                                index,
-                                name,
-                                protocol,
-                                selection,
-                            });
-                        }
-                    }
-                    return Ok(Named::Settled(unknown_claim(
+            let loop_item = matches!(
+                item_kind,
+                Some(ItemKind::LoopInvariant | ItemKind::LoopTermination)
+            );
+            if loop_item {
+                let Some(name) = selection.claim.as_deref() else {
+                    return Ok(Named::Settled(unknown_claim(index, "")));
+                };
+                if let Some(protocol) = protocol_proof_repeat_name(view, name) {
+                    return Ok(Named::ProtocolFreedom {
                         index,
-                        selection.claim.as_deref().unwrap_or_default(),
-                    )));
+                        name,
+                        protocol,
+                        selection,
+                    });
                 }
-                Some(
-                    ItemKind::Formula
-                    | ItemKind::DeadlockFreedom
-                    | ItemKind::TimeLockFreedom
-                    | ItemKind::RaceFreedom
-                    | ItemKind::Refinement,
-                )
-                | None => {}
             }
             let Some(name) = selection.claim.as_deref() else {
                 if let (Some(super::SIMULATION_KIND), Some(settings)) =
@@ -1691,8 +1747,19 @@ fn resolve_names<'s>(
                     });
                 }
             }
+            if unknown_kind && !derived && hybrid::names_hybrid(hybrid_reader, budget, cancel, name)? {
+                return Ok(Named::Settled(invalid_kind(index, Some(name), "unknown-kind")));
+            }
+            if let Some(selected) = selected_hybrid {
+                if !derived && !composition_kind {
+                    return match selected {
+                        Ok(selected) => Ok(Named::Hybrid { index, name, selected, selection }),
+                        Err(failure) => Ok(Named::Settled(hybrid::unsupported(index, name, failure))),
+                    };
+                }
+            }
             if let Some(row) = clauses.iter().find(|row| row.name.as_ref() == name) {
-                if derived {
+                if derived && !loop_item {
                     return Ok(Named::Settled(unknown_claim(index, name)));
                 }
                 if composition_kind {
@@ -1715,6 +1782,9 @@ fn resolve_names<'s>(
                     claim,
                     selection,
                 });
+            }
+            if loop_item && !models.iter().any(|identity| identity == name) {
+                return Ok(Named::Settled(unknown_claim(index, name)));
             }
             // FR-850-AC-7, FR-940-AC-7: any other claim by its `claim_names`
             // row. An `invariant` state clause runs over the package route's
@@ -1875,23 +1945,24 @@ fn resolve_names<'s>(
             }
             if derived {
                 let selected = models.iter().any(|identity| identity == name);
-                return match (item_kind, selected, models.len()) {
+                return match (item_kind, selected) {
                     (
                         Some(
                             kind @ (ItemKind::DeadlockFreedom
                             | ItemKind::TimeLockFreedom
-                            | ItemKind::RaceFreedom),
+                            | ItemKind::RaceFreedom
+                            | ItemKind::LoopInvariant
+                            | ItemKind::LoopTermination),
                         ),
                         true,
-                        _,
                     ) => Ok(Named::Deadlock {
                         index,
                         name,
                         kind,
                         selection,
                     }),
-                    (_, true, _) => Err(pending(PendingFamily::Derived)),
-                    (_, false, _) => Ok(Named::Settled(model_alias(index, name, &models))),
+                    (_, true) => Err(pending(PendingFamily::Derived)),
+                    (_, false) => Ok(Named::Settled(model_alias(index, name, &models))),
                 };
             }
             if unnamed {
@@ -2129,7 +2200,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         occurrence: OccurrenceKey,
         selection: &ItemSelection,
     ) -> Result<Resolution<PackageOperationContractInput<'r>>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         if self.package.node_key(declaration).as_ref() != Some(occurrence.node())
             || !matches!(
                 self.package.package().term(declaration),
@@ -2259,7 +2330,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use filament_semantic_value::bound::DomainKey;
         use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let pending = |fact| pending_refinement(index, selection, declaration, fact);
         let input = self.input.ok_or_else(fault)?;
         let package = input.package();
@@ -2303,7 +2374,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             self.limits,
             claim.clone(),
         )
-        .map_err(|refusal| refusal.pending_fact().map_or_else(fault, pending))?;
+        .map_err(|refusal| match refusal {
+            fsl_replay::PackageRefinementRefusal::Preparation(failure) => {
+                input_refusal(PendingPackageForm::Preparation(failure))
+            }
+            refusal => refusal.pending_fact().map_or_else(fault, pending),
+        })?;
         let kind = match selection.kind.as_deref() {
             Some("refinement") | None => Capability::TemporalSatisfaction,
             Some(label) => match capability_from_wire(label) {
@@ -2416,9 +2492,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         claim: &OccurrenceKey,
         selection: &ItemSelection,
     ) -> Result<Resolution<ClauseRoute<'r>>, PackageRunError> {
-        let input = self.input.ok_or(PackageRunError::Document(Box::new(
-            AnalyzeDocumentError::Fault,
-        )))?;
+        let input = self
+            .input
+            .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let own_subject = self.own_subject(index, selection)?;
         let temporal = selection.temporal.clone().unwrap_or_default();
         let protocol = match protocol_binding(&own_subject, input) {
@@ -2427,10 +2503,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 return Ok(Resolution::Settled(refusal.settled(index, name)));
             }
         };
-        if temporal
-            .item_kind
-            .is_some_and(|kind| kind.kind() != ItemKind::Formula)
-            && protocol.is_none()
+        if temporal.item_kind.is_some_and(|kind| {
+            !matches!(
+                kind.kind(),
+                ItemKind::Formula | ItemKind::LoopInvariant | ItemKind::LoopTermination
+            )
+        }) && protocol.is_none()
         {
             return Err(PackageRunError::Pending(Box::new(PendingPackageFamily {
                 item: Some(PendingPackageItem::temporal(index, selection)),
@@ -2459,13 +2537,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Use(refusal) => {
-                PackageRunError::Document(Box::new(AnalyzeDocumentError::ReferenceOutput(
-                    Box::new(fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal))),
+                PackageRunError::from(AnalyzeDocumentError::ReferenceOutput(Box::new(
+                    fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal)),
                 )))
             }
             ClauseItemRefusal::BudgetUnavailable => {
-                PackageRunError::Document(Box::new(AnalyzeDocumentError::ReferenceOutput(
-                    Box::new(fsl_replay::ReferenceOutputError::BudgetUnavailable),
+                PackageRunError::from(AnalyzeDocumentError::ReferenceOutput(Box::new(
+                    fsl_replay::ReferenceOutputError::BudgetUnavailable,
                 )))
             }
             ClauseItemRefusal::Build(refusal) => PackageRunError::ClauseBuild {
@@ -2481,7 +2559,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 }))
             }
             ClauseItemRefusal::UnknownClause | ClauseItemRefusal::UnnamedClause => {
-                PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault))
+                PackageRunError::from(AnalyzeDocumentError::Fault)
             }
         })?;
         let kind = match selection.kind.as_deref() {
@@ -2654,37 +2732,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
             ClauseTarget::Unread(refusal) => return Err(shape_refusal(format!("{refusal:?}"))),
         };
-        // Induction negotiates over the full declared type, even when it cannot be enumerated.
-        if target.induction().is_none()
-            && target.parameters().iter().any(|parameter| {
-                matches!(
-                    parameter.domain(),
-                    fsl_replay::value_check::ParameterDomain::Unsupported(_)
-                )
-            })
-        {
-            let shape = target
-                .parameters()
-                .iter()
-                .find_map(|parameter| match parameter.domain() {
-                    fsl_replay::value_check::ParameterDomain::Unsupported(_) => {
-                        let nodes = &self.package.package().resolved_graph().nodes;
-                        nodes
-                            .iter()
-                            .find(|node| {
-                                self.package.node_key(&node.node_id).as_ref()
-                                    == Some(&parameter.node())
-                            })
-                            .and_then(|node| {
-                                nodes.iter().find(|ty| ty.node_id == node.semantic_type)
-                            })
-                            .map(|ty| ty.semantic_form.to_string())
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| "unavailable-type".to_owned());
-            return Err(shape_refusal(shape));
-        }
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
         if capability_applies_to_declaration(kind, DeclarationFamily::Value) {
@@ -2780,7 +2827,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         name: &str,
         selection: &ItemSelection,
     ) -> Result<Resolution<()>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let kind = match selection.kind.as_deref().map(capability_from_wire) {
             Some(Ok(kind @ (Capability::FiniteReplay | Capability::GlobalConformance))) => kind,
@@ -2910,7 +2957,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         name: &str,
         selection: &ItemSelection,
     ) -> Result<Resolution<()>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let kind = match selection.kind.as_deref().map(capability_from_wire) {
             Some(Ok(Capability::LocalProjection)) => Capability::LocalProjection,
@@ -3025,9 +3072,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         protocol_name: &str,
         selection: &ItemSelection,
     ) -> Result<Resolution<(ProtocolBinding, filament_exact::NodeKey)>, PackageRunError> {
-        let input = self.input.ok_or(PackageRunError::Document(Box::new(
-            AnalyzeDocumentError::Fault,
-        )))?;
+        let input = self
+            .input
+            .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let own_subject = self.own_subject(index, selection)?;
         if selection
             .temporal
@@ -3080,13 +3127,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         else {
             return Ok(Resolution::Settled(unknown_claim(index, name)));
         };
-        let protocol_key =
-            input
-                .package()
-                .node_key(form.protocol.clause())
-                .ok_or(PackageRunError::Document(Box::new(
-                    AnalyzeDocumentError::Fault,
-                )))?;
+        let protocol_key = input
+            .package()
+            .node_key(form.protocol.clause())
+            .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
         let loop_kind = selection
             .temporal
             .as_ref()
@@ -3127,15 +3171,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     "temporal.max_depth",
                 )));
             }
-            let key =
-                input
-                    .package()
-                    .node_key(&repeat.node.node_id)
-                    .ok_or(PackageRunError::Document(Box::new(
-                        AnalyzeDocumentError::Fault,
-                    )))?;
+            let key = input
+                .package()
+                .node_key(&repeat.node.node_id)
+                .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
             let ordinal = u64::try_from(repeat.id.index())
-                .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?;
+                .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
             OccurrenceKey::new(
                 key,
                 filament_exact::Origin::new(filament_exact::Role::new("declaration"), ordinal),
@@ -3203,7 +3244,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ordinal: u64,
         selection: &ItemSelection,
     ) -> Result<Resolution<Box<PackageHyperSubject<'r>>>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let package = input.package();
         let key = package.node_key(declaration).ok_or_else(fault)?;
@@ -3249,7 +3290,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             })?;
         use fsl_eval::simulation::model::ModelEvaluator;
         package
-            .hyper_reference_literals(&clause)
+            .hyper_reference_literals(&clause, None)
             .map_err(|_| pending("hyper-reference-bindings"))?;
         // Hyper requirements are reconstructed from the authenticated form.
         // requirement_items currently carries HP-1 rows only. Every admitted
@@ -3348,7 +3389,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use filament_semantic_value::bound::DomainKey;
         use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let package = input.package();
         let key = package.node_key(declaration).ok_or_else(fault)?;
@@ -3580,7 +3621,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ordinal: u64,
         selection: &ItemSelection,
     ) -> Result<Resolution<Box<PackageStateGraphSubject<'r>>>, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let key = input.package().node_key(declaration).ok_or_else(fault)?;
         let claim = OccurrenceKey::new(
@@ -3711,14 +3752,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// whose identity `name` is, as the source route's `resolve_derived`
     /// resolves it: at the selection's `model_root` anchor with the
     /// `generated` occurrence 0.
-    #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
+    #[implements("FR-124-AC-12", "FR-850-AC-9", "FSpec-FR-368-AC-22")]
     fn deadlock(
         &self,
         index: RequestIndex,
         name: &str,
         kind: ItemKind,
         selection: &ItemSelection,
-    ) -> Result<Resolution<()>, PackageRunError> {
+    ) -> Result<Resolution<Option<&'r CheckedTimeSourceRef>>, PackageRunError> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         if temporal.max_depth.is_some() {
             // FSpec FR-368-AC-20: a derived item carries no `max_depth`.
@@ -3734,55 +3775,41 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 )),
             }));
         }
-        let claim = model_deadlock_claim(name)?;
-        // FSpec FR-368-AC-22, FR-124-AC-12: as on the source route's
-        // `resolve_derived`, a subject that reads several model selections has
-        // no anchor, so its item settles `unsupported` with no request item,
-        // and a subject that reads one selection has the item of that
-        // selection only.
         let read = model_read_identities(self.package, self.binding);
-        match read.as_slice() {
-            // The package route's subject is untimed (a timed model is refused
-            // with the model input), so it derives no time-lock or race item.
-            [_] if kind != ItemKind::DeadlockFreedom => {
-                return Ok(Resolution::Settled(invalid_kind(
-                    index,
-                    Some(name),
-                    "inapplicable-kind",
-                )));
-            }
-            [only] if only == name => {
-                // FR-124: an opted-out subject has no item, so the source route
-                // writes none and settles `inapplicable-kind`
-                // (`SubjectReading::opted_out`).
-                if model_opts_out(self.package, name)? {
-                    return Ok(Resolution::Settled(invalid_kind(
-                        index,
-                        Some(name),
-                        "inapplicable-kind",
-                    )));
-                }
-            }
-            [_] => {
-                return Ok(Resolution::Settled(invalid_kind(
-                    index,
-                    Some(name),
-                    "inapplicable-kind",
-                )));
-            }
-            _ => {
-                return Ok(Resolution::Settled(ResolvedItem::Settled {
-                    claim_name: Some(name.to_owned()),
-                    scoped: false,
-                    record: Box::new(TerminalRecord::disposition_unsupported(
-                        index,
-                        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                        Map::new(),
-                    )),
-                }));
-            }
+        if let Some(refusal) =
+            super::named_model_anchor_refusal(index, name, name, read.iter().map(String::as_str))
+        {
+            return Ok(Resolution::Settled(refusal));
         }
-        self.deadlock_item(index, name, claim, selection)
+        let inapplicable =
+            || Resolution::Settled(invalid_kind(index, Some(name), "inapplicable-kind"));
+        let source = match kind {
+            ItemKind::DeadlockFreedom if !model_opts_out(self.package, name)? => None,
+            ItemKind::TimeLockFreedom => match PackageModelInput::prepared_timed_source(
+                self.input.ok_or(AnalyzeDocumentError::Fault)?,
+                name,
+            )
+            .map_err(input_refusal)?
+            {
+                PreparedTimedSource::Available(source) => Some(source),
+                PreparedTimedSource::Untimed => return Ok(inapplicable()),
+                PreparedTimedSource::Unavailable(model, fault) => {
+                    return Ok(Resolution::Settled(ResolvedItem::Settled {
+                        claim_name: Some(name.to_owned()),
+                        scoped: false,
+                        record: Box::new(source_availability::refusal(index, model, fault)),
+                    }));
+                }
+            },
+            _ => return Ok(inapplicable()),
+        };
+        let claim = model_deadlock_claim(name)?;
+        Ok(
+            match self.deadlock_item(index, name, claim, selection, source.is_some())? {
+                Resolution::Claim(claim, ()) => Resolution::Claim(claim, source),
+                Resolution::Settled(settled) => Resolution::Settled(settled),
+            },
+        )
     }
 
     /// FR-173's derived item of the model subject `identity` that a hyper item
@@ -3797,14 +3824,23 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         resolved: &[ResolvedItem],
     ) -> Result<Option<Resolution<()>>, PackageRunError> {
         let claim = model_deadlock_claim(identity)?;
-        let written = resolved.iter().any(
-            |item| matches!(item, ResolvedItem::Claim(written) if written.item.claim == claim),
-        );
+        let written = resolved.iter().any(|item| {
+            matches!(
+                item,
+                ResolvedItem::Claim(written)
+                    if written.item.claim == claim
+                        && matches!(
+                            &written.item.form,
+                            Some(ItemForm::Temporal(form))
+                                if form.item_kind == ItemKind::DeadlockFreedom
+                        )
+            )
+        });
         if written || model_opts_out(self.package, identity)? {
             return Ok(None);
         }
         let selection = deadlock_selection(identity.to_owned());
-        let mut resolution = self.deadlock_item(index, identity, claim, &selection)?;
+        let mut resolution = self.deadlock_item(index, identity, claim, &selection, false)?;
         if let Resolution::Claim(derived, ()) = &mut resolution {
             derived.claim_name.clear();
         }
@@ -3819,6 +3855,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         name: &str,
         claim: OccurrenceKey,
         selection: &ItemSelection,
+        timed: bool,
     ) -> Result<Resolution<()>, PackageRunError> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         let own_subject = self.own_subject(index, selection)?;
@@ -3836,7 +3873,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let candidates = self.registry.restrict_to_timing(
             self.registry
                 .candidates(Capability::TemporalSatisfaction, named.as_ref()),
-            false,
+            timed,
         );
         let mut form = temporal_settings(&temporal);
         form.pending_reductions.clone_from(&selection.reductions);
@@ -3879,7 +3916,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 claim_name: name.to_owned(),
                 candidates,
                 unrouted: selection.unrouted()
-                    || reads_no_clocks(selection)
+                    || super::reads_no_clocks(timed, &temporal)
                     || !own_subject.same_model(self.subject),
                 subject: own_subject,
             }),
@@ -4004,6 +4041,18 @@ struct WorkInputs<'w, 'a> {
 }
 
 impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
+    fn model_item_inputs(&self) -> PackageItemInputs<'a> {
+        PackageItemInputs {
+            input: self.input,
+            package_bytes: self.package_bytes,
+            supply: self.supply,
+            binding: self.binding.clone(),
+            limits: self.limits,
+            invocation: self.invocation.cloned(),
+            source_observation: self.source_observation.cloned(),
+        }
+    }
+
     #[implements("FR-940-AC-28")]
     fn uses_authored_contract_checker(negotiated: &NegotiatedItem) -> bool {
         negotiated.item.kind == Capability::OperationContract
@@ -4089,6 +4138,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     ) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
+        let time_lock_route = matches!(route.as_ref(), Some(Route::TimeLock(_)));
         let temporal_kind = item.temporal_kind();
         let family = (self.family)(temporal_kind, &item.claim);
         if matches!(&route, Some(Route::Value(value)) if value.target.induction().is_some()) {
@@ -4308,20 +4358,24 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     },
                 )
             }
+            (Some(ItemForm::Temporal(form)), Some(Route::TimeLock(source)))
+                if item.kind == Capability::TemporalSatisfaction
+                    && form.item_kind == ItemKind::TimeLockFreedom =>
+            {
+                super::super::timed_item::package_zone_time_lock_item(
+                    self.model_item_inputs(),
+                    source,
+                    &item.claim,
+                    item.request_index,
+                    form,
+                )
+            }
             (Some(ItemForm::Temporal(form)), Some(Route::Deadlock))
                 if item.kind == Capability::TemporalSatisfaction
                     && form.item_kind == ItemKind::DeadlockFreedom =>
             {
                 PackageDeadlockSubject::new_with_invocation(
-                    PackageItemInputs {
-                        input: self.input,
-                        package_bytes: self.package_bytes,
-                        supply: self.supply,
-                        binding: self.binding.clone(),
-                        limits: self.limits,
-                        invocation: self.invocation.cloned(),
-                        source_observation: self.source_observation.cloned(),
-                    },
+                    self.model_item_inputs(),
                     &item.claim,
                     form,
                 )
@@ -4382,23 +4436,11 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     )
                     | None => self.limits.engines.temporal_item(),
                 };
-                PackageInvariantSubject::new(
-                    PackageItemInputs {
-                        input: self.input,
-                        package_bytes: self.package_bytes,
-                        supply: self.supply,
-                        binding: self.binding.clone(),
-                        limits: self.limits,
-                        invocation: self.invocation.cloned(),
-                        source_observation: self.source_observation.cloned(),
-                    },
-                    &item.claim,
-                    &form,
-                )
-                .map_or_else(
-                    || AnalyzeItem::unadapted(item.request_index, item.kind, family),
-                    |subject| subject.item(item.request_index),
-                )
+                PackageInvariantSubject::new(self.model_item_inputs(), &item.claim, &form)
+                    .map_or_else(
+                        || AnalyzeItem::unadapted(item.request_index, item.kind, family),
+                        |subject| subject.item(item.request_index),
+                    )
             }
             (_, Some(Route::Schedule(route))) if item.kind == Capability::Schedulability => {
                 self.schedule_item(route, negotiated, family)
@@ -4461,6 +4503,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         };
         let expected = match &item.form {
             _ if operation_contract_route => Some(crate::contract_check::manifest::BACKEND_ID),
+            _ if time_lock_route => Some(crate::zone_check::manifest::BACKEND_ID),
             _ if matches!(
                 item.kind,
                 Capability::GlobalConformance
@@ -4623,7 +4666,7 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
         clause: &super::composition_item::GuaranteeClause,
         identity: &str,
     ) -> Result<super::composition_item::GuaranteeResolution, PackageRunError> {
-        let fault = || PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault));
+        let fault = || PackageRunError::from(AnalyzeDocumentError::Fault);
         let Some((_, reads)) = self
             .components
             .iter()
@@ -4854,7 +4897,7 @@ fn append_protocol_defaults(
     }
     let Some(form) = view
         .protocol_execution_named(protocol)
-        .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?
+        .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?
     else {
         return Ok(());
     };

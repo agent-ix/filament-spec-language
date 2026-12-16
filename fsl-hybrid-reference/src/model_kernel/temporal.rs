@@ -138,13 +138,15 @@ fn logic(
         .collect()
 }
 
+type WindowBounds = (Option<(Rational, bool)>, Option<(Rational, bool)>);
+
 struct Window<'a> {
     interval: Option<&'a HybridInterval>,
     past: bool,
 }
 
 impl Window<'_> {
-    fn bounds(&self, origin: &Rational) -> (Option<(Rational, bool)>, Option<(Rational, bool)>) {
+    fn bounds(&self, origin: &Rational) -> WindowBounds {
         let lower = self
             .interval
             .map_or_else(zero, |window| window.lower.clone());
@@ -471,10 +473,8 @@ mod tests {
             piece(q(3), q(3), true, HybridTri::True),
         ]];
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 9,
-            consumed: 5,
-        };
+        let mut meter = HybridReplayMeter::new(9);
+        meter.consumed = 5;
         let resources = Resources {
             meter: &mut meter,
             cancel: &cancel,
@@ -483,7 +483,7 @@ mod tests {
         let closed = HybridFormula::Eventually(window(0, 3, false), Box::new(atom()));
         let open = HybridFormula::Eventually(window(0, 3, true), Box::new(atom()));
         assert_eq!(
-            evaluate(&closed, &[signal.clone()], &spans, &resources).unwrap(),
+            evaluate(&closed, core::slice::from_ref(&signal), &spans, &resources).unwrap(),
             HybridTri::True
         );
         assert_eq!(
@@ -519,10 +519,8 @@ mod tests {
             )),
         );
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 8,
-            consumed: 7,
-        };
+        let mut meter = HybridReplayMeter::new(8);
+        meter.consumed = 7;
         let resources = Resources {
             meter: &mut meter,
             cancel: &cancel,

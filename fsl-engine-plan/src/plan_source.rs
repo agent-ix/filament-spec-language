@@ -275,9 +275,9 @@ pub trait PlanOperations<R> {
     /// Begin replay under the original owner's allowance.
     fn begin_replay(&self, rules: &mut R);
     /// Wrap an ordinary native invocation.
-    fn from_transition(&self, invocation: ModelTransition) -> Self::Step;
+    fn wrap_transition(&self, invocation: ModelTransition) -> Self::Step;
     /// Retain a completed invocation on the original session.
-    fn from_native(
+    fn retain_native_step(
         &self,
         invocation: ModelTransition,
         ordinal: Option<u64>,
@@ -286,7 +286,7 @@ pub trait PlanOperations<R> {
         system: &ModelSystem<'_>,
     ) -> Result<Self::Step, Self::Stop>;
     /// Retain a representative draw and scheduled identity.
-    fn from_action(
+    fn retain_action_step(
         &self,
         action: &Action,
         draw: &Draw,
@@ -303,7 +303,7 @@ pub trait PlanOperations<R> {
     /// Borrow the original scheduled identity.
     fn scheduled_identity<'s>(&self, step: &'s Self::Step) -> Option<&'s ScheduledIdentity>;
     /// Move an original step into neutral certificate data.
-    fn into_certificate_step(&self, step: Self::Step) -> CertificateStep;
+    fn certificate_step(&self, step: Self::Step) -> CertificateStep;
     /// Construct the original named accounting stop.
     fn accounting_stop(&self, counter: &'static str, value: u64) -> Self::Stop;
     /// Construct the original retained rule stop.

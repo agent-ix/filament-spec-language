@@ -118,12 +118,18 @@ observation whose selected population holds more than `N` objects SHALL refuse
 `cardinality_out_of_bound`/`above-maximum`, naming `N` and the count, as FR-084
 states for `allInstances` over a population with a declared maximum; the bound
 is never converted into a resource outcome (ADR-014 B-1). The refusal's fields
-are `bound` `[0, N]`, `collection` `set` and `count`. It applies to every bounded population the clause's requirement record names
-(its context population and each population a `reaches` walks, over a
-relationship end or a field edge), before any charge and whether or not a
-`reaches` of the body is evaluated. `allInstances` reads the snapshot listing
-and adds no bounded population by itself.
-The evaluator SHALL select the first refusal in ascending population
+are `bound` `[0, N]`, `collection` `set` and `count`. It applies to every bounded population carried by an executable clause,
+including its context and each population a `reaches` walks. Ordinary state
+clauses take their authority from the exact requirement record. Constraints
+and standalone temporal clauses take it from their clause population census
+(FSpec FR-322). Check a state clause before charging for its body, even when
+a `reaches` is skipped. Check a temporal clause at the entry to each admitted
+observation, before its guard, captures or atoms. When evaluation consumes
+distinct Before and After observations for a position, check Before first.
+FSpec FR-370 applies the carrier's bound order within each temporal
+observation. `allInstances` reads the snapshot listing and adds no bounded
+population by itself.
+The state-clause evaluator SHALL select the first refusal in ascending population
 `DeclarationKey` order, considering each population once and its observations
 in current, pre, post order.
 
@@ -146,8 +152,11 @@ The population node holds one `Type` occurrence for the `[N]` of each bound that
 produces it, with exactly one `source_map` row `(node, Type, ordinal)` for the
 bound's `[N]` span. Ordinals are assigned in ascending source order over the
 node's `Type` occurrences, whatever else writes the node. A bound that no
-reachability walks emits no node and no occurrence. A population without an
-authored bound has no node and no link. The link of a reachability over a
+reachability walks can still be named by the clause population carrier.
+For each finite entry in this carrier S4 SHALL emit and link the corresponding
+node over the canonical member type and retain the bound's `Type` occurrence.
+An unused bound emits no population node or occurrence, and an unbounded
+population has no finite node or link. The link of a reachability over a
 relationship end to the node is FR-365 "The population link"; the link of a
 field-edge reachability is "Field-edge reachability" below.
 
@@ -208,7 +217,7 @@ one per reachability.
 | FR-380-AC-3 | With a bound `N` on `config_history`, the requirements record of a clause over `ConfigVersion` holds the `config_history` domain as a `Population(Some(N))` domain with available finite bound `Cardinality{N}`, listed among no unbounded domain, for a context population and for a population a reachability walks; the clause extent is `Bounded` when no other domain is unbounded; two clause orders and two unit orders give equal records; without the bound the record is the unbounded one. | Test (TC-1054) |
 | FR-380-AC-4 | A reachability over a relationship end of `Order` that walks a population bounded at `3` lowers with a `bounded_domain`/`model_population` node whose body is the one binding `max` of the integer literal `3` typed at the `Integer` node and whose `semantic_type` is the `Set<Reference<Order>>` node over the `Reference<Order>` node; those nodes are anonymous, the package holds exactly one `Type` occurrence of the population node with one `source_map` row, and IR's v2 reader admits the package and selects the population by the node and that occurrence. A bound of `0` emits the node with `max` `0`. | Test (TC-1054) |
 | FR-380-AC-5 | When the walked population covers `Rush`, a subtype of `Order`, and the reachability's near-end type is `Order`, the node is that of `Population<Order>[N]`. A `Population<Order>[3]` parameter type in the same package and a bound of `3` walked by a reachability are one node holding two `Type` occurrences, ordinals 0 and 1 in ascending source order, each with one `source_map` row. | Test (TC-1054) |
-| FR-380-AC-6 | A bound that no reachability walks, and a population with no bound, emit no population node, no `Type` occurrence for it and no link; the reachability of the second keeps the node identity it had before FR-380. | Test (TC-1054) |
+| FR-380-AC-6 | A clause over a population bounded at N emits the canonical finite bound node, its `Type` occurrence and its exact claim link even when its condition has no `reaches`. An unused bound and a population with no bound emit no finite population node, occurrence or link. An unbounded reachability keeps its node identity. | Test (TC-1054) |
 | FR-380-AC-7 | An observation whose selected population holds `N` objects evaluates a clause over it as for an unbounded population, and one holding `N + 1` refuses `cardinality_out_of_bound`/`above-maximum` naming `N` and `N + 1` (`bound` `[0, N]`, `collection` `set`, `count` `N + 1`), as a resource limit never does. When two populations exceed their bounds and their labels sort in reverse key order, source and package both refuse on the smaller population key, at its first excessive observation in current, pre, post order. | Test (TC-1054) |
 | FR-380-AC-8 | When the package bounds `orders` at `4` and a clause on `Order` holds `reaches(self, self, chief)` over the field `chief: Reference<Order>`, the emitter lowers it to a `filament.op.model.reaches_field` application whose `field` member holds `population`, the id of the `Population<Order>[4]` `bounded_domain`/`model_population` node, and whose `dependencies` hold that node. | Test (TC-1054) |
 | FR-380-AC-9 | When the package bounds `orders` at `4` and a clause on `Order` holds `reaches(self, self, trail)` over the field `trail: Option<Reference<Order>>`, the emitter lowers it to a `filament.op.model.reaches_field` application whose `field` member holds `population`, the id of the `Population<Order>[4]` node, and whose `dependencies` hold that node. | Test (TC-1054) |
@@ -218,7 +227,7 @@ one per reachability.
 | FR-380-AC-13 | When no `bound` names the population covering the edge's type, the emitter lowers a field-edge reachability with a `field` member holding exactly `kind`, `declaration` and `name`, no `population` key and no `model_population` node; over fixture R the `trail` application keeps the node id TC-1047 row 3 records. | Test (TC-1054) |
 | FR-380-AC-14 | When populations `orders` and `staff` both have member type `Order` and the clause `FavLoop` of FR-380-AC-18 holds `reaches(self.favourite, self.favourite, trail)`, the checker refuses `ambiguous_declaration`/`ambiguous-name` at the `reaches`, outside the `StateModel` family, naming `orders` and `staff` in ascending `DeclarationKey` order. | Test (TC-1054) |
 | FR-380-AC-15 | When a clause on `Rush` under `filament.model.complete/v1` holds `reaches(self, self, trail)` over the inherited `trail` and `orders` is bounded at `4`, the emitter links the application, whose member `declaration` is the `Rush` node, to the `Population<Order>[4]` node, the edge type's, not a `Population<Rush>[4]` node. | Test (TC-1054) |
-| FR-380-AC-16 | When the package declares only the populations `rushes` (member type `Rush`, bounded at `4`) and `people`, and a clause on `Rush` under `filament.model.complete/v1` holds `reaches(self, self, trail)` over `trail: Option<Reference<Order>>`, the emitter lowers the application with no `population` key and emits no `Population<Rush>[4]` or `Population<Order>[4]` node: no population covers `Order`, and `rushes`, which covers the operand's type, is not walked. | Test (TC-1054) |
+| FR-380-AC-16 | When the package declares only the populations `rushes` (member type `Rush`, bounded at `4`) and `people`, and a clause on `Rush` under `filament.model.complete/v1` holds `reaches(self, self, trail)` over `trail: Option<Reference<Order>>`, the emitter lowers the application with no `population` key and emits no walked `Population<Order>[4]` node: no population covers `Order`. The context population `rushes` emits a linked `Population<Rush>[4]` node and the bound's `Type` occurrence. | Test (TC-1054) |
 | FR-380-AC-17 | When the package declares only the populations `rushes` (member type `Rush`, bounded at `4` or unbounded) and `people`, and a clause on `Rush` under `filament.model.complete/v1` holds `reaches(self, self, trail)`, the checker admits the clause with no refusal and gives it a record whose only population domain is the context domain `rushes`. | Test (TC-1054) |
 | FR-380-AC-18 | When the package bounds `orders` at `4` and `invariant FavLoop using V on M::Person at current { not reaches(self.favourite, self.favourite, trail) }` reads `favourite: Reference<Order>`, the checker gives the clause a record holding the unbounded context domain `people` and the walked domain `orders` as `Population(Some(4))`. | Test (TC-1054) |
 | FR-380-AC-19 | When the clause of FR-380-AC-18 is evaluated over an observation whose `orders` population holds 5 objects, the evaluator refuses `cardinality_out_of_bound`/`above-maximum` naming `4` and `5` (`bound` `[0, 4]`, `collection` `set`, `count` `5`), and over one holding 4 it decides the clause as for an unbounded population. | Test (TC-1054) |

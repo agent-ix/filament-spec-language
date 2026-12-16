@@ -24,7 +24,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, analyze_under, label, package_selection, request_over, Workspace,
+    analyze, analyze_under, decoded_state, label, package_selection, request_over, Workspace,
 };
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit, rpc_unit_with};
 use crate::zone_replay::{replay, reproduced};
@@ -260,6 +260,52 @@ fn time_lock_freedom_proves_and_refutes_over_a_timed_subject() {
     assert_eq!(items[0]["counterexample"]["kind"], "time-lock");
     assert_eq!(items[0]["replay"]["reproduced"], true);
     assert_eq!(run.exit, 10);
+}
+
+/// The timed subject keeps its own anchor and EN-6 proof when another
+/// selected model declares `terminal any`.
+#[trace("FSpec-FR-368-AC-22")]
+#[test]
+fn a_named_time_lock_item_requires_the_model_the_subject_reads() {
+    let ws = Workspace::new("timed-model-anchor");
+    ws.write("unread.json", &crate::counter::document(false));
+    let aliases = format!("model N = \"{}\";\nmodel M =", crate::counter::PACKAGE);
+    let unit =
+        rpc_unit(4, "terminal Unread using v on N any;\n").replacen("model M =", &aliases, 1);
+    let mut models = crate::analyze_cli_support::request_members(None)["models"].clone();
+    models.as_array_mut().expect("models").push(json!({
+        "format": "semantic-ir/2.0.0",
+        "source": {"file": "unread.json", "authority": "test", "identity": "unread-counter",
+            "document": "UnreadCounter", "formal_revision": 1}
+    }));
+    let run = analyze(&request_over(
+        &ws,
+        &unit,
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"models": models, "items": [
+            {"claim": "N", "temporal": {"item_kind": "time-lock-freedom"}},
+            {"claim": "M", "temporal": {"item_kind": "time-lock-freedom"}}
+        ]}),
+    ));
+    let unread = run.item(0);
+    assert_eq!(
+        unread["record"]["diagnostic"]["code"], "invalid_capability",
+        "{unread}"
+    );
+    assert_eq!(
+        unread["record"]["diagnostic"]["cause"], "inapplicable-kind",
+        "{unread}"
+    );
+    assert!(unread["request"].is_null(), "{unread}");
+    let read = run.item(1);
+    assert_eq!(label(&read), "proved", "{read}");
+    assert_eq!(read["record"]["certification"], "certified", "{read}");
+    assert_eq!(
+        read["request"]["claim"]["node"]["package"],
+        crate::timed_world::PACKAGE,
+        "{read}"
+    );
 }
 
 /// FR-626: the derived deadlock-freedom item of the timed subject is decided
@@ -511,6 +557,151 @@ fn direct_package_milliseconds(unit: String) -> String {
         "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n",
         1,
     )
+}
+
+#[trace("FR-626-AC-3")]
+#[test]
+fn a_named_time_lock_item_matches_its_source_route_from_a_handoff() {
+    let reach = "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n";
+    let mut mismatched = Vec::new();
+    for (result, exit, unit, max_states) in [
+        ("proved", 0, rpc_unit(4, reach), None),
+        ("refuted", 10, rpc_unit_with(3, "> 3", ">", reach), None),
+        ("incomplete", 22, rpc_unit(4, reach), Some(2)),
+    ] {
+        let ws = Workspace::new(&format!("timed-derived-handoff-{result}"));
+        let unit = direct_package_milliseconds(unit);
+        let identity = crate::timed_world::PACKAGE;
+        let mut selected =
+            json!({"claim": identity, "temporal": {"item_kind": "time-lock-freedom"}});
+        if let Some(max_states) = max_states {
+            selected["temporal"]["limits"] = json!({"max_states": max_states});
+        }
+        let source_path = request_over(
+            &ws,
+            &unit,
+            &crate::zone_search::rpc_document(),
+            &[rpc_snapshot()],
+            json!({"items": [selected, {"claim": "Reaches"}]}),
+        );
+        let source = analyze(&source_path);
+        let request: Value =
+            serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+                .expect("source request JSON");
+        let (members, _) = package_selection(&ws, &request["request"]);
+        std::fs::remove_file(ws.path("program.fsl")).expect("remove the authored unit");
+        let handoff_sources = format!("{}/sources", crate::analyze_cli_support::HANDOFF);
+        std::fs::remove_dir_all(ws.path(&handoff_sources)).expect("remove the handoff sources");
+        let package = analyze(
+            &ws.write(
+                "package-analyze.json",
+                json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        let source_document = source.document();
+        let package_document = package.document();
+        assert_eq!(source.exit, exit, "{source_document}");
+        let item = source.item(0);
+        assert_eq!(label(&item), result, "{item}");
+        assert_eq!(item["request_index"], 0, "{item}");
+        assert_eq!(
+            item["request"]["claim"]["node"]["package"], identity,
+            "{item}"
+        );
+        assert_eq!(
+            item["request"]["temporal"]["item_kind"], "time-lock-freedom",
+            "{item}"
+        );
+        match result {
+            "proved" => assert_eq!(item["record"]["certification"], "certified", "{item}"),
+            "refuted" => {
+                assert_eq!(item["counterexample"]["kind"], "time-lock", "{item}");
+                assert_eq!(item["replay"]["reproduced"], true, "{item}");
+            }
+            _ => {
+                assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
+                assert!(item["counterexample"].is_null(), "{item}");
+                assert!(item["certificate"].is_null(), "{item}");
+            }
+        }
+        assert_eq!(label(&source.item(1)), "proved", "{source_document}");
+        assert_eq!(label(&package.item(1)), "proved", "{package_document}");
+        if package.exit != source.exit || package_document["items"] != source_document["items"] {
+            mismatched.push(json!({"case": result, "source_exit": source.exit,
+                "package_exit": package.exit, "source": source_document["items"],
+                "package": package_document["items"]}));
+        }
+    }
+    assert!(
+        mismatched.is_empty(),
+        "unequal source and package cases: {}",
+        json!(mismatched)
+    );
+}
+
+#[trace("FR-232-AC-1")]
+#[test]
+fn a_solo_package_time_lock_item_keeps_its_selected_model_and_clock_bound() {
+    let unit = direct_package_milliseconds(rpc_unit(4, "terminal Done using v on M any;\n"));
+    let selected = json!({"claim": crate::timed_world::PACKAGE,
+        "temporal": {"item_kind": "time-lock-freedom", "limits": {"max_clocks": 1}}});
+    let mut two_clocks: Value = serde_json::from_slice(&rpc_snapshot()).expect("snapshot");
+    let objects = two_clocks["populations"][0]["objects"]
+        .as_array_mut()
+        .expect("Call objects");
+    let mut second = objects[0].clone();
+    second["key"] = json!("d");
+    objects.push(second);
+    for (name, snapshot, exit) in [
+        ("one-clock", rpc_snapshot(), 0),
+        (
+            "two-clocks",
+            serde_json::to_vec(&two_clocks).expect("two clocks"),
+            22,
+        ),
+    ] {
+        let ws = Workspace::new(&format!("solo-package-time-lock-{name}"));
+        let source_path = request_over(
+            &ws,
+            &unit,
+            &crate::zone_search::rpc_document(),
+            &[snapshot],
+            json!({"items": [selected.clone()]}),
+        );
+        let source = analyze(&source_path);
+        let request: Value =
+            serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+                .expect("source request JSON");
+        let (members, _) = package_selection(&ws, &request["request"]);
+        std::fs::remove_file(ws.path("program.fsl")).expect("remove the authored unit");
+        std::fs::remove_dir_all(
+            ws.path(&format!("{}/sources", crate::analyze_cli_support::HANDOFF)),
+        )
+        .expect("remove the handoff sources");
+        let package = analyze(
+            &ws.write(
+                "package-analyze.json",
+                json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        let item = source.item(0);
+        assert_eq!(source.exit, exit, "{}", source.document());
+        assert_eq!(item["record"]["backend"], "en-6", "{item}");
+        if exit == 0 {
+            assert_eq!(label(&item), "proved", "{item}");
+            assert_eq!(item["record"]["certification"], "certified", "{item}");
+        } else {
+            assert_eq!(label(&item), "incomplete", "{item}");
+            assert_eq!(item["record"]["cause"]["limit"], "max_clocks", "{item}");
+            assert_eq!(item["record"]["cause"]["value"], 1, "{item}");
+        }
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], json!([item]));
+    }
 }
 
 /// FR-940-AC-39: selecting the same timed package by its handoff directory
@@ -899,11 +1090,50 @@ fn package_timed_guard_parts_do_not_share_the_disjunction_predicate() {
     );
 }
 
-/// FR-940-AC-39: multiple matching resets are identified as postcondition
-/// ambiguity by the package reader.
-#[trace("FR-940-AC-39")]
+fn certified_delayed_send(item: &Value) -> &Value {
+    assert_eq!(label(item), "proved", "{item}");
+    assert_eq!(item["record"]["backend"], "en-6", "{item}");
+    assert_eq!(item["record"]["basis"]["type"], "zone-certified", "{item}");
+    assert_eq!(item["record"]["certification"], "certified", "{item}");
+    assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    assert_eq!(item["certificate"]["checker"], "zone-certificate", "{item}");
+    let paths = item["record"]["evidence"]["paths"]
+        .as_array()
+        .expect("a certified witness has paths");
+    let [path] = paths.as_slice() else {
+        panic!("one witness path: {item}");
+    };
+    let steps = path["path"]["steps"].as_array().expect("concrete steps");
+    let [step] = steps.as_slice() else {
+        panic!("one send reaches the waiting state: {item}");
+    };
+    assert_eq!(
+        step["transition"]["operation"], "ix://test/timed/Call/send",
+        "{item}"
+    );
+    let numerator: Integer = step["delay"]["numerator"]
+        .as_str()
+        .expect("a delay numerator")
+        .parse()
+        .expect("an integer");
+    let denominator: Integer = step["delay"]["denominator"]
+        .as_str()
+        .expect("a delay denominator")
+        .parse()
+        .expect("an integer");
+    let delay = Rational::new(numerator, denominator).expect("an exact delay");
+    assert!(
+        delay >= Rational::from_integer(Integer::from(1_i64)),
+        "the send guard requires at least 1 ms: {item}"
+    );
+    step
+}
+
+/// Multiple postconditions retain the resetting clause and give the same
+/// certified timed witness on the source and package routes.
+#[trace("FR-940-AC-39", "FR-230-AC-54")]
 #[test]
-fn package_timed_reset_ambiguity_names_postconditions() {
+fn package_timed_postconditions_preserve_the_clock_reset() {
     let ws = Workspace::new("timed-package-postcondition-ambiguity");
     let unit = direct_package_milliseconds(rpc_unit(
         4,
@@ -913,7 +1143,12 @@ fn package_timed_reset_ambiguity_names_postconditions() {
         "post Send using v on M::Call::send { self.phase = 1 and self.inflight and not self.late and self.x = 0 ms }",
         "post Send using v on M::Call::send { self.phase = 1 and self.inflight and not self.late and self.x = 0 ms }\n\
          post SendAgain using v on M::Call::send { self.phase = 1 }",
+    )
+    .replace(
+        "pre SendIdle using v on M::Call::send { self.phase = 0 }",
+        "pre SendIdle using v on M::Call::send { self.phase = 0 and self.x >= 1 ms }",
     );
+    assert_eq!(unit.matches("post Send").count(), 2);
     let source_path = request_over(
         &ws,
         &unit,
@@ -921,6 +1156,7 @@ fn package_timed_reset_ambiguity_names_postconditions() {
         &[rpc_snapshot()],
         json!({"items": [{"claim": "Reaches"}]}),
     );
+    let source = analyze(&source_path);
     let source_request: Value =
         serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
             .expect("source request JSON");
@@ -932,30 +1168,51 @@ fn package_timed_reset_ambiguity_names_postconditions() {
             .as_bytes(),
     );
     let package = analyze(&package_path);
-    let document = package.document();
-    assert_eq!(package.exit, 21, "{document}");
+    assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    let item = package.item(0);
+    assert_eq!(item, source.item(0));
+    let step = certified_delayed_send(&item);
+    let post = decoded_state(&step["post_state"]);
+    let clocks = post["clocks"]
+        .as_array()
+        .expect("the timed post-state's clocks");
+    let [clock] = clocks.as_slice() else {
+        panic!("one retained clock: {post}");
+    };
     assert_eq!(
-        document["diagnostics"][0]["cause"],
-        "ambiguous-timed-postcondition"
+        clock["field"],
+        json!({"package": "test/timed", "node": "ix://test/timed/Call/x"})
     );
-    assert_eq!(document["items"], json!([]));
+    assert_eq!(
+        clock["value"],
+        json!({"type": "rational", "numerator": "0", "denominator": "1"})
+    );
 }
 
-/// FR-940-AC-39: a package guard joined to multiple preconditions refuses
-/// with its named typed cause at the command boundary.
-#[trace("FR-940-AC-39")]
+/// Multiple preconditions retain independent lower and upper clock bounds
+/// in the joined guard, and certify the same timed witness on both routes.
+#[trace("FR-940-AC-39", "FR-230-AC-54")]
 #[test]
-fn package_timed_precondition_ambiguity_names_preconditions() {
+fn package_timed_preconditions_conjoin_their_clock_guards() {
     let ws = Workspace::new("timed-package-precondition-ambiguity");
-    let unit = direct_package_milliseconds(rpc_unit(
+    let body = direct_package_milliseconds(crate::analyze_family_support::rpc_body_with(
         4,
+        ">= 1",
+        ">=",
         "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
     ))
     .replace(
         "pre SendIdle using v on M::Call::send { self.phase = 0 }",
-        "pre SendIdle using v on M::Call::send { self.phase = 0 and self.x >= 0 ms }\n\
-         pre SendIdleAgain using v on M::Call::send { self.phase = 0 and self.x >= 1 ms }",
+        "pre SendIdle using v on M::Call::send { self.phase = 0 and self.x >= 1 ms }\n\
+         pre SendIdleAgain using v on M::Call::send { self.phase = 0 and self.x <= 2 ms }",
     );
+    let world = crate::timed_world::world(
+        &crate::zone_search::rpc_document(),
+        crate::zone_search::TIMED,
+        &body,
+    );
+    let unit = String::from_utf8(world.extra.unit.clone()).expect("the authored unit is UTF-8");
     assert_eq!(unit.matches("pre SendIdle").count(), 2);
     let source_path = request_over(
         &ws,
@@ -964,10 +1221,83 @@ fn package_timed_precondition_ambiguity_names_preconditions() {
         &[rpc_snapshot()],
         json!({"items": [{"claim": "Reaches"}]}),
     );
+    let source = analyze(&source_path);
     let source_request: Value =
         serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
             .expect("source request JSON");
-    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let (members, bytes) = package_selection(&ws, &source_request["request"]);
+    let request = world.request();
+    let admitted = fsl_package::admit_checked_package(
+        &bytes,
+        request.packages,
+        fsl_package::V2ReadLimits::fixture(),
+    )
+    .expect("the same compiled package is admitted");
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let identities = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
+    let identities = fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut budget)
+        .expect("the original identity rows join");
+    let equality = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
+    let equality = fsl_package::ReadEqualityRows::read(&equality, &admitted)
+        .expect("the original equality rows join");
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .expect("the original package supply joins");
+    let retained = fsl_eval::simulation::model::PackageModelInput::of(
+        &bare,
+        request.packages,
+        request.limits.normalization,
+    )
+    .expect("the timed input is admitted");
+    let consumer = retained.input();
+    let [model] = consumer.timed_models else {
+        panic!("one retained timed model");
+    };
+    let model_name = model.model().to_owned();
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        fsl_eval::simulation::model::ModelSimulationRequest {
+            input: consumer,
+            ..request
+        },
+    )
+    .expect("the same snapshot and population bind to the package");
+    let timed = TimedSystem::new(&system, &model_name).expect("the carried timed model");
+    let initial = timed.initial().expect("the original initial state");
+    let [initial] = initial.as_slice() else {
+        panic!("one original initial state");
+    };
+    let sends: Vec<_> = timed
+        .guarded_steps(initial.discrete())
+        .expect("the admitted guards expand")
+        .into_iter()
+        .filter(|step| step.operation().contains("ix://test/timed/Call/send"))
+        .collect();
+    assert!(!sends.is_empty(), "the send has genuine successors");
+    let whole = |value: i64| Rational::from_integer(Integer::from(value));
+    for send in &sends {
+        // Composition keeps the first clause as the display owner. Both
+        // clauses' independent bounds remain in the joined part below.
+        assert_eq!(send.guards(), ["SendIdle"]);
+        let [part] = send.parts() else {
+            panic!("one conjunctive guard part: {send:?}");
+        };
+        assert_eq!(part.len(), 2, "both independent constraints: {send:?}");
+        assert!(part.iter().all(|constraint| constraint.place() == 0));
+        let enabled = |value| {
+            part.iter()
+                .all(|constraint| constraint.holds(&[whole(value)][..]))
+        };
+        assert!(!enabled(0), "the first clause excludes an early send");
+        assert!(enabled(1));
+        assert!(enabled(2));
+        assert!(!enabled(3), "the second clause excludes a late send");
+    }
     let package_path = ws.write(
         "package-precondition-ambiguity.json",
         json!({"format": "native-analyze/1", "request": members})
@@ -975,13 +1305,11 @@ fn package_timed_precondition_ambiguity_names_preconditions() {
             .as_bytes(),
     );
     let package = analyze(&package_path);
-    let document = package.document();
-    assert_eq!(package.exit, 21, "{document}");
-    assert_eq!(
-        document["diagnostics"][0]["cause"],
-        "ambiguous-timed-precondition"
-    );
-    assert_eq!(document["items"], json!([]));
+    assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    let item = package.item(0);
+    assert_eq!(item, source.item(0));
+    certified_delayed_send(&item);
 }
 
 /// FR-940-AC-39: timed invariants of a package selection reach state-graph

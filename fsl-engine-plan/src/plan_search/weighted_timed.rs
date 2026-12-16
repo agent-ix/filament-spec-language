@@ -315,7 +315,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 .ok_or_else(|| translated(broken().into()))?;
             let step = self
                 .ops
-                .from_action(action, draw, system)
+                .retain_action_step(action, draw, system)
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
             let position = usize::try_from(self.nodes[parent].depth)
                 .ok()

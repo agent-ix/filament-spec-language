@@ -3,11 +3,11 @@
 //! Original private Frame request inputs shared by clause and facade tests.
 use crate::clause_request_fixture::{
     config_version_invocation_bytes, config_version_request, document_identity_json,
-    document_ref_and_bytes,
 };
 use crate::config_version_fixture::{
     config_version_population_identity, config_version_type, CONFIG_VERSION_PACKAGE_IDENTITY,
 };
+use crate::temporal_fixture::document_ref_and_bytes;
 use filament_exact::Identifier;
 use fsl_replay_clause::spine::clause::{run_clause, ClauseDisposition, ClauseRunReport};
 use fsl_replay_spine::spine::{ClauseRunRequest, ClauseRunSelection, OperationName};
@@ -94,21 +94,23 @@ pub(crate) fn frame_input(
         edit(&mut document);
         document.to_string().into_bytes()
     });
-    let mut request = request_builder(ClauseRunSelection::Frame {
+    let request = request_builder(ClauseRunSelection::Frame {
         operation: operation(operation_name),
         invocation: invocation.clone(),
     });
-    request.snapshots.insert(pre.clone(), pre_bytes);
-    request.snapshots.insert(post.clone(), post_bytes);
-    request
-        .invocations
-        .insert(invocation.clone(), invocation_bytes);
-    FrameInput {
+    let mut input = FrameInput {
         invocation,
         pre,
         post,
         request,
-    }
+    };
+    input.request.snapshots.insert(input.pre.clone(), pre_bytes);
+    input.request.snapshots.insert(input.post.clone(), post_bytes);
+    input
+        .request
+        .invocations
+        .insert(input.invocation.clone(), invocation_bytes);
+    input
 }
 
 /// changed-version: `child.versionNumber` moves from 2 to 3, nothing else

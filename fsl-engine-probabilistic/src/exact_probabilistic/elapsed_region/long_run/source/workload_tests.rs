@@ -330,7 +330,7 @@ fn check_original_shares<'model, S: Scenario<'model>>(
         .unwrap();
     let timed = TimedSystem::new(&system, "M").unwrap();
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()
@@ -509,7 +509,10 @@ fn original_given_workload_completion_keeps_a_positive_mixed_draw_refusal<
     let error = native_source_result(scenario, 0)
         .err()
         .expect("positive B after A has a missing native post");
-    let Error::Product(ProductRefusal::NotMarkov(cause)) = error else {
+    let Error::Product(error) = error else {
+        panic!("the original selected-law refusal must remain typed");
+    };
+    let ProductRefusal::NotMarkov(cause) = *error else {
         panic!("the original selected-law refusal must remain typed");
     };
     assert_eq!(cause.post_states, 0);

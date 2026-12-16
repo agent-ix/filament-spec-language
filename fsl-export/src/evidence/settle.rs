@@ -230,20 +230,6 @@ fn replay_disagreement(
     })
 }
 
-#[cfg(test)]
-mod native_allocation_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-262-AC-14", "FR-1051-AC-42")]
-    fn native_export_replay_allocation_is_not_a_disagreement() {
-        let error = replay_disagreement(Err(fsl_eval::simulation::ExpansionStop::allocation(9191)))
-            .expect_err("physical failure precedes inconclusive evidence");
-        assert!(matches!(error, SettlementError::NativeConstruction { requested: 9191, location: None }));
-    }
-}
-
 /// Settle one TLC run against its admitted configuration and trace.
 #[implements(
     "FR-1022-AC-16",
@@ -742,4 +728,18 @@ fn lean_proof_context<'a>(
         });
     }
     Ok((proof, module.to_owned()))
+}
+
+#[cfg(test)]
+mod native_allocation_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-262-AC-14", "FR-1051-AC-42")]
+    fn native_export_replay_allocation_is_not_a_disagreement() {
+        let error = replay_disagreement(Err(fsl_eval::simulation::ExpansionStop::allocation(9191)))
+            .expect_err("physical failure precedes inconclusive evidence");
+        assert!(matches!(error, SettlementError::NativeConstruction { requested: 9191, location: None }));
+    }
 }

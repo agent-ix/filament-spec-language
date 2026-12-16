@@ -46,6 +46,20 @@ pub fn evaluate_timed_clause<L: TemporalLetters>(
     let mut pending = false;
     for index in activation_positions {
         let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
+        if let Err(stop) = super::letters::enter_position(letters, at, meter) {
+            return match stop {
+                LetterStop::Refused => Err(TemporalRefusal::ConditionRefused { at }),
+                _ => match super::timed::Stop::from(stop) {
+                    super::timed::Stop::Incomplete(original) => {
+                        Ok(TemporalOutcome::Incomplete(original))
+                    }
+                    super::timed::Stop::FamilyIncomplete(original) => {
+                        Ok(TemporalOutcome::FamilyIncomplete(original))
+                    }
+                    super::timed::Stop::Refused(original) => Err(original),
+                },
+            };
+        }
         if guarded {
             match letters.activation(at, meter) {
                 Ok(AtomReading::True) => {}
@@ -59,6 +73,9 @@ pub fn evaluate_timed_clause<L: TemporalLetters>(
                 }
                 Err(LetterStop::Refused) => {
                     return Err(TemporalRefusal::ConditionRefused { at });
+                }
+                Err(LetterStop::PopulationRefused { at, refusal }) => {
+                    return Err(TemporalRefusal::PopulationRefused { at, refusal });
                 }
                 Err(LetterStop::Incomplete(incomplete)) => {
                     return Ok(TemporalOutcome::Incomplete(incomplete));
@@ -95,6 +112,9 @@ pub fn evaluate_timed_clause<L: TemporalLetters>(
                 Err(LetterStop::Refused) => {
                     return Err(TemporalRefusal::ConditionRefused { at });
                 }
+                Err(LetterStop::PopulationRefused { at, refusal }) => {
+                    return Err(TemporalRefusal::PopulationRefused { at, refusal });
+                }
                 Err(LetterStop::Incomplete(incomplete)) => {
                     return Ok(TemporalOutcome::Incomplete(incomplete));
                 }
@@ -119,6 +139,9 @@ pub fn evaluate_timed_clause<L: TemporalLetters>(
         }
         if !clause.captures().is_empty() {
             letters.select_activation(at).map_err(|stop| match stop {
+                LetterStop::PopulationRefused { at, refusal } => {
+                    TemporalRefusal::PopulationRefused { at, refusal }
+                }
                 LetterStop::NativeConstruction(outcome) => {
                     TemporalRefusal::NativeConstruction(outcome)
                 }

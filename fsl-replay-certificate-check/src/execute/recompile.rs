@@ -331,6 +331,7 @@ mod unit {
         reason = "spine inputs plus selected temporal clocks"
     )]
     /// Recompile a single source with its authored clock and execution selections.
+    #[cfg(feature = "test-support")]
     pub fn run_spine_with_temporal_selections_and_execution_points<W: SourceWriter>(
         unit: SpineUnit<'_>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -362,7 +363,7 @@ pub(super) use unit::{compile_unit, UnitInputs};
 #[cfg(feature = "test-support")]
 pub use unit::{run_spine_with_temporal_selections_and_execution_points, SpineUnit};
 #[cfg(not(feature = "test-support"))]
-pub(crate) use unit::{run_spine_with_temporal_selections_and_execution_points, SpineUnit};
+pub(crate) use unit::SpineUnit;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -736,7 +737,7 @@ fn locate_dependency_clock_refusal(
             || region
                 .as_ref()
                 .is_some_and(|region| !package.is_program_source(region.source()));
-        let (cause, clock) = fsl_package_base::internal::clock_selection_refusal_fields(&selection);
+        let (cause, clock) = fsl_package_base::internal::clock_selection_refusal_fields(selection);
         let unused_dependency_row =
             *cause == fsl_package_base::ClockSelectionCause::UnusedClockSelection;
         (dependency_locus || unused_dependency_row)
@@ -1075,7 +1076,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
         .iter()
         .map(|request| {
             parse_calls.record_source_parse();
-            spine::parse_for_continuation(request, limits.source, &cancel)
+            spine::parse_for_continuation(request, limits.source, cancel)
                 .map(|parsed| parsed.into_value())
                 .map_err(&refusal)
         })
@@ -1086,7 +1087,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
             pointer: None,
         }
     })?;
-    let models = spine::select_units(&admitted, packages, limits.model, limits.source, &cancel)
+    let models = spine::select_units(&admitted, packages, limits.model, limits.source, cancel)
         .map_err(&refusal)?
         .into_value();
     let check_selections: Vec<_> = match clocks {
@@ -1115,7 +1116,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
                 &models,
                 dependencies,
                 limits,
-                &cancel,
+                cancel,
             )
         },
         spine::CheckControls {
@@ -1150,7 +1151,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
         &checked,
         &package_selections,
         limits.package,
-        &cancel,
+        cancel,
     )
     .map_err(&refusal)?
     .into_value();

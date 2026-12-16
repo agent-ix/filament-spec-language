@@ -13,7 +13,11 @@ use ix_trace_rs::implements;
 
 use crate::plan_source::{PlanOperations, PlanPrefix};
 
-use super::{zero, MonitorStep, ObjectiveKind, PlanLengths, PlanSearchError, ReportedPlan};
+use super::{
+    zero, MonitorStep, NativeReplayResult, ObjectiveKind, PlanLengths, PlanSearchError, ReportedPlan,
+};
+
+type SelectedStep<S, E> = Result<Option<(S, ModelSimState)>, PlanSearchError<E>>;
 
 /// The operation name `step` invokes, read from the system's operations.
 pub fn operation_name<'s>(system: &'s ModelSystem<'_>, step: &ModelTransition) -> Option<&'s str> {
@@ -137,6 +141,14 @@ pub fn replay<R, O: PlanOperations<R>>(
                     .unwrap_or_else(|| ops.invocation(step).operation().to_owned()),
             });
         };
+        if ops.delay(&prepared) != ops.delay(step) {
+            return Err(PlanSearchError::ReplayFailed {
+                step: index,
+                operation: operation_name(system, ops.invocation(step))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| ops.invocation(step).operation().to_owned()),
+            });
+        }
         validated_steps.push(prepared);
     }
     for state in &plan.states {
@@ -285,7 +297,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
             let first = action_sets.first().ok_or_else(failed)?;
             let draw = first.draws.first().ok_or_else(failed)?;
             let candidate = ops
-                .from_action(first, draw, system)
+                .retain_action_step(first, draw, system)
                 .map_err(PlanSearchError::rule_stopped)?;
             let delay = fsl_eval::automaton::copy_policy_delay(
                 system,
@@ -333,7 +345,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                 .ok_or_else(rejected)?;
             let draw = action.draws.first().ok_or_else(rejected)?;
             let candidate = ops
-                .from_action(&action, draw, system)
+                .retain_action_step(&action, draw, system)
                 .map_err(PlanSearchError::rule_stopped)?;
             let reached =
                 distribution::advance_scenarios(system, ops, &scenarios, scheduled, &cancel)
@@ -497,7 +509,7 @@ pub fn substitute<R, O: PlanOperations<R>>(
     operations: &[String],
     lengths: PlanLengths,
     kind: ObjectiveKind,
-) -> Result<(ReportedPlan<O::Step>, Rational), PlanSearchError<O::Stop>> {
+) -> NativeReplayResult<O::Step, O::Stop> {
     let Some(start) = system
         .try_initial()
         .map_err(PlanSearchError::expansion)?
@@ -534,7 +546,7 @@ pub fn substitute<R, O: PlanOperations<R>>(
                 .into_iter()
                 .filter(|(step, _)| operation_name(system, step) == Some(name.as_str()))
                 .map(|(step, state)| {
-                    let step = ops.from_transition(step);
+                    let step = ops.wrap_transition(step);
                     Ok((ops.step_key(rules, &step)?, step, state))
                 })
                 .collect::<Result<_, O::Stop>>()
@@ -571,7 +583,7 @@ fn selected_outcome<R, O: PlanOperations<R>>(
     timed_guards: Option<&[(filament_exact::EffectiveId, String, String)]>,
     mut invocation: impl FnMut(&ModelTransition) -> bool,
     mut outcome: impl FnMut(Option<u64>, &ModelSimState) -> Result<bool, PlanSearchError<O::Stop>>,
-) -> Result<Option<(O::Step, ModelSimState)>, PlanSearchError<O::Stop>> {
+) -> SelectedStep<O::Step, O::Stop> {
     use fsl_eval::simulation::model::{
         ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
@@ -593,7 +605,7 @@ fn selected_outcome<R, O: PlanOperations<R>>(
             outcome: ordinal,
         } => match outcome(ordinal, state) {
             Ok(true) => {
-                match ops.from_native(transition.clone(), ordinal, receiver, arguments, system) {
+                match ops.retain_native_step(transition.clone(), ordinal, receiver, arguments, system) {
                     Ok(step) => selected = Some((step, state.clone())),
                     Err(stop) => failure = Some(PlanSearchError::rule_stopped(stop)),
                 }

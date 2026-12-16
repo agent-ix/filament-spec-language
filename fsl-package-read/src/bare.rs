@@ -200,7 +200,7 @@ impl<'p> BarePackage<'p> {
     /// is this package's or an attached library's, before anything is joined;
     /// otherwise the original native join denial, without a partially joined
     /// view.
-    #[implements("FR-531-AC-61")]
+    #[implements("FR-531-AC-61", "FR-1051-AC-43")]
     pub fn with_dependency_artifacts(
         mut self,
         artifacts: &'p [crate::DependencyArtifact],
@@ -221,14 +221,15 @@ impl<'p> BarePackage<'p> {
             });
         }
         for artifact in artifacts {
-            self.dependency_views
-                .push(Self::new(&artifact.package).with_supply(
-                    BareSupply {
-                        identities: &artifact.identities,
-                        equality: Some(&artifact.equality),
-                    },
-                    budget,
-                )?);
+            let mut view = Self::new(&artifact.package);
+            view.canonical_bytes = artifact.admitted_bytes();
+            self.dependency_views.push(view.with_supply(
+                BareSupply {
+                    identities: &artifact.identities,
+                    equality: Some(&artifact.equality),
+                },
+                budget,
+            )?);
         }
         Ok(self)
     }
@@ -512,9 +513,9 @@ impl<'p> BarePackage<'p> {
     /// `ExhaustedStorage` for identity/type projection, or its `WorkLimit` or
     /// `StorageLimit` for equality admission. No package is returned when
     /// `budget` runs out; the denial is never an unknown witness, a fault or
-    /// an empty identity set. Resource denials carry a
-    /// [`fsl_package_base::NativeJoinFailure::Limit`] diagnostic with the original owner
-    /// error, caller-configured ceiling, setting and cumulative attempted charge.
+    /// an empty identity set. Resource denials retain the original owner
+    /// error and expose the caller-configured ceiling, setting and cumulative
+    /// attempted charge through [`fsl_package_base::NativeJoinFailure::limit`].
     pub fn with_supply(
         mut self,
         supply: BareSupply<'p>,

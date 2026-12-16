@@ -73,7 +73,7 @@ fn port(node: ProtocolNodeId, port: Port) -> PortRef {
 }
 
 fn edges(graph: &SourceCheckedGraph) -> &[CausalEdge] {
-    &graph
+    graph
         .checked()
         .protocol("Flow")
         .expect("the checked protocol")
@@ -188,7 +188,7 @@ fn three_nested_levels_check_with_their_paths() {
         (&["Outer", "west", "West"][..], ProtocolNodeKind::Attempt),
     ] {
         let control =
-            at_path(&tree, path).unwrap_or_else(|| panic!("a node at {path:?}: {tree:?}"));
+            at_path(tree, path).unwrap_or_else(|| panic!("a node at {path:?}: {tree:?}"));
         assert_eq!(control.kind(), kind, "{path:?}");
     }
     let root = tree.root().expect("the root");

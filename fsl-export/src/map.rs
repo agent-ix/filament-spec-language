@@ -8,7 +8,7 @@
 
 use crate::lower;
 use crate::EffectiveLimits;
-use crate::{Disposition, Mapped, Record, Unlowered};
+use crate::{mangle, module_name, Disposition, Mapped, Record, Unlowered};
 use crate::{ExportError, MapSelection, Result, Target};
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment,
@@ -161,31 +161,6 @@ pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
         });
     }
     Ok(clauses)
-}
-
-/// FSpec FR-814's injective mangling of one authored name under `prefix`:
-/// `_` becomes `__`, `::` becomes `_N_`, any other scalar outside ASCII
-/// letters and digits becomes `_uXX_` (uppercase hexadecimal).
-pub(crate) fn mangle(prefix: &str, name: &str) -> String {
-    let mut out = String::from(prefix);
-    let mut chars = name.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '_' => out.push_str("__"),
-            ':' if chars.peek() == Some(&':') => {
-                chars.next();
-                out.push_str("_N_");
-            }
-            c if c.is_ascii_alphanumeric() => out.push(c),
-            c => out.push_str(&format!("_u{:X}_", u32::from(c))),
-        }
-    }
-    out
-}
-
-/// The module name of a package identity.
-pub(crate) fn module_name(identity: &str) -> String {
-    mangle("M_", identity)
 }
 
 fn internal(reason: &str) -> ExportError {
@@ -1219,6 +1194,10 @@ fn validate_protocol_bindings(
     Ok(())
 }
 
+fn pointer_token(value: &str) -> String {
+    value.replace('~', "~0").replace('/', "~1")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1235,6 +1214,11 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+        let population_carrier = serde_json::from_str(include_str!(
+            "../../tests/fixtures/guard-families-base-bound-carrier-patch.json"
+        ))
+        .unwrap();
+        fsl_package::test_support::apply_json_patch(&mut wire, &population_carrier).unwrap();
         let patch: Value = serde_json::from_str(include_str!(
             "../../tests/fixtures/guard-families-selected-subject-patch.json"
         ))
@@ -1521,8 +1505,4 @@ mod tests {
             .expect("the small-stack thread finishes");
         assert_eq!(found, Some(node("Target")));
     }
-}
-
-fn pointer_token(value: &str) -> String {
-    value.replace('~', "~0").replace('/', "~1")
 }

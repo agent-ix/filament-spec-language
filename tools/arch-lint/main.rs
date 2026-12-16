@@ -40,7 +40,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
+    rc::Rc,
 };
 
 use error::{Code, Error, Result};
@@ -1036,7 +1036,7 @@ fn run_guards_to<W: Write>(
     let shared_index = arch_lint::workspace::build_index(PathBuf::from(&fsl).as_path())?;
     execute_guard_commands(&commands, output, |command| {
         let arguments = command.args.iter().map(OsString::from).collect::<Vec<_>>();
-        arch_lint::workspace::with_index(Arc::clone(&shared_index), || run(&arguments))
+        arch_lint::workspace::with_index(Rc::clone(&shared_index), || run(&arguments))
     })
 }
 

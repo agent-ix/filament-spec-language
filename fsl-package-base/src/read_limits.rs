@@ -2,7 +2,9 @@
 //! Shared read and emission limits.
 
 use filament_contract_model::CheckedPackageReadLimits;
-use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
+use fsl_foundation::{
+    diagnostic::LimitExceeded, Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES,
+};
 use ix_trace_rs::implements;
 
 /// Every ceiling of one `read_checked_package_v2` call (see the module
@@ -107,6 +109,19 @@ impl NativeJoinLimits {
         budget: &filament_contract_model::NativeJoinBudget,
     ) -> Option<crate::NativeJoinLimitError> {
         let native = native.into();
+        let limit = self.project_refusal(&native, budget)?;
+        Some(crate::NativeJoinLimitError { native, limit })
+    }
+
+    /// Derive the stage diagnostic from the original native budget and owner.
+    #[implements("FR-531-AC-30")]
+    pub(crate) fn project_refusal(
+        self,
+        native: &crate::NativeJoinFailure,
+        budget: &filament_contract_model::NativeJoinBudget,
+    ) -> Option<LimitExceeded> {
+        use crate::NativeJoinCause;
+
         let setting = native.setting()?;
         let unpaid = budget.first_unpaid()?;
         let (bound, consumed) = match unpaid.kind {
@@ -118,19 +133,15 @@ impl NativeJoinLimits {
             }
         };
         let bound = match native.native() {
-            crate::NativeJoinFailure::Projection(error) => error.configured_bound.unwrap_or(bound),
-            crate::NativeJoinFailure::Rows(error) => error.configured_bound().unwrap_or(bound),
-            crate::NativeJoinFailure::Equality(_)
-            | crate::NativeJoinFailure::Limit(_)
-            | crate::NativeJoinFailure::SourceEnum(_)
-            | crate::NativeJoinFailure::UnitDefinitions { .. }
-            | crate::NativeJoinFailure::PopulationCatalog { .. } => bound,
+            NativeJoinCause::Projection(error) => error.configured_bound.unwrap_or(bound),
+            NativeJoinCause::Rows(error) => error.configured_bound().unwrap_or(bound),
+            NativeJoinCause::Equality(_)
+            | NativeJoinCause::SourceEnum(_)
+            | NativeJoinCause::UnitDefinitions { .. }
+            | NativeJoinCause::PopulationCatalog { .. } => bound,
         };
         let actual = u128::from(consumed).saturating_add(unpaid.amount);
-        Some(crate::NativeJoinLimitError {
-            native,
-            limit: fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual),
-        })
+        Some(LimitExceeded::new(setting, bound, actual))
     }
 
     /// Limits of `work` steps and `storage` units.

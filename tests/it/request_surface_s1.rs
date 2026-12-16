@@ -999,7 +999,17 @@ fn version_emits_the_build_inventory_and_kind_selects_one_list() {
         .map(|id| id.as_str().to_owned())
         .collect();
     assert_eq!(document["features"], json!(features));
+    for feature in ["V1-SRC-016", "V1-TYPE-032", "V1-TOOL-011"] {
+        assert!(document["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(feature)));
+    }
     assert_eq!(version_bytes("json", None), bytes);
+
+    let selected_features: Value = serde_json::from_slice(&version_bytes("json", Some("features")))
+        .expect("one selected features document");
+    assert_eq!(selected_features["features"], document["features"]);
 
     let selected: Value =
         serde_json::from_slice(&version_bytes("json", Some("profiles"))).expect("one document");

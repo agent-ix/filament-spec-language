@@ -31,9 +31,10 @@ pub use probabilistic::{
     claim_predicates, ClaimFacts, ClaimPredicateFacts, ClockPartFacts, ProbabilisticModelFacts,
 };
 pub use protocol::ProtocolFacts;
+pub(crate) use refinement::StepFacts;
 pub use refinement::{
-    admit_universes, admitted_population_type, is_step_for_step, refinement_rows, RefinementFacts,
-    RowFacts, StepFacts,
+    admit_universes, admitted_population_type, history_row_order_key, is_step_for_step,
+    refinement_rows, RefinementFacts, RowFacts,
 };
 pub use state_graph::StateGraphClaimFacts;
 pub use task_set::TaskSetFacts;

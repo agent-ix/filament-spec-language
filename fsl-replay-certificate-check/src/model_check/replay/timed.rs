@@ -34,6 +34,7 @@ use super::{
     HintState, ItemReads, LetterRead, ModelTraceRefusal, ModelTraceObservation, ModelTraceValue,
     Position, StrongFairnessHint, UndefinedLetter,
 };
+use crate::certificate::subject::TimedReplay;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
@@ -56,6 +57,42 @@ pub(super) fn timed_subject<'s, 'a>(
 ) -> Result<TimedSystem<'s, 'a>, ReplayRefusal> {
     TimedSystem::with_max_clocks(system, model, max_clocks)
         .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))
+}
+
+/// Rebuild the timed subject under the authenticated typed target's package.
+#[implements("FR-1051-AC-43")]
+pub(super) fn timed_subject_in_package<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    model: &str,
+    package: &str,
+    max_clocks: std::num::NonZeroU64,
+) -> Result<TimedSystem<'s, 'a>, ReplayRefusal> {
+    TimedSystem::in_package_with_max_clocks(system, model, package, max_clocks)
+        .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))
+}
+
+pub(super) fn settle_package_time_lock(
+    system: &ModelSystem<'_>,
+    package: &str,
+    reading: &TimedReplay,
+    payload: &TemporalCounterexample,
+    cancel: &filament_exact::Cancel,
+) -> Result<(ModelTraceObservation, Vec<StrongFairnessHint>), ReplayRefusal> {
+    let input = system.input();
+    if input.timed_model_in(&reading.model, package).is_none()
+        && input.timed_model(&reading.model).is_some()
+    {
+        return Err(ReplayRefusal::Request(
+            crate::request::ReplayRequestRefusal::AdmissionMismatch,
+        ));
+    }
+    settle(
+        &timed_subject_in_package(system, &reading.model, package, reading.max_clocks)?,
+        payload,
+        None,
+        &reading.exploration,
+        cancel,
+    )
 }
 
 /// One replayed timed position: the timed state, its time stamp, its
@@ -706,7 +743,7 @@ fn timed_formula(
                 ModelTraceObservation::FamilyIncompleteShared(cause)
             }
             Ok(_) => no_value(),
-            Err(refusal @ TemporalRefusal::NativeConstruction(_)) => {
+            Err(refusal @ (TemporalRefusal::NativeConstruction(_) | TemporalRefusal::PopulationRefused { .. })) => {
                 return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
             }
             Err(TemporalRefusal::Fault(_)) => return Err(fault("temporal-evaluation")),
@@ -762,8 +799,8 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
                 cause: undefined.cause,
             })))
         }
-        Err(refusal @ TemporalRefusal::NativeConstruction(_)) => {
-            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
+        Err(refusal @ (TemporalRefusal::NativeConstruction(_) | TemporalRefusal::PopulationRefused { .. })) => {
+            Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(

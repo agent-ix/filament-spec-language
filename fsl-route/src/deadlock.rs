@@ -303,6 +303,7 @@ impl ProtocolReading {
 impl SubjectReading {
     /// The reading of a subject over `package` that reads the
     /// `model_selections` rows whose identities `reads` holds for.
+    #[implements("FR-480-AC-22")]
     pub fn read(package: &SourceCheckedGraph, reads: impl Fn(&str) -> bool) -> Self {
         let own = |model: &str| {
             package
@@ -322,7 +323,7 @@ impl SubjectReading {
             timed: package
                 .time_sources()
                 .iter()
-                .any(|source| own(&source.model)),
+                .any(|source| reads(source.model_node.package())),
             terminals: package.checked().terminal_keys(),
             protocol: None,
         }

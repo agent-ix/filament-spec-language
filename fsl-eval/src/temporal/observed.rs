@@ -1033,6 +1033,34 @@ impl ObservedLetters<'_> {
 }
 
 impl TemporalLetters for ObservedLetters<'_> {
+    #[implements("FSpec-FR-370-AC-23")]
+    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+        // The tape caches only letters that already passed admission. Silent
+        // extension positions carry no live observation.
+        if self.is_silent(position) || self.taped(position).is_some() {
+            return Ok(());
+        }
+        let slot = || represented_slot(self.trace, position.index());
+        let objects = match self.positions {
+            ObservedPositions::Objects { environments, .. } => slot().and_then(|slot| environments.get(slot)),
+            ObservedPositions::ObjectTape { tape, from, .. } => slot()
+                .and_then(|slot| u64::try_from(slot).ok()?.checked_add(from))
+                .and_then(|slot| match tape.entry(slot) {
+                    Some(TapeEntry::Object(environment)) => Some(&**environment),
+                    _ => None,
+                }),
+            ObservedPositions::Samples(_) | ObservedPositions::Tape(_) => return Ok(()),
+        }
+        .ok_or_else(|| InternalFault::new("temporal.observed", "position-has-an-environment"))?;
+        let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+            self.clause.identity().clone(), self.clause.claim().clone(),
+        );
+        check_position_population(
+            self.package, self.clause.clause(), self.clause.identity(),
+            Some(&claim), objects, position, &mut self.stopped,
+        )
+    }
+
     #[deny(clippy::wildcard_enum_match_arm)]
     fn atom(
         &mut self,
@@ -1950,6 +1978,38 @@ fn package_reading(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
+fn check_position_population(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+    objects: &ObjectEnvironment,
+    position: TemporalPosition,
+    stopped: &mut Option<HoldsStop>,
+) -> Result<(), LetterStop> {
+    if let Some(refusal) = evaluator.temporal_population_refusal(clause, key, claim, &|_, population| {
+        objects.population_size_by_declaration(population)
+    })? {
+        *stopped = Some(HoldsStop::Refused {
+            at: position,
+            evaluation: population_refusal_evaluation(refusal.clone()),
+        });
+        return Err(LetterStop::PopulationRefused { at: position, refusal });
+    }
+    Ok(())
+}
+
+pub(crate) fn population_refusal_evaluation(refusal: filament_exact::Refusal) -> Evaluation {
+    Evaluation {
+        outcome: FamilyOutcome::Evaluated(Outcome::Refused(refusal)),
+        location: None,
+        losses: Vec::new(),
+        frame_depth: 0,
+        peak_live_occurrences: 0,
+    }
+}
+
 struct PackageLetters<'a> {
     aggregates: Option<(
         &'a BTreeMap<usize, filament_checked::model::temporal::CheckedAggregate>,
@@ -2285,6 +2345,20 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
 }
 
 impl TemporalLetters for PackageLetters<'_> {
+    #[implements("FSpec-FR-370-AC-23")]
+    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+        let PackagePositions::Objects { environments, .. } = self.positions else {
+            return Ok(());
+        };
+        let objects = represented_slot(self.trace, position.index())
+            .and_then(|slot| environments.get(slot))
+            .ok_or_else(|| InternalFault::new("temporal.observed", "position-has-an-environment"))?;
+        check_position_population(
+            self.evaluator, self.clause, self.key, self.context.map(|context| context.claim),
+            objects, position, &mut self.stopped,
+        )
+    }
+
     #[implements("FR-531-AC-76")]
     fn atom(
         &mut self,
@@ -2644,6 +2718,13 @@ struct PackageWindowLetters<'a> {
 }
 
 impl TemporalLetters for PackageWindowLetters<'_> {
+    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+        if self.valuations.silent_from.is_some_and(|first| position.index() >= first) {
+            return Ok(());
+        }
+        self.inner.begin_position(position)
+    }
+
     #[implements("FR-531-AC-78")]
     fn valuation_with_window_visits(
         &mut self,
@@ -3073,6 +3154,12 @@ pub fn letters_valuation<L: TemporalLetters>(
     for index in 0..unrolled {
         let position = TemporalPosition::new(index);
         if index < len {
+            super::letters::enter_position(letters, position, meter).map_err(|stop| match stop {
+                LetterStop::PopulationRefused { at, refusal } => {
+                    ValuationStop::Refused(TemporalRefusal::PopulationRefused { at, refusal })
+                }
+                other => ValuationStop::Letter(other),
+            })?;
             let row = atoms
                 .iter()
                 .map(|atom| letters.atom(*atom, position, meter))
@@ -3202,6 +3289,7 @@ pub fn read_anchor_letter(
                 Err(LetterStop::Encoding(_)) => return Ok(None),
                 Err(
                     LetterStop::FamilyIncomplete(_)
+                    | LetterStop::PopulationRefused { .. }
                     | LetterStop::WindowLimit(_)
                     | LetterStop::Window(_)
                     | LetterStop::Fault(_)

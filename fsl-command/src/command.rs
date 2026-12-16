@@ -1383,7 +1383,7 @@ pub enum RunCause {
     /// an item is analyzed over, has no admitted emission, so the document's
     /// node ids cannot be held. The run stops with the limit or the reader's
     /// own category and writes no document, never an internal failure.
-    #[error("the result's node identities could not be retained ({})", .0.code())]
+    #[error("{}", analyze::emission_message(.0))]
     AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable),
     /// FR-644: a monitor run faulted.
     #[error("the monitor run faulted")]

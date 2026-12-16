@@ -1014,10 +1014,7 @@ fn other_backend_results_settle_the_record_and_the_half() {
         StepRecordVerdict::of_backend(TerminalValue::Failed),
         Some(StepRecordVerdict::Other(OtherBackendResult::Failed))
     ));
-    assert!(matches!(
-        StepRecordVerdict::of_backend(TerminalValue::Tested),
-        None
-    ));
+    assert!(StepRecordVerdict::of_backend(TerminalValue::Tested).is_none());
 }
 
 /// SR-1788001 FND-001 (TC-893): a certificate whose every proof is the

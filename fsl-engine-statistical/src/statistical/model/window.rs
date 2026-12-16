@@ -1307,12 +1307,9 @@ mod idle_tail_tests {
 
     use filament_exact::CancelCause;
     use filament_semantic_value::bound::TimedInterval;
-    use fsl_foundation::source::Span;
     use ix_trace_rs::trace;
 
     use super::*;
-
-    const SPAN: Span = Span { start: 0, end: 0 };
 
     /// The recursive state read [`IdleState::value`] replaces, kept as its
     /// oracle.
@@ -1328,7 +1325,7 @@ mod idle_tail_tests {
         };
         let value = match node {
             FormulaNode::Constant(value) => *value,
-            FormulaNode::Holds { .. } => match (idle.holds)(id)? {
+            FormulaNode::Holds => match (idle.holds)(id)? {
                 Some(value) => value,
                 None => return Ok(None),
             },
@@ -1365,7 +1362,7 @@ mod idle_tail_tests {
                 };
                 !left || right
             }
-            FormulaNode::Aggregate { .. }
+            FormulaNode::Aggregate
             | FormulaNode::Unary { .. }
             | FormulaNode::Binary { .. } => return Ok(None),
         };
@@ -1386,7 +1383,7 @@ mod idle_tail_tests {
             return Err(broken());
         };
         match node {
-            FormulaNode::Constant(_) | FormulaNode::Holds { .. } => Ok(true),
+            FormulaNode::Constant(_) | FormulaNode::Holds => Ok(true),
             FormulaNode::Not(operand) => invariant_recursive(idle, *operand, saw_temporal),
             FormulaNode::And(left, right)
             | FormulaNode::Or(left, right)
@@ -1411,7 +1408,7 @@ mod idle_tail_tests {
                     _ => !tail,
                 })
             }
-            FormulaNode::Aggregate { .. }
+            FormulaNode::Aggregate
             | FormulaNode::Unary { .. }
             | FormulaNode::Binary { .. } => Ok(false),
         }

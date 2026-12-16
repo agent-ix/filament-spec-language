@@ -2,41 +2,18 @@
 //! Private composite request inputs shared by replay and wire integration tests.
 #![cfg(test)]
 
-use crate::composition_fixture::{compose, ComposedUnit};
-use crate::replay_execution::{
-    declaration_key, name, parameter, request, spine, typed_input, AUTHORITY, IDENTITY,
-    MODEL_PROFILE, PROFILE,
-};
+use crate::composition_fixture::compose;
+use crate::replay_execution::{AUTHORITY, IDENTITY, MODEL_PROFILE};
 use crate::replay_jobs::replay;
-use filament_exact::{Integer, NodeKey, ValueType};
+use filament_exact::ValueType;
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::result::ReplayResult;
-use fsl_replay_base::result::ReplaySource;
-use fsl_replay_base::witness::{Witness, WitnessValue};
+use fsl_replay_base::witness::Witness;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
-use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_spine::spine::SpineLimits;
-/// A compiled unit under test.
-pub(crate) struct Fixture {
-    pub(crate) source: String,
-    pub(crate) compiled: ComposedUnit,
-    /// Documents beyond the source: the model package.
-    pub(crate) provision: Vec<Vec<u8>>,
-}
 
-pub(crate) fn fixture(body: &str) -> Fixture {
-    let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{body}");
-    let compiled = spine(
-        &source,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-    );
-    Fixture {
-        source,
-        compiled,
-        provision: Vec::new(),
-    }
-}
+include!("replay_composite_input.rs");
 
 /// A fixture compiled under the raised S1 and S3 limits a very large source
 /// needs, as the proving run would have run it.
@@ -97,10 +74,6 @@ pub(crate) fn model_fixture(body: &str) -> Fixture {
 }
 
 impl Fixture {
-    pub(crate) fn parameter(&self, function: &str) -> NodeKey {
-        parameter(&self.compiled, function, 0)
-    }
-
     /// The declared type of `function`'s one parameter.
     pub(crate) fn declared(&self, function: &str) -> ValueType {
         let graph = self.compiled.package.checker_record();
@@ -140,21 +113,6 @@ impl Fixture {
         node.key().clone()
     }
 
-    pub(crate) fn request(&self, function: &str, source: ReplaySource) -> ReplayRequestWire {
-        let mut wire = request(
-            self.source.as_bytes(),
-            &self.compiled,
-            name(&[function]),
-            source,
-        );
-        wire.documents.extend(self.provision.iter().cloned());
-        wire
-    }
-
-    pub(crate) fn input(&self, function: &str, value: WitnessValue) -> ReplayRequestWire {
-        self.request(function, typed_input(self.parameter(function), value))
-    }
-
     pub(crate) fn witness(&self, function: &str, value: &WitnessValue) -> ReplayRequestWire {
         let parameter = self.parameter(function);
         let text = value.to_value_text().unwrap();
@@ -179,8 +137,4 @@ impl Fixture {
             replay(self.input(function, value), ReplayLimits::default()),
         ]
     }
-}
-
-pub(crate) fn int(value: i64) -> WitnessValue {
-    WitnessValue::ExactInteger(Integer::from(value))
 }

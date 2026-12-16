@@ -109,10 +109,8 @@ use ix_trace_rs::implements;
 use crate::engine_kernel::admission_refusal::admission_refusal;
 #[cfg(feature = "test-support")]
 pub use crate::engine_kernel::claim_identity::claim_identity;
-pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
-    acquire_clock_selections, clock_selections, read_package, request_and_envelope,
-    request_and_envelope_model_subject, trace_replay_data, ReplayShape, WireParts,
+    acquire_clock_selections, trace_replay_data, ReplayShape,
 };
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
@@ -151,7 +149,7 @@ pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
 pub(crate) use items::admission;
 pub(crate) use items::model_settlement_refusal;
 #[cfg(feature = "test-support")]
-pub use items::settle_protocol_item_retaining_native;
+pub use items::{settle_protocol_item_retaining_native, ProtocolSettlementInputs};
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
@@ -2477,6 +2475,9 @@ pub enum AnalyzeRefusal {
     /// own code, cause and pointer, never an internal failure.
     #[error("the package the run compiled is not admitted: {}", .0.label())]
     Package(fsl_package::PackageAdmissionRefusal),
+    /// The original package process validation stopped before exchange.
+    #[error(transparent)]
+    HybridProcessPreparation(Box<fsl_package::input_preparation::InputPreparationFailure>),
     /// The host refused memory the package reader had admitted; this says
     /// nothing about the package.
     #[error(
@@ -2965,6 +2966,13 @@ impl AnalyzeRefusal {
                 OutcomeDocument::new(operation, Some(OutcomeStage::S4), refusal.code.category())
                     .with_diagnostics(vec![diagnostic])
             }
+            Self::HybridProcessPreparation(failure) => {
+                let (code, cause) = failure.catalog();
+                OutcomeDocument::new(operation, Some(OutcomeStage::S4), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        cause, code.as_str(), None, failure.to_string(),
+                    )])
+            }
             Self::HostAllocationFailed(_failure) => {
                 OutcomeDocument::new(operation, Some(OutcomeStage::S4), Category::InternalFailure)
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
@@ -3048,9 +3056,11 @@ impl AnalyzeOutcome {
             details.entry(detail.request_index).or_insert(detail);
         }
         analyze_document_routed_with_precomputed(
-            &mut self.records,
-            &self.counterexamples,
-            &std::collections::BTreeMap::new(),
+            RoutedRecordViews {
+                records: &mut self.records,
+                counterexamples: &self.counterexamples,
+                routes: &std::collections::BTreeMap::new(),
+            },
             &mut self.precomputed_outcomes,
             conformance,
             &self.shared_recording_outputs,
@@ -3114,9 +3124,11 @@ pub fn analyze_document_routed(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     analyze_document_routed_with_conformance(
-        records,
-        counterexamples,
-        routes,
+        RoutedRecordViews {
+            records,
+            counterexamples,
+            routes,
+        },
         std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
@@ -3125,13 +3137,17 @@ pub fn analyze_document_routed(
     )
 }
 
+struct RoutedRecordViews<'records, 'counterexamples, 'routes> {
+    records: &'records mut [TerminalRecord],
+    counterexamples: &'counterexamples [ItemCounterexample],
+    routes: &'routes std::collections::BTreeMap<RequestIndex, ItemRoute>,
+}
+
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
 #[implements("FR-621-AC-11")]
 fn analyze_document_routed_with_conformance<'a>(
-    records: &mut [TerminalRecord],
-    counterexamples: &[ItemCounterexample],
-    routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    views: RoutedRecordViews<'_, '_, '_>,
     conformance: std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::ProtocolConformanceOutput,
@@ -3145,9 +3161,7 @@ fn analyze_document_routed_with_conformance<'a>(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     analyze_document_routed_with_precomputed(
-        records,
-        counterexamples,
-        routes,
+        views,
         &mut std::collections::BTreeMap::new(),
         conformance,
         shared_recording_outputs,
@@ -3159,9 +3173,7 @@ fn analyze_document_routed_with_conformance<'a>(
 
 #[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
 fn analyze_document_routed_with_precomputed<'a>(
-    records: &mut [TerminalRecord],
-    counterexamples: &[ItemCounterexample],
-    routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    views: RoutedRecordViews<'_, '_, '_>,
     precomputed_outcomes: &mut std::collections::BTreeMap<
         RequestIndex,
         Result<OutcomeItem, OutcomeItemError>,
@@ -3178,6 +3190,11 @@ fn analyze_document_routed_with_precomputed<'a>(
     mut detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
+    let RoutedRecordViews {
+        records,
+        counterexamples,
+        routes,
+    } = views;
     // A loop, not an iterator chain: each adapter adds a frame holding a whole
     // item, which the 512 KiB stack cannot hold.
     let mut items = Vec::with_capacity(records.len());
@@ -3925,7 +3942,7 @@ pub(crate) enum Refusal {
     },
     /// A graph replay allocation diagnostic and its original failing native instance.
     NativeGraphAllocation {
-        original: fsl_replay::StateGraphInstanceOutcome,
+        _original: fsl_replay::StateGraphInstanceOutcome,
         record: Box<fsl_semantics::model::observation::AdmissionRecord>,
     },
     /// Original physical allocation evidence, with its producer-owned point when available.
@@ -4734,6 +4751,114 @@ impl<Record> AnalyzeRecord<Record> {
         match &self.settlement {
             AnalysisSettlement::Terminal(record) => Some(record),
             AnalysisSettlement::Disposed(_) => None,
+        }
+    }
+
+    /// Map the original terminal once; dispositions keep their original owner.
+    /// Every sibling field moves unchanged, without allocation or admission.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
+    fn map_terminal<E>(self, convert: impl FnOnce(Record) -> E) -> AnalyzeRecord<E> {
+        let Self {
+            precomputed_outcome,
+            recording_owner,
+            shared_recording_output,
+            recording_refusal,
+            accounting,
+            recording_identity,
+            backend_counterexample,
+            reference_output_error,
+            diagnostic_route,
+            hyper_check,
+            request_index,
+            claim,
+            settlement,
+            non_zeno,
+            model_check,
+            refinement_check,
+            protocol_check,
+            zone_check,
+            value_check,
+            contract_check,
+            exact_probabilistic,
+            probabilistic_counterexample,
+            region_cause,
+            over_reference,
+            refinement_steps,
+            refinement_replay,
+            protocol_subject,
+            protocol_analysis,
+            protocol_conformance,
+            protocol_conformance_counterexample,
+            state_graph,
+            closed_form,
+            schedule_miss,
+            interface_mismatch,
+            hybrid_counterexample,
+            hybrid_certificate,
+            hybrid_disagreement,
+            task_product,
+            task_product_counterexample,
+            finite_hyper_counterexample,
+            replayed_steps,
+            finite_replay,
+            unusable_counterexample,
+            item_admission_diagnostic,
+            item_diagnostics,
+            provider_diagnostic,
+        } = self;
+        let settlement = match settlement {
+            AnalysisSettlement::Terminal(original) => {
+                AnalysisSettlement::Terminal(convert(original))
+            }
+            AnalysisSettlement::Disposed(original) => AnalysisSettlement::Disposed(original),
+        };
+        AnalyzeRecord {
+            precomputed_outcome,
+            recording_owner,
+            shared_recording_output,
+            recording_refusal,
+            accounting,
+            recording_identity,
+            backend_counterexample,
+            reference_output_error,
+            diagnostic_route,
+            hyper_check,
+            request_index,
+            claim,
+            settlement,
+            non_zeno,
+            model_check,
+            refinement_check,
+            protocol_check,
+            zone_check,
+            value_check,
+            contract_check,
+            exact_probabilistic,
+            probabilistic_counterexample,
+            region_cause,
+            over_reference,
+            refinement_steps,
+            refinement_replay,
+            protocol_subject,
+            protocol_analysis,
+            protocol_conformance,
+            protocol_conformance_counterexample,
+            state_graph,
+            closed_form,
+            schedule_miss,
+            interface_mismatch,
+            hybrid_counterexample,
+            hybrid_certificate,
+            hybrid_disagreement,
+            task_product,
+            task_product_counterexample,
+            finite_hyper_counterexample,
+            replayed_steps,
+            finite_replay,
+            unusable_counterexample,
+            item_admission_diagnostic,
+            item_diagnostics,
+            provider_diagnostic,
         }
     }
 
@@ -5625,6 +5750,15 @@ pub struct StateGraphItemTarget<'a> {
     pub method: Option<&'a str>,
 }
 
+/// Limits and source provision used to prepare one state-graph item.
+#[cfg(feature = "test-support")]
+pub struct StateGraphItemSource<'a> {
+    /// The original analysis limits.
+    pub limits: AnalyzeLimits,
+    /// The caller's provision for source identities.
+    pub provision: &'a SourceProvision,
+}
+
 /// Run one state-graph item through the real analyze settlement path.
 ///
 /// This adapter is available only to integration tests that exercise the
@@ -5634,12 +5768,12 @@ pub fn test_support_state_graph_item<'a>(
     engines: &Engines,
     analysis: &RunInput<'a>,
     binding: &SubjectBinding<'a>,
-    limits: AnalyzeLimits,
-    provision: &'a SourceProvision,
+    source: StateGraphItemSource<'a>,
     target: &StateGraphItemTarget<'_>,
     cancel: &Cancel,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Option<AnalyzeRecord>, AnalyzeRefusal> {
+    let StateGraphItemSource { limits, provision } = source;
     let Some(item) = state_graph_item::state_graph_item(
         analysis,
         binding,
@@ -5775,18 +5909,6 @@ pub(crate) fn split_records_over(
 }
 
 #[implements("FR-621-AC-42")]
-pub(crate) fn split_records_retaining(
-    records: Vec<AnalyzeRecord>,
-    package: &CheckedPackage,
-) -> (
-    Vec<TerminalRecord>,
-    Vec<ItemCounterexample>,
-    Vec<RecordingSettlement>,
-) {
-    split_records_over_retaining(records, Some(package))
-}
-
-#[implements("FR-621-AC-42")]
 pub(crate) fn split_records_over_retaining(
     records: Vec<AnalyzeRecord>,
     package: Option<&CheckedPackage>,
@@ -5800,16 +5922,18 @@ pub(crate) fn split_records_over_retaining(
     (terminals, counterexamples, recording_settlements)
 }
 
-#[implements("FR-621-AC-42")]
-pub(crate) fn split_records_over_retaining_with_precomputed(
-    records: Vec<AnalyzeRecord>,
-    package: Option<&CheckedPackage>,
-) -> (
+type RetainedRecordSplitWithPrecomputed = (
     Vec<TerminalRecord>,
     Vec<ItemCounterexample>,
     Vec<RecordingSettlement>,
     std::collections::BTreeMap<RequestIndex, Result<OutcomeItem, OutcomeItemError>>,
-) {
+);
+
+#[implements("FR-621-AC-42")]
+pub(crate) fn split_records_over_retaining_with_precomputed(
+    records: Vec<AnalyzeRecord>,
+    package: Option<&CheckedPackage>,
+) -> RetainedRecordSplitWithPrecomputed {
     let mut terminals = Vec::with_capacity(records.len());
     let mut counterexamples = Vec::new();
     let mut recording_settlements = Vec::new();
@@ -7121,7 +7245,7 @@ fn settle(
                     output_admission,
                 )?,
                 Refusal::NativeGraphAllocation {
-                    original: _,
+                    _original: _,
                     record: allocation,
                 }
                 | Refusal::NativeReplayAllocation(allocation) => {

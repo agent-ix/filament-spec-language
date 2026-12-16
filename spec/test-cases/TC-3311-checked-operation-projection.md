@@ -95,7 +95,9 @@ clause keeps the table refusal. A denied charge retains the first budget stop.
    `DeclarationKey` order, checking current, pre, then post. N passes, N + 1 gives
    the same first set cardinality refusal with bound [0, N] and actual count
    before any charge, even in a skipped branch. Unbounded walks are unchanged.
-   A context-only bound without a linked walk is outside this case (QSL-4835).
+   The public control `a_context_population_bound_is_preserved_without_reachability`
+   checks a context-only bound on both routes. TC-1054 checks its exact
+   claim link, member type and `Type` occurrence without a linked walk.
    Upcasting retains the bound reference. The override returns 7 and the
    base operation returns 1. A literal foreign body remains callable.
    When foreign terms require missing locations, only entry to the selected
@@ -106,9 +108,9 @@ clause keeps the table refusal. A denied charge retains the first budget stop.
    `feature` (`filament.op.model.dispatch_call`), `package` and `node`
    (canonical full function key). The temporal clause stops at position zero
    with `ConditionRefused` and the original evaluation.
-   History projects the selected concrete
-   object type and field `last`. Enclosing execution refuses the history
-   form (QSL-4826).
+   History projects the selected concrete type `M::ConfigVersion` and field
+   `last`. The admitted whole-refinement view names the original declaration
+   and contains one history row.
 6. Conversions retain their declared targets. Rounding −1.35 to one
    decimal place with nearest-even gives −1.4. Narrowing 3/2 retains
    3/2. Negating 6 m, scaling by 3/2 and dividing by 3/2 give −6 m,

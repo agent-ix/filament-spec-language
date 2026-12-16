@@ -274,12 +274,99 @@ fn ms(value: u64) -> Rational {
     Rational::from_integer(Integer::from(value))
 }
 
+#[test]
+#[trace("FSpec-FR-370-AC-23")]
+fn timed_population_denial_cannot_be_replaced_by_formula_work() {
+    use filament_exact::{BoundViolation, CardinalityBound, CollectionKind, Refusal};
+
+    struct Denied<'a> {
+        letters: Levels<'a>,
+        refusal: Refusal,
+    }
+
+    impl TemporalLetters for Denied<'_> {
+        fn begin_position(&mut self, at: TemporalPosition) -> Result<(), LetterStop> {
+            if at.index() == 1 {
+                return Err(LetterStop::PopulationRefused {
+                    at,
+                    refusal: self.refusal.clone(),
+                });
+            }
+            Ok(())
+        }
+
+        fn atom(
+            &mut self,
+            atom: FormulaNodeId,
+            at: TemporalPosition,
+            meter: &mut Meter,
+        ) -> Result<AtomReading, LetterStop> {
+            assert_eq!(at.index(), 0, "only the admitted position reads atoms");
+            self.letters.atom(atom, at, meter)
+        }
+
+        fn activation(
+            &mut self,
+            at: TemporalPosition,
+            meter: &mut Meter,
+        ) -> Result<AtomReading, LetterStop> {
+            self.letters.activation(at, meter)
+        }
+    }
+
+    let refusal = Refusal::CardinalityOutOfBound {
+        violation: BoundViolation::AboveMaximum,
+        kind: CollectionKind::Set,
+        bound: CardinalityBound::new(0, 1).unwrap(),
+        count: 2,
+    };
+    let trace = TimedTrace::through(vec![ms(0), ms(2)], ms(2)).unwrap();
+    for (body, work_units, earlier_violation) in [
+        ("true", 1, false),
+        ("eventually[2 ms, 2 ms] holds(c.level = 1)", 100, false),
+        ("always holds(c.level = 1)", 100, true),
+    ] {
+        let fixture = timed(body);
+        let mut letters = Denied {
+            letters: Levels {
+                fixture: &fixture,
+                levels: vec![0],
+                undefined_at: None,
+            },
+            refusal: refusal.clone(),
+        };
+        let mut meter = Meter::new(ScalarLimits {
+            work_units,
+            ..SCALAR_LIMITS_UNLIMITED
+        });
+        let result = evaluate_timed_at(
+            &fixture.clause,
+            &trace,
+            TemporalPosition::new(0),
+            &mut letters,
+            &mut meter,
+        );
+        if earlier_violation {
+            assert!(
+                matches!(result, Ok(TemporalOutcome::Violated { at }) if at.index() == 0),
+                "{body}: {result:?}"
+            );
+        } else {
+            assert!(
+                matches!(&result, Err(TemporalRefusal::PopulationRefused { at, refusal: actual })
+                if at.index() == 1 && actual == &refusal),
+                "{body}: {result:?}"
+            );
+        }
+    }
+}
+
 /// The value of `body` at `position` of the trace with `stamps` (in `ms`)
 /// and `c.level` `levels`.
 fn at_fixture(fixture: &Fixture, stamps: &[u64], levels: &[i64], position: u64) -> TemporalOutcome {
     let trace = TimedTrace::new(stamps.iter().copied().map(ms).collect()).expect("a timed trace");
     let mut letters = Levels {
-        fixture: &fixture,
+        fixture,
         levels: levels.to_vec(),
         undefined_at: None,
     };

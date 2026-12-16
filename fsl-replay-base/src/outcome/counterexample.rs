@@ -1339,6 +1339,16 @@ pub fn read_protocol_step_owned(
     })
 }
 
+/// Original identity, allowance and cancellation owners for an owned protocol read.
+pub struct ProtocolStepReadContext<'budget, 'cancel> {
+    /// The caller's canonical identity allowance.
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
+    /// The original model-key budget, borrowed without replacement.
+    pub budget: &'budget mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    /// The original request cancellation token.
+    pub cancel: &'cancel filament_exact::Cancel,
+}
+
 /// Read and move an owned protocol step under an original model-key budget.
 ///
 /// The wrapper and state-locus parsers retain their shared wire rules; the
@@ -1350,13 +1360,16 @@ pub fn read_protocol_step_owned_with_budget<
 >(
     mut value: Json,
     pointer: String,
-    identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    context: ProtocolStepReadContext<'_, '_>,
     work: &mut impl FnMut(usize) -> Result<(), E>,
     join: &mut impl FnMut(&[&str], Option<&str>) -> Result<String, E>,
     poll: &mut impl FnMut() -> Result<(), E>,
 ) -> Result<ProtocolWireStep, E> {
+    let ProtocolStepReadContext {
+        identity,
+        budget,
+        cancel,
+    } = context;
     let post_state = protocol_step_members_with(&value, &pointer, work, join)?;
     let post_state = crate::shared_wire::StateLocus::read_with_budget(
         post_state,
@@ -1674,7 +1687,7 @@ impl Spelling for ConcreteTransition {
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
         match self {
             Self::Model(step) => step.transition(),
-            Self::Protocol(step) => Spelling::transition(step),
+            Self::Protocol(step) => Spelling::transition(step.as_ref()),
         }
     }
 
@@ -1682,7 +1695,7 @@ impl Spelling for ConcreteTransition {
     fn send_record(&self) -> Result<Option<Json>, CounterexampleWireError> {
         match self {
             Self::Model(step) => Spelling::send_record(step),
-            Self::Protocol(step) => Spelling::send_record(step),
+            Self::Protocol(step) => Spelling::send_record(step.as_ref()),
         }
     }
 

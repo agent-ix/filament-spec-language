@@ -149,10 +149,12 @@ fn prepare_probability_source<'a>(
     cancel: &'a Cancel,
 ) -> Result<ProbabilityPreparation<'a>, ProbabilitySourceError> {
     prepare_source(
-        parser_context,
-        request.source,
-        request.expected_source,
-        request.package_name,
+        ProbabilitySourceEvidence {
+            parser_context,
+            source_ref: request.source,
+            expected_source: request.expected_source,
+            package_name: request.package_name,
+        },
         ProbabilityInputs {
             route: ProbabilityRoute::Source,
             provision: request.provision,
@@ -248,10 +250,12 @@ pub(crate) fn prepare_package<'a>(
         content: text.text().to_owned(),
     };
     prepare_source(
-        parser_context,
-        source,
-        &expected,
-        &name,
+        ProbabilitySourceEvidence {
+            parser_context,
+            source_ref: source,
+            expected_source: &expected,
+            package_name: &name,
+        },
         request,
         Some(bytes),
         limits,
@@ -259,17 +263,28 @@ pub(crate) fn prepare_package<'a>(
     )
 }
 
+/// Borrowed source identity and spelling checked before certificate compilation.
+struct ProbabilitySourceEvidence<'parser, 'source, 'expected, 'name> {
+    parser_context: &'parser fsl_cst::ParserContext,
+    source_ref: &'source DefinitionSourceRef,
+    expected_source: &'expected SourceComponent,
+    package_name: &'name str,
+}
+
 #[implements("FR-282-AC-11", "FR-282-AC-12")]
 fn prepare_source<'a>(
-    parser_context: &fsl_cst::ParserContext,
-    source_ref: &DefinitionSourceRef,
-    expected_source: &SourceComponent,
-    package_name: &str,
+    evidence: ProbabilitySourceEvidence<'_, '_, '_, '_>,
     request: ProbabilityInputs<'a>,
     emitted: Option<&'a [u8]>,
     limits: ProbabilitySourceLimits,
     cancel: &'a Cancel,
 ) -> Result<ProbabilityPreparation<'a>, ProbabilitySourceError> {
+    let ProbabilitySourceEvidence {
+        parser_context,
+        source_ref,
+        expected_source,
+        package_name,
+    } = evidence;
     // A certificate an analyze result carries holds its node ids as index
     // segments of the emitted package (FSpec FR-322); it resolves against the
     // graph of the package the request names, or, for a source request, of the

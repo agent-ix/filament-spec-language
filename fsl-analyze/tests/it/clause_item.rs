@@ -777,6 +777,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
     let identity_bytes = identities.to_bytes(&admitted).expect("identities.json");
     let equality_bytes = equality.to_bytes(&admitted).expect("equality.json");
     let bare = BarePackage::new(&admitted)
+        .with_canonical_bytes(&bytes)
         .with_supply(
             BareSupply {
                 identities: &identities,
@@ -868,6 +869,7 @@ fn over_package_route(
     let identity_bytes = identities.to_bytes(&admitted).expect("identities.json");
     let equality_bytes = equality.to_bytes(&admitted).expect("equality.json");
     let bare = BarePackage::new(&admitted)
+        .with_canonical_bytes(&bytes)
         .with_supply(
             BareSupply {
                 identities: &identities,

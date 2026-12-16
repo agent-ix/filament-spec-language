@@ -254,6 +254,7 @@ pub(in crate::check) fn assemble(
         equality_producer_data: lowered.equality_producer_data,
         equality_producer_identities: lowered.equality_producer_identities,
         dispatch_producer_decisions: lowered.dispatch_producer_decisions,
+        clause_populations: lowered.clause_populations,
         form_spans: environment.form_spans,
         type_spans: spans.type_spans,
         site_spans: spans.site_spans,
@@ -358,15 +359,10 @@ fn retain_emission_keys(mut graph: SourceCheckedGraph) -> SourceCheckedGraph {
     graph.time_source_root_keys = graph
         .time_sources
         .iter()
-        .enumerate()
-        .map(|(index, source)| {
-            let ordinal = graph.time_sources[..index]
-                .iter()
-                .filter(|earlier| earlier.model == source.model)
-                .count() as u64;
-            crate::value::node_path::timed_root_path(&source.model).and_then(|path| {
-                crate::value::node_path::node_key(graph.checked.package_name(), path, ordinal)
-            })
+        .map(|source| {
+            crate::value::node_path::timed_root_path(source.model_node.package()).and_then(
+                |path| crate::value::node_path::node_key(graph.checked.package_name(), path, 0),
+            )
         })
         .collect();
     graph

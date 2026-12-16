@@ -423,6 +423,7 @@ impl ReplayRefusal {
             Self::ModelGraphMismatch { .. } => Code::StaleDependency,
             Self::ModelGraphEvidence { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalInput(_) => Code::InvalidRuntimeInput,
+            Self::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused { .. }) => Code::CardinalityOutOfBound,
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
                 Code::ResourceExhausted
             }
@@ -610,6 +611,7 @@ impl ReplayRefusal {
             Self::ModelGraphMismatch { .. } => Some("content-mismatch"),
             Self::ModelGraphEvidence { .. } => Some("invalid-value"),
             Self::ObservedTemporalInput(_) => Some("invalid-value"),
+            Self::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused { .. }) => Some("above-maximum"),
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
                 Some("allocation-failed")
             }

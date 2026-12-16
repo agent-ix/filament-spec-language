@@ -58,7 +58,7 @@ pub use closure_provision::ClosureProvision;
 #[cfg(feature = "std")]
 mod native_join_failure;
 #[cfg(feature = "std")]
-pub use native_join_failure::{DependencyJoinRefusal, NativeJoinFailure};
+pub use native_join_failure::{DependencyJoinRefusal, NativeJoinCause, NativeJoinFailure};
 
 #[cfg(feature = "std")]
 mod package_provision;

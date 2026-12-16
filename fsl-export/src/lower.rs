@@ -17,9 +17,11 @@ mod tree;
 use self::temporal::{ClauseLow, ClauseRead, Extra, FairLow, FairRead};
 pub(super) use self::tree::{render, Piece};
 use self::tree::{ExprId, Exprs, E};
-use super::map::PopulationBound;
-use super::map::{mangle, Graph};
-use crate::Target;
+use super::map::{Graph, PopulationBound};
+use crate::{mangle, Target};
+use filament_contract_model::{
+    CheckedLiteralValue, CheckedNodeKind, CheckedNodeOwner, LiteralKind, ModelForm, ValueForm,
+};
 use filament_walk::{walk, Children, Walk};
 use fsl_replay::shared_wire::node_id_text::node_text;
 use ix_trace_rs::implements;
@@ -164,12 +166,120 @@ fn short_name(id: &str) -> &str {
     id.rsplit('/').next().unwrap_or(id)
 }
 
+#[implements("FSpec-FR-814")]
 fn enum_type_name(name: &str) -> String {
-    mangle("E_", name)
+    mangle("T_", name)
 }
 
-fn enum_member_name(owner: &str, member: &str) -> String {
-    format!("{}_{}", mangle("e_", owner), mangle("", member))
+#[implements("FSpec-FR-814")]
+pub(crate) fn enum_member_name(case: &str) -> String {
+    mangle("e_", case)
+}
+
+struct EnumDecl {
+    node: usize,
+    case_nodes: BTreeMap<String, usize>,
+}
+
+#[implements("FSpec-FR-814")]
+fn enum_declarations(graph: &Graph<'_>) -> BTreeMap<String, EnumDecl> {
+    let nodes = &graph.package.resolved_graph().nodes;
+    let mut declarations = BTreeMap::new();
+    let mut by_node = BTreeMap::new();
+    for (position, node) in nodes.iter().enumerate() {
+        if graph.package.node_kind(&node.node_id)
+            != Some(CheckedNodeKind::Model(ModelForm::VariantType))
+        {
+            continue;
+        }
+        let Some(CheckedNodeOwner::Model { node: identity, .. }) = node.owner.as_ref() else {
+            continue;
+        };
+        let identity = identity.to_string();
+        by_node.insert(position, identity.clone());
+        declarations.insert(
+            identity,
+            EnumDecl {
+                node: position,
+                case_nodes: BTreeMap::new(),
+            },
+        );
+    }
+    for (position, node) in nodes.iter().enumerate() {
+        if graph.package.node_kind(&node.node_id)
+            != Some(CheckedNodeKind::Value(ValueForm::EnumValue))
+        {
+            continue;
+        }
+        let Some(declaration_position) = graph.position(&node.semantic_type) else {
+            continue;
+        };
+        let Some(identity) = by_node.get(&declaration_position) else {
+            continue;
+        };
+        let Some(read) = node.body.literal_read() else {
+            continue;
+        };
+        let (LiteralKind::Enum, CheckedLiteralValue::Enum(case)) = (read.kind, read.value) else {
+            continue;
+        };
+        let Some(declaration) = declarations.get_mut(identity) else {
+            continue;
+        };
+        let case = case.to_owned();
+        declaration.case_nodes.insert(case, position);
+    }
+    declarations
+}
+
+#[implements("FSpec-FR-814")]
+fn selected_enums(
+    objects: &[Object],
+    exprs: &Exprs,
+    declarations: &BTreeMap<String, EnumDecl>,
+) -> Lower<BTreeSet<String>> {
+    let mut selected = BTreeSet::new();
+    fn include(
+        selected: &mut BTreeSet<String>,
+        identity: &str,
+        case: &str,
+        declarations: &BTreeMap<String, EnumDecl>,
+    ) -> Lower<()> {
+        let Some(declaration) = declarations.get(identity) else {
+            return refuse(
+                "model/variant_type",
+                format!("selected enum `{identity}` has no checked declaration"),
+            );
+        };
+        if !declaration.case_nodes.contains_key(case) {
+            return refuse(
+                "model/variant_type",
+                format!("selected enum case `{case}` has no checked value node"),
+            );
+        }
+        selected.insert(identity.to_owned());
+        Ok(())
+    }
+    for kind in objects
+        .iter()
+        .flat_map(|object| object.fields.iter().map(|field| &field.kind))
+        .chain(
+            objects
+                .iter()
+                .flat_map(|object| object.operations.iter())
+                .flat_map(|operation| operation.params.iter().map(|param| &param.kind)),
+        )
+    {
+        if let Kind::Enum { id, cases, .. } = kind {
+            for case in cases {
+                include(&mut selected, id, case, declarations)?;
+            }
+        }
+    }
+    for (identity, case) in exprs.enum_literals() {
+        include(&mut selected, identity, case, declarations)?;
+    }
+    Ok(selected)
 }
 
 #[ix_trace_rs::string_edge]
@@ -785,6 +895,7 @@ impl Lowerer<'_> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FSpec-FR-814")]
     fn literal(&self, term: &Value) -> Lower<E> {
         let value = &term["value"];
         let value = match str_of(term, "value_kind") {
@@ -795,12 +906,18 @@ impl Lowerer<'_> {
                 .or_else(|| value.as_str().map(|text| text == "true"))
                 .map(E::Bool),
             Some("enum") => {
-                let owner = self
-                    .graph
-                    .position_of(&term["type"])
-                    .and_then(|position| self.graph.node(position).declaration.as_ref())
-                    .and_then(|declaration| declaration.qualified_name.last())
-                    .map(|name| name.to_string());
+                let owner = self.graph.position_of(&term["type"]).and_then(|position| {
+                    let node = self.graph.node(position);
+                    if self.graph.package.node_kind(&node.node_id)
+                        != Some(CheckedNodeKind::Model(ModelForm::VariantType))
+                    {
+                        return None;
+                    }
+                    match node.owner.as_ref()? {
+                        CheckedNodeOwner::Model { node, .. } => Some(node.to_string()),
+                        _ => None,
+                    }
+                });
                 value.as_str().zip(owner).map(|(case, owner)| E::Enum {
                     owner,
                     case: case.to_owned(),
@@ -978,6 +1095,8 @@ struct OpLow {
 /// What the renderers read.
 struct Input<'a> {
     objects: &'a [Object],
+    enums: &'a BTreeMap<String, EnumDecl>,
+    selected_enums: &'a BTreeSet<String>,
     operations: &'a [Vec<OpLow>],
     snapshot: Option<&'a Value>,
     show: &'a Show<'a>,
@@ -1072,6 +1191,7 @@ impl Show<'_> {
     }
 
     /// The pieces of one expression node, its operands in written order.
+    #[implements("FSpec-FR-814")]
     fn pieces(&self, e: ExprId, out: &mut Vec<Piece<ExprId>>) -> Lower<()> {
         let tla = self.target == Target::Tla;
         match self.exprs.get(e)? {
@@ -1080,7 +1200,7 @@ impl Show<'_> {
             E::Bool(true) => out.push(Piece::text(if tla { "TRUE" } else { "True" })),
             E::Bool(false) => out.push(Piece::text(if tla { "FALSE" } else { "False" })),
             E::Enum { owner, case } => {
-                let member = enum_member_name(owner, case);
+                let member = enum_member_name(case);
                 out.push(Piece::text(if tla {
                     format!("\"{member}\"")
                 } else {
@@ -1354,6 +1474,7 @@ fn state_clauses(graph: &Graph<'_>) -> Lower<Vec<StateClause>> {
     Ok(clauses)
 }
 
+#[implements("FSpec-FR-814")]
 fn range_conditions(path: &str, kind: &Kind, target: Target) -> Vec<String> {
     let tla = target == Target::Tla;
     match kind {
@@ -1364,10 +1485,10 @@ fn range_conditions(path: &str, kind: &Kind, target: Target) -> Vec<String> {
                 Vec::new()
             }
         }
-        Kind::Enum { name, cases, .. } => {
+        Kind::Enum { cases, .. } => {
             let members = cases
                 .iter()
-                .map(|case| format!("\"{}\"", enum_member_name(name, case)))
+                .map(|case| format!("\"{}\"", enum_member_name(case)))
                 .collect::<Vec<_>>();
             if tla {
                 vec![format!("{path} \\in {{{}}}", members.join(", "))]
@@ -1409,14 +1530,15 @@ fn range_conditions(path: &str, kind: &Kind, target: Target) -> Vec<String> {
 }
 
 /// The parameter's domain in TLA+: an explicit range, `Int` or `BOOLEAN`.
+#[implements("FSpec-FR-814")]
 fn tla_domain(kind: &Kind) -> String {
     match kind {
         Kind::Bool => "BOOLEAN".to_owned(),
-        Kind::Enum { name, cases, .. } => format!(
+        Kind::Enum { cases, .. } => format!(
             "{{{}}}",
             cases
                 .iter()
-                .map(|case| format!("\"{}\"", enum_member_name(name, case)))
+                .map(|case| format!("\"{}\"", enum_member_name(case)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -1446,6 +1568,7 @@ fn tla_domain(kind: &Kind) -> String {
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-812-AC-6", "FSpec-FR-812-AC-7")]
 #[implements("FSpec-FR-813-AC-24")]
+#[implements("FSpec-FR-814")]
 pub(super) fn lower(
     graph: &Graph<'_>,
     models: &[Vec<u8>],
@@ -1456,6 +1579,7 @@ pub(super) fn lower(
     population_bounds: &[PopulationBound],
 ) -> Lower<Lowered> {
     let clauses = state_clauses(graph)?;
+    let enums = enum_declarations(graph);
     let mut raw = read_models(models)?;
     let mut contexts: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut reads: Vec<ClauseRead> = Vec::new();
@@ -1696,6 +1820,7 @@ pub(super) fn lower(
     }
 
     let exprs = lowerer.exprs;
+    let selected_enums = selected_enums(&objects, &exprs, &enums)?;
     let show = Show {
         target,
         objects: &objects,
@@ -1705,6 +1830,8 @@ pub(super) fn lower(
     let first = objects.first().map_or(0, |object| object.node);
     let input = Input {
         objects: &objects,
+        enums: &enums,
+        selected_enums: &selected_enums,
         operations: &operations,
         snapshot,
         show: &show,
@@ -1725,7 +1852,16 @@ pub(super) fn lower(
             extra
         }
     };
-    assemble(graph, target, module, &objects, &extra, definitions)
+    assemble(
+        graph,
+        target,
+        module,
+        &objects,
+        &extra,
+        &enums,
+        &selected_enums,
+        definitions,
+    )
 }
 
 #[implements("FSpec-FR-813-AC-24")]
@@ -1765,6 +1901,7 @@ enum Lit {
 }
 
 impl Lit {
+    #[implements("FSpec-FR-814")]
     fn text(&self, target: Target) -> String {
         match (self, target) {
             (Self::Int(value), _) => int_text(value),
@@ -1775,15 +1912,11 @@ impl Lit {
             (Self::ObjectRef(None), Target::Tla) => "\"NoParent\"".to_owned(),
             (Self::ObjectRef(None), Target::Lean) => "none".to_owned(),
             (Self::ObjectRef(Some(key)), target) => scalars(key, target),
-            (Self::Enum { owner, case }, Target::Tla) => {
-                format!("\"{}\"", enum_member_name(owner, case))
+            (Self::Enum { case, .. }, Target::Tla) => {
+                format!("\"{}\"", enum_member_name(case))
             }
             (Self::Enum { owner, case }, Target::Lean) => {
-                format!(
-                    "{}.{}",
-                    enum_type_name(owner),
-                    enum_member_name(owner, case)
-                )
+                format!("{}.{}", enum_type_name(owner), enum_member_name(case))
             }
         }
     }
@@ -1792,7 +1925,22 @@ impl Lit {
 /// The objects of the snapshot's population of `object`, sorted by key
 /// scalars, with each field's value.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-812-AC-7")]
 fn snapshot_rows(object: &Object, snapshot: &Value) -> Lower<Vec<(String, Vec<Lit>)>> {
+    let object_keys: BTreeSet<&str> = if object
+        .fields
+        .iter()
+        .any(|field| matches!(field.kind, Kind::ObjectRef { .. }))
+    {
+        items(snapshot, "populations")
+            .iter()
+            .filter(|population| str_of(population, "population") == Some(&object.population))
+            .flat_map(|population| items(population, "objects"))
+            .filter_map(|row| str_of(row, "key"))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let mut rows = Vec::new();
     for population in items(snapshot, "populations") {
         if str_of(population, "population") != Some(object.population.as_str()) {
@@ -1810,18 +1958,28 @@ fn snapshot_rows(object: &Object, snapshot: &Value) -> Lower<Vec<(String, Vec<Li
                         .as_str()
                         .filter(|_| value["type"] == "float64")
                         .map(|bits| Lit::Float64Bits(bits.to_owned())),
-                    Kind::Enum { name, .. } => {
-                        value["variant"]["case"].as_str().map(|case| Lit::Enum {
+                    Kind::Enum { id, name, cases } => value["variant"]["case"]
+                        .as_str()
+                        .filter(|case| {
+                            value["variant"]["type"].as_str() == Some(id.as_str())
+                                && cases.iter().any(|item| item.as_str() == *case)
+                        })
+                        .map(|case| Lit::Enum {
                             owner: name.clone(),
                             case: case.to_owned(),
-                        })
-                    }
+                        }),
                     Kind::ObjectRef { optional, .. } => {
                         if value.get("absent").is_some() && *optional {
                             Some(Lit::ObjectRef(None))
                         } else {
-                            value["present"]["reference"]["key"]
+                            let reference = &value["present"]["reference"];
+                            reference["key"]
                                 .as_str()
+                                .filter(|reference_key| {
+                                    reference["population"].as_str()
+                                        == Some(object.population.as_str())
+                                        && object_keys.contains(*reference_key)
+                                })
                                 .map(|key| Lit::ObjectRef(Some(key.to_owned())))
                         }
                     }
@@ -2320,36 +2478,32 @@ fn lean_float64(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
 }
 
 #[implements("FSpec-FR-812-AC-6")]
+#[implements("FSpec-FR-814")]
 fn lean_enum_types(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
-    let objects = input.objects;
-    let mut enums = BTreeMap::new();
-    for kind in objects
-        .iter()
-        .flat_map(|object| object.fields.iter().map(|field| &field.kind))
-        .chain(
-            objects
-                .iter()
-                .flat_map(|object| object.operations.iter())
-                .flat_map(|operation| operation.params.iter().map(|param| &param.kind)),
-        )
-    {
-        if let Kind::Enum { id, name, cases } = kind {
-            enums
-                .entry(id.clone())
-                .or_insert_with(|| (name.clone(), cases.clone()));
+    for id in input.selected_enums {
+        let Some(declaration) = input.enums.get(id) else {
+            return refuse(
+                "model/variant_type",
+                "a selected enum type without its checked declaration",
+            );
+        };
+        if declaration.case_nodes.is_empty() {
+            return refuse(
+                "model/variant_type",
+                "a selected enum type without checked case values",
+            );
         }
-    }
-    for (name, cases) in enums.values() {
-        let constructors = cases
-            .iter()
-            .map(|case| format!("  | {}", enum_member_name(name, case)))
+        let constructors = declaration
+            .case_nodes
+            .keys()
+            .map(|case| format!("  | {}", enum_member_name(case)))
             .collect::<Vec<_>>();
         out.push(define(
-            input.first,
-            Some(enum_type_name(name)),
+            declaration.node,
+            Some(enum_type_name(id)),
             format!(
                 "inductive {} where\n{}\nderiving DecidableEq",
-                enum_type_name(name),
+                enum_type_name(id),
                 constructors.join("\n")
             ),
             None,
@@ -2367,6 +2521,7 @@ fn lean_enum_types(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
 }
 
 #[implements("FSpec-FR-812-AC-6")]
+#[implements("FSpec-FR-814")]
 fn lean_state_types(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
     let target = Target::Lean;
     let objects = input.objects;
@@ -2409,7 +2564,7 @@ fn lean_state_types(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
                     Kind::Float64 => "F.finite false 0 (-1074)".to_owned(),
                     Kind::Enum { name, cases, .. } => cases.first().map_or_else(
                         || "".to_owned(),
-                        |case| format!("{}.{}", enum_type_name(name), enum_member_name(name, case)),
+                        |case| format!("{}.{}", enum_type_name(name), enum_member_name(case)),
                     ),
                     Kind::ObjectRef { optional, .. } => {
                         if *optional {
@@ -2741,12 +2896,15 @@ fn lean_behaviour(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
 
 // ---- Assembly ------------------------------------------------------------
 
+#[implements("FSpec-FR-814")]
 fn assemble(
     graph: &Graph<'_>,
     target: Target,
     module: &str,
     objects: &[Object],
     extra: &Extra,
+    enums: &BTreeMap<String, EnumDecl>,
+    selected_enums: &BTreeSet<String>,
     definitions: Vec<Definition>,
 ) -> Lower<Lowered> {
     let state_clauses = state_clauses(graph)?;
@@ -2821,23 +2979,20 @@ fn assemble(
             }
         }
     }
-    for object in objects {
-        let owner = node_id_text(graph, object.node)?;
-        for kind in object.fields.iter().map(|field| &field.kind).chain(
-            object
-                .operations
-                .iter()
-                .flat_map(|operation| operation.params.iter().map(|param| &param.kind)),
-        ) {
-            if let Kind::Enum { name, cases, .. } = kind {
-                for case in cases {
-                    name_records.push(NameRecord {
-                        name: enum_member_name(name, case),
-                        node: object.node,
-                        binding: Some(owner.clone()),
-                    });
-                }
-            }
+    for identity in selected_enums {
+        let declaration = enums.get(identity).ok_or_else(|| {
+            refusal(
+                "model/variant_type",
+                &format!("selected enum `{identity}` has no checked declaration"),
+            )
+        })?;
+        let binding = node_id_text(graph, declaration.node)?;
+        for (case, &node) in &declaration.case_nodes {
+            name_records.push(NameRecord {
+                name: enum_member_name(case),
+                node,
+                binding: Some(binding.clone()),
+            });
         }
     }
     let count = definitions.len();
@@ -2987,6 +3142,81 @@ mod float64_nan_tests {
                 !float64_nan_bits_are_canonical(rejected),
                 "must reject {rejected}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod snapshot_rows_tests {
+    use super::{snapshot_rows, Field, Kind, Object};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn object(field: Field, population: &str) -> Object {
+        Object {
+            id: "ix://example/model/Thing".to_owned(),
+            name: "Thing".to_owned(),
+            population: population.to_owned(),
+            fields: vec![field],
+            clocks: Vec::new(),
+            operations: Vec::new(),
+            node: 0,
+        }
+    }
+
+    fn refusal_detail(object: &Object, snapshot: &serde_json::Value) -> String {
+        match snapshot_rows(object, snapshot) {
+            Err(refusal) => refusal.detail,
+            Ok(_) => panic!("invalid snapshot value is refused"),
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-812-AC-7")]
+    fn snapshot_enum_refusals_name_the_object_key_and_field() {
+        let field = Field {
+            id: "tier".to_owned(),
+            name: "tier".to_owned(),
+            kind: Kind::Enum {
+                id: "ix://example/model/Tier".to_owned(),
+                name: "ix://example/model/Tier".to_owned(),
+                cases: vec!["Gold".to_owned()],
+            },
+        };
+        let object = object(field, "ix://example/model/things");
+        for variant in [
+            json!({"type":"ix://foreign/Tier", "case":"Gold"}),
+            json!({"type":"ix://example/model/Tier", "case":"Platinum"}),
+        ] {
+            let snapshot = json!({"populations":[{"population":"ix://example/model/things","objects":[{"key":"thing-7","fields":{"tier":{"variant":variant}}}]}]});
+            let detail = refusal_detail(&object, &snapshot);
+            assert!(detail.contains("thing-7"), "{detail}");
+            assert!(detail.contains("tier"), "{detail}");
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-812-AC-7")]
+    fn snapshot_reference_refusals_name_the_object_key_and_field() {
+        let field = Field {
+            id: "parent".to_owned(),
+            name: "parent".to_owned(),
+            kind: Kind::ObjectRef {
+                id: "ix://example/model/Thing".to_owned(),
+                optional: false,
+            },
+        };
+        let population = "ix://example/model/things";
+        let object = object(field, population);
+        for reference in [
+            json!({"population":"ix://foreign/things", "key":"thing-1"}),
+            json!({"population":population, "key":"missing"}),
+            json!({"key":"thing-1"}),
+        ] {
+            let snapshot = json!({"populations":[{"population":population,"objects":[{"key":"thing-7","fields":{"parent":{"present":{"reference":reference}}}}]}]});
+            let detail = refusal_detail(&object, &snapshot);
+            assert!(detail.contains("thing-7"), "{detail}");
+            assert!(detail.contains("parent"), "{detail}");
         }
     }
 }

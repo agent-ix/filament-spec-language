@@ -22,7 +22,7 @@ pub enum SettlementWrite {
     /// Original verdict, replay and proof documents.
     Verdict(
         TerminalValue,
-        Option<ReplayResult>,
+        Option<Box<ReplayResult>>,
         Option<Box<ExactProbabilityCertificate>>,
         Option<Box<[u8]>>,
         Option<Box<[u8]>>,
@@ -51,7 +51,7 @@ impl<A> TerminalStorage<A> {
         match write {
             SettlementWrite::Verdict(value, replay, certificate, document, counterpart) => {
                 *self = Self::with_optional_backend(self.request_index, self.backend.take(), value);
-                self.replay = replay;
+                self.replay = replay.map(|replay| *replay);
                 self.exact_certificate = certificate;
                 self.exact_certificate_document = document;
                 self.exact_counterpart_document = counterpart;

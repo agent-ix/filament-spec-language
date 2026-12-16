@@ -76,13 +76,13 @@ function spelling using v(): Text[0, 8; unicode-scalars] pure { Text("\u0061") }
     )
     .expect("actual checked emission strictly reads");
     let identities = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("original joined native identities");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )

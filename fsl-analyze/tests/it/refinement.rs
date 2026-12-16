@@ -24,6 +24,7 @@ mod hyper_world;
 #[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
+#[path = "model_intake_support_core.rs"]
 mod model_intake_support;
 mod model_settle_support;
 mod partial_order;

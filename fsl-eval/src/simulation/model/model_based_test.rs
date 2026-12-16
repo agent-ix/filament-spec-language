@@ -5155,6 +5155,13 @@ impl ModelTemporalLetters<'_, '_, '_ , '_> {
 }
 
 impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_ , '_> {
+    fn begin_position(
+        &mut self,
+        position: crate::temporal::TemporalPosition,
+    ) -> Result<(), crate::temporal::LetterStop> {
+        crate::model_subject::ModelLetters::begin_temporal_position(self.letters, self.state(position)?, position)
+    }
+
     fn atom(
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,

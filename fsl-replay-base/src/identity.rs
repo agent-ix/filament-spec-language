@@ -314,5 +314,4 @@ impl std::fmt::Display for PackageId {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 }

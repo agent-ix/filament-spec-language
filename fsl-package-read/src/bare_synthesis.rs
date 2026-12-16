@@ -266,14 +266,6 @@ pub fn is_plan_synthesis(package: &CheckedPackageV2, declaration: &CheckedNodeId
     })
 }
 
-/// The Contract IR kind of one node of a package document.
-#[ix_trace_rs::string_edge]
-fn wire_kind(node: &serde_json::Value) -> Option<filament_contract_model::CheckedNodeKind> {
-    filament_contract_model::CheckedNodeTag::from_wire(node["node_tag"].as_str()?).and_then(|tag| {
-        filament_contract_model::CheckedNodeKind::decode(tag, node["semantic_form"].as_str()?)
-    })
-}
-
 /// Whether a checked grammar node selects either FSpec FR-800's state plan
 /// or FR-819's hybrid schedule plan.
 #[implements("FR-1021-AC-3")]
@@ -318,9 +310,7 @@ fn parse_objective(term: &CheckedTerm) -> Option<(&str, &str, &CheckedNodeId)> {
 
 /// Turns an absent selected slot into its typed malformed refusal.
 fn malformed(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> BareSelectionFailure {
-    use crate::internal::plan_candidate::{binding, reference};
     use crate::protocol_selection::SlotSelectionFailure;
-
     let key = crate::read::wire_graph(package)
         .ok()
         .and_then(|graph| graph.key(declaration).ok());

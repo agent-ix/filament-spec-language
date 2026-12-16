@@ -70,15 +70,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         // FR-940: an admitted record is a request item whatever its kind of
         // clause, so negotiation settles it before any evaluator is chosen.
         let claim = if record.invariant {
-            let input = self.input.ok_or(PackageRunError::Document(Box::new(
-                AnalyzeDocumentError::Fault,
-            )))?;
+            let input = self
+                .input
+                .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
             let key = self
                 .package
                 .node_key(declaration)
-                .ok_or(PackageRunError::Document(Box::new(
-                    AnalyzeDocumentError::Fault,
-                )))?;
+                .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
             let origin = filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal);
             let Some(clause) = input.state_clause(&key, &origin) else {
                 return Err(pending_requirement_record());
@@ -90,9 +88,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             let key = self
                 .package
                 .node_key(&row.claim)
-                .ok_or(PackageRunError::Document(Box::new(
-                    AnalyzeDocumentError::Fault,
-                )))?;
+                .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
             OccurrenceKey::new(
                 key,
                 filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),

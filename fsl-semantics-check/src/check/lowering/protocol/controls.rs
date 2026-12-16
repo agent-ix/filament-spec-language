@@ -198,7 +198,7 @@ impl Lowering<'_> {
             let Some(&slot) = introduced.get(&control.node()) else {
                 continue;
             };
-            let location = protocol_location(name, ProtocolSite::Control(&control.path()));
+            let location = protocol_location(name, ProtocolSite::Control(control.path()));
             let level = slots
                 .entries
                 .get(&control.node())
@@ -223,7 +223,7 @@ impl Lowering<'_> {
             ) {
                 continue;
             }
-            let location = protocol_location(name, ProtocolSite::Control(&control.path()));
+            let location = protocol_location(name, ProtocolSite::Control(control.path()));
             let declaration = declarations
                 .get(&node)
                 .ok_or_else(unchecked)?
@@ -548,7 +548,7 @@ impl Lowering<'_> {
                     member("kind", self.text_literal(kind, location)?),
                     member("target", LeafTerm::reference_node(target)),
                 ]);
-                let clock = self.text_literal(&awaited.clock(), location)?;
+                let clock = self.text_literal(awaited.clock(), location)?;
                 let within = GroupTerm::new(vec![
                     member(
                         "lower",
@@ -729,7 +729,7 @@ impl Lowering<'_> {
             .find(|choice| choice.node() == control.node())
             .ok_or_else(unchecked)?;
         let owner = controls.role(&form.owner.name).ok_or_else(unchecked)?;
-        let visible = self.visible_entries(controls, &checked.visible(), entry, location)?;
+        let visible = self.visible_entries(controls, checked.visible(), entry, location)?;
         let mut cases: Vec<(&str, LeafTerm, NodeRef)> =
             Vec::with_capacity(control.children().len());
         for case in control.children() {
@@ -748,7 +748,7 @@ impl Lowering<'_> {
                 .iter()
                 .find(|checked| checked.name() == case.name())
                 .ok_or_else(unchecked)?;
-            let guard = self.scoped_body(controls, &guard.guard(), entry, location)?;
+            let guard = self.scoped_body(controls, guard.guard(), entry, location)?;
             cases.push((case.name(), guard, body));
         }
         cases.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
@@ -823,7 +823,7 @@ impl Lowering<'_> {
         let owner = controls.role(&form.owner.name).ok_or_else(unchecked)?;
         let decision_readable = &checked.decision_readable();
         let visible =
-            self.visible_entries(controls, &checked.visible(), decision_readable, location)?;
+            self.visible_entries(controls, checked.visible(), decision_readable, location)?;
         let maximum = match checked.maximum() {
             None => empty_group(),
             Some(max) => BindingValue::Group(GroupTerm::new(vec![GroupMember::Leaf(
@@ -835,11 +835,11 @@ impl Lowering<'_> {
             Some(proof) => vec![
                 member(
                     "invariant",
-                    self.scoped_body(controls, &proof.invariant(), decision_readable, location)?,
+                    self.scoped_body(controls, proof.invariant(), decision_readable, location)?,
                 ),
                 member(
                     "variant",
-                    self.scoped_body(controls, &proof.variant(), decision_readable, location)?,
+                    self.scoped_body(controls, proof.variant(), decision_readable, location)?,
                 ),
             ],
         };
@@ -848,7 +848,7 @@ impl Lowering<'_> {
         } else {
             entry
         };
-        let guard = self.scoped_body(controls, &checked.guard(), guard_readable, location)?;
+        let guard = self.scoped_body(controls, checked.guard(), guard_readable, location)?;
         let mut arguments = vec![
             MemberTerm::bound("owner", LeafTerm::reference(owner)),
             MemberTerm::binding("visible", visible),
@@ -956,7 +956,7 @@ impl Lowering<'_> {
                 .relationships
                 .get(related.relationship)
                 .ok_or_else(unchecked)?;
-            let relationship = self.model_node(&relationship.key(), location)?;
+            let relationship = self.model_node(relationship.key(), location)?;
             let from = self.scoped_body(controls, &related.ends[0], &readable, location)?;
             let to = self.scoped_body(controls, &related.ends[1], &readable, location)?;
             let canonical = |term: &LeafTerm| {
@@ -1081,7 +1081,7 @@ impl Lowering<'_> {
         if own {
             scope.push(controls.own.get(&node).cloned().ok_or_else(unchecked)?);
         }
-        let slot_names = checked_slot_names(&body.slot_names(), &controls.slot_names, location)?;
+        let slot_names = checked_slot_names(body.slot_names(), &controls.slot_names, location)?;
         let mut binders = Binders::new(slot_names, &scope);
         self.expression(body.body().root(), &mut binders)
     }

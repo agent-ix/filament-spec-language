@@ -585,6 +585,7 @@ fn package_workflow_roles_empty_universe_and_binding_refusal() {
 /// A recorded actor must belong to the live role instances at that prefix,
 /// even when its transition came from a real branch of an admitted system.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-2", "FR-850")]
+#[trace("FR-217-AC-13")]
 #[test]
 fn package_workflow_roles_replay_refuses_forged_actors() {
     use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
@@ -632,6 +633,22 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         memory: subject.memory.clone(),
         max_store_buffer: None,
         max_messages: None,
+        max_live_instances: None,
+    };
+    let wire_subject = fsl_replay::outcome::ProtocolWire {
+        protocol: subject.protocol.clone(),
+        over: fsl_eval::simulation::protocol::over_reference(
+            subject.model.simulation.clone(),
+            &subject.protocol,
+            &subject.over,
+        )
+        .expect("the checked protocol subject"),
+        roles: subject
+            .roles
+            .iter()
+            .map(|binding| (binding.role.clone(), binding.model.clone()))
+            .collect(),
+        capacities: Vec::new(),
         max_live_instances: None,
     };
     let outcome = check_protocol(
@@ -726,8 +743,9 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     assert_ne!(unknown.actor(), work.actor());
     for replacement in [&other, &unknown] {
         assert_eq!(without_actor(replacement), without_actor(work));
-        assert_ne!(replacement, work);
     }
+    assert_ne!(&other, work, "the actor object contributes to identity");
+    assert_eq!(&unknown, work, "the actor role is derived on the wire");
     let unit = std::fs::read(ws.path("program.fsl")).expect("source bytes");
     let model = std::fs::read(ws.path("model.json")).expect("model bytes");
     let wire = crate::model_settle_support::request(
@@ -754,14 +772,33 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         legitimate.settlement(),
         ModelTraceObservation::Reproduced { .. }
     ));
-    let forged: Vec<_> = [other, unknown]
-        .into_iter()
-        .map(|replacement| {
-            let mut payload = valid.clone();
-            payload.prefix[at].transition = replacement;
-            payload
-        })
-        .collect();
+    let forged = [other, unknown].map(|replacement| {
+        let mut payload = valid.clone();
+        payload.prefix[at].transition = replacement;
+        payload
+    });
+    let rendered = |payload| {
+        fsl_replay::protocol_temporal_wire(payload, &wire_subject, Some(&occurrence))
+            .expect("the genuine counterexample writer")
+    };
+    let genuine = rendered(&valid);
+    assert_ne!(rendered(&forged[0]), genuine);
+    assert_eq!(rendered(&forged[1]), genuine);
+    let wire_payload = fsl_replay::read_protocol_counterexample(&genuine)
+        .expect("the genuine counterexample parses");
+    let wire_source = fsl_replay::CheckedItemSource {
+        package: compiled.checked(),
+        packages: &documents.packages,
+        snapshots: &documents.snapshots,
+        limits: &fsl_replay::CallerLimits::default(),
+    };
+    let wire_replay =
+        fsl_replay::replay_protocol_wire(&wire_source, &trace_subject, &wire_payload, &occurrence)
+            .expect("wire replay reconstructs the actual typed actor");
+    assert!(matches!(
+        wire_replay.settlement(),
+        ModelTraceObservation::Reproduced { .. }
+    ));
     let refuse = |result: Result<_, ReplayRefusal>| {
         let Err(ReplayRefusal::ModelTrace(refusal)) = result else {
             panic!("a forged actor must refuse");
@@ -799,8 +836,10 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     let replay_cancel = filament_exact::Cancel::new();
     let replay_package = |payload| {
         replay_protocol_trace_from_package(
-            package_wire.clone(),
-            &packages,
+            fsl_replay::ReplayRequestInput {
+                wire: package_wire.clone(),
+                packages: &packages,
+            },
             HandoffSupply {
                 dependencies: &[],
                 identities: &identities,
@@ -809,9 +848,11 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             },
             &trace_subject,
             &envelope(payload),
-            None,
-            ReplayLimits::default(),
-            &replay_cancel,
+            fsl_replay::ReplayControls {
+                reference_budget: None,
+                replay_limits: ReplayLimits::default(),
+                cancel: &replay_cancel,
+            },
         )
     };
     assert!(matches!(
@@ -2707,8 +2748,10 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
         let replay_cancel = filament_exact::Cancel::new();
         let replay = |subject: &fsl_replay::ProtocolTraceSubject| {
             fsl_replay::replay_protocol_trace_from_package(
-                wire.clone(),
-                &packages,
+                fsl_replay::ReplayRequestInput {
+                    wire: wire.clone(),
+                    packages: &packages,
+                },
                 fsl_replay::HandoffSupply {
                     dependencies: &[],
                     identities: &identities,
@@ -2718,9 +2761,11 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
                 },
                 subject,
                 &envelope,
-                None,
-                fsl_replay::ReplayLimits::default(),
-                &replay_cancel,
+                fsl_replay::ReplayControls {
+                    reference_budget: None,
+                    replay_limits: fsl_replay::ReplayLimits::default(),
+                    cancel: &replay_cancel,
+                },
             )
         };
         assert!(matches!(
@@ -2857,8 +2902,10 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
         let packages = crate::model_intake_support::packages_for_wire(&wire);
         let replay_cancel = filament_exact::Cancel::new();
         let from_package = fsl_replay::replay_protocol_trace_from_package(
-            wire,
-            &packages,
+            fsl_replay::ReplayRequestInput {
+                wire,
+                packages: &packages,
+            },
             fsl_replay::HandoffSupply {
                 dependencies: &[],
                 identities: &identities,
@@ -2867,9 +2914,11 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             },
             &subject,
             &envelope,
-            None,
-            fsl_replay::ReplayLimits::default(),
-            &replay_cancel,
+            fsl_replay::ReplayControls {
+                reference_budget: None,
+                replay_limits: fsl_replay::ReplayLimits::default(),
+                cancel: &replay_cancel,
+            },
         );
         for (route, replayed) in [("source", from_source), ("package", from_package)] {
             let Err(ReplayRefusal::ModelTrace(refusal)) = replayed else {
@@ -4514,7 +4563,7 @@ fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() 
 
 /// Release/acquire uses the same package protocol, effective memory model
 /// and bytes-only counterexample replay as the source route.
-#[trace("TC-2958", "FR-940-AC-6")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-226-AC-13")]
 #[test]
 fn the_ra_litmus_claim_has_source_and_package_route_parity() {
     let body = sb_unit(&sb_run("", "release", "acquire"));
@@ -4529,11 +4578,18 @@ fn the_ra_litmus_claim_has_source_and_package_route_parity() {
 
     let package = package_run(&ws, &source_request);
     assert_eq!(label(&package.item(0)), "refuted", "{}", package.document());
+    let item = package.item(0);
+    let diagnostic = &item["load_buffering_diagnostics"];
+    assert_eq!(diagnostic["owner"], "memory.load-buffering-shape");
+    assert_eq!(diagnostic["status"], "incomplete");
+    assert_eq!(diagnostic["cause"]["setting"], "analysis.retained_bytes");
+    assert_eq!(diagnostic["cause"]["value"], "0");
+    assert_eq!(diagnostic["warnings"], json!([]));
     assert_eq!(
         item_diagnostics(&source.item(0)),
         item_diagnostics(&package.item(0))
     );
-    assert_eq!(package.item(0), source.item(0));
+    assert_eq!(item, source.item(0));
     assert_eq!(package.exit, source.exit);
 }
 

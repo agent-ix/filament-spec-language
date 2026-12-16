@@ -34,7 +34,7 @@ use fsl_replay_base::model_check::settle::vocabulary;
 use ix_trace_rs::implements;
 pub(super) use vocabulary::Row;
 
-use filament_exact::{Cancel, Value, ValueType};
+use filament_exact::Cancel;
 
 use crate::settling::attach_warnings;
 use crate::settling::{
@@ -42,11 +42,8 @@ use crate::settling::{
 };
 use crate::TerminalRecord;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, load_buffering_shapes, package_load_buffering_shapes,
-    PackageProtocolProgram, ProtocolRefusal, ProtocolTransition, SubjectMemory, WeakAccessShape,
+    live_instance_bound, ProtocolTransition, SubjectMemory, WeakAccessShape,
 };
 use fsl_eval::simulation::{ExpansionStop, SubjectTransition};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -57,11 +54,13 @@ use fsl_replay_base::model_check::outcome::{
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
-    RecordWarning, SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound,
+    SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound,
     StatedMemoryBound, TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
     WeakAccessFailure,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+#[cfg(test)]
+use fsl_replay_base::proof_result::RecordWarning;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
@@ -75,7 +74,9 @@ use fsl_replay_certificate_check::certificate::smt::{
 use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult,
 };
-pub use fsl_replay_engine::settlement_replay::{TraceReplayData, TraceReplayRoute};
+pub use fsl_replay_engine::settlement_replay::{
+    ModelTraceReplaySelection, TraceReplayData, TraceReplayRoute,
+};
 
 /// The sole checked selection for a model proof and its independent replay.
 ///
@@ -224,9 +225,11 @@ pub fn settle_global_conformance(
     };
     settle_protocol_check_product(
         outcome,
-        request.limits,
-        &certificate,
-        None,
+        ProtocolSettlementEvidence {
+            limits: request.limits,
+            certificate: &certificate,
+            clocks: None,
+        },
         output_owner,
         request.cancel,
         |payload, _| replay_global_conformance(request, payload),
@@ -353,6 +356,13 @@ struct SettlementProduct<
 
 #[derive(Debug)]
 enum RetainedModelCheckSource<T: SubjectTransition> {
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "Original source fields are read by the existing test-support SettledModelCheck::original_view/into_source; preserve their custody, drop order and derived Debug in every role."
+        )
+    )]
     Holds {
         certificate: ProofCertificate,
         stats: RunStats,
@@ -360,6 +370,13 @@ enum RetainedModelCheckSource<T: SubjectTransition> {
     ViolatedInRecord {
         stats: RunStats,
     },
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            dead_code,
+            reason = "Original source fields are read by the existing test-support SettledModelCheck::original_view/into_source; preserve their custody, drop order and derived Debug in every role."
+        )
+    )]
     ViolatedInSource {
         counterexample: Box<TemporalCounterexample<T>>,
         stats: RunStats,
@@ -406,6 +423,23 @@ fn record_of_value(
     }
 }
 
+/// Convert the independently owned diagnostic field without a fallible result.
+/// All verdict and evidence fields move unchanged, and the converter retains
+/// its own admission policy. This transfer allocates nothing and supplies no
+/// diagnostic completion or provenance authority.
+#[implements("FR-226-AC-6", "FR-226-AC-16", "FR-1030-AC-13")]
+fn map_model_diagnostics<T: SubjectTransition, D, E>(
+    record: ModelCheckRecord<T, D>,
+    convert: impl FnOnce(Option<D>) -> Option<E>,
+) -> ModelCheckRecord<T, E> {
+    match try_map_model_diagnostics(record, |original| {
+        Ok::<_, (Option<D>, core::convert::Infallible)>(convert(original))
+    }) {
+        Ok(record) => record,
+        Err((_, never)) => match never {},
+    }
+}
+
 /// Move this diagnostic field into an already prepared terminal record.
 /// Return this model record with the field absent, the target owning the
 /// original field, and the target's previous field. All verdict and evidence
@@ -420,23 +454,15 @@ pub fn move_model_diagnostics_to_terminal<T: SubjectTransition, D, E>(
     terminal: crate::TerminalRecord<E>,
 ) -> (ModelCheckRecord<T>, crate::TerminalRecord<D>, Option<E>) {
     let mut diagnostic = None;
-    let model = match try_map_model_diagnostics(record, |original| {
+    let model = map_model_diagnostics(record, |original| {
         diagnostic = original;
-        Ok::<_, (Option<D>, core::convert::Infallible)>(
-            None::<fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>,
-        )
-    }) {
-        Ok(model) => model,
-        Err((_, never)) => match never {},
-    };
+        None::<fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>
+    });
     let mut previous = None;
-    let terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
+    let terminal = terminal.map_load_buffering_diagnostics(|original| {
         previous = original;
-        Ok::<_, (Option<E>, core::convert::Infallible)>(diagnostic)
-    }) {
-        Ok(terminal) => terminal,
-        Err((_, never)) => match never {},
-    };
+        diagnostic
+    });
     (model, terminal, previous)
 }
 
@@ -816,10 +842,12 @@ pub fn settle_model_check(
         |payload, owner| {
             request.replay.and_then(|data| {
                 data.model(
-                    request.certificate,
-                    request.limits,
-                    &request.clocks,
-                    request.reading.as_ref(),
+                    ModelTraceReplaySelection {
+                        selected: request.certificate,
+                        identity: request.limits.identity,
+                        clocks: &request.clocks,
+                        reading: request.reading.as_ref(),
+                    },
                     payload,
                     false,
                     owner,
@@ -861,10 +889,12 @@ pub fn settle_model_check_with_source(
         |payload, owner| {
             request.replay.and_then(|data| {
                 data.model(
-                    request.certificate,
-                    request.limits,
-                    &request.clocks,
-                    request.reading.as_ref(),
+                    ModelTraceReplaySelection {
+                        selected: request.certificate,
+                        identity: request.limits.identity,
+                        clocks: &request.clocks,
+                        reading: request.reading.as_ref(),
+                    },
                     payload,
                     false,
                     owner,
@@ -1173,18 +1203,20 @@ pub struct SmtProofSettlement {
     cross_check: Option<fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun>,
 }
 
+type SmtProofParts = (
+    TerminalValue,
+    Option<CertificateChecker>,
+    Option<Vec<[u8; 32]>>,
+    Option<fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun>,
+);
+
 impl SmtProofSettlement {
     /// Consume the settlement into its terminal result and retained proof evidence.
     #[implements("FR-290-AC-16", "FR-290-AC-17")]
     #[must_use]
     pub fn into_parts(
         self,
-    ) -> (
-        TerminalValue,
-        Option<CertificateChecker>,
-        Option<Vec<[u8; 32]>>,
-        Option<fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun>,
-    ) {
+    ) -> SmtProofParts {
         (
             self.value,
             self.checker,
@@ -1362,10 +1394,12 @@ pub fn settle_model_check_over_stutter_closure(
         |payload, owner| {
             request.replay.and_then(|data| {
                 data.model(
-                    certificate,
-                    limits,
-                    &request.clocks,
-                    request.reading.as_ref(),
+                    ModelTraceReplaySelection {
+                        selected: certificate,
+                        identity: limits.identity,
+                        clocks: &request.clocks,
+                        reading: request.reading.as_ref(),
+                    },
                     payload,
                     true,
                     owner,
@@ -1404,9 +1438,11 @@ pub fn settle_protocol_check(
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_using(
         outcome,
-        request.limits,
-        request.certificate,
-        Some(&request.clocks),
+        ProtocolSettlementEvidence {
+            limits: request.limits,
+            certificate: request.certificate,
+            clocks: Some(&request.clocks),
+        },
         output_owner,
         request.cancel,
         |payload, owner| {
@@ -1452,9 +1488,11 @@ pub fn settle_protocol_check_with_source(
 > {
     settle_protocol_check_product(
         outcome,
-        request.limits,
-        request.certificate,
-        Some(&request.clocks),
+        ProtocolSettlementEvidence {
+            limits: request.limits,
+            certificate: request.certificate,
+            clocks: Some(&request.clocks),
+        },
         output_owner,
         request.cancel,
         |payload, owner| {
@@ -1490,9 +1528,11 @@ pub fn settle_protocol_verdict_before_diagnostics(
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_using(
         outcome,
-        request.limits,
-        request.certificate,
-        Some(&request.clocks),
+        ProtocolSettlementEvidence {
+            limits: request.limits,
+            certificate: request.certificate,
+            clocks: Some(&request.clocks),
+        },
         output_owner,
         request.cancel,
         |payload, owner| {
@@ -1511,12 +1551,18 @@ pub fn settle_protocol_verdict_before_diagnostics(
     )
 }
 
+struct ProtocolSettlementEvidence<'limits, 'certificate, 'package, 'clocks> {
+    limits: &'limits ModelCheckLimits,
+    certificate: &'certificate ProtocolCertificateRequest<'package>,
+    clocks: Option<
+        &'clocks fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
+    >,
+}
+
 #[implements("FR-226-AC-13")]
 fn settle_protocol_check_using(
     outcome: ModelCheckOutcome<ProtocolTransition>,
-    limits: &ModelCheckLimits,
-    certificate: &ProtocolCertificateRequest<'_>,
-    clocks: Option<&fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection>,
+    evidence: ProtocolSettlementEvidence<'_, '_, '_, '_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -1527,9 +1573,7 @@ fn settle_protocol_check_using(
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_product(
         outcome,
-        limits,
-        certificate,
-        clocks,
+        evidence,
         output_owner,
         cancel,
         replay,
@@ -1542,9 +1586,7 @@ fn settle_protocol_check_using(
 
 fn settle_protocol_check_product(
     outcome: ModelCheckOutcome<ProtocolTransition>,
-    limits: &ModelCheckLimits,
-    certificate: &ProtocolCertificateRequest<'_>,
-    clocks: Option<&fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection>,
+    evidence: ProtocolSettlementEvidence<'_, '_, '_, '_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -1560,6 +1602,11 @@ fn settle_protocol_check_product(
         ModelCheckSettlementError,
     )>,
 > {
+    let ProtocolSettlementEvidence {
+        limits,
+        certificate,
+        clocks,
+    } = evidence;
     let stopped = matches!(
         &outcome,
         ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. }
@@ -1727,6 +1774,8 @@ fn settle<T: SubjectTransition>(
         .map(SettlementProduct::into_record)
 }
 
+type NativeSettlementResult<R, O> = Result<R, Box<(O, ModelCheckSettlementError)>>;
+
 fn settle_with_source<T: SubjectTransition>(
     outcome: ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
@@ -1739,9 +1788,9 @@ fn settle_with_source<T: SubjectTransition>(
         &TemporalCounterexample<T>,
         &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> Result<
+) -> NativeSettlementResult<
     SettlementProduct<T, fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>,
-    Box<(ModelCheckOutcome<T>, ModelCheckSettlementError)>,
+    ModelCheckOutcome<T>,
 > {
     let stats = outcome.stats();
     let has_exploration = !matches!(
@@ -2277,6 +2326,14 @@ pub(super) fn row_of_check(
                 ReplayRefusal::NativeClause(original),
             )))
         }
+        Err(ClosureRefusal::RefinementPreparation(original)) => {
+            use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
+            return row_refused(ReplayRefusal::RefinementSubject(Box::new(
+                ProtocolSystemsRefusal::Package(Box::new(
+                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+                )),
+            )));
+        }
         Ok(TemporalCertificateCheck::Accepted) => {
             return accepted().map_err(ModelCheckSettlementError::NativeConstruction)
         }
@@ -2465,8 +2522,6 @@ mod family_incomplete_settlement_tests {
     use fsl_replay_base::result::terminal_data::IncompleteCause;
     use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
     use ix_trace_rs::trace;
-    use std::collections::BTreeMap;
-
     fn output_owner() -> fsl_foundation::budget::OutputAdmission {
         fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {

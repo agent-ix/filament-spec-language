@@ -15,7 +15,7 @@ use filament_checked::model::protocol::{
     CausalEdge, CheckedAttempt, CheckedAwait, CheckedChannel, CheckedControlTree, CheckedMemory,
     CheckedObligations, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
     CheckedProtocol, CheckedRecommendation, CheckedRelationship, CheckedRequirement, CheckedRole,
-    CheckedScheduling, CheckedTerminalMember, CheckedVia, ProtocolNodeId,
+    CheckedVia, ProtocolNodeId,
 };
 use filament_semantic_value::quantity::UnitTable;
 use fsl_foundation::Span;
@@ -154,16 +154,6 @@ impl ProtocolDraft {
             terminal_node,
         };
         (protocol, facts)
-    }
-
-    /// FR-205-AC-1: the lowered terminal obligation node.
-    pub(crate) fn terminal_node(&self) -> Option<filament_exact::NodeKey> {
-        self.terminal_node.clone()
-    }
-
-    /// The protocol's node, once emitted.
-    pub(crate) fn node(&self) -> Option<filament_exact::NodeKey> {
-        self.node.clone()
     }
 
     /// The provider memory premises with `accesses` as the attempts' access

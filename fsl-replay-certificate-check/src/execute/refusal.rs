@@ -60,7 +60,7 @@ pub mod causes;
 pub(crate) use causes::{
     ClauseIdentityMismatch, DependencySelectionsCause, FrameIdentityMismatch,
     MalformedOperationReason, ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal,
-    ScalarIdentityMismatch, Unresolved,
+    ScalarIdentityMismatch,
 };
 
 /// Why `replay` settled no verdict. Each variant is one ADR-013 O-26
@@ -747,6 +747,25 @@ impl From<&ReplayRefusal> for InconclusiveCause {
                 },
                 _ => Self::ReplayRefused(refusal.code()),
             },
+            ReplayRefusal::RefinementSubject(subject) => {
+                use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
+                let limit = match subject.as_ref() {
+                    ProtocolSystemsRefusal::Package(input) => match input.as_ref() {
+                        fsl_eval::simulation::model::PendingPackageForm::Preparation(failure) => {
+                            failure.limit()
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match limit {
+                    Some(limit) => Self::ReplayRefusedAtLimit {
+                        code: refusal.code(),
+                        limit: Box::new(limit),
+                    },
+                    None => Self::ReplayRefused(refusal.code()),
+                }
+            }
             _ => Self::ReplayRefused(refusal.code()),
         }
     }

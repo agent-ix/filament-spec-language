@@ -552,6 +552,15 @@ impl Lowering<'_> {
         )?;
         let claim_record = self.selected_record(key.clone(), OccurrenceRole::Claim, &claim)?;
         self.capture_owner(claim_record, use_roots, Some(formula_capture), &claim)?;
+        let populations = match &clause.over().1 {
+            ValueType::Reference(object) => super::super::state_clause::populations_overlapping(
+                self.models,
+                object.clone(),
+                self.scope.types(),
+            ),
+            _ => Vec::new(),
+        };
+        self.clause_population_domains(&claim, true, populations)?;
         Ok(LoweredTemporalClause {
             key,
             over,
@@ -586,7 +595,7 @@ impl Lowering<'_> {
             let (identity, member, arguments) = match node {
                 FormulaNode::Constant(true) => ("filament.op.temporal.true", None, Vec::new()),
                 FormulaNode::Constant(false) => ("filament.op.temporal.false", None, Vec::new()),
-                FormulaNode::Holds { .. } => {
+                FormulaNode::Holds => {
                     let condition = input
                         .conditions
                         .get(&index)
@@ -600,7 +609,7 @@ impl Lowering<'_> {
                         vec![MemberTerm::Leaf(operand.term)],
                     )
                 }
-                FormulaNode::Aggregate { .. } => {
+                FormulaNode::Aggregate => {
                     let aggregate = input
                         .aggregates
                         .get(&index)

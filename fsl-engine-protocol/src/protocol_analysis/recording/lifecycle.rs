@@ -687,225 +687,6 @@ fn admit_carrier(
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ix_trace_rs::trace;
-    use serde_json::json;
-
-    #[trace("FR-895-AC-58")]
-    #[test]
-    fn prepared_handles_storage_charge_is_unchanged() {
-        assert_eq!(PREPARED_HANDLES_STORAGE, 1128);
-    }
-
-    #[test]
-    #[trace("FR-895-AC-56", "FSpec-FR-737-AC-17")]
-    fn duplicate_binding_scan_requires_work_before_selecting_the_second_entry() {
-        let mut value = empty();
-        value["lifecycle"] = zero_lifecycle();
-        let mut prepared = prepare_structural(&mut admitted(value), &[], 0)
-            .unwrap()
-            .unwrap();
-        prepared.by_observation = vec![Some(0), Some(0), Some(0), Some(1)];
-        prepared.binding_positions = vec![Some(2), Some(0), Some(1), Some(3)];
-        let denied = first_duplicate_entry(&prepared, 0, |units| Err(units));
-        assert_eq!(denied, Err(5));
-        let admitted = first_duplicate_entry(&prepared, 0, |units| {
-            assert_eq!(units, 5);
-            Ok::<_, ()>(())
-        });
-        assert_eq!(admitted, Ok(Some(1)));
-    }
-
-    fn admitted(value: Value) -> AdmittedRecording {
-        let input_bytes = serde_json::to_vec(&value).unwrap().len();
-        let bytes = serde_json::to_vec(&value).unwrap();
-        let mut document: super::super::RecordingDocument = serde_json::from_slice(&bytes).unwrap();
-        super::super::bind_evidence_ranges(&mut document, &bytes).unwrap();
-        AdmittedRecording {
-            original_indices: None,
-            original_count: document.observations.len(),
-            join_tables: match document.join_tables {
-                std::borrow::Cow::Owned(tables) => Some(tables),
-                std::borrow::Cow::Borrowed(_) => None,
-            },
-            recording_identity: document._identity,
-            input_bytes,
-            protocol: document.protocol,
-            execution_instance: document.execution_instance,
-            observations: document.observations,
-            local_order: document.local_order,
-            correlations: document.correlations,
-            lifecycle: document.lifecycle,
-        }
-    }
-
-    fn empty() -> Value {
-        json!({"format":"filament.protocol-recording/1","protocol":"P",
-            "observations":[],"local_order":{},"correlations":[],
-            "closure":{"state":"closed","premises":[]}})
-    }
-
-    fn zero_lifecycle() -> Value {
-        json!({"initial_state":0,"prefix":[],"bindings":[],
-            "horizon":{"observations":0,"checkpoint":0}})
-    }
-
-    #[test]
-    #[trace("FSpec-FR-737-AC-9", "FSpec-FR-737-AC-10")]
-    fn omitted_lifecycle_is_unavailable_and_present_null_is_invalid() {
-        assert!(prepare_structural(&mut admitted(empty()), &[], 0)
-            .unwrap()
-            .is_none());
-        let mut value = empty();
-        value["lifecycle"] = Value::Null;
-        let refused = prepare_structural(&mut admitted(value), &[], 0).unwrap_err();
-        assert!(refused.is_lifecycle_evidence());
-        assert_eq!(refused.cause(), "invalid-value");
-        assert_eq!(refused.pointer(), Some("/lifecycle"));
-    }
-
-    #[test]
-    #[trace("FSpec-FR-737-AC-9")]
-    fn lifecycle_selectors_and_horizon_have_exact_original_loci() {
-        for (field, invalid, pointer) in [
-            ("initial_state", json!(-1), "/lifecycle/initial_state"),
-            ("initial_state", json!("0"), "/lifecycle/initial_state"),
-            (
-                "initial_state",
-                json!(9007199254740992_u64),
-                "/lifecycle/initial_state",
-            ),
-            (
-                "horizon",
-                json!({"observations":1,"checkpoint":0}),
-                "/lifecycle/horizon/observations",
-            ),
-            (
-                "horizon",
-                json!({"observations":0,"checkpoint":1}),
-                "/lifecycle/horizon/checkpoint",
-            ),
-        ] {
-            let mut value = empty();
-            value["lifecycle"] = zero_lifecycle();
-            value["lifecycle"][field] = invalid;
-            let refused = prepare_structural(&mut admitted(value), &[], 0).unwrap_err();
-            assert_eq!(refused.pointer(), Some(pointer));
-            assert_eq!(refused.cause(), "invalid-value");
-        }
-    }
-
-    #[test]
-    #[trace("FSpec-FR-737-AC-7", "FSpec-FR-737-AC-8")]
-    fn required_recovery_evidence_names_the_original_prefix_observation() {
-        let mut value = empty();
-        value["observations"] = json!([{"kind":"recovery","node":"Refund","role":"R"}]);
-        let refused = prepare_structural(&mut admitted(value), &[7], 9).unwrap_err();
-        assert_eq!(refused.pointer(), Some("/observations/7/evidence"));
-        assert_eq!(refused.cause(), "missing-member");
-    }
-
-    #[test]
-    #[trace("FSpec-FR-737-AC-9")]
-    fn evidence_on_other_observation_kinds_is_invalid_even_if_null() {
-        let mut value = empty();
-        value["observations"] = json!([{"kind":"event","node":"Paid","role":"R","evidence":null}]);
-        let refused = prepare_structural(&mut admitted(value), &[0], 1).unwrap_err();
-        assert_eq!(refused.pointer(), Some("/observations/0/evidence"));
-        assert_eq!(refused.cause(), "invalid-value");
-    }
-
-    #[test]
-    #[trace("FSpec-FR-737-AC-4", "FSpec-FR-737-AC-5")]
-    fn identity_difference_uses_declared_member_order_and_escapes_tokens() {
-        let left: Observation =
-            serde_json::from_value(json!({"kind":"effect","node":"Paid","role":"R",
-            "keys":{"business_effect":{"id":1},"a~/b":0},"record":1,
-            "occurrence":{"path":[],"ordinal":0}}))
-            .unwrap();
-        let mut right = left.clone();
-        right.record = Some(json!(2));
-        right.occurrence.as_mut().unwrap().ordinal = 1;
-        assert_eq!(first_difference(&left, &right).as_deref(), Some("record"));
-        right.keys.insert("a~/b".to_owned(), json!(1));
-        assert_eq!(
-            first_difference(&left, &right).as_deref(),
-            Some("keys/a~0~1b")
-        );
-        right = left.clone();
-        right.occurrence.as_mut().unwrap().ordinal = 1;
-        assert_eq!(
-            first_difference(&left, &right).as_deref(),
-            Some("occurrence/ordinal")
-        );
-        right = left.clone();
-        right.role_instance = Some(super::super::RecordingRoleInstance {
-            authority: "A".to_owned(),
-            identity: "B".to_owned(),
-        });
-        right.record = Some(json!(2));
-        assert_eq!(
-            first_difference(&left, &right).as_deref(),
-            Some("role_instance")
-        );
-    }
-    #[test]
-    #[trace("FSpec-FR-737-AC-11")]
-    fn missing_workflow_relationship_stays_incomplete_not_missing_member() {
-        let mut value = empty();
-        value["observations"] = json!([{"kind":"event","node":"Paid","role":"R",
-            "instance":{"authority":"A","kind":"workflow-instance","identity":[1]}}]);
-        let document = admitted(value);
-        assert!(!admit_carrier(&document, &[7], 9, None, None).unwrap());
-        let carrier = serde_json::from_value(json!({"authority":"A","entries":[]})).unwrap();
-        assert!(!admit_carrier(&document, &[7], 9, Some(&carrier), None).unwrap());
-    }
-
-    /// An on-each observation without its own typed key, even with a
-    /// selected entry, leaves relationship authority unavailable rather than
-    /// refusing (FSpec FR-737 "Execution binding", AC-16).
-    #[test]
-    #[trace("FSpec-FR-737-AC-11", "FSpec-FR-737-AC-16")]
-    fn an_observation_without_its_typed_key_leaves_the_relationship_unavailable() {
-        let mut value = empty();
-        value["observations"] = json!([{"kind":"recommend","node":"Advise","role":"R",
-            "record":{}}]);
-        let document = admitted(value);
-        let carrier = serde_json::from_value(json!({"authority":"A","entries":[
-            {"observation":0,"instance":{"authority":"A","kind":"workflow-instance","identity":[1]},"activation":0}
-        ]}))
-        .unwrap();
-        assert!(!admit_carrier(&document, &[0], 1, Some(&carrier), None).unwrap());
-    }
-
-    #[test]
-    #[trace("FSpec-FR-737-AC-11", "FSpec-FR-520-AC-23")]
-    fn incremental_carrier_relationships_wait_for_original_observation_scope() {
-        let mut value = empty();
-        value["observations"] = json!([{"kind":"event","node":"Paid","role":"R",
-            "instance":{"authority":"A","kind":"workflow-instance","identity":[1]}}]);
-        let carrier = serde_json::from_value(json!({"authority":"A","entries":[
-            {"observation":7,"instance":{"authority":"A","kind":"workflow-instance","identity":[1]},"activation":2},
-            {"observation":8,"instance":{"authority":"B","kind":"workflow-instance","identity":[2]},"activation":2}
-        ]})).unwrap();
-        assert!(!admit_carrier(&admitted(value.clone()), &[7], 9, Some(&carrier), None).unwrap());
-        value["observations"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"kind":"event","node":"Paid","role":"R",
-            "instance":{"authority":"B","kind":"workflow-instance","identity":[2]}}));
-        let refused =
-            admit_carrier(&admitted(value), &[7, 8], 9, Some(&carrier), None).unwrap_err();
-        assert!(refused.is_lifecycle_evidence());
-        assert!(refused.is_selection());
-        assert_eq!(
-            refused.pointer(),
-            Some("/workflow_bindings/entries/1/instance/authority")
-        );
-    }
-}
 
 use filament_contract_model::NativeJoinChargeKind as ChargeKind;
 type MetadataCharge<'a> = dyn FnMut(ChargeKind, u128) -> Result<(), RecordingRefusal> + 'a;
@@ -4548,4 +4329,224 @@ fn timeout_covered<M: MemoryModel>(
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[trace("FR-895-AC-58")]
+    #[test]
+    fn prepared_handles_storage_charge_is_unchanged() {
+        assert_eq!(PREPARED_HANDLES_STORAGE, 1128);
+    }
+
+    #[test]
+    #[trace("FR-895-AC-56", "FSpec-FR-737-AC-17")]
+    fn duplicate_binding_scan_requires_work_before_selecting_the_second_entry() {
+        let mut value = empty();
+        value["lifecycle"] = zero_lifecycle();
+        let mut prepared = prepare_structural(&mut admitted(value), &[], 0)
+            .unwrap()
+            .unwrap();
+        prepared.by_observation = vec![Some(0), Some(0), Some(0), Some(1)];
+        prepared.binding_positions = vec![Some(2), Some(0), Some(1), Some(3)];
+        let denied = first_duplicate_entry(&prepared, 0, Err);
+        assert_eq!(denied, Err(5));
+        let admitted = first_duplicate_entry(&prepared, 0, |units| {
+            assert_eq!(units, 5);
+            Ok::<_, ()>(())
+        });
+        assert_eq!(admitted, Ok(Some(1)));
+    }
+
+    fn admitted(value: Value) -> AdmittedRecording {
+        let input_bytes = serde_json::to_vec(&value).unwrap().len();
+        let bytes = serde_json::to_vec(&value).unwrap();
+        let mut document: super::super::RecordingDocument = serde_json::from_slice(&bytes).unwrap();
+        super::super::bind_evidence_ranges(&mut document, &bytes).unwrap();
+        AdmittedRecording {
+            original_indices: None,
+            original_count: document.observations.len(),
+            join_tables: match document.join_tables {
+                std::borrow::Cow::Owned(tables) => Some(tables),
+                std::borrow::Cow::Borrowed(_) => None,
+            },
+            recording_identity: document._identity,
+            input_bytes,
+            protocol: document.protocol,
+            execution_instance: document.execution_instance,
+            observations: document.observations,
+            local_order: document.local_order,
+            correlations: document.correlations,
+            lifecycle: document.lifecycle,
+        }
+    }
+
+    fn empty() -> Value {
+        json!({"format":"filament.protocol-recording/1","protocol":"P",
+            "observations":[],"local_order":{},"correlations":[],
+            "closure":{"state":"closed","premises":[]}})
+    }
+
+    fn zero_lifecycle() -> Value {
+        json!({"initial_state":0,"prefix":[],"bindings":[],
+            "horizon":{"observations":0,"checkpoint":0}})
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-9", "FSpec-FR-737-AC-10")]
+    fn omitted_lifecycle_is_unavailable_and_present_null_is_invalid() {
+        assert!(prepare_structural(&mut admitted(empty()), &[], 0)
+            .unwrap()
+            .is_none());
+        let mut value = empty();
+        value["lifecycle"] = Value::Null;
+        let refused = prepare_structural(&mut admitted(value), &[], 0).unwrap_err();
+        assert!(refused.is_lifecycle_evidence());
+        assert_eq!(refused.cause(), "invalid-value");
+        assert_eq!(refused.pointer(), Some("/lifecycle"));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-9")]
+    fn lifecycle_selectors_and_horizon_have_exact_original_loci() {
+        for (field, invalid, pointer) in [
+            ("initial_state", json!(-1), "/lifecycle/initial_state"),
+            ("initial_state", json!("0"), "/lifecycle/initial_state"),
+            (
+                "initial_state",
+                json!(9007199254740992_u64),
+                "/lifecycle/initial_state",
+            ),
+            (
+                "horizon",
+                json!({"observations":1,"checkpoint":0}),
+                "/lifecycle/horizon/observations",
+            ),
+            (
+                "horizon",
+                json!({"observations":0,"checkpoint":1}),
+                "/lifecycle/horizon/checkpoint",
+            ),
+        ] {
+            let mut value = empty();
+            value["lifecycle"] = zero_lifecycle();
+            value["lifecycle"][field] = invalid;
+            let refused = prepare_structural(&mut admitted(value), &[], 0).unwrap_err();
+            assert_eq!(refused.pointer(), Some(pointer));
+            assert_eq!(refused.cause(), "invalid-value");
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-7", "FSpec-FR-737-AC-8")]
+    fn required_recovery_evidence_names_the_original_prefix_observation() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"recovery","node":"Refund","role":"R"}]);
+        let refused = prepare_structural(&mut admitted(value), &[7], 9).unwrap_err();
+        assert_eq!(refused.pointer(), Some("/observations/7/evidence"));
+        assert_eq!(refused.cause(), "missing-member");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-9")]
+    fn evidence_on_other_observation_kinds_is_invalid_even_if_null() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"event","node":"Paid","role":"R","evidence":null}]);
+        let refused = prepare_structural(&mut admitted(value), &[0], 1).unwrap_err();
+        assert_eq!(refused.pointer(), Some("/observations/0/evidence"));
+        assert_eq!(refused.cause(), "invalid-value");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-4", "FSpec-FR-737-AC-5")]
+    fn identity_difference_uses_declared_member_order_and_escapes_tokens() {
+        let left: Observation =
+            serde_json::from_value(json!({"kind":"effect","node":"Paid","role":"R",
+            "keys":{"business_effect":{"id":1},"a~/b":0},"record":1,
+            "occurrence":{"path":[],"ordinal":0}}))
+            .unwrap();
+        let mut right = left.clone();
+        right.record = Some(json!(2));
+        right.occurrence.as_mut().unwrap().ordinal = 1;
+        assert_eq!(first_difference(&left, &right).as_deref(), Some("record"));
+        right.keys.insert("a~/b".to_owned(), json!(1));
+        assert_eq!(
+            first_difference(&left, &right).as_deref(),
+            Some("keys/a~0~1b")
+        );
+        right = left.clone();
+        right.occurrence.as_mut().unwrap().ordinal = 1;
+        assert_eq!(
+            first_difference(&left, &right).as_deref(),
+            Some("occurrence/ordinal")
+        );
+        right = left.clone();
+        right.role_instance = Some(super::super::RecordingRoleInstance {
+            authority: "A".to_owned(),
+            identity: "B".to_owned(),
+        });
+        right.record = Some(json!(2));
+        assert_eq!(
+            first_difference(&left, &right).as_deref(),
+            Some("role_instance")
+        );
+    }
+    #[test]
+    #[trace("FSpec-FR-737-AC-11")]
+    fn missing_workflow_relationship_stays_incomplete_not_missing_member() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"event","node":"Paid","role":"R",
+            "instance":{"authority":"A","kind":"workflow-instance","identity":[1]}}]);
+        let document = admitted(value);
+        assert!(!admit_carrier(&document, &[7], 9, None, None).unwrap());
+        let carrier = serde_json::from_value(json!({"authority":"A","entries":[]})).unwrap();
+        assert!(!admit_carrier(&document, &[7], 9, Some(&carrier), None).unwrap());
+    }
+
+    /// An on-each observation without its own typed key, even with a
+    /// selected entry, leaves relationship authority unavailable rather than
+    /// refusing (FSpec FR-737 "Execution binding", AC-16).
+    #[test]
+    #[trace("FSpec-FR-737-AC-11", "FSpec-FR-737-AC-16")]
+    fn an_observation_without_its_typed_key_leaves_the_relationship_unavailable() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"recommend","node":"Advise","role":"R",
+            "record":{}}]);
+        let document = admitted(value);
+        let carrier = serde_json::from_value(json!({"authority":"A","entries":[
+            {"observation":0,"instance":{"authority":"A","kind":"workflow-instance","identity":[1]},"activation":0}
+        ]}))
+        .unwrap();
+        assert!(!admit_carrier(&document, &[0], 1, Some(&carrier), None).unwrap());
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-11", "FSpec-FR-520-AC-23")]
+    fn incremental_carrier_relationships_wait_for_original_observation_scope() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"event","node":"Paid","role":"R",
+            "instance":{"authority":"A","kind":"workflow-instance","identity":[1]}}]);
+        let carrier = serde_json::from_value(json!({"authority":"A","entries":[
+            {"observation":7,"instance":{"authority":"A","kind":"workflow-instance","identity":[1]},"activation":2},
+            {"observation":8,"instance":{"authority":"B","kind":"workflow-instance","identity":[2]},"activation":2}
+        ]})).unwrap();
+        assert!(!admit_carrier(&admitted(value.clone()), &[7], 9, Some(&carrier), None).unwrap());
+        value["observations"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"event","node":"Paid","role":"R",
+            "instance":{"authority":"B","kind":"workflow-instance","identity":[2]}}));
+        let refused =
+            admit_carrier(&admitted(value), &[7, 8], 9, Some(&carrier), None).unwrap_err();
+        assert!(refused.is_lifecycle_evidence());
+        assert!(refused.is_selection());
+        assert_eq!(
+            refused.pointer(),
+            Some("/workflow_bindings/entries/1/instance/authority")
+        );
+    }
 }

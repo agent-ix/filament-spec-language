@@ -524,6 +524,11 @@ fn index_reference(index: u64) -> DocumentRef {
 /// A physical construction failure advances no clause state and caches no verdict.
 #[implements("FR-643-AC-12", "FR-820-AC-3")]
 fn construction_result(mut report: ClauseRunReport) -> Result<ClauseRunReport, ClauseRefusal> {
+    if let ClauseDisposition::TemporalRefusal(
+        fsl_replay_spine::spine::TemporalTraceRefusal::PopulationRefused { position, refusal },
+    ) = &report.disposition {
+        return Err(ClauseRefusal::PopulationRefused { position: *position, refusal: refusal.clone() });
+    }
     match report.disposition.take_native_construction() {
         Some(failure) => Err(ClauseRefusal::NativeConstruction(failure)),
         None => Ok(report),
@@ -654,6 +659,7 @@ impl<'a> ClauseState<'a> {
                         exhausted = Some(incomplete);
                         None
                     }
+                    Ok(Err(StreamStop::PopulationRefused { at, refusal })) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
                     Err(_) => return Err(refusal::fault("infinite-trace-clause-streams")),
                 }
             }
@@ -674,6 +680,7 @@ impl<'a> ClauseState<'a> {
                         exhausted = Some(incomplete);
                         None
                     }
+                    Ok(Err(StreamStop::PopulationRefused { at, refusal })) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
                     Err(_) => None,
                 }
             }
@@ -1063,6 +1070,7 @@ impl<'a> ClauseState<'a> {
                     cancelled(cancel)?;
                     exhausted = Some(incomplete);
                 }
+                Err(StreamStop::PopulationRefused { at, refusal }) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
             }
         }
         let mut held_text = None;
@@ -1337,6 +1345,7 @@ impl<'a> ClauseState<'a> {
                 ))
             }
             Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
+            Err(StreamStop::PopulationRefused { at, refusal }) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
         }
         Ok(())
     }
@@ -1777,6 +1786,7 @@ impl<'a> ClauseState<'a> {
         let cache = match self.drop_unread_window_samples(assertion, seen, &report, meter) {
             Ok(replacements) => Ok(replacements),
             Err(StreamStop::Incomplete(incomplete)) => Err(incomplete),
+            Err(StreamStop::PopulationRefused { at, refusal }) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
             Err(StreamStop::NativeConstruction(outcome)) => {
                 return Err(ClauseRefusal::NativeConstruction(
                     NativeConstructionFailure::from_outcome(*outcome),

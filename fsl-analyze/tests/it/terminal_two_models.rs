@@ -820,10 +820,12 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
     let replay_cancel = filament_exact::Cancel::new();
     let mut replay = |item: fsl_analyze::analyze::ModelItem<'_>| {
         item.replay.expect("the original acquisition data").model(
-            &item.certificate,
-            &item.request.limits,
-            &item.clocks,
-            None,
+            fsl_replay::ModelTraceReplaySelection {
+                selected: &item.certificate,
+                identity: item.request.limits.identity,
+                clocks: &item.clocks,
+                reading: None,
+            },
             &counterexample,
             item.stutter_closure,
             &mut graph_output_owner,

@@ -38,6 +38,17 @@ use fsl_replay::{
 };
 use fsl_route::model_request::ModelRequest;
 
+type ScopedDiagnosticRecord = (
+    fsl_analyze::analyze::AnalyzeRecord<
+        fsl_replay::TerminalRecord<
+            fsl_eval::simulation::protocol::OwnedDiagnosticStream<fsl_replay::DiagnosticWhere>,
+        >,
+    >,
+    Option<Result<fsl_replay::OutcomeItem, fsl_replay::OutcomeItemError>>,
+    Option<fsl_replay::RecordedDiagnosticStream>,
+    Option<Result<fsl_replay::DiagnosticStreamReservation, fsl_foundation::budget::BudgetStop>>,
+);
+
 use crate::fill::Reached;
 use crate::litmus::{
     attempt, core, document, field, key, package, protocol_profiled_package, sb_unit,
@@ -170,7 +181,7 @@ impl Case {
                 diagnostics: &diagnostics,
                 output_owner,
             };
-            let terminal = fsl_analyze::model_check::check_protocol_finalizing_published(
+            fsl_analyze::model_check::check_protocol_finalizing_published(
                 ProtocolCheckRequest {
                     fingerprint: None,
                     spill_memory_ceiling_bytes: None,
@@ -190,9 +201,7 @@ impl Case {
                 &cancel,
                 &mut finalizer,
             )
-            .expect("the actual original checker retains a protocol system for this fixture");
-            drop(finalizer);
-            terminal
+            .expect("the actual original checker retains a protocol system for this fixture")
         };
         (terminal, grant, applicable)
     }
@@ -206,16 +215,7 @@ impl Case {
         cancel: &Cancel,
         diagnostics: &fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'_>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> (
-        fsl_analyze::analyze::AnalyzeRecord<
-            fsl_replay::TerminalRecord<
-                fsl_eval::simulation::protocol::OwnedDiagnosticStream<fsl_replay::DiagnosticWhere>,
-            >,
-        >,
-        Option<Result<fsl_replay::OutcomeItem, fsl_replay::OutcomeItemError>>,
-        Option<fsl_replay::RecordedDiagnosticStream>,
-        Option<Result<fsl_replay::DiagnosticStreamReservation, fsl_foundation::budget::BudgetStop>>,
-    ) {
+    ) -> ScopedDiagnosticRecord {
         let engine = fsl_analyze::analyze::Engine::model_check().expect("actual EN-1 registry");
         fsl_analyze::analyze::settle_protocol_item_retaining_native(
             fsl_analyze::analyze::ProtocolItem {
@@ -246,10 +246,12 @@ impl Case {
                 )),
                 engines: fsl_analyze::analyze::EngineBounds::default(),
             },
-            None,
-            &fsl_route::reductions::Reductions::default(),
-            output_owner,
-            cancel,
+            fsl_analyze::analyze::ProtocolSettlementInputs {
+                constraint: None,
+                reductions: &fsl_route::reductions::Reductions::default(),
+                owner: output_owner,
+                cancel,
+            },
             (
                 fsl_foundation::RequestIndex::new(0),
                 filament_checked::model::capability::Capability::TemporalSatisfaction,
@@ -391,7 +393,7 @@ impl Case {
             unit_text_with(self.profiles, &self.body).as_bytes(),
             node,
             occurrence,
-            &[],
+            &self.temporal_clock_selections,
         )
     }
 
@@ -720,13 +722,34 @@ impl Case {
         max_messages: Option<u64>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
-        let item = if deadlock {
-            ModelCheckItem::DeadlockFreedom
+        let (item, clocks) = if deadlock {
+            (
+                ModelCheckItem::DeadlockFreedom,
+                self.temporal_clock_selections.clone(),
+            )
         } else {
-            ModelCheckItem::Clause {
-                clause: self.checked.checked().temporal_clauses()[0].clause(),
-                letters: self.letters,
-            }
+            let node = &self.checked.checked().temporal_clauses()[0];
+            let record = self.checked.checker_record();
+            let facts = record
+                .temporal_clause_facts_of(node)
+                .expect("the fixture clause has source facts");
+            // Package construction also uses the await clocks. Settlement
+            // binds only the clock declared on the selected clause.
+            let clocks = self
+                .temporal_clock_selections
+                .iter()
+                .filter(|row| {
+                    &row.source == record.source() && row.declaration_span == facts.span()
+                })
+                .cloned()
+                .collect();
+            (
+                ModelCheckItem::Clause {
+                    clause: node.clause(),
+                    letters: self.letters,
+                },
+                clocks,
+            )
         };
         settle_protocol_check(
             outcome,
@@ -742,9 +765,7 @@ impl Case {
                     None,
                 )
                 .expect("the protocol item names its package"),
-                clocks: fsl_replay::SettlementClockSelection::Configured(
-                    self.temporal_clock_selections.clone(),
-                ),
+                clocks: fsl_replay::SettlementClockSelection::Configured(clocks),
                 replay: Ok(self.replay_data(false)),
                 cancel: &Cancel::new(),
             },
@@ -1154,12 +1175,10 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                 .finish(original),
         };
         // This caller observes only the original terminal; move its stream once.
-        let terminal = terminal
-            .try_map_load_buffering_diagnostics(|previous| {
-                assert!(previous.is_none());
-                Ok::<_, (Option<RecordedDiagnosticStream>, core::convert::Infallible)>(Some(stream))
-            })
-            .expect("the original diagnostic stream moves into the existing terminal");
+        let terminal = terminal.map_load_buffering_diagnostics(|previous| {
+            assert!(previous.is_none());
+            Some(stream)
+        });
         Ok(terminal)
     }
 }
