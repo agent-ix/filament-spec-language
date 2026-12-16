@@ -810,14 +810,18 @@ enum Task<'t, 'g> {
 /// Expands terms against one checked package, remembering which functions
 /// are recursive.
 pub(crate) struct Expander<'g> {
-    functions: &'g CheckedFunctions,
+    functions: Option<&'g CheckedFunctions>,
     recursive: BTreeMap<usize, bool>,
 }
 
 impl<'g> Expander<'g> {
     pub(crate) fn new(graph: &'g SourceCheckedGraph) -> Self {
+        Self::with_functions(Some(graph.checked().functions()))
+    }
+
+    pub(crate) fn with_functions(functions: Option<&'g CheckedFunctions>) -> Self {
         Self {
-            functions: graph.checked().functions(),
+            functions,
             recursive: BTreeMap::new(),
         }
     }
@@ -1155,12 +1159,11 @@ impl<'g> Expander<'g> {
         let start = values.len().checked_sub(count).expect("call arguments");
         let arguments = values.split_off(start);
         let unreachable = ExpansionGap::UnreachableFunction(function);
-        let state = self
-            .functions
+        let functions = self.functions.ok_or_else(|| unreachable.clone())?;
+        let state = functions
             .function_state(function.get())
             .ok_or_else(|| unreachable.clone())?;
-        let signature = self
-            .functions
+        let signature = functions
             .callable(state.name())
             .filter(|signature| signature.parameters().len() == arguments.len())
             .ok_or_else(|| unreachable.clone())?;
@@ -1228,7 +1231,10 @@ impl<'g> Expander<'g> {
 
     /// The functions `function`'s body calls.
     fn callees(&self, function: usize) -> Vec<usize> {
-        let Some(state) = self.functions.function_state(function) else {
+        let Some(state) = self
+            .functions
+            .and_then(|functions| functions.function_state(function))
+        else {
             return Vec::new();
         };
         let mut callees = Vec::new();
@@ -1289,7 +1295,7 @@ impl<'g> Expander<'g> {
     ) -> Result<Exp, HybridReplayRefusal> {
         let state = self
             .functions
-            .function_state(function.get())
+            .and_then(|functions| functions.function_state(function.get()))
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         let mut slots = vec![None; state.slots().max(arguments.len())];
         for (slot, argument) in slots.iter_mut().zip(arguments) {

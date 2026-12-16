@@ -1416,6 +1416,9 @@ fn types_consume_value_bits(
 #[implements("FR-224-AC-9")]
 fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
     Some(match refusal {
+        crate::analyze::AnalyzeRefusal::HybridProcessPreparation(original) => {
+            original.catalog().1.unwrap_or("invalid-value")
+        }
         crate::analyze::AnalyzeRefusal::HyperTerminalRetention(_)
         | crate::analyze::AnalyzeRefusal::ProtocolSelection { .. }
         | crate::analyze::AnalyzeRefusal::TaskReplay(_)

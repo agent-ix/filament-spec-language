@@ -3385,6 +3385,7 @@ pub(super) fn refuse_engine_conflict(
 fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
     use fsl_analyze::analyze::AnalyzeRefusal;
     match refusal {
+        AnalyzeRefusal::HybridProcessPreparation(original) => input_refusal::preparation_cause(*original),
         AnalyzeRefusal::EngineConflict { position, setting } => {
             engine_conflict((position, setting))
         }

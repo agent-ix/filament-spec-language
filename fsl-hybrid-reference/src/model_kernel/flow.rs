@@ -325,10 +325,8 @@ mod tests {
         let rate = source.root(&rate);
         let atom = source.root(&atom);
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 19,
-            consumed: 11,
-        };
+        let mut meter = HybridReplayMeter::new(19);
+        meter.consumed = 11;
         let resources = Resources {
             meter: &mut meter,
             cancel: &cancel,
@@ -357,10 +355,8 @@ mod tests {
         let cycle = HybridTerm::Variable(VariableIndex::new(0));
         let mut source = Source::new(&graph);
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 4,
-            consumed: 3,
-        };
+        let mut meter = HybridReplayMeter::new(4);
+        meter.consumed = 3;
         let resources = Resources {
             meter: &mut meter,
             cancel: &cancel,

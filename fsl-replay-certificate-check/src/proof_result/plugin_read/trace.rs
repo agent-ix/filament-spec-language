@@ -8,24 +8,19 @@ use fsl_replay_base::proof_result::plugin_refusal::{read_hybrid_kind, read_trace
 use serde_json::{Map, Value};
 
 use super::{
-    child, first_undefined, invalid, member, read_plugin_inconclusive_cause,
-    unknown_member, wrong_kind,
+    child, first_undefined, invalid, member, read_plugin_inconclusive_cause, unknown_member,
+    wrong_kind,
 };
-use crate::hybrid_replay::{
-    HybridCounterexample,
-    UndefinedPackage,
-};
+use crate::hybrid_replay::{HybridCounterexample, UndefinedPackage};
 use crate::proof_result::vocabulary::PluginResultRefusal;
 use crate::proof_result::InconclusiveCause;
-use fsl_package_base::wire_id::WireGraph;
-use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
+use fsl_semantics::check::CheckedHybridModel;
 
 /// Read a provider's FR-331 `hybrid-counterexample` for a hybrid claim.
-pub(super) fn read_hybrid_counterexample(
+pub(crate) fn read_hybrid_counterexample(
     entry: &Value,
     model: Option<&CheckedHybridModel>,
-    context: Option<(&SourceCheckedGraph, &CheckedHybridClaim, &WireGraph)>,
+    context: Option<UndefinedPackage<'_>>,
 ) -> Result<HybridCounterexample, PluginResultRefusal> {
     const BASE: &str = "/counterexample";
     let Value::Object(members) = entry else {
@@ -66,17 +61,7 @@ pub(super) fn read_hybrid_counterexample(
     }
     let kind_pointer = child(BASE, "kind");
     let kind_value = member(fields, "kind", &pointer)?;
-    let package = context
-        .map(|(graph, claim, wire)| {
-            graph
-                .hybrid_claims()
-                .iter()
-                .position(|candidate| candidate == claim)
-                .map(|claim| UndefinedPackage { graph, claim, wire })
-                .ok_or_else(|| invalid(kind_pointer.clone()))
-        })
-        .transpose()?;
-    let kind = read_hybrid_kind(kind_value, &kind_pointer, package.as_ref())?;
+    let kind = read_hybrid_kind(kind_value, &kind_pointer, context.as_ref())?;
     let trace_pointer = child(BASE, "trace");
     let trace = read_trace(model, member(fields, "trace", &pointer)?, &trace_pointer)?;
     Ok(HybridCounterexample { kind, trace })

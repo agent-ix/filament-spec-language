@@ -49,7 +49,9 @@ pub(super) fn settle(
     inputs: &BTreeMap<RequestIndex, &PackageModelInput<'_>>,
 ) -> Result<Vec<ResolvedItem>, fsl_eval::simulation::model::PendingPackageForm> {
     let settlement = |claim: &super::super::ResolvedClaim| {
-        if matches!(routes.get(&claim.item.request_index), Some(Route::Value(_))) {
+        if matches!(routes.get(&claim.item.request_index), Some(Route::Value(_)))
+            || matches!(&claim.item.form, Some(ItemForm::Hybrid(_)))
+        {
             return Ok(None);
         }
         let Some(input) = inputs.get(&claim.item.request_index).copied().or(input) else {

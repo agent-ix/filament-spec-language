@@ -250,7 +250,7 @@ that the `Counterexample` variant is:
 | --- | --- |
 | `Temporal` | FSpec FR-364's `TemporalCounterexample`: `trace`, `kind` (`formula`, `deadlock`, `undefined-evaluation`, `race`, `time-lock` with its `final_delay`, or a refinement's `refinement_failure`), `initial_state`, `prefix`, `loop` (`[]` for a finite trace), `over_binding`, `fairness`, `interval` and `trace_position`; the monitor `Violated` row's `counterexample` (FR-283) is the same record |
 | `Probabilistic` | FSpec FR-413's `ProbabilisticCounterexample` (FR-202's witness scheduler and path set) |
-| `Hybrid` | FSpec FR-193's `HybridCounterexample`: `type` `hybrid-counterexample`, its `kind` and `HybridTrace` |
+| `Hybrid` | FSpec FR-193's `HybridCounterexample`: `type` `hybrid-counterexample`, its `kind` and `HybridTrace`, with the outcome-only locus form below |
 | `Hyper` | FSpec FR-400's `HyperCounterexample` |
 | `Graph` | FSpec FR-393's `GraphEvidence` |
 | `Assignments` | FSpec FR-197's canonical assignments `{type: "assignments", values}`, one FR-181 typed value per parameter node |
@@ -263,6 +263,15 @@ clause run. An item of any result but `refuted` carries no `counterexample`.
 `Err(OutcomeItemError::MissingCounterexample)` and builds no item. One
 spelling serves the document `analyze` writes and the item `prove` writes, so
 the same item through either gives the same bytes.
+
+A published hybrid counterexample for a reproduced undefined evaluation
+SHALL carry either the unchanged FSpec FR-331 `Locus` in `where.locus` or
+`{"node": N, "occurrence": "ambiguous", "region": R}` as defined by FR-750.
+The second form applies only after FSL's checker reproduced the undefined
+evaluation and the admitted reader marked the occurrence ambiguous. It
+retains the verdict, cause and node, and omits `region` when the reader has
+no known region. The outcome-only form is refused as provider result or
+replay request input. Parameter and missing-expression refusals are unchanged.
 
 ### Protocol-analysis refutations
 
