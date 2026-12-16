@@ -7,7 +7,7 @@ use super::{
 };
 use ix_trace_rs::trace;
 
-fn with_timed_system(
+pub(super) fn with_timed_system(
     world: &World,
     check: impl FnOnce(&fsl_package::BarePackage<'_>, &ModelSystem<'_>),
 ) {

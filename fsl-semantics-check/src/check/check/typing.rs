@@ -1406,7 +1406,7 @@ impl<'a> Typer<'a> {
     /// The loop: descend into the next goal, or hand the node just typed to
     /// the frame below; the node no frame waits on is the root's.
     #[implements("FR-013-AC-3")]
-    #[implements("FSpec-FR-006-AC-5")]
+    #[implements("FSpec-FR-006-AC-5", "FSpec-FR-772-AC-5")]
     fn run<'e, 'r>(&mut self, goal: Goal<'e, 'r>) -> Result<NodeDraft, SemanticCheckRefusal>
     where
         'a: 'r,
@@ -2784,6 +2784,7 @@ impl<'a> Typer<'a> {
         Ok(Step::Typed(typed))
     }
 
+    #[implements("FSpec-FR-772-AC-5")]
     fn infer_field<'e, 'r>(
         &mut self,
         expression: ExprRef<'e>,

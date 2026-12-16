@@ -1215,13 +1215,13 @@ fn slot_presence_map_document() -> Vec<u8> {
 }
 
 #[test]
-#[trace("FSpec-FR-772-AC-4", "FSpec-FR-772-AC-5")]
-fn clock_map_slots_admit_size_as_the_only_executable_collection_use() {
+#[trace("FSpec-FR-772-AC-4")]
+fn clock_map_slots_admit_unary_size() {
     let document = slot_presence_map_document();
-    let source = |body: &str| {
-        format!("pre Count using v on Config::ConfigVersion::attemptUpdate {{ {body} }}\n")
-    };
-    let (_, checked) = checked(&document, &source("size(self.q) = 1"));
+    let (_, checked) = checked(
+        &document,
+        "pre Count using v on Config::ConfigVersion::attemptUpdate { size(self.q) = 1 }\n",
+    );
     let emission = emit_checked(&CheckedPackage::link(checked.expect("unary map size checks")))
         .expect("map size emits");
     let wire = wire(&emission);
@@ -1234,14 +1234,40 @@ fn clock_map_slots_admit_size_as_the_only_executable_collection_use() {
     let slots = target(&wire, operand);
     assert_eq!(slots["body"]["operation"]["identity"], "filament.op.option.slots");
     read_presence_package(&document, emission.package().bytes(), &wire).unwrap();
+}
 
-    for body in [
-        "count(e in self.q where true) = 1",
-        "size(self.q) = 1 and count(e in self.q where true) = 1",
+#[test]
+#[trace("FSpec-FR-772-AC-5")]
+fn clock_map_slots_refuse_at_the_ineligible_source_operand() {
+    let document = slot_presence_map_document();
+    for (body, path) in [
+        ("count(e in self.q where true) = 1", &[0, 0][..]),
+        (
+            "size(self.q) = 1 and count(e in self.q where true) = 1",
+            &[1, 0, 0][..],
+        ),
+        ("size(filter(e in self.q: true)) = 1", &[0, 0, 0][..]),
+        ("sum<Integer>(e in self.q: 1) = 1", &[0, 0][..]),
+        ("let q = self.q in size(q) = 1", &[0][..]),
+        ("self.q", &[][..]),
     ] {
-        let (_, checked) = self::checked(&document, &source(body));
-        let refusal = checked.expect_err("count cannot consume the same place");
-        assert!(format!("{refusal:?}").contains("OperatorIneligible"), "{body}: {refusal:?}");
+        let (_, checked) = checked(
+            &document,
+            &format!("pre Count using v on Config::ConfigVersion::attemptUpdate {{ {body} }}\n"),
+        );
+        let refusals = checked.expect_err("the slot domain has no eligible consumer");
+        let [refusal] = refusals.as_slice() else {
+            panic!("one operand refusal: {body}: {refusals:?}");
+        };
+        assert_eq!(
+            refusal.cause.catalog_code(),
+            Some(filament_semantic_value::catalog::CatalogCode::new(
+                "ill_typed",
+                "operator-ineligible",
+            )),
+            "{body}: {refusal:?}"
+        );
+        assert_eq!(refusal.location.path(), path, "{body}");
     }
 }
 
@@ -1588,6 +1614,102 @@ fn a_reset_below_two_collections_holds_a_slot_per_level() {
         .expect("slots")
         .len();
     assert_eq!(slots, 2);
+}
+
+#[test]
+#[trace("TC-3045", "FR-230-AC-69")]
+fn selected_clock_guards_keep_each_slot_presence_proof() {
+    let document = nested_timer_document();
+    let pre = |body: &str| {
+        format!("pre G using v on Config::ConfigVersion::attemptUpdate {{ {body} }}\n")
+    };
+    for (body, expected_slots) in [
+        ("size(self.ts) >= 1 and self.ts[0].x >= 1 ms", &["0"][..]),
+        (
+            "size(self.ts) >= 1 and size(self.ts[0].ys) >= 2 and self.ts[0].ys[1] >= 1 ms",
+            &["0", "1"][..],
+        ),
+    ] {
+        let (_, checked) = checked(&document, &pre(body));
+        let emission = emit_checked(&CheckedPackage::link(checked.expect("slot presence is proved")))
+            .expect("the guard emits");
+        let wire = wire(&emission);
+        let [_guard] = timed(&wire, "clock_guard")[..] else {
+            panic!("one guard");
+        };
+        let [constraint] = timed(&wire, "clock_constraint")[..] else {
+            panic!("one positional constraint");
+        };
+        let slots = member(&constraint["body"], "slots")["members"]
+            .as_array()
+            .expect("literal slots");
+        let actual: Vec<_> = slots
+            .iter()
+            .map(|slot| {
+                assert_eq!(slot["term"], "literal");
+                slot["value"].as_str().expect("an integer literal")
+            })
+            .collect();
+        assert_eq!(actual, expected_slots);
+        read_presence_package(&document, emission.package().bytes(), &wire)
+            .expect("the positional guard is strictly admitted");
+    }
+
+    let (_, invariant) = checked(
+        &document,
+        "time invariant B when { size(self.ts) >= 1 } { self.ts[0].x <= 9 ms }",
+    );
+    let emission = emit_checked(&CheckedPackage::link(invariant.expect("slot zero is proved")))
+        .expect("the invariant emits");
+    let wire = wire(&emission);
+    let [invariant] = timed(&wire, "time_invariant")[..] else {
+        panic!("one invariant");
+    };
+    assert_eq!(member(&invariant["body"], "binders")["members"], json!([]));
+    let [bound] = member(&invariant["body"], "bounds")["members"]
+        .as_array()
+        .expect("the invariant bounds")
+        .as_slice()
+    else {
+        panic!("one upper bound");
+    };
+    let bound = target(&wire, bound);
+    assert_eq!(literal(&bound["body"], "comparison"), "le");
+    let [slot] = member(&bound["body"], "slots")["members"]
+        .as_array()
+        .expect("the invariant slots")
+        .as_slice()
+    else {
+        panic!("one literal slot");
+    };
+    assert_eq!(slot["term"], "literal");
+    assert_eq!(slot["value"], "0");
+    read_presence_package(&document, emission.package().bytes(), &wire)
+        .expect("the positional invariant is strictly admitted");
+
+    for (body, at) in [
+        (pre("self.ts[0].x >= 1 ms"), "0"),
+        (pre("size(self.ts) >= 1 and self.ts[0].ys[1] >= 1 ms"), "1"),
+        ("time invariant B when { true } { self.ts[0].x <= 9 ms }".to_owned(), "0"),
+    ] {
+        let (unit, result) = checked(&document, &body);
+        let refusals = result.expect_err("an unproved selector refuses");
+        let [refusal] = refusals.as_slice() else {
+            panic!("one refusal: {refusals:?}");
+        };
+        assert_eq!(
+            refusal.cause.catalog_code(),
+            Some(filament_semantic_value::catalog::CatalogCode::new(
+                "undefined_expression",
+                "unproved-presence",
+            ))
+        );
+        let fsl_semantics::check::CheckCause::Temporal(cause) = &*refusal.cause else {
+            panic!("a timed refusal: {refusal:?}");
+        };
+        let span = cause.span();
+        assert_eq!(&unit[span.start..span.end], at, "{body}");
+    }
 }
 
 /// FR-230-AC-50, FSpec FR-342-AC-13, FR-322-AC-454: a clock-reading `pre`
@@ -2127,12 +2249,12 @@ fn a_presence_quantifier_is_emitted_over_its_slot_domain() {
 /// argument that is not a `clock_place` node, a binder not typed by the
 /// slot domain, the node as a non-quantifier operand
 /// (`quantifier_domain_only`), and a path that embeds a `node_id` object.
-#[trace("FSpec-TC-1862", "FSpec-FR-772-AC-2")]
+#[trace("FSpec-TC-1862", "FSpec-FR-772-AC-2", "FSpec-FR-772-AC-5")]
 #[test]
 fn a_malformed_slot_domain_is_refused_at_its_locus() {
     let document = slot_presence_document();
     let body = "pre HasElement using v on Config::ConfigVersion::attemptUpdate { \
-                self.x >= 1 ms and forall(e in self.q: present(e)) }\n";
+                self.x >= 1 ms and size(self.q) >= 1 and forall(e in self.q: present(e)) }\n";
     let (_, checked) = checked(&document, body);
     let graph = checked.unwrap_or_else(|refusals| panic!("checks: {refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
@@ -2145,11 +2267,18 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
     };
     let domain = index_of(&base, "filament.op.option.slots");
     let quantifier = index_of(&base, "filament.op.collection.forall");
+    let size = index_of(&base, "filament.op.collection.size");
     let domain_id = base["semantic_graph"]["nodes"][domain]["node_id"].clone();
     assert_eq!(
         base["semantic_graph"]["nodes"][quantifier]["body"]["arguments"][0]["target"], domain_id,
         "the quantifier's operand 0 is the slot-domain node"
     );
+    assert_eq!(
+        base["semantic_graph"]["nodes"][size]["body"]["arguments"][0]["target"], domain_id,
+        "size and the quantifier share the same slot-domain node"
+    );
+    read_presence_package(&document, emission.package().bytes(), &base)
+        .expect("the original package with two eligible uses admits");
     let boolean = base["semantic_graph"]["nodes"][quantifier]["body"]["result_type"].clone();
     // The presence read the quantifier's body names; its slot term is the binder.
     let _read = nodes(&base)
@@ -2248,7 +2377,8 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
         "operator-ineligible",
         &format!("/semantic_graph/nodes/{quantifier}/body/arguments/1"),
     );
-    // The slot domain as operand 0 of `count` (FSpec FR-772-AC-2): the
+    // The slot domain as operand 0 of `count` (FSpec FR-772-AC-5): its
+    // separate size consumer remains eligible. The
     // quantifier node is rebuilt as the `count` application the checker
     // lowers (`collection` operator, a `type_argument` member, a Boolean
     // result, and the `count` identity path), so the reader reaches the

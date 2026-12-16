@@ -5965,6 +5965,7 @@ impl<'a> Typer<'a> {
     /// can compare `size(self.q)` with `self.q[i]`. PlaceReference lowering
     /// emits only the selector, so this synthetic field never becomes a
     /// package value read.
+    #[implements("FSpec-FR-772-AC-4")]
     fn clock_collection_field(
         &mut self,
         owner: NodeDraft,

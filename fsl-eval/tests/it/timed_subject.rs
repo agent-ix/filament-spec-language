@@ -8962,14 +8962,5 @@ fn a_clock_collection_size_guards_both_checked_routes() {
         assert_eq!(decisions, [(0, false), (1, true), (2, false)]);
     };
     check(&system(&world));
-    with_bare(&world, |bare| {
-        let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
-            &bare, &world.packages, ModelNormalizationLimits::default(),
-        ).expect("the actual emitted input admits");
-        let request = ModelSimulationRequest {
-            input: input.input(),
-            ..model_request(&world, &["c"], 1_000_000, METER)
-        };
-        check(&ModelSystem::new(request).expect("the emitted model system admits"));
-    });
+    imported_queries::with_timed_system(&world, |_, system| check(system));
 }
