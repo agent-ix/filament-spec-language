@@ -280,7 +280,8 @@ impl std::fmt::Display for UnsupportedResultReason {
                  so a run from the compiled package cannot return it"
             }
             Self::MissingSourceRecordWitness => {
-                "needs the source-record identity witness (missing-source-record-witness) +                 from the compiled package handoff. Select the package directory"
+                "needs the source-record identity witness (missing-source-record-witness) \
+                 from the compiled package handoff. Select the package directory"
             }
         })
     }

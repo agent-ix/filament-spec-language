@@ -2,9 +2,7 @@
 //! Checked record aggregates and their retained field slots.
 
 use filament_checked::node::RecordSlot;
-use filament_contract_model::{
-    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeId, CheckedTerm,
-};
+use filament_contract_model::{CheckedLiteralValue, CheckedNodeId, CheckedTerm};
 use filament_exact::{Presence, ValueType};
 use ix_trace_rs::implements;
 
@@ -43,13 +41,6 @@ impl ReaderBuilder<'_, '_> {
         for (position, member) in members.iter().enumerate() {
             let CheckedTerm::Binding { name, value, .. } = member else {
                 return Err(fault("reader-record-value-has-checked-field-binding").into());
-            };
-            let name = match name.kind() {
-                CheckedBindingNameKind::Other(name) => name,
-                CheckedBindingNameKind::Parameters => "parameters",
-                CheckedBindingNameKind::Body => "body",
-                CheckedBindingNameKind::Optional => "optional",
-                CheckedBindingNameKind::Clause => "clause",
             };
             let empty = if let Some(field) = record.and_then(|record| record.members.get(position)) {
                 if !self.same_text(&field.admitted_name, name)? {

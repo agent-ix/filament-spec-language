@@ -2,6 +2,7 @@
 //! The identities companion's root model alias rows and their strict join.
 
 use super::{BarePackage, IdentityFileRefusal, IdentityMember, ReadIdentityRows};
+use crate::input_preparation::{InputPreparation, InputPreparationStop};
 use crate::native_row as charge;
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeOwner, CheckedPackageV2, ModelForm, NativeJoinBudget,
@@ -21,15 +22,26 @@ pub(super) struct ModelAliasRow {
 
 impl BarePackage<'_> {
     /// Resolve an authored alias to the canonical model identity it selects.
+    ///
+    /// # Errors
+    /// The original native work or cancellation stop during the lookup.
     #[implements("FR-1039-AC-19")]
-    pub fn model_for_alias(&self, alias: &Identifier) -> Option<&str> {
-        let (supply, _) = self.witness().ok()?;
-        supply
-            .identities
-            .model_aliases
-            .iter()
-            .find(|row| row.alias == alias.as_str())
-            .map(|row| row.model.as_str())
+    pub fn model_for_alias(
+        &self,
+        alias: &Identifier,
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<Option<&str>, InputPreparationStop> {
+        preparation.work(1)?;
+        let Ok((supply, _)) = self.witness() else {
+            return Ok(None);
+        };
+        for row in &supply.identities.model_aliases {
+            preparation.work((row.alias.len().min(alias.as_str().len()) as u128) + 1)?;
+            if row.alias == alias.as_str() {
+                return Ok(Some(&row.model));
+            }
+        }
+        Ok(None)
     }
 }
 

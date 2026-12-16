@@ -87,7 +87,16 @@ pub fn run_package_frame(
             name: request.operation.to_string(),
         })
     };
-    let Some(identity) = request.package.model_for_alias(&request.operation.model) else {
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "native-run-frame",
+    };
+    let mut preparation = InputPreparation::new(Some(budget), request.cancel, locus);
+    let Some(identity) = request
+        .package
+        .model_for_alias(&request.operation.model, &mut preparation)
+        .map_err(preparation_failure)?
+    else {
         return Ok(missing());
     };
     let model = PackageModelInput::of_with_native_budget(
@@ -99,14 +108,7 @@ pub fn run_package_frame(
     )
     .map_err(Box::new)?;
     let input = model.input();
-    let mut preparation = InputPreparation::new(
-        Some(budget),
-        request.cancel,
-        NativeJoinLocus {
-            source: NativeJoinLocusSource::Package,
-            form: "native-run-frame",
-        },
-    );
+    let mut preparation = InputPreparation::new(Some(budget), request.cancel, locus);
     let Some(context) = find_context(
         &model,
         identity,
@@ -172,10 +174,21 @@ pub fn run_package_frame(
         result.disposition,
         ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(true)))
     ) {
+        for view in &model.refinement_model().views {
+            preparation
+                .work(view.view.domain_package().records.len() as u128)
+                .map_err(preparation_failure)?;
+        }
         let declaration = model.refinement_model().operation_declaration(owner, name);
         if let Some(declaration) = declaration {
-            if let Some(disposition) =
-                run_contracts(request, &model, declaration, &admitted, &mut meter)?
+            if let Some(disposition) = run_contracts(
+                request,
+                &model,
+                declaration,
+                &admitted,
+                &mut preparation,
+                &mut meter,
+            )?
             {
                 result.disposition = disposition;
             }
@@ -223,6 +236,7 @@ fn run_contracts(
     model: &PackageModelInput<'_>,
     declaration: &OperationMemberRecord,
     admitted: &AdmittedInvocation<'_>,
+    preparation: &mut InputPreparation<'_>,
     meter: &mut Meter,
 ) -> Result<Option<ClauseDisposition>, PackageFrameFailure> {
     for (kind, clauses) in [
@@ -230,18 +244,23 @@ fn run_contracts(
         (OperationClauseKind::Ensures, &declaration.ensures),
     ] {
         for source in clauses.iter().filter(|clause| clause.is_filament()) {
-            let selected = model
-                .imported_clauses()
-                .iter()
-                .find(|clause| {
-                    clause.operation == declaration.key
-                        && clause.kind == kind
-                        && clause.position == source.position
-                })
-                .ok_or(PackageFrameFailure::MissingContract {
-                    kind,
-                    position: source.position,
-                })?;
+            let mut selected = None;
+            for clause in model.imported_clauses() {
+                preparation.work(1).map_err(preparation_failure)?;
+                if clause.kind == kind && clause.position == source.position {
+                    preparation
+                        .work(clause.operation.node.len() as u128)
+                        .map_err(preparation_failure)?;
+                    if clause.operation == declaration.key {
+                        selected = Some(clause);
+                        break;
+                    }
+                }
+            }
+            let selected = selected.ok_or(PackageFrameFailure::MissingContract {
+                kind,
+                position: source.position,
+            })?;
             let evaluation = match model.evaluate_imported_clause(
                 selected,
                 admitted.operation_contract_observations(),

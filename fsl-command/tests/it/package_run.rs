@@ -2018,7 +2018,14 @@ fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() 
                 "pre": "spine-pre-snapshot.json", "post": "spine-post-snapshot.json"}});
         let (source, package) = from_source_then_package(directory.path(), &model, json!({"clause": clause}));
         assert_eq!(source.0, wanted_exit, "{category}: {source:?}");
-        assert_eq!(source.1["disposition"]["category"], category, "{source:?}");
+        let disposition = &source.1["disposition"];
+        if category == "undefined" {
+            assert_eq!(disposition["category"], "violation", "{source:?}");
+            assert_eq!(disposition["outcome"]["kind"], "undefined", "{source:?}");
+            assert_eq!(disposition["outcome"]["reason"], "precondition-false", "{source:?}");
+        } else {
+            assert_eq!(disposition["category"], category, "{source:?}");
+        }
         if category == "success" {
             assert_eq!(source.1["usage"]["evaluation_admissions"], 9, "{source:?}");
             let charges = source.1["usage"]["evaluation_consumed"].as_array().unwrap();
