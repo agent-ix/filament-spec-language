@@ -192,7 +192,7 @@ fn shared_time_source_pays_the_later_source_identity_comparison() {
     // Put the selected expression last so only its ordinal lookup follows the join.
     rows.swap(1, 3);
     let cancel = Cancel::new();
-    let measure = |root, rows| {
+    let measure = |root: &TimedNodeMetadata, rows: &[CheckedSourceMapEntry]| {
         let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let mut preparation = InputPreparation::new(Some(&mut ledger), &cancel, locus());
         assert_eq!(
