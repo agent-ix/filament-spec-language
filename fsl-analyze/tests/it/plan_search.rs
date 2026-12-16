@@ -2097,7 +2097,7 @@ fn native_plan_world_with_clock(
     .expect("the authored native model source admits");
     let packages = fsl_model_intake::package_input_from_sources([("test/native-plan", &source)])
         .expect("the authored model compiles without modifying emitted JSON");
-    World::with_clock(
+    World::with_profiles(
         Domain {
             package: "test/native-plan",
             object: "Counter",
@@ -2111,7 +2111,9 @@ fn native_plan_world_with_clock(
             .expect("the neutral package value serializes"),
         },
         contracts,
-        profile_and_clock,
+        profile_and_clock.0,
+        "",
+        profile_and_clock.1,
         clauses,
         start,
     )
