@@ -3683,6 +3683,9 @@ fn checked_equality_term_data(
         dispatch_tables: Vec::new(),
         probabilistic_claims: Vec::new(),
         body_locations: Vec::new(),
+        clause_population_bounds: Vec::new(),
+        clause_population_domains: Vec::new(),
+        selected_function_names: None,
         use_locations: None,
     }))
 }
@@ -4539,6 +4542,15 @@ fn checked_term_data(
         source_keys,
         meter,
     )?;
+    retain_clause_population_rows(
+        graph,
+        producer_node_ids,
+        nodes,
+        canonical_keys,
+        &mut term_data,
+    )?;
+    meter.charge(&term_data.clause_population_bounds)?;
+    meter.charge(&term_data.clause_population_domains)?;
     term_data.use_locations = Some(use_locations::checked_use_locations(
         graph,
         use_locations::UseGraph {
@@ -4559,11 +4571,86 @@ fn checked_term_data(
         || !term_data.dispatch_tables.is_empty()
         || !term_data.probabilistic_claims.is_empty()
         || !term_data.body_locations.is_empty()
+        || !term_data.clause_population_bounds.is_empty()
         || term_data
             .use_locations
             .as_ref()
             .is_some_and(|rows| !rows.is_empty()))
     .then_some(term_data))
+}
+
+#[implements("FR-380-AC-6", "FSpec-FR-322-AC-676", "FSpec-FR-322-AC-677")]
+fn retain_clause_population_rows(
+    graph: &SourceCheckedGraph,
+    emitted: &HashMap<NodeKey, CheckedNodeId>,
+    nodes: &[CheckedSemanticNodeV2],
+    canonical_keys: &[NodeKey],
+    data: &mut filament_contract_model::CheckedTermDataV2,
+) -> Result<(), EmitRefusal> {
+    use filament_contract_model::{
+        CheckedClausePopulationBound, CheckedClausePopulationBounds, CheckedClausePopulationDomain,
+        CheckedClausePopulationDomains,
+    };
+    let invariant = || fsl_package_base::EmitRefusal::SourceMapInvariant;
+    let sites: BTreeMap<_, _> = graph
+        .occurrences()
+        .filter(|(_, origin, _)| origin.role().as_str() == "claim")
+        .map(|(key, origin, site)| (site, (key, origin)))
+        .collect();
+    let keys: BTreeMap<_, _> = nodes
+        .iter()
+        .zip(canonical_keys)
+        .map(|(node, key)| (&node.node_id, key))
+        .collect();
+    let mut rows = Vec::new();
+    for (site, census, populations) in graph.clause_populations() {
+        let (key, origin) = sites.get(site).ok_or_else(invariant)?;
+        let clause = emitted.get(key).ok_or_else(invariant)?;
+        let occurrence = checked_occurrence(origin).ok_or_else(invariant)?;
+        let mut domains = Vec::new();
+        let mut finite = Vec::new();
+        for entry in populations {
+            let model = entry.declaration.package.as_str();
+            let population = entry.declaration.node.as_str();
+            if census {
+                domains.push(CheckedClausePopulationDomain {
+                    model: model.into(),
+                    population: population.into(),
+                    maximum: entry
+                        .bound
+                        .as_ref()
+                        .map(|(_, maximum, _)| maximum.to_string().into()),
+                });
+            }
+            if let Some((label, _, bound)) = &entry.bound {
+                finite.push((label, CheckedClausePopulationBound {
+                    model: model.into(),
+                    population: population.into(),
+                    bound: emitted.get(bound).ok_or_else(invariant)?.clone(),
+                }));
+            }
+        }
+        finite.sort_by(|left, right| left.0.cmp(right.0));
+        let bounds = CheckedClausePopulationBounds {
+            clause: clause.clone(),
+            occurrence: occurrence.clone(),
+            bounds: finite.into_iter().map(|(_, bound)| bound).collect(),
+        };
+        let census = census.then(|| CheckedClausePopulationDomains {
+            clause: clause.clone(),
+            occurrence,
+            domains,
+        });
+        rows.push((*keys.get(clause).ok_or_else(invariant)?, bounds, census));
+    }
+    rows.sort_by(|(left, left_row, _), (right, right_row, _)| {
+        (left, &left_row.occurrence).cmp(&(right, &right_row.occurrence))
+    });
+    for (_, bounds, census) in rows {
+        data.clause_population_bounds.push(bounds);
+        data.clause_population_domains.extend(census);
+    }
+    Ok(())
 }
 
 /// The mode the reward function `function` was checked under; the provider
@@ -6554,6 +6641,15 @@ fn map_term_data_node_ids(
         fix(&mut row.application);
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &mut row.location.origin;
         fix(function);
+    }
+    for row in &mut data.clause_population_bounds {
+        fix(&mut row.clause);
+        for entry in &mut row.bounds {
+            fix(&mut entry.bound);
+        }
+    }
+    for row in &mut data.clause_population_domains {
+        fix(&mut row.clause);
     }
     for row in data.use_locations.iter_mut().flatten() {
         for id in [&mut row.application, &mut row.root.declaration] {

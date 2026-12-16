@@ -3635,12 +3635,65 @@ impl<'a> Lowering<'a> {
         Ok(node)
     }
 
+    /// Retain the exact checked population identities for one claim site.
+    #[implements("FR-380-AC-6", "FSpec-FR-322-AC-676", "FSpec-FR-322-AC-677")]
+    pub(super) fn clause_population_domains(
+        &mut self,
+        location: &Location,
+        census: bool,
+        domains: impl IntoIterator<Item = filament_checked::model::population::PopulationDomain>,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let mut populations = BTreeMap::new();
+        for domain in domains {
+            let object = domain.object();
+            let member = &object;
+            let ordinal = domain.ordinal();
+            let mut entries = self.models.iter().flat_map(|model| {
+                model
+                    .population_domains()
+                    .filter_map(move |(held, population, canonical)| {
+                        (held == ordinal && &canonical == member).then(|| {
+                            (
+                                population.key.clone(),
+                                model.population_bound(&population.key).cloned(),
+                            )
+                        })
+                    })
+            });
+            let Some((declaration, authored)) = entries.next() else {
+                return Err(fault(location, KeyFault::UnresolvedDraft));
+            };
+            if entries.next().is_some()
+                || authored.as_ref().map(|bound| bound.maximum) != domain.maximum()
+            {
+                return Err(fault(location, KeyFault::UnresolvedDraft));
+            }
+            if populations.contains_key(&declaration) {
+                continue;
+            }
+            let bound = authored
+                .map(|bound| {
+                    self.bounded_population(&bound, object, location)
+                        .map(|node| (bound.label, bound.maximum, node))
+                })
+                .transpose()?;
+            populations.insert(
+                declaration.clone(),
+                super::super::ClausePopulationDraft { declaration, bound },
+            );
+        }
+        self.clause_populations.insert(
+            location.clone(),
+            (census, populations.into_values().collect()),
+        );
+        Ok(())
+    }
+
     /// FR-380 "The population node": the `Population<E>[N]` node of the
     /// authored `bound`, `E` the near end's type of the reachability that
     /// walks it, with the one `Type` occurrence of the bound's `[N]` this
     /// node holds for that bound (once, however many reachabilities share
-    /// it). A bound no reachability walks never reaches here, so it emits no
-    /// node and no occurrence.
+    /// it). A clause can also link the same node through its checked census.
     pub(super) fn bounded_population(
         &mut self,
         bound: &AuthoredBound,
