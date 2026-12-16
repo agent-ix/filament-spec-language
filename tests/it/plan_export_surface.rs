@@ -2496,7 +2496,7 @@ fn positive_length_tick_policies_use_the_original_tick_stamps() {
                      always[0 min, 20 min] holds(c.ticks < 3) and eventually[{deadline} min, {deadline} min] holds(c.ticks = 3)\n}}"
                 )
             },
-            json!({"policy":["OnSchedule"]}),
+            json!({"policy":["OnSchedule"], "accounting":{"work_units":100_000_000_u64}}),
         );
         let outcome = &value["synthesis"];
         assert_eq!(exit, expected_exit, "{value}");
