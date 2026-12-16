@@ -1771,6 +1771,25 @@ fn established_size(form: &ExpressionForm, collection: &[String]) -> u64 {
     least
 }
 
+/// Check each literal slot of a guard read against the size of the
+/// collection that actually holds it.
+#[implements("FR-230-AC-69")]
+fn proved_read_slots(
+    predicate: &ExpressionForm,
+    slots: &[SlotTerm],
+) -> Result<Vec<ClockSlotRef>, TemporalCause> {
+    slots
+        .iter()
+        .map(|slot| {
+            if established_size(predicate, &slot.collection) > slot.value {
+                Ok(ClockSlotRef::Held(slot.value))
+            } else {
+                Err(TemporalCause::UnprovedPresence { span: slot.span })
+            }
+        })
+        .collect()
+}
+
 /// Whether two place paths name one place: equal steps, any slot matching
 /// any slot.
 fn same_place(left: &[ClockPlaceStep], right: &[ClockPlaceStep]) -> bool {
@@ -2458,6 +2477,36 @@ fn clock_atom(
         return Ok(None);
     };
     let span = located.span(id);
+    let selected = clocks
+        .selected(located.form, *left, context)
+        .map(|(clock, slots)| (clock, slots, op, *right))
+        .or_else(|| {
+            clocks
+                .selected(located.form, *right, context)
+                .map(|(clock, slots)| (clock, slots, clock_op_mirrored(op), *left))
+        });
+    if let Some((clock, slots, op, constant)) = selected {
+        if located.reads_clock(constant) {
+            return Err(timed(TemporalCause::ClockComparison { span }));
+        }
+        let slots = proved_read_slots(located.form, &slots).map_err(timed)?;
+        let bound = located.constant(constant, clocks).map_err(timed)?;
+        let constraint =
+            ClockConstraintDraft::from_parts(clock, Vec::new(), slots, None, op, bound, span, None);
+        let negative = clock_op_negated(op)
+            .into_iter()
+            .map(|op| {
+                (
+                    Vec::new(),
+                    vec![ClockConstraintDraft {
+                        op,
+                        ..constraint.clone()
+                    }],
+                )
+            })
+            .collect();
+        return Ok(Some((vec![(Vec::new(), vec![constraint])], negative)));
+    }
     let (places, op, constant) = match (
         expansion.site_places(*left, budget)?,
         expansion.site_places(*right, budget)?,
@@ -3655,8 +3704,8 @@ fn operation_clock_parameters(
         .collect()
 }
 
-/// The span of the first selector `p[s]` in `form` that is no part of a
-/// `ref`'s place (FR-230 "Selection"): only `ref` checks a selector so far.
+/// The span of the first selector `p[s]` in `form` outside a checked use
+/// of the selected place (FR-230 "Selection").
 fn unchecked_selector(
     form: &ExpressionForm,
     clocks: &Clocks<'_>,
@@ -3664,6 +3713,18 @@ fn unchecked_selector(
     kind: StateClauseKind,
 ) -> Option<Span> {
     let mut under_ref = BTreeSet::new();
+    let mut permit_path = |operand| {
+        let mut at = Some(operand);
+        while let Some(id) = at.take() {
+            under_ref.insert(id);
+            at = match form.expression.get(id).map(|node| node.node()) {
+                Some(ExprNode::Field { operand, .. } | ExprNode::Index { operand, .. }) => {
+                    Some(*operand)
+                }
+                _ => None,
+            };
+        }
+    };
     // `size(self.ts[0].ys)` reads the size of the collection a literal
     // selector selects: a data read, which records the presence the
     // selector proves (FR-230 "Selection").
@@ -3674,16 +3735,7 @@ fn unchecked_selector(
         if place_key(form, *operand).is_none() {
             continue;
         }
-        let mut at = Some(*operand);
-        while let Some(id) = at.take() {
-            under_ref.insert(id);
-            at = match form.expression.get(id).map(|node| node.node()) {
-                Some(ExprNode::Field { operand, .. } | ExprNode::Index { operand, .. }) => {
-                    Some(*operand)
-                }
-                _ => None,
-            };
-        }
+        permit_path(*operand);
     }
     // A postcondition conjunct `self.ts[0].x = c` resets the element its
     // literal selectors name (FR-230 "Resets by selection"): the selectors
@@ -3701,15 +3753,25 @@ fn unchecked_selector(
             if clocks.selected(form, *left, context).is_none() {
                 continue;
             }
-            let mut at = Some(*left);
-            while let Some(id) = at.take() {
-                under_ref.insert(id);
-                at = match form.expression.get(id).map(|node| node.node()) {
-                    Some(ExprNode::Field { operand, .. } | ExprNode::Index { operand, .. }) => {
-                        Some(*operand)
-                    }
-                    _ => None,
-                };
+            permit_path(*left);
+        }
+    } else if kind == StateClauseKind::Precondition {
+        for node in form.expression.iter() {
+            let ExprNode::Binary {
+                operator,
+                left,
+                right,
+            } = node.node()
+            else {
+                continue;
+            };
+            if clock_op_of(*operator).is_none() {
+                continue;
+            }
+            for operand in [*left, *right] {
+                if clocks.selected(form, operand, context).is_some() {
+                    permit_path(operand);
+                }
             }
         }
     }
@@ -3954,21 +4016,28 @@ fn time_invariant(
         match form_bound {
             fsl_forms::TimeInvariantBoundForm::Clock(bound) => {
                 let root = bound.clock.expression.root_id();
-                let clock = clocks
-                    .read(&bound.clock, root, context)
-                    .ok_or(TemporalCause::UnknownClock {
-                        span: bound
-                            .clock
-                            .spans
-                            .span(bound.clock.spans.root())
-                            .unwrap_or(bound.span),
-                    })
-                    .map_err(timed)?;
+                let (clock, slots) = if let Some((clock, slots)) =
+                    clocks.selected(&bound.clock, root, context)
+                {
+                    (clock, proved_read_slots(&form.guard, &slots).map_err(timed)?)
+                } else {
+                    let clock = clocks
+                        .read(&bound.clock, root, context)
+                        .ok_or(TemporalCause::UnknownClock {
+                            span: bound
+                                .clock
+                                .spans
+                                .span(bound.clock.spans.root())
+                                .unwrap_or(bound.span),
+                        })
+                        .map_err(timed)?;
+                    (clock, Vec::new())
+                };
                 bounds.push(ClockConstraintDraft {
                     parameter: None,
                     clock,
                     via: Vec::new(),
-                    slots: Vec::new(),
+                    slots,
                     binding: None,
                     op: if bound.strict {
                         ClockOp::Less

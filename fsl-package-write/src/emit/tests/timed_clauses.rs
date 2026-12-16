@@ -2319,23 +2319,16 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
             .expect("arguments")
             .clone()
     };
+    let graph = crate::wire_id::WireGraph::of_package_value(&base).expect("admitted graph");
     // The arguments and the `dependencies` that name them, in graph order:
     // the one defect of each case is the one the reader refuses.
     let set_arguments = |wire: &mut Value, node: usize, values: Vec<Value>| {
-        let mut named: Vec<usize> = values
+        let mut dependencies: Vec<Value> = values
             .iter()
-            .filter_map(|value| {
-                nodes(wire)
-                    .iter()
-                    .position(|candidate| candidate["node_id"] == value["target"])
-            })
+            .filter_map(|value| value.get("target").cloned())
             .collect();
-        named.sort_unstable();
-        named.dedup();
-        let dependencies: Vec<Value> = named
-            .into_iter()
-            .map(|at| wire["semantic_graph"]["nodes"][at]["node_id"].clone())
-            .collect();
+        dependencies.sort_by_key(|id| graph.key_of_value(id).expect("known operand"));
+        dependencies.dedup();
         wire["semantic_graph"]["nodes"][node]["dependencies"] = Value::Array(dependencies);
         wire["semantic_graph"]["nodes"][node]["body"]["arguments"] = Value::Array(values);
     };
