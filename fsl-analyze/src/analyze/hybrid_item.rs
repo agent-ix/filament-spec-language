@@ -579,6 +579,7 @@ enum CounterexampleOrigin {
 /// The counterexample in FR-286's spelling. A counterexample whose
 /// locus the package cannot spell stays the item's counterexample with its
 /// spelling refused: the item never settles `failed` for it (FR-750).
+#[implements("FR-750-AC-25")]
 fn counterexample_wire(
     locate: &impl Fn(&fsl_replay::ExpressionLocus) -> Option<Value>,
     model: &CheckedHybridModel,
