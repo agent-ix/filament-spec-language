@@ -43,7 +43,8 @@ use causal_prefix::{causal_prefix_order_admitted, causal_storage, recording_pref
 use causal_prefix::{charge_comparison, compared_units, key_units, observation_units};
 use causal_prefix::{offered_units, pair_units, value_bytes};
 mod inputs;
-pub mod requirements;
+mod requirements;
+pub use requirements::monitor_requirement;
 use inputs::{RecordingCharges, RequirementEnv};
 pub use inputs::{
     published_accounting, NativeSubject, RecordingSelection, RequirementMonitor, RequirementRoute,
