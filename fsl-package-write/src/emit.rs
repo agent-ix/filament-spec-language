@@ -8268,6 +8268,7 @@ fn declared_forms_for_emission(graph: &SourceCheckedGraph) -> Vec<(SemanticNode,
     "NFR-141-AC-29"
 )]
 #[implements("FR-530-AC-11")]
+#[implements("FR-531-AC-84")]
 #[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
 #[implements("FSpec-FR-322-AC-120")]
 fn emit_package_nodes(
@@ -8963,6 +8964,12 @@ fn emit_package_nodes(
         evidence,
         capability_report.to_vec(),
         Arc::new(inspection_source_map),
+    )
+    .with_model_aliases(
+        graph
+            .root_model_aliases()
+            .map(|(alias, model)| (alias.to_owned(), model.to_owned()))
+            .collect(),
     )
     .selected_rows(selected_rows)
     .identity_row_selection(IdentityRowSelection::default())

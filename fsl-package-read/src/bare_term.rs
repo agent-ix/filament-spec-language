@@ -1372,6 +1372,52 @@ pub struct BareFrameOperation {
 }
 
 impl<'p> BarePackage<'p> {
+    /// Find the frame carried by the checked anchor for a resolved declaring
+    /// type and operation, charging the invocation's native preparation owner.
+    ///
+    /// # Errors
+    /// The original preparation stop or a malformed admitted anchor.
+    #[implements("FR-1039-AC-19")]
+    pub fn operation_frame_node(
+        &self,
+        declaring: &EffectiveId,
+        operation: &str,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+    ) -> Result<Option<&CheckedNodeId>, ImportedClauseFailure> {
+        let (_, identities) = self.witness()?;
+        for node in &self.package().resolved_graph().nodes {
+            preparation.work(1)?;
+            let Some((context, name)) = self.operation_anchor_ref(&node.node_id) else {
+                continue;
+            };
+            preparation.work((operation.len().min(name.len()) as u128) + 1)?;
+            if name != operation {
+                continue;
+            }
+            for row in identities.declaration_rows() {
+                preparation.work(1)?;
+                if &row.structural_node != context {
+                    continue;
+                }
+                if let filament_contract_model::SelectedExactIdentity::Object(identity) =
+                    &row.exact_identity
+                {
+                    if fsl_semantics::model::key::effective_equal_with_work(
+                        identity,
+                        declaring,
+                        &mut |work| preparation.work(work.into()),
+                    )? {
+                        return anchor_member(&node.body, "frame")
+                            .and_then(crate::protocol_view::reference)
+                            .map(Some)
+                            .ok_or_else(|| fault("operation-anchor-has-frame").into());
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// The declaring type and operation selected by a protocol attempt's
     /// admitted `operation_anchor` node (FR-531/FR-940).
     #[ix_trace_rs::string_edge]

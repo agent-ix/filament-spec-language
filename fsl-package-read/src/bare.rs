@@ -1011,6 +1011,7 @@ impl BareCallRequirement {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReadIdentityRows {
     package: String,
+    model_aliases: Vec<ModelAliasRow>,
     declarations: Vec<SelectedExactDeclarationRow>,
     fields: Vec<SelectedExactFieldRow>,
     source_records: Vec<SelectedSourceRecordRow>,
@@ -1041,7 +1042,7 @@ pub enum IdentityFileRefusal {
     #[error("the identity file has format `{0}`")]
     Format(String),
     /// A row the package does not join.
-    #[error("the identity file row {index} of {member} is not a node of the package")]
+    #[error("the identity file row {index} of {member} does not join the package")]
     Unjoined {
         /// `declarations` or `fields`.
         member: IdentityMember,
@@ -1071,6 +1072,9 @@ pub enum IdentityMember {
     /// The `format` member.
     #[error("`format`")]
     Format,
+    /// The root unit's required model alias table.
+    #[error("`model_aliases`")]
+    ModelAliases,
     /// A well-shaped but unsupported format string.
     #[error("unsupported format `{0}`")]
     Version(String),
@@ -1127,6 +1131,7 @@ pub enum IdentityMember {
 #[derive(Serialize)]
 struct File {
     format: String,
+    model_aliases: Vec<ModelAliasRow>,
     declarations: Vec<DeclarationJson>,
     fields: Vec<FieldJson>,
     source_records: Vec<SourceRecordJson>,
@@ -1140,6 +1145,13 @@ struct File {
     model_enum_shapes: Vec<model_enum::ShapeJson>,
     model_tuples: Vec<model_tuple::ModelTupleJson>,
     model_unions: Vec<model_union::ModelUnionJson>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ModelAliasRow {
+    alias: String,
+    model: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1591,6 +1603,7 @@ impl<'de> serde::de::Visitor<'de> for TopVisitor<'_> {
     #[ix_trace_rs::string_edge]
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<File, A::Error> {
         let mut format: Option<String> = None;
+        let mut model_aliases: Option<Vec<ModelAliasRow>> = None;
         let mut declarations: Option<Vec<DeclarationJson>> = None;
         let mut fields: Option<Vec<FieldJson>> = None;
         let mut source_records: Option<Vec<SourceRecordJson>> = None;
@@ -1617,6 +1630,14 @@ impl<'de> serde::de::Visitor<'de> for TopVisitor<'_> {
                         return Err(self.fail(IdentityMember::Version(value)));
                     }
                     format = Some(value);
+                }
+                "model_aliases" => {
+                    if model_aliases.is_some() {
+                        return Err(self.fail(IdentityMember::Repeated("model_aliases")));
+                    }
+                    model_aliases = Some(map.next_value().inspect_err(|_: &A::Error| {
+                        self.problem.set(Some(IdentityMember::ModelAliases));
+                    })?);
                 }
                 "declarations" => {
                     if declarations.is_some() {
@@ -1755,6 +1776,8 @@ impl<'de> serde::de::Visitor<'de> for TopVisitor<'_> {
                 Some(source_operations),
             ) => Ok(File {
                 format,
+                model_aliases: model_aliases
+                    .ok_or_else(|| self.fail(IdentityMember::ModelAliases))?,
                 declarations,
                 fields,
                 source_records,
@@ -1870,6 +1893,41 @@ enum IdentityRowsJoinError {
 }
 
 impl ReadIdentityRows {
+    /// Resolve an authored alias to the canonical model identity it selects.
+    #[implements("FR-1039-AC-19")]
+    pub fn model_for_alias(&self, alias: &filament_exact::Identifier) -> Option<&str> {
+        self.model_aliases
+            .iter()
+            .find(|row| row.alias == alias.as_str())
+            .map(|row| row.model.as_str())
+    }
+
+    #[implements("FR-531-AC-84")]
+    pub(crate) fn with_model_aliases(
+        mut self,
+        aliases: &[(String, String)],
+        budget: &mut NativeJoinBudget,
+    ) -> Result<Self, IdentityFileRefusal> {
+        use crate::native_row as charge;
+        let locus = filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "identity-model-aliases",
+        };
+        if !aliases.is_empty() {
+            charge::items(budget, locus, aliases.len())?;
+            self.model_aliases.reserve_exact(aliases.len());
+        }
+        for (alias, model) in aliases {
+            charge::text(budget, locus, alias)?;
+            charge::text(budget, locus, model)?;
+            self.model_aliases.push(ModelAliasRow {
+                alias: alias.clone(),
+                model: model.clone(),
+            });
+        }
+        Ok(self)
+    }
+
     pub(crate) fn source_operation_validation_work_bound(
         &self,
         package: &CheckedPackageV2,
@@ -2122,6 +2180,7 @@ impl ReadIdentityRows {
     ///
     /// [`IdentityFileRefusal`]; `Native` carries IR's budget denial when
     /// `budget` runs out.
+    #[implements("FR-531-AC-84")]
     pub fn read(
         identities_json: &[u8],
         package: &CheckedPackageV2,
@@ -2258,6 +2317,7 @@ impl ReadIdentityRows {
         }
         let rows = Self {
             package: package.name().to_owned(),
+            model_aliases: file.model_aliases,
             declarations,
             fields,
             source_records,
@@ -2316,6 +2376,7 @@ impl ReadIdentityRows {
             }
             IdentityRowsJoinError::Rows(error) => IdentityFileRefusal::Rows(error),
         })?;
+        rows.validate_model_aliases(package, budget)?;
         rows.selected_source_objects(package)?;
         let work_bound = rows.source_operation_validation_work_bound(package);
         crate::native_row::work(
@@ -2329,6 +2390,55 @@ impl ReadIdentityRows {
         let work_limit = u64::try_from(work_bound).unwrap_or(0);
         rows.selected_source_operations(package, work_limit)?;
         Ok(rows)
+    }
+
+    #[implements("FR-531-AC-84")]
+    fn validate_model_aliases(
+        &self,
+        package: &CheckedPackageV2,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<(), IdentityFileRefusal> {
+        use crate::native_row as charge;
+        let mut unique = BTreeSet::new();
+        for (index, row) in self.model_aliases.iter().enumerate() {
+            let locus = filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
+                form: "identity-model-aliases",
+            };
+            charge::work(budget, locus, (row.alias.len() as u128) + 1)?;
+            charge::items(budget, locus, 1)?;
+            if filament_exact::Identifier::new(&row.alias).is_err()
+                || !unique.insert(row.alias.as_str())
+            {
+                return Err(IdentityFileRefusal::Malformed {
+                    member: IdentityMember::ModelAliases,
+                });
+            }
+            let mut joined = false;
+            for node in &package.resolved_graph().nodes {
+                charge::work(budget, locus, 1)?;
+                let Some(filament_contract_model::CheckedNodeOwner::ModelRoot { identity }) =
+                    &node.owner
+                else {
+                    continue;
+                };
+                charge::work(budget, locus, (identity.len().min(row.model.len()) as u128) + 1)?;
+                if identity.as_ref() == row.model
+                    && package.node_kind(&node.node_id)
+                        == Some(CheckedNodeKind::Model(filament_contract_model::ModelForm::ModelRoot))
+                {
+                    joined = true;
+                    break;
+                }
+            }
+            if !joined {
+                return Err(IdentityFileRefusal::Unjoined {
+                    member: IdentityMember::ModelAliases,
+                    index,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// The rows of the in-process unit, for a package it was emitted as.
@@ -2376,6 +2486,7 @@ impl ReadIdentityRows {
     ) -> Self {
         Self {
             package: package.name().to_owned(),
+            model_aliases: Vec::new(),
             declarations,
             fields,
             source_records,
@@ -2552,6 +2663,7 @@ impl ReadIdentityRows {
             .collect::<Result<_, _>>()?;
         let file = File {
             format: IDENTITIES_FORMAT.to_owned(),
+            model_aliases: self.model_aliases.clone(),
             declarations,
             fields,
             source_records: self

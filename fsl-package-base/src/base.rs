@@ -919,6 +919,7 @@ pub struct Emission {
     pub(crate) capability_report: Vec<CheckedCapability>,
     /// The exact source correspondence emitted with these package bytes.
     pub(crate) source_map: Arc<PackageSourceMap>,
+    pub(crate) model_aliases: Vec<(String, String)>,
     /// FSL's selected model-operation witnesses, keyed by the admitted anchor
     /// identities written in these bytes.
     pub(crate) selected_operation_member_rows:

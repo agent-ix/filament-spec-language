@@ -204,7 +204,7 @@ mod tests {
         .unwrap();
         let bytes = original.to_bytes(&fixture.admitted).unwrap();
         let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(file["format"], "filament.checked-handoff.identities/7");
+        assert_eq!(file["format"], "filament.checked-handoff.identities/8");
         let rows = file["source_enums"]
             .as_array()
             .expect("real source enum carrier");

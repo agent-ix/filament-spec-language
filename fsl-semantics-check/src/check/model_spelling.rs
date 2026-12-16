@@ -348,6 +348,21 @@ impl ModelSpellings {
         self.package(unit, alias).map(|package| &package.selection)
     }
 
+    pub(crate) fn authored_models<'a>(
+        &'a self,
+        unit: &RawSourceRef,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.declaration_order
+            .get(unit)
+            .into_iter()
+            .flatten()
+            .filter(|alias| !super::source_model::is_source_alias(alias))
+            .filter_map(|alias| {
+                self.selection(Some(unit), alias)
+                    .map(|model| (alias.as_str(), model.identity.as_str()))
+            })
+    }
+
     /// Whether `unit` (the primary unit when `None`) reads its model alias
     /// of `model` as `model`: two units may bind one alias to two packages
     /// (FR-480 "Selections and imports"), so an admitted model on another

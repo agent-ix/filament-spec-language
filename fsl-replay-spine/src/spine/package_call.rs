@@ -148,7 +148,7 @@ pub fn run_package(request: PackageRun<'_, '_>) -> PackageCallResult {
     }
 }
 
-#[implements("FR-945-AC-1")]
+#[implements("FR-945-AC-1", "FR-945-AC-3")]
 fn run_package_resolving(
     request: PackageRun<'_, '_>,
     attribution: &std::cell::RefCell<Option<PackageSourceAttributionFailure>>,
@@ -190,10 +190,15 @@ fn run_package_resolving(
         Err(BareSelectionFailure::FunctionParameterType { position, .. }) => {
             return Err(Box::new(RunRefusal::UnsupportedParameter { position }));
         }
-        Err(BareSelectionFailure::FunctionResultType { .. }) => {
+        Err(BareSelectionFailure::FunctionResultType { view, .. }) => {
             return Err(Box::new(RunRefusal::UnsupportedResult {
                 function: call.function.clone(),
-                reason: UnsupportedResultReason::PackageResultType,
+                reason: match view.reason() {
+                    fsl_package_read::UnsupportedReason::MissingSourceRecordWitness => {
+                        UnsupportedResultReason::MissingSourceRecordWitness
+                    }
+                    _ => UnsupportedResultReason::PackageResultType,
+                },
             }));
         }
         Err(

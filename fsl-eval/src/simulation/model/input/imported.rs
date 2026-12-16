@@ -3,7 +3,7 @@
 
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::Cancel;
-use fsl_package_read::input_preparation::InputPreparation;
+use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package_read::{
     BareImportedOperationClause, BarePackage, BareWorld, ImportedClauseFailure,
 };
@@ -65,6 +65,55 @@ impl<'a> ModelCheckInput<'a> {
             ));
         }
         Ok(owner)
+    }
+}
+
+impl PackageModelInput<'_> {
+    /// Read the carried frame of a resolved declaring operation using the
+    /// already prepared native graph keys.
+    ///
+    /// # Errors
+    /// The original package selection, budget or cancellation failure.
+    #[implements("FR-1039-AC-19")]
+    pub fn operation_frame(
+        &self,
+        declaring: &filament_exact::EffectiveId,
+        operation: &str,
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<Option<filament_exact::NodeKey>, ImportedClauseFailure> {
+        self.package
+            .operation_frame_node(declaring, operation, preparation)?
+            .map(|node| {
+                self.timed_keys
+                    .try_key_native(node, preparation)
+                    .map_err(|failure| InputPreparationFailure::from(failure).into())
+            })
+            .transpose()
+    }
+
+    /// The imported operation clauses prepared once from the admitted package.
+    #[implements("FR-1039-AC-19")]
+    pub fn imported_clauses(&self) -> &[BareImportedOperationClause] {
+        &self.imported_clauses
+    }
+
+    /// Evaluate an admitted operation clause with this input's world and clock table.
+    ///
+    /// # Errors
+    /// An internal fault in the invocation or its checked clause.
+    #[implements("FR-1039-AC-19")]
+    pub fn evaluate_imported_clause(
+        &self,
+        clause: &BareImportedOperationClause,
+        observations: &fsl_semantics::model::observation::OperationContractObservations,
+        meter: &mut filament_exact::Meter,
+    ) -> Result<filament_eval::Evaluation, filament_semantic_value::catalog::InternalFault> {
+        OperationClause::Package {
+            clause,
+            world: &self.world,
+            clocks: self.clock_declarations.as_ref(),
+        }
+        .evaluate(observations, meter)
     }
 }
 

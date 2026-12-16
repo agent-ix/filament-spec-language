@@ -1119,6 +1119,8 @@ impl ViewLocus {
 pub enum UnsupportedReason {
     /// An admitted type without a kernel representation.
     MissingTypeRepresentation,
+    /// A function result needs the source record's exact identity row.
+    MissingSourceRecordWitness,
     /// An admitted literal without a kernel value.
     MissingLiteralProjection,
     /// An admitted expression form or operation without a `NodeKind`.
@@ -1149,6 +1151,7 @@ impl UnsupportedReason {
     pub fn name(&self) -> String {
         match self {
             Self::MissingTypeRepresentation => "missing-type-representation".to_owned(),
+            Self::MissingSourceRecordWitness => "missing-source-record-witness".to_owned(),
             Self::MissingLiteralProjection => "missing-literal-projection".to_owned(),
             Self::MissingOperationProjection { operation } => {
                 format!("missing-operation-projection:{operation}")
@@ -1167,7 +1170,7 @@ impl UnsupportedReason {
     /// the order view creation reports the first unsupported projection by.
     fn rank(&self) -> u8 {
         match self {
-            Self::MissingTypeRepresentation => 0,
+            Self::MissingTypeRepresentation | Self::MissingSourceRecordWitness => 0,
             Self::MissingIdentityWitness => 1,
             Self::UnknownIdentityWitness => 2,
             Self::ForeignIdentityWitness => 3,
@@ -2670,7 +2673,7 @@ impl<'wire> BareWalker<'wire> {
     /// Read the checked result type of a selected pure function without
     /// projecting its body. This lets callers reject an unrepresentable
     /// result before a body operation can produce an earlier refusal.
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-945-AC-3")]
     pub(crate) fn function_result_type(
         &self,
         function: FunctionSelector<'_>,
@@ -2688,14 +2691,24 @@ impl<'wire> BareWalker<'wire> {
             )));
         };
         let result_node = self.index.key(target).map_err(WalkFailure::Fault)?;
+        let types = self.index.types();
         let value_type =
-            node_value_type(&self.index.types(), target).map_err(|error| match error {
+            node_value_type(&types, target).map_err(|error| match error {
                 TypeError::Unsupported => WalkFailure::FunctionResultType {
                     function,
                     view: Box::new(UnsupportedView {
                         package: self.index.admitted.name().to_owned(),
                         locus: ViewLocus::node(result_node),
-                        reason: UnsupportedReason::MissingTypeRepresentation,
+                        reason: match types.projection(target).and_then(|row| row.as_ref().err()) {
+                            Some(error)
+                                if error.code == filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+                                    && error.at.as_deref().and_then(|node| self.index.admitted.node_kind(node))
+                                        == Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Record)) =>
+                            {
+                                UnsupportedReason::MissingSourceRecordWitness
+                            }
+                            _ => UnsupportedReason::MissingTypeRepresentation,
+                        },
                     }),
                 },
                 TypeError::Fault(fault) => WalkFailure::Fault(fault),

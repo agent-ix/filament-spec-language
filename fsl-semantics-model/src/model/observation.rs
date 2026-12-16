@@ -4753,12 +4753,26 @@ pub struct AdmittedInvocation<'t> {
     pub pre: DocumentRef,
     /// The post snapshot's identity.
     pub post: DocumentRef,
-    views: Vec<ModelView>,
+    views: FrameModelViews<'t>,
     types: &'t TypeEnvironment,
     context: EffectiveId,
     model_limits: ModelNormalizationLimits,
     documents: InvocationDocuments,
     operation_contract: OperationContractObservations,
+}
+
+enum FrameModelViews<'a> {
+    Owned(Vec<ModelView>),
+    Prepared(&'a [ModelView]),
+}
+
+impl FrameModelViews<'_> {
+    fn as_slice(&self) -> &[ModelView] {
+        match self {
+            Self::Owned(views) => views,
+            Self::Prepared(views) => views,
+        }
+    }
 }
 
 /// The operation bindings admitted with a frame invocation, ready for its
@@ -4939,12 +4953,12 @@ impl AdmittedInvocation<'_> {
                 InternalFault::new("observation-admission", "admitted-invocation-unreadable")
             }
         };
-        let context_view = view_of(&self.views, self.context.clone()).ok_or_else(|| {
+        let context_view = view_of(self.views.as_slice(), self.context.clone()).ok_or_else(|| {
             InternalFault::new("observation-admission", "unresolved-context-type")
         })?;
         let invocation = self.documents.invocation().map_err(as_fault)?;
         let frame_context = frame::FrameContext {
-            views: &self.views,
+            views: self.views.as_slice(),
             types: self.types,
             context_view,
             limits: self.model_limits,
@@ -4986,14 +5000,48 @@ pub fn admit_frame_invocation<'a, 't>(
     limits: ObservationLimits,
 ) -> Result<AdmittedInvocation<'t>, AdmissionFailure> {
     let views = model_views(model_selections, packages, model_limits)?;
+    admit_frame_documents(
+        FrameModelViews::Owned(views), types, frame, model_limits, provisions, selected, limits,
+    )
+}
+
+/// Admit a frame invocation using the normalized views retained by its package input.
+///
+/// # Errors
+/// The same invocation or snapshot admission failure as the source route.
+#[implements("FR-1039-AC-19")]
+pub fn admit_prepared_frame_invocation<'t>(
+    model: &'t super::state::StateModel,
+    types: &'t TypeEnvironment,
+    frame: &FrameFacts,
+    model_limits: ModelNormalizationLimits,
+    provisions: &Provisions<'_>,
+    selected: &DocumentRef,
+    limits: ObservationLimits,
+) -> Result<AdmittedInvocation<'t>, AdmissionFailure> {
+    admit_frame_documents(
+        FrameModelViews::Prepared(&model.views),
+        types, frame, model_limits, provisions, selected, limits,
+    )
+}
+
+fn admit_frame_documents<'t>(
+    views: FrameModelViews<'t>,
+    types: &'t TypeEnvironment,
+    frame: &FrameFacts,
+    model_limits: ModelNormalizationLimits,
+    provisions: &Provisions<'_>,
+    selected: &DocumentRef,
+    limits: ObservationLimits,
+) -> Result<AdmittedInvocation<'t>, AdmissionFailure> {
     let context_view =
-        view_of(&views, frame.context.clone()).ok_or_else(|| fault("unresolved-context-type"))?;
+        view_of(views.as_slice(), frame.context.clone()).ok_or_else(|| fault("unresolved-context-type"))?;
     let context_name = context_view
         .type_name(frame.context.clone())
         .ok_or_else(|| fault("unresolved-context-name"))?
         .to_owned();
     let admitted = admit_invocation_documents(
-        &views,
+        views.as_slice(),
         types,
         context_view,
         &context_name,

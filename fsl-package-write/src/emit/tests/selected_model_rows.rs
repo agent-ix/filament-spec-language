@@ -484,7 +484,7 @@ fn selected_tuple_row_projects_the_admitted_type_and_missing_row_refuses() {
     );
 }
 
-/// FR-531-AC-51 (TC-1331): identities/7 carries and joins both selected model
+/// FR-531-AC-51 (TC-1331): identities/8 carries and joins both selected model
 /// tuple and union witnesses, and the runtime projection preserves the tuple
 /// position types and union case identities.
 #[trace("FR-531-AC-51", "TC-1331")]
@@ -509,7 +509,7 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
     let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget())
         .expect("the writer includes complete selected-model witnesses");
-    let bytes = rows.to_bytes(&admitted).expect("identities/7 writes");
+    let bytes = rows.to_bytes(&admitted).expect("identities/8 writes");
     let value: Value = serde_json::from_slice(&bytes).expect("the identity file is JSON");
     assert_eq!(value["format"], crate::IDENTITIES_FORMAT);
     assert_eq!(value["model_tuples"].as_array().unwrap().len(), 1);

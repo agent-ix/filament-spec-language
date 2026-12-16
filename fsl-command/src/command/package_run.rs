@@ -18,6 +18,7 @@ use fsl_replay::CertificationPolicy;
 use super::{output, wire, FileCounts, Result, RunCause, RunResult};
 
 mod model_test;
+mod frame;
 mod plan;
 
 /// The FR-517 files a `{directory}` selection reads.
@@ -109,7 +110,7 @@ struct ClaimWork {
 /// A `clause` run of a state clause over a selected package: the selection
 /// the source route reads, the documents it names and the limits it runs under.
 struct StateWork {
-    selection: fsl_semantics::model::observation::ClauseSelection,
+    selection: StateSelection,
     /// The caller's path for the current snapshot, when retained.
     snapshot_path: Option<String>,
     /// The selection the result echoes.
@@ -119,6 +120,14 @@ struct StateWork {
         std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
     accounting: filament_exact::ScalarLimits,
+}
+
+enum StateSelection {
+    Clause(fsl_semantics::model::observation::ClauseSelection),
+    Frame {
+        operation: fsl_replay::spine::OperationName,
+        invocation: fsl_semantics::model::observation::DocumentRef,
+    },
 }
 
 fn output_owner(work_units: u64, output_bytes: u64) -> fsl_foundation::budget::OutputAdmission {
@@ -463,11 +472,6 @@ fn prepare_clause(
             "tl_lowering, call and clause are mutually exclusive",
         ));
     }
-    if package.file.is_some() {
-        return Err(RunCause::RequiresDirectory {
-            member: "clause".to_owned(),
-        });
-    }
     let not_read = |member: &str| {
         invalid(
             member,
@@ -482,6 +486,11 @@ fn prepare_clause(
         ClauseSelectionPartsKind::Frame { operation, .. } => Some(operation.clone()),
         _ => None,
     };
+    if package.file.is_some() && frame.is_none() {
+        return Err(RunCause::RequiresDirectory {
+            member: "clause".to_owned(),
+        });
+    }
     if frame.is_none()
         && !matches!(
             parts,
@@ -538,16 +547,12 @@ fn prepare_clause(
         &stage,
         cache,
     )?;
-    if let Some(operation) = frame {
-        // FR-1039-AC-19: the `M` of `M::T::op` is a model alias the source
-        // unit declares and a checked package does not record, so the
-        // operation cannot be resolved over a package. The package is
-        // admitted first, so a damaged one refuses as every run refuses it.
+    if let Some(operation) = frame.filter(|_| admitted.identities.is_none()) {
         return Err(unsupported_over_package(
             "/request/clause/selection",
             "frame-model-alias",
             &format!(
-                "the frame of {operation} is not run over a package: its model alias is not recorded in a checked package"
+                "the frame of {operation} requires the model aliases carried by the package directory"
             ),
         ));
     }
@@ -615,11 +620,18 @@ fn prepare_clause(
     }
     let accounting = overrides.accounting_over(super::call_accounting(&clause.accounting));
     let state = match &selection {
-        ClauseRunSelection::Clause(state) => Some((state.clone(), None)),
+        ClauseRunSelection::Clause(state) => Some((StateSelection::Clause(state.clone()), None)),
         ClauseRunSelection::ClauseWithPath {
             selection: state,
             snapshot_path,
-        } => Some((state.clone(), snapshot_path.clone())),
+        } => Some((StateSelection::Clause(state.clone()), snapshot_path.clone())),
+        ClauseRunSelection::Frame { operation, invocation } => Some((
+            StateSelection::Frame {
+                operation: operation.clone(),
+                invocation: invocation.clone(),
+            },
+            None,
+        )),
         _ => None,
     };
     if let Some((state, snapshot_path)) = state {
@@ -807,17 +819,24 @@ fn execute_clause(
 #[implements("FR-1039-AC-14")]
 fn execute_state(
     bare: &fsl_package::BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    sources: &[fsl_foundation::Source],
-    native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    inputs: ClauseInputs<'_, '_>,
+    identities: &fsl_package::ReadIdentityRows,
+    mut budget: filament_contract_model::NativeJoinBudget,
     work: StateWork,
     emit_output_bytes: u64,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
-    let model = fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
+    let StateSelection::Clause(selection) = &work.selection else {
+        let result = frame::execute(bare, inputs, identities, &mut budget, &work, cancel)?;
+        let mut owner = output_owner(work.accounting.work_units, emit_output_bytes);
+        return output::clause_report(result, &work.run_selection, &mut owner);
+    };
+    let model = fsl_eval::simulation::model::PackageModelInput::of(
+        bare, inputs.packages, inputs.model_limits,
+    )
         .map_err(|refusal| invalid("clause.selection", refusal.to_string()))?
         .with_reference_budget(
-            native_join_budget,
+            std::sync::Arc::new(std::sync::Mutex::new(budget)),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
     let input = fsl_replay::PackageModelCheckInput::from(model.input());
@@ -825,15 +844,15 @@ fn execute_state(
         &fsl_replay::spine::PackageStateClauseRequest {
             package: bare,
             input: &input,
-            packages,
-            model_limits,
+            packages: inputs.packages,
+            model_limits: inputs.model_limits,
             snapshots: &work.snapshots,
             invocations: &work.invocations,
             observation_limits: work.observation_limits,
             accounting: work.accounting,
-            selection: &work.selection,
+            selection,
             snapshot_path: work.snapshot_path.as_deref(),
-            sources,
+            sources: inputs.sources,
         },
     )
     .map_err(selection_not_read)?;
@@ -1630,12 +1649,16 @@ fn execute_inner(
         Work::State(work) => {
             let mut result = execute_state(
                 &bare,
-                &packages,
-                model_limits,
-                &sources,
-                std::sync::Arc::new(std::sync::Mutex::new(budget)),
+                ClauseInputs {
+                    packages: &packages,
+                    model_limits,
+                    sources: &sources,
+                },
+                &identities,
+                budget,
                 *work,
                 emit_output_bytes,
+                settle.map_or(&filament_exact::Cancel::new(), |settle| settle.cancel),
             )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);

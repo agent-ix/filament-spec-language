@@ -36,7 +36,7 @@ fn run(mut wire: ReplayRequestWire, package: bool) -> Result<ReplayResult, Repla
         return crate::replay_with_model_input(wire, limits);
     }
     // This pure scalar function has no nominal identities or dependencies.
-    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/7","declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
+    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/8","model_aliases":[],"declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
     wire.byte_provision
         .retain(|(a, i, _)| a != "agent-ix" || i != "test:tc-921");
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
