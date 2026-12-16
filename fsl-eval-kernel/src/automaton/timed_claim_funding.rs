@@ -205,11 +205,11 @@ impl<'a, 'm> Funding<'a, 'm> {
         }
     }
 
-    pub(super) fn slots<'a>(
+    pub(super) fn slots<'slots>(
         &self,
-        rows: &'a [(usize, Vec<usize>)],
+        rows: &'slots [(usize, Vec<usize>)],
         target: usize,
-    ) -> Result<&'a [usize], TimedClaimError> {
+    ) -> Result<&'slots [usize], TimedClaimError> {
         Ok(self
             .locate(rows, |(known, _)| Ok(known.cmp(&target)))?
             .map_or(&[][..], |position| rows[position].1.as_slice()))
@@ -327,7 +327,7 @@ impl<'a, 'm> Funding<'a, 'm> {
     pub(super) fn divide_floor(
         &self,
         numerator: &Integer,
-        denominator: &filament_exact::NonZeroInteger,
+        denominator: filament_exact::NonZeroInteger<'_>,
     ) -> Result<(Integer, Integer), TimedClaimError> {
         if self.0.is_none() {
             return Ok(numerator.div_mod_floor(denominator));

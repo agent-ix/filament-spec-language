@@ -407,7 +407,11 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
 
 impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
     fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
-        Self::NativePolicy(original)
+        match original {
+            fsl_eval::automaton::PolicyStateError::Cancelled(cause) => Self::Cancelled(cause),
+            fsl_eval::automaton::PolicyStateError::NativeCopy(original) => Self::NativeCopy(original),
+            other => Self::NativePolicy(other),
+        }
     }
 }
 

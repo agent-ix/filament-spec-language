@@ -2324,7 +2324,7 @@ impl TimedClaim {
                         continue;
                     }
                     let left = *left;
-                    let (_, _, window, until, base) = self.blocked(node)?;
+                    let (_, _, window, until, base) = self.blocked(node, funding)?;
                     let Shape::Blocks(capacity) = self.shape_funded(node, funding)? else {
                         continue;
                     };
