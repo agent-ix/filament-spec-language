@@ -1,273 +1,365 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-146 "Routing and settlement" (TC-551) end to end through the analyze
-//! crate's settlement of a refinement's per-step simulation records: the SMT
-//! backend's results for `CasRefinesCounter`'s eight records and its
-//! certificate settle each record `Proved{Inductive{1}}`, `Certified` only
-//! when FR-314 verifies the certificate.
+//! Native operation-contract issuers and the actual refinement certifier.
 
+use crate::refinement_fixture::{cas_refines_counter, lost_update_refinement, Variant, World};
+use crate::refinement_proofs::{certificate, with_request};
+use crate::step_simulation_native::{hypotheses, issue, issue_with_limit, rows};
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::step_simulation::{
     settle_step_simulations, StepRecordResult, StepSimulationItem, StepSimulationRefusal,
 };
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_replay::{
-    CertificateCheckLimits, Certification, ProofBasis, SettlementBasis, TerminalValue,
-};
+use fsl_replay::{CertificateCheckLimits, Certification, ItemLabel, ProofBasis, TerminalValue};
 use ix_trace_rs::trace;
 
-use crate::refinement_fixture::{cas_refines_counter, World};
-use crate::refinement_proofs::{certificate, with_request};
+// This concrete invariant is itself preserved by every native operation;
+// the weaker busyA disjunction does not establish the retryA preservation case.
+const CAS_INV: &str =
+    "invariant CasInv using inf on Impl::Counter at current { self.tmpA <= self.value }\n";
+// The SMT-only fixture never authored a clause for the empty-frame `peek`.
+// Native contract execution needs that operation's actual admitted anchor.
+const PEEK: &str = "pre PeekReady using v on Impl::Counter::peek { true }\n";
 
-fn proved(certification: Certification) -> TerminalValue {
-    TerminalValue::Proved {
-        basis: ProofBasis::Inductive { depth: 1 },
-        certification,
-    }
+fn owner() -> OutputAdmission {
+    OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000_000,
+        output_bytes: 100_000_000,
+    })
 }
 
-fn assert_proved(value: &TerminalValue, certification: Certification) {
-    let TerminalValue::Proved {
-        basis: ProofBasis::Inductive { depth },
-        certification: actual,
-    } = value
-    else {
-        panic!("the original row must retain its inductive proof: {value:?}");
-    };
-    assert_eq!(*depth, 1);
-    assert_eq!(*actual, certification);
-}
-
-/// The results an SMT backend returns when every record's obligation holds.
-fn holding() -> Vec<StepRecordResult> {
-    (0..8)
-        .map(|index| StepRecordResult {
-            request_index: RequestIndex::new(index),
-            result: Some(proved(Certification::Uncertified)),
-        })
-        .collect()
-}
-
-#[trace(
-    "TC-551",
-    "FR-314-AC-11",
-    "FR-314-AC-12",
-    "FR-314-AC-13",
-    "FR-314-AC-14",
-    "FR-314-AC-15",
-    "FR-314-AC-16"
-)]
 #[test]
-fn a_verified_certificate_settles_every_record_certified() {
-    let world = World::new(&cas_refines_counter());
-    let backend = BackendId::new("smt");
-    // The hypothesis items are the invariant clauses the records list, each
-    // proved and certified.
-    let entries = world.refinement().facts().step_simulations();
-    assert_eq!(entries.len(), 8);
+#[trace("FR-289-AC-3", "FR-146-AC-8", "FSpec-FR-331-AC-87")]
+fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_metadata() {
+    let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
-        let valid = certificate(request, 7);
-        for (certificate, certification) in [
-            (Some(valid), Certification::Certified),
-            (None, Certification::Uncertified),
-        ] {
-            let hypotheses: Vec<_> = entries[0]
-                .record()
-                .hypotheses
-                .iter()
-                .map(|clause| (clause.clone(), proved(Certification::Certified)))
-                .collect();
-            let settled = settle_step_simulations(
-                StepSimulationItem {
-                    request: &crate::refinement_proofs::smt_request(request),
-                    backend: backend.clone(),
-                    records: holding(),
-                    certificate,
-                    hypotheses,
-                    certificate_limits: CertificateCheckLimits::default(),
-                    replay_initial: None,
-                },
-                &Cancel::new(),
-            )
-            .expect("the records settle");
-            assert_eq!(settled.records.len(), 8);
-            for (index, record) in settled.records.iter().enumerate() {
-                assert_proved(record.value(), certification);
-                assert_eq!(record.backend(), Some(&backend));
-                assert_eq!(record.request_index(), RequestIndex::new(index));
-            }
-            assert_proved(settled.safety().value, certification);
-            assert_eq!(settled.safety().basis, SettlementBasis::DecisiveWitness);
-        }
-
-        let mut tested = holding();
-        tested[3].result = Some(TerminalValue::Tested);
-        let refused = settle_step_simulations(
-            StepSimulationItem {
-                request: &crate::refinement_proofs::smt_request(request),
-                backend: backend.clone(),
-                records: tested,
-                certificate: None,
-                hypotheses: Vec::new(),
-                certificate_limits: CertificateCheckLimits::default(),
-                replay_initial: None,
-            },
-            &Cancel::new(),
+        let mut output = owner();
+        let (mut records, _) = rows(request, &mut output);
+        let entries = world.refinement().facts().step_simulations();
+        let claim = entries[1].occurrence();
+        let first = issue_with_limit(request, claim.clone(), 1, 1, &mut output);
+        let other = issue_with_limit(request, claim.clone(), 1, 2, &mut output);
+        assert_eq!(
+            first.transfer_context().unwrap().claim(),
+            other.transfer_context().unwrap().claim()
         );
-        assert!(matches!(
-            refused,
-            Err(StepSimulationRefusal::Result { request_index })
-                if request_index == RequestIndex::new(3)
-        ));
-    });
-}
-
-/// FR-314-AC-17: an assembled certificate keeps an empty Base proof as
-/// supplied, the checker rejects that proof as `NotRefutation`, and the
-/// corresponding initial record settles with its exact certificate locus.
-#[trace("FR-314-AC-17")]
-#[test]
-fn an_empty_base_proof_settles_the_initial_record_inconclusive() {
-    use fsl_replay::{CertificateLocus, CertificateRule, InconclusiveCause, QueryPart};
-
-    let world = World::new(&cas_refines_counter());
-    with_request(&world, |request| {
-        let mut empty_base = certificate(request, 7);
-        empty_base.base.proof.clear();
-        let settled = settle(request, holding(), Some(empty_base), Vec::new())
-            .expect("the empty proof rejection settles");
-        let assert_rejected = |value: &TerminalValue| {
-            let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-                value
-            else {
-                panic!("the original Base proof rejection is retained: {value:?}");
-            };
-            assert_eq!(*rule, CertificateRule::NotRefutation);
-            assert!(matches!(
-                at.as_locus(),
-                CertificateLocus::Query {
-                    part: QueryPart::Base
-                }
-            ));
-        };
-        assert_rejected(settled.records[0].value());
-        for record in &settled.records[1..] {
-            assert_proved(record.value(), Certification::Uncertified);
+        assert_eq!(
+            first.transfer_context().unwrap().contract_query,
+            other.transfer_context().unwrap().contract_query
+        );
+        for (record, limit) in [(&first, 1), (&other, 2)] {
+            assert!(
+                matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::ContractCheckMaxCases, value, required: None,
+            }) if *value == limit)
+            );
         }
-        assert_rejected(settled.safety().value);
-        assert_eq!(settled.safety().basis, SettlementBasis::Unsettled);
+        let (first, source) = first.try_share_value(&mut output).unwrap();
+        let (_other, foreign) = other.try_share_value(&mut output).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&source, &foreign));
+        records[1] = StepRecordResult::from_terminal(first).unwrap();
+        let settled = settle(request, records, None, Vec::new(), output).unwrap();
+        assert!(std::ptr::eq(settled.records()[1].value(), source.as_ref()));
+        assert!(std::ptr::eq(settled.safety().value, source.as_ref()));
+        let (items, aggregate) = settled.into_outcome_items().unwrap();
+        assert_eq!(items[1]["result"], "incomplete");
+        let TerminalValue::Shared(retained) = aggregate.value() else {
+            panic!("aggregate consumes only this parent's original retained cause")
+        };
+        assert!(std::sync::Arc::ptr_eq(retained, &source));
+        assert!(!std::sync::Arc::ptr_eq(retained, &foreign));
     });
 }
 
-/// Settle `records` of `request` with `certificate` and `hypotheses`.
 fn settle(
     request: &fsl_eval::smt::RefinementCertificateRequest<'_>,
     records: Vec<StepRecordResult>,
     certificate: Option<fsl_replay::RefinementSmtCertificate>,
-    hypotheses: Vec<(filament_exact::NodeKey, TerminalValue)>,
+    hypotheses: Vec<fsl_replay::TerminalRecord>,
+    output_owner: OutputAdmission,
 ) -> Result<fsl_analyze::step_simulation::StepSimulationRecords, StepSimulationRefusal> {
     settle_step_simulations(
         StepSimulationItem {
             request: &crate::refinement_proofs::smt_request(request),
-            backend: BackendId::new("smt"),
+            backend: BackendId::new("contract-checker"),
             records,
             certificate,
             hypotheses,
             certificate_limits: CertificateCheckLimits::default(),
             replay_initial: None,
+            source_read: None,
+            output_owner,
         },
         &Cancel::new(),
     )
 }
 
-/// SR-1821001 FND-001 (TC-551): the records are checked against the
-/// refinement. With the `Initial` record alone, with or without a valid
-/// certificate, and with nine records, `settle_step_simulations` refuses
-/// `RecordCount`, never settling the half `proved` over step obligations
-/// that have no result.
-#[trace("TC-551")]
+fn assert_proved(value: &TerminalValue, expected: Certification) {
+    assert!(
+        matches!(value.proof_view(), Some((ProofBasis::Inductive { depth: 1 }, actual)) if actual == expected),
+        "original inductive output: {value:?}"
+    );
+}
+
 #[test]
-fn records_that_are_not_the_refinements_are_refused() {
-    let world = World::new(&cas_refines_counter());
+#[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-7", "FR-146-AC-8")]
+fn genuine_native_rows_and_invariant_keep_their_own_certificate_standing() {
+    let world = World::new(&format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
-        let valid = certificate(request, 7);
-        for certificate in [None, Some(valid)] {
-            let mut initial = holding();
-            initial.truncate(1);
-            assert!(matches!(
-                settle(request, initial, certificate, Vec::new()),
-                Err(StepSimulationRefusal::RecordCount {
-                    expected: 8,
-                    given: 1
-                })
-            ));
+        let mut output = owner();
+        let (records, _) = rows(request, &mut output);
+        let hypotheses = hypotheses(request, &mut output);
+        for hypothesis in &hypotheses {
+            assert_eq!(
+                hypothesis.value().certification(),
+                Some(Certification::Uncertified),
+                "the actual invariant issuer retains its native standing: {:?}",
+                hypothesis.value()
+            );
         }
-        let mut nine = holding();
-        nine.push(StepRecordResult {
-            request_index: RequestIndex::new(8),
-            result: Some(proved(Certification::Uncertified)),
-        });
+        let settled = settle(
+            request,
+            records,
+            Some(certificate(request, 7)),
+            hypotheses,
+            output,
+        )
+        .expect("the actual query/certificate selection settles");
+        assert_eq!(settled.records().len(), 8);
+        for record in settled.records() {
+            assert_proved(record.value(), Certification::Certified);
+        }
+        assert_proved(settled.safety().value, Certification::Uncertified);
+    });
+}
+
+#[test]
+#[trace("TC-551", "FR-289-AC-3", "FR-146-AC-7", "FR-146-AC-8")]
+fn genuine_native_rows_without_hypotheses_keep_the_certified_aggregate_control() {
+    let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
+    with_request(&world, |request| {
+        let mut output = owner();
+        let (records, labels) = rows(request, &mut output);
+        assert!(labels.iter().all(|label| *label == ItemLabel::Proved));
+        let settled = settle(
+            request,
+            records,
+            Some(certificate(request, 7)),
+            Vec::new(),
+            output,
+        )
+        .unwrap();
+        assert_eq!(settled.records().len(), 8);
+        for (index, record) in settled.records().iter().enumerate() {
+            assert_proved(record.value(), Certification::Certified);
+            assert_eq!(record.request_index(), RequestIndex::new(index));
+            assert_eq!(
+                record.native().unwrap().backend(),
+                Some(&BackendId::new("contract-checker"))
+            );
+        }
+        assert_proved(settled.safety().value, Certification::Certified);
+    });
+}
+
+#[test]
+#[trace("FR-289-AC-3", "FR-146-AC-8", "FR-1051-AC-43", "FR-1051-AC-44")]
+fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row() {
+    let world = World::with(
+        Variant { concrete_value: 1, ..Variant::CAS },
+        &format!("{}\n{PEEK}", cas_refines_counter()),
+    );
+    with_request(&world, |request| {
+        let concrete = world.concrete_system(crate::refinement_fixture::UNLIMITED);
+        let abstract_ = world.abstract_system(crate::refinement_fixture::UNLIMITED);
+        let states = concrete.initial_states().expect("the original native initial domain");
+        let fsl_replay::StepVerdict::Fails(failure) = fsl_replay::refinement::check_initial(
+            &world.refinement(), &concrete, &abstract_, 0, states[0].state(),
+        ) else { panic!("the original concrete one cannot map to abstract zero") };
+        assert_eq!(*failure, fsl_replay::RefinementFailure::InitialNotAbstract { initial: 0 });
+        let payload = fsl_replay::TemporalCounterexample {
+            initial_state: 0,
+            prefix: Vec::new(),
+            over_binding: None,
+            fairness: Vec::new(),
+            kind: fsl_replay::CounterexampleKind::Formula,
+            lasso: None,
+            blocked: Vec::new(),
+            refinement: Some(*failure),
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        };
+        let mut output = owner();
+        let (records, labels) = rows(request, &mut output);
+        assert_eq!(labels[0], ItemLabel::Refuted, "the Initial row comes from its actual native issuer");
+        let hypotheses = hypotheses(request, &mut output);
+        let settled = settle_step_simulations(
+            StepSimulationItem {
+                request: &crate::refinement_proofs::smt_request(request),
+                backend: BackendId::new("contract-checker"),
+                records,
+                certificate: None,
+                hypotheses,
+                certificate_limits: CertificateCheckLimits::default(),
+                replay_initial: Some(fsl_replay::InitialRefinementReplay {
+                    record: 0, query: fsl_replay::QueryPart::Base, initial: 0, payload: &payload,
+                }),
+                source_read: None,
+                output_owner: output,
+            },
+            &Cancel::new(),
+        ).expect("the original selected Initial query independently reproduces");
+        assert_eq!(settled.records().len(), 8);
+        assert!(settled.records().iter().all(|record|
+            !matches!(record.value().native_value(), TerminalValue::Refuted)));
+        assert!(matches!(settled.records()[0].value().native_value(),
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::InductionNotClosed { depth: 1 })));
+        assert!(matches!(settled.safety().value.native_value(), TerminalValue::Refuted));
+        assert_eq!(settled.safety().basis, fsl_replay::SettlementBasis::DecisiveCounterexample);
+        let (items, aggregate) = settled
+            .into_outcome_items()
+            .expect("the original owner funds row presentation before aggregate extraction");
+        assert_eq!(items.len(), 8);
+        assert!(matches!(aggregate.value().native_value(), TerminalValue::Refuted));
+    });
+}
+
+#[test]
+#[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
+fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_permutations() {
+    let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
+    with_request(&world, |request| {
+        for size in [0, 1, 9] {
+            let mut output = owner();
+            let (mut records, _) = rows(request, &mut output);
+            if size < 8 {
+                records.truncate(size);
+            } else {
+                let entry = &world.refinement().facts().step_simulations()[0];
+                records.push(
+                    StepRecordResult::from_terminal(issue(
+                        request,
+                        entry.occurrence().clone(),
+                        8,
+                        &mut output,
+                    ))
+                    .unwrap(),
+                );
+            }
+            assert!(
+                matches!(settle(request, records, None, Vec::new(), output), Err(StepSimulationRefusal::RecordCount { expected: 8, given }) if given == size)
+            );
+        }
+    });
+    let lost = World::with(
+        Variant::LOST_UPDATE,
+        &format!("{}\n{PEEK}", lost_update_refinement()),
+    );
+    with_request(&lost, |request| {
+        let mut output = owner();
+        let (mut records, labels) = rows(request, &mut output);
+        let other = labels
+            .iter()
+            .position(|label| *label != labels[0])
+            .expect("the genuine Initial and lost-update step have different native outcomes");
+        records.swap(0, other);
         assert!(matches!(
-            settle(request, nine, None, Vec::new()),
+            settle(request, records, None, Vec::new(), output),
+            Err(StepSimulationRefusal::Binding { position: 0 })
+        ));
+    });
+}
+
+#[test]
+#[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
+fn public_step_boundary_rejects_empty_rows_after_actual_request_certification() {
+    let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
+    with_request(&world, |request| {
+        let selected = crate::refinement_proofs::smt_request(request);
+        let cancel = Cancel::new();
+        let certification = fsl_replay::certify_step_records(
+            &selected,
+            None,
+            &CertificateCheckLimits::default(),
+            &cancel,
+            owner(),
+        )
+        .expect("the real checked refinement emits Initial and seven rows");
+        assert!(matches!(
+            fsl_replay::settle_step_records(&[], certification, &[], None, None),
             Err(StepSimulationRefusal::RecordCount {
                 expected: 8,
-                given: 9
+                given: 0
             })
         ));
     });
 }
 
-const CAS_INV: &str = "invariant CasInv using inf on Impl::Counter at current { \
-     self.busyA or self.tmpA <= self.value }\n";
-
-/// SR-1821001 FND-001 and FR-146-AC-8 (TC-551): over `CasRefinesCounter`
-/// with `CasInv`, an empty hypothesis list is refused rather than dropping
-/// the hypotheses rule; an unproved `CasInv` item settles the half
-/// `inconclusive`, `hypotheses-not-established` naming `CasInv`, although
-/// every record holds; an `Uncertified` `CasInv` item settles it `proved`,
-/// `Uncertified`.
-#[trace("TC-551", "FR-146-AC-8")]
 #[test]
-fn the_hypothesis_items_decide_the_half() {
-    let world = World::new(&format!("{}\n{CAS_INV}", cas_refines_counter()));
-    let clauses = world.refinement().facts().step_simulations()[0]
-        .record()
-        .hypotheses
-        .clone();
-    let [cas_inv] = clauses.as_slice() else {
-        panic!("CasInv is the one hypothesis");
-    };
+#[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
+fn native_hypothesis_issuance_preserves_unproved_and_foreign_owner_results() {
+    let body = format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter());
+    let world = World::new(&body);
+    let foreign = World::new(&body);
     with_request(&world, |request| {
+        let mut output = owner();
+        let (records, _) = rows(request, &mut output);
+        let native = hypotheses(request, &mut output);
+        let settled = settle(request, records, None, native, output).unwrap();
+        assert_proved(settled.safety().value, Certification::Uncertified);
+        with_request(&foreign, |foreign_request| {
+            let mut output = owner();
+            let (records, _) = rows(request, &mut output);
+            let other_owner = hypotheses(foreign_request, &mut output);
+            assert!(matches!(
+                settle(request, records, None, other_owner, output),
+                Err(StepSimulationRefusal::Hypotheses)
+            ));
+        });
+        let mut output = owner();
+        let (records, _) = rows(request, &mut output);
         assert!(matches!(
-            settle(request, holding(), None, Vec::new()),
+            settle(request, records, None, Vec::new(), output),
             Err(StepSimulationRefusal::Hypotheses)
         ));
-        let unproved =
-            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::InductionNotClosed {
-                depth: 1,
-            });
-        let settled = settle(request, holding(), None, vec![(cas_inv.clone(), unproved)])
-            .expect("the records settle");
-        let TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::HypothesesNotEstablished {
-            hypothesis,
-            result,
-        }) = settled.safety().value
-        else {
-            panic!("the unproved actual hypothesis determines the safety half");
-        };
-        assert_eq!(hypothesis, cas_inv);
-        assert_eq!(*result, fsl_replay::ItemLabel::Inconclusive);
-        for record in &settled.records {
+    });
+    let weak = World::new(&format!("{}\ninvariant CasInv using inf on Impl::Counter at current {{ self.busyA or self.tmpA <= self.value }}\n{PEEK}", cas_refines_counter()));
+    with_request(&weak, |request| {
+        let mut output = owner();
+        let (records, _) = rows(request, &mut output);
+        let native = hypotheses(request, &mut output);
+        let label = ItemLabel::of(native[0].value());
+        assert_ne!(
+            label,
+            ItemLabel::Proved,
+            "retryA does not preserve the weak invariant for every admitted pre-state"
+        );
+        let settled = settle(request, records, None, native, output).unwrap();
+        assert!(
+            matches!(settled.safety().value, TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::HypothesesNotEstablished { result, .. }) if *result == label)
+        );
+    });
+}
+
+#[test]
+#[trace("FR-314-AC-17", "FR-146-AC-8", "FR-289-AC-3")]
+fn an_empty_base_proof_keeps_the_real_rejection_locus() {
+    let world = World::new(&format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter()));
+    with_request(&world, |request| {
+        let mut output = owner();
+        let (records, _) = rows(request, &mut output);
+        let hypotheses = hypotheses(request, &mut output);
+        let mut proof = certificate(request, 7);
+        proof.base.proof.clear();
+        let settled = settle(request, records, Some(proof), hypotheses, output).unwrap();
+        for value in [settled.records()[0].value(), settled.safety().value] {
+            assert!(
+                matches!(value, TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected { rule: fsl_replay::CertificateRule::NotRefutation, at }) if matches!(at.as_locus(), fsl_replay::CertificateLocus::Query { part: fsl_replay::QueryPart::Base }))
+            );
+        }
+        for record in &settled.records()[1..] {
             assert_proved(record.value(), Certification::Uncertified);
         }
-
-        let settled = settle(
-            request,
-            holding(),
-            None,
-            vec![(cas_inv.clone(), proved(Certification::Uncertified))],
-        )
-        .expect("the records settle");
-        assert_proved(settled.safety().value, Certification::Uncertified);
-        assert_eq!(settled.safety().basis, SettlementBasis::DecisiveWitness);
     });
 }

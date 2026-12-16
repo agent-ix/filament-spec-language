@@ -43,6 +43,18 @@ pub(crate) trait TypeNames {
     /// none; more than one is ambiguous.
     fn named_types(&self, name: &str) -> &[ValueType];
 
+    /// Keep the authored occurrence of the declaration selected by this lookup.
+    fn observe_type(&self, _name: &NameForm, _value_type: &ValueType) {}
+
+    /// Observe the admitted declaration namespace at a type form.
+    fn observe_type_site(&self, _span: Span) {}
+
+    /// Keep a genuine unbound decision at the original type token.
+    fn observe_missing_type(&self, _name: &NameForm) {}
+
+    /// Observe the object namespace at the inner token of an authored reference type.
+    fn observe_object_type(&self, _name: &NameForm, _object: Option<&EffectiveId>) {}
+
     /// The object type named `name`, by its effective identity.
     fn object_type_named(&self, name: &str) -> Option<EffectiveId>;
 
@@ -108,6 +120,10 @@ impl TypeNames for SourceScope<'_> {
         SourceScope::object_type_named(self, name)
     }
 
+    fn observe_object_type(&self, name: &NameForm, object: Option<&EffectiveId>) {
+        self.observe_source_reference_type(name, object);
+    }
+
     fn unit_value(&self, id: UnitId) -> Option<filament_semantic_value::quantity::QuantityUnit> {
         self.scope.types().units().get(id).cloned()
     }
@@ -154,6 +170,10 @@ impl TypeNames for CaptureTypeNames<'_> {
 
     fn object_type_named(&self, name: &str) -> Option<EffectiveId> {
         self.names.object_type_named(name)
+    }
+
+    fn observe_object_type(&self, name: &NameForm, object: Option<&EffectiveId>) {
+        self.names.observe_source_reference_type(name, object);
     }
 
     fn unit_named(&self, name: &str) -> Option<UnitId> {
@@ -426,13 +446,20 @@ fn named_type(
     }
     let native = native_scalar_named(&name.name);
     match (names.named_types(&name.name), native) {
-        ([], None) if name.is_qualified() => Err(fault(
-            form,
-            TypeFormFault::MissingQualifiedName(name.clone()),
-        )),
-        ([], None) => Err(fault(form, TypeFormFault::MissingName(name.name.clone()))),
+        ([], None) => {
+            names.observe_missing_type(name);
+            let missing = if name.is_qualified() {
+                TypeFormFault::MissingQualifiedName(name.clone())
+            } else {
+                TypeFormFault::MissingName(name.name.clone())
+            };
+            Err(fault(form, missing))
+        }
         ([], Some(native)) => Ok(native),
-        ([value_type], None) => Ok(value_type.clone()),
+        ([value_type], None) => {
+            names.observe_type(name, value_type);
+            Ok(value_type.clone())
+        }
         _ => Err(fault(form, TypeFormFault::AmbiguousName(name.name.clone()))),
     }
 }
@@ -648,8 +675,9 @@ fn resolve_builtin<'f>(
             let TypeFormHead::Name(name) = &target.head else {
                 return Err(malformed(form));
             };
-            names
-                .object_type_named(&name.name)
+            let object = names.object_type_named(&name.name);
+            names.observe_object_type(name, object.as_ref());
+            object
                 .map(ValueType::Reference)
                 .ok_or_else(|| {
                     let cause = if name.is_qualified() {
@@ -957,6 +985,7 @@ pub(crate) fn resolve_form(
 /// One type form's head: a leaf resolves at once; `Option` and a
 /// collection wait for their argument.
 fn resolve_head<'f>(names: &impl TypeNames, form: &'f TypeForm) -> Result<Step<'f>, TypeFormError> {
+    names.observe_type_site(form.span);
     match &form.head {
         TypeFormHead::Builtin(builtin) => resolve_builtin(names, *builtin, form),
         TypeFormHead::Collection(kind) => Ok(Step::Collection {

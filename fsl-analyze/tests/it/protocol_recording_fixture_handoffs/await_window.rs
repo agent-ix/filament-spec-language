@@ -118,7 +118,7 @@ fn assess(
 
 fn window(assessment: &RecordingAssessment) -> &RecordingObligation {
     assessment
-        .obligations
+        .obligations()
         .iter()
         .find(|row| {
             row.obligation.kind == "window" && row.obligation.node.as_deref() == Some("P::Main::W1")

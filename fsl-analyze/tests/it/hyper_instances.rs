@@ -318,7 +318,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             &Cancel::new(),
         )
         .expect("the admitted instance settles");
-        assert_eq!(settled.record.label, ResultLabel::Proved, "{body}");
+        assert_eq!(settled.record.label(), ResultLabel::Proved, "{body}");
         assert!(matches!(
             settle_existential(
                 &request,
@@ -1723,13 +1723,13 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     .expect("the outcome settles");
     assert!(
         matches!(
-            record.value,
+            record.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
                 DisagreementCause::Verdicts { .. }
             ))
         ),
         "{:?}",
-        record.value
+        record.value()
     );
 }
 
@@ -1809,14 +1809,14 @@ fn hyper_settlement_keeps_the_original_selected_instance() {
             .expect("the checked contract settles");
         if reproduced {
             assert!(
-                matches!(record.value, TerminalValue::Refuted),
+                matches!(record.value(), TerminalValue::Refuted),
                 "{:?}",
-                record.value
+                record.value()
             );
-            assert!(record.counterexample.is_some());
+            assert!(record.counterexample().is_some());
         } else {
-            assert_ne!(record.label, ResultLabel::Refuted);
-            assert!(record.counterexample.is_none());
+            assert_ne!(record.label(), ResultLabel::Refuted);
+            assert!(record.counterexample().is_none());
         }
     }
 }
@@ -1964,20 +1964,21 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         let cancel = Cancel::new();
         let selected = fsl_replay::HyperSettlementRequest {
             replay: fsl_replay::HyperReplayRequest {
-                subject: request.subject.clone(), instance: Vec::new(), meter: request.meter,
-                max_witness_set: limits.max_witness_set, identity: limits.identity,
-                max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX), cancel: &cancel,
+                subject: request.subject.clone(),
+                instance: Vec::new(),
+                meter: request.meter,
+                max_witness_set: limits.max_witness_set,
+                identity: limits.identity,
+                max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
+                cancel: &cancel,
             },
-            limits, requested: &[],
+            limits,
+            requested: &[],
         };
-        fsl_replay::settle_hyper_check_with_source(
-            outcome,
-            &selected,
-            output_owner,
-        )
+        fsl_replay::settle_hyper_check_with_source(outcome, &selected, output_owner)
     };
     let settled = settle(outcome, &mut output_owner).expect("the checker's scope is the engine's");
-    assert_eq!(settled.record().label, ResultLabel::Proved);
+    assert_eq!(settled.record().label(), ResultLabel::Proved);
     let prefix = (output_owner.work_units(), output_owner.output_bytes());
     let mut swapped = settled
         .into_source()
@@ -1995,7 +1996,7 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
     let original = match settle(swapped, &mut output_owner) {
         Ok(settled) => {
             assert_ne!(
-                settled.record().label,
+                settled.record().label(),
                 ResultLabel::Proved,
                 "a scope out of FR-125 order"
             );
@@ -2079,17 +2080,18 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
     let cancel = Cancel::new();
     let selected = fsl_replay::HyperSettlementRequest {
         replay: fsl_replay::HyperReplayRequest {
-            subject: request.subject.clone(), instance: Vec::new(), meter: request.meter,
-            max_witness_set: limits.max_witness_set, identity: limits.identity,
-            max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX), cancel: &cancel,
+            subject: request.subject.clone(),
+            instance: Vec::new(),
+            meter: request.meter,
+            max_witness_set: limits.max_witness_set,
+            identity: limits.identity,
+            max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
+            cancel: &cancel,
         },
-        limits, requested: &[],
+        limits,
+        requested: &[],
     };
-    let result = fsl_replay::settle_hyper_check_with_source(
-        outcome,
-        &selected,
-        &mut output_owner,
-    );
+    let result = fsl_replay::settle_hyper_check_with_source(outcome, &selected, &mut output_owner);
     let Err(failure) = result else {
         panic!("the original request cannot fund retention of the certificate rejection");
     };
@@ -2168,7 +2170,10 @@ fn product_closure_check_below_the_identity_bound_refuses_with_the_typed_limit()
             Err(ProductClosureRefusal::Identity(
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
             )) => {
-                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(
+                    exceeded.setting(),
+                    fsl_foundation::Setting::IdentityInputBytes
+                );
                 assert_eq!(exceeded.configured_bound(), bound);
                 assert!(exceeded.actual() > u128::from(bound));
                 refused += 1;
@@ -2202,7 +2207,10 @@ fn certificate_production_below_the_identity_bound_refuses_with_the_typed_limit(
             Err(ModelCheckRefusal::Encoding(
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
             )) => {
-                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(
+                    exceeded.setting(),
+                    fsl_foundation::Setting::IdentityInputBytes
+                );
                 assert_eq!(exceeded.configured_bound(), bound);
                 assert!(exceeded.actual() > u128::from(bound));
                 refused += 1;

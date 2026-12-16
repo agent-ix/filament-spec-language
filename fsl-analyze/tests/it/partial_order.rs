@@ -1259,7 +1259,7 @@ fn a_completed_partial_order_proof_settles_as_a_reduced_proof() {
     let TerminalValue::Proved {
         basis: ProofBasis::Reduced { reductions },
         certification: Certification::Uncertified,
-    } = &record.value
+    } = record.value()
     else {
         panic!("expected the proved reduced outcome");
     };
@@ -1269,9 +1269,9 @@ fn a_completed_partial_order_proof_settles_as_a_reduced_proof() {
             proviso: Proviso::BreadthFirstRevisit,
         }]
     );
-    assert_eq!(record.label, ResultLabel::Proved);
-    assert_eq!(record.basis, SettlementBasis::ClosedScope);
-    assert_eq!(record.value.category(), Category::Success);
+    assert_eq!(record.label(), ResultLabel::Proved);
+    assert_eq!(record.basis(), SettlementBasis::ClosedScope);
+    assert_eq!(record.value().category(), Category::Success);
 }
 
 /// FR-160-AC-3: §7.2's TP-4 instance with partial-order reduction and
@@ -1292,11 +1292,11 @@ fn a_partial_order_run_to_its_horizon_settles_reduction_horizon() {
     ));
     let record = settle(&world, outcome);
     assert!(matches!(
-        &(record.value),
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReductionHorizon { max_depth: 2 })
     ));
-    assert_eq!(record.label, ResultLabel::Inconclusive);
-    assert_eq!(record.basis, SettlementBasis::Unsettled);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
+    assert_eq!(record.basis(), SettlementBasis::Unsettled);
     assert_eq!(
         InconclusiveCause::ReductionHorizon { max_depth: 2 }.as_str(),
         "reduction-horizon"
@@ -1314,7 +1314,7 @@ fn a_partial_order_run_to_its_horizon_settles_reduction_horizon() {
     );
     let record = settle(&configs, outcome);
     assert!(matches!(
-        &(record.value),
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 })
     ));
 }
@@ -1347,7 +1347,7 @@ fn a_partial_order_run_a_limit_stops_settles_as_incomplete() {
     ));
     let record = settle(&world, outcome);
     assert!(matches!(
-        &(record.value),
+        record.value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 3,

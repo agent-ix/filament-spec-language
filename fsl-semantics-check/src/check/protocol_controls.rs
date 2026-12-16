@@ -65,6 +65,7 @@ struct Keys<'k, 'a, 'c> {
     declarations: &'k ClauseDeclarations<'a>,
     cx: &'k mut CheckContext<'c, Scope>,
     nodes: u64,
+    profile: Option<&'k str>,
 }
 
 /// FR-218: the channels, joins and `terminal`/`scheduling` members of
@@ -79,12 +80,14 @@ pub(super) fn check(
     models: &[super::lowering::AdmittedModel],
     declarations: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
+    profile: Option<&str>,
 ) -> Result<(Vec<CheckedChannel>, Vec<Span>, u64), Vec<SemanticCheckRefusal>> {
     let scope = declarations.scope;
     let mut cx = cx.reborrow(scope);
     let mut keys = Keys {
         declarations,
         cx: &mut cx,
+        profile,
         nodes: declarations.nodes_used,
     };
     let mut refusals: Vec<(Span, SemanticCheckRefusal)> = Vec::new();
@@ -473,6 +476,17 @@ fn check_fifo(
     // The key is lowered into the channel's node, so its tree is rooted at
     // that channel's own key site (FR-096).
     let site = protocol_location(protocol, ProtocolSite::ChannelKey(name));
+    if let (Some(query), Some(profile), Some(span)) =
+        (keys.declarations.scope.authoring.as_ref(), keys.profile, key.spans.at(&[]))
+    {
+        if keys.cx.source_owner().is_none_or(|owner| owner == query.source().reference()) {
+            query.direct_context(span, profile, profile);
+            query.direct_context(binder.name.span, profile, profile);
+            query.definition_with(binder.name.span, || super::authoring::Target::Binder(
+                super::authoring::binding_site(&site, 0),
+            ));
+        }
+    }
     let body = match keys.type_key(key, &bound, Goal::Infer, &site) {
         Ok(body) => body,
         Err(SemanticCheckRefusal { location, cause }) => {

@@ -80,6 +80,15 @@ plays explored, the horizon and whether exploration closed (PA-19).
 
 ## Behavior
 
+The canonical realizability kernel and its profile/admission helpers live in
+the rank-3 replay engine, with the producer facade delegating to that one
+body. Generic and tampered execution and strategy-replay entries return only
+observations, which cannot construct a native result or terminal settlement.
+Native issuance chooses its concrete operations privately and executes the
+original checked request once with the original resources and cancellation.
+Strategy and counterexample replay retain their own walks and receive no
+exploration state as evidence.
+
 - The arena shall be the global protocol's state graph under the one
   `fsl-eval` protocol transition system (FSpec FR-170); the engine shall
   build no transition system of its own and conclude from no sampled or

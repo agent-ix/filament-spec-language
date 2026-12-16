@@ -75,10 +75,16 @@ pub(crate) fn transfer_context(
     abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
     stutter_closure: bool,
     value: &TerminalValue,
+    kind: filament_checked::model::capability::Capability,
+    contract: Option<fsl_replay_base::contract_check::vocabulary::ContractClaim>,
+    contract_query: Option<fsl_replay_base::proof_result::certificate_locus::QueryPart>,
 ) -> std::sync::Arc<TransferContext> {
     std::sync::Arc::new(TransferContext {
         owner,
         claim: claim.clone(),
+        kind,
+        contract,
+        contract_query,
         initial: binding.initial.clone(),
         universe_selectors: binding.universe_selectors.clone(),
         universes: binding.universes.clone(),
@@ -204,6 +210,34 @@ pub(crate) fn refuted_record(
         Authority(()),
         SettlementWrite::Verdict(TerminalValue::Refuted, replay.map(Box::new), None, None, None),
     );
+    record
+}
+
+/// Transfer a closed native result's original value without replacing its
+/// retained source handle. Callers have already established the refutation
+/// under that result's own checked selection.
+#[implements("FR-289-AC-3")]
+pub(crate) fn checked_record_value(
+    request_index: RequestIndex,
+    backend: BackendId,
+    value: TerminalValue,
+) -> TerminalRecord {
+    let mut record = TerminalRecord::failed(request_index, backend);
+    record.write_settlement(
+        Authority(()),
+        SettlementWrite::Verdict(value, None, None, None, None),
+    );
+    record
+}
+
+/// Retain native protocol observations without copying its structural key.
+#[implements("FR-289-AC-3")]
+pub(crate) fn protocol_metadata(
+    mut record: TerminalRecord,
+    key: std::sync::Arc<fsl_replay_base::proof_result::protocol_key::ProtocolAnalysisKey>,
+    root: Option<filament_semantic_value::value_path::RuntimeValuePath>,
+) -> TerminalRecord {
+    record.write_settlement(Authority(()), SettlementWrite::ProtocolMetadata(key, root));
     record
 }
 

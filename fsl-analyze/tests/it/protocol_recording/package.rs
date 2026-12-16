@@ -69,10 +69,10 @@ fn both_subject_with_probe(
         check(&source);
         check(&package);
         assert_eq!(
-            serde_json::to_value(&package.obligations).unwrap(),
-            serde_json::to_value(&source.obligations).unwrap()
+            serde_json::to_value(package.obligations()).unwrap(),
+            serde_json::to_value(source.obligations()).unwrap()
         );
-        assert_eq!(package.facts, source.facts);
+        assert_eq!(package.facts(), source.facts());
     });
 }
 
@@ -793,7 +793,7 @@ fn admitted_package_predicate_joins_preserve_branch_premises_and_losing_branches
         });
         both(&body, "Flow", &recording, |assessment| {
             let placed = assessment
-                .obligations
+                .obligations()
                 .iter()
                 .find(|row| {
                     row.obligation.kind == "enabledness"
@@ -803,7 +803,7 @@ fn admitted_package_predicate_joins_preserve_branch_premises_and_losing_branches
             assert_eq!(placed.verdict, wanted, "{expression}");
             if expression == "left" {
                 let losing = assessment
-                    .obligations
+                    .obligations()
                     .iter()
                     .find(|row| {
                         row.obligation.kind == "enabledness"
@@ -826,11 +826,11 @@ fn admitted_package_duplicate_delivery_retains_distinct_delivery_keys() {
         "Flow",
         &duplicate_delivery_recording(),
         |assessment| {
-            assert!(assessment.facts.iter().any(|fact| matches!(fact,
+            assert!(assessment.facts().iter().any(|fact| matches!(fact,
             RecordingFact::DuplicateDelivery { delivery_keys,.. } if delivery_keys == &vec![json!("d-0"),json!("d-1")]
         )));
             let row = assessment
-                .obligations
+                .obligations()
                 .iter()
                 .find(|row| row.obligation.kind == "channel-premise")
                 .unwrap();
@@ -856,7 +856,7 @@ fn admitted_package_fifo_uses_original_payload_binder_and_expression() {
     });
     both(&body, "Flow", &recording, |assessment| {
         let row = assessment
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.obligation.kind == "channel-premise")
             .unwrap();
@@ -869,7 +869,7 @@ fn admitted_package_fifo_uses_original_payload_binder_and_expression() {
     distinct["observations"][2]["record"]["ok"] = json!(false);
     both(&body, "Flow", &distinct, |assessment| {
         let row = assessment
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.obligation.kind == "channel-premise")
             .unwrap();
@@ -922,7 +922,7 @@ fn admitted_package_compensation_preserves_interleaved_attempts_and_recovery() {
                 &recording,
                 |assessment| {
                     let row = assessment
-                        .obligations
+                        .obligations()
                         .iter()
                         .find(|row| row.obligation.kind == "compensation")
                         .unwrap();
@@ -987,7 +987,7 @@ fn admitted_package_duplicate_effect_keeps_its_distinct_raw_fact() {
                 &recording,
                 |assessment| {
                     let effects = assessment
-                        .facts
+                        .facts()
                         .iter()
                         .filter_map(|fact| match fact {
                             RecordingFact::DuplicateBusinessEffect {
@@ -999,7 +999,7 @@ fn admitted_package_duplicate_effect_keeps_its_distinct_raw_fact() {
                         .collect::<Vec<_>>();
                     assert_eq!(effects, [&vec![json!("effect-1"), json!("effect-2")]]);
                     let row = assessment
-                        .obligations
+                        .obligations()
                         .iter()
                         .find(|row| row.obligation.kind == "compensation")
                         .unwrap();
@@ -1035,7 +1035,7 @@ fn admitted_package_distinct_templates_keep_equal_public_rows_separate() {
     let recording = paid_recording(json!([paid_effect("effect-1", "operation-1")]));
     both(&body, "Pay", &recording, |assessment| {
         let rows = assessment
-            .obligations
+            .obligations()
             .iter()
             .filter(|row| row.obligation.kind == "compensation")
             .collect::<Vec<_>>();
@@ -1079,7 +1079,7 @@ fn admitted_package_await_keeps_actual_clock_bounds_and_empty_missing_reading_wi
     recording["observations"][2]["clocks"] = json!({"c":2});
     both_case(&case, "P", &recording, |assessment| {
         let rows = assessment
-            .obligations
+            .obligations()
             .iter()
             .filter(|row| {
                 row.obligation.kind == "window"
@@ -1183,7 +1183,7 @@ fn assert_requirement(
 ) {
     both_case(case, "Flow", &sample_run(closure), |assessment| {
         let mut rows = assessment
-            .obligations
+            .obligations()
             .iter()
             .filter(|row| row.obligation.kind == "requirement");
         let row = rows.next().expect("Seen requirement");

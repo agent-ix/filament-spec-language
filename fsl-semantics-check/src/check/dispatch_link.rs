@@ -40,7 +40,9 @@ use super::checked_dispatch::{
 use super::lowering::ModelClause;
 use super::refusal::{DispatchLinkCause, DispatchSubtypeFailure};
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
-use crate::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use crate::model::accounting::{
+    ModelNormalizationLimits, NormalizationLimitKind, NormalizationMeter,
+};
 use crate::model::dispatch::{DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::member_identity_name;
@@ -208,6 +210,7 @@ impl PackageDeclarations {
                 }
             }
         }
+        self.observe_uncalled_dispatch(&called, &mut clauses, limits);
         let first_new = self.functions.len();
         let mut refusals = Vec::new();
         for (alias, root, declarations, call) in linked {
@@ -222,6 +225,177 @@ impl PackageDeclarations {
         } else {
             Err(refusals)
         }
+    }
+
+    /// The ordinary linker prepares only names written at a call site. A
+    /// completion at a checked dispatch token also needs the other admitted
+    /// families. Use the same linker and retain only its call-site rows in
+    /// the query; do not merge its functions or tables into the package.
+    fn observe_uncalled_dispatch(
+        &self,
+        called: &BTreeSet<String>,
+        clauses: &mut BTreeMap<String, Option<OperationClauses>>,
+        limits: ModelNormalizationLimits,
+    ) {
+        let Some(query) = self
+            .authoring
+            .as_ref()
+            .filter(|query| query.kind() == super::AuthoringQueryKind::Completion)
+        else {
+            return;
+        };
+        query.with_state(|state| {
+            if state.dispatch_tokens.is_empty() {
+                return;
+            }
+            for (alias, view) in &self.selected_views {
+                let mut roots = BTreeSet::new();
+                for record in &view.domain_package().records {
+                    if !state.charge(1, 0) {
+                        return;
+                    }
+                    let Some((root, name)) = family_root(record) else {
+                        continue;
+                    };
+                    if !called.contains(name) {
+                        if !state.charge(0, std::mem::size_of::<&DeclarationKey>()) {
+                            return;
+                        }
+                        roots.insert(root);
+                    }
+                }
+                if roots.is_empty() {
+                    continue;
+                }
+                if !clauses.contains_key(alias) {
+                    if !self.admit_dispatch_scratch(view, state) {
+                        return;
+                    }
+                    clauses.insert(alias.clone(), self.view_clauses(view));
+                }
+                let Some(Some(clauses)) = clauses.get(alias) else {
+                    state.incomplete_dispatch = true;
+                    return;
+                };
+                for root in roots {
+                    if !self.observe_dispatch_family(view, root, clauses, limits, state) {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    fn admit_dispatch_scratch(
+        &self,
+        view: &EffectiveView,
+        state: &mut super::authoring::State,
+    ) -> bool {
+        for record in &view.domain_package().records {
+            if !state.charge(1, 0) {
+                return false;
+            }
+            let DomainPackageRecord::OperationMember(member) = record else {
+                continue;
+            };
+            let body = self
+                .operation_body(&member.key)
+                .map_or(0, |body| body.body.len());
+            let scratch = std::mem::size_of::<DispatchOperation>()
+                .saturating_add(
+                    std::mem::size_of::<ValueType>().saturating_mul(member.parameters.len()),
+                )
+                .saturating_add(std::mem::size_of::<ExprNode>().saturating_mul(body))
+                .saturating_add(member.key.node.len())
+                .saturating_add(member.key.package.len());
+            if !state.charge(u64::try_from(body).unwrap_or(u64::MAX), scratch) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn observe_dispatch_family(
+        &self,
+        view: &EffectiveView,
+        key: &DeclarationKey,
+        clauses: &OperationClauses,
+        limits: ModelNormalizationLimits,
+        state: &mut super::authoring::State,
+    ) -> bool {
+        if !self.admit_dispatch_scratch(view, state)
+            || !state.charge(1, std::mem::size_of::<DispatchRoot>())
+        {
+            return false;
+        }
+        let remaining = state.remaining_work();
+        let root = DispatchRoot {
+            key: key.clone(),
+            closure: GeneralizationClosure::Closed,
+        };
+        let (linked, model_work) = state.observe_native(|cancel| {
+            let mut meter =
+                NormalizationMeter::new(limits.with_work_units(remaining.min(limits.work_units)))
+                    .with_cancel(cancel.clone());
+            let linked = checked_dispatch_core(
+                view,
+                &root,
+                clauses,
+                self.source.clone(),
+                self.package_name.clone(),
+                &mut meter,
+                self.identity,
+            );
+            (linked, meter.consumed(NormalizationLimitKind::WorkUnits))
+        });
+        if !state.charge(model_work, 0) {
+            return false;
+        }
+        let linked = match linked {
+            Ok(linked) => linked,
+            Err(DispatchBridgeRefusal::Unlinked(outcome)) => {
+                if let LinkCheckOutcome::Incomplete(limit) = *outcome {
+                    if remaining <= limits.work_units
+                        && limit.limit_kind == NormalizationLimitKind::WorkUnits
+                    {
+                        state.charge(limit.next_charge, 0);
+                    } else {
+                        state.incomplete_dispatch = true;
+                    }
+                    return false;
+                }
+                return true;
+            }
+            Err(_) => return true,
+        };
+        let Some(call) = CallSite::of(key, clauses) else {
+            return true;
+        };
+        let mut rows = linked.dispatch_operations;
+        let Some(original) = rows.first().cloned() else {
+            return true;
+        };
+        let originals = rows.len();
+        for receiver_type in self.receiver_types(view, call.owner) {
+            if !state.charge(1, std::mem::size_of::<DispatchOperation>()) {
+                return false;
+            }
+            if !state.charge(u64::try_from(originals).unwrap_or(u64::MAX), 0) {
+                return false;
+            }
+            if rows[..originals]
+                .iter()
+                .any(|row| row.receiver_type == receiver_type)
+            {
+                continue;
+            }
+            rows.push(DispatchOperation {
+                receiver_type,
+                ..original.clone()
+            });
+        }
+        state.supplemental_dispatch.extend(rows);
+        true
     }
 
     /// FR-094, FR-576: builds the body clause function of every operation with
@@ -376,16 +550,8 @@ impl PackageDeclarations {
                 .domain_package()
                 .records
                 .iter()
-                .filter_map(|record| match record {
-                    DomainPackageRecord::OperationMember(operation)
-                        if operation.redefines.is_none() =>
-                    {
-                        member_identity_name(&operation.owner.node, &operation.key.node)
-                            .filter(|name| called.contains(*name))
-                            .map(|name| (&operation.key, name))
-                    }
-                    _ => None,
-                })
+                .filter_map(family_root)
+                .filter(|(_, name)| called.contains(*name))
                 .collect();
             roots.sort();
             families.extend(roots.into_iter().map(|(root, member)| CalledFamily {
@@ -801,6 +967,17 @@ fn dispatch_link(cause: DispatchLinkCause) -> SemanticCheckRefusal {
         location: Location::root(Origin::Expression),
         cause: Box::new(CheckCause::DispatchLink(Box::new(cause))),
     }
+}
+
+fn family_root(record: &DomainPackageRecord) -> Option<(&DeclarationKey, &str)> {
+    let DomainPackageRecord::OperationMember(operation) = record else {
+        return None;
+    };
+    if operation.redefines.is_some() {
+        return None;
+    }
+    let name = member_identity_name(&operation.owner.node, &operation.key.node)?;
+    Some((&operation.key, name))
 }
 
 /// The signature a call to a family's root names: what every call site

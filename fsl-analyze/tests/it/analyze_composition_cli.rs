@@ -2439,38 +2439,49 @@ fn a_composition_outside_the_rule_scope_settles_unsupported_before_its_premises(
 /// EN-1's `Grows` refuted only after the certificate-check replay
 /// reproduces the lasso it wrote, and the native item carries that
 /// reproduced lasso and replay, with no certification of its own.
-#[trace("FR-1044-AC-19", "TC-3307")]
+#[trace("FR-1044-AC-19", "TC-3307", "FR-289-AC-3", "FR-940-AC-64")]
 #[test]
 fn a_real_liveness_refutation_refutes_the_composition() {
     let ws = Workspace::new("compose-ac19-live");
-    let run = analyze(&scope_request(&ws, json!([composition("SysAGLive")])));
-    let document = run.document();
-    let items = document["items"].as_array().expect("items");
-    assert_eq!(items.len(), 3, "{document}");
-    assert_eq!(items[2]["claim_name"], "Grows", "{document}");
-    assert_eq!(label(&items[2]), "refuted", "{document}");
-    assert_eq!(items[2]["record"]["backend"], "en-1", "{document}");
-    let replayed = json!({"target": {"state_clause": "Grows"}, "reproduced": true});
-    assert_eq!(items[2]["replay"], replayed, "{document}");
-    let item = &items[0];
-    assert_eq!(label(item), "refuted", "{document}");
-    assert_eq!(item["record"]["backend"], "fsl-composition", "{document}");
-    assert_eq!(item["replay"], replayed, "{document}");
-    assert!(item["record"].get("certification").is_none(), "{document}");
-    assert!(item["certificate"].is_null(), "{document}");
+    let path = scope_request(&ws, json!([composition("SysAGLive")]));
+    let source = analyze(&path);
+    let package = analyze(&package_handoff(&ws, &path));
     assert_eq!(
-        item["counterexample"], items[2]["counterexample"],
-        "{document}"
+        without_run(&source.document()["items"]),
+        without_run(&package.document()["items"]),
+        "source: {}; package: {}",
+        source.document(),
+        package.document()
     );
-    let lasso = item["counterexample"]["loop"].as_array().expect("a lasso");
-    assert!(
-        lasso
-            .iter()
-            .all(|step| step["transition"]["type"] != "closure-stutter"),
-        "{document}"
-    );
-    assert!(item["discharge"].is_object(), "{document}");
-    assert_eq!(run.exit, 10, "{document}");
+    for run in [source, package] {
+        let document = run.document();
+        let items = document["items"].as_array().expect("items");
+        assert_eq!(items.len(), 3, "{document}");
+        assert_eq!(items[2]["claim_name"], "Grows", "{document}");
+        assert_eq!(label(&items[2]), "refuted", "{document}");
+        assert_eq!(items[2]["record"]["backend"], "en-1", "{document}");
+        let replayed = json!({"target": {"state_clause": "Grows"}, "reproduced": true});
+        assert_eq!(items[2]["replay"], replayed, "{document}");
+        let item = &items[0];
+        assert_eq!(label(item), "refuted", "{document}");
+        assert_eq!(item["record"]["backend"], "fsl-composition", "{document}");
+        assert_eq!(item["replay"], replayed, "{document}");
+        assert!(item["record"].get("certification").is_none(), "{document}");
+        assert!(item["certificate"].is_null(), "{document}");
+        assert_eq!(
+            item["counterexample"], items[2]["counterexample"],
+            "{document}"
+        );
+        let lasso = item["counterexample"]["loop"].as_array().expect("a lasso");
+        assert!(
+            lasso
+                .iter()
+                .all(|step| step["transition"]["type"] != "closure-stutter"),
+            "{document}"
+        );
+        assert!(item["discharge"].is_object(), "{document}");
+        assert_eq!(run.exit, 10, "{document}");
+    }
 }
 
 /// FR-1044-AC-18: the native item's `discharge` carries the run's request

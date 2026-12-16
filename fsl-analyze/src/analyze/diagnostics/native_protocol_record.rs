@@ -132,7 +132,7 @@ fn try_record_native_protocol_record_with_inline_denial(
         .0
         .protocol_check
         .as_ref()
-        .is_some_and(|record| record.load_buffering_diagnostics.is_some())
+        .is_some_and(|record| record.load_buffering_diagnostics().is_some())
     {
         return Err(original);
     }
@@ -180,8 +180,7 @@ fn try_record_native_protocol_record_with_inline_denial(
         .and_then(|terminal| terminal.load_buffering_diagnostics())
         .is_some();
     if let Some(model) = record.protocol_check.as_mut() {
-        model.load_buffering_diagnostics =
-            has_projected.then_some(ProtocolDiagnosticSource::Terminal);
+        model.replace_diagnostics(has_projected.then_some(ProtocolDiagnosticSource::Terminal));
     }
     Ok((record, outcome, previous, output))
 }
@@ -257,7 +256,7 @@ fn finish_projected_native_protocol_record(
                 .is_some_and(|item| item.load_buffering_diagnostics().is_some())
             {
                 if let Some(protocol) = record.protocol_check.as_mut() {
-                    protocol.load_buffering_diagnostics = Some(ProtocolDiagnosticSource::Outcome);
+                    protocol.replace_diagnostics(Some(ProtocolDiagnosticSource::Outcome));
                 }
             }
             outcome
@@ -469,9 +468,10 @@ mod tests {
                     retained_bytes: 0,
                 },
             };
-            let terminal = TerminalRecord::from_value(
+            let terminal = TerminalRecord::incomplete(
                 index,
-                TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked),
+                fsl_foundation::BackendId::new("en-1"),
+                IncompleteCause::CertificateUnchecked,
             );
             let record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
             let original = record.map_terminal(|terminal| {

@@ -848,6 +848,7 @@ impl Execution<'_> {
             let record = crate::analyze::document::settle_plan_step(
                 crate::analyze::document::PlanStep {
                     input: package.model, bytes: package.bytes, supply: package.supply,
+                    composition_budget: &self.plan.budget.0,
                     binding, node, claim: self.plan.selected(node).0,
                     declaring, declaration, callable,
                     index: RequestIndex::new(index), backend: inputs.backend.clone(),
@@ -1375,6 +1376,8 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::TaskReplay(_)
         | crate::analyze::AnalyzeRefusal::TaskCounterexampleWire(_)
         | crate::analyze::AnalyzeRefusal::ProviderOutputAdmission(_)
+        | crate::analyze::AnalyzeRefusal::ContractOutputAdmission(_)
+        | crate::analyze::AnalyzeRefusal::ContractTerminalRetention { .. }
         | crate::analyze::AnalyzeRefusal::ReplayMaterialization(_)
         | crate::analyze::AnalyzeRefusal::ModelMetadataRetention { .. }
         | crate::analyze::AnalyzeRefusal::RefinementMetadataRetention { .. }
@@ -1385,6 +1388,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::FiniteReplayRetention { .. }
         | crate::analyze::AnalyzeRefusal::FiniteReplaySourcePhase(_)
         | crate::analyze::AnalyzeRefusal::ClosedFormRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ClosedFormClaim(_)
         | crate::analyze::AnalyzeRefusal::ClosedFormRetentionInvariant { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificationPhase(_)
         | crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(_)
@@ -1393,6 +1397,11 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::ModelSettlement(_)
         | crate::analyze::AnalyzeRefusal::CertificateRetention { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificateRetention { .. }
+        | crate::analyze::AnalyzeRefusal::HybridTerminalRetention { .. }
+        | crate::analyze::AnalyzeRefusal::InterfaceMismatchRetention { .. }
+        | crate::analyze::AnalyzeRefusal::InterfaceMismatchPackage { .. }
+        | crate::analyze::AnalyzeRefusal::ComponentRefutation(_)
+        | crate::analyze::AnalyzeRefusal::InterfaceMismatchLedger
         | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }
         | crate::analyze::AnalyzeRefusal::GraphStopRetention { .. }
         | crate::analyze::AnalyzeRefusal::ZoneSourceKey { .. }

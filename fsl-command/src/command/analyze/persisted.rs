@@ -129,9 +129,9 @@ impl From<fsl_replay::OutcomeItemError> for AnalyzeReadError {
 
 /// Typed observations retained for downstream policy; this type makes no storage decision.
 #[derive(Debug)]
-pub struct AnalyzeFacts {
-    /// Native terminal records in request order.
-    pub records: Vec<TerminalRecord>,
+pub struct AnalyzeFacts<R = TerminalRecord> {
+    /// Terminal observations in request order, retaining their original owner type.
+    pub records: Vec<R>,
     /// Each record's admitted producer origin; absent for a record without one.
     pub origins: Vec<Option<ProviderOrigin>>,
     /// The owner category, including internal failure separately from item labels.
@@ -150,7 +150,7 @@ struct OriginalAnalyzeCompletion {
         fsl_foundation::RequestIndex,
         fsl_replay::outcome::RecordingObservationStorage,
     )>,
-    observation_records: Vec<TerminalRecord>,
+    observation_records: Vec<fsl_replay_base::proof_result::TerminalRecord>,
     recording_settlements: Vec<fsl_analyze::analyze::RecordingSettlement>,
     records: Vec<TerminalRecord>,
     origins: Vec<Option<ProviderOrigin>>,
@@ -190,7 +190,7 @@ type PreparedObservations = (
         fsl_foundation::RequestIndex,
         fsl_replay::outcome::RecordingObservationStorage,
     )>,
-    Vec<TerminalRecord>,
+    Vec<fsl_replay_base::proof_result::TerminalRecord>,
 );
 
 /// The original computation and funded item storage, private to command.
@@ -213,7 +213,7 @@ impl RetainedRecordingResult {
 pub struct AnalyzeValue {
     document: OutcomeDocumentRead,
     meaning: Vec<u8>,
-    facts: AnalyzeFacts,
+    facts: AnalyzeFacts<fsl_replay_base::proof_result::TerminalRecord>,
 }
 
 impl AnalyzeValue {
@@ -224,7 +224,7 @@ impl AnalyzeValue {
     }
     /// The native result facts, without reclassifying any terminal cause.
     #[implements("FR-621-AC-36")]
-    pub fn facts(&self) -> &AnalyzeFacts {
+    pub fn facts(&self) -> &AnalyzeFacts<fsl_replay_base::proof_result::TerminalRecord> {
         &self.facts
     }
 }
@@ -294,6 +294,7 @@ impl<'a> AnalyzeCompute<'a> {
     /// # Errors
     /// Preserves the original cause and source provisions.
     #[implements("FR-620-AC-18", "FR-621-AC-36")]
+    #[implements("FR-289-AC-3")]
     pub fn execute_with_facts(self) -> Result<(RunResult, AnalyzeFacts), Box<RunError>> {
         let session = self.session.clone();
         let selection = self.selection.clone();
@@ -332,7 +333,6 @@ impl<'a> AnalyzeCompute<'a> {
             }
         }
         let records = std::mem::take(&mut owner.records);
-        owner.records = std::mem::take(&mut owner.observation_records);
         let origins = std::mem::take(&mut owner.origins);
         let category = owner.category;
         let contains_wall_time = owner.contains_wall_time;
@@ -518,7 +518,9 @@ impl<'a> AnalyzeCompute<'a> {
                 ))
             })?;
         let record_bytes = count
-            .checked_mul(std::mem::size_of::<TerminalRecord>())
+            .checked_mul(std::mem::size_of::<
+                fsl_replay_base::proof_result::TerminalRecord,
+            >())
             .ok_or_else(|| {
                 AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
@@ -774,8 +776,8 @@ struct ReadItem {
 /// Finalize from actual retained engine owners before exposing a command failure.
 /// The caller prepared `storage` before executing the original computation.
 #[implements("FR-621-AC-42")]
-fn retain_recording_failure_items(
-    records: &[TerminalRecord],
+fn retain_recording_failure_items<A>(
+    records: &[fsl_replay_base::proof_result::TerminalStorage<A>],
     settlements: &[fsl_analyze::analyze::RecordingSettlement],
     error: &AnalyzeReadError,
     mut storage: fsl_replay::outcome::RecordingFailureStorage,
@@ -829,12 +831,21 @@ fn retain_bound_recording_read_error(
         .borrow_mut()
         .take()
         .expect("one original acquisition owns its prepared failure storage");
-    let items = retain_recording_failure_items(
-        &owner.records,
-        &owner.recording_settlements,
-        &error,
-        storage,
-    )
+    let items = if owner.records.is_empty() {
+        retain_recording_failure_items(
+            &owner.observation_records,
+            &owner.recording_settlements,
+            &error,
+            storage,
+        )
+    } else {
+        retain_recording_failure_items(
+            &owner.records,
+            &owner.recording_settlements,
+            &error,
+            storage,
+        )
+    }
     .ok();
     Box::new(RunError {
         operation: fsl_replay::Operation::Analyze,

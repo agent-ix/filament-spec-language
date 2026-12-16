@@ -159,7 +159,7 @@ pub enum PackageCompositionRefusal {
     Structural(#[from] WireIdError),
     /// The bounded reason-major mismatch core refused.
     #[error(transparent)]
-    Mismatch(#[from] super::mismatch::MismatchRefusal),
+    Mismatch(#[from] super::MismatchRefusal),
     /// The shared topology traversal refused.
     #[error(transparent)]
     Graph(#[from] CompositionGraphRefusal),
@@ -508,10 +508,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
     pub fn interface_mismatch_with_budget(
         &self,
         budget: &mut NativeJoinBudget,
-    ) -> Result<Option<super::mismatch::InterfaceMismatch>, PackageCompositionRefusal> {
-        use super::mismatch::{
-            MismatchClauseFairness, MismatchFacts, MismatchNeed, MismatchSupply,
-        };
+    ) -> Result<Option<super::InterfaceMismatch>, PackageCompositionRefusal> {
+        use super::{MismatchClauseFairness, MismatchFacts, MismatchNeed, MismatchSupply};
         let locus = NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "composition_mismatch_facts",
@@ -584,7 +582,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 granularity: supply.granularity,
             });
         }
-        Ok(super::mismatch::interface_mismatch_over(
+        Ok(super::interface_mismatch_over(
             MismatchFacts {
                 needs: &needs,
                 declared: &declared,

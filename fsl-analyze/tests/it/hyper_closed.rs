@@ -37,7 +37,7 @@ fn run(world: &World) -> HyperOutcome {
         .expect("the run is not refused")
 }
 
-fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, TerminalValue) {
+fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, fsl_replay::HyperRecord) {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: 10_000_000,
@@ -53,7 +53,7 @@ fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, TerminalValue)
     };
     let record = settle_hyper_check(outcome, &settlement_request, &mut output_owner)
         .expect("the outcome settles");
-    (record.label, record.value)
+    (record.label(), record)
 }
 
 fn counterexample(outcome: &HyperOutcome) -> &fsl_replay::HyperCounterexample {
@@ -121,17 +121,17 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
         };
         let record = settle_hyper_check(outcome, &settlement_request, &mut output)
             .expect("checker-free outcome settles uncertified");
-        assert_eq!(record.label, ResultLabel::Proved);
+        assert_eq!(record.label(), ResultLabel::Proved);
         assert!(
             matches!(
-                record.value,
+                record.value(),
                 TerminalValue::Proved {
                     certification: fsl_replay::Certification::Uncertified,
                     ..
                 }
             ),
             "{:?}",
-            record.value
+            record.value()
         );
     }
 }
@@ -185,7 +185,7 @@ fn an_event_position_universal_clause_that_holds_settles_proved() {
     );
     let (label, value) = settled(&world, outcome);
     assert_eq!(label, ResultLabel::Proved);
-    assert!(matches!(value, TerminalValue::Proved { .. }), "{value:?}");
+    assert!(matches!(value.value(), TerminalValue::Proved { .. }), "{value:?}");
 }
 
 /// HP-3: every universal trace has an existential partner of the same `l`, so

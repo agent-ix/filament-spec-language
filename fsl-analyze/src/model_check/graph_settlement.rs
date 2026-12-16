@@ -169,10 +169,10 @@ pub fn settle_state_graph_run(
             };
             if let Some(accounting) = accounting.as_deref_mut() {
                 crate::analyze::accounting::update(accounting, |core| {
-                    crate::analyze::accounting::reached(core, record.limit_reached)?;
+                    crate::analyze::accounting::reached(core, record.limit_reached())?;
                     core.set_method(
                         fsl_replay::outcome::accounting::AccountingMethod::Exploration,
-                        record.max_depth,
+                        record.max_depth(),
                     )
                 });
             }
