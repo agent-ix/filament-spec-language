@@ -90,9 +90,17 @@ fn check_publication(mode: Publication) {
                 let model = ModelSystem::new(subject.model.simulation.clone())
                     .expect("original checked model");
                 model.cancel_plan_with(&cancel);
-                let system = ProtocolSystem::new(model, &subject, Sc)
-                    .expect("original checked protocol")
-                    .with_identity_limits(original.1);
+                let system = match subject.model.simulation.input.protocol_definition("Flow") {
+                    Some(fsl_eval::simulation::model::ProtocolDefinition::Source(_)) => {
+                        ProtocolSystem::new(model, &subject, Sc)
+                    }
+                    Some(fsl_eval::simulation::model::ProtocolDefinition::Package(_)) => {
+                        ProtocolSystem::new_package(model, &subject, Sc)
+                    }
+                    None => panic!("the genuine {route} fixture retains its selected protocol"),
+                }
+                .unwrap_or_else(|error| panic!("original {route} checked protocol: {error}"))
+                .with_identity_limits(original.1);
                 let input = match system.model().input().reference_source_owner() {
                     Some(source) => Input::Source(source),
                     None => Input::PackageBorrowed(system.model().input()),
