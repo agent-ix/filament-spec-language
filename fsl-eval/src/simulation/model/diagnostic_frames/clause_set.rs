@@ -506,7 +506,6 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseSetPolicy
         name: &QualifiedName,
         observations: &AdmittedObservations<O>,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
-        _fresh_meter: &mut dyn FnMut() -> filament_exact::Meter,
     ) -> Result<Retained<'state>, CallFailure> {
         self.native_clause(name, observations)
     }
@@ -571,10 +570,7 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
             values.required(initialized)
         })?;
     }
-    let evaluated =
-        crate::value::evaluate_clause_set_policy(&host, &set, walk.system.types, &mut || {
-            walk.system.fresh_meter()
-        });
+    let evaluated = crate::value::evaluate_clause_set_policy(&host, &set, walk.system.types);
     if let Some(original) = host.expansion.borrow_mut().take() {
         return Err(original);
     }

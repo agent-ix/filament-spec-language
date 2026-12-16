@@ -54,6 +54,9 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
 #[implements("FR-1012-AC-19")]
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
+        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Cancelled(original)) => {
+            PlanStopCause::Cancelled(original)
+        }
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
             fsl_eval::automaton::AutomatonError::StateLimit { limit },
         )) => limit_reached(PlanLimit::MaxCheckWork, limit),
@@ -1173,8 +1176,9 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
     #[test]
     #[trace("FR-755-AC-2", "FR-1012-AC-19")]
     fn independent_checker_retains_a_reachable_native_contract_charge() {
+        use filament_exact::{CancelCause, ChargePoint, Integer, LimitKind};
         use fsl_eval::simulation::model::{
-            ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
+            NativeCandidateControl as Control, NativeCandidateError, NativeCandidateEvent as Event,
         };
 
         with_system(
@@ -1186,23 +1190,32 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 };
                 let input = transport(vec![entry(system, initial.clone(), 0, None)]);
                 let mut rules = make_rules(system);
-                system.begin_plan_replay(scalar);
-                let mut original = None;
+                system.begin_plan_replay(ScalarLimits { integer_bits: 13, ..scalar });
+                let mut completed = false;
                 system
                     .visit_plan_candidates(&initial, &rules.operations, None, &mut |event| {
-                        if let Event::Undetermined { clause, outcome, .. } = event {
-                            if let ClauseOutcome::Incomplete(incomplete) = &*outcome {
-                                assert_eq!(clause, "CanAdd");
-                                original = Some(incomplete.clone());
-                                return Control::Stop;
-                            }
-                        }
+                        completed |= matches!(event, Event::Completed { .. });
                         Control::Continue
                     })
-                    .expect("the original native provider delivers its first stop");
-                let original = original.expect("the native sum 4096 needs thirteen bits");
-                assert_eq!(original.limit_kind, filament_exact::LimitKind::IntegerBits);
+                    .expect("the active allowance admits the native arithmetic");
+                assert!(completed);
+                assert_eq!(system.evaluation_meter().consumed(LimitKind::IntegerBits), 13);
+
+                system.begin_plan_replay(scalar);
+                let original = system
+                    .visit_plan_candidates(&initial, &rules.operations, None, &mut |event| {
+                        assert!(matches!(event, Event::Begin(_)));
+                        Control::Continue
+                    })
+                    .expect_err("the active allowance denies the native arithmetic");
+                let NativeCandidateError::ContractAccounting(original) = original else {
+                    panic!("the native sum must keep its first stop: {original:?}");
+                };
+                assert_eq!(original.limit_kind, LimitKind::IntegerBits);
                 assert_eq!(original.limit, scalar.integer_bits);
+                assert_eq!(original.consumed, 12);
+                assert_eq!(original.next_charge, Integer::from(13_u64));
+                assert_eq!(original.charge_point, ChargePoint::IntegerArithmeticArithmetic);
 
                 system.begin_plan_replay(scalar);
                 let limits = default_checker_limits();
@@ -1232,6 +1245,20 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 assert_eq!(actual.consumed, original.consumed);
                 assert_eq!(actual.next_charge, original.next_charge);
                 assert_eq!(actual.charge_point, original.charge_point);
+
+                system.begin_plan_replay(scalar);
+                let cancel = Cancel::new();
+                let stopped = system
+                    .visit_plan_candidates(&initial, &rules.operations, Some(&cancel), &mut |event| {
+                        assert!(matches!(event, Event::Begin(_)));
+                        cancel.cancel(CancelCause::Deadline);
+                        Control::Continue
+                    })
+                    .expect_err("cancellation at invocation entry prevents the first clause read");
+                assert!(matches!(
+                    stopped,
+                    NativeCandidateError::Cancelled(CancelCause::Deadline)
+                ));
             },
         );
     }

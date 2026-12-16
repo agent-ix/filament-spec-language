@@ -325,6 +325,9 @@ pub(crate) fn stop_cause(
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
             PlanStopCause::MeterIncomplete(original)
         }
+        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Cancelled(original)) => {
+            PlanStopCause::Cancelled(original)
+        }
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
             fsl_eval::automaton::AutomatonError::StateLimit { limit },
         )) => {

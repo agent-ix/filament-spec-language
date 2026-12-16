@@ -596,6 +596,13 @@ fn check_deterministic_successors<R: PlanRules>(
                 NativeCandidateError::Identity(original) => {
                     return Err(stop_cause(original.into()));
                 }
+                NativeCandidateError::ContractAccounting(original) => {
+                    let stop = fsl_eval::automaton::PolicyStateError::Accounting(original);
+                    return Err(stop_cause(stop.into()));
+                }
+                NativeCandidateError::Cancelled(original) => {
+                    return Err(PlanStopCause::Cancelled(original));
+                }
                 NativeCandidateError::Expansion(original) => original,
             };
             if let Some(cause) = cancel.cause() {

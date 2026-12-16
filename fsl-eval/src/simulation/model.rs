@@ -1541,6 +1541,12 @@ pub enum NativeCandidateError {
     /// Original package clause preparation refused before the result was read.
     #[error(transparent)]
     Preparation(#[from] PendingPackageForm),
+    /// The operation contract could not pay its original next charge.
+    #[error("native operation contract stopped at its evaluation allowance")]
+    ContractAccounting(Incomplete),
+    /// The native candidate walk encountered the original caller cancellation.
+    #[error("native candidate evaluation was cancelled")]
+    Cancelled(filament_exact::CancelCause),
 }
 
 impl From<ExpansionStop> for NativeCandidateError {

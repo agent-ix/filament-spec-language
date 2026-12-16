@@ -1268,6 +1268,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop.into())))
     }
 
+    #[implements("FR-1012-AC-19")]
     fn candidate_stop(
         &self,
         original: fsl_eval::simulation::model::NativeCandidateError,
@@ -1279,6 +1280,12 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             }
             NativeCandidateError::Identity(original) => {
                 Stop::Cause(self.ops.stop_cause(original.into()))
+            }
+            NativeCandidateError::ContractAccounting(original) => {
+                Stop::Cause(PlanStopCause::MeterIncomplete(original))
+            }
+            NativeCandidateError::Cancelled(original) => {
+                Stop::Cause(PlanStopCause::Cancelled(original))
             }
             NativeCandidateError::Expansion(stop) => match self.request.cancel.cause() {
                 Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),

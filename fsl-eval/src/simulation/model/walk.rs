@@ -620,7 +620,7 @@ pub(super) struct Walk<'s, 'a> {
     /// walk; their data and clock predicates are evaluated together there.
     pub(super) omitted_preconditions: Option<BTreeSet<filament_exact::NodeKey>>,
     pub(super) visitor_stopped: std::cell::Cell<bool>,
-    pub(super) plan_preparation_failure: RefCell<Option<super::PendingPackageForm>>,
+    pub(super) plan_candidate_failure: RefCell<Option<super::NativeCandidateError>>,
     pub(super) retained_occurrences: std::cell::RefCell<filament_exact::Integer>,
 }
 
@@ -2050,7 +2050,7 @@ fn walk_with_prepared_rows<'s, 'a>(
         candidate_visitor: None,
         omitted_preconditions: None,
         visitor_stopped: std::cell::Cell::new(false),
-        plan_preparation_failure: RefCell::new(None),
+        plan_candidate_failure: RefCell::new(None),
         retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
     }
 }
@@ -2095,8 +2095,11 @@ pub(super) fn visit_plan_candidates(
     let mut budget = CandidateCount::visiting(cancel, system);
     for (declaring, name) in operations {
         let result = frames::visit_operation(&walk, declaring, name, &mut budget);
-        if let Some(original) = walk.plan_preparation_failure.borrow_mut().take() {
-            return Err(super::NativeCandidateError::Preparation(original));
+        if let Some(original) = walk.plan_candidate_failure.borrow_mut().take() {
+            return Err(original);
+        }
+        if let Some(cause) = budget.cancelled {
+            return Err(super::NativeCandidateError::Cancelled(cause));
         }
         match result {
             Ok(()) => {}

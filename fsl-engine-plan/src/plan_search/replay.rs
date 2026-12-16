@@ -654,6 +654,14 @@ fn selected_outcome<R, O: PlanOperations<R>>(
         fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
             PlanSearchError::rule_stopped(original.into())
         }
+        fsl_eval::simulation::model::NativeCandidateError::ContractAccounting(original) => {
+            let stop = fsl_eval::automaton::PolicyStateError::Accounting(original);
+            PlanSearchError::rule_stopped(stop.into())
+        }
+        fsl_eval::simulation::model::NativeCandidateError::Cancelled(original) => {
+            let stop = fsl_eval::automaton::PolicyStateError::Cancelled(original);
+            PlanSearchError::rule_stopped(stop.into())
+        }
         fsl_eval::simulation::model::NativeCandidateError::Expansion(original) => {
             native_failure::<R, O>(system, ops, original)
         }

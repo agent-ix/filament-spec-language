@@ -2986,7 +2986,8 @@ impl Run<'_, '_, '_> {
                 Some(package) => system.finite_native_result_values(package, declaring, name, result_type),
                 None if self.walk.candidate_visitor.is_some() => {
                     system.finite_package_result_values(declaring, name, result_type).map_err(|original| {
-                        *self.walk.plan_preparation_failure.borrow_mut() = Some(original);
+                        self.walk.plan_candidate_failure.borrow_mut()
+                            .get_or_insert(super::NativeCandidateError::Preparation(original));
                         stop(BROKEN)
                     })?
                 }

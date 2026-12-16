@@ -246,6 +246,12 @@ pub(crate) fn actions_at_with_guards(
         fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
             AdvanceError::Invocation(original)
         }
+        fsl_eval::simulation::model::NativeCandidateError::ContractAccounting(original) => {
+            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Accounting(original))
+        }
+        fsl_eval::simulation::model::NativeCandidateError::Cancelled(original) => {
+            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Cancelled(original))
+        }
         fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
             AdvanceError::Preparation(original)
         }
