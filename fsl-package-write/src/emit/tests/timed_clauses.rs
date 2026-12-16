@@ -1250,7 +1250,7 @@ fn clock_map_slots_admit_unary_size() {
 
 #[test]
 #[trace("FSpec-FR-154-AC-48", "FSpec-FR-772-AC-4")]
-fn clock_map_bytes_slots_keep_the_original_selector_type() {
+fn clock_map_bytes_slots_are_refused_by_the_writer_at_the_clock_place() {
     let mut document: Json = serde_json::from_slice(&slot_presence_map_document()).unwrap();
     let map = document["types"].as_array_mut().unwrap().iter_mut()
         .find(|node| node["kind"] == "map").unwrap();
@@ -1259,16 +1259,20 @@ fn clock_map_bytes_slots_keep_the_original_selector_type() {
     let (_, checked) = checked(&document,
         "pre Count using v on Config::ConfigVersion::attemptUpdate { size(self.q) = 1 }",
     );
-    let emission = emit_checked(&CheckedPackage::link(checked.expect("the Bytes slot resolver checks")))
-        .expect("the checked Bytes slot domain emits");
-    let wire = wire(&emission);
-    let size = nodes(&wire).iter().find(|node|
-        node["body"]["operation"]["identity"] == "filament.op.collection.size")
-        .expect("ordinary unary size");
-    let slots = target(&wire, &size["body"]["arguments"][0]);
-    assert_eq!(slots["body"]["operation"]["identity"], "filament.op.option.slots");
-    read_presence_package(&document, emission.package().bytes(), &wire)
-        .expect("strict readback checks Bytes as the exact selector type of the Map");
+    let package = CheckedPackage::link(checked.expect("the Bytes slot resolver checks"));
+    let Err(refusal) = emit_checked(&package) else {
+        panic!("the pinned reader does not admit a Bytes-keyed clock place");
+    };
+    assert_eq!(refusal.code(), Code::UnsupportedConstruct);
+    assert_eq!(refusal.cause(), Some("not-yet-implemented"));
+    let EmitRefusal::BytesClockMapNotEmitted { place } = refusal else {
+        panic!("expected the typed writer refusal: {refusal:?}");
+    };
+    let expected = package.clock_size_places().collect::<Vec<_>>();
+    let [expected] = expected.as_slice() else {
+        panic!("one checked Bytes slot domain");
+    };
+    assert_eq!(place, crate::wire_id::StructuralIds::default().id(expected));
 }
 
 #[test]
