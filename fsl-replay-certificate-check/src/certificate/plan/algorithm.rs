@@ -21,6 +21,7 @@ use super::weighted_timed;
 
 type CheckedWeightedCell = (weighted_timed::Cell, Vec<PlanScenario>);
 
+#[implements("FR-755-AC-2", "FR-1012-AC-19")]
 fn native_candidate_stop(
     original: NativeCandidateError,
     system: &ModelSystem<'_>,
