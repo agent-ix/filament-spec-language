@@ -520,7 +520,7 @@ fn package_protocol_forms_weak_channel_correlation_inside_outside_and_beside_par
 #[test]
 #[trace("TC-3215", "FR-1048-AC-8")]
 fn package_protocol_forms_weak_results_and_replays_survive_poisoned_source_and_deleted_copies() {
-    use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+    use crate::analyze_cli_support::{analyze, request_over, Workspace};
     for model in ["sc", "tso", "ra"] {
         for position in ["inside", "before", "after", "beside"] {
             let fixture = weak_channel_fixture(model, position);
@@ -556,7 +556,13 @@ fn package_protocol_forms_weak_results_and_replays_survive_poisoned_source_and_d
                 extra,
             );
             let source = analyze(&path);
-            assert_eq!(label(&source.item(0)), "refuted", "{}", source.document());
+            let source_document = source.document();
+            assert_eq!(
+                source_document["items"][0]["record"]["result"],
+                "refuted",
+                "{model}/{position}: exit {} {source_document}",
+                source.exit
+            );
             let package = crate::package_protocol_forms::package_without_sources(&ws, &path);
             assert_eq!(package.exit, source.exit, "{}", package.document());
             assert_eq!(package.document()["items"], source.document()["items"]);

@@ -9,7 +9,6 @@
 
 use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::engine_kernel::document_selection::DocumentSelection;
 use fsl_eval::automaton::PolicyStateError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
@@ -33,6 +32,7 @@ use fsl_replay_base::outcome::counterexample::ProtocolWire;
 use fsl_replay_base::shared_wire::{
     join_pointer, protocol_send_record_wire, protocol_transition_wire, StateLocus, WireDefectKind,
 };
+pub use fsl_replay_engine::protocol_analysis::recording_input::RequiredClause;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -142,6 +142,54 @@ pub mod cancellation_probe {
 
 #[cfg(feature = "test-support")]
 use cancellation_probe::{visit, Event};
+
+/// Test-only observation of the actual package replay clause selection.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod package_selection_probe {
+    use super::RequiredClause;
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Vec<Vec<OccurrenceKey>>>> = const { RefCell::new(None) };
+    }
+
+    /// Collect the ordered claim keys handed to package replay by each selection.
+    pub fn observe<T>(run: impl FnOnce() -> T) -> (T, Vec<Vec<OccurrenceKey>>) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ACTIVE.set(None);
+            }
+        }
+        assert!(ACTIVE.replace(Some(Vec::new())).is_none());
+        let _reset = Reset;
+        let result = run();
+        (
+            result,
+            ACTIVE.take().expect("active package selection probe"),
+        )
+    }
+
+    pub(super) fn selected(clauses: &[RequiredClause<'_>]) {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(selections) = active {
+                selections.push(
+                    clauses
+                        .iter()
+                        .map(|clause| match clause {
+                            RequiredClause::Package { occurrence, .. } => occurrence.clone(),
+                            RequiredClause::Source(_) => {
+                                unreachable!("package replay selected a source clause")
+                            }
+                        })
+                        .collect(),
+                );
+            }
+        });
+    }
+}
 
 /// The engine-owned subset of caller limits consumed while replaying a
 /// supplied protocol trace. Callers select these fields before invoking the
@@ -566,6 +614,12 @@ pub enum ReplayFault<S> {
     ConflictingIdentity(Box<fsl_eval::simulation::ConflictingIdentity>),
     /// Preserve the admitted package projection's original typed refusal.
     PackageClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
+    /// The legacy carrier omitted exact authored requirement provenance.
+    RequirementProvenance(filament_contract_model::UnavailableProtocolRequirementProvenance),
+    /// The protocol selection has multiple admitted requirement owners.
+    AmbiguousRequirementOwner,
+    /// The original native owner stopped preparing the required occurrence.
+    RequirementPreparation(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal),
     /// Preserve the expression reader's original consuming-use refusal.
     PackageUse(Box<fsl_package::occurrence_source::UseSourceRefusal>),
     /// Settlement rejected the engine's typed counterexample.
@@ -615,26 +669,12 @@ struct Formula<'c, 'a> {
     max_candidates: u64,
 }
 
-/// One required clause from the selected intake, evaluated by the shared
-/// temporal engine with that intake's admitted expression letters.
-pub enum RequiredClause<'a> {
-    /// A clause retained by the original checked-source intake.
-    Source(&'a CheckedTemporalClauseNode),
-    /// A clause and its consuming occurrence read from admitted package facts.
-    Package {
-        /// The admitted temporal clause evaluated by the shared engine.
-        clause: Box<filament_checked::model::temporal::CheckedTemporalClause>,
-        /// The package occurrence whose expression letters this clause consumes.
-        occurrence: OccurrenceKey,
-    },
-}
-
-impl RequiredClause<'_> {
-    fn clause(&self) -> &filament_checked::model::temporal::CheckedTemporalClause {
-        match self {
-            Self::Source(node) => node.clause(),
-            Self::Package { clause, .. } => clause,
-        }
+fn required_clause<'a>(
+    node: &'a RequiredClause<'_>,
+) -> &'a filament_checked::model::temporal::CheckedTemporalClause {
+    match node {
+        RequiredClause::Source(node) => node.clause(),
+        RequiredClause::Package { clause, .. } => clause,
     }
 }
 
@@ -690,7 +730,7 @@ fn read_clause<A: FiniteReplayEvaluator, M: MemoryModel>(
         }
     }
     .map_err(ReplayFault::letters)?;
-    let evaluator_clause = node.clause();
+    let evaluator_clause = required_clause(node);
     let evaluated = A::evaluate(system, payload, evaluator_clause, &letters, ledger)
         .map_err(ReplayFault::policy)?;
     poll(ledger)?;
@@ -714,7 +754,7 @@ fn fairness_of<M: MemoryModel, S>(
     system: &ProtocolSystem<'_, M>,
     node: &RequiredClause<'_>,
 ) -> Result<Vec<ProtocolFairness>, ReplayFault<S>> {
-    let evaluator_clause = node.clause();
+    let evaluator_clause = required_clause(node);
     let protocol_fairness = evaluator_clause.protocol_fairness();
     system
         .fairness_set_with_targets(evaluator_clause.fairness(), protocol_fairness)
@@ -1149,8 +1189,9 @@ impl<'a> ReplaySubject<'a, '_> {
                     .ok_or(ReplayFault::Broken)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        required
-            .sort_by_cached_key(|node| fsl_package_base::wire_id::structural_id(node.identity()));
+        required.sort_by_cached_key(|node| {
+            (fsl_package_base::wire_id::structural_id(node.identity()), node.claim().ordinal())
+        });
         Ok(required)
     }
 
@@ -1392,28 +1433,18 @@ impl<'a> PackageFiniteReplay<'a, '_> {
         }
     }
 
-    #[implements("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-2", "FR-850-AC-17")]
     fn required<S>(
-        &self,
+        input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
         form: &fsl_package::protocol_view::ProtocolExecutionView<'a>,
     ) -> Result<Vec<RequiredClause<'a>>, ReplayFault<S>> {
-        form.protocol
-            .requirements()
-            .iter()
-            .map(|node| {
-                let required = super::recording_input::package_required_clause(self.package, node)
-                    .map_err(|refusal| match refusal {
-                        super::recording_input::RequiredRefusal::Broken => ReplayFault::Broken,
-                        super::recording_input::RequiredRefusal::Form(form) => {
-                            ReplayFault::PackageClause(form)
-                        }
-                    })?;
-                Ok(RequiredClause::Package {
-                    clause: required.clause,
-                    occurrence: required.occurrence,
-                })
-            })
-            .collect()
+        use super::recording_input::{package_replay_required_clauses, RequiredRefusal};
+        package_replay_required_clauses(input, form).map_err(|refusal| match refusal {
+            RequiredRefusal::Broken => ReplayFault::Broken,
+            RequiredRefusal::Unavailable(error) => ReplayFault::RequirementProvenance(error),
+            RequiredRefusal::AmbiguousOwner => ReplayFault::AmbiguousRequirementOwner,
+            RequiredRefusal::Native(error) => ReplayFault::RequirementPreparation(error),
+            RequiredRefusal::Form(form) => ReplayFault::PackageClause(form),
+        })
     }
 }
 
@@ -1425,7 +1456,7 @@ pub struct PackageReplayFinding<'a> {
     pub verdict: ReplayVerdict,
     /// Original selected native instance, when a finding used one.
     pub subject: Option<ProtocolSubject<'a>>,
-    /// Required clauses in their original structural order.
+    /// Required clauses in canonical structural-key and occurrence order.
     pub required: Vec<RequiredClause<'a>>,
 }
 
@@ -1471,7 +1502,9 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
             required: Vec::new(),
         });
     }
-    let required = run.required::<A::Error>(&program.form)?;
+    let required = PackageFiniteReplay::required::<A::Error>(&input, &program.form)?;
+    #[cfg(feature = "test-support")]
+    package_selection_probe::selected(&required);
     let selected = binding
         .universes
         .iter()

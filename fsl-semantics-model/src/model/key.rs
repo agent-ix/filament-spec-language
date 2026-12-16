@@ -53,6 +53,12 @@ pub use filament_exact::EffectiveId;
 #[serde(transparent)]
 pub struct PopulationKey(String);
 
+impl std::borrow::Borrow<str> for PopulationKey {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
 impl PopulationKey {
     /// Decode the exact text accepted by the existing snapshot reader.
     pub fn decode(text: String) -> Self {

@@ -48,7 +48,7 @@ fn both_subject_with_probe(
     check: impl Fn(&RecordingAssessment),
     probe: impl FnOnce(&fsl_eval::simulation::model::ModelCheckInput<'_>),
 ) {
-    with_subject_package_input(checked, subject, name, |input, original| {
+    with_subject_package_input(checked, subject, name, None, |input, original| {
         let bytes = recording.to_string();
         probe(input);
         let source =
@@ -87,13 +87,34 @@ pub(crate) fn with_package_input<R>(
         &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
     ) -> R,
 ) -> R {
-    with_subject_package_input(&case.checked, &case.subject(name), name, visit)
+    with_subject_package_input(&case.checked, &case.subject(name), name, None, visit)
+}
+
+pub(crate) fn with_legacy_requirement_input<R>(
+    case: &crate::protocol_system::Case,
+    name: &str,
+    visit: impl FnOnce(&fsl_eval::simulation::model::ModelCheckInput<'_>) -> R,
+) -> R {
+    with_subject_package_input(
+        &case.checked,
+        &case.subject(name),
+        name,
+        Some(|wire| {
+            assert!(wire
+                .as_object_mut()
+                .unwrap()
+                .remove("protocol_requirement_occurrences")
+                .is_some());
+        }),
+        |input, _| visit(input),
+    )
 }
 
 fn with_subject_package_input<R>(
     checked: &fsl_package::CheckedPackage,
     source_subject: &fsl_eval::model_subject::ProtocolSubject<'_>,
     name: &str,
+    edit_wire: Option<fn(&mut Value)>,
     visit: impl FnOnce(
         &fsl_eval::simulation::model::ModelCheckInput<'_>,
         &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
@@ -182,8 +203,14 @@ fn with_subject_package_input<R>(
             .unwrap();
     }
     let original = Arc::new(Mutex::new(V2ReadLimits::fixture().native_join_budget()));
+    let bytes = emitted.package().bytes();
+    let edited = edit_wire.map(|edit| {
+        let mut wire = serde_json::from_slice(bytes).unwrap();
+        edit(&mut wire);
+        serde_json::to_vec(&wire).unwrap()
+    });
     let admitted = match filament_contract_model::read_checked_package_with_budget(
-        emitted.package().bytes(),
+        edited.as_deref().unwrap_or(bytes),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
         &mut original.lock().unwrap(),
@@ -214,11 +241,12 @@ fn with_subject_package_input<R>(
         &cancel,
         Some(&mut original.lock().unwrap()),
     )
-    .unwrap();
-    let input = owner.input().with_reference_budget(
+    .unwrap()
+    .with_reference_budget(
         Arc::clone(&original),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
+    let input = owner.input();
     assert!(input.package_owner().is_some());
     visit(&input, &original)
 }
@@ -296,6 +324,154 @@ fn recording_metadata_refusal(
         &Default::default(),
     )
     .unwrap_err()
+}
+
+#[test]
+#[trace("FR-895-AC-57", "FR-895-AC-67", "FR-991-AC-4")]
+fn exact_requirement_selection_uses_original_first_denial_and_cancel() {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_exact::CancelCause;
+    use fsl_engine_protocol::protocol_analysis::recording_input::Protocol;
+    use fsl_replay::NativeProtocolPrefixRefusal;
+
+    let case = crate::protocol_monitor_session::requirement_case("");
+    with_package_input(&case, "Flow", |input, original| {
+        let metadata = metadata_amounts(input, "Flow");
+        let work = metadata.work_before_rows + metadata.rows;
+        let initial = {
+            let mut ledger = original.lock().unwrap();
+            let available = u128::from(ledger.work_limit() - ledger.consumed().work);
+            ledger
+                .accounted_charge(
+                    NativeJoinChargeKind::Work,
+                    available - work,
+                    NativeJoinLocus {
+                        source: NativeJoinLocusSource::Package,
+                        form: "fixture-prefix",
+                    },
+                )
+                .unwrap();
+            ledger.consumed()
+        };
+        let Err(refusal) = Protocol::package(input, "Flow") else {
+            panic!(
+                "the original allowance admits metadata and stops at the first required occurrence"
+            );
+        };
+        let Some(NativeProtocolPrefixRefusal::Budget {
+            denied,
+            consumed,
+            limits,
+            locus,
+        }) = refusal.native_prefix()
+        else {
+            panic!("retain the original native limit: {refusal:?}");
+        };
+        let ledger = original.lock().unwrap();
+        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+        assert_eq!(denied.amount, 1);
+        assert_eq!(Some(*denied), ledger.first_unpaid());
+        assert_eq!(*consumed, ledger.consumed());
+        assert_eq!(consumed.work, limits.work);
+        assert_eq!(
+            u128::from(consumed.storage - initial.storage),
+            metadata.storage
+        );
+        assert_eq!(*locus, ledger.first_unpaid_locus());
+        assert_eq!(locus.unwrap().form, "protocol-required-occurrences");
+    });
+    with_package_input(&case, "Flow", |input, original| {
+        input
+            .package_owner()
+            .unwrap()
+            .preparation_cancel()
+            .cancel(CancelCause::Requested);
+        let Err(refusal) = Protocol::package(input, "Flow") else {
+            panic!("the original cancellation stops exact requirement selection");
+        };
+        assert!(matches!(
+            refusal.native_prefix(),
+            Some(NativeProtocolPrefixRefusal::Cancelled(
+                CancelCause::Requested
+            ))
+        ));
+        assert!(original.lock().unwrap().first_unpaid().is_none());
+    });
+}
+
+#[test]
+#[trace("FR-895-AC-57", "FR-895-AC-67")]
+fn selected_requirement_form_retains_its_typed_recording_refusal() {
+    use filament_checked::model::temporal::TemporalProfile;
+    use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_engine_protocol::protocol_analysis::recording_input::{form_probe, Protocol};
+    use fsl_eval::simulation::model::{ModelKeyError, PendingClauseForm};
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded, ALLOCATION_FAILED};
+    use fsl_foundation::Setting;
+    use fsl_replay::NativeProtocolPrefixRefusal;
+    use fsl_semantics::{family::ClassifyFailure, source::PackageClauseRefusal};
+
+    let case = crate::protocol_monitor_session::requirement_case("");
+    let clause = case
+        .checked
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .find(|clause| clause.clause().name() == "NeverRefused")
+        .expect("first authored requirement");
+    let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
+    let refuse = |error| {
+        with_package_input(&case, "Flow", |input, original| {
+            let before = original.lock().unwrap().consumed();
+            let (result, selected) =
+                form_probe::refuse_next(error, || Protocol::package(input, "Flow"));
+            assert_eq!(selected.as_ref(), Some(&claim));
+            let ledger = original.lock().unwrap();
+            assert!(ledger.consumed().work > before.work);
+            assert!(ledger.consumed().storage > before.storage);
+            assert!(ledger.first_unpaid().is_none());
+            assert!(ledger.first_unpaid_read_storage().is_none());
+            let Err(refusal) = result else {
+                panic!("the selected form must refuse")
+            };
+            refusal
+        })
+    };
+
+    let requested = usize::MAX;
+    let source = Vec::<u8>::new().try_reserve_exact(requested).unwrap_err();
+    let refusal = refuse(PendingClauseForm::Use(
+        fsl_package::BareClauseFormRefusal::NativeAllocation { requested, source },
+    ));
+    assert_eq!(refusal.code(), ALLOCATION_FAILED);
+    assert!(matches!(refusal.native_prefix(), Some(NativeProtocolPrefixRefusal::Key(
+        ModelKeyError::Encoding(EncodingRefusal::Allocation { requested: actual })
+    )) if *actual == requested));
+
+    let horizon = LimitExceeded::new(Setting::S3WorkUnits, u64::MAX, u128::from(u64::MAX) + 1);
+    let domain = LimitExceeded::new(Setting::S3Nodes, 64, 65);
+    for (form, original) in [
+        (PackageClauseRefusal::Horizon(horizon.clone()), horizon),
+        (
+            PackageClauseRefusal::Domains(ClassifyFailure::Limit(domain.clone())),
+            domain,
+        ),
+    ] {
+        let refusal = refuse(PendingClauseForm::Build(form));
+        assert!(refusal.is_limit());
+        assert_eq!(refusal.code(), original.catalog_code());
+        assert_eq!(refusal.clause_limit(), Some(&original));
+    }
+
+    let refusal = refuse(PendingClauseForm::Build(PackageClauseRefusal::Profile(
+        TemporalProfile::Timed,
+    )));
+    assert!(refusal.is_unavailable());
+    assert_eq!(
+        refusal.code(),
+        CatalogCode::new("unsupported_construct", "not-yet-implemented")
+    );
 }
 
 #[test]

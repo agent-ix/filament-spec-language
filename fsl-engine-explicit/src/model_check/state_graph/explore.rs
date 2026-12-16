@@ -662,7 +662,12 @@ impl Exploration<'_, '_, '_> {
             Ok(state) => state,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
-        let state_key = self.system.canonical_state_key(&state)?;
+        // The packed payload restores the state without its key memo. Exact
+        // nodes already hold that key; fingerprint nodes hold only a digest.
+        let state_key = match &walk.graph.nodes[at].key {
+            Some(key) => key.clone(),
+            None => self.system.canonical_state_key(&state)?,
+        };
         if let Err(halt) = self.label_node(walk, at, &state)? {
             return Ok(Err(halt));
         }

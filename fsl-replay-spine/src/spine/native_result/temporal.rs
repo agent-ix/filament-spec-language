@@ -260,6 +260,7 @@ fn trace_variant(refusal: &TemporalTraceRefusal) -> Option<TemporalWire> {
             positioned("same-stamp-order-unavailable", *position)
         }
         TemporalTraceRefusal::NativeConstruction(_)
+        | TemporalTraceRefusal::PopulationRefused { .. }
         | TemporalTraceRefusal::Encoding(_)
         | TemporalTraceRefusal::Fault(_) => return None,
     })

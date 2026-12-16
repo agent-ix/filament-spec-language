@@ -1360,16 +1360,20 @@ fn component_checker_accepts_proof_under(fairness: &str) {
         else {
             panic!("{fairness}: {outcome:?}");
         };
-        let request = fsl_analyze::model_check::protocol_certificate_request(
-            chatter.subject(),
+        let request = crate::model_intake_support::with_protocol_certificate_provision(
+            fsl_analyze::model_check::protocol_certificate_request(
+                chatter.subject(),
+                &selections,
+                chatter.item(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
+            &chatter.checked,
             &selections,
-            chatter.item(),
-            None,
-            None,
-            None,
-            None,
-        )
-        .expect("the protocol item names its package");
+        );
         let checked = fsl_replay::check_protocol_components(
             &request,
             certificate,

@@ -87,6 +87,21 @@ fn finite_replay_report_fault(
             Box::new(fsl_replay::ReferenceOutputError::UseSource(failure)),
         )),
         ReplayFault::PackageClause(error) => package_clause_failure(*error),
+        ReplayFault::RequirementProvenance(error) => {
+            EngineReport::Refused(Refusal::unsupported_with_detail(
+                CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                [("fact".to_owned(), serde_json::json!(error.to_string()))].into_iter().collect(),
+            ))
+        }
+        ReplayFault::AmbiguousRequirementOwner => EngineReport::Refused(
+            Refusal::unsupported_with_detail(
+                CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                [("fact".to_owned(), serde_json::json!("ambiguous_protocol_requirement_owner"))].into_iter().collect(),
+            ),
+        ),
+        ReplayFault::RequirementPreparation(error) => {
+            EngineReport::Refused(required_preparation_refusal(&error))
+        }
         ReplayFault::Admission(failure) => {
             if let fsl_semantics::model::observation::AdmissionFailure::Refused(record)
             | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) =
@@ -115,6 +130,36 @@ fn finite_replay_report_fault(
     }
 }
 
+fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal) -> Refusal {
+    use fsl_replay::NativeProtocolPrefixRefusal as Stop;
+    use super::recording::RecordingRefusal;
+    if let Some((setting, amount, consumed, bound, locus)) = RecordingRefusal::native_prefix_limit(error) {
+        let mut detail = serde_json::Map::from_iter([
+            ("kind".to_owned(), serde_json::json!(setting.kind().catalog_cause())),
+            ("setting".to_owned(), serde_json::json!(setting.name())),
+            ("actual".to_owned(), serde_json::json!(amount)),
+            ("consumed".to_owned(), serde_json::json!(consumed)),
+            ("bound".to_owned(), serde_json::json!(bound)),
+        ]);
+        if let Some(locus) = locus {
+            detail.insert("native_form".to_owned(), serde_json::json!(locus.form));
+        }
+        return Refusal::declined_with_detail(
+            fsl_replay::ProofRefusalCause::Refused,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
+            RecordingRefusal::native_prefix_code(error),
+            detail,
+        );
+    }
+    match error {
+        Stop::Cancelled(source) => Refusal::Incomplete(IncompleteCause::Cancelled { source: *source }),
+        Stop::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+        )) => Refusal::Allocation { requested: *requested, location: None },
+        _ => Refusal::Failed(RecordingRefusal::native_prefix_code(error)),
+    }
+}
+
 fn finite_replay_refutation_report(
     fault: super::finite_replay::ReplayFault<fsl_replay::ModelCheckSettlementError>,
 ) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
@@ -130,11 +175,8 @@ fn finite_replay_refutation_report(
 /// broken replay invariant.
 #[implements("FR-941-AC-4", "FR-850-AC-2")]
 fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm) -> EngineReport {
-    use super::finite_replay::ReplayFault;
-    use filament_semantic_value::catalog::CatalogCoded;
     use fsl_eval::simulation::model::PendingClauseForm;
     use fsl_semantics::check::PackageClauseRefusal;
-    use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
     match error {
         PendingClauseForm::Use(error) => EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
             fsl_replay::ReferenceOutputError::UseForm(Box::new(error)),
@@ -154,14 +196,7 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
         PendingClauseForm::Build(
             PackageClauseRefusal::Horizon(limit)
             | PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)),
-        ) => finite_replay_report_fault(ReplayFault::Admission(Box::new(
-            AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
-                catalog: limit.catalog_code(),
-                fields: limit.catalog_fields().unwrap_or_default(),
-                path: Vec::new(),
-                kernel: None,
-            })),
-        ))),
+        ) => EngineReport::Refused(package_clause_limit_refusal(&limit)),
         PendingClauseForm::Build(PackageClauseRefusal::Domains(
             fsl_semantics::family::ClassifyFailure::Fault(error),
         )) => EngineReport::Refused(Refusal::Failed(error.catalog_code())),
@@ -178,6 +213,20 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
             | PackageClauseRefusal::ClockBinding,
         ) => finite_replay_fault(),
     }
+}
+
+pub(super) fn package_clause_limit_refusal(
+    limit: &fsl_foundation::diagnostic::LimitExceeded,
+) -> Refusal {
+    use filament_semantic_value::catalog::CatalogCoded;
+    use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
+
+    crate::analyze::admission(&AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
+        catalog: limit.catalog_code(),
+        fields: limit.catalog_fields().unwrap_or_default(),
+        path: Vec::new(),
+        kernel: None,
+    })))
 }
 
 /// A denied or malformed trace never enters native work or requires a

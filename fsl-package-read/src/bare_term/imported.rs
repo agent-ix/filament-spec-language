@@ -216,6 +216,7 @@ impl BarePackage<'_> {
                     owner_index: position,
                     binders,
                     projection,
+                    population_bounds: None,
                 },
             });
         }

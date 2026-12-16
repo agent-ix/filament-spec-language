@@ -577,6 +577,15 @@ impl ClauseDispositionWire for Disposition {
                 result.outcome = outcome;
             }
             ClauseDisposition::TemporalRefusal(
+                fsl_replay_spine::spine::TemporalTraceRefusal::PopulationRefused { refusal, .. },
+            ) => {
+                if let Some(record) = fsl_foundation::diagnostic::kernel_refusal_record(refusal, None) {
+                    result.outcome = Some(Outcome::refused(record.code().code(), record.code().cause(), Some(record.fields())));
+                } else {
+                    result.internal_fault = Some(InternalFault::new("temporal", "population-refusal-has-a-catalog-record"));
+                }
+            }
+            ClauseDisposition::TemporalRefusal(
                 fsl_replay_spine::spine::TemporalTraceRefusal::NativeConstruction(
                     fsl_replay_spine::spine::NativeConstructionFailure::Allocation {
                         requested,

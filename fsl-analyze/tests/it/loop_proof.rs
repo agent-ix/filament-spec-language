@@ -886,9 +886,22 @@ fn package_protocol_forms_nonliteral_loop_proofs_preserve_both_items_and_replay(
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
     use serde_json::json;
 
-    for (operation, termination) in [("dec", "proved"), ("touch", "refuted")] {
-        let ws = Workspace::new(&format!("package-protocol-forms-proof-{operation}"));
-        let body = loop_unit("got.left >= 0", "got.left", "got.left > 0", operation);
+    for (name, operation, variant, declaration, termination) in [
+        ("decreasing", "dec", "got.left", "", "proved"),
+        ("unchanged", "touch", "got.left", "", "refuted"),
+        (
+            "tuple",
+            "dec",
+            "Pair(0, got.left)",
+            "tuple Pair(Integer, Integer);\n",
+            "proved",
+        ),
+    ] {
+        let ws = Workspace::new(&format!("package-protocol-forms-proof-{name}"));
+        let body = format!(
+            "{declaration}{}",
+            loop_unit("got.left >= 0", variant, "got.left > 0", operation)
+        );
         let mut documents = crate::fill::documents();
         documents.start("s0", &[("c", 2)]);
         let path = request_over(
@@ -911,7 +924,18 @@ fn package_protocol_forms_nonliteral_loop_proofs_preserve_both_items_and_replay(
         assert_eq!(package.exit, source.exit, "{}", package.document());
         assert_eq!(package.document()["items"], source.document()["items"]);
         if termination == "refuted" {
-            assert_eq!(package.item(1)["replay"]["reproduced"], true);
+            let item = package.item(1);
+            assert_eq!(item["replay"]["reproduced"], true);
+            let counterexample = &item["counterexample"];
+            assert_eq!(
+                counterexample["loop_proof"]["failure"],
+                "variant-did-not-decrease"
+            );
+            let prefix = counterexample["prefix"].as_array().expect("loop prefix");
+            let is_decision =
+                |step: &serde_json::Value| step["transition"]["node"] == "Main/Retry/Body/Seen";
+            assert_eq!(prefix.iter().filter(|step| is_decision(step)).count(), 2);
+            assert!(is_decision(prefix.last().expect("first back edge")));
         }
         for index in 0..2 {
             assert!(package.item(index)["request"]["temporal"]

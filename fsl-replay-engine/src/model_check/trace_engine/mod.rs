@@ -255,6 +255,11 @@ pub fn behaviour_valuations(
                     end: BehaviourValuationEnd::Stopped(stop),
                 })
             }
+            fsl_eval::simulation::model::BehavioursEnd::Broken(
+                fsl_eval::temporal::ValuationStop::Refused(
+                    refusal @ fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. },
+                ),
+            ) => return Err(ReplayRefusal::ObservedTemporalRefusal(refusal)),
             fsl_eval::simulation::model::BehavioursEnd::Broken(_) => {
                 return Err(fault("behaviour-valuation-reads-every-atom-and-activation"))
             }

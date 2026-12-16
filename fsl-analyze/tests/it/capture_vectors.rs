@@ -386,19 +386,23 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
     let letters = model
         .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("letters");
-    let request = fsl_analyze::model_check::protocol_certificate_request(
-        case.subject("Once"),
+    let request = crate::model_intake_support::with_protocol_certificate_provision(
+        fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("Once"),
+            &case.temporal_clock_selections,
+            ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            None,
+            None,
+            Some(1),
+            None,
+        )
+        .expect("request"),
+        &case.checked,
         &case.temporal_clock_selections,
-        ModelCheckItem::Clause {
-            clause: case.clause(),
-            letters: &letters,
-        },
-        None,
-        None,
-        Some(1),
-        None,
-    )
-    .expect("request");
+    );
     let checked = fsl_replay::check_protocol_closure(
         &request,
         &fsl_replay::ClosureCertificate { states: Vec::new() },

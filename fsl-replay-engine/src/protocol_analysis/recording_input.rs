@@ -12,7 +12,8 @@ use filament_checked::model::protocol::CheckedControlTree;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::CheckedBody;
 use filament_exact::NodeKey;
-use fsl_eval::simulation::model::ModelCheckInput;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::simulation::model::{ModelCheckInput, PendingClauseForm};
 use fsl_eval::simulation::protocol::{
     PackageControl, PackageJoin, PackageProgramRefusal, PackageProtocolProgram, ResolvedMemory,
 };
@@ -25,7 +26,33 @@ use fsl_semantics::source::{
 
 use super::obligation_order::{NodeMember, NodeSubject};
 use super::recording::RecordingRefusal;
+use super::required_clause::{package_required_clauses, RequirementOrder};
+#[cfg(feature = "test-support")]
+pub use super::required_clause::form_probe;
+#[doc(hidden)]
+pub use super::required_clause::{package_replay_required_clauses, RequiredClause, RequiredRefusal};
 use ix_trace_rs::implements;
+
+fn required_form_refusal(error: PendingClauseForm) -> RecordingRefusal {
+    use fsl_package::BareClauseFormRefusal;
+    use fsl_semantics::{family::ClassifyFailure, source::PackageClauseRefusal};
+
+    match error {
+        PendingClauseForm::Use(BareClauseFormRefusal::NativeAllocation { requested, .. }) => {
+            RecordingRefusal::native_prefix_failure(super::recording::recording_value_allocation(
+                requested,
+            ))
+        }
+        PendingClauseForm::Build(
+            PackageClauseRefusal::Horizon(limit)
+            | PackageClauseRefusal::Domains(ClassifyFailure::Limit(limit)),
+        ) => RecordingRefusal::clause_limit_failure(limit),
+        PendingClauseForm::Build(PackageClauseRefusal::Profile(_)) => {
+            RecordingRefusal::unavailable("required_temporal_profile")
+        }
+        error => RecordingRefusal::fault("required-temporal-form", error.to_string()),
+    }
+}
 
 pub(super) enum Body<'a> {
     Source(&'a CheckedBody),
@@ -299,7 +326,7 @@ pub struct ProtocolOrderKeys {
     channels: BTreeMap<usize, NodeKey>,
     roles: BTreeMap<usize, NodeKey>,
     compensations: BTreeMap<usize, NodeKey>,
-    requirements: BTreeMap<usize, NodeKey>,
+    requirements: Vec<OccurrenceKey>,
 }
 
 fn missing_key() -> RecordingRefusal {
@@ -403,10 +430,10 @@ impl ProtocolOrderKeys {
             .ok_or_else(missing_key)
     }
 
-    /// Resolve a checked requirement's structural identity.
-    pub fn requirement(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    /// Resolve a checked requirement's exact temporal claim occurrence.
+    pub fn requirement(&self, index: usize) -> Result<OccurrenceKey, RecordingRefusal> {
         self.requirements
-            .get(&index)
+            .get(index)
             .cloned()
             .ok_or_else(missing_key)
     }
@@ -536,13 +563,12 @@ impl ProtocolOrderKeys {
         let requirements = source
             .requirements()
             .iter()
-            .enumerate()
-            .map(|(index, requirement)| {
+            .map(|requirement| {
                 owner
                     .checked()
                     .temporal_clauses()
                     .get(requirement.temporal())
-                    .map(|clause| (index, clause.identity().clone()))
+                    .map(|clause| OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()))
                     .ok_or_else(missing_key)
             })
             .collect::<Result<_, _>>()?;
@@ -583,60 +609,6 @@ impl Requirement<'_> {
     }
 }
 
-/// Why a package requirement clause could not be resolved.
-pub enum RequiredRefusal {
-    /// The admitted package does not hold the node's key or subject.
-    Broken,
-    /// The package form the clause needs is not read.
-    Form(Box<fsl_eval::simulation::model::PendingClauseForm>),
-}
-
-/// A required clause resolved from the admitted package's own nodes.
-pub struct PackageRequirement {
-    pub clause: Box<filament_checked::model::temporal::CheckedTemporalClause>,
-    pub occurrence: filament_semantic_value::provenance::OccurrenceKey,
-}
-
-/// Resolve the `requires temporal` clause `node` of an admitted package: its
-/// key, its name row, its occurrence and its run form. Finite replay and the
-/// recording assessment read a required clause through this one function.
-#[implements("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-2", "FR-850-AC-17")]
-pub fn package_required_clause(
-    model: &fsl_eval::simulation::model::PackageModelInput<'_>,
-    node: &filament_contract_model::CheckedNodeId,
-) -> Result<PackageRequirement, RequiredRefusal> {
-    use fsl_package::AnalysisView;
-    let key = model
-        .package()
-        .node_key(node)
-        .ok_or(RequiredRefusal::Broken)?;
-    let temporal = model
-        .package()
-        .temporal_subject(node)
-        .map_err(|_| RequiredRefusal::Broken)?;
-    let row = temporal.name_row().ok_or_else(|| {
-        RequiredRefusal::Form(Box::new(fsl_eval::simulation::model::PendingClauseForm::Read(
-            fsl_package::BareClauseRefusal::Pending {
-                fact: "required-temporal-occurrence",
-                node: node.clone(),
-            },
-        )))
-    })?;
-    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-        key,
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-    );
-    let (clause, _) = model
-        .temporal_run_clause_with_source(
-            &occurrence,
-            filament_semantic_value::checking::CheckingLimits::default().nodes(),
-        )
-        .map_err(|error| RequiredRefusal::Form(Box::new(error)))?;
-    Ok(PackageRequirement {
-        clause: Box::new(clause),
-        occurrence,
-    })
-}
 /// The assessment's metadata; this is never a rebuilt source protocol.
 pub struct Protocol<'a> {
     /// Checked structural identities used for publication ordering.
@@ -790,6 +762,22 @@ impl<'a> Protocol<'a> {
         input: &ModelCheckInput<'a>,
         name: &str,
     ) -> Result<Option<Self>, RecordingRefusal> {
+        Self::package_metadata(input, name, true)
+    }
+
+    /// Check whether the admitted protocol lies in the supported recording slice.
+    pub(super) fn package_supported(
+        input: &ModelCheckInput<'a>,
+        name: &str,
+    ) -> Result<bool, RecordingRefusal> {
+        Ok(Self::package_metadata(input, name, false)?.is_some())
+    }
+
+    fn package_metadata(
+        input: &ModelCheckInput<'a>,
+        name: &str,
+        assess_requirements: bool,
+    ) -> Result<Option<Self>, RecordingRefusal> {
         let Some((program, admitted)) = (|| {
         let form = input.evaluator.package_protocol(name)?;
         if form.roles.iter().any(|role| role.replicated)
@@ -835,6 +823,21 @@ impl<'a> Protocol<'a> {
         Some(Ok((program, admitted)))
         })().transpose()? else {
             return Ok(None);
+        };
+        let required = if assess_requirements {
+            package_required_clauses(input, &program.form, RequirementOrder::Authored).map_err(|error| match error {
+                RequiredRefusal::Broken => missing_key(),
+                RequiredRefusal::Unavailable(_) => RecordingRefusal::unavailable(
+                    "unavailable_protocol_requirement_provenance",
+                ),
+                RequiredRefusal::AmbiguousOwner => RecordingRefusal::unavailable(
+                    "ambiguous_protocol_requirement_owner",
+                ),
+                RequiredRefusal::Native(error) => RecordingRefusal::native_prefix_failure(error),
+                RequiredRefusal::Form(error) => required_form_refusal(*error),
+            })?
+        } else {
+            Vec::new()
         };
         let source_controls = program
             .form
@@ -882,22 +885,22 @@ impl<'a> Protocol<'a> {
             roles,
             ..ProtocolOrderKeys::default()
         };
+        let capacity = required.len();
+        let allocation = |bytes| {
+            RecordingRefusal::native_prefix_failure(super::recording::recording_value_allocation(bytes))
+        };
+        order_keys.requirements.try_reserve_exact(capacity).map_err(|_| {
+            allocation(capacity.saturating_mul(core::mem::size_of::<OccurrenceKey>()))
+        })?;
+        let mut requirements = Vec::new();
+        requirements.try_reserve_exact(capacity).map_err(|_| {
+            allocation(capacity.saturating_mul(core::mem::size_of::<Requirement<'_>>()))
+        })?;
         let protocol = (|| {
-            let mut requirements = Vec::new();
-            for (index, node) in program.form.protocol.requirements().iter().enumerate() {
-                let owner = input.package_owner()?;
-                let required = package_required_clause(owner, node).ok()?;
-                let temporal = owner
-                    .package()
-                    .package()
-                    .temporal_clause_names()?
-                    .iter()
-                    .position(|row| row.declaration == **node)?;
-                order_keys
-                    .requirements
-                    .insert(index, required.occurrence.node().clone());
+            for required in required {
+                order_keys.requirements.push(required.occurrence.clone());
                 requirements.push(Requirement::Package {
-                    temporal,
+                    temporal: required.temporal,
                     clause: required.clause,
                     occurrence: required.occurrence,
                 });

@@ -423,20 +423,24 @@ impl World {
         let (package, clause) = self.clause(over);
         let letters = Constant(true);
         check_closure(
-            &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                fsl_analyze::analyze::checked_model_subject,
-                &self.subject(&package, universes),
+            &crate::model_intake_support::with_model_certificate_provision(
+                fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                    fsl_analyze::analyze::checked_model_subject,
+                    &self.subject(&package, universes),
+                    &[],
+                    &ModelCheckItem::Clause {
+                        clause: &clause,
+                        letters: &letters,
+                    },
+                    Some(&fsl_replay::node_occurrence(
+                        &package.checked().temporal_clauses()[0],
+                    )),
+                    fsl_replay::SmtEncodingLimits::default(),
+                )
+                .expect("the certificate request names the subject's package and clause"),
+                &package,
                 &[],
-                &ModelCheckItem::Clause {
-                    clause: &clause,
-                    letters: &letters,
-                },
-                Some(&fsl_replay::node_occurrence(
-                    &package.checked().temporal_clauses()[0],
-                )),
-                fsl_replay::SmtEncodingLimits::default(),
-            )
-            .expect("the certificate request names the subject's package and clause"),
+            ),
             &ClosureCertificate { states: Vec::new() },
             &ModelCheckLimits::default(),
             &Cancel::new(),

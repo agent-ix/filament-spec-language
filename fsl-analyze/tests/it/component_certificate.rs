@@ -159,7 +159,7 @@ fn config_request<'a>(
     claim: &'a filament_semantic_value::provenance::OccurrenceKey,
     meter: ScalarLimits,
 ) -> CertificateRequest<'a> {
-    fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+    let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
         fsl_analyze::analyze::checked_model_subject,
         &world.subject(meter),
         &[],
@@ -170,7 +170,8 @@ fn config_request<'a>(
         Some(claim),
         SmtEncodingLimits::default(),
     )
-    .expect("the certificate request names the subject's package and clause")
+    .expect("the certificate request names the subject's package and clause");
+    crate::model_intake_support::with_model_certificate_provision(request, &world.package, &[])
 }
 
 /// The weak `each` proof of the example unit, FR-126-AC-1's claim.
@@ -796,26 +797,26 @@ fn unit_check(
     let (letters, _) = fixture.letters(0, atoms);
     let mut subject = fixture.subject();
     subject.simulation.limits.meter = meter;
-    check(
-        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &subject,
-            &[],
-            &ModelCheckItem::Clause {
-                clause: fixture.clause(0),
-                letters: &letters,
-            },
-            Some(
-                &ModelCheckRequest::clause_claim(&subject, fixture.clause(0))
-                    .expect("the package lists the clause"),
-            ),
-            SmtEncodingLimits::default(),
-        )
-        .expect("the certificate request names the subject's package and clause"),
-        certificate,
-        limits,
-        cancel,
+    let claim = ModelCheckRequest::clause_claim(&subject, fixture.clause(0))
+        .expect("the package lists the clause");
+    let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        fsl_analyze::analyze::checked_model_subject,
+        &subject,
+        &[],
+        &ModelCheckItem::Clause {
+            clause: fixture.clause(0),
+            letters: &letters,
+        },
+        Some(&claim),
+        SmtEncodingLimits::default(),
     )
+    .expect("the certificate request names the subject's package and clause");
+    let request = crate::model_intake_support::with_model_certificate_provision(
+        request,
+        fixture.checked_package(),
+        &[],
+    );
+    check(&request, certificate, limits, cancel)
 }
 
 /// A `Cancel` that cancels itself, `Requested`, at its `polls + 1`th poll.
@@ -1136,7 +1137,7 @@ struct Production<'p> {
 impl<'p> Production<'p> {
     /// The checker's request for the clause read through `letters`.
     fn request(&self, letters: &'p dyn ModelLetters) -> CertificateRequest<'p> {
-        fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
             fsl_analyze::analyze::checked_model_subject,
             &self.world.unlimited(),
             &[],
@@ -1147,7 +1148,12 @@ impl<'p> Production<'p> {
             Some(self.claim),
             SmtEncodingLimits::default(),
         )
-        .expect("the certificate request names the subject's package and clause")
+        .expect("the certificate request names the subject's package and clause");
+        crate::model_intake_support::with_model_certificate_provision(
+            request,
+            &self.world.package,
+            &[],
+        )
     }
 
     fn check(&self, certificate: &ComponentCertificate) -> TemporalCertificateCheck {

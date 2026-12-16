@@ -53,7 +53,35 @@ invariant Both using v on M::Order at current {{
 }}",
         case.source
     );
-    with_domain(case, &source, &two_populations(), |checked, bare| {
+    let inputs = two_populations();
+    with_checked_emission(case.name, &source, &inputs, case.supplies, |checked, emission, admitted| {
+        let limits = V2ReadLimits::bounded(16_777_216);
+        let mut wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
+        let mut reversed = false;
+        for group in wire["checked_term_data"]["clause_population_bounds"].as_array_mut().unwrap() {
+            let bounds = group["bounds"].as_array_mut().unwrap();
+            if bounds.len() == 2 {
+                assert_eq!(bounds[0]["population"], model_key("people").node);
+                assert_eq!(bounds[1]["population"], model_key("orders").node);
+                bounds.reverse();
+                reversed = true;
+            }
+        }
+        assert!(reversed, "the checker order differs from runtime declaration order");
+        let mut evidence = emission.evidence().clone();
+        for (identity, document) in &inputs {
+            evidence.insert_domain_package_document(identity.as_str(), document.to_json_bytes().into_boxed_slice()).unwrap();
+        }
+        let bytes = serde_json::to_vec(&wire).unwrap();
+        let CheckedPackageDispatchResult::AdmittedV2(reordered) = read_checked_package(&bytes, limits.for_ir(), &evidence) else {
+            panic!("the same bounds must admit in reversed carrier order");
+        };
+        let mut supply_budget = limits.native_join_budget();
+        let identities = fsl_package::identity_rows(emission, admitted, &mut supply_budget).unwrap();
+        let equality = fsl_package::equality_witness(emission, admitted, &mut supply_budget).unwrap();
+        let supply = || BareSupply { identities: &identities, equality: Some(&equality) };
+        let bare = BarePackage::new(admitted).with_supply(supply(), &mut supply_budget).unwrap();
+        let reverse_bare = BarePackage::new(&reordered).with_supply(supply(), &mut supply_budget).unwrap();
         let orders = model_key("orders");
         let people = model_key("people");
         let stored = checked.checked().state_clause("Both").unwrap();
@@ -83,19 +111,21 @@ invariant Both using v on M::Order at current {{
         let mut source_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         let mut package_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         let mut funded_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut reverse_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         let source = checked
             .evaluate_clause(&clause, &facts, &mut source_meter)
             .unwrap();
         let package = bare
             .evaluate_clause(&clause, &facts, &mut package_meter)
             .unwrap();
+        let reverse = reverse_bare.evaluate_clause(&clause, &facts, &mut reverse_meter).unwrap();
         let owner = fsl_foundation::budget::DiagnosticBudget::new(
             1_000_000,
             SCALAR_LIMITS_UNLIMITED,
             &filament_exact::Cancel::new(),
         );
         let (term, funded) = fsl_eval::value::evaluate_funded_state_clause(
-            bare,
+            &bare,
             "Both",
             &facts,
             &owner,
@@ -111,6 +141,7 @@ invariant Both using v on M::Order at current {{
         for (evaluation, meter) in [
             (source.evaluation, source_meter),
             (package.evaluation, package_meter),
+            (reverse.evaluation, reverse_meter),
             (funded, funded_meter),
         ] {
             assert!(
@@ -125,5 +156,6 @@ invariant Both using v on M::Order at current {{
             );
             assert!(meter.admitted_charges().is_empty());
         }
-    });
+        Ok(())
+    }).unwrap();
 }

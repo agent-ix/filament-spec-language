@@ -3626,7 +3626,8 @@ pub(super) fn deciding_key_legacy<'a>(
         | Subject::Control(node)
         | Subject::Window { node, .. }
         | Subject::Compensation { effect: node, .. } => &node.anchor,
-        Subject::Channel(key) | Subject::Requirement(key) | Subject::ClosureFact(key) => key,
+        Subject::Channel(key) | Subject::ClosureFact(key) => key,
+        Subject::Requirement(claim) => claim.node(),
         Subject::Closure => {
             let (finish, _) = protocol.finish.as_ref()?;
             let controls = protocol.order_keys.control_subjects();

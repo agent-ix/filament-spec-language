@@ -54,6 +54,7 @@ pub mod recording;
 pub mod recording_input;
 pub mod recording_request;
 pub mod recording_workflow_bindings;
+mod required_clause;
 
 /// Charge producer-owned native protocol work or storage against the original
 /// operation. Certificate replay retains its independent admission path.

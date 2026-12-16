@@ -232,8 +232,17 @@ fn both_routes_with_protocol_expect(
 ) -> (Run, Run) {
     let ws = Workspace::new(name);
     let path = litmus_request(&ws, protocol, json!({"items": items}));
+    both_routes_from_request(&ws, &path, documents, expected_exit)
+}
+
+fn both_routes_from_request(
+    ws: &Workspace,
+    path: &std::path::Path,
+    documents: &[(&str, Value)],
+    expected_exit: i32,
+) -> (Run, Run) {
     let mut request: Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("json");
+        serde_json::from_slice(&std::fs::read(path).expect("request")).expect("json");
     for (file, document) in documents {
         ws.write(file, document.to_string().as_bytes());
         request["request"]["documents"]
@@ -252,6 +261,7 @@ fn both_routes_with_protocol_expect(
             if item["kind"] == "global-conformance"
                 && item.get("execution_instance").is_some()
                 && item.get("recording").is_some()
+                && item.get("assessed_root").is_none()
             {
                 let protocol = item["claim"].as_str().expect("protocol claim");
                 let source = std::fs::read_to_string(ws.path("program.fsl"))
@@ -261,12 +271,12 @@ fn both_routes_with_protocol_expect(
         }
     }
     ws.write("analyze.json", request.to_string().as_bytes());
-    let source = analyze(&path);
+    let source = analyze(path);
     assert_eq!(source.exit, expected_exit, "{}", source.document());
-    let (members, bytes) = package_selection(&ws, &request["request"]);
+    let (members, bytes) = package_selection(ws, &request["request"]);
     for (_, document) in documents {
         if document["format"] == "filament.protocol-recording/1" {
-            assert_recording_charge_parity(&ws, &bytes, document);
+            assert_recording_charge_parity(ws, &bytes, document);
         }
     }
     std::fs::remove_file(ws.path("program.fsl")).expect("the authored unit is removed");
@@ -410,11 +420,12 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
         &cancel,
         Some(&mut budget),
     )
-    .expect("native package input admits");
-    let input = owner.input().with_reference_budget(
+    .expect("native package input admits")
+    .with_reference_budget(
         Arc::new(Mutex::new(budget)),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
+    let input = owner.input();
     let mut payload = document.clone();
     payload
         .as_object_mut()
@@ -776,6 +787,105 @@ fn a_required_formula_finite_replay_settles_as_the_source_route() {
             assert_eq!(item["replay"]["reproduced"], true, "{item}");
         }
     }
+}
+
+#[test]
+#[trace("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-17", "FSpec-FR-464-AC-29")]
+fn finite_replay_reads_both_authored_claims_at_one_structural_node() {
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_engine_protocol::protocol_analysis::finite_replay::package_selection_probe;
+
+    let pending = "always holds(k.r1 = k.r1)";
+    let refutes = "always holds(k.r1 != k.r1)";
+    let protocol = crate::protocol_composition::order_requiring(&[
+        ("Unselected", pending),
+        ("Later", refutes),
+        ("Earlier", refutes),
+    ])
+    .replace("requires temporal Unselected;\n", "")
+    .replace(
+        "requires temporal Later;\nrequires temporal Earlier;",
+        "requires temporal Earlier;\nrequires temporal Earlier;\nrequires temporal Later;",
+    );
+    let checked = crate::litmus::package_called("analyze-unit", &protocol);
+    let clauses = checked.checked().temporal_clauses();
+    let same_node = clauses
+        .iter()
+        .filter(|node| ["Earlier", "Later"].contains(&node.clause().name()))
+        .collect::<Vec<_>>();
+    assert_eq!(same_node.len(), 2);
+    assert_eq!(same_node[0].identity(), same_node[1].identity());
+    assert_ne!(same_node[0].claim(), same_node[1].claim());
+    let mut claim_keys = same_node
+        .iter()
+        .map(|node| OccurrenceKey::new(node.identity().clone(), node.claim().clone()))
+        .collect::<Vec<_>>();
+    claim_keys.sort_by_key(|key| key.origin().ordinal());
+    let steps = crate::protocol_composition::order_steps_over(
+        &checked,
+        &[StepKind::Send, StepKind::Receive, StepKind::Finish],
+    );
+    let reversed = protocol.replace(
+        "requires temporal Earlier;\nrequires temporal Earlier;\nrequires temporal Later;",
+        "requires temporal Later;\nrequires temporal Earlier;\nrequires temporal Earlier;",
+    );
+    assert_ne!(protocol, reversed);
+    let mut first = None;
+    for (identity, text) in [("shared-claim-forward", protocol), ("shared-claim-reverse", reversed)] {
+        let mut trace = trace_document(identity, &steps);
+        trace["initial_state"] = json!(0);
+        let ((source, package), selected) = package_selection_probe::observe(|| {
+            both_routes_with_protocol_expect(
+                identity,
+                &text,
+                json!([{"claim":"Flow","kind":"finite-replay","trace":{"authority":"test","identity":identity}}]),
+                &[("trace.json", trace)],
+                10,
+            )
+        });
+        assert_equal(&source, &package);
+        assert_eq!(package.exit, 10);
+        let item = package.item(0);
+        assert_eq!(label(&item), "refuted", "{item}");
+        assert_eq!(item["disposition"]["temporal"]["kind"], "violated", "{item}");
+        assert_eq!(item["replay"]["reproduced"], true, "{item}");
+        let evidence = (item["disposition"]["temporal"].clone(), item["counterexample"].clone());
+        assert_eq!(first.get_or_insert_with(|| evidence.clone()), &evidence);
+        assert_eq!(selected, [claim_keys.clone()], "{identity}");
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-464-AC-30", "FR-941-AC-4")]
+fn legacy_requirements_do_not_guess_a_finite_replay_claim() {
+    let ws = Workspace::new("legacy-replay-requirements");
+    let identity = "legacy-requirement";
+    let protocol = crate::protocol_composition::order_requiring(&[("R", "always holds(k.r1 != k.r1)")]);
+    let path = litmus_request(&ws, &protocol, json!({"items":[{
+        "claim":"Flow","kind":"finite-replay","trace":{"authority":"test","identity":identity}
+    }]}));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut trace = trace_document(identity, &order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]));
+    trace["initial_state"] = json!(0);
+    ws.write("trace.json", &serde_json::to_vec(&trace).unwrap());
+    request["request"]["documents"].as_array_mut().unwrap().push(json!({"file":"trace.json"}));
+    ws.write("analyze.json", &serde_json::to_vec(&request).unwrap());
+    let source = analyze(&path);
+    assert_eq!(source.exit, 10, "{}", source.document());
+    assert_eq!(source.item(0)["replay"]["reproduced"], true);
+    let (members, bytes) = package_selection(&ws, &request["request"]);
+    let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(wire.as_object_mut().unwrap().remove("protocol_requirement_occurrences").is_some());
+    ws.write(&format!("{HANDOFF}/checked-package.json"), &serde_json::to_vec(&wire).unwrap());
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let package = analyze(&ws.write("analyze-package.json", &serde_json::to_vec(&json!({
+        "format":"native-analyze/1", "request": members,
+    })).unwrap()));
+    assert_eq!(package.exit, 21, "{}", package.document());
+    let item = package.item(0);
+    assert_eq!(label(&item), "unsupported", "{item}");
+    assert_eq!(item["record"]["diagnostic"]["detail"]["fact"], "unavailable_protocol_requirement_provenance", "{item}");
 }
 
 #[trace("FR-1051-AC-43", "FR-850-AC-2", "FR-941-AC-4")]
@@ -1270,6 +1380,96 @@ fn a_conformance_recording_settles_as_the_source_route() {
         "{from_source:?}"
     );
     assert_eq!(causal(&package), from_source);
+}
+
+#[test]
+#[trace("FR-895-AC-67", "FR-850-AC-2", "FSpec-FR-464-AC-29")]
+fn authored_shared_node_requirements_publish_equal_closed_and_open_recordings() {
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_engine_protocol::protocol_analysis::recording_input::form_probe;
+    use fsl_eval::simulation::model::PendingClauseForm;
+    use fsl_package::BareClauseFormRefusal;
+
+    let profile = "profile ev = \"filament.temporal.event-position.false-extension/v1\";\n";
+    let temporal = |name| format!(
+        "temporal {name} using ev over (a: Ack) clock \"events\" \
+         on each (trigger: Ack) when (not trigger.ok) {{ always[0,0] holds(a.ok) }}\n"
+    );
+    let protocol = format!(
+        "{}{}{}",
+        temporal("Never"),
+        temporal("Twin"),
+        recording_order_protocol().replace(
+            "run sequence Main {",
+            "requires temporal Never;\nrequires temporal Twin;\nrun sequence Main {",
+        ),
+    );
+    let checked = crate::litmus::package_called_with_profiles("analyze-unit", profile, &protocol);
+    let clauses = checked.checked().temporal_clauses();
+    assert_eq!(clauses.len(), 2);
+    assert_eq!(clauses[0].identity(), clauses[1].identity());
+    assert_ne!(clauses[0].claim(), clauses[1].claim());
+    let mut recording = recording_document("Flow");
+    recording["lifecycle"] = order_recording_lifecycle(&mut recording, &checked, "Flow");
+    let mut item = recording_item();
+    item["assessed_root"] = selected_recording_root(&crate::litmus::unit_text(&recording_order_protocol()), "Flow");
+    let program = crate::litmus::unit_text_with(profile, &protocol);
+    let model = crate::litmus::resulting_document();
+    let snapshots = crate::litmus::Documents::new().snapshots.into_values().collect::<Vec<_>>();
+    for (closure, exit, verdict) in [("closed", 0, "satisfied"), ("open", 22, "pending")] {
+        let mut recording = recording.clone();
+        if closure == "open" {
+            recording["closure"] = json!({"state":"open","premises":[]});
+        }
+        let ws = Workspace::new(&format!("exact-requirement-recording-{closure}"));
+        let path = request_over(&ws, &program, &model, &snapshots, json!({
+            "items": [item],
+            "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}},
+        }));
+        let (source, package) = both_routes_from_request(
+            &ws,
+            &path,
+            &[("recording.json", recording)],
+            exit,
+        );
+        assert_equal(&source, &package);
+        let item = package.item(0);
+        let rows = item["obligations"].as_array().unwrap().iter()
+            .filter(|row| row["obligation"]["kind"] == "requirement")
+            .map(|row| (row["obligation"]["node"].as_str().unwrap(), row["verdict"].as_str().unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(rows, [("temporal:0", verdict), ("temporal:1", verdict)], "{item}");
+        if closure == "closed" {
+            let requested = usize::MAX;
+            let source = Vec::<u8>::new().try_reserve_exact(requested).unwrap_err();
+            let failure = PendingClauseForm::Use(BareClauseFormRefusal::NativeAllocation {
+                requested,
+                source,
+            });
+            let (refused, read) = form_probe::refuse_next(failure, || {
+                analyze(&ws.path("analyze-package.json"))
+            });
+            let first = clauses
+                .iter()
+                .find(|clause| clause.clause().name() == "Never")
+                .expect("first authored requirement");
+            assert_eq!(
+                read,
+                Some(OccurrenceKey::new(first.identity().clone(), first.claim().clone()))
+            );
+            assert_eq!(refused.exit, 22, "{}", refused.document());
+            let item = refused.item(0);
+            assert_eq!(label(&item), "incomplete", "{item}");
+            let diagnostic = &item["record"]["diagnostic"];
+            assert_eq!(diagnostic["code"], "resource_exhausted", "{item}");
+            assert_eq!(diagnostic["cause"], "allocation-failed", "{item}");
+            assert_eq!(
+                diagnostic["detail"]["requested"],
+                requested.to_string(),
+                "{item}"
+            );
+        }
+    }
 }
 
 /// FR-205-AC-1: source and checked-package global conformance derive

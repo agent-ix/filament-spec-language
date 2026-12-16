@@ -151,6 +151,15 @@ mod recording_payload_tests {
     "FSpec-FR-737-AC-14"
 )]
 fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyze::Refusal {
+    if let Some(requested) = recording_native_allocation(refusal) {
+        return crate::analyze::Refusal::Allocation {
+            requested,
+            location: None,
+        };
+    }
+    if let Some(limit) = refusal.clause_limit() {
+        return super::item::package_clause_limit_refusal(limit);
+    }
     if refusal.is_recording_input() {
         let detail = [("detail".to_owned(), serde_json::json!(refusal.to_string()))]
             .into_iter()
@@ -213,10 +222,24 @@ fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyz
 /// any retained assessment exists. The legacy borrowed projection stays intact.
 #[implements("FR-531-AC-30", "FR-895-AC-57")]
 fn engine_refusal_owned(refusal: super::recording::RecordingRefusal) -> crate::analyze::Refusal {
-    if refusal.native_prefix().is_some() || refusal.native_join().is_some() {
+    if recording_native_allocation(&refusal).is_none()
+        && (refusal.native_prefix().is_some() || refusal.native_join().is_some())
+    {
         crate::analyze::Refusal::Recording(Box::new(refusal))
     } else {
         engine_refusal(&refusal)
+    }
+}
+
+fn recording_native_allocation(refusal: &super::recording::RecordingRefusal) -> Option<usize> {
+    use fsl_eval::simulation::model::ModelKeyError;
+    use fsl_foundation::diagnostic::EncodingRefusal;
+
+    match refusal.native_prefix()? {
+        fsl_replay::NativeProtocolPrefixRefusal::Key(ModelKeyError::Encoding(
+            EncodingRefusal::Allocation { requested },
+        )) => Some(*requested),
+        _ => None,
     }
 }
 
@@ -1753,7 +1776,20 @@ fn recording_owner_refusal_terminal<A: std::fmt::Debug>(
             prepared.finish(catalog),
         );
     }
-    let terminal = if let Some((limit, value)) = refusal.reached_limit() {
+    let terminal = if let Some(limit) = refusal.clause_limit() {
+        let header = prepared.header_mut();
+        assert!(header.set_static("kind", limit.kind().catalog_cause()));
+        assert!(header.set_u128("actual", limit.actual()));
+        assert!(header.set_u128("bound", u128::from(limit.configured_bound())));
+        assert!(header.set_static("setting", limit.setting().name()));
+        TerminalRecord::declined_with(
+            index,
+            backend,
+            fsl_replay::ProofRefusalCause::IncompleteInput,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
+            catalog,
+        )
+    } else if let Some((limit, value)) = refusal.reached_limit() {
         let header = prepared.header_mut();
         assert!(header.set_static("resource", limit.as_str()));
         assert!(header.set_static("setting", limit.setting()));

@@ -2930,8 +2930,8 @@ fn an_attempt_binder_read_is_checked_against_the_record() {
 }
 
 /// FR-255-AC-49 (TC-721): a conformance counterexample found under a caller's
-/// `max_live_instances` replays under it: a deadlock of four live instances
-/// replays at a budget of 4 and not at the published 3.
+/// `max_live_instances` replays under it: four live instances deadlock below
+/// the caller's budget of 5, while the same payload exceeds the published 3.
 #[trace("TC-721", "FR-255-AC-49", "FR-255-AC-4")]
 #[test]
 fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
@@ -2941,7 +2941,7 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
 
     let world = World::new(&stuck(), &["c"], &[0]);
     let subject = world.subject();
-    let system = sc_system(&subject).with_max_live_instances(4);
+    let system = sc_system(&subject).with_max_live_instances(5);
     let mut state = system
         .initial_iter()
         .next()
@@ -2982,7 +2982,7 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         ModelCheckItem::DeadlockFreedom,
         None,
         None,
-        Some(4),
+        Some(5),
         None,
     )
     .expect("original checked protocol owner");
@@ -3010,14 +3010,14 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         )
     };
     assert_eq!(
-        replay(Some(4), ReplayLimits::default()).expect("replays"),
+        replay(Some(5), ReplayLimits::default()).expect("replays"),
         ConformanceReplay::Reproduced
     );
     assert!(
         replay(None, ReplayLimits::default()).is_err(),
-        "the fourth activation is over 3"
+        "the four-activation payload exceeds the published instance bound of 3"
     );
-    let refused = replay(Some(4), ReplayLimits::default().with_input_bytes(1))
+    let refused = replay(Some(5), ReplayLimits::default().with_input_bytes(1))
         .expect_err("the real protocol payload exceeds one byte");
     assert_eq!(
         refused.code().to_string(),
