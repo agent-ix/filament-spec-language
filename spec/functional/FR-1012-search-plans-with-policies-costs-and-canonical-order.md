@@ -49,24 +49,33 @@ enabled there. The closed finite boundary for model behaviours (FSpec FR-361)
 does not apply to a plan. Search, replay and certificate checking SHALL use
 that boundary consistently.
 
-The first event-position false-extension increment admits an origin-activated
-bounded `always` or `eventually` with one original `holds` condition.
-Its original captures are fixed at the origin. The checker SHALL derive the
-window and the truth of this fragment independently, using native condition
-reads. Each-position, nested and compound forms outside that fragment retain
-an explicit unsupported result. All policies under the timed profile retain
-an explicit unsupported result, including dense and tick models and zero-step
-plans. These delivery boundaries leave the remaining language obligations open.
+Event-position false-extension policies on `model-steps` SHALL read compound
+and nested Boolean formulas and their bounded positional windows. An Origin
+policy SHALL bind its original captures at position zero. An Each policy SHALL
+read its original guard and fix its capture values at each activating
+position. Past operators SHALL retain the original history under those fixed
+values. Before the authoritative origin, atomic predicates read false and
+Boolean constants retain their value. The certificate checker SHALL derive
+these window, activation and negation rules independently, using native
+condition reads.
 
 For an admitted timed policy, the search SHALL distinguish the policy's
 interval regions and original instance/capture environments as well as the
 model's clock regions. The same actual delay applies to every alternative
 of a policy automaton; alternatives are a union, not simultaneous guard
 requirements. The independent checker SHALL reconstruct every admitted
-delay-region successor before accepting a completeness certificate. Native
-replay SHALL read the original policies at their actual times, including
-each transient activation on the final state's time-divergent tail; a final
-state that forbids that tail is not an admissible timed plan.
+delay-region successor before accepting a completeness certificate.
+Under tick time, every invocation records delay zero, each tick operation
+advances its timestamp by the declared period, and stutter advances by one
+period per position. Distinct co-stamped positions retain their invocation
+order. Under dense time, the policy SHALL hold on every admitted time-divergent
+continuation with positive idle delays. Search, native replay and the
+independent checker SHALL decide this symbolically and exclude a candidate if
+any admitted tail violates a policy. The checker SHALL independently derive
+the formula, negation, activation and windows over the original native state
+and times. A final state that forbids the required tail is inadmissible. A
+form outside the independently checked fragment or an exhausted original
+allowance SHALL retain its typed outcome.
 
 For plans with no timed temporal policy, native model clocks still constrain
 the invocations. Exact delay-independent objectives retain their existing
@@ -101,7 +110,10 @@ unsupported result until such a consumer exists.
 | FR-1012-AC-18 | Two nondeterministic automaton alternatives with disjoint delay guards retain both nonempty delay cells in the joint successor set; their guards are not intersected into an empty plan space. Removing one required region successor through the existing certificate seam rejects `closure`, demoting a replay-valid best plan to `feasible` or an unproved no-plan result to `incomplete`. A substituted plan whose actual delay breaks a policy fails native replay. Source and strictly read package requests give the same statuses, exact delays and accepted or rejected certificates. | Test |
 | FR-1012-AC-19 | The default timed objective minimizes length; an explicit elapsed minimum whose closed reachable region attains `2 s` is `optimal` only with an independently accepted certificate and a delay-`2 s` witness. With the corresponding strict lower bound, it is `feasible` with the exact unattained infimum and a replay-valid representative, never `optimal` at that representative. A nonlinear continuous-delay objective or unsupported repeated punctual/capture class is explicitly unsupported before a completeness claim; no translator or evaluation denial becomes policy false or `infeasible`. | Test |
 | FR-1012-AC-20 | With no objective and two one-step timed plans, a later-declared operation at delay `1 s` precedes an earlier-declared operation at delay `2 s`, as FR-804's delay-first step order requires. A disjunction whose earlier operation satisfies only its delay-2 branch and whose later operation satisfies only its delay-1 branch keeps both alternatives in region coverage; source and strictly read package routes select the delay-1 plan with native replay and an independently accepted certificate. | Test |
-| FR-1012-AC-21 | Source, strictly read package and independent certificate checking explicitly refuse a selected policy whose profile has no independent plan consumer. For this increment the controls include the timed profile under dense and tick time, at zero and positive lengths, and event-position each-activation or formulas outside the admitted origin window. These requests produce no plan and no accepted certificate. | Test |
+| FR-1012-AC-21 | Source, strictly read package and independent certificate checking explicitly refuse a selected policy whose profile or form has no independent plan consumer. These requests produce no plan and no accepted certificate. | Test |
+| FR-1012-AC-22 | A counted event-position policy with Origin or Each activation, Boolean connectives and nested bounded past and future windows reads the original captures and final-state stutter. A bounded past read before position zero evaluates the compound operand using false atomic predicates. The source and strict-package routes agree and the independent checker rejects an altered policy answer. | Test |
+| FR-1012-AC-23 | In an empty timed tick plan with period 2 and `P` true, an Origin `eventually[2,2] P` and an unguarded Each `eventually(0,2] P` both hold, while Origin `eventually[1,1] P` fails. In a positive-length plan a co-stamped work activation can fail a captured past requirement that every subsequent tick and stutter activation satisfies. Source and strict-package results agree and the independent checker rejects the altered answers. | Test |
+| FR-1012-AC-24 | In an empty quiescent dense plan with `P` true, `always[1/2,1/2] not P` and `eventually[2,2] P` fail because some divergent continuations violate each. `always[0,1] P` and `eventually(3,*) P` hold on every divergent continuation, despite a Zeno run below time 3 that would violate the latter. The independent checker rejects each altered certificate answer. | Test |
 
 ## Dependencies
 
