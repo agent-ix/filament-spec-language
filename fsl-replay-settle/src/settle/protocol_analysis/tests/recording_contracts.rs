@@ -317,6 +317,7 @@ fn native_stream_capture_preserves_first_denial_and_the_previously_admitted_stat
     use fsl_replay_engine::protocol_analysis::recording::{
         ProtocolSession, SessionOpen, SessionRecord,
     };
+    use std::sync::atomic::{AtomicBool, Ordering};
     both_routes(|route, _package, subject, _object| {
         if route != "package" {
             return;
@@ -336,7 +337,27 @@ fn native_stream_capture_preserves_first_denial_and_the_previously_admitted_stat
                     input_bytes: 8_000_000,
                 },
             );
-        let cancel = Cancel::new();
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(0),
+            form: "recording_native_assessment",
+        };
+        let armed = Arc::new(AtomicBool::new(false));
+        let consumed_at_capture = Arc::new(Mutex::new(None));
+        let cancel = Cancel::observing({
+            let armed = Arc::clone(&armed);
+            let original = Arc::clone(&original);
+            let consumed_at_capture = Arc::clone(&consumed_at_capture);
+            move || {
+                if armed.swap(false, Ordering::AcqRel) {
+                    let mut budget = original.lock().unwrap();
+                    let remaining = budget.work_limit() - budget.consumed().work;
+                    budget
+                        .accounted_charge(NativeJoinChargeKind::Work, u128::from(remaining), locus)
+                        .unwrap();
+                    *consumed_at_capture.lock().unwrap() = Some(budget.consumed());
+                }
+            }
+        });
         let instance = fsl_foundation::WorkflowInstanceKey::try_new(
             "native-stream-contract".into(),
             vec![0, 255, 128],
@@ -405,18 +426,9 @@ fn native_stream_capture_preserves_first_denial_and_the_previously_admitted_stat
             "authority erasure does not alter the already-funded record footprint"
         );
         let before = serde_json::to_value(session.assessment()).unwrap();
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::AdapterRow(0),
-            form: "recording_native_assessment",
-        };
-        {
-            let mut budget = original.lock().unwrap();
-            let remaining = budget.work_limit() - budget.consumed().work;
-            budget
-                .accounted_charge(NativeJoinChargeKind::Work, u128::from(remaining), locus)
-                .unwrap();
-        }
-        let consumed_before_capture = original.lock().unwrap().consumed();
+        // Raw package reading precedes native capture and uses its existing
+        // refusal family. Exhaust the same ledger at capture's first native poll.
+        armed.store(true, Ordering::Release);
         let refusal = session
             .step(SessionRecord::Observation {
                 observation: observation("m2", "d2"),
@@ -439,7 +451,13 @@ fn native_stream_capture_preserves_first_denial_and_the_previously_admitted_stat
             denied.amount, 1,
             "the first unpaid request is native ownership capture"
         );
-        assert_eq!(*consumed, consumed_before_capture);
+        assert_eq!(
+            *consumed,
+            consumed_at_capture
+                .lock()
+                .unwrap()
+                .expect("capture polled the original handle")
+        );
         assert_eq!(*actual_locus, Some(locus));
         let budget = original.lock().unwrap();
         assert_eq!(Some(*denied), budget.first_unpaid());
