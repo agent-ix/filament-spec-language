@@ -6890,6 +6890,7 @@ fn independent_tick_checker_rejects_forged_wins_at_wrong_ticks_and_activations()
     }
 }
 
+#[trace("FR-1012-AC-23")]
 #[test]
 fn native_tick_word_funds_the_original_allocation_prefix() {
     use filament_exact::{ChargePoint, LimitKind};
@@ -6938,6 +6939,70 @@ fn native_tick_word_funds_the_original_allocation_prefix() {
         assert_eq!(preparation_totals(&system), (0, 0));
         assert_eq!(system.plan_cancel_cause(), Some(CancelCause::Requested));
     }
+
+    let world = native_plan_world_with_clock(
+        POLICY_DIAMOND_MODEL,
+        "dimension Time; unit ms : Time = rational(1,1); time M tick M::Counter::right period 2 ms unit ms; type Lengths = Int[0,0]; synthesis Reach using planProfile grammar M::Counter domain Lengths satisfies { true };",
+        ("filament.temporal.timed/v1", "model-time"),
+        &[model_world::Clause { activation: "on origin", formula: "eventually[0 ms,1 ms] false" }],
+        &[("c", json!({"number":{"integer":"0"}}))],
+    );
+    let system = world_system(&world);
+    let clause = &world.package.checked().temporal_clauses()[0];
+    let states = system.try_initial().unwrap();
+    let instances = system.instances_with_meter(
+        &clause.clause().over().1,
+        &mut system.fresh_meter(),
+    ).unwrap();
+    let letters = system.prepare_plan_clause_letters(
+        ClauseSource::Source(clause),
+        &mut system.fresh_meter(),
+    ).unwrap();
+    let read = |trace: &TimedTrace| {
+        read_prepared_tick_plan_clause::<RuleStop>(
+            &letters,
+            &instances,
+            &states,
+            trace,
+            &mut system.evaluation_meter(),
+        ).unwrap()
+    };
+
+    for (through, insufficient) in [(integer(0), true), (integer(1), false), (integer(2), false)] {
+        system.share_evaluation_meter(UNLIMITED);
+        let trace = TimedTrace::through(vec![integer(0)], through).unwrap();
+        let result = read(&trace);
+        assert_eq!(
+            matches!(result, TemporalOutcome::InsufficientData(_)),
+            insufficient,
+            "finite trace through its boundary yields {result:?}",
+        );
+        if !insufficient {
+            assert!(matches!(result, TemporalOutcome::Violated { .. }), "{result:?}");
+        }
+    }
+
+    let trace = TimedTrace::through(vec![integer(0)], integer(1)).unwrap();
+    system.share_evaluation_meter(UNLIMITED);
+    assert!(matches!(read(&trace), TemporalOutcome::Violated { .. }));
+    let (work, exact_storage) = preparation_totals(&system);
+    assert!(work > 0 && exact_storage > 0);
+
+    system.share_evaluation_meter(ScalarLimits { result_units: exact_storage, ..UNLIMITED });
+    assert!(matches!(read(&trace), TemporalOutcome::Violated { .. }));
+    assert_eq!(preparation_totals(&system), (work, exact_storage));
+
+    system.share_evaluation_meter(ScalarLimits { result_units: exact_storage - 1, ..UNLIMITED });
+    let TemporalOutcome::Incomplete(first) = read(&trace) else {
+        panic!("the one-short through arithmetic allowance is incomplete")
+    };
+    let (prefix_work, prefix_storage) = preparation_totals(&system);
+    assert_eq!(first.limit_kind, LimitKind::ResultUnits);
+    assert_eq!(first.charge_point, ChargePoint::ModelCandidate);
+    assert_eq!(first.limit, exact_storage - 1);
+    assert_eq!(first.consumed, prefix_storage);
+    assert!(first.consumed + first.next_charge.to_u64().unwrap() > exact_storage - 1);
+    assert!(prefix_work < work);
 }
 
 #[test]
