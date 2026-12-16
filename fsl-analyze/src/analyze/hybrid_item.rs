@@ -32,7 +32,7 @@ use super::{AnalyzeItem, DeadlineSupply, EngineReport, HybridItem, Refusal};
 /// counterexample with its FR-286 spelling.
 #[derive(Debug)]
 pub(crate) struct HybridReport {
-    pub(crate) value: TerminalValue,
+    pub(crate) terminal: fsl_replay::TerminalRecord,
     pub(crate) counterexample: Option<Box<HybridCounterexample>>,
     pub(crate) wire: Result<Value, fsl_replay::CounterexampleWireError>,
     pub(crate) certificate: Option<fsl_replay::CertificateRecord>,
