@@ -55,6 +55,61 @@ verify Release using v {
     }
 }
 
+#[trace("FR-752-AC-25", "FR-753-AC-11")]
+#[test]
+fn an_unsupported_string_bound_keeps_its_generation_root() {
+    let model = MODEL.replace(
+        "operation inc(): Boolean modifies self.n;",
+        "operation inspect(candidate: String): Boolean;",
+    );
+    let program = r#"language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+model M = "test/workflows";
+invariant Ready using v on M::Counter at current { self.n <= 5 }
+verify Release using v {
+  check tested claim Ready method model_based_test domain M::Counter bound 2;
+}
+"#;
+    let directory = fixture_with_model_and_program(&model, program);
+    let root = directory.path();
+    let document = emitted_plan(root);
+    let mut direct = model_test("Ready");
+    direct["model_based_test"]["clause"] = document["nodes"][0]["claim"]["node"].clone();
+    direct["model_based_test"]["max_value_bits"] = json!(2);
+    let mut plan = json!({"verification_plan": {
+        "plan": "Release", "initial": "initial.json", "max_trace_length": 1,
+        "max_value_bits": 2,
+    }});
+    let limits = BTreeMap::new();
+    let expected = json!({
+        "node": {
+            "package": "test/workflows",
+            "path": ["model", "object_type", "ix://test/workflows/Counter"],
+            "ordinal": 0,
+        },
+        "path": [1, 0, 0],
+    });
+    for package in [false, true] {
+        if package {
+            std::fs::remove_file(root.join("program.native")).unwrap();
+            plan = package_plan(plan);
+        }
+        let (exit, refused) = run(root, package, direct.clone(), &limits);
+        assert_eq!(exit, 21, "{refused}");
+        assert_eq!(refused["code"], "unsupported_construct");
+        assert_eq!(refused["cause"], "expression-form");
+        assert_eq!(refused["details"]["root"], expected);
+
+        let (exit, outcome) = run(root, package, plan.clone(), &limits);
+        assert_eq!(exit, 21, "{outcome}");
+        let step = &outcome["verification_plan"]["dispositions"]["tested"];
+        assert_eq!(step["status"], "unsupported", "{step}");
+        assert_eq!(step["result"]["code"], "unsupported_construct");
+        assert_eq!(step["result"]["cause"], "expression-form");
+        assert_eq!(step["result"]["details"]["root"], expected);
+    }
+}
+
 #[trace("FR-1039-AC-20", "FR-255-AC-59")]
 #[test]
 fn plan_routes_preserve_the_existing_spill_override_refusal_before_dispatch() {
