@@ -223,6 +223,7 @@ impl<'a> CheckedPlanReader<'a> {
     }
 
     #[implements("FR-1012-AC-15")]
+    #[ix_trace_rs::string_edge]
     fn build(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
@@ -504,6 +505,7 @@ impl<'a> CheckedPlanReader<'a> {
 impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
     /// Bind the original projected terms, independently admitted shape and native model.
     #[implements("FR-1012-AC-15", "FR-1012-AC-18")]
+    #[ix_trace_rs::string_edge]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn in_package(
         input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
@@ -568,9 +570,10 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
                 _ => None,
             })
             .ok_or_else(|| PlanReaderError::NotAPlan(declaration.to_owned()))?;
-        let direction = match synthesis.objective().map(|objective| objective.direction()) {
-            Some("maximize") => Direction::Maximize,
-            _ => Direction::Minimize,
+        let direction = if synthesis.objective().is_some_and(|objective| objective.maximizes()) {
+            Direction::Maximize
+        } else {
+            Direction::Minimize
         };
         let goal = synthesis.goal_node();
         let objective = synthesis.objective_node();

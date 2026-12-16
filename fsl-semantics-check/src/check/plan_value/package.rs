@@ -768,7 +768,7 @@ fn valid_probability(ty: &ValueType) -> bool {
     domain.numerator().lower().is_zero()
         && domain.numerator().upper() == &Integer::one()
         && domain.denominator().lower() == &Integer::one()
-        && domain.denominator().upper() == &Integer::from(u64::MAX)
+        && domain.denominator().upper() == &super::plan_probability_denominator_limit()
 }
 
 /// Admit existing source-free CheckedPlan metadata over one actual native model.

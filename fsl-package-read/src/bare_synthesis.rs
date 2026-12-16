@@ -34,6 +34,13 @@ impl BareSynthesisObjective {
         &self.direction
     }
 
+    /// Whether the selected native objective uses the greater-value order.
+    #[ix_trace_rs::string_edge]
+    #[implements("FSpec-FR-802-AC-2")]
+    pub fn maximizes(&self) -> bool {
+        self.direction == "maximize"
+    }
+
     /// The authored objective expression's source spelling.
     pub fn text(&self) -> &str {
         &self.text

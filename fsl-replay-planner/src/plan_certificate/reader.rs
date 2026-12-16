@@ -141,6 +141,7 @@ pub struct CheckedPlanReader<
 }
 
 impl<'a> CheckedPlanReader<'a> {
+    /// Admit a step policy for this plan's possible lengths and native clause profile.
     #[ix_trace_rs::string_edge]
     #[implements("FR-1012-AC-15", "FR-1012-AC-21")]
     pub fn admits_policy(
@@ -193,6 +194,7 @@ impl<'a> CheckedPlanReader<'a> {
     #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
     #[implements("FR-1012-AC-15")]
     #[implements("FR-1012-AC-19", "FSpec-FR-802-AC-6")]
+    #[ix_trace_rs::string_edge]
     pub fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
@@ -462,6 +464,7 @@ impl<'a> CheckedPlanReader<'a> {
 impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
     /// Bind the original projected terms, independently admitted shape and native model.
     #[implements("FR-1012-AC-15", "FR-1012-AC-18")]
+    #[ix_trace_rs::string_edge]
     #[allow(clippy::too_many_arguments)]
     pub fn in_package(
         input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
@@ -526,9 +529,10 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
                 _ => None,
             })
             .ok_or_else(|| PlanReaderError::NotAPlan(declaration.to_owned()))?;
-        let direction = match synthesis.objective().map(|objective| objective.direction()) {
-            Some("maximize") => Direction::Maximize,
-            _ => Direction::Minimize,
+        let direction = if synthesis.objective().is_some_and(|objective| objective.maximizes()) {
+            Direction::Maximize
+        } else {
+            Direction::Minimize
         };
         let goal = synthesis.goal_node();
         let objective = synthesis.objective_node();

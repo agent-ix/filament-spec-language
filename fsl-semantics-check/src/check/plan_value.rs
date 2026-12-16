@@ -45,6 +45,11 @@ pub use package::{admit_package_plan, PackagePlanAdmissionFailure};
 /// The package component of every node key of the plan value's types.
 pub(crate) const PLAN_PACKAGE: &str = "filament.plan-value";
 
+// Both plan readers use the authored probability field's exact canonical type.
+fn plan_probability_denominator_limit() -> filament_exact::Integer {
+    filament_exact::Integer::from(u64::MAX)
+}
+
 /// One operation a plan step may invoke.
 fn unsupported(location: &Location) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
@@ -542,7 +547,7 @@ pub(crate) fn declare(
                 .map_err(|_| unsupported(location))?,
                 filament_exact::IntegerInterval::new(
                     filament_exact::Integer::one(),
-                    filament_exact::Integer::from(u64::MAX),
+                    plan_probability_denominator_limit(),
                 )
                 .map_err(|_| unsupported(location))?,
             )

@@ -393,9 +393,10 @@ pub fn package_objective(
     let Some(objective) = synthesis.objective() else {
         return Ok(PlanObjective::new(Direction::Minimize, "length", ValueForm::Integer));
     };
-    let direction = match objective.direction() {
-        "maximize" => Direction::Maximize,
-        _ => Direction::Minimize,
+    let direction = if objective.maximizes() {
+        Direction::Maximize
+    } else {
+        Direction::Minimize
     };
     let value_type = ReaderNode::root(objective.expression()).value_type();
     let form = plan_objective_form(world.types(), package.package().name(), Some(value_type))?;
@@ -788,7 +789,8 @@ pub fn execute_package_plan_with<'a, T, E>(
         let claim = OccurrenceKey::new(key, filament_exact::Origin::new(
             filament_exact::Role::new("claim"), row.occurrence,
         ));
-        let (clause, _) = owner.temporal_run_clause_with_source(&claim, u64::MAX)
+        let positions = filament_semantic_value::checking::CheckingLimits::default().nodes();
+        let (clause, _) = owner.temporal_run_clause_with_source(&claim, positions)
             .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Search(
                 PlanSearchError::PackagePolicy(Box::new(original)),
             )))?;

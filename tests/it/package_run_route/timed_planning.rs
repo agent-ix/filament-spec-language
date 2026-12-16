@@ -308,7 +308,8 @@ fn common_native_clock_guard(include_package: bool) {
 #[test]
 #[trace(
     "FR-1051-AC-4",
-    "FR-1051-AC-16"
+    "FR-1051-AC-16",
+    "FR-1012-AC-21"
 )]
 fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occurrence() {
     use std::collections::BTreeMap;

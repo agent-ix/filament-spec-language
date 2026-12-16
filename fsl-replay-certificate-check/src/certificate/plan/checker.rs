@@ -438,7 +438,8 @@ fn check_package_plan<'a>(
         if &identity != claim.node() {
             return Err(pending(PendingPackageForm::InvalidBinding));
         }
-        let (clause, _) = owner.temporal_run_clause_with_source(claim, u64::MAX)
+        let positions = filament_semantic_value::checking::CheckingLimits::default().nodes();
+        let (clause, _) = owner.temporal_run_clause_with_source(claim, positions)
             .map_err(|original| native_failure(PlanSearchError::PackagePolicy(Box::new(original))))?;
         if !owner.plan_policy_matches_model(view, &clause.over().1).map_err(pending)? {
             return Err(pending(PendingPackageForm::InvalidBinding));

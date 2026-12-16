@@ -69,20 +69,6 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     ) -> Option<&'s fsl_eval::simulation::model::TimedSystem<'s, 's>> {
         rules.dense_timed_system()
     }
-    fn timed_negations(
-        &self,
-        rules: &mut R,
-        states: &[ModelSimState],
-        max_states: u64,
-    ) -> Result<
-        Vec<(
-            fsl_eval::automaton::TimedClaim,
-            Vec<fsl_eval::automaton::Letter>,
-        )>,
-        RuleStop,
-    > {
-        rules.timed_negations(states, max_states)
-    }
     fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
         step.native_values()
     }
@@ -6199,7 +6185,6 @@ fn native_policy_histories_keep_the_original_identity_byte_allowance() {
             &system,
             0,
             prefix,
-            Vec::new(),
             &mut traces,
             &mut index,
             &mut system.evaluation_meter(),

@@ -72,6 +72,7 @@ impl ModelSystem<'_> {
 
     /// The finite result set proved by the package's actual operation-bound
     /// postcondition. Absence means this fragment proves no completeness.
+    #[ix_trace_rs::string_edge]
     pub fn finite_package_result_values(
         &self,
         declaring: &EffectiveId,
