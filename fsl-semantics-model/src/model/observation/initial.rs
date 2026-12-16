@@ -129,6 +129,29 @@ pub(crate) fn admit_initial_state_scoped_with_origins(
     ),
     AdmissionFailure,
 > {
+    admit_initial_state_scoped_with_clock_shapes(
+        views, all_views, types, provision, selected, limits, ancestor_steps, &[],
+    )
+}
+
+#[implements("FR-106-AC-84", "FR-230-AC-67")]
+pub(crate) fn admit_initial_state_scoped_with_clock_shapes(
+    views: &[ModelView],
+    all_views: Option<&[ModelView]>,
+    types: &TypeEnvironment,
+    provision: &BTreeMap<DocumentRef, Vec<u8>>,
+    selected: &DocumentRef,
+    limits: ObservationLimits,
+    ancestor_steps: u64,
+    clock_shapes: &[super::ClockSnapshotShape<'_>],
+) -> Result<
+    (
+        ModelState,
+        SelectedAnchor,
+        crate::model::object_environment::ObjectEnvironment,
+    ),
+    AdmissionFailure,
+> {
     // Read and bound the original document before projecting any population.
     // Duplicate members and all original shape/byte charges remain visible.
     let mut read = read_document(DocumentKind::Snapshot, provision, selected, limits, views)?;
@@ -182,7 +205,7 @@ pub(crate) fn admit_initial_state_scoped_with_origins(
     check_model_any(views, &snapshot.model)?;
 
     let admitted_initial =
-        admit_initial_populations(views, types, snapshot, selected, ancestor_steps)?;
+        admit_initial_populations(views, types, snapshot, selected, ancestor_steps, clock_shapes)?;
 
     let mut populations = BTreeMap::new();
     for population in admitted_initial.populations {
@@ -211,6 +234,7 @@ pub(crate) fn admit_initial_state_scoped_with_origins(
                     FieldValue::Null => return Err(fault("state-field-holds-null")),
                 }
             }
+            fields.extend(object.clock_sizes);
             objects.insert(
                 std::sync::Arc::<str>::from(object.reference.object().as_str()),
                 std::sync::Arc::new(StateObject {

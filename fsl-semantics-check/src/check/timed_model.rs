@@ -643,6 +643,34 @@ pub fn invariant_site(model: &str, invariant: usize, alternative: usize) -> Stri
     format!("timed {model} invariant {invariant} {alternative}")
 }
 
+/// The site of an authored clock selector retained after its comparison
+/// has been cut from the clause's data predicate.
+pub(crate) fn clock_selector_site(owner: &EffectiveId, span: Span) -> String {
+    let original = owner.original();
+    format!(
+        "timed {} {} selector {} {}",
+        original.package(),
+        original.node(),
+        span.start,
+        span.end,
+    )
+}
+
+fn retain_selector_sites(
+    sites: &mut Vec<(String, fsl_forms::ExpressionSpans)>,
+    owner: &EffectiveId,
+    constraints: &[ClockConstraintDraft],
+) {
+    for span in constraints
+        .iter()
+        .flat_map(|constraint| constraint.site.selector_spans())
+    {
+        if let Ok(spans) = fsl_forms::ExpressionSpans::new(*span) {
+            sites.push((clock_selector_site(owner, *span), spans));
+        }
+    }
+}
+
 /// The root location of the predicate site `site`.
 pub(crate) fn site_location(site: &str) -> filament_semantic_value::location::ExpressionLocation {
     filament_semantic_value::location::ExpressionLocation::root(
@@ -932,6 +960,26 @@ impl Clocks<'_> {
             .map(|at| (ClockId::from_index(at), slots))
     }
 
+    /// A literal positional clock read whose slot presence can be justified
+    /// by collection size. A map key needs evidence for that key itself.
+    #[implements("FR-230-AC-69")]
+    fn positional_read(
+        &self,
+        form: &ExpressionForm,
+        id: ExprId,
+        context: &EffectiveId,
+    ) -> Option<(ClockId, Vec<SlotTerm>)> {
+        let (clock, slots) = self.selected(form, id, context)?;
+        self.fields[clock.index()]
+            .path
+            .iter()
+            .all(|step| match step {
+                ClockPlaceStep::Slot(shape) => shape.ordered() && !shape.is_map(),
+                _ => true,
+            })
+            .then_some((clock, slots))
+    }
+
     /// The `Option<Clock>` place the path `self.v` names at `id` of `form`,
     /// for a clause about `context`: the option, read by `present`, written
     /// by a reset or `absent` (FR-230 "Presence bit").
@@ -1078,6 +1126,22 @@ impl Clocks<'_> {
     /// places below it: a clock-bearing record or union value.
     fn bears(&self, form: &ExpressionForm, id: ExprId, context: &EffectiveId) -> bool {
         self_path(form, id).is_some_and(|path| self.bears_path(&path, context))
+    }
+
+    /// Whether this path ends at the collection immediately enclosing a clock.
+    #[implements("FSpec-FR-772-AC-5")]
+    fn names_slot_domain(&self, form: &ExpressionForm, id: ExprId, context: &EffectiveId) -> bool {
+        let Some(path) = slot_domain_path(form, id).or_else(|| self_path(form, id))
+        else {
+            return false;
+        };
+        self.fields.iter().any(|clock| {
+            let Some((ClockPlaceStep::Slot(_), prefix)) = clock.path.split_last() else {
+                return false;
+            };
+            same_place(prefix, &path)
+                && self.model.conforms(context.clone(), clock.owner.clone())
+        })
     }
 
     /// Whether `path` (its slots open) is a clock place of an object of type
@@ -1613,6 +1677,28 @@ fn element_path(
 const OPEN_SLOT: ClockCollectionShape =
     filament_checked::construct::clock_collection_shape(false, false, 0, None, false);
 
+/// Find the declared clock collection without evaluating its selectors.
+fn slot_domain_path(form: &ExpressionForm, mut at: ExprId) -> Option<Vec<ClockPlaceStep>> {
+    let mut path = Vec::new();
+    loop {
+        match form.expression.get(at)?.node() {
+            ExprNode::Field { operand, field, .. } => {
+                path.push(ClockPlaceStep::Field(field.clone()));
+                at = *operand;
+            }
+            ExprNode::Index { operand, .. } => {
+                path.push(ClockPlaceStep::Slot(OPEN_SLOT));
+                at = *operand;
+            }
+            ExprNode::SelfRef if !path.is_empty() => {
+                path.reverse();
+                return Some(path);
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// The place path of `self.f[i].g[j]…` at `id` with each literal selector a
 /// slot step, and the slot each names: at least one, every index an integer
 /// literal.
@@ -1753,6 +1839,25 @@ fn established_size(form: &ExpressionForm, collection: &[String]) -> u64 {
     least
 }
 
+/// Check each literal slot of a guard read against the size of the
+/// collection that actually holds it.
+#[implements("FR-230-AC-69")]
+fn proved_read_slots(
+    predicate: &ExpressionForm,
+    slots: &[SlotTerm],
+) -> Result<Vec<ClockSlotRef>, TemporalCause> {
+    slots
+        .iter()
+        .map(|slot| {
+            if established_size(predicate, &slot.collection) > slot.value {
+                Ok(ClockSlotRef::Held(slot.value))
+            } else {
+                Err(TemporalCause::UnprovedPresence { span: slot.span })
+            }
+        })
+        .collect()
+}
+
 /// Whether two place paths name one place: equal steps, any slot matching
 /// any slot.
 fn same_place(left: &[ClockPlaceStep], right: &[ClockPlaceStep]) -> bool {
@@ -1857,6 +1962,29 @@ impl<'f> Located<'f> {
         // parent is reached.
         for node in form.expression.iter() {
             let id = node.id();
+            if let ExprNode::Size { operand, .. } = node.node() {
+                if clocks.names_slot_domain(form, *operand, context) {
+                    // The authenticated carrier contributes only its held
+                    // shape. The selector expressions still read normally.
+                    let mut path = *operand;
+                    while let Some(node) = form.expression.get(path) {
+                        match node.node() {
+                            ExprNode::Field { operand, .. } => path = *operand,
+                            ExprNode::Index { operand, index } => {
+                                if let Some(span) = first.get(index.index()).copied().flatten() {
+                                    let at = &mut first[id.index()];
+                                    if at.is_none_or(|earlier| span.start < earlier.start) {
+                                        *at = Some(span);
+                                    }
+                                }
+                                path = *operand;
+                            }
+                            _ => break,
+                        }
+                    }
+                    continue;
+                }
+            }
             // Another object's guarded place: a field read already taken
             // as a clock read, named like an `Option<Clock>` field or a
             // clock case of a union field.
@@ -2015,6 +2143,18 @@ impl<'f> Located<'f> {
                     first[id.index()] = spans.get(id.index()).copied();
                     continue;
                 }
+            }
+            let bound_value_or_root = match parents[id.index()] {
+                Some(parent) => matches!(
+                    form.expression.at(parent).node(),
+                    ExprNode::Let { value, .. } if *value == id
+                ),
+                None => id == form.expression.root_id(),
+            };
+            // Aliasing or returning the slot domain is an ineligible value
+            // use at the operand. Leave it to the expression type checker.
+            if bound_value_or_root && clocks.names_slot_domain(form, id, context) {
+                continue;
             }
             // A clock-bearing value read whole is a read no constraint takes,
             // except a clock collection whose size is read or which a
@@ -2428,6 +2568,45 @@ fn clock_atom(
         return Ok(None);
     };
     let span = located.span(id);
+    let selected = clocks
+        .positional_read(located.form, *left, context)
+        .map(|(clock, slots)| (clock, slots, op, *right))
+        .or_else(|| {
+            clocks
+                .positional_read(located.form, *right, context)
+                .map(|(clock, slots)| (clock, slots, clock_op_mirrored(op), *left))
+        });
+    if let Some((clock, slots, op, constant)) = selected {
+        if located.reads_clock(constant) {
+            return Err(timed(TemporalCause::ClockComparison { span }));
+        }
+        let selectors = slots.iter().map(|slot| slot.span).collect();
+        let slots = proved_read_slots(located.form, &slots).map_err(timed)?;
+        let bound = located.constant(constant, clocks).map_err(timed)?;
+        let constraint = ClockConstraintDraft {
+            clock,
+            via: Vec::new(),
+            slots,
+            binding: None,
+            op,
+            bound,
+            site: TimedSite::source_with_selectors(span, selectors),
+            parameter: None,
+        };
+        let negative = clock_op_negated(op)
+            .into_iter()
+            .map(|op| {
+                (
+                    Vec::new(),
+                    vec![ClockConstraintDraft {
+                        op,
+                        ..constraint.clone()
+                    }],
+                )
+            })
+            .collect();
+        return Ok(Some((vec![(Vec::new(), vec![constraint])], negative)));
+    }
     let (places, op, constant) = match (
         expansion.site_places(*left, budget)?,
         expansion.site_places(*right, budget)?,
@@ -3625,8 +3804,8 @@ fn operation_clock_parameters(
         .collect()
 }
 
-/// The span of the first selector `p[s]` in `form` that is no part of a
-/// `ref`'s place (FR-230 "Selection"): only `ref` checks a selector so far.
+/// The span of the first selector `p[s]` in `form` outside a checked use
+/// of the selected place (FR-230 "Selection").
 fn unchecked_selector(
     form: &ExpressionForm,
     clocks: &Clocks<'_>,
@@ -3634,17 +3813,8 @@ fn unchecked_selector(
     kind: StateClauseKind,
 ) -> Option<Span> {
     let mut under_ref = BTreeSet::new();
-    // `size(self.ts[0].ys)` reads the size of the collection a literal
-    // selector selects: a data read, which records the presence the
-    // selector proves (FR-230 "Selection").
-    for node in form.expression.iter() {
-        let ExprNode::Size { operand, .. } = node.node() else {
-            continue;
-        };
-        if place_key(form, *operand).is_none() {
-            continue;
-        }
-        let mut at = Some(*operand);
+    let mut permit_path = |operand| {
+        let mut at = Some(operand);
         while let Some(id) = at.take() {
             under_ref.insert(id);
             at = match form.expression.get(id).map(|node| node.node()) {
@@ -3654,6 +3824,19 @@ fn unchecked_selector(
                 _ => None,
             };
         }
+    };
+    // A clock collection size reads an authenticated collection and leaves
+    // its outer selectors to the ordinary index typing and presence proof.
+    for node in form.expression.iter() {
+        let ExprNode::Size { operand, .. } = node.node() else {
+            continue;
+        };
+        if place_key(form, *operand).is_none()
+            && !clocks.names_slot_domain(form, *operand, context)
+        {
+            continue;
+        }
+        permit_path(*operand);
     }
     // A postcondition conjunct `self.ts[0].x = c` resets the element its
     // literal selectors name (FR-230 "Resets by selection"): the selectors
@@ -3671,15 +3854,25 @@ fn unchecked_selector(
             if clocks.selected(form, *left, context).is_none() {
                 continue;
             }
-            let mut at = Some(*left);
-            while let Some(id) = at.take() {
-                under_ref.insert(id);
-                at = match form.expression.get(id).map(|node| node.node()) {
-                    Some(ExprNode::Field { operand, .. } | ExprNode::Index { operand, .. }) => {
-                        Some(*operand)
-                    }
-                    _ => None,
-                };
+            permit_path(*left);
+        }
+    } else if kind == StateClauseKind::Precondition {
+        for node in form.expression.iter() {
+            let ExprNode::Binary {
+                operator,
+                left,
+                right,
+            } = node.node()
+            else {
+                continue;
+            };
+            if clock_op_of(*operator).is_none() {
+                continue;
+            }
+            for operand in [*left, *right] {
+                if clocks.positional_read(form, operand, context).is_some() {
+                    permit_path(operand);
+                }
             }
         }
     }
@@ -3924,21 +4117,35 @@ fn time_invariant(
         match form_bound {
             fsl_forms::TimeInvariantBoundForm::Clock(bound) => {
                 let root = bound.clock.expression.root_id();
-                let clock = clocks
-                    .read(&bound.clock, root, context)
-                    .ok_or(TemporalCause::UnknownClock {
-                        span: bound
-                            .clock
-                            .spans
-                            .span(bound.clock.spans.root())
-                            .unwrap_or(bound.span),
-                    })
-                    .map_err(timed)?;
+                let (clock, slots, site) = if let Some((clock, slots)) =
+                    clocks.positional_read(&bound.clock, root, context)
+                {
+                    (
+                        clock,
+                        proved_read_slots(&form.guard, &slots).map_err(timed)?,
+                        TimedSite::source_with_selectors(
+                            bound.span,
+                            slots.iter().map(|slot| slot.span).collect(),
+                        ),
+                    )
+                } else {
+                    let clock = clocks
+                        .read(&bound.clock, root, context)
+                        .ok_or(TemporalCause::UnknownClock {
+                            span: bound
+                                .clock
+                                .spans
+                                .span(bound.clock.spans.root())
+                                .unwrap_or(bound.span),
+                        })
+                        .map_err(timed)?;
+                    (clock, Vec::new(), TimedSite::Source(bound.span))
+                };
                 bounds.push(ClockConstraintDraft {
                     parameter: None,
                     clock,
                     via: Vec::new(),
-                    slots: Vec::new(),
+                    slots,
                     binding: None,
                     op: if bound.strict {
                         ClockOp::Less
@@ -3946,7 +4153,7 @@ fn time_invariant(
                         ClockOp::LessOrEqual
                     },
                     bound: clocks.quantity(&bound.bound).map_err(timed)?,
-                    site: TimedSite::Source(bound.span),
+                    site,
                 });
             }
             fsl_forms::TimeInvariantBoundForm::Quantified(bound) => {
@@ -5442,6 +5649,7 @@ pub(crate) fn check(
             let mut checked = Vec::with_capacity(parts.len());
             let mut checked_facts = Vec::with_capacity(parts.len());
             for (at, part) in parts.into_iter().enumerate() {
+                retain_selector_sites(&mut sites, &clause.context, &part.clocks);
                 // Each part's data predicate is typed at its own site, so
                 // that S3 lowers it located (FSpec FR-322 "Clause nodes").
                 let site = guard_part_site(&draft.model, guards.len(), at);
@@ -5528,6 +5736,7 @@ pub(crate) fn check(
             let Some(context) = context else {
                 continue;
             };
+            retain_selector_sites(&mut sites, &context, &invariant.bounds);
             let (alternatives, alternative_facts): (Vec<_>, Vec<_>) =
                 alternatives.into_iter().unzip();
             let (bounds, bound_sites) = ClockConstraintDraft::split(invariant.bounds);

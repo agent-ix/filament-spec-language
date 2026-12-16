@@ -4087,6 +4087,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
         self.observe_implication(node, None);
         match node.kind() {
+            NodeKind::Size(_) if self.queue_clock_size(node)? => return Ok(()),
             NodeKind::Coerce(operand, domain)
                 if matches!(node.at(*operand).kind(), NodeKind::IntegerDivision { .. }) =>
             {
@@ -5675,6 +5676,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 collections::flatten(node.value_type(), &outer, self.meter).map_err(lift)?
             }
             NodeKind::Size(_) => {
+                if let Some(value) = self.apply_clock_size(node)? {
+                    return Ok(Applied::Value(value, result_origins));
+                }
                 let operand = self.pop()?;
                 if let Value::Collection(collection) = &operand {
                     collections::size(collection, self.meter)?
@@ -8059,8 +8063,9 @@ pub fn convert_text_value(
     text_conversion::convert(types, &UnitScope::new(types.units()), target, source, meter)
 }
 
-pub(super) mod node_source;
+mod clock_size;
 mod dispatch;
+pub(super) mod node_source;
 pub(super) mod reader_source;
 mod world;
 

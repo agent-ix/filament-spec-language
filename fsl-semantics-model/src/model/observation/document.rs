@@ -4,6 +4,7 @@
 //! resolving `self`, `parameters` and `result` (checks 9 and 10).
 
 use super::{admission_record, AdmissionRecordExt};
+mod clock_size;
 #[cfg(feature = "test-support")]
 pub use super::ObservationFixtureRefusal;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1689,7 +1690,7 @@ fn admit_field_form(
     presence: filament_exact::Presence,
     witness: Option<&mut Vec<RangeBreach>>,
 ) -> Result<FieldValue, AdmissionRecord> {
-    admit_value(references, raw, value_type, presence, witness)
+    admit_value(references, raw, value_type, presence, witness, &mut [])
 }
 
 /// A form admitted as a value of `value_type`: a boolean, an integer in its
@@ -1708,6 +1709,7 @@ fn admit_form(
         value_type,
         filament_exact::Presence::Required,
         witness,
+        &mut [],
     )? {
         FieldValue::Present(value) => Ok(value),
         FieldValue::Absent | FieldValue::Null => Err(admission_record(
@@ -2508,6 +2510,7 @@ fn admit_value<'a: 'w, 'w>(
     value_type: &'w filament_exact::ValueType,
     presence: filament_exact::Presence,
     mut witness: Option<&mut Vec<RangeBreach>>,
+    clock_shapes: &mut [clock_size::Capture<'_>],
 ) -> Result<FieldValue, AdmissionRecord> {
     let types: &'w TypeEnvironment = references.types;
     let mut work = vec![Admit::Value {
@@ -2610,9 +2613,21 @@ fn admit_value<'a: 'w, 'w>(
                         FieldValue::Absent | FieldValue::Null => None,
                     })
                     .collect();
-                done.push(FieldValue::Present(form_collection_value(
-                    collection, elements, &path,
-                )?));
+                let positional_capture = !clock_shapes.is_empty()
+                    && !collection.kind().is_ordered()
+                    && matches!(path.as_slice(), [] | [PathStep::OptionValue]);
+                let original = positional_capture.then(|| elements.clone());
+                let value = form_collection_value(collection, elements, &path)?;
+                if let (Some(original), Value::Collection(formed)) = (&original, &value) {
+                    let permutation = formed.elements().iter()
+                        .map(|record| clock_size::occurrence_index(record, original))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(|| refuse_at("invalid-value", &path))?;
+                    for capture in &mut *clock_shapes {
+                        capture.align(&permutation);
+                    }
+                }
+                done.push(FieldValue::Present(value));
             }
             Admit::Value {
                 form,
@@ -2947,9 +2962,15 @@ fn admit_value<'a: 'w, 'w>(
                             )
                             .at(nested(missing.name())));
                         }
+                        for capture in &mut *clock_shapes {
+                            capture.record(&path, record)?;
+                        }
                         if let Some((extra, _)) = record
                             .fields()
-                            .find(|(name, _)| !declared.iter().any(|field| field.name() == *name))
+                            .find(|(name, _)| {
+                                !declared.iter().any(|field| field.name() == *name)
+                                    && !clock_shapes.iter().any(|capture| capture.member_at(&path) == Some(*name))
+                            })
                         {
                             return Err(admission_record(
                                 Code::InvalidRuntimeInput,
@@ -3783,6 +3804,7 @@ fn population_reference_closures(
 /// 6 to 8 before starting the other's check 6 (SR-750 FND-005).
 pub(super) struct PopulationValues<'t> {
     objects: Vec<(ObjectReference, Vec<(&'t str, FieldValue)>)>,
+    clock_sizes: BTreeMap<usize, Vec<(DeclarationKey, Value)>>,
     /// The wire population that lists each object of `objects`, in step.
     holders: Vec<String>,
     field_origins: Vec<(filament_exact::NodeKey, String, FieldRef, ReferenceOrigins)>,
@@ -4280,8 +4302,25 @@ pub(super) fn admit_population_values<'t>(
     range: PostStateRange,
     ancestor_steps: u64,
 ) -> Result<PopulationValues<'t>, AdmissionFailure> {
+    admit_population_values_with_clock_shapes(
+        views, types, snapshot, document, read_machine, range, ancestor_steps, &[],
+    )
+}
+
+#[implements("FR-106-AC-84", "FR-230-AC-67")]
+fn admit_population_values_with_clock_shapes<'t>(
+    views: &[ModelView],
+    types: &'t TypeEnvironment,
+    snapshot: &SnapshotDocument,
+    document: &DocumentRef,
+    read_machine: Option<filament_exact::EffectiveId>,
+    range: PostStateRange,
+    ancestor_steps: u64,
+    clock_shapes: &[super::ClockSnapshotShape<'_>],
+) -> Result<PopulationValues<'t>, AdmissionFailure> {
     let populations = &snapshot.populations[..];
     let mut objects: Vec<(ObjectReference, Vec<(&str, FieldValue)>)> = Vec::new();
+    let mut clock_sizes = BTreeMap::new();
     let mut holders: Vec<String> = Vec::new();
     let mut field_origins = Vec::new();
     let mut listed = super::relationships::Listed::new();
@@ -4438,8 +4477,15 @@ pub(super) fn admit_population_values<'t>(
             // 6.4: a declared field missing (`missing-member`), then an
             // undeclared field present (`unknown-member`), in the order
             // FR-106 lists them -- both before any 6.5 value check.
-            for attribute in declared {
-                let name = attribute.field().name();
+            let selected_maps = clock_shapes.iter().filter_map(|shape| {
+                use filament_checked::model::timed::ClockPlaceStep;
+                let [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(slot)] = shape.path else {
+                    return None;
+                };
+                (slot.is_map() && types.conforms(effective_type.clone(), shape.owner.clone()))
+                    .then_some(name.as_str())
+            });
+            for name in declared.iter().map(|attribute| attribute.field().name()).chain(selected_maps) {
                 if raw_field(&object.fields, name).is_none() {
                     return Err(refuse(
                         admission_record(Code::InvalidRuntimeInput, "missing-member")
@@ -4554,8 +4600,12 @@ pub(super) fn admit_population_values<'t>(
                     PostStateRange::Witness => Some(&mut found),
                     PostStateRange::Refuse => None,
                 };
+                let mut captures: Vec<_> = clock_shapes.iter()
+                    .filter(|selected| types.conforms(effective_type.clone(), selected.owner.clone()))
+                    .filter_map(|selected| clock_size::Capture::new(selected, name))
+                    .collect();
                 let field_value =
-                    admit_object_field(&mut references, raw, value_type, presence, witness)
+                    admit_value(&mut references, raw.form(), value_type, presence, witness, &mut captures)
                         .map_err(|record| {
                             let field_path =
                                 snapshot_field_path(population_index, object_index, name);
@@ -4570,15 +4620,25 @@ pub(super) fn admit_population_values<'t>(
                             let mut steps =
                                 snapshot_field_steps(population_index, object_index, name);
                             steps.extend(record.path.iter().cloned());
+                            let field = if captures.is_empty() {
+                                name.to_owned()
+                            } else {
+                                record.fields.get("field").cloned().unwrap_or_else(|| name.to_owned())
+                            };
                             refuse(
                                 record
                                     .with("object", object.key.clone())
                                     .with("population", entry.population.clone())
-                                    .with("field", name.to_owned())
+                                    .with("field", field)
                                     .with("path", refusal_path)
                                     .at(steps),
                             )
                         })?;
+                for capture in captures {
+                    if let Some(shape) = capture.finish(&field_value) {
+                        clock_sizes.entry(objects.len()).or_insert_with(Vec::new).push(shape);
+                    }
+                }
                 let origins = references.take_origins();
                 if !origins.is_empty() {
                     field_origins.push((
@@ -4685,6 +4745,7 @@ pub(super) fn admit_population_values<'t>(
     let population_reference_closures = population_reference_closures(snapshot, &facts, &extents);
     Ok(PopulationValues {
         objects,
+        clock_sizes,
         holders,
         field_origins,
         context_origins: Vec::new(),
@@ -5557,6 +5618,7 @@ pub(super) struct AdmittedInitial {
 pub(super) struct AdmittedObject {
     pub(super) reference: ObjectReference,
     pub(super) fields: Vec<(String, FieldValue)>,
+    pub(super) clock_sizes: Vec<(DeclarationKey, Value)>,
 }
 
 /// FR-106 checks 6 to 8 over an initial state's one snapshot, where check 7
@@ -5570,10 +5632,11 @@ pub(super) fn admit_initial_populations(
     snapshot: &SnapshotDocument,
     document: &DocumentRef,
     ancestor_steps: u64,
+    clock_shapes: &[super::ClockSnapshotShape<'_>],
 ) -> Result<AdmittedInitial, AdmissionFailure> {
     // An initialization snapshot is `current`: it holds no machine context.
     let populations = &snapshot.populations[..];
-    let values = admit_population_values(
+    let mut values = admit_population_values_with_clock_shapes(
         views,
         types,
         snapshot,
@@ -5581,6 +5644,7 @@ pub(super) fn admit_initial_populations(
         None,
         PostStateRange::Refuse,
         ancestor_steps,
+        clock_shapes,
     )?;
     let required: Vec<String> = populations
         .iter()
@@ -5624,7 +5688,7 @@ pub(super) fn admit_initial_populations(
             },
         ));
     }
-    for ((reference, fields), holder) in values.objects.iter().zip(&values.holders) {
+    for (index, ((reference, fields), holder)) in values.objects.iter().zip(&values.holders).enumerate() {
         let (_, population) = admitted
             .iter_mut()
             .find(|(name, _)| name == holder)
@@ -5635,6 +5699,7 @@ pub(super) fn admit_initial_populations(
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), value.clone()))
                 .collect(),
+            clock_sizes: values.clock_sizes.remove(&index).unwrap_or_default(),
         });
     }
     let extents = super::relationships::supplied_extents(&values.extents)?;

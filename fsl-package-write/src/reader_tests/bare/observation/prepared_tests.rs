@@ -405,7 +405,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             .operation_table(&std::collections::BTreeMap::new())
             .expect("the original fixture operation table");
         let caller_cancel = filament_exact::Cancel::new();
-        let (timed, sources) = {
+        let (timed, sources, clock_sizes) = {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
                 None,
                 &caller_cancel,
@@ -429,6 +429,10 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             bare.direct_dense_tables(&original, &operations, &timed, &keys, &mut preparation)
         }
         .expect("the actual admitted dense tables");
+        assert!(
+            clock_sizes.is_empty(),
+            "the dense source selects no clock size reads"
+        );
         let timed: Vec<_> = timed.into_iter().map(|(model, _facts)| model).collect();
         assert_eq!(timed.len(), 1);
         assert_eq!(
