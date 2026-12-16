@@ -298,11 +298,8 @@ fn the_package_route_rebuilds_a_workload_over_text_and_decimal_parameters() {
     assert_equal_to_s3(&model, package.checked().probabilistic_model());
 }
 
-/// FR-740-AC-6: a parameter whose type a reader does not rebuild (a float
-/// nested in an option) leaves its operation out of the source package. A
-/// workload on another operation still rebuilds; a node that names the
-/// operation is refused at the row's node.
-#[trace("TC-3012", "FR-740-AC-6")]
+/// A workload that names an operation with an unread parameter type is
+/// refused at that row, even when the object also has a supported operation.
 #[test]
 fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
     let unread = "object O { n: Integer; operation odd(r: Option<Float64[nearest-even]>) modifies self.n; \
@@ -676,9 +673,8 @@ fn a_rebuilt_parameter_type_equals_s3s_with_its_bounds() {
     }
 }
 
-/// FR-740-AC-6: a float type nested in an option or collection is not rebuilt;
-/// its operation stays out rather than being widened to an unbounded base.
-#[trace("TC-3012", "FR-740-AC-6")]
+/// An unread nested float parameter type is not widened to an unbounded base;
+/// its operation stays out of the source model.
 #[test]
 fn a_parameter_type_the_route_does_not_rebuild_is_never_widened() {
     for spelling in [
