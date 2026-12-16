@@ -329,11 +329,11 @@ impl RunCause {
 
 impl RunError {
     #[implements("FR-286-AC-43", "FR-1012-AC-19")]
-    pub(super) fn plan_refusal_document(&self) -> Option<fsl_replay::OutcomeDocument> {
+    pub(super) fn native_refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
         let operation = self.operation;
-        let document = match &self.cause {
+        match &self.cause {
             RunCause::PlanTimedPredicate(_) => {
                 let code = self
                     .cause
@@ -406,8 +406,49 @@ impl RunError {
                     ),
                 ])
             }
-            _ => return None,
-        };
-        Some(document)
+            RunCause::NativeConstruction {
+                requested,
+                location,
+            } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
+            RunCause::NativeConstructionShared(source) => match source.as_ref() {
+                fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                    requested,
+                    location,
+                } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
+                _ => OutcomeDocument::new(
+                    operation,
+                    None,
+                    filament_semantic_value::catalog::Category::InternalFailure,
+                )
+                .with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("established-invariant-broken"),
+                    Code::RuntimeInvariant.as_str(),
+                    None,
+                    self.cause.to_string(),
+                )]),
+            },
+            RunCause::NativeConstructionRetained(source) => match &**source {
+                fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                    requested,
+                    location,
+                } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
+                _ => OutcomeDocument::new(
+                    operation,
+                    None,
+                    filament_semantic_value::catalog::Category::InternalFailure,
+                )
+                .with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("established-invariant-broken"),
+                    Code::RuntimeInvariant.as_str(),
+                    None,
+                    self.cause.to_string(),
+                )]),
+            },
+            _ => OutcomeDocument::new(
+                operation,
+                None,
+                filament_semantic_value::catalog::Category::InternalFailure,
+            ),
+        }
     }
 }

@@ -1883,10 +1883,7 @@ impl RunError {
     /// file and never reads back the native result's JSON.
     #[implements("FR-287-AC-15")]
     pub fn outcome_document(&self) -> fsl_replay::OutcomeDocument {
-        let document = self
-            .plan_refusal_document()
-            .unwrap_or_else(|| self.refusal_document())
-            .with_empty_lifecycle_members();
+        let document = self.refusal_document().with_empty_lifecycle_members();
         match &self.recording_retained {
             Some(retained) => document.with_retained_recording_items(retained.items().clone()),
             None => document,
@@ -1915,44 +1912,14 @@ impl RunError {
 
         let operation = self.operation;
         match &self.cause {
-            RunCause::NativeConstruction {
-                requested,
-                location,
-            } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
-            RunCause::NativeConstructionShared(source) => match source.as_ref() {
-                fsl_eval::simulation::model::ClauseOutcome::Allocation {
-                    requested,
-                    location,
-                } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
-                _ => OutcomeDocument::new(
-                    operation,
-                    None,
-                    filament_semantic_value::catalog::Category::InternalFailure,
-                )
-                .with_diagnostics(vec![OutcomeDiagnostic::new(
-                    Some("established-invariant-broken"),
-                    Code::RuntimeInvariant.as_str(),
-                    None,
-                    self.cause.to_string(),
-                )]),
-            },
-            RunCause::NativeConstructionRetained(source) => match &**source {
-                fsl_eval::simulation::model::ClauseOutcome::Allocation {
-                    requested,
-                    location,
-                } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
-                _ => OutcomeDocument::new(
-                    operation,
-                    None,
-                    filament_semantic_value::catalog::Category::InternalFailure,
-                )
-                .with_diagnostics(vec![OutcomeDiagnostic::new(
-                    Some("established-invariant-broken"),
-                    Code::RuntimeInvariant.as_str(),
-                    None,
-                    self.cause.to_string(),
-                )]),
-            },
+            RunCause::PlanTimedPredicate(_)
+            | RunCause::PlanTransition(_)
+            | RunCause::PlanTransitionIdentity(_)
+            | RunCause::PlanEncoding(_)
+            | RunCause::PlanStorageCapacity { .. }
+            | RunCause::NativeConstruction { .. }
+            | RunCause::NativeConstructionShared(_)
+            | RunCause::NativeConstructionRetained(_) => self.native_refusal_document(),
             RunCause::ClauseOutput(_) if let Some(original) = self.cause.codec_failure() => {
                 let code = original.catalog().0;
                 OutcomeDocument::new(operation, None, code.category())

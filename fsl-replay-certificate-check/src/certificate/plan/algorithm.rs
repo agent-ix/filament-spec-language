@@ -1014,36 +1014,20 @@ fn check_probabilistic_successors<R: PlanRules>(
                 (zero(), None)
             };
             let state_key = distribution_key(system, &scenarios, limits)?;
-            let mut found = None;
-            for (record, (recorded, target)) in entry.successors.iter().enumerate() {
-                if seen[record] || *recorded != step {
-                    continue;
-                }
-                let Some(successor) = entries.get(*target) else {
+            let found = recorded_successor(entry, entries, &seen, &step, &state_key, |successor| {
+                let Some((timing, _)) = &weighted else {
+                    return Ok(true);
+                };
+                let Some(timed) = rules.dense_timed_system() else {
                     return Ok(false);
                 };
-                if successor.key.state != state_key {
-                    continue;
-                }
-                if let Some((timing, _)) = &weighted {
-                    let Some(timed) = rules.dense_timed_system() else {
-                        return Ok(false);
-                    };
-                    let Some((cell, claimed)) =
-                        cell.as_ref().zip(successor.weighted_clock_cell.as_ref())
-                    else {
-                        continue;
-                    };
-                    if !timing
-                        .agrees(timed, cancel, cell, claimed)
-                        .map_err(region_stop)?
-                    {
-                        continue;
-                    }
-                }
-                found = Some((record, *target, successor));
-                break;
-            }
+                let Some((cell, claimed)) =
+                    cell.as_ref().zip(successor.weighted_clock_cell.as_ref())
+                else {
+                    return Ok(false);
+                };
+                timing.agrees(timed, cancel, cell, claimed).map_err(region_stop)
+            })?;
             let Some((record, target, successor)) = found else {
                 return Ok(false);
             };
@@ -1077,6 +1061,29 @@ fn check_probabilistic_successors<R: PlanRules>(
         }
     }
     Ok(seen.into_iter().all(|matched| matched))
+}
+
+/// Find the first unused record for this checker-derived action and state.
+fn recorded_successor<'entry>(
+    source: &Entry,
+    entries: &'entry [Entry],
+    seen: &[bool],
+    step: &PlanStep,
+    state: &[u8],
+    mut agrees: impl FnMut(&Entry) -> Result<bool, PlanStopCause>,
+) -> Result<Option<(usize, usize, &'entry Entry)>, PlanStopCause> {
+    for (record, (recorded, target)) in source.successors.iter().enumerate() {
+        if seen[record] || recorded != step {
+            continue;
+        }
+        let Some(successor) = entries.get(*target) else {
+            return Ok(None);
+        };
+        if successor.key.state == state && agrees(successor)? {
+            return Ok(Some((record, *target, successor)));
+        }
+    }
+    Ok(None)
 }
 
 #[implements("FR-755-AC-2")]
