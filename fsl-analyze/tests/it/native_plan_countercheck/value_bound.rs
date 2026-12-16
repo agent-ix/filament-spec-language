@@ -448,6 +448,18 @@ fn generated_carried_quantity_uses_its_declared_integral_carrier() {
     }
 }
 
+fn gauge_snapshot(magnitude: Value) -> Vec<Value> {
+    vec![
+        json!({"population": WIDGETS, "complete": true,
+            "objects": [{"key": "widget", "type": WIDGET, "fields": {"code": {"boolean": true}}}]}),
+        json!({"population": "gauges", "complete": true,
+        "objects": [{"key": "gauge", "type": "Gauge", "fields": {"amount": {
+            "kind": "quantity", "unit": "metre",
+            "magnitude": magnitude
+        }}}]}),
+    ]
+}
+
 #[test]
 #[trace("FR-753-AC-5", "FR-752-AC-12", "FSpec-FR-824-AC-7")]
 fn a_supplied_quantity_in_a_rational_interval_consumes_no_value_bound() {
@@ -456,19 +468,11 @@ fn a_supplied_quantity_in_a_rational_interval_consumes_no_value_bound() {
         "self.amount = rational(3, 2) metre",
     );
     let mut documents = gauge_documents(false);
-    let gauge_snapshot = |numerator: &str| {
-        vec![
-            json!({"population": WIDGETS, "complete": true,
-            "objects": [{"key": "widget", "type": WIDGET, "fields": {"code": {"boolean": true}}}]}),
-            json!({"population": "gauges", "complete": true,
-            "objects": [{"key": "gauge", "type": "Gauge", "fields": {"amount": {
-                "kind": "quantity", "unit": "metre",
-                "magnitude": {"kind": "rational", "numerator": numerator, "denominator": "2"}
-            }}}]}),
-        ]
+    let rational_snapshot = |numerator: &str| {
+        gauge_snapshot(json!({"kind": "rational", "numerator": numerator, "denominator": "2"}))
     };
-    let initial = documents.write("supplied-gauge", MODEL_ID, gauge_snapshot("3"));
-    let out_of_range = documents.write("out-of-range-gauge", MODEL_ID, gauge_snapshot("5"));
+    let initial = documents.write("supplied-gauge", MODEL_ID, rational_snapshot("3"));
+    let out_of_range = documents.write("out-of-range-gauge", MODEL_ID, rational_snapshot("5"));
     let package = checked(&source, &documents.packages);
     let mut inputs = gauge_inputs(&documents, vec![initial], &package, &source);
     paired(&package, &mut inputs, false, |record| {
@@ -484,7 +488,8 @@ fn a_supplied_quantity_in_a_rational_interval_consumes_no_value_bound() {
     let failure = plan_consumers(&plan, &inputs, &limits)
         .expect_err("the magnitude is outside the declared interval");
     use fsl_semantics::model::observation::AdmissionFailure;
-    let StageFailure::Refused(PlanRefusal::Initial(AdmissionFailure::Refused(record))) = failure else {
+    let StageFailure::Refused(PlanRefusal::Initial(AdmissionFailure::Refused(record))) = failure
+    else {
         panic!("expected bounded quantity admission refusal: {failure:?}");
     };
     assert_eq!(record.catalog.code(), "invalid_runtime_input");
@@ -493,6 +498,36 @@ fn a_supplied_quantity_in_a_rational_interval_consumes_no_value_bound() {
         record.fields.get("member").map(String::as_str),
         Some("magnitude")
     );
+}
+
+#[test]
+#[trace("FR-753-AC-5", "FR-752-AC-12", "FSpec-FR-824-AC-7")]
+fn supplied_decimal_and_nonintegral_rational_carried_quantities_need_no_value_bound() {
+    for (amount_type, guard, magnitude) in [
+        (
+            "Quantity<metre, Decimal[1, 3; 0, 1; exact]>",
+            "convert<Quantity<metre>>(self.amount) = 0.3 metre",
+            json!({"kind": "decimal", "coefficient": "3", "scale": "1"}),
+        ),
+        (
+            "Quantity<metre, Rational[1, 3; 1, 2]>",
+            "convert<Quantity<metre>>(self.amount) = rational(3, 2) metre",
+            json!({"kind": "rational", "numerator": "3", "denominator": "2"}),
+        ),
+    ] {
+        let source = gauge_program(amount_type, guard);
+        let mut documents = gauge_documents(false);
+        let initial = documents.write(
+            "supplied-carried-gauge",
+            MODEL_ID,
+            gauge_snapshot(magnitude),
+        );
+        let package = checked(&source, &documents.packages);
+        let mut inputs = gauge_inputs(&documents, vec![initial], &package, &source);
+        paired(&package, &mut inputs, false, |record| {
+            assert_gauge_value_bound(record, false);
+        });
+    }
 }
 
 #[test]
