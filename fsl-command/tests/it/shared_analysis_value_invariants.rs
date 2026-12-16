@@ -844,7 +844,11 @@ fn the_callers_i2_limits_bound_the_native_join_budget_on_both_routes() {
     let source = tempfile::tempdir().unwrap();
     write_inputs(source.path(), 7);
 
-    check_table_limit(package.path(), true, Setting::I2WorkUnits, 24_364, 24_365);
+    // The package route also prepares imported operation clauses. That scan
+    // charges one setup unit and one per admitted graph node, even when no
+    // node carries an imported clause; all nodes must be visited to know the
+    // match set is empty.
+    check_table_limit(package.path(), true, Setting::I2WorkUnits, 24_384, 24_385);
     check_table_limit(
         package.path(),
         true,
