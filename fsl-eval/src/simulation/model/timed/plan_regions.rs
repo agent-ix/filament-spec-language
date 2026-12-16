@@ -266,6 +266,7 @@ fn clocks_equal(
     Ok(true)
 }
 
+#[implements("FR-1012-AC-19", "FSpec-FR-809-AC-1")]
 fn offset_value<'a>(
     offset: Offset,
     sources: OffsetSources<'a>,
@@ -291,6 +292,7 @@ fn offset_value<'a>(
     })
 }
 
+#[implements("FR-1012-AC-19", "FSpec-FR-809-AC-1")]
 fn copy_lineage<Z>(
     timed: &TimedSystem<'_, '_>,
     owner: &mut Z,
@@ -348,6 +350,7 @@ where
     Ok(Some(zone))
 }
 
+#[implements("FR-1012-AC-19", "FSpec-FR-809-AC-1")]
 fn reset<Z: JointClockZone>(
     owner: &mut Z,
     before: &[Reset],

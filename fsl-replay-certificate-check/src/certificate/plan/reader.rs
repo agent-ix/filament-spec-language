@@ -744,6 +744,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     ///
     /// # Errors
     /// The originating meter stop or the first unsupported time expression.
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
     pub(crate) fn timed_goal_bounds(&self) -> Result<Vec<(bool, Rational)>, RuleStop> {
         if !self.goal_reads_time {
             return Ok(Vec::new());
@@ -762,6 +763,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     ///
     /// # Errors
     /// The first native policy, preparation or automaton failure.
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
     pub(crate) fn timed_negations(
         &mut self,
         states: &[ModelSimState],

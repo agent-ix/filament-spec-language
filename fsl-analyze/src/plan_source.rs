@@ -78,6 +78,7 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     ) -> Result<Vec<(bool, Rational)>, RuleStop> {
         rules.timed_goal_bounds()
     }
+    #[implements("FR-1012-AC-19")]
     fn timed_negations(
         &self,
         rules: &mut CheckedPlanReader<'a, T>,
@@ -97,6 +98,7 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn timed_policy_bounds<'s>(&self, rules: &'s CheckedPlanReader<'a, T>) -> impl Iterator<Item = &'s Rational> {
         rules.timed_policy_bounds()
     }
+    #[implements("FR-1012-AC-19")]
     fn timed_policy(&self, rules: &CheckedPlanReader<'a, T>, index: usize) -> bool {
         rules.timed_policy(index)
     }

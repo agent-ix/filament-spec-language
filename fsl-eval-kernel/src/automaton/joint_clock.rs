@@ -3,6 +3,7 @@
 
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Rational};
+use ix_trace_rs::implements;
 
 use super::{AutomatonError, ClockedEdge, Letter, StateId, TimedClaim};
 
@@ -49,7 +50,7 @@ pub trait JointClockZone {
 ///
 /// # Errors
 /// Original matrix funding and cancellation.
-#[ix_trace_rs::implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2", "FR-1012-AC-19")]
+#[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2", "FR-1012-AC-19")]
 pub fn partition_native_histories<Z: JointClockZone>(
     owner: &mut Z,
     domain: Z::Zone,

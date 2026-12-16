@@ -1627,6 +1627,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         self.goal_holds_for(&states, &steps, &scenarios, false)
     }
 
+    #[implements("FR-1012-AC-19", "FSpec-FR-809-AC-2")]
     fn goal_holds_for(
         &mut self,
         states: &[ModelSimState],
@@ -1948,6 +1949,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     /// The replay runs under its own allowance ([`PlanOperations::begin_replay`])
     /// and recomputes the plan's objective; a value that differs from the
     /// one the search found for the node is a method failure.
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
     fn replayed(
         &mut self,
         index: usize,
