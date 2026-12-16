@@ -434,7 +434,7 @@ impl DefinitionCatalog {
 pub struct CapabilityId(String);
 
 impl CapabilityId {
-    /// Resolve one of the closed 176 complete-V1 inventory identifiers.
+    /// Resolve one of the closed 179 complete-V1 inventory identifiers.
     pub fn complete(value: &str) -> Result<Self, PackageError> {
         if is_complete_capability(value) {
             Ok(Self(value.into()))
@@ -496,15 +496,15 @@ fn is_complete_capability(value: &str) -> bool {
 }
 
 const COMPLETE_CAPABILITY_FAMILIES: [(&str, u16); 9] = [
-    ("SRC", 15),
-    ("TYPE", 31),
+    ("SRC", 16),
+    ("TYPE", 32),
     ("EXPR", 26),
     ("TEMP", 23),
     ("PROT", 31),
     ("RUN", 20),
     ("BACK", 14),
     ("EVID", 6),
-    ("TOOL", 10),
+    ("TOOL", 11),
 ];
 
 /// Dependency-closed semantic facets of the complete package.
@@ -560,7 +560,7 @@ impl CompleteBundle {
         &self.facets
     }
 
-    /// All 176 atomic required capabilities.
+    /// All 179 atomic required capabilities.
     pub fn capabilities(&self) -> &BTreeSet<CapabilityId> {
         &self.capabilities
     }

@@ -536,10 +536,11 @@ mod tests {
         for feature in &inventory.features {
             CapabilityId::complete(feature).expect("a listed feature resolves");
         }
-        assert!(!inventory
-            .features
-            .iter()
-            .any(|feature| feature == "V1-SRC-016"));
-        assert!(CapabilityId::complete("V1-SRC-016").is_err());
+        for feature in ["V1-SRC-016", "V1-TYPE-032", "V1-TOOL-011"] {
+            assert!(inventory.features.iter().any(|listed| listed == feature));
+        }
+        for unknown in ["V1-SRC-999", "V1-UNKNOWN-001", "V1-SRC-X"] {
+            assert!(CapabilityId::complete(unknown).is_err(), "{unknown}");
+        }
     }
 }
