@@ -418,6 +418,7 @@ pub(crate) struct Node<K, S> {
     pub(crate) goal: Option<Rational>,
     timed_witness: Option<TimedWitness<K, S>>,
     timed_cells: Vec<fsl_replay_base::plan_certificate_transport::TimedCertificateCell>,
+    dense_regions: Option<timed_regions::Regions>,
     weighted: Option<std::sync::Arc<weighted_timed::Cell>>,
     weighted_evidence: Option<fsl_replay_base::plan_certificate_transport::TimedCertificateCell>,
     /// Successor records in step order: step, successor node index and the
@@ -788,6 +789,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             goal: None,
             timed_witness: None,
             timed_cells: Vec::new(),
+            dense_regions: None,
             weighted,
             weighted_evidence,
             successors: Vec::new(),
@@ -1161,7 +1163,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 .ops
                 .step_key(self.rules, &step)
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
-            self.admit_scenarios(parent, next, (key, None), step, scenarios, None)?;
+            self.admit_scenarios(parent, next, (key, None), step, scenarios, None, None)?;
         }
         Ok(())
     }
@@ -1389,6 +1391,17 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let Some(state) = post else {
             return Ok(());
         };
+        let dense_regions = if self.ops.dense_timed_system(self.rules).is_some() {
+            let (states, steps) = self.prefix_with(parent, &step, &state);
+            let bounds = self.ops.timed_goal_bounds(self.rules)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+            let Some(regions) = self.native_word_regions(&states, &steps, &bounds)? else {
+                return Ok(());
+            };
+            Some(regions)
+        } else {
+            None
+        };
         self.admit_scenarios(
             parent,
             next,
@@ -1402,6 +1415,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 }],
             }],
             None,
+            dense_regions,
         )
     }
 
@@ -1416,6 +1430,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         step: O::Step,
         mut scenarios: Vec<PlanScenario>,
         weighted: Option<(weighted_timed::Cell, fsl_replay_base::plan_certificate_transport::TimedCertificateCell)>,
+        dense_regions: Option<timed_regions::Regions>,
     ) -> Result<(), Stop<O::Stop, O::Retained>> {
         let depth = self.nodes[parent].depth + 1;
         let Some(state) = scenarios
@@ -1565,6 +1580,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             goal: None,
             timed_witness: None,
             timed_cells: Vec::new(),
+            dense_regions: dense_regions.filter(|_| self.request.lengths.contains(depth)),
             weighted,
             weighted_evidence,
             successors: Vec::new(),
@@ -1714,18 +1730,12 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     .map_err(timed_stop)?
             }
             None => {
-                let mut calls = Vec::new();
-                grow_policy_storage(&mut calls, steps.len(), &mut self.system.evaluation_meter())
-                    .map_err(|original| timed_stop(original.into()))?;
-                for step in &steps {
-                    let (receiver, arguments) = self.ops.native_values(step).ok_or_else(bad)?;
-                    calls.push((self.ops.invocation(step), receiver, arguments));
-                }
-                let timed = self.ops.dense_timed_system(self.rules).ok_or_else(bad)?;
-                let Some(regions) = timed_regions::native_regions(
-                    self.system, self.request.cancel, timed, &states, calls.into_iter(),
-                    &bounds, self.ops.timed_policy_bounds(self.rules),
-                ).map_err(timed_stop)? else {
+                let regions = if self.nodes[index].depth == 0 {
+                    self.native_word_regions(&states, &steps, &bounds)?
+                } else {
+                    self.nodes[index].dense_regions.take()
+                };
+                let Some(regions) = regions else {
                     return Ok(());
                 };
                 let mut words = self.ops.timed_negations(self.rules, &states, maximum)
@@ -1821,6 +1831,31 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             }
         }
         Ok(())
+    }
+
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-1", "FSpec-FR-808-AC-3")]
+    fn native_word_regions(
+        &self,
+        states: &[ModelSimState],
+        steps: &[O::Step],
+        bounds: &[(bool, Rational)],
+    ) -> Result<Option<timed_regions::Regions>, Stop<O::Stop, O::Retained>> {
+        use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
+        let translate = |failure| Stop::Cause(self.ops.timed_region_stop(failure));
+        let bad = || translate(AutomatonError::Invariant {
+            invariant: "dense-plan-word-retains-original-native-invocations",
+        }.into());
+        let timed = self.ops.dense_timed_system(self.rules).ok_or_else(bad)?;
+        let mut calls = Vec::new();
+        grow_policy_storage(&mut calls, steps.len(), &mut self.system.evaluation_meter())
+            .map_err(|original| translate(original.into()))?;
+        for step in steps {
+            let (receiver, arguments) = self.ops.native_values(step).ok_or_else(bad)?;
+            calls.push((self.ops.invocation(step), receiver, arguments));
+        }
+        timed_regions::native_regions(self.system, self.request.cancel, timed, states.iter(), calls.into_iter(),
+            bounds, self.ops.timed_policy_bounds(self.rules),
+        ).map_err(translate)
     }
 
     fn evaluate_goal_value(&mut self, index: usize) -> Result<(), Stop<O::Stop, O::Retained>> {

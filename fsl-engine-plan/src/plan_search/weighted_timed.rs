@@ -367,6 +367,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     step.clone(),
                     scenarios,
                     Some((cell, claim)),
+                    None,
                 )?;
             }
         }

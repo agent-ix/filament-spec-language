@@ -258,11 +258,11 @@ pub(super) struct Regions {
 }
 
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
-pub(super) fn native_regions<'a>(
+pub(super) fn native_regions<'a, 'state>(
     system: &ModelSystem<'_>,
     cancel: &Cancel,
     timed: &TimedSystem<'_, '_>,
-    states: &[ModelSimState],
+    states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
     goals: &[(bool, Rational)],
     policy: impl IntoIterator<Item = &'a Rational>,
@@ -270,7 +270,7 @@ pub(super) fn native_regions<'a>(
     let initial = policy_timed_initial(timed)?.map_err(|stop| {
         PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
     })?;
-    let Some(first) = states.first() else {
+    let Some(first) = states.clone().next() else {
         return Err(broken());
     };
     let mut matched = None;
@@ -290,18 +290,36 @@ pub(super) fn native_regions<'a>(
     };
     let (scale, expiry) = plan_clock_grid(timed, policy, goals.iter().map(|(_, bound)| bound))?;
     let cut = invocations.len();
-    let mut owner = PlanZones { system, cancel, scale: &scale, cut };
+    let mut owner = PlanZones {
+        system,
+        cancel,
+        scale: &scale,
+        cut,
+    };
     let mut phases = Vec::new();
     let root = owner.universe()?;
     native_plan_regions(
-        timed, &initial, None, states.iter(), invocations, &mut owner, root,
-        |owner, zone, _| partition_goal_comparisons(owner, zone, cut, goals, |owner, cell| {
-            owner.reserve(&mut phases, 1)?;
-            phases.push(cell);
-            Ok(())
-        }),
+        timed,
+        &initial,
+        None,
+        states,
+        invocations,
+        &mut owner,
+        root,
+        |owner, zone, _| {
+            partition_goal_comparisons(owner, zone, cut, goals, |owner, cell| {
+                owner.reserve(&mut phases, 1)?;
+                phases.push(cell);
+                Ok(())
+            })
+        },
     )?;
-    Ok((!phases.is_empty()).then_some(Regions { scale, cut, expiry, phases }))
+    Ok((!phases.is_empty()).then_some(Regions {
+        scale,
+        cut,
+        expiry,
+        phases,
+    }))
 }
 
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
@@ -313,25 +331,42 @@ pub(super) fn schedules(
     minimize_elapsed: bool,
     claimed: &[TimedCertificateCell],
 ) -> Result<Option<Vec<(Vec<Rational>, Rational, bool)>>, PlanRegionFailure> {
-    let Regions { scale, cut, expiry, phases } = regions;
-    let mut owner = PlanZones { system, cancel, scale: &scale, cut };
+    let Regions {
+        scale,
+        cut,
+        expiry,
+        phases,
+    } = regions;
+    let mut owner = PlanZones {
+        system,
+        cancel,
+        scale: &scale,
+        cut,
+    };
     let mut retained = Vec::new();
     let mut rows = claimed.iter();
     let mut agrees = true;
     for zone in phases {
-        read_clocked_word(&mut owner, zone, cut, expiry, words, |owner, zone, rejects| {
-            if let Some(claim) = rows.next() {
-                agrees &= owner.reads_cell(&zone, rejects, claim)?;
-            } else {
-                agrees = false;
-            }
-            if !rejects {
-                let witness = owner.witness(zone, minimize_elapsed)?;
-                owner.reserve(&mut retained, 1)?;
-                retained.push(witness);
-            }
-            Ok(())
-        })?;
+        read_clocked_word(
+            &mut owner,
+            zone,
+            cut,
+            expiry,
+            words,
+            |owner, zone, rejects| {
+                if let Some(claim) = rows.next() {
+                    agrees &= owner.reads_cell(&zone, rejects, claim)?;
+                } else {
+                    agrees = false;
+                }
+                if !rejects {
+                    let witness = owner.witness(zone, minimize_elapsed)?;
+                    owner.reserve(&mut retained, 1)?;
+                    retained.push(witness);
+                }
+                Ok(())
+            },
+        )?;
     }
     Ok((agrees && rows.next().is_none()).then_some(retained))
 }

@@ -87,6 +87,7 @@ struct DeterministicSuccessorRequest<'call, 'model, 'meter, R> {
     steps: &'call [PlanStep],
     meter: &'call mut CheckMeter<'meter>,
     cancel: &'call Cancel,
+    dense_regions: Option<&'call mut [Option<super::timed_regions::Regions>]>,
 }
 
 impl CheckMeter<'_> {
@@ -232,6 +233,19 @@ pub(crate) fn check<R: PlanRules>(
         } else {
             None
         };
+    let mut dense_regions = if weighted.is_none() && rules.dense_timed_system().is_some() {
+        let mut cells = Vec::new();
+        fsl_eval::automaton::grow_policy_storage(
+            &mut cells,
+            entries.len(),
+            &mut system.evaluation_meter(),
+        )
+        .map_err(|original| stop_cause(original.into()))?;
+        cells.resize_with(entries.len(), || None);
+        Some(cells)
+    } else {
+        None
+    };
     for (index, entry) in entries.iter().enumerate() {
         meter.charge()?;
         let clock_cell_matches = match &weighted {
@@ -268,6 +282,14 @@ pub(crate) fn check<R: PlanRules>(
         }
         if index > 0 && !parent_records(entries, index) {
             return reject(CertificateRule::Closure, index);
+        }
+        if let Some(regions) = &mut dense_regions {
+            if index > 0 && regions[index].is_none() {
+                return reject(CertificateRule::Closure, index);
+            }
+            if !lengths.contains(entry.key.depth) {
+                regions[index] = None;
+            }
         }
         let (states, steps) = prefix(entries, index);
         if entry.key.depth >= lengths.max() {
@@ -307,6 +329,7 @@ pub(crate) fn check<R: PlanRules>(
             steps: &steps,
             meter: &mut meter,
             cancel,
+            dense_regions: dense_regions.as_deref_mut(),
         })? {
             return reject(rule, index);
         }
@@ -337,6 +360,9 @@ pub(crate) fn check<R: PlanRules>(
                 weighted
                     .as_ref()
                     .and_then(|(timing, cells)| cells[index].as_ref().map(|cell| (timing, cell))),
+                dense_regions
+                    .as_mut()
+                    .and_then(|regions| regions[index].take()),
             )?
             else {
                 return reject(CertificateRule::Closure, index);
@@ -437,6 +463,7 @@ fn check_deterministic_successors<R: PlanRules>(
         steps,
         meter,
         cancel,
+        mut dense_regions,
     } = request;
     let native = rules.native_operations();
     let mut derived = Vec::new();
@@ -617,6 +644,24 @@ fn check_deterministic_successors<R: PlanRules>(
         if native.is_none() {
             meter.charge()?;
         }
+        let region = if dense_regions.is_some() {
+            let bounds = rules.timed_goal_bounds().map_err(stop_cause)?;
+            let Some(region) = native_word_regions(
+                system,
+                rules,
+                states,
+                steps,
+                Some((&step, &state)),
+                &bounds,
+                cancel,
+            )?
+            else {
+                continue;
+            };
+            Some(region)
+        } else {
+            None
+        };
         match invariants_hold(system, &state)? {
             Some(true) => {}
             Some(false) => continue,
@@ -693,6 +738,12 @@ fn check_deterministic_successors<R: PlanRules>(
                 || successor.parent.as_ref().map(|(parent, _)| *parent) == Some(index));
         if !names_node {
             return Ok(Some(CertificateRule::Closure));
+        }
+        if let Some(regions) = dense_regions.as_deref_mut() {
+            if regions[*target].is_some() {
+                return Ok(Some(CertificateRule::Closure));
+            }
+            regions[*target] = region;
         }
         if certificate.kind == CertificateKind::Potential {
             // Rule `descent`: pi(n) <= cost(a) + pi(n').
@@ -1277,8 +1328,9 @@ fn timed_value<R: PlanRules>(
     limits: PlanSearchLimits,
     cancel: &Cancel,
     weighted: Option<(&weighted_timed::Timing, &CheckedWeightedCell)>,
+    dense_regions: Option<super::timed_regions::Regions>,
 ) -> Result<Option<Option<Rational>>, PlanStopCause> {
-    use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
+    use fsl_eval::automaton::grow_policy_storage;
     let translate =
         |original: fsl_eval::simulation::model::PlanRegionFailure| stop_cause(original.into());
     let actual;
@@ -1298,14 +1350,6 @@ fn timed_value<R: PlanRules>(
     if bounds.is_empty() && !rules.goal(&view).map_err(stop_cause)? {
         return Ok(entry.timed_cells.is_empty().then_some(None));
     }
-    let bad = || {
-        stop_cause(
-            AutomatonError::Invariant {
-                invariant: "checker-dense-word-retains-original-native-invocations",
-            }
-            .into(),
-        )
-    };
     let minimizes_elapsed = rules.minimizes_elapsed();
     let maximum = limits.get(PlanLimit::MaxCheckWork);
     let schedules = if let Some((timing, (cell, _))) = weighted {
@@ -1323,25 +1367,12 @@ fn timed_value<R: PlanRules>(
             )
             .map_err(translate)?
     } else {
-        let mut calls = Vec::new();
-        grow_policy_storage(&mut calls, steps.len(), &mut system.evaluation_meter())
-            .map_err(|original| stop_cause(original.into()))?;
-        for step in steps {
-            let (receiver, arguments) = step.native_values().ok_or_else(bad)?;
-            calls.push((step.invocation(), receiver, arguments));
-        }
-        let timed = rules.dense_timed_system().ok_or_else(bad)?;
-        let Some(regions) = super::timed_regions::native_regions(
-            system,
-            cancel,
-            timed,
-            states,
-            calls.into_iter(),
-            &bounds,
-            rules.timed_policy_bounds(),
-        )
-        .map_err(translate)?
-        else {
+        let regions = if entry.key.depth == 0 {
+            native_word_regions(system, rules, states, steps, None, &bounds, cancel)?
+        } else {
+            dense_regions
+        };
+        let Some(regions) = regions else {
             return Ok(entry.timed_cells.is_empty().then_some(None));
         };
         let mut words = rules.timed_negations(states, maximum).map_err(stop_cause)?;
@@ -1373,7 +1404,11 @@ fn timed_value<R: PlanRules>(
         );
         if let Some((_, (cell, _))) = weighted {
             if (0..rules.policy_count()).any(|policy| rules.timed_policy(policy)) {
-                let timed = rules.dense_timed_system().ok_or_else(bad)?;
+                let timed = rules.dense_timed_system().ok_or_else(|| {
+                    stop_cause(fsl_eval::automaton::AutomatonError::Invariant {
+                        invariant: "checker-weighted-plan-retains-its-native-dense-subject",
+                    }.into())
+                })?;
                 let stamps =
                     fsl_eval::automaton::plan_stamps(system, scheduled.iter().map(PlanStep::delay))
                         .map_err(|original| stop_cause(original.into()))?;
@@ -1437,6 +1472,55 @@ fn timed_value<R: PlanRules>(
         }
     }
     Ok(Some(best))
+}
+
+#[implements("FR-1012-AC-18", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
+fn native_word_regions<R: PlanRules>(
+    system: &ModelSystem<'_>,
+    rules: &R,
+    states: &[ModelSimState],
+    steps: &[PlanStep],
+    last: Option<(&PlanStep, &ModelSimState)>,
+    bounds: &[(bool, Rational)],
+    cancel: &Cancel,
+) -> Result<Option<super::timed_regions::Regions>, PlanStopCause> {
+    use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
+    let bad = || {
+        stop_cause(
+            AutomatonError::Invariant {
+                invariant: "checker-dense-word-retains-original-native-invocations",
+            }
+            .into(),
+        )
+    };
+    let mut history = Vec::new();
+    let size = states
+        .len()
+        .checked_add(usize::from(last.is_some()))
+        .ok_or_else(bad)?;
+    grow_policy_storage(&mut history, size, &mut system.evaluation_meter())
+        .map_err(|original| stop_cause(original.into()))?;
+    history.extend(states);
+    history.extend(last.map(|(_, post)| post));
+    let size = size.checked_sub(1).ok_or_else(bad)?;
+    let mut calls = Vec::new();
+    grow_policy_storage(&mut calls, size, &mut system.evaluation_meter())
+        .map_err(|original| stop_cause(original.into()))?;
+    for step in steps.iter().chain(last.map(|(step, _)| step)) {
+        let (receiver, arguments) = step.native_values().ok_or_else(bad)?;
+        calls.push((step.invocation(), receiver, arguments));
+    }
+    let timed = rules.dense_timed_system().ok_or_else(bad)?;
+    super::timed_regions::native_regions(
+        system,
+        cancel,
+        timed,
+        history.iter().copied(),
+        calls.into_iter(),
+        bounds,
+        rules.timed_policy_bounds(),
+    )
+    .map_err(|original| stop_cause(original.into()))
 }
 
 /// The representative prefix of entry `index`, read from the entries. The
