@@ -412,7 +412,10 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
                 "fields": {"code": {"integer": "1"}}}]
         })],
     );
-    let source = format!("{PROGRAM}\nmodel Foreign = \"{FOREIGN_ID}\";\n");
+    let source = PROGRAM.replace(
+        "model Config = \"acme/orders\";",
+        &format!("model Config = \"{MODEL_ID}\";\nmodel Foreign = \"{FOREIGN_ID}\";"),
+    );
     let package = checked(&source, &documents.packages);
     let plans = emit_verification_plans(&package).expect("the two-model plan emits");
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);

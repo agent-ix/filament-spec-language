@@ -74,7 +74,7 @@ fn checked(source: &str, packages: &ModelPackageInput) -> CheckedPackage {
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("same real plan source parses");
-    assert!(parsed.is_admissible());
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("same source forms");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
