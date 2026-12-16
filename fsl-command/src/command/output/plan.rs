@@ -5,7 +5,7 @@ use super::{types, RunCause, Value};
 use ix_trace_rs::implements;
 
 #[implements("FR-286-AC-43", "FR-1012-AC-19")]
-pub(super) fn original_code(cause: &RunCause) -> Option<&str> {
+pub(super) fn original_code(cause: &RunCause) -> Option<&'static str> {
     cause
         .plan_timed_predicate_catalog()
         .or_else(|| cause.plan_transition_catalog())
