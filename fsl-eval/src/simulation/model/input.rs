@@ -19,6 +19,7 @@ mod package_preparation;
 mod prepared_facts;
 mod source_models;
 mod task_selection;
+pub use prepared_facts::PreparedTimedSource;
 use source_models::UnavailableSourceModels;
 
 use filament_checked::model::probabilistic::{

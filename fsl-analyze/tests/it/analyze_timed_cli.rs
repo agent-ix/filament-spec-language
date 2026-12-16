@@ -602,11 +602,6 @@ fn a_named_time_lock_item_matches_its_source_route_from_a_handoff() {
         );
         let source_document = source.document();
         let package_document = package.document();
-        eprintln!(
-            "named-time-lock {result} {}",
-            json!({"source_exit": source.exit, "package_exit": package.exit,
-                "source": source_document, "package": package_document})
-        );
         assert_eq!(source.exit, exit, "{source_document}");
         let item = source.item(0);
         assert_eq!(label(&item), result, "{item}");
@@ -634,13 +629,78 @@ fn a_named_time_lock_item_matches_its_source_route_from_a_handoff() {
         assert_eq!(label(&source.item(1)), "proved", "{source_document}");
         assert_eq!(label(&package.item(1)), "proved", "{package_document}");
         if package.exit != source.exit || package_document["items"] != source_document["items"] {
-            mismatched.push(result);
+            mismatched.push(json!({"case": result, "source_exit": source.exit,
+                "package_exit": package.exit, "source": source_document["items"],
+                "package": package_document["items"]}));
         }
     }
     assert!(
         mismatched.is_empty(),
-        "unequal source and package cases: {mismatched:?}"
+        "unequal source and package cases: {}",
+        json!(mismatched)
     );
+}
+
+#[test]
+fn a_solo_package_time_lock_item_keeps_its_selected_model_and_clock_bound() {
+    let unit = direct_package_milliseconds(rpc_unit(4, "terminal Done using v on M any;\n"));
+    let selected = json!({"claim": crate::timed_world::PACKAGE,
+        "temporal": {"item_kind": "time-lock-freedom", "limits": {"max_clocks": 1}}});
+    let mut two_clocks: Value = serde_json::from_slice(&rpc_snapshot()).expect("snapshot");
+    let objects = two_clocks["populations"][0]["objects"]
+        .as_array_mut()
+        .expect("Call objects");
+    let mut second = objects[0].clone();
+    second["key"] = json!("d");
+    objects.push(second);
+    for (name, snapshot, exit) in [
+        ("one-clock", rpc_snapshot(), 0),
+        (
+            "two-clocks",
+            serde_json::to_vec(&two_clocks).expect("two clocks"),
+            22,
+        ),
+    ] {
+        let ws = Workspace::new(&format!("solo-package-time-lock-{name}"));
+        let source_path = request_over(
+            &ws,
+            &unit,
+            &crate::zone_search::rpc_document(),
+            &[snapshot],
+            json!({"items": [selected.clone()]}),
+        );
+        let source = analyze(&source_path);
+        let request: Value =
+            serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+                .expect("source request JSON");
+        let (members, _) = package_selection(&ws, &request["request"]);
+        std::fs::remove_file(ws.path("program.fsl")).expect("remove the authored unit");
+        std::fs::remove_dir_all(
+            ws.path(&format!("{}/sources", crate::analyze_cli_support::HANDOFF)),
+        )
+        .expect("remove the handoff sources");
+        let package = analyze(
+            &ws.write(
+                "package-analyze.json",
+                json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        let item = source.item(0);
+        assert_eq!(source.exit, exit, "{}", source.document());
+        assert_eq!(item["record"]["backend"], "en-6", "{item}");
+        if exit == 0 {
+            assert_eq!(label(&item), "proved", "{item}");
+            assert_eq!(item["record"]["certification"], "certified", "{item}");
+        } else {
+            assert_eq!(label(&item), "incomplete", "{item}");
+            assert_eq!(item["record"]["cause"]["limit"], "max_clocks", "{item}");
+            assert_eq!(item["record"]["cause"]["value"], 1, "{item}");
+        }
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], json!([item]));
+    }
 }
 
 /// FR-940-AC-39: selecting the same timed package by its handoff directory

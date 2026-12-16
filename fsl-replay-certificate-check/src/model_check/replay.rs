@@ -852,6 +852,7 @@ fn replay_model_trace_from_package_with_target<
         };
         let payload: &TemporalCounterexample = envelope.family_payload().borrow();
         let (for_deadlock, for_race) = derived_items(payload);
+        let for_time_lock = matches!(payload.kind, CounterexampleKind::TimeLock);
         let invariant_row = input
             .state_clauses()
             .iter()
@@ -860,7 +861,7 @@ fn replay_model_trace_from_package_with_target<
             && (invariant_row.is_some()
                 || for_deadlock
                 || for_race
-                || matches!(payload.kind, CounterexampleKind::TimeLock))
+                || (for_time_lock && request.model_subject_target().is_none()))
         {
             return Err(fault("package-route-replays-no-timed-reading-yet"));
         }
@@ -913,7 +914,7 @@ fn replay_model_trace_from_package_with_target<
         .with_identity_limits(limits.spine.assembly.identity);
         system.cancel_plan_with(cancel);
         poll_cancel(cancel)?;
-        if for_deadlock || for_race || matches!(payload.kind, CounterexampleKind::TimeLock) {
+        if for_deadlock || for_race || for_time_lock {
             // A package-level freedom item over a model subject is anchored at
             // the `model_root` node of a model selection the package records, with
             // the `generated` occurrence 0, as [`resolve_item`] anchors it.
@@ -938,7 +939,29 @@ fn replay_model_trace_from_package_with_target<
                     expected_key: Box::new(expected),
                 }));
             }
-            let (settlement, hints) = settle(&system, payload, None, false)?;
+            let (settlement, hints) = match &subject.timed {
+                Some(reading) if for_time_lock => {
+                    if system
+                        .input()
+                        .timed_model(&reading.model)
+                        .is_some_and(|model| {
+                            model.model_node().package() != envelope.clause_node().package()
+                        })
+                    {
+                        return Err(ReplayRefusal::Request(
+                            crate::request::ReplayRequestRefusal::AdmissionMismatch,
+                        ));
+                    }
+                    timed::settle(
+                        &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
+                        payload,
+                        None,
+                        &reading.exploration,
+                        cancel,
+                    )?
+                }
+                _ => settle(&system, payload, None, false)?,
+            };
             return Ok(ModelTraceReplayResult {
                 settlement,
                 hints,

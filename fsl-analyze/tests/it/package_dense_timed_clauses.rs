@@ -11,6 +11,213 @@ use crate::analyze_cli_support::{
 
 const DENSE: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n";
 
+#[test]
+fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
+    use filament_contract_model::NativeJoinBudget;
+    use filament_exact::Cancel;
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_analyze::zone_check::{
+        check_timed_model, ZoneCheckItem, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRequest,
+    };
+    use fsl_eval::simulation::model::{
+        ModelSimulationRequest, ModelSystem, PackageModelInput, PreparedTimedSource, TimedSystem,
+        DEFAULT_MAX_CLOCKS,
+    };
+    use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+    use fsl_replay::{
+        CertifiedItem, StoredZoneCertificate, ZoneCertificateRequest, ZoneCertificateVerdict,
+    };
+    use fsl_route::deadlock::{ItemObligation, ObligationKind};
+    use fsl_route::reductions::{ObligationReductions, Reductions};
+    use std::sync::{Arc, Mutex};
+
+    let world = crate::timed_world::world(&crate::timed_world::document(&["x"], &[]), "", DENSE);
+    let source = world.request();
+    let emission = fsl_package::original_source_operation(&world.package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest::new(EmitLimits::fixture()))
+        })
+        .expect("emit");
+    let bytes = emission.package().bytes();
+    let admitted =
+        fsl_package::admit_checked_package(bytes, source.packages, V2ReadLimits::fixture())
+            .expect("strict package admission");
+    let mut budget = NativeJoinBudget::unlimited();
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .expect("original admitted witnesses");
+    let cancel = Cancel::new();
+    let setup_work = budget.consumed().work;
+    let prepared = PackageModelInput::of_item_inputs_cancellable(
+        &bare,
+        None,
+        &[],
+        source.packages,
+        source.limits.normalization,
+        &cancel,
+        &mut budget,
+    )
+    .expect("original dense package tables");
+    let preparation_work = budget.consumed().work - setup_work;
+    let prepared =
+        prepared.with_reference_budget(Arc::new(Mutex::new(budget)), IdentityLimits::default());
+    let PreparedTimedSource::Available(package_clock) = prepared
+        .prepared_timed_source(crate::timed_world::PACKAGE)
+        .expect("funded selection")
+    else {
+        panic!("the selected admitted model is timed");
+    };
+    let mut package = source.clone();
+    package.input = prepared.input();
+    let obligation = ItemObligation {
+        subject: Value::Null,
+        kind: ObligationKind::TimeLockFreedom,
+        reductions: ObligationReductions::default(),
+    };
+    let prove = |simulation: &ModelSimulationRequest<'_>, alias: &str| {
+        let system = ModelSystem::new_with_cancel(simulation.clone(), &cancel).expect("model");
+        let timed =
+            TimedSystem::with_max_clocks(&system, alias, DEFAULT_MAX_CLOCKS).expect("timed model");
+        let ZoneCheckOutcome::Holds { certificate, .. } = check_timed_model(
+            ZoneCheckRequest {
+                subject: &timed,
+                item: ZoneCheckItem::TimeLockFreedom,
+                obligation: obligation.clone(),
+                limits: ZoneCheckLimits::default(),
+                reductions: &Reductions::default(),
+            },
+            &cancel,
+        )
+        .expect("EN-6 time-lock result") else {
+            panic!("expected a time-lock-freedom certificate");
+        };
+        certificate
+    };
+    let check = |simulation: &ModelSimulationRequest<'_>,
+                 alias: &str,
+                 stored: &StoredZoneCertificate<ItemObligation<Value>>| {
+        fsl_replay::check_zone_certificate(
+            ZoneCertificateRequest {
+                identity: IdentityLimits::default(),
+                subject: fsl_replay::checked_subject(simulation, Vec::new())
+                    .expect("original checked owner"),
+                package_provision: Ok(None),
+                model: alias,
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: CertifiedItem::TimeLockFreedom,
+            },
+            &obligation,
+            &fsl_replay::read_stored_certificate(stored).expect("certificate form"),
+            fsl_replay::CertificateCheckLimits::default(),
+            &cancel,
+        )
+    };
+    let source_certificate = prove(&source, "M");
+    let package_certificate = prove(&package, package_clock.model());
+    assert_eq!(source_certificate, package_certificate);
+    assert!(source_certificate.divergence.is_some());
+    assert!(matches!(
+        check(&source, "M", &source_certificate),
+        Ok(ZoneCertificateVerdict::Accepted)
+    ));
+    assert!(matches!(
+        check(&package, package_clock.model(), &package_certificate),
+        Ok(ZoneCertificateVerdict::Accepted)
+    ));
+    let mut wrong = *package_certificate;
+    wrong.obligation.kind = ObligationKind::DeadlockFreedom;
+    assert!(!matches!(
+        check(&package, package_clock.model(), &wrong),
+        Ok(ZoneCertificateVerdict::Accepted)
+    ));
+
+    use fsl_analyze::analyze::document::{
+        with_admitted_package_analyze, ItemKindSelection, ItemSelection, PackageRun,
+        PackageRunError, SubjectSelection, TemporalSelection,
+    };
+    use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines};
+    use fsl_package::input_preparation::InputPreparationStop;
+    let identity_bytes = identities.to_bytes(&admitted).expect("identity bytes");
+    let equality_bytes = equality.to_bytes(&admitted).expect("equality bytes");
+    let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let engines = Engines::fsl().expect("native engines");
+    let items = [ItemSelection {
+        claim: Some(crate::timed_world::PACKAGE.to_owned()),
+        temporal: Some(TemporalSelection {
+            item_kind: Some(ItemKindSelection::TimeLockFreedom),
+            ..TemporalSelection::default()
+        }),
+        ..ItemSelection::default()
+    }];
+    // One dispatcher charge identifies the selected item before building the
+    // already measured package input. The next operation is the selected
+    // timed-source read, with this invocation's original finite allowance.
+    let bound = preparation_work + 1;
+    let visits = std::cell::Cell::new(0);
+    let refusal = with_admitted_package_analyze(
+        PackageRun {
+            package: &bare,
+            package_bytes: bytes,
+            supply: fsl_replay::HandoffSupply {
+                dependencies: &[],
+                identities: &identity_bytes,
+                equality: Some(&equality_bytes),
+                definition_catalog: &catalog,
+            },
+            subject: SubjectSelection::default_over(source.snapshots),
+            binding: fsl_analyze::analyze::subject_binding(&source),
+            items: Some(&items),
+            engines: &engines,
+            limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            budget: NativeJoinBudget::new(bound, u64::MAX).with_read_storage_limit(u64::MAX),
+            certification: fsl_replay::CertificationPolicy::default(),
+            invocation: None,
+            source_observation: None,
+        },
+        &crate::analyze_cli_support::Fr290,
+        &cancel,
+        |admitted| {
+            visits.set(visits.get() + 1);
+            admitted.execute().map(|_| ())
+        },
+    );
+    assert_eq!(
+        visits.get(),
+        0,
+        "no provider dispatch after the first unpaid read"
+    );
+    let Err(PackageRunError::Input(fsl_eval::simulation::model::PendingPackageForm::Preparation(
+        stop,
+    ))) = refusal
+    else {
+        panic!("expected the original preparation refusal");
+    };
+    let Some(InputPreparationStop::Native(
+        filament_contract_model::CheckedTraversalBudgetError::Exhausted {
+            denied,
+            paid,
+            locus,
+            ..
+        },
+    )) = stop.stop()
+    else {
+        panic!("expected a typed native first unpaid charge");
+    };
+    assert_eq!(locus.form, "selected-timed-model-input");
+    assert_eq!(paid.work, bound);
+    assert_eq!(denied.amount, 1);
+}
+
 fn unit(formula: &str) -> String {
     crate::timed_world::unit_text(
         crate::timed_world::PACKAGE,
@@ -19,6 +226,68 @@ fn unit(formula: &str) -> String {
             "{DENSE}temporal Claim using tt over (c: M::Call) clock \"model-time\" on origin {{ {formula} }}\n"
         ),
     )
+}
+
+#[test]
+fn an_unread_timed_model_cannot_route_an_untimed_subject() {
+    let ws = Workspace::new("package-time-lock-untimed-subject");
+    let untimed = crate::counter::PACKAGE;
+    let timed = crate::timed_world::PACKAGE;
+    let unit =
+        crate::timed_world::unit_text(timed, "", &format!("model N = \"{untimed}\";\n{DENSE}"));
+    ws.write("untimed.json", &crate::counter::document(false));
+    let mut models = crate::analyze_cli_support::request_members(None)["models"].clone();
+    models.as_array_mut().expect("models").push(json!({
+        "format": "semantic-ir/2.0.0",
+        "source": {"file": "untimed.json", "authority": "test", "identity": "untimed-counter",
+            "document": "UntimedCounter", "formal_revision": 1}
+    }));
+    let selection = |claim| json!({"claim": claim, "temporal": {"item_kind": "time-lock-freedom"}});
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &crate::timed_world::document(&["x"], &[]),
+        &[crate::analyze_cli_support::counter_snapshot(&[("c", 0)])],
+        json!({"models": models, "items": [selection(untimed), selection(timed)]}),
+    );
+    let source = analyze(&source_path);
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (mut members, _) = package_selection_named(&ws, &request["request"], "analyze-unit");
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove the authored unit");
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+        .expect("remove handoff sources");
+    let package_run = |members: &Value| {
+        analyze(
+            &ws.write(
+                "package-analyze.json",
+                json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        )
+    };
+    let package = package_run(&members);
+    assert_eq!(source.exit, 20, "{}", source.document());
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(package.document()["items"], source.document()["items"]);
+    for index in 0..2 {
+        let item = package.item(index);
+        assert_eq!(
+            item["record"]["diagnostic"]["cause"], "inapplicable-kind",
+            "{item}"
+        );
+        assert!(item["request"].is_null(), "{item}");
+    }
+
+    members["items"] = json!([selection("N")]);
+    let alias = package_run(&members).item(0);
+    assert_eq!(
+        alias["record"]["diagnostic"]["cause"], "model-alias",
+        "{alias}"
+    );
+    assert!(alias["request"].is_null(), "{alias}");
 }
 
 #[trace("FR-234-AC-1", "FR-940-AC-6", "FR-245-AC-1", "FR-1051-AC-4")]
