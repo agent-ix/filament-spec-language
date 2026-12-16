@@ -15,6 +15,7 @@ use filament_checked::CheckedNode;
 use filament_exact::{ArithmeticOperator, OrderingOperator, Rational, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_replay::{ExpansionGap, TermLocus};
+#[cfg(test)]
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
 
@@ -205,6 +206,7 @@ impl<'a> Source<'a> {
             ..at
         }
     }
+    #[cfg(test)]
     pub(super) fn new(graph: &'a SourceCheckedGraph) -> Self {
         Self::with_functions(Some(graph.checked().functions()))
     }
