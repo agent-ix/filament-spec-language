@@ -671,18 +671,18 @@ fn package_hybrid_rejects_calls_in_every_selected_slot_before_dispatch() {
     );
     let base = braking(&claim("Bounded", "always holds(h.v < 30)"));
     for (slot, text) in [
-        ("initial", base.replace("mode Moving invariant", "initial { mode Moving when { kept(v) >= 0 }; } mode Moving invariant")),
-        ("invariant", base.replacen("v >= 0", "kept(v) >= 0", 1)),
-        ("rate", base.replacen("a' = 0;", "a' = if a >= 1 then 0 else kept(v);", 1)),
-        ("guard", base.replace("when { v = 0 }", "when { v = 0 or kept(v) = 0 }")),
-        ("reset", base.replace("reset { v = 0 }", "reset { v = kept(v) }")),
-        ("activation", braking(&each("kept(q.v) > 0", "q.v"))),
-        ("capture", braking(&each("q.v > 0", "kept(q.v)"))),
-        ("holds", braking(&claim("Bounded", "always holds(h.v < 30 or kept(h.v) = 0)"))),
+        ("initial", base.replace("mode Moving invariant", "initial { mode Moving when { v >= 0 and accepts() }; } mode Moving invariant")),
+        ("invariant", base.replacen("v >= 0", "v >= 0 and accepts()", 1)),
+        ("rate", base.replacen("a' = 0;", "a' = if a >= 1 then 0 else kept();", 1)),
+        ("guard", base.replace("when { v = 0 }", "when { v = 0 or accepts() }")),
+        ("reset", base.replace("reset { v = 0 }", "reset { v = kept() }")),
+        ("activation", braking(&each("q.v > 0 and accepts()", "q.v"))),
+        ("capture", braking(&each("q.v > 0", "kept()"))),
+        ("holds", braking(&claim("Bounded", "always holds(h.v < 30 or accepts())"))),
     ] {
         let unit = format!(
-            "{}\nfunction kept using vals(x: Rational[-100, 100; 1, 1]): \
-             Rational[-100, 100; 1, 1] pure {{ x }}\n",
+            "{}\nfunction kept using vals(): Rational[0, 0; 1, 1] pure {{ rational(0, 1) }}\n\
+             function accepts using vals(): Boolean pure {{ true }}\n",
             text.replace("profile p =", "profile vals = \"filament.value.complete/v1\";\nprofile p ="),
         );
         let seen = Mutex::new(Vec::new());
