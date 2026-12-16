@@ -110,8 +110,11 @@ fn timed_policy_regions_and_actual_captures_agree_between_source_and_package() {
             "1",
         ),
     ] {
-        let (directory, unit, models, synthesis) =
+        let (directory, unit, models, mut synthesis) =
             timed_plan_request(GO_MODEL, formula, activation, instances);
+        if instances > 1 {
+            synthesis["accounting"] = json!({"work_units": 100_000_000_u64});
+        }
         let from_source = run(
             directory.path(),
             json!({
@@ -326,19 +329,21 @@ fn a_strict_package_plan_keeps_the_original_operation_identity_refusal() {
     assert_eq!(control["synthesis"]["plan"]["steps"][0]["operation"], operation);
 
     let path = directory.path().join("request.json");
-    let limits = std::collections::BTreeMap::from([(Setting::IdentityInputBytes, 512)]);
+    // This snapshot admits its initial key at 528 bytes. The original
+    // operation text exceeds 600 bytes before its invocation is built.
+    let limits = std::collections::BTreeMap::from([(Setting::IdentityInputBytes, 600)]);
     let denial = run(&RunRequest {
         overrides: RequestOverrides { limits: Some(&limits), ..RequestOverrides::default() },
         ..RunRequest::new(&path, &crate::negotiation::Fr290)
-    }).err().expect("the original operation identity must exceed 512 bytes");
+    }).err().expect("the original operation identity must exceed 600 bytes");
     let legacy = denial.value().unwrap();
     assert_eq!(legacy["code"], "stage_limit_exceeded", "{legacy}");
     assert_eq!(legacy["cause"], "input-bytes-exceeded", "{legacy}");
     let original = &legacy["details"];
     assert_eq!(original["setting"], "identity.input_bytes", "{legacy}");
-    assert_eq!(original["bound"], "512", "{legacy}");
+    assert_eq!(original["bound"], "600", "{legacy}");
     assert_eq!(original["site"], json!({"type":"operation"}), "{legacy}");
-    assert!(original["actual"].as_str().unwrap().parse::<u64>().unwrap() > 512, "{legacy}");
+    assert!(original["actual"].as_str().unwrap().parse::<u64>().unwrap() > 600, "{legacy}");
     let bytes = fsl_command::outcome_format::outcome_document_bytes(&denial.outcome_document()).unwrap();
     let outcome: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(outcome["diagnostics"][0]["details"], *original, "{outcome}");
