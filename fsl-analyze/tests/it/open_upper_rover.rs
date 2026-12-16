@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Dense liveness under the two Rover deadlines, through both analyze routes.
+
+use fsl_foundation::Setting;
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+use crate::analyze_cli_support::{
+    analyze, analyze_under, label, package_selection, request_members, Workspace,
+};
+
+const SOURCE: &str = r#"
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile t = "filament.temporal.timed/v1";
+model Rover = "test/timed";
+dimension Time;
+unit s : Time = rational(1, 1);
+unit ms : Time = rational(1, 1000) * s;
+time Rover dense unit ms;
+
+pre BrakeWhenDegraded using v on Rover::Rover::brake {
+    self.phase = 0 and self.x >= 50 ms
+}
+post BrakeEntersSafeStop using v on Rover::Rover::brake {
+    self.phase = 1 and self.x = 0 ms
+}
+time invariant DegradedBrakesBy100ms when { self.phase = 0 } { self.x <= 100 ms }
+
+pre HaltInSafeStop using v on Rover::Rover::halt {
+    self.phase = 1 and not self.stopped and self.x >= 50 ms
+}
+post HaltStops using v on Rover::Rover::halt { self.stopped }
+time invariant SafeStopHaltsBy100ms when { self.phase = 1 and not self.stopped } { self.x <= 100 ms }
+
+temporal StopsAfter200ms using t over (r: Rover::Rover) clock "model-time" on origin {
+    eventually[200 ms, *] holds(r.stopped)
+}
+temporal MovesAfter200ms using t over (r: Rover::Rover) clock "model-time" on origin {
+    eventually[200 ms, *] holds(not r.stopped)
+}
+temporal StopsWithin200ms using t over (r: Rover::Rover) clock "model-time" on origin {
+    eventually[0 ms, 200 ms] holds(r.stopped)
+}
+"#;
+
+fn rover(ws: &Workspace) {
+    let model = crate::timed_world::document(
+        &["x"],
+        &[("brake", &["phase", "x"]), ("halt", &["retried"])],
+    );
+    let model = String::from_utf8(model)
+        .expect("the timed model is UTF-8 JSON")
+        .replace("Call", "Rover")
+        .replace("retried", "stopped");
+    ws.write("model.json", model.as_bytes());
+    ws.write("program.fsl", SOURCE.as_bytes());
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "ix://test/timed/rover-start"},
+        "model": {"identity": "test/timed"},
+        "observation": "current",
+        "anchor": {"kind": "initialization", "name": "rover-start"},
+        "populations": [{
+            "population": "ix://test/timed/calls", "complete": true,
+            "objects": [{"key": "r1", "type": "ix://test/timed/Rover", "fields": {
+                "phase": {"integer": "0"}, "stopped": {"boolean": false},
+                "inflight": {"boolean": false}, "late": {"boolean": false}
+            }}]
+        }]
+    });
+    ws.write("start.json", snapshot.to_string().as_bytes());
+}
+
+fn request(ws: &Workspace, body: Value) -> std::path::PathBuf {
+    let document = json!({"format": "native-analyze/1", "request": body});
+    ws.write("analyze.json", document.to_string().as_bytes())
+}
+
+/// Each operation lasts 50 to 100 ms, then the stopped state stutters
+/// indefinitely. Every time-divergent run has stopped by 200 ms, and no
+/// position at or after 200 ms witnesses motion.
+#[trace("FR-1034-AC-3", "FR-943-AC-1", "FR-237-AC-1")]
+#[test]
+fn the_open_upper_rover_claims_decide_from_source_and_package() {
+    let ws = Workspace::new("open-upper-rover");
+    rover(&ws);
+    let source = request_members(Some(json!([
+        {"claim": "StopsAfter200ms", "temporal": {"limits": {"max_states": 256}}},
+        {"claim": "MovesAfter200ms", "temporal": {"limits": {"max_states": 256}}},
+        {"claim": "StopsWithin200ms"}
+    ])));
+    let (package, _) = package_selection(&ws, &source);
+    for (route, selection) in [("source", source), ("package", package)] {
+        let run = analyze(&request(&ws, selection));
+        assert_eq!(label(&run.item(0)), "proved", "{route}: {}", run.document());
+        assert_eq!(
+            label(&run.item(1)),
+            "refuted",
+            "{route}: {}",
+            run.document()
+        );
+        assert_eq!(run.item(1)["replay"]["reproduced"], true, "{route}");
+        assert_eq!(label(&run.item(2)), "proved", "{route}: {}", run.document());
+    }
+}
+
+/// The refutable item has no certificate to check. A work stop here
+/// therefore exercises the producer's meter.
+#[trace("FR-239-AC-9")]
+#[test]
+fn an_explicit_work_bound_stops_the_open_upper_rover_producer() {
+    let ws = Workspace::new("open-upper-rover-work");
+    rover(&ws);
+    let source = request_members(Some(json!([{
+        "claim": "MovesAfter200ms",
+        "temporal": {"limits": {"max_check_work": 4}}
+    }])));
+    let (mut package, _) = package_selection(&ws, &source);
+    package["items"][0]["temporal"]["limits"]
+        .as_object_mut()
+        .expect("limits")
+        .remove("max_check_work");
+    let source = analyze(&request(&ws, source));
+    let package = analyze_under(
+        &request(&ws, package),
+        &[(Setting::ZoneCheckMaxCheckWork, 4)],
+    );
+    for run in [source, package] {
+        let item = run.item(0);
+        assert_eq!(run.exit, 22, "{}", run.document());
+        assert_eq!(label(&item), "incomplete", "{item}");
+        let cause = &item["record"]["cause"];
+        assert_eq!(cause["kind"], "limit-reached", "{item}");
+        assert_eq!(cause["limit"], "max_check_work", "{item}");
+        assert_eq!(cause["setting"], "zone_check.max_check_work", "{item}");
+        assert_eq!(cause["value"], 4, "{item}");
+        assert!(item.get("replay").is_none(), "{item}");
+    }
+}
+
+/// An older dense product used one model-time unit for the observer.
+/// Its certificate still checks under the same rule that accepts 200 ms.
+#[trace("FR-245-AC-2", "FR-1034-AC-3")]
+#[test]
+fn the_checker_validates_the_observer_bound() {
+    use filament_exact::Integer;
+    use fsl_replay::{
+        CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRejection,
+        CertificateRule, ZoneCertificateVerdict,
+    };
+
+    let world = crate::zone_mitl::settles(4, "[0 ms, 3 ms]");
+    let certificate = crate::zone_search::proved(crate::zone_liveness::decide(&world));
+    assert_eq!(
+        certificate.lu_bounds.lower.last(),
+        Some(&Some(certificate.scale.clone()))
+    );
+    let check = |certificate| {
+        crate::zone_search::check(&world, certificate, CertificateCheckLimits::default())
+            .expect("the core checked the proof")
+    };
+    assert!(matches!(
+        check(&certificate),
+        ZoneCertificateVerdict::Accepted
+    ));
+    for bound in [None, Some(Integer::zero()), Some(Integer::from(-1_i64))] {
+        let mut bad = certificate.clone();
+        *bad.lu_bounds.lower.last_mut().expect("the observer") = bound;
+        assert!(matches!(
+            check(&bad),
+            ZoneCertificateVerdict::Rejected(CertificateRejection {
+                rule: CertificateRule::Malformed,
+                at: CertificateLocus::CertificateMember(CertificateMember::Bounds)
+            })
+        ));
+    }
+    let mut bad = certificate.clone();
+    *bad.lu_bounds.lower.last_mut().expect("the observer") =
+        Some(certificate.scale.add(&Integer::one()));
+    assert!(matches!(
+        check(&bad),
+        ZoneCertificateVerdict::Rejected(CertificateRejection {
+            rule: CertificateRule::Malformed,
+            at: CertificateLocus::CertificateMember(CertificateMember::Bounds)
+        })
+    ));
+}

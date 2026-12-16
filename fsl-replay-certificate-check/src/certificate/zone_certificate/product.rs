@@ -11,7 +11,7 @@
 //!   at or above each) and let time elapse within its cell; the claim
 //!   automaton reads the target's letter;
 //! - under a dense source, a delay into each next cell, and the reset of
-//!   the divergence clock `z` once it has reached 1;
+//!   the divergence clock `z` once it has reached its fixed positive bound;
 //! - an idle-tail stutter at a quiescent (dense) or terminal (tick) state,
 //!   after which the behaviour takes no step.
 //!
@@ -139,6 +139,16 @@ impl<O> Checker<'_, '_, O> {
     /// last, after the clock places and the automaton's clocks.
     pub(super) fn z_clock(&self) -> usize {
         self.dim() - 1
+    }
+
+    /// The scaled reset threshold of the dense liveness observer.
+    pub(super) fn divergence_bound(&self) -> Step<&Integer, O> {
+        self.certificate
+            .lu_bounds
+            .lower
+            .last()
+            .and_then(Option::as_ref)
+            .ok_or_else(|| fault(CheckerFault::ZoneShape))
     }
 
     /// The number of the claim automaton's clocks.
@@ -658,7 +668,7 @@ impl<O> Checker<'_, '_, O> {
         if dense {
             let z = self.z_clock();
             let mut reset = zone.clone();
-            reset.constrain(0, z, &self.certificate.scale.neg(), false)?;
+            reset.constrain(0, z, &self.divergence_bound()?.neg(), false)?;
             if !reset.is_empty() {
                 reset.reset(z, &Integer::zero())?;
                 if let Some(entered) = self.close(state, reset, &own)? {

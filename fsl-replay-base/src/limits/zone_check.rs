@@ -15,6 +15,8 @@ pub struct ZoneCheckLimits {
     pub max_automaton_states: u64,
     /// Bytes of stored zones.
     pub max_zone_bytes: u64,
+    /// An explicitly supplied work bound for the liveness product.
+    pub max_check_work: Option<u64>,
 }
 
 impl Default for ZoneCheckLimits {
@@ -26,6 +28,7 @@ impl Default for ZoneCheckLimits {
             max_symbolic_transitions: default(Setting::ZoneCheckMaxSymbolicTransitions),
             max_automaton_states: default(Setting::ZoneCheckMaxAutomatonStates),
             max_zone_bytes: default(Setting::ZoneCheckMaxZoneBytes),
+            max_check_work: None,
         }
     }
 }
@@ -46,7 +49,7 @@ impl ZoneCheckLimits {
 impl SettingLimits for ZoneCheckLimits {
     #[implements("FR-255-AC-3", "FR-255-AC-64")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
-        vec![
+        let mut bounds = vec![
             (
                 Setting::ZoneCheckMaxSymbolicStates,
                 self.max_symbolic_states,
@@ -60,7 +63,11 @@ impl SettingLimits for ZoneCheckLimits {
                 self.max_automaton_states,
             ),
             (Setting::ZoneCheckMaxZoneBytes, self.max_zone_bytes),
-        ]
+        ];
+        if let Some(work) = self.max_check_work {
+            bounds.push((Setting::ZoneCheckMaxCheckWork, work));
+        }
+        bounds
     }
 
     #[implements("FR-255-AC-3", "FR-255-AC-64", "FR-255-AC-65")]
@@ -70,6 +77,10 @@ impl SettingLimits for ZoneCheckLimits {
             Setting::ZoneCheckMaxSymbolicTransitions => &mut self.max_symbolic_transitions,
             Setting::ZoneCheckMaxAutomatonStates => &mut self.max_automaton_states,
             Setting::ZoneCheckMaxZoneBytes => &mut self.max_zone_bytes,
+            Setting::ZoneCheckMaxCheckWork => {
+                self.max_check_work = Some(bound);
+                return true;
+            }
             _ => return false,
         };
         *slot = bound;
@@ -95,6 +106,7 @@ mod tests {
                 max_symbolic_transitions: 16_777_216,
                 max_automaton_states: 1_048_576,
                 max_zone_bytes: 1_073_741_824,
+                max_check_work: None,
             }
         );
         assert_eq!(caller.zone_check, ZoneCheckLimits::default());

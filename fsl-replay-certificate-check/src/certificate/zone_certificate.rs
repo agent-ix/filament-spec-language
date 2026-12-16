@@ -2126,7 +2126,7 @@ impl<O> Checker<'_, '_, O> {
         if self.live.is_some() {
             // The liveness product's cells compare clocks with guard
             // constants from both sides, which the aLU simulation keeps
-            // only under `L = U = max(L, U)`; `z` is compared with 1.
+            // only under `L = U = max(L, U)`.
             for (low, high) in lower.iter_mut().zip(upper.iter_mut()) {
                 let most = low.clone().max(high.clone());
                 low.clone_from(&most);
@@ -2151,8 +2151,18 @@ impl<O> Checker<'_, '_, O> {
                 upper.push(Some(bound));
             }
             if self.timed.tick_period().is_none() {
-                lower.push(Some(certificate.scale.clone()));
-                upper.push(Some(certificate.scale.clone()));
+                // The auxiliary clock's lower bound specifies its reset
+                // guard. Any fixed positive threshold detects divergence.
+                // Require at least one model-time unit, also used by
+                // certificates whose observer resets at one unit.
+                let Ok(bound) = self.divergence_bound() else {
+                    return malformed(CertificateMember::Bounds);
+                };
+                if bound < &certificate.scale {
+                    return malformed(CertificateMember::Bounds);
+                }
+                lower.push(Some(bound.clone()));
+                upper.push(Some(bound.clone()));
             }
         }
         let at_least = |listed: &[Option<Integer>], computed: &[Option<Integer>]| {
@@ -4625,7 +4635,7 @@ impl<O> Checker<'_, '_, O> {
                 }
                 (None, Some(SilentMove::Diverge)) => {
                     let z = self.z_clock();
-                    next.constrain(0, z, &self.certificate.scale.neg(), false)?;
+                    next.constrain(0, z, &self.divergence_bound()?.neg(), false)?;
                     if !next.is_empty() {
                         next.reset(z, &Integer::zero())?;
                     }
@@ -4713,7 +4723,7 @@ impl<O> Checker<'_, '_, O> {
                 let z = self.z_clock();
                 zone.constrain(z, 0, &Integer::zero(), false)?;
                 zone.free(z)?;
-                zone.constrain(0, z, &self.certificate.scale.neg(), false)?;
+                zone.constrain(0, z, &self.divergence_bound()?.neg(), false)?;
             }
             Some(SilentMove::Dies { .. }) | None => {}
         }
@@ -4808,7 +4818,7 @@ impl<O> Checker<'_, '_, O> {
         if cycle.is_empty() || node != at {
             return Ok(false);
         }
-        // The divergence clock resets only once a unit has passed.
+        // Each divergence reset requires the fixed positive delay.
         if cycle
             .iter()
             .any(|&index| self.certificate.edges[index].silent == Some(SilentMove::Diverge))

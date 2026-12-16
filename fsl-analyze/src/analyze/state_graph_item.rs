@@ -1084,6 +1084,9 @@ fn stopped(refusal: ZoneCheckRefusal, read: &Run<'_, '_>, cancel: &Cancel) -> En
                 ZoneCheckLimit::MaxZoneBytes(value) => {
                     (fsl_replay::ModelCheckLimit::ZoneMaxZoneBytes, value)
                 }
+                ZoneCheckLimit::MaxCheckWork(value) => {
+                    (fsl_replay::ModelCheckLimit::ZoneMaxCheckWork, value)
+                }
                 ZoneCheckLimit::MaxClocks(value) => (fsl_replay::ModelCheckLimit::MaxClocks, value),
             };
             incomplete(fsl_replay::IncompleteCause::LimitReached {

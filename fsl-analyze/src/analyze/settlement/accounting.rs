@@ -295,6 +295,9 @@ pub(crate) fn zone_limits(
     ] {
         accounting.set_limit(name, value)?;
     }
+    if let Some(work) = limits.max_check_work {
+        accounting.set_limit("max_check_work", work)?;
+    }
     Ok(())
 }
 
