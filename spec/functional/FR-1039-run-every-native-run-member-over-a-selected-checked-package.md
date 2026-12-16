@@ -165,6 +165,11 @@ request echo carrying `package` where a source request carries `program`.
   cause `missing-file`, naming `/request/package/equality`, exit 20, and
   write no member outcome (the bytes-only `Equality(Missing)` refusal,
   FR-533). A package with no equality application runs from `{file}` alone.
+- When a state-model synthesis needs identity rows to rebuild an enumeration
+  or variant and the file selection supplies no such rows, the run SHALL
+  refuse at stage `request` with `invalid_package`/`missing-file`, exit 20,
+  at `/request/package`. The message names `identities.json` and directs the
+  caller to select the checked handoff with `package.directory`.
 - A `clause` member over a package SHALL run a `clause`, a state-clause
   selection with a snapshot path (`ClauseWithPath`), a
   `function` claim and a temporal clause over a trace of record samples exactly as
@@ -469,6 +474,7 @@ reader refusal in the table.
 | FR-1039-AC-20 | A `model_based_test` and a `verification_plan` run over a package write the outcome the source route writes through FR-752's sole tester and FR-753's sole coordinator. Matching tested records, a reproducible refuting trace and its shrink evidence, a multi-step plan, missing required inputs and exhausted bounds retain their claim, evidence, categories and original indices on both routes. A plan document naming another package refuses before dispatch. Neither member returns an unimplemented package-core barrier; unavailable facts keep their explicit exclusions and member-specific typed outcomes, including AC-22's unavailable domain declaration. | Test |
 | FR-1039-AC-21 | An `items` request over a package whose selections hold a `value_invariants` selection writes the items document the source route writes. Where the package cannot decide it, the request refuses as "Members a package cannot decide" states, with reason `value-invariants-type-invariant-rows`; the same request over the program source runs and writes its items document. | Test (TC-3019) |
 | FR-1039-AC-22 | A checked source importing `lib`'s Boolean callable `Nonneg`, declaring transparent alias `Counts = Int[0,3]` and a `model_based_test` plan step over `Counts`, resolves that alias and runs the original imported claim on the source route. Its emitted handoff and plan, with both program and library source removed, admit the package and then refuse at stage `request`, `unknown_required_feature`/`unsupported-feature`, exit 21, at `/request/verification_plan/document/nodes/0/domain/node`, with reason `domain-declaration-not-retained`, the actual domain package and name, no member outcome, no negotiated or dispatched step and no generated case. Changing only the selected plan's domain to the retained `M::Counter` declaration runs the same imported claim and gives the source route's record and evidence; this positive is distinct from the alias exclusion. An arbitrary absent local domain name in the admitted source package receives the same truthful absence refusal and is never accepted as an alias; an unknown package and a forged model-node key still refuse invalid-reference, exit 20, before dispatch. A malformed checked package selected by the alias plan keeps its strict-reader refusal, exit 20, before this exclusion. A direct tester request gains no domain field and keeps the existing closed request schema. | Test |
+| FR-1039-AC-23 | Run `Reach`, a one-step synthesis for `Machine`, over a checked unit that declares enum `Mode`. The `{file, equality}` selection refuses `invalid_package`/`missing-file` at `/request/package`, stage `request`, exit 20. Its diagnostic names `identities.json` and `package.directory`, and it emits no synthesis outcome. Selecting the same compiled handoff directory yields a certified one-step plan, exit 0. | Test (TC-3019) |
 
 ## Dependencies
 

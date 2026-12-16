@@ -14,6 +14,8 @@ relationships:
 
 ## Description
 
+The package-plan identity witness case covers FR-1039-AC-23.
+
 Verify that a package-only `native-run/1` request runs from the package's
 own records, never discovers or compiles source, and refuses a package that
 cannot run with the code and locus stated. Explicit caller-selected rendering
@@ -30,6 +32,12 @@ FR-100-AC-23 and FR-026-AC-8.
    `equality` file; run it from the package file alone, with the
    `equality.json` of another unit that holds an equality application, and as `{directory, equality}`; send a `clause`
    member over the package file.
+   For FR-1039-AC-23, also compile the `Reach` fixture in
+   `package_run_route::timed_planning::a_package_plan_with_no_identity_witness_names_the_handoff`.
+   It declares `Mode` and starts machine `a` at `done = false`, with a single
+   `go` operation and a plan length of one. Remove the program source.
+   Run `Reach` with `initial.json` over the same package first as
+   `{file, equality}`, then as the full handoff `{directory}`.
 3. Send a missing file, a v1 document, a package with an unknown member, no
    `models` entry for a spine-model package, and a spine `models` entry for
    the value package.
@@ -142,6 +150,10 @@ underscore spellings are unchanged; no `details.diagnostic` wrapper is added.
   `{directory, equality}` refuses `invalid-request` naming
   `package.equality`; the `clause` member refuses `invalid-request` with
   `requires` `directory`.
+  For `Reach`, the file selection refuses `invalid_package`/`missing-file`,
+  exit 20, at `/request/package` and names `identities.json` and
+  `package.directory`, with no synthesis outcome. The directory selection
+  gives a certified one-step plan, exit 0.
 - Step 3: each refusal at stage `request`, exit 20, at its row's locus; the
   v1 document refuses `unknown_wire`/`unsupported-wire` at
   `/request/package/contract_version`.
