@@ -110,7 +110,8 @@ impl StateModelAssembly for StateModel {
             owner
                 .charge_reference_work(
                     NormalizationChargePoint::NormalizeDeclaration,
-                    u64::try_from(dense_declaration_count(view)).unwrap_or(u64::MAX),
+                    u64::try_from(dense_declaration_count(view)).unwrap_or(u64::MAX)
+                        .saturating_add(original_union_key_work(&types)),
                 )
                 .map_err(|incomplete| {
                     StateObjectTypesFailure::Admission(AdmissionFailure::Refused(Box::new(
@@ -178,7 +179,8 @@ impl StateModelAssembly for StateModel {
             owner
                 .charge_reference_work(
                     NormalizationChargePoint::NormalizeDeclaration,
-                    u64::try_from(declarations).unwrap_or(u64::MAX),
+                    u64::try_from(declarations).unwrap_or(u64::MAX)
+                        .saturating_add(original_union_key_work(&types)),
                 )
                 .map_err(|incomplete| {
                     StateObjectTypesFailure::Admission(AdmissionFailure::Refused(Box::new(
@@ -337,4 +339,27 @@ fn dense_declaration_count(view: &crate::model::normalize::EffectiveView) -> usi
             _ => false,
         })
         .count()
+}
+
+#[implements("FR-940-AC-67", "FR-1012-AC-20")]
+fn original_union_key_work(types: &TypeEnvironment) -> u64 {
+    use filament_semantic_value::declaration::CompositeShape;
+
+    types.composites().fold(0, |mut work, declaration| {
+        let CompositeShape::Union(members) = declaration.shape() else {
+            return work;
+        };
+        let Some(first) = members.first().and_then(|member| member.member()) else {
+            return work;
+        };
+        if first.declaration() == &declaration.key() {
+            return work;
+        }
+        work = work.saturating_add(1);
+        for member in members {
+            work = work.saturating_add(1)
+                .saturating_add(u64::try_from(member.positions().len()).unwrap_or(u64::MAX));
+        }
+        work
+    })
 }

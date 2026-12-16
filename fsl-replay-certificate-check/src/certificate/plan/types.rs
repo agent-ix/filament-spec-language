@@ -191,6 +191,11 @@ impl PlanStep {
         &self.delay
     }
 
+    pub(crate) fn with_delay(mut self, delay: Rational) -> Self {
+        self.delay = delay;
+        self
+    }
+
     /// Retain the values supplied by the native runtime's Completed event.
     /// The runtime constructs the transition from these same admitted values.
     pub(crate) fn from_native(
@@ -329,6 +334,26 @@ impl PlanView<'_> {
 /// Why an evaluation the search or the checker asked for stopped it.
 #[derive(Debug)]
 pub(crate) enum RuleStop {
+    /// The original temporal refusal, without string projection or cancellation.
+    Temporal(fsl_eval::temporal::TemporalRefusal),
+    /// The original native atom refusal, without reducing it to policy false.
+    NativeEvaluation(Box<fsl_eval::simulation::model::ClauseOutcome>),
+    /// Original checked call or consuming-use preparation, kept whole.
+    NativeUse(fsl_eval::value::TemporalUseFailure),
+    /// Original native numeric capacity/allocation failure, retained whole.
+    NativeCopy(filament_exact::IdentityCopyError<std::convert::Infallible>),
+    /// Original model-policy operation failure not reduced to cancellation.
+    NativePolicy(fsl_eval::automaton::PolicyStateError),
+    /// Original native timed predicate or move stop, retained whole.
+    NativeTimed(fsl_eval::simulation::model::TimedStop),
+    /// The original refusal of native clause bindings.
+    Letters(fsl_eval::simulation::model::LettersRefusal),
+    /// A native temporal settlement that supplies no Boolean policy decision.
+    TemporalOutcome(fsl_eval::temporal::TemporalOutcome),
+    /// An original family cause already retained by its native shared owner.
+    SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    /// The original independent evaluator contract fault.
+    Fault(filament_semantic_value::catalog::InternalFault),
     /// The original native model constructor stopped before a state existed.
     NativeConstruction(ExpansionStop),
     /// The evaluation meter denied a charge (`accounting.<counter>`).
@@ -347,6 +372,69 @@ pub(crate) enum RuleStop {
     Cancelled(CancelCause),
     /// A semantic family stopped independently of the meter.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+}
+
+impl From<fsl_eval::temporal::TemporalRefusal> for RuleStop {
+    #[implements("FR-1012-AC-19")]
+    fn from(original: fsl_eval::temporal::TemporalRefusal) -> Self {
+        Self::Temporal(original)
+    }
+}
+impl From<fsl_eval::value::TemporalUseFailure> for RuleStop {
+    #[implements("FR-1012-AC-19")]
+    fn from(original: fsl_eval::value::TemporalUseFailure) -> Self {
+        Self::NativeUse(original)
+    }
+}
+
+impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
+    fn from(original: fsl_eval::model_subject::AtomStop) -> Self {
+        use fsl_eval::model_subject::AtomStop;
+        match original {
+            AtomStop::Encoding(original) => {
+                Self::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original))
+            }
+            AtomStop::Incomplete(original) => {
+                Self::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original))
+            }
+            AtomStop::FamilyIncomplete(original) => Self::FamilyIncomplete(original),
+            AtomStop::Refused(original) => Self::NativeEvaluation(original),
+            AtomStop::Unobservable(original) => Self::NativeConstruction(original),
+            AtomStop::Fault(original) => Self::Fault(original),
+        }
+    }
+}
+
+impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
+    fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
+        Self::NativePolicy(original)
+    }
+}
+
+impl From<fsl_eval::automaton::AutomatonError> for RuleStop {
+    fn from(original: fsl_eval::automaton::AutomatonError) -> Self {
+        match original {
+            fsl_eval::automaton::AutomatonError::Cancelled(cause) => Self::Cancelled(cause),
+            other => Self::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(other)),
+        }
+    }
+}
+
+impl From<fsl_eval::temporal::TemporalOutcome> for RuleStop {
+    fn from(original: fsl_eval::temporal::TemporalOutcome) -> Self {
+        Self::TemporalOutcome(original)
+    }
+}
+
+impl From<fsl_eval::simulation::model::PlanRegionFailure> for RuleStop {
+    fn from(original: fsl_eval::simulation::model::PlanRegionFailure) -> Self {
+        use fsl_eval::simulation::model::PlanRegionFailure;
+        match original {
+            PlanRegionFailure::Automaton(original) => original.into(),
+            PlanRegionFailure::Accounting(original) => original.into(),
+            PlanRegionFailure::Native(original) => Self::NativeTimed(original),
+        }
+    }
 }
 
 /// A semantic-incomplete cause retained in the producer's original
@@ -408,6 +496,28 @@ pub(crate) trait PlanRules {
     /// arguments in their canonical value order.
     type StepKey: Ord + Clone;
 
+    /// Lend the checker-owned dense timed subject.
+    fn dense_timed_system(&self) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
+        None
+    }
+    /// Re-read the checker's own comparisons over the complete timed word.
+    fn timed_goal_bounds(&self) -> Result<Vec<(bool, Rational)>, RuleStop> {
+        Ok(Vec::new())
+    }
+    /// Whether the original objective minimizes dense elapsed time.
+    fn minimizes_elapsed(&self) -> bool {
+        false
+    }
+    /// Read the authored objective at the checker's own exact elapsed endpoint.
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-3")]
+    fn objective_at_elapsed(
+        &mut self,
+        _plan: &PlanView<'_>,
+        elapsed: &Rational,
+    ) -> Result<Rational, RuleStop> {
+        Ok(elapsed.clone())
+    }
+
     /// The objective's direction.
     fn direction(&self) -> Direction;
 
@@ -436,6 +546,13 @@ pub(crate) trait PlanRules {
     /// The admitted native operation order when this rule uses the gated
     /// source cursor. Other model integrations retain their native interface.
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
+        None
+    }
+
+    /// Read the checker's own admitted timed guards to defer to native zones.
+    fn native_timed_guards(
+        &self,
+    ) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>> {
         None
     }
 
@@ -484,20 +601,35 @@ pub(crate) trait PlanRules {
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop>;
 
-    /// Policy `policy`'s monitor after reading `state` from `monitor`.
+    /// The increment from the original prepared step, on this policy's clock.
+    /// Model-step policies do not read time; timed rules override tick handling.
     ///
     /// # Errors
-    /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
+    /// The original time-source selection, accounting or cancellation stop.
+    #[implements("FSpec-FR-808-AC-1")]
+    fn policy_elapsed<'step>(
+        &mut self,
+        _policy: usize,
+        step: &'step PlanStep,
+    ) -> Result<std::borrow::Cow<'step, Rational>, RuleStop> {
+        Ok(std::borrow::Cow::Borrowed(step.delay()))
+    }
+
+    /// Policy `policy`'s monitor after the actual elapsed increment and state.
+    ///
+    /// # Errors
+    /// The original native evaluation, accounting or cancellation stop.
     fn policy_advance(
         &mut self,
         policy: usize,
         monitor: &[u8],
+        elapsed: &Rational,
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop>;
 
     /// Whether policy `policy` holds on a completed plan whose monitor is
-    /// `monitor` after its last state `last`, read with the terminal
-    /// stutter of `last` (FSpec FR-803).
+    /// `monitor`, using the original plan steps and the actual outcome's last
+    /// state `last`, read with its terminal stutter (FSpec FR-803).
     ///
     /// # Errors
     /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
@@ -505,6 +637,7 @@ pub(crate) trait PlanRules {
         &mut self,
         policy: usize,
         monitor: &[u8],
+        plan: &PlanView<'_>,
         last: &ModelSimState,
     ) -> Result<bool, RuleStop>;
 

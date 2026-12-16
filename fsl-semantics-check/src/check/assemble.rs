@@ -4399,6 +4399,10 @@ fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeSh
         })
 }
 
+mod union_environment;
+pub use union_environment::admit_with_original_union_keys;
+use union_environment::readmit_package_environment;
+
 #[implements("FR-056-AC-43", "FR-940-AC-29", "FR-940-AC-67", "FR-940-AC-78")]
 pub(crate) fn dense_model_data_environment(
     view: &crate::model::normalize::EffectiveView,
@@ -4472,14 +4476,7 @@ pub(crate) fn dense_model_data_environment(
         .chain(objects.values().map(|declaration| declaration.name()))
         .map(|name| (name.to_owned(), span))
         .collect();
-    admit_types(
-        composites.into_values().collect(),
-        &objects.into_values().collect::<Vec<_>>(),
-        &spans,
-        limits,
-        cancel,
-    )
-    .map(|admitted| admitted.types.with_units(existing.units().clone()))
+    readmit_package_environment(composites, objects, &spans, limits, cancel, existing)
 }
 
 /// `existing` extended with the selected native object data types of the
@@ -4572,14 +4569,7 @@ pub(crate) fn state_object_environment(
         .chain(objects.values().map(|declaration| declaration.name()))
         .map(|name| (name.to_owned(), span))
         .collect();
-    admit_types(
-        composites.into_values().collect(),
-        &objects.into_values().collect::<Vec<_>>(),
-        &spans,
-        limits,
-        cancel,
-    )
-    .map(|admitted| admitted.types.with_units(existing.units().clone()))
+    readmit_package_environment(composites, objects, &spans, limits, cancel, existing)
 }
 
 /// The type environment the unit's clauses are typed against, with the staged

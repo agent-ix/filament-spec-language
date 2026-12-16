@@ -127,6 +127,7 @@ pub use window::{
 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::Meter;
+use ix_trace_rs::implements;
 
 /// Evaluate `clause` on `trace` under the clause's profile (FR-327 for a
 /// closed trace, FR-328 for a prefix, FR-329 for a lasso).
@@ -143,6 +144,45 @@ pub fn evaluate<L: TemporalLetters>(
     engine::run(
         engine::Subject::of_clause(clause),
         trace,
+        engine::Goal::Clause,
+        letters,
+        meter,
+    )
+}
+
+/// Evaluate a completed operation plan with its final state repeated forever.
+/// Event-position plans have no closed finite boundary: their stutter steps
+/// count like the represented steps. The original clause remains unchanged.
+///
+/// # Errors
+/// [`TemporalRefusal`] for an empty plan behaviour or an unsupported profile.
+#[implements("FR-1012-AC-15")]
+pub(crate) fn evaluate_plan_stutter<L: TemporalLetters>(
+    clause: &CheckedTemporalClause,
+    len: u64,
+    letters: &mut L,
+    meter: &mut Meter,
+) -> Result<TemporalOutcome, TemporalRefusal> {
+    use filament_checked::model::temporal::TemporalProfile;
+
+    if len == 0 {
+        return Err(TemporalRefusal::EmptyTrace);
+    }
+    let profile = match clause.profile() {
+        TemporalProfile::EventPositionFalseExtension | TemporalProfile::InfiniteTrace => {
+            TemporalProfile::InfiniteTrace
+        }
+        profile => return Err(TemporalRefusal::ProfileNotEvaluated { profile }),
+    };
+    engine::run(
+        engine::Subject {
+            profile,
+            ..engine::Subject::of_clause(clause)
+        },
+        TemporalTrace::Lasso {
+            prefix: len - 1,
+            loop_len: 1,
+        },
         engine::Goal::Clause,
         letters,
         meter,

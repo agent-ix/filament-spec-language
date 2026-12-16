@@ -3,11 +3,16 @@
 
 use crate::certificate::subject::vocabulary::CheckedSubject;
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
+use filament_contract_model::CheckedNodeId;
 use filament_exact::{Cancel, CancelCause, Rational};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{plan_ledger::PlanLedger, ClauseOutcome, SharedClauseOutcome};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::Budget;
+use fsl_package_base::CheckedPackage;
+use fsl_package_read::BarePackage;
 use fsl_semantics::check::CheckedSynthesis;
+use ix_trace_rs::implements;
 
 use crate::plan_certificate_transport::PlanCertificateTransport;
 
@@ -45,6 +50,26 @@ pub enum PlanCertificateOutcome {
 /// The native failures encountered while independently re-deriving a plan.
 #[derive(Debug)]
 pub enum PlanCertificateCheckFailure {
+    /// An original package read or selected occurrence could not admit.
+    PackageInput(Box<fsl_eval::simulation::model::PendingPackageForm>),
+    /// An actual policy clause could not be selected or prepared.
+    PackagePolicy(Box<fsl_eval::simulation::model::PendingClauseForm>),
+    /// The original independent temporal refusal.
+    Temporal(fsl_eval::temporal::TemporalRefusal),
+    /// The original independent checked call or consuming-use preparation.
+    NativeUse(fsl_eval::value::TemporalUseFailure),
+    /// Original native numeric capacity/allocation failure, retained whole.
+    NativeCopy(filament_exact::IdentityCopyError<std::convert::Infallible>),
+    /// Original model-policy operation failure not reduced to cancellation.
+    NativePolicy(fsl_eval::automaton::PolicyStateError),
+    /// Original native timed predicate or move stop, retained whole.
+    NativeTimed(fsl_eval::simulation::model::TimedStop),
+    /// The original independent native clause binding refusal.
+    Letters(fsl_eval::simulation::model::LettersRefusal),
+    /// The original independent temporal settlement without a policy truth.
+    TemporalOutcome(fsl_eval::temporal::TemporalOutcome),
+    /// The original independent evaluator contract fault.
+    Fault(filament_semantic_value::catalog::InternalFault),
     /// The model system could not expand the requested native state.
     Expansion(ExpansionStop),
     /// A native clause failed during model transition derivation.
@@ -87,6 +112,10 @@ pub enum PlanCertificateCheckStop {
     },
     /// A semantic family could not complete the requested evaluation.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    /// The original family cause retained in its native shared storage.
+    SharedFamilySemanticIncomplete(
+        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+    ),
     /// The original native clause outcome retaining its source authority.
     RetainedFamilySemanticIncomplete(SharedClauseOutcome),
 }
@@ -107,12 +136,10 @@ pub enum PlanCertificateCheckStop {
 pub struct PlanCertificateCheckRequest<'a> {
     /// Checked package, model documents, universes and run limits for independent admission.
     pub subject: &'a CheckedSubject<'a>,
-    /// The checked synthesis declaration whose certificate is being verified.
-    pub synthesis: &'a CheckedSynthesis,
+    /// The selected original declaration and original policy identities.
+    pub selection: &'a PlanCertificateSelection<'a>,
     /// The active evaluation allowance, including the work spent in search.
     pub ledger: PlanLedger,
-    /// The checked policy clauses, in the request's order.
-    pub policies: Vec<&'a TemporalClauseNode>,
     /// The data-only certificate supplied as evidence to the checker.
     pub transport: PlanCertificateTransport,
     /// Search budget available to certificate re-derivation.
@@ -121,4 +148,55 @@ pub struct PlanCertificateCheckRequest<'a> {
     pub cancel: &'a Cancel,
     /// Reported objective value, or `None` when checking infeasibility.
     pub plan_value: Option<&'a Rational>,
+}
+
+/// Original declaration authority for the independent plan checker.
+/// The checker resolves these identities in its own subject again.
+pub enum PlanCertificateSelection<'a> {
+    /// The source package's admitted declaration and claim occurrences.
+    Source(SourcePlanSelection<'a>),
+    /// The original strict package and selected structural declaration.
+    Package {
+        /// The declaring package associated with the incoming selection.
+        package: &'a BarePackage<'a>,
+        /// The native synthesis request id as it appears in that package.
+        declaration: &'a CheckedNodeId,
+        /// Native declarations and their actual claim occurrences, in order.
+        policies: &'a [(&'a CheckedNodeId, OccurrenceKey)],
+    },
+}
+
+/// The selected checked declarations borrowed from the request.
+pub struct SourcePlanSelection<'a> {
+    package: &'a CheckedPackage,
+    declaration: &'a CheckedSynthesis,
+    policies: &'a [&'a TemporalClauseNode],
+}
+
+impl<'a> SourcePlanSelection<'a> {
+    /// Lend declarations to the independent checker, which verifies ownership
+    /// before copying anything from the request.
+    #[implements("FR-1011-AC-2", "FR-1051-AC-4")]
+    pub fn new(
+        package: &'a CheckedPackage,
+        declaration: &'a CheckedSynthesis,
+        policies: &'a [&'a TemporalClauseNode],
+    ) -> Self {
+        Self { package, declaration, policies }
+    }
+
+    /// Source authority of the already bound identities.
+    pub fn package(&self) -> &'a CheckedPackage {
+        self.package
+    }
+
+    /// The requested synthesis declaration.
+    pub fn declaration(&self) -> &'a CheckedSynthesis {
+        self.declaration
+    }
+
+    /// Borrowed source claim occurrences in the request's order.
+    pub fn policies(&self) -> &'a [&'a TemporalClauseNode] {
+        self.policies
+    }
 }

@@ -2366,11 +2366,30 @@ fn the_canonical_exploration_pins_stopped_counts() {
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-2")]
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-3")]
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-5")]
+#[trace("FR-1012-AC-19", "FSpec-FR-802-AC-6")]
 fn timed_plans_carry_exact_delays() {
     let (_, value) = fixture("timed-tick", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
-    names(&outcome["objective"]["value"], "\"unit\":\"min\"");
-    names(&outcome["objective"]["value"], "\"numerator\":\"30\"");
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type":"integer", "value":"5"}),
+        "no objective minimizes length: {value}"
+    );
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+    let (_, elapsed_value) = fixture(
+        "timed-tick",
+        &|unit| unit.replace("satisfies", "minimize Reach.elapsed satisfies"),
+        json!({}),
+    );
+    names(
+        &elapsed_value["synthesis"]["objective"]["value"],
+        "\"unit\":\"min\"",
+    );
+    names(
+        &elapsed_value["synthesis"]["objective"]["value"],
+        "\"numerator\":\"30\"",
+    );
     for step in outcome["plan"]["steps"].as_array().expect("steps") {
         names(&step["delay"], "\"numerator\":\"0\"");
     }
@@ -2392,6 +2411,93 @@ fn timed_plans_carry_exact_delays() {
         "\"denominator\":\"2\"",
     );
     assert_eq!(first.1.to_string(), second.1.to_string());
+}
+
+/// Continuous objectives need their own extremum proof; a tick objective
+/// still evaluates its original expression instead of borrowing elapsed's bound.
+#[test]
+#[trace("FR-1012-AC-19", "FSpec-FR-802-AC-5", "FSpec-FR-808-AC-3")]
+fn timed_objectives_admit_only_supported_continuous_extrema() {
+    for objective in ["minimize Reach.elapsed * Reach.elapsed", "maximize Reach.elapsed"] {
+        let (exit, value) = fixture(
+            "timed-go",
+            &|unit| unit.replace("minimize Reach.elapsed", objective),
+            json!({"limits":{"max_work":1}}),
+        );
+        assert_eq!(exit, 21, "{value}");
+        assert_eq!(value["code"], "unsupported_construct", "{value}");
+        names(
+            &value,
+            "continuous-delay objective without an independent extremum proof",
+        );
+        assert!(value.get("synthesis").is_none(), "{value}");
+    }
+    let (_, value) = fixture(
+        "timed-tick",
+        &|unit| unit.replace("satisfies", "minimize Reach.elapsed * 2 satisfies"),
+        json!({}),
+    );
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+    names(&outcome["objective"]["value"], "\"numerator\":\"60\"");
+    names(&outcome["objective"]["value"], "\"unit\":\"min\"");
+}
+
+/// The independently proved bound evaluates the authored affine objective
+/// at the exact lower endpoint, while replay reports the attained witness.
+#[test]
+#[trace("FR-1012-AC-19", "FSpec-FR-802-AC-5", "FSpec-FR-808-AC-3")]
+fn a_dense_affine_objective_keeps_its_own_proved_bound() {
+    for (guard, status, value, delay) in [
+        ("x >= 2", "optimal", "4", "2"),
+        ("x > 2", "feasible", "5", "5"),
+    ] {
+        let (exit, document) = fixture(
+            "timed-go",
+            &|unit| {
+                unit.replace("x >= 2", guard)
+                    .replace("minimize Reach.elapsed", "minimize Reach.elapsed * 2")
+            },
+            json!({}),
+        );
+        let outcome = &document["synthesis"];
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(outcome["status"], status, "{document}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+        assert_eq!(outcome["replay"]["outcome"], "reproduced", "{document}");
+        assert_eq!(outcome["objective"]["value"]["numerator"], value, "{document}");
+        assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], delay, "{document}");
+        if status == "feasible" {
+            assert_eq!(outcome["bound"]["value"]["numerator"], "4", "{document}");
+            assert_eq!(outcome["bound"]["attained"], false, "{document}");
+        }
+    }
+}
+
+
+
+/// Native delay eligibility starts at two seconds, but the authored goal
+/// is false there. Both plan owners must search the later goal cells.
+#[test]
+#[trace("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+fn a_dense_goal_comparison_changes_the_elapsed_minimum() {
+    let (exit, value) = fixture(
+        "timed-go",
+        &|unit| {
+            unit.replace(
+                "satisfies { Reach.final.done }",
+                "satisfies { Reach.final.done and Reach.elapsed * 2 + 1 s >= 7 s }",
+            )
+        },
+        json!({}),
+    );
+    let outcome = &value["synthesis"];
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+    assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "3");
 }
 
 /// FR-1012-AC-5, FSpec FR-809-AC-1/2: probabilistic plans compute exact
@@ -2424,6 +2530,69 @@ fn probabilistic_plans_compute_exact_probabilities() {
         json!({"type": "rational", "numerator": "3", "denominator": "4"}),
         "{value}"
     );
+}
+
+/// A positive draw can be disabled even though another draw of its action
+/// completes. Closure cannot keep the resulting partial support.
+#[test]
+#[trace("FR-1012-AC-5", "FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+fn a_probabilistic_plan_cannot_schedule_only_its_enabled_draws() {
+    let (exit, document) = fixture(
+        "probabilistic-try",
+        &|unit| {
+            unit.replace("type Lengths = Int[1, 2]", "type Lengths = Int[1, 1]")
+                .replace("self.done = (pre(self.done) or ok)", "self.done = (pre(self.done) or ok) and ok")
+                .replace(
+                    "satisfies { Reach.final.done }",
+                    "satisfies { Reach.final.done and forall(s in Reach.steps: s.operation = M::Op::try) }",
+                )
+        },
+        json!({}),
+    );
+    let outcome = &document["synthesis"];
+    assert_eq!(exit, 10, "{document}");
+    assert_eq!(outcome["status"], "infeasible", "{document}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+    assert!(outcome["plan"].is_null(), "{document}");
+}
+
+
+/// Every stochastic outcome advances the original policy after preparation;
+/// native replay and the independent closure checker keep that same rule.
+#[test]
+#[trace(
+    "FR-1012-AC-5",
+    "FSpec-FR-803-AC-5",
+    "FSpec-FR-809-AC-1",
+    "FSpec-FR-809-AC-3"
+)]
+fn probabilistic_plan_policies_keep_native_replay_and_independent_certificates() {
+    for (formula, status) in [
+        ("eventually[1,1] holds(d.done)", "optimal"),
+        ("eventually[1,1] holds(not d.done)", "infeasible"),
+    ] {
+        let (_, value) = fixture(
+            "probabilistic-try",
+            &|unit| {
+                unit.replacen(
+                    "model M",
+                    "profile policy = \"filament.temporal.infinite-trace/v1\";\nmodel M",
+                    1,
+                ) + &format!(
+                    "\ntemporal FirstOutcome using policy over (d: M::Device) clock \"model-steps\" on origin {{ {formula} }}\n"
+                )
+            },
+            json!({"policy":["FirstOutcome"]}),
+        );
+        let outcome = &value["synthesis"];
+        assert_eq!(outcome["status"], status, "{value}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+        if status == "optimal" {
+            assert_eq!(operations(outcome), ["retry"], "{value}");
+        } else {
+            assert!(outcome["plan"].is_null(), "{value}");
+        }
+    }
 }
 
 /// FR-1013-AC-2, FSpec FR-806-AC-3/AC-4 and FR-823-AC-4: admission refuses a

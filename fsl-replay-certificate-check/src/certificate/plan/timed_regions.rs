@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Independently reconstruct the exact cells of a native dense plan word.
+
+use filament_exact::{Cancel, Integer, ObjectReference, Rational, ReservationDenied, Value};
+use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::simulation::model::plan_zone::{JointClockZone};
+use fsl_eval::automaton::{
+    fund_plan_matrix, grow_policy_storage, plan_clock_bound, plan_clock_scale, policy_states_equal,
+    policy_timed_initial, AutomatonError, PolicyStateError,
+};
+use fsl_eval::simulation::model::{
+    native_plan_regions, ModelKeyError, ModelSimState, ModelSystem, PlanRegionFailure, TimedSystem,
+};
+use crate::plan_certificate_transport::TimedCertificateCell;
+use ix_trace_rs::implements;
+
+use crate::certificate::zone::{Zone, ZoneError};
+
+pub(super) struct PlanZones<'s, 'a> {
+    pub(super) system: &'s ModelSystem<'a>,
+    pub(super) cancel: &'s Cancel,
+    pub(super) scale: &'s Integer,
+    pub(super) cut: usize,
+}
+
+impl PlanZones<'_, '_> {
+    /// Partition this checker-owned cell at every independently derived cut.
+    #[implements("FR-1012-AC-18", "FSpec-FR-808-AC-2")]
+    pub(super) fn goal_cells(
+        &mut self,
+        root: Zone<Integer>,
+        goals: &[(bool, Rational)],
+    ) -> Result<Vec<Zone<Integer>>, PlanRegionFailure> {
+        let mut phases = Vec::new();
+        self.reserve(&mut phases, 1)?;
+        phases.push(root);
+        for (step, cut) in goals {
+            if *step {
+                for (previous, position) in (1..=self.cut).enumerate() {
+                    phases = self.split_goal_cut(phases, position, previous, cut)?;
+                }
+            } else {
+                phases = self.split_goal_cut(phases, self.cut, 0, cut)?;
+            }
+        }
+        Ok(phases)
+    }
+
+    #[implements("FR-1012-AC-18", "FSpec-FR-808-AC-2")]
+    fn split_goal_cut(
+        &mut self,
+        phases: Vec<Zone<Integer>>,
+        position: usize,
+        start: usize,
+        cut: &Rational,
+    ) -> Result<Vec<Zone<Integer>>, PlanRegionFailure> {
+        let mut result = Vec::new();
+        for phase in phases {
+            self.visit()?;
+            // The wire visits the equality cell before the two strict sides.
+            let equal = match self.intersect(&phase, position, start, cut, false, false)? {
+                Some(upper) => self.intersect(&upper, position, start, cut, true, false)?,
+                None => None,
+            };
+            let below = self.intersect(&phase, position, start, cut, false, true)?;
+            let above = self.intersect(&phase, position, start, cut, true, true)?;
+            for cell in [equal, below, above].into_iter().flatten() {
+                self.reserve(&mut result, 1)?;
+                result.push(cell);
+            }
+        }
+        Ok(result)
+    }
+
+    pub(super) fn universe(&mut self) -> Result<Zone<Integer>, PlanRegionFailure> {
+        let dim = self.cut.checked_add(1).ok_or_else(capacity)?;
+        let zone = fund_plan_matrix(self.system, |admission, cancel| {
+            Zone::universe_with_budget(dim, admission, cancel)
+        })?;
+        zone.map_err(|error| PolicyStateError::NativeKey(error).into())
+    }
+
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    pub(super) fn reads_cell(&self, zone: &Zone<Integer>, rejects: bool, claim: &TimedCertificateCell) -> Result<bool, PlanRegionFailure> {
+        let dim = zone.dim();
+        if claim.1 != rejects || dim.checked_mul(dim) != Some(claim.0.len()) {
+            return Ok(false);
+        }
+        for (index, claimed) in claim.0.iter().enumerate() {
+            let row = index.checked_div(dim).ok_or_else(broken)?;
+            let column = index.checked_rem(dim).ok_or_else(broken)?;
+            let actual = self.bound(zone, row, column)?;
+            match (actual, claimed) {
+                (None, None) => {}
+                (Some((actual, strict)), Some((expected, expected_strict))) if strict == *expected_strict => {
+                    let same = fund_plan_matrix(self.system, |admission, _| {
+                        admission.integer(expected)?;
+                        admission.work(expected.magnitude_bits().min(actual.magnitude_bits()).div_ceil(32).max(1))?;
+                        Ok::<_, filament_exact::ReservationDenied>(actual == *expected)
+                    })?.map_err(reservation_denied)?;
+                    if !same {
+                        return Ok(false);
+                    }
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+
+    #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-18")]
+    pub(super) fn extend_timestamps(&mut self, parent: &Zone<Integer>)
+        -> Result<Zone<Integer>, PlanRegionFailure> {
+        if parent.dim() != self.cut {
+            return Err(broken());
+        }
+        fund_plan_matrix(self.system, |admission, cancel| {
+            parent.append_timestamp_with_budget(self.system.identity_limits(), admission, cancel)
+        })?.map_err(|original| PolicyStateError::NativeKey(original).into())
+    }
+
+    #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-18")]
+    pub(super) fn membership_bound(&self, zone: &Zone<Integer>, left: usize, right: usize)
+        -> Result<Option<(Rational, bool)>, PlanRegionFailure> {
+        let Some((value, strict)) = self.bound(zone, left, right)? else { return Ok(None); };
+        Ok(Some((fsl_eval::automaton::plan_clock_ratio(self.system, &value, self.scale)?, strict)))
+    }
+
+    fn bound(
+        &self,
+        zone: &Zone<Integer>,
+        left: usize,
+        right: usize,
+    ) -> Result<Option<(Integer, bool)>, PlanRegionFailure> {
+        fund_plan_matrix(self.system, |admission, cancel| {
+            zone.bound_with_budget(left, right, admission, cancel)
+        })?
+        .map_err(PolicyStateError::NativeKey)?
+        .map_err(shape)
+    }
+
+    fn constrain(
+        &mut self,
+        zone: &mut Zone<Integer>,
+        left: usize,
+        right: usize,
+        value: &Integer,
+        strict: bool,
+    ) -> Result<(), PlanRegionFailure> {
+        let cells = zone.dim().checked_mul(zone.dim()).ok_or_else(capacity)?;
+        zone.constrain_with(
+            left,
+            right,
+            value,
+            strict,
+            |zone| {
+                fund_plan_matrix(self.system, |admission, _| admission.work(cells as u64))?
+                    .map_err(reservation_denied)?;
+                self.copy_zone(zone)
+            },
+            shape,
+        )
+    }
+
+    /// Re-derive exact representative timestamps and the global lower endpoint
+    /// of this complete cell from independently closed integer constraints.
+    pub(super) fn witness(
+        &mut self,
+        mut zone: Zone<Integer>,
+        minimize_elapsed: bool,
+    ) -> Result<(Vec<Rational>, Rational, bool), PlanRegionFailure> {
+        let mut scale = self.scale.clone();
+        let (lower, open) = self.bound(&zone, 0, self.cut)?.ok_or_else(broken)?;
+        let endpoint = rational(lower.neg(), &scale)?;
+        if minimize_elapsed && self.cut != 0 {
+            self.fix_difference(&mut zone, 0, self.cut, &mut scale)?;
+        }
+        let mut delays = Vec::new();
+        self.reserve(&mut delays, self.cut)?;
+        for (previous, position) in (1..=self.cut).enumerate() {
+            delays.push(self.fix_difference(&mut zone, previous, position, &mut scale)?);
+        }
+        Ok((delays, endpoint, !open))
+    }
+
+    fn fix_difference(
+        &mut self,
+        zone: &mut Zone<Integer>,
+        earlier: usize,
+        later: usize,
+        scale: &mut Integer,
+    ) -> Result<Rational, PlanRegionFailure> {
+        self.visit()?;
+        let (low, open) = self.bound(zone, earlier, later)?.ok_or_else(broken)?;
+        let low = low.neg();
+        let value = if open {
+            let grid = low.add(&Integer::one());
+            let high = match self.bound(zone, later, earlier)? {
+                Some((high, _)) => grid.min(high),
+                None => grid,
+            };
+            let sum = low.add(&high);
+            let two = Integer::from(2_u64);
+            if sum.is_even() {
+                sum.exact_div(
+                    filament_exact::NonZeroInteger::try_from(&two).map_err(|_| broken())?,
+                )
+            } else {
+                zone.double_scale(|next| {
+                    fund_plan_matrix(self.system, |admission, _| {
+                        admission.work(1)?;
+                        admission.integer(next)
+                    })?
+                    .map_err(reservation_denied)
+                })?;
+                *scale = scale.mul(&two);
+                sum
+            }
+        } else {
+            low
+        };
+        self.constrain(zone, later, earlier, &value, false)?;
+        self.constrain(zone, earlier, later, &value.neg(), false)?;
+        if zone.is_empty() {
+            return Err(broken());
+        }
+        rational(value, scale)
+    }
+}
+
+fn rational(value: Integer, scale: &Integer) -> Result<Rational, PlanRegionFailure> {
+    Rational::new(value, scale.clone()).map_err(|_| broken())
+}
+
+impl JointClockZone for PlanZones<'_, '_> {
+    type Zone = Zone<Integer>;
+    type Stop = PlanRegionFailure;
+
+    fn reserve<T>(&mut self, entries: &mut Vec<T>, additional: usize) -> Result<(), Self::Stop> {
+        grow_policy_storage(entries, additional, &mut self.system.evaluation_meter())?;
+        Ok(())
+    }
+
+    fn visit(&mut self) -> Result<(), Self::Stop> {
+        fund_plan_matrix(self.system, |admission, _| admission.work(1))?
+            .map_err(reservation_denied)?;
+        Ok(())
+    }
+
+    fn cancel(&self) -> &Cancel {
+        self.cancel
+    }
+
+    fn copy_zone(&mut self, zone: &Self::Zone) -> Result<Self::Zone, Self::Stop> {
+        let copied = fund_plan_matrix(self.system, |admission, cancel| {
+            zone.clone_with_budget(admission, cancel)
+        })?;
+        copied.map_err(|error| PolicyStateError::NativeKey(error).into())
+    }
+
+    fn intersect(
+        &mut self,
+        zone: &Self::Zone,
+        position: usize,
+        start: usize,
+        bound: &Rational,
+        reversed: bool,
+        strict: bool,
+    ) -> Result<Option<Self::Zone>, Self::Stop> {
+        let (left, right, value) =
+            plan_clock_bound(self.system, self.scale, self.cut, position, start, bound)?;
+        let (left, right, value) = if reversed {
+            (right, left, value.neg())
+        } else {
+            (left, right, value)
+        };
+        let mut refined = self.copy_zone(zone)?;
+        self.constrain(&mut refined, left, right, &value, strict)?;
+        Ok((!refined.is_empty()).then_some(refined))
+    }
+}
+
+
+#[implements("FR-1012-AC-19", "FR-1051")]
+fn reservation_denied(ReservationDenied: ReservationDenied) -> PolicyStateError {
+    PolicyStateError::NativeKey(ModelKeyError::Denied)
+}
+
+fn capacity() -> PlanRegionFailure {
+    PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Capacity {
+        requested: usize::MAX,
+    })
+    .into()
+}
+
+fn shape(_: ZoneError) -> PlanRegionFailure {
+    broken()
+}
+
+fn broken() -> PlanRegionFailure {
+    AutomatonError::Invariant {
+        invariant: "checker-plan-region-uses-its-original-timestamps",
+    }
+    .into()
+}
+
+/// Native model cells at one cut, before any policy reads a state or capture.
+pub(super) struct Regions {
+    scale: Integer,
+    cut: usize,
+    phases: Vec<Zone<Integer>>,
+}
+
+#[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+pub(super) fn native_regions<'a, 'state>(
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+    timed: &TimedSystem<'_, '_>,
+    states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
+    invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
+    goals: &[(bool, Rational)],
+) -> Result<Option<Regions>, PlanRegionFailure> {
+    let initial = policy_timed_initial(timed)?.map_err(|stop| {
+        PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
+    })?;
+    let Some(first) = states.clone().next() else {
+        return Err(broken());
+    };
+    let mut matched = None;
+    for state in initial {
+        if policy_states_equal(
+            system,
+            state.discrete(),
+            first,
+            &mut system.evaluation_meter(),
+        )? {
+            matched = Some(state);
+            break;
+        }
+    }
+    let Some(initial) = matched else {
+        return Ok(None);
+    };
+    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound))?;
+    let cut = invocations.len();
+    let mut owner = PlanZones {
+        system,
+        cancel,
+        scale: &scale,
+        cut,
+    };
+    let mut phases = Vec::new();
+    let root = owner.universe()?;
+    native_plan_regions(
+        timed,
+        &initial,
+        None,
+        states,
+        invocations,
+        &mut owner,
+        root,
+        |owner, zone, _| {
+            let cells = owner.goal_cells(zone, goals)?;
+            owner.reserve(&mut phases, cells.len())?;
+            phases.extend(cells);
+            Ok(())
+        },
+    )?;
+    Ok((!phases.is_empty()).then_some(Regions {
+        scale,
+        cut,
+
+        phases,
+    }))
+}
+
+#[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+pub(super) fn schedules(
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+    regions: Regions,
+
+    minimize_elapsed: bool,
+    claimed: &[TimedCertificateCell],
+) -> Result<Option<Vec<(Vec<Rational>, Rational, bool)>>, PlanRegionFailure> {
+    let Regions {
+        scale,
+        cut,
+
+        phases,
+    } = regions;
+    let mut owner = PlanZones {
+        system,
+        cancel,
+        scale: &scale,
+        cut,
+    };
+    let mut retained = Vec::new();
+    let mut rows = claimed.iter();
+
+    for zone in phases {
+        let Some(claim) = rows.next() else { return Ok(None); };
+        if !owner.reads_cell(&zone, false, claim)? {
+            return Ok(None);
+        }
+        let witness = owner.witness(zone, minimize_elapsed)?;
+        owner.reserve(&mut retained, 1)?;
+        retained.push(witness);
+    }
+    Ok((rows.next().is_none()).then_some(retained))
+}

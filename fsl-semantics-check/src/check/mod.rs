@@ -387,6 +387,7 @@ pub use graph_facts::{named_populations, ClaimRef, SourceRefinement};
 pub use refinement::history_value_type_is_bounded;
 pub use source_facts::history_row_order_key;
 mod plan_value;
+pub use plan_value::{admit_package_plan, PackagePlanAdmissionFailure};
 pub(crate) mod state_clause;
 mod state_graph_claim;
 mod state_model;
@@ -721,6 +722,7 @@ pub use ir::{
 };
 
 pub use assemble::model_operation_table;
+pub use assemble::admit_with_original_union_keys;
 #[cfg(any(test, feature = "test-support"))]
 pub use assemble::model_type_environment;
 pub(crate) use assemble::{dense_model_data_environment, state_object_environment};

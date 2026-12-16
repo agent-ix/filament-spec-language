@@ -5,6 +5,7 @@ use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use ix_trace_rs::implements;
 
 use super::super::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, NodeTag,
@@ -30,6 +31,7 @@ impl<'a> Lowering<'a> {
         result
     }
 
+    #[implements("FR-1013-AC-2", "FSpec-FR-806-AC-4")]
     fn synthesis_request_in_scope(
         &mut self,
         index: usize,
@@ -107,20 +109,22 @@ impl<'a> Lowering<'a> {
         };
         let declaration = super::qualified_name(&form.name.name, &claim_at)?;
         let symmetry = self.text_literal("identity", &claim_at)?;
+        let mut members = vec![
+            MemberTerm::bound("grammar", LeafTerm::reference(grammar)),
+            MemberTerm::bound("domain", LeafTerm::reference(domain)),
+            MemberTerm::bound("candidate", LeafTerm::reference(candidate)),
+            MemberTerm::binding("objective", objective),
+            MemberTerm::bound("satisfies", satisfies),
+            MemberTerm::bound("symmetry", symmetry),
+        ];
+        members.extend(self.plan_population_bounds(checked, &claim_at)?);
         let key = self.insert(
             &claim_at,
             NodeTag::Claim,
             "synthesis_request",
             None,
             Some(declaration),
-            BodyTerm::aggregate(vec![
-                MemberTerm::bound("grammar", LeafTerm::reference(grammar)),
-                MemberTerm::bound("domain", LeafTerm::reference(domain)),
-                MemberTerm::bound("candidate", LeafTerm::reference(candidate)),
-                MemberTerm::binding("objective", objective),
-                MemberTerm::bound("satisfies", satisfies),
-                MemberTerm::bound("symmetry", symmetry),
-            ]),
+            BodyTerm::aggregate(members),
         )?;
         self.record(
             key.clone(),
@@ -128,6 +132,48 @@ impl<'a> Lowering<'a> {
             claim_at,
         );
         Ok(key)
+    }
+
+    #[implements("FR-1013-AC-2", "FSpec-FR-806-AC-4")]
+    fn plan_population_bounds(
+        &mut self,
+        synthesis: &CheckedSynthesis,
+        location: &Location,
+    ) -> Result<Option<MemberTerm>, SemanticCheckRefusal> {
+        if synthesis.plan().is_none() {
+            return Ok(None);
+        }
+        let models = self.models;
+        let model = models.iter().find(|model| model.alias() == synthesis.grammar_model())
+            .ok_or_else(|| super::temporal::stage_fault(location, "plan-population-bound-model"))?;
+        let mut ordered: Vec<(&filament_checked::node::AuthoredBound, _)> = Vec::new();
+        for population in model.named_populations() {
+            self.charge(1, location)?;
+            if let Some(bound) = population.bound {
+                let mut index = ordered.len();
+                for (position, (known, _)) in ordered.iter().enumerate() {
+                    let compared = bound.label.len().min(known.label.len()).saturating_add(1);
+                    self.charge(u64::try_from(compared).unwrap_or(u64::MAX), location)?;
+                    if bound.label < known.label {
+                        index = position;
+                        break;
+                    }
+                }
+                let moved = ordered.len() - index;
+                self.charge(u64::try_from(moved).unwrap_or(u64::MAX), location)?;
+                ordered.insert(index, (bound, population.canonical));
+            }
+        }
+        let mut members = Vec::new();
+        for (bound, canonical) in ordered {
+            let declared = self.population_reference_node(&bound.population, location)?;
+            let domain = self.bounded_population(bound, canonical, location)?;
+            members.push(GroupMember::Leaf(LeafTerm::reference(declared)));
+            members.push(GroupMember::Leaf(LeafTerm::reference(domain)));
+        }
+        Ok((!members.is_empty()).then(|| MemberTerm::binding(
+            "population_bounds", BindingValue::Group(GroupTerm::new(members)),
+        )))
     }
 }
 

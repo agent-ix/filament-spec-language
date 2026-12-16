@@ -13,6 +13,7 @@ pub(super) mod body;
 #[doc(hidden)]
 pub mod caller;
 pub(super) mod equality;
+pub(crate) mod native_expression;
 pub(super) mod map_funding;
 pub(crate) mod native_type;
 pub(super) mod node_map;

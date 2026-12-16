@@ -194,6 +194,7 @@ impl<'p> BarePackage<'p> {
                         &parts.node.node_id,
                         "state_graph",
                     )
+                    .map_err(|_| fault("original-state-graph-declaration-index-fits"))?
                     .ok_or_else(malformed)?;
                     PackageStatePredicate::Written {
                         role,
@@ -262,6 +263,7 @@ impl<'p> BarePackage<'p> {
         }
         let index =
             crate::bare_term::declaration_index(package, &parts.node.node_id, "state_graph")
+                .map_err(|_| fault("original-state-graph-declaration-index-fits"))?
                 .ok_or_else(malformed)?;
         let (_supply, identities) = self.witness()?;
         let walker = BareWalker::new(

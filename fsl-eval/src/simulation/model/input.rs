@@ -19,6 +19,7 @@ mod dense_data;
 mod dense_limits_tests;
 mod imported;
 mod package_preparation;
+mod plan;
 #[cfg(test)]
 mod policy_tests;
 mod prepared_facts;
@@ -361,6 +362,14 @@ impl<'a> ModelCheckInput<'a> {
         self.reference_budget
             .as_ref()
             .map(|(budget, identity)| (budget, *identity))
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn operation_identity_limits(
+        &self,
+    ) -> filament_semantic_value::identity_limits::IdentityLimits {
+        self.reference_budget()
+            .map_or_else(super::identity_limits, |(_, identity)| identity)
     }
 
     /// Attach the caller's untimed model-check work probe to every system
@@ -775,6 +784,9 @@ fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> Pend
 /// Why the package route built no model-check input (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingPackageForm {
+    /// The original selected package plan term refused projection.
+    #[error(transparent)]
+    PlanProjection(fsl_package_read::bare_synthesis::PlanSynthesisReadFailure),
     /// The retained input was rebound away from its original invocation.
     #[error("the package input does not retain its original invocation binding")]
     InvalidBinding,
@@ -1244,19 +1256,6 @@ pub struct PackageModelInput<'p> {
 }
 
 impl<'p> PackageModelInput<'p> {
-    /// The one admitted timed projection retained by the original input owner.
-    #[cfg(feature = "test-support")]
-    #[implements("FR-940-AC-77")]
-    pub fn timed_model_nodes(&self) -> &[fsl_package_read::TimedModelNodes] {
-        self.unavailable_sources.timed_model_nodes()
-    }
-
-    /// The original canonical key owner shared by repeated timed reads.
-    #[cfg(feature = "test-support")]
-    pub fn timed_model_keys(&self) -> &fsl_package_base::wire_id::WireGraph {
-        &self.timed_keys
-    }
-
     /// Prepare an original declaration key through the retained canonical graph.
     ///
     /// # Errors

@@ -52,7 +52,7 @@ pub use causes::{
 #[cfg(feature = "test-support")]
 pub mod chain_oracle;
 mod clause_set;
-pub(crate) use clause_set::{evaluate_policy as evaluate_clause_set_policy, ClauseSetPolicy};
+pub(crate) use clause_set::{evaluate_plan_clause_set, evaluate_policy as evaluate_clause_set_policy, ClauseHost, ClauseSetPolicy};
 
 mod closure;
 pub(super) mod collection_write;
@@ -133,7 +133,9 @@ pub use consequent::{
     ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
 };
 pub(crate) use evaluate::native_protocol_session_policy;
-pub use evaluate::{convert_text_value, refusal_record};
+pub use evaluate::{
+    convert_text_value, plan_is_step_sum, plan_reads_field, refusal_record,
+};
 pub(crate) use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath};
 pub use protocol_slot::{
     BinderCharges, ChargeAmounts, ProtocolReferenceOccurrence, ProtocolSlot,
@@ -4982,3 +4984,8 @@ mod quantifier_stop_tests;
 
 #[cfg(test)]
 include!("expression_tests.rs");
+
+pub use evaluate::plan_nodes;
+
+mod plan_terms;
+pub use plan_terms::PlanTerms;

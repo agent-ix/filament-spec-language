@@ -19,12 +19,15 @@ use fsl_replay::plan_certificate::{
 
 /// Search with the original native reader and caller-selected checker.
 /// The checked reader and request remain borrowed for this call only.
-pub fn search<C: PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>>(
-    system: &ModelSystem<'_>,
-    rules: &mut CheckedPlanReader<'_>,
+pub fn search<'a, T, C>(
+    system: &ModelSystem<'a>,
+    rules: &mut CheckedPlanReader<'a, T>,
     checker: &mut C,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, PlanSearchError<RuleStop>>
+where
+    T: fsl_eval::value::PlanTerms<'a>,
+    C: PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>,
 {
     fsl_engine_plan::plan_search::search(
         system,

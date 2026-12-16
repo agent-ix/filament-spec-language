@@ -176,6 +176,9 @@ fn native_package_input_catalog(
             Some(failure.catalog_cause()),
         ),
         Input::Preparation(failure) => failure.catalog(),
+        Input::PlanProjection(_) => {
+            (Code::InvalidRuntimeInput, Some("invalid-value"))
+        }
         Input::Task(failure) => match failure.as_ref() {
             fsl_package_read::TaskInputRefusal::Preparation(stop)
             | fsl_package_read::TaskInputRefusal::Graph(
