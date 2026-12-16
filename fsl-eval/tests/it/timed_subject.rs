@@ -6846,11 +6846,8 @@ fn a_permutation_renames_a_clock_place_argument() {
     );
 }
 
-/// A guarded operation reads the size of a clock collection in the record
-/// selected by the first presence proof.
-#[test]
-#[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
-fn a_precondition_reads_the_size_of_nested_clock_slots() {
+/// A Call's `ts` sequence holds Timers with their own clock sequence.
+fn nested_clock_sequence_document() -> Vec<u8> {
     let mut document: Json =
         serde_json::from_slice(&timer_sequence_document(Some(3))).expect("JSON");
     let timer_type = document["types"]
@@ -6865,10 +6862,17 @@ fn a_precondition_reads_the_size_of_nested_clock_slots() {
     ys["name"] = json!("ys");
     ys["multiplicity"] = shape(Some(2), true, false);
     timer_type["fields"].as_array_mut().unwrap().push(ys);
+    ungranted(serde_json::to_vec(&document).unwrap(), &["ts"])
+}
 
+/// A guarded operation reads the size of a clock collection in the record
+/// selected by the first presence proof.
+#[test]
+#[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+fn a_precondition_reads_the_size_of_nested_clock_slots() {
     let timer = json!({"record": {"type": ident("Timer"), "fields": {"n": {"integer": "0"}}}});
     let world = world_holding(
-        ungranted(serde_json::to_vec(&document).unwrap(), &["ts"]),
+        nested_clock_sequence_document(),
         "",
         &only(
             &["work"],
@@ -6876,25 +6880,6 @@ fn a_precondition_reads_the_size_of_nested_clock_slots() {
         ),
         json!({"t": timer, "ts": {"sequence": [timer]}}),
     );
-    let emitted = fsl_package::emit(
-        &world.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
-    )
-    .expect("the checked precondition emits");
-    let wire: Json = serde_json::from_slice(emitted.package().bytes()).expect("package JSON");
-    let applications: Vec<_> = wire["semantic_graph"]["nodes"]
-        .as_array()
-        .expect("checked graph nodes")
-        .iter()
-        .filter(|node| {
-            matches!(
-                node["body"]["operation"]["identity"].as_str(),
-                Some("filament.op.collection.size" | "filament.op.option.slots")
-            )
-        })
-        .collect();
-    eprintln!("AC-67 writer applications: {applications:#?}");
-
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("the timed subject admits");
     let initial = timed.initial().expect("the initial states admit");
@@ -6905,6 +6890,61 @@ fn a_precondition_reads_the_size_of_nested_clock_slots() {
             .expect("the nested clock size precondition evaluates");
         assert!(steps.is_empty(), "an empty inner collection disables work");
     }
+}
+
+#[test]
+#[trace("FSpec-FR-181-AC-25", "FSpec-FR-772-AC-4")]
+fn supplied_nested_clock_lengths_without_size_stop_at_snapshot_admission() {
+    use fsl_semantics::model::observation::{AdmissionFailure, PathStep};
+
+    let timer = json!({"record": {"type": ident("Timer"), "fields": {"n": {"integer": "0"}}}});
+    let mut world = world_holding(
+        nested_clock_sequence_document(),
+        "",
+        &only(&["work"], ""),
+        json!({"t": timer, "ts": {"sequence": [timer]}}),
+    );
+    {
+        let held = system(&world);
+        let timed = TimedSystem::new(&held, "M").expect("the model with omitted clock shapes admits");
+        assert!(!timed
+            .initial()
+            .expect("the control begins exploration")
+            .is_empty());
+    }
+
+    let supplied: Json =
+        serde_json::from_slice(&world.snapshots[&world.initial]).expect("snapshot JSON");
+    let clock = json!({"tuple": {"type": "ix://filament/native/Clock", "components": []}});
+    let mut admitted = Vec::new();
+    for clocks in [vec![], vec![clock]] {
+        let count = clocks.len();
+        let mut snapshot = supplied.clone();
+        snapshot["populations"][0]["objects"][0]["fields"]["ts"]["sequence"][0]["record"]["fields"]
+            ["ys"] = json!({"sequence": clocks});
+        world
+            .snapshots
+            .insert(world.initial.clone(), serde_json::to_vec(&snapshot).unwrap());
+        match ModelSystem::new(model_request(&world, &["c"], 1_000_000, METER)) {
+            Err(AdmissionFailure::Refused(record)) => {
+                assert_eq!(record.catalog, CatalogCode::new("invalid_runtime_input", "unknown-member"));
+                assert_eq!(record.path.last(), Some(&PathStep::Field("ys".to_owned())));
+            }
+            Err(other) => panic!("unexpected input failure for size {count}: {other:?}"),
+            Ok(model) => {
+                let timed = TimedSystem::new(&model, "M").expect("the admitted state is explorable");
+                let initial = timed.initial().expect("the supplied state starts exploration");
+                let [state] = initial.as_slice() else {
+                    panic!("one supplied initial state for size {count}");
+                };
+                admitted.push(timed.state_key(state).expect("an admitted state key"));
+            }
+        }
+    }
+    if let [empty, one] = admitted.as_slice() {
+        assert_ne!(empty, one, "different actual clock lengths need different keys");
+    }
+    assert!(admitted.is_empty(), "these clock shapes currently refuse at the input boundary");
 }
 
 /// `Call` with `q: Sequence<Option<Clock>>[0, 2]` (a presence-optional

@@ -1241,9 +1241,9 @@ fn clock_map_slots_admit_unary_size() {
 fn clock_map_slots_refuse_at_the_ineligible_source_operand() {
     let document = slot_presence_map_document();
     for (body, path) in [
-        ("count(e in self.q where true) = 1", &[0, 0][..]),
+        ("count<Integer>(e in self.q: true) = 1", &[0, 0][..]),
         (
-            "size(self.q) = 1 and count(e in self.q where true) = 1",
+            "size(self.q) = 1 and count<Integer>(e in self.q: true) = 1",
             &[1, 0, 0][..],
         ),
         ("size(filter(e in self.q: true)) = 1", &[0, 0, 0][..]),
