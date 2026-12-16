@@ -927,7 +927,7 @@ fn fixed_tick_and_counted_plan_policy_words_agree_on_both_routes() {
             "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
         }));
         for (exit, document) in [from_source, from_package] {
-            assert_eq!(exit, 0, "{formula}: {document}");
+            assert_eq!(exit, if expected == "infeasible" { 10 } else { 0 }, "{formula}: {document}");
             assert_eq!(document["synthesis"]["status"], expected, "{formula}: {document}");
             assert_eq!(document["synthesis"]["certificate"]["outcome"], "accepted", "{document}");
         }
@@ -962,7 +962,7 @@ fn tick_each_cannot_skip_the_only_bad_costamped_activation() {
             "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
         }));
         for (exit, document) in [from_source, from_package] {
-            assert_eq!(exit, 0, "{activation}: {document}");
+            assert_eq!(exit, if expected == "infeasible" { 10 } else { 0 }, "{activation}: {document}");
             assert_eq!(document["synthesis"]["status"], expected, "{activation}: {document}");
             assert_eq!(document["synthesis"]["certificate"]["outcome"], "accepted", "{document}");
             if expected == "optimal" {
