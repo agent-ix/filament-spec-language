@@ -391,6 +391,7 @@ pub(super) fn retain_graph_binding_context(
     reason = "Return the original native evidence instance on every settlement failure"
 )]
 #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
+#[implements("FR-289-AC-3")]
 pub fn settle_state_graph(
     instance: StateGraphInstanceOutcome,
     request: GraphSettlementRequest<'_, '_, '_>,
@@ -452,6 +453,7 @@ pub fn settle_state_graph(
 /// Settle borrowed evidence whose stopped run end has already been admitted.
 #[implements("FR-169-AC-19", "FR-160-AC-2", "FR-169-AC-4", "FR-169-AC-8")]
 #[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]
+#[implements("FR-289-AC-3")]
 fn settle_shared_state_graph(
     instance: &StateGraphInstanceOutcome,
     context: StateGraphSettlementContext<'_, '_>,
