@@ -3683,6 +3683,9 @@ fn checked_equality_term_data(
         dispatch_tables: Vec::new(),
         probabilistic_claims: Vec::new(),
         body_locations: Vec::new(),
+        clause_population_bounds: Vec::new(),
+        clause_population_domains: Vec::new(),
+        selected_function_names: None,
         use_locations: None,
     }))
 }
@@ -6554,6 +6557,18 @@ fn map_term_data_node_ids(
         fix(&mut row.application);
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &mut row.location.origin;
         fix(function);
+    }
+    for row in &mut data.clause_population_bounds {
+        fix(&mut row.clause);
+        for link in &mut row.bounds {
+            fix(&mut link.bound);
+        }
+    }
+    for row in &mut data.clause_population_domains {
+        fix(&mut row.clause);
+    }
+    for row in data.selected_function_names.iter_mut().flatten() {
+        fix(&mut row.function);
     }
     for row in data.use_locations.iter_mut().flatten() {
         for id in [&mut row.application, &mut row.root.declaration] {
