@@ -750,7 +750,7 @@ fn no_initial_state_is_inconclusive_for_in_process_and_plugin_results() {
         (60, 1_000_000)
     );
     let mut process = admitted
-        .read_no_initial_state_result(&json!({
+        .read_no_initial_state_result::<std::convert::Infallible>(&json!({
             "request_index": 0,
             "backend": "hybrid-fixture",
             "kind": "temporal-satisfaction",

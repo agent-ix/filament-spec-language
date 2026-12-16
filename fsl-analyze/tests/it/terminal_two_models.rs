@@ -1585,7 +1585,7 @@ fn a_vault_only_deadlock_item_settles_refuted_and_replays_on_both_routes() {
         ));
         let found = record.model_check.expect("EN-1's record");
         let counterexample = found
-            .counterexample
+            .counterexample()
             .expect("the refutation's counterexample");
         assert!(
             matches!(

@@ -9,6 +9,7 @@
 //! independent checker determines whether that evidence reproduces.
 
 use fsl_package::EmitLimits;
+use fsl_replay::settle::TerminalRecordSettlement;
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause};

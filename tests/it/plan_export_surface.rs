@@ -3510,8 +3510,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         };
         let result = settle_transfer(
             package,
-            refinement.identity().unwrap(),
-            &claim_key.claim,
+            TransferClauseSelection {
+                refinement: refinement.identity().unwrap(),
+                clause: &claim_key.claim,
+            },
             inputs,
             &admitted_subjects,
             Budget::default(),

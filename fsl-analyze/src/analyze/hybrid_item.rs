@@ -616,53 +616,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    #[trace("FR-290-AC-18")]
-    fn plugin_trust_preserves_inline_policy_and_returns_a_premature_shared_proof() {
-        use fsl_replay::{ProofBasis, SolverMethod};
-        let proof = |certification| TerminalValue::Proved {
-            basis: ProofBasis::InductiveSolver {
-                method: SolverMethod::InductiveEnclosure,
-            },
-            certification,
-        };
-        assert!(matches!(
-            plugin_trust(proof(Certification::Uncertified)),
-            Ok(TerminalValue::Proved {
-                certification: Certification::Trusted,
-                basis: ProofBasis::InductiveSolver {
-                    method: SolverMethod::InductiveEnclosure
-                }
-            })
-        ));
-        assert!(matches!(
-            plugin_trust(proof(Certification::Certified)),
-            Ok(TerminalValue::Proved {
-                certification: Certification::Certified,
-                ..
-            })
-        ));
-        assert!(matches!(
-            plugin_trust(TerminalValue::Refuted),
-            Ok(TerminalValue::Refuted)
-        ));
-        let original = std::sync::Arc::new(proof(Certification::Uncertified));
-        let returned = plugin_trust(TerminalValue::Shared(std::sync::Arc::clone(&original)))
-            .expect_err("a proof shared before the owning trust phase retains its exact source");
-        let TerminalValue::Shared(source) = *returned else {
-            panic!("the original source is preserved");
-        };
-        assert!(std::sync::Arc::ptr_eq(&source, &original));
-        assert!(matches!(
-            source.native_value(),
-            TerminalValue::Proved {
-                certification: Certification::Uncertified,
-                basis: ProofBasis::InductiveSolver {
-                    method: SolverMethod::InductiveEnclosure
-                }
-            }
-        ));
-    }
 
     fn failed(report: EngineReport) -> (CatalogCode, Map<String, Value>) {
         match report {

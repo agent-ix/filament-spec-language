@@ -1208,7 +1208,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-290-AC-22")]
+    #[trace("FR-290-AC-18", "FR-290-AC-22")]
     fn registered_party_preserves_native_hybrid_trust_and_original_shared_phase() {
         use fsl_route::ProviderParty::{FirstParty, ThirdParty};
         let proof = |certification| TerminalValue::Proved {
@@ -1229,6 +1229,15 @@ mod tests {
             .for_provider_party(ThirdParty)
             .unwrap();
         assert_eq!(third.value().certification(), Some(Certification::Trusted));
+        assert!(matches!(
+            third.value(),
+            TerminalValue::Proved {
+                certification: Certification::Trusted,
+                basis: ProofBasis::InductiveSolver {
+                    method: SolverMethod::InductiveEnclosure
+                }
+            }
+        ));
         let certified = result(proof(Certification::Certified))
             .for_provider_party(ThirdParty)
             .unwrap();
@@ -1252,6 +1261,15 @@ mod tests {
         };
         assert!(std::sync::Arc::ptr_eq(source, &original));
         assert_eq!(source.certification(), Some(Certification::Uncertified));
+        assert!(matches!(
+            source.native_value(),
+            TerminalValue::Proved {
+                certification: Certification::Uncertified,
+                basis: ProofBasis::InductiveSolver {
+                    method: SolverMethod::InductiveEnclosure
+                }
+            }
+        ));
     }
 
     fn horizon(seconds: u64) -> SolverHorizon {
