@@ -1874,6 +1874,90 @@ fn composite_edges_document(
     ))
 }
 
+fn composite_self_cycle_with_prior_members(package_identity: &str) -> ModelPackageDocument {
+    let relationship = |identity: &str, target: &str, composite: bool| {
+        serde_json::json!({
+            "category": "structural",
+            "composite": composite,
+            "direction": "source-to-target",
+            "identity": identity,
+            "origin": {"generated": {
+                "generatorIdentity": "ix://acme/orders/generator",
+                "generatorVersion": "1.0.0",
+                "inputIdentities": ["ix://acme/orders/generator"],
+            }},
+            "sourceEnd": {
+                "role": "has",
+                "type": format!("ix://{package_identity}/C0"),
+                "multiplicity": {"lower": 0, "ordered": false, "unique": false},
+            },
+            "targetEnd": {
+                "role": "part_of",
+                "type": target,
+                "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false},
+            },
+        })
+    };
+    let relationships = vec![
+        relationship(
+            &format!("ix://{package_identity}/relationship/C0-ordinary-C1"),
+            &format!("ix://{package_identity}/C1"),
+            false,
+        ),
+        relationship(
+            &format!("ix://{package_identity}/relationship/C0-composite-C1"),
+            &format!("ix://{package_identity}/C1"),
+            true,
+        ),
+        relationship(
+            &format!("ix://{package_identity}/relationship/C0-has-C0"),
+            &format!("ix://{package_identity}/C0"),
+            true,
+        ),
+    ];
+    let types = serde_json::json!([
+        wire_type(
+            &format!("ix://{package_identity}/C0"),
+            serde_json::json!({"module": package_identity, "name": "object_type"}),
+            serde_json::json!({
+                "supertypes": [],
+                "fields": [],
+                "operations": [],
+                "relationships": relationships,
+            }),
+        ),
+        wire_type(
+            &format!("ix://{package_identity}/C1"),
+            serde_json::json!({"module": package_identity, "name": "object_type"}),
+            serde_json::json!({
+                "supertypes": [],
+                "fields": [],
+                "operations": [],
+                "relationships": [],
+            }),
+        ),
+    ]);
+    let mut document = wire_envelope(
+        package_identity,
+        serde_json::json!([wire_construct(
+            package_identity,
+            "object_type",
+            meaning::OBJECT_TYPE,
+            serde_json::json!({}),
+        )]),
+        types,
+    );
+    document["types"][0]["relationships"][2]["origin"] = serde_json::json!({"source": {
+        "sourceIdentity": "ix://acme/orders/spec",
+        "path": "orders.md",
+        "startLine": 27,
+        "startColumn": 9,
+        "endLine": 27,
+        "endColumn": 31,
+    }});
+    ModelPackageDocument::from_value(document)
+}
+
 fn malformed_composite_document(
     package_identity: &str,
     composite: Option<Value>,
@@ -2083,6 +2167,62 @@ fn composite_cycle_walk_uses_only_true_owner_to_target_edges() {
         read_records(package, &diamond).is_ok(),
         "a finished shared target and undirected navigation do not make an ownership cycle"
     );
+
+    let reverse_navigation = composite_edges_document(
+        package,
+        3,
+        &[
+            (0, 1, true, "target-to-source"),
+            (1, 2, true, "target-to-source"),
+            (0, 2, true, "source-to-target"),
+        ],
+    );
+    assert!(
+        read_records(package, &reverse_navigation).is_ok(),
+        "reverse navigation labels do not reverse ownership edges"
+    );
+}
+
+#[trace("FR-260-AC-3", "FR-056-AC-5", "FR-056-AC-33")]
+#[test]
+fn composite_self_edge_uses_its_own_origin_and_relationship_slot() {
+    let package = "acme/orders";
+    let document = composite_self_cycle_with_prior_members(package);
+    let closing = "ix://acme/orders/relationship/C0-has-C0";
+
+    for refusals in [
+        read_records(package, &document).expect_err("the typed reader refuses a self-cycle"),
+        read_domain_package(
+            DomainPackageRef {
+                identity: package.to_owned(),
+            },
+            &document,
+        )
+        .expect_err("the package reader refuses a self-cycle"),
+    ] {
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        let fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration {
+            node,
+            artifact,
+            span,
+            member,
+        } = &refusals[0].cause
+        else {
+            panic!("expected owned malformed-declaration: {refusals:?}");
+        };
+        assert_eq!(node, closing);
+        assert_eq!(artifact.as_deref(), Some("ix://acme/orders/spec"));
+        assert_eq!(span.unwrap().start.line.get(), 27);
+        assert_eq!(span.unwrap().start.column.get(), 9);
+        assert_eq!(
+            member.to_string(),
+            "TypeDefinition.relationships[2].targetEnd.type"
+        );
+        assert_eq!(
+            refusals[0].detail,
+            "$.types[0].relationships[2]: composite cycle: ix://acme/orders/C0 -> ix://acme/orders/C0"
+        );
+    }
 }
 
 #[trace("FR-260-AC-3", "FR-056-AC-5", "FR-056-AC-33")]

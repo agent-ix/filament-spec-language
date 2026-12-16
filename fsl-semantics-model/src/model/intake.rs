@@ -6361,9 +6361,9 @@ mod semantic_ir_preflight_tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    #[trace("FSpec-FR-208-AC-4")]
+    #[trace("FSpec-FR-208-AC-7", "FSpec-FR-208-AC-8")]
     #[test]
-    fn package_shell_classification_uses_the_first_record_for_a_node() {
+    fn preflight_shell_classification_uses_the_first_record_for_a_node() {
         let package = "test/preflight";
         let node = "ix://test/preflight/Node";
         let document = serde_json::json!({
@@ -6378,18 +6378,25 @@ mod semantic_ir_preflight_tests {
             members: Vec::new(),
             vocabulary: Vec::new(),
         });
+        let persistence_interface =
+            DomainPackageRecord::PersistenceInterface(PersistenceInterfaceRecord {
+                key: declaration_key(package, node),
+                persists: Vec::new(),
+            });
 
-        let first_non_shell =
-            semantic_ir_preflight(&document, &[scalar.clone(), namespace.clone()]);
-        assert!(first_non_shell.is_empty(), "{first_non_shell:?}");
+        for shell in [namespace, persistence_interface] {
+            let first_non_shell =
+                semantic_ir_preflight(&document, &[scalar.clone(), shell.clone()]);
+            assert!(first_non_shell.is_empty(), "{first_non_shell:?}");
 
-        let first_shell = semantic_ir_preflight(&document, &[namespace, scalar]);
-        assert_eq!(first_shell.len(), 1, "{first_shell:?}");
-        assert!(matches!(
-            &first_shell[0].cause,
-            ModelRefusalCause::UnsupportedDeclarationForm { member, .. }
-                if member.to_string() == "TypeDefinition.supertypes"
-        ));
+            let first_shell = semantic_ir_preflight(&document, &[shell, scalar.clone()]);
+            assert_eq!(first_shell.len(), 1, "{first_shell:?}");
+            assert!(matches!(
+                &first_shell[0].cause,
+                ModelRefusalCause::UnsupportedDeclarationForm { member, .. }
+                    if member.to_string() == "TypeDefinition.supertypes"
+            ));
+        }
     }
 
     #[trace("FSpec-FR-154-AC-10")]
