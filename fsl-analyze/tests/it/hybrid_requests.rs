@@ -603,6 +603,32 @@ fn package_hybrid_ignores_unselected_capture_and_runs_an_ordinary_sibling() {
 }
 
 #[test]
+#[trace("FR-447-AC-20", "FR-940-AC-39")]
+fn whole_package_simulation_still_refuses_a_hybrid_model() {
+    use crate::analyze_cli_support::{package_selection_named, HANDOFF};
+    use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
+    use fsl_package::{BarePackage, UnreadModelForm};
+
+    let ws = Workspace::new("hybrid-whole-model-input");
+    let path = request(
+        &ws,
+        &braking(&claim("Bounded", "always holds(h.v < 30)")),
+        named("Bounded", "fsl-hybrid-reference"),
+        json!({}),
+    );
+    let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut members = document["request"].clone();
+    members["models"] = json!([]);
+    package_selection_named(&ws, &members, "hybrid-unit");
+    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
+    let bare = BarePackage::new(compiled.admitted());
+    assert!(matches!(
+        PackageModelInput::of(&bare, compiled.packages(), Default::default()),
+        Err(PendingPackageForm::Form { form: UnreadModelForm::Hybrid, .. })
+    ));
+}
+
+#[test]
 #[trace("FR-447-AC-4", "FR-447-AC-20", "FR-751-AC-1")]
 fn package_hybrid_process_transport_projects_only_the_request_item() {
     use fsl_analyze::analyze::{BackendTool, HybridExchangeError, HybridProcessExchange};

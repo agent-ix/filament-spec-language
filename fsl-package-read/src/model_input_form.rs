@@ -68,9 +68,7 @@ fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<Unr
         // `AnalysisView::protocol_execution_named` and the typed package
         // control/role surfaces in `protocol_view`.
         CheckedNodeKind::Protocol(_) => None,
-        // The package hybrid item owns these declarations. Ordinary worlds
-        // consume their own typed model declarations independently.
-        CheckedNodeKind::Hybrid(_) => None,
+        CheckedNodeKind::Hybrid(_) => Some(UnreadModelForm::Hybrid),
         CheckedNodeKind::Model(ModelForm::VariantType) => {
             // Every admitted form is rebuilt from the same authenticated
             // identity supply that the evaluator's world reads (FR-531).
@@ -111,6 +109,28 @@ impl BarePackage<'_> {
         refinements: &[crate::RefinementView<'_>],
         model: Option<&fsl_semantics::model::state::StateModel>,
         budget: &mut crate::NativeJoinBudget,
+    ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, crate::BareSelectionFailure> {
+        self.first_unread_protocol_refinement_using(refinements, model, budget, false)
+    }
+
+    /// The ordinary item projection leaves hybrid declarations to their
+    /// separately selected input. Whole-package simulation remains strict.
+    #[doc(hidden)]
+    pub fn first_unread_item_protocol_refinement_form(
+        &self,
+        refinements: &[crate::RefinementView<'_>],
+        model: Option<&fsl_semantics::model::state::StateModel>,
+        budget: &mut crate::NativeJoinBudget,
+    ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, crate::BareSelectionFailure> {
+        self.first_unread_protocol_refinement_using(refinements, model, budget, true)
+    }
+
+    fn first_unread_protocol_refinement_using(
+        &self,
+        refinements: &[crate::RefinementView<'_>],
+        model: Option<&fsl_semantics::model::state::StateModel>,
+        budget: &mut crate::NativeJoinBudget,
+        item_scope: bool,
     ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, crate::BareSelectionFailure> {
         let locus = transition_locus();
         crate::native_row::start(budget, locus.form)
@@ -169,7 +189,7 @@ impl BarePackage<'_> {
             {
                 continue;
             }
-            if form != UnreadModelForm::TimedModel {
+            if form != UnreadModelForm::TimedModel && !(item_scope && form == UnreadModelForm::Hybrid) {
                 return Ok(Some((form, &node.node_id)));
             }
         }
@@ -196,24 +216,34 @@ impl BarePackage<'_> {
     /// rows describe holds no population ([`BarePackage::source_model`]), so
     /// no input that steps it is built.
     pub fn first_unread_model_form(&self) -> Option<(UnreadModelForm, &CheckedNodeId)> {
-        self.first_unread_observation_form(false, false)
+        self.first_unread_observation_form(false, false, false)
     }
 
     /// Unread forms for a supplied timed trace, whose stamps replace timed-model stepping.
     pub fn first_unread_timed_trace_form(&self) -> Option<(UnreadModelForm, &CheckedNodeId)> {
-        self.first_unread_observation_form(true, false)
+        self.first_unread_observation_form(true, false, false)
     }
 
     /// The first unread node form when the caller is specifically rebuilding
     /// a source-object model from its authenticated rows.
     pub fn first_unread_source_object_form(&self) -> Option<(UnreadModelForm, &CheckedNodeId)> {
-        self.first_unread_observation_form(false, true)
+        self.first_unread_observation_form(false, true, false)
+    }
+
+    /// Unread observation forms within an ordinary named-item projection.
+    #[doc(hidden)]
+    pub fn first_unread_item_observation_form(
+        &self,
+        source_objects: bool,
+    ) -> Option<(UnreadModelForm, &CheckedNodeId)> {
+        self.first_unread_observation_form(!source_objects, source_objects, true)
     }
 
     fn first_unread_observation_form(
         &self,
         timed_trace: bool,
         source_objects: bool,
+        item_scope: bool,
     ) -> Option<(UnreadModelForm, &CheckedNodeId)> {
         let found = self
             .package()
@@ -223,6 +253,7 @@ impl BarePackage<'_> {
             .find_map(|node| {
                 unread(self, node)
                     .filter(|form| !(timed_trace && *form == UnreadModelForm::TimedModel))
+                    .filter(|form| !(item_scope && *form == UnreadModelForm::Hybrid))
                     .map(|form| (form, &node.node_id))
             });
         if found.is_some() {

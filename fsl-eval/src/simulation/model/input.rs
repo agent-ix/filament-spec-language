@@ -1726,6 +1726,7 @@ impl<'p> PackageModelInput<'p> {
             held_keys,
         } = request;
         let native_preparation_required = native_budget.is_some();
+        let item_scope = selected_tasks.is_some();
         source_objects |= package
             .supply()
             .is_some_and(|supply| !supply.identities.source_objects().is_empty());
@@ -1740,9 +1741,14 @@ impl<'p> PackageModelInput<'p> {
                     )),
                 )))
             })?;
-            package
-                .first_unread_protocol_refinement_form(refinements, None, budget)
-                .map_err(|original| PendingPackageForm::World(Box::new(original)))?
+            let unread = if item_scope {
+                package.first_unread_item_protocol_refinement_form(refinements, None, budget)
+            } else {
+                package.first_unread_protocol_refinement_form(refinements, None, budget)
+            };
+            unread.map_err(|original| PendingPackageForm::World(Box::new(original)))?
+        } else if item_scope {
+            package.first_unread_item_observation_form(source_objects)
         } else if source_objects {
             package.first_unread_source_object_form()
         } else {
@@ -1789,9 +1795,13 @@ impl<'p> PackageModelInput<'p> {
                     )),
                 )))
             })?;
-            if let Some((form, node)) = package
-                .first_unread_protocol_refinement_form(refinements, Some(&model), budget)
-                .map_err(|original| PendingPackageForm::World(Box::new(original)))?
+            let unread = if item_scope {
+                package.first_unread_item_protocol_refinement_form(refinements, Some(&model), budget)
+            } else {
+                package.first_unread_protocol_refinement_form(refinements, Some(&model), budget)
+            };
+            if let Some((form, node)) =
+                unread.map_err(|original| PendingPackageForm::World(Box::new(original)))?
             {
                 return Err(PendingPackageForm::Form {
                     form,
