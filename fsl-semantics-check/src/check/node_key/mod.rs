@@ -26,9 +26,9 @@ fn require_admitted(node: &NodeRef) -> Result<&NodeKey, NodeKeyRefusal> {
     node.admitted().ok_or(NodeKeyRefusal::UnresolvedPlaceholder)
 }
 
+pub(crate) use crate::value::identity::PlaceholderId;
 pub use crate::value::identity::{
-    InvalidModelOwner, InvalidSourceOwner, ModelOwner, NodeRef, NodeTag, Owner, PlaceholderId,
-    SourceOwner,
+    InvalidModelOwner, InvalidSourceOwner, ModelOwner, NodeRef, NodeTag, Owner, SourceOwner,
 };
 
 /// The Leaf stratum of FSpec FR-322's v2 body grammar (ADR-030 D-2): a
@@ -1971,9 +1971,9 @@ mod extension;
 mod guarantee;
 
 pub use abstraction::{AbstractionTerm, FrameEntry, ObjectEntry, PopulationEntry};
+pub(crate) use composition::CompositionEntries;
 pub use composition::{
-    ClauseEntry, ComponentEntry, CompositionEntries, CompositionRule, CompositionTerm,
-    PremiseEntry, SupplyEntry,
+    ClauseEntry, ComponentEntry, CompositionRule, CompositionTerm, PremiseEntry, SupplyEntry,
 };
 pub use extension::{ExtensionClauseTerm, ExtensionTerm};
 pub use guarantee::{
