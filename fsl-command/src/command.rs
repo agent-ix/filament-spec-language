@@ -6859,7 +6859,7 @@ fn execute_prepared(
         PreparedRun::Function(prepared) => prepared,
         PreparedRun::TlLowering(prepared) => return execute_lowering(*prepared),
         PreparedRun::Package(prepared) => {
-            return package_run::execute_with_settle(*prepared, settle);
+            return package_run::execute_with_settle(*prepared, settle, execution_cancel);
         }
         PreparedRun::ModelBasedTest(prepared) => {
             return Ok(RunResult {

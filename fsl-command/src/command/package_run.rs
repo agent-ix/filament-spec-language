@@ -1545,14 +1545,15 @@ fn selected_identities(
 /// admitted bytes and its witness rows, call the function and render the
 /// result as the source route renders it.
 pub(super) fn execute(prepared: PreparedPackageRun) -> Result<RunResult> {
-    execute_inner(prepared, None)
+    execute_inner(prepared, None, &filament_exact::Cancel::new())
 }
 
 pub(super) fn execute_with_settle(
     prepared: PreparedPackageRun,
     settle: &super::settle::Settle<'_>,
+    execution_cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
-    execute_inner(prepared, Some(settle))
+    execute_inner(prepared, Some(settle), execution_cancel)
 }
 
 #[ix_trace_rs::string_edge]
@@ -1562,6 +1563,7 @@ pub(super) fn execute_with_settle(
 fn execute_inner(
     prepared: PreparedPackageRun,
     settle: Option<&super::settle::Settle<'_>>,
+    execution_cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let PreparedPackageRun {
         package,
@@ -1869,7 +1871,6 @@ fn execute_inner(
             }
         }
     }
-    let cancel = filament_exact::Cancel::new();
     let views = match &snapshot_views {
         Some(views) => fsl_replay::spine::PackageViews::Snapshot(views),
         None => fsl_replay::spine::PackageViews::Domain(fsl_replay::spine::DomainPackages {
@@ -1880,7 +1881,7 @@ fn execute_inner(
     let called = fsl_replay::spine::run_package(fsl_replay::spine::PackageRun {
         joins: Some(&mut budget),
         sources: &sources,
-        ..fsl_replay::spine::PackageRun::new(&bare, &call, &objects, views, &cancel)
+        ..fsl_replay::spine::PackageRun::new(&bare, &call, &objects, views, execution_cancel)
     });
     if let Some(claim) = claim_selection {
         let report = fsl_replay::spine::package_function_claim_report(
