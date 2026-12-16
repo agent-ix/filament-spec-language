@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! TC-773 / FR-289-AC-3: a client outside the crate builds a terminal record
-//! only from a replay result and a producing backend identity, then reads it
-//! through `fsl_replay`'s root re-exports alone.
+//! TC-773: native settlement and observational readback have distinct owners.
+//! The facade preserves native replay results without admitting supplied ones.
 
 use filament_semantic_value::catalog::{Category, InternalFault};
 use fsl_foundation::BackendId;
@@ -71,11 +70,70 @@ fn assert_range_violation_replay(actual: Option<&ReplayResult>, charges: fsl_rep
     assert!(actual.function_parameter_paths().is_empty());
 }
 
-/// A violation replay is the only public source of a refuted terminal record;
-/// the backend identity is carried through the envelope and its round trip.
-#[trace("TC-773", "FR-289-AC-3")]
+fn native_refutation(index: RequestIndex, backend: BackendId) -> TerminalRecord {
+    const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        function p using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
+    let mut wire = crate::input_replay_fixture::request_with_value(
+        SOURCE,
+        "p",
+        fsl_replay::WitnessValue::Integer(7),
+    );
+    wire.backend = backend.as_str().to_owned();
+    crate::input_replay_fixture::settle_plugin_request(
+        wire,
+        index,
+        backend,
+        fsl_replay::ReplayLimits::default(),
+    )
+}
+
+#[trace("TC-773", "FR-289-AC-3", "FR-289-AC-4")]
 #[test]
-fn refuted_record_requires_replay_and_backend_evidence() {
+fn native_refuted_record_requires_the_original_request_and_backend_evidence() {
+    let record = native_refutation(RequestIndex::new(7), BackendId::new("replay-backend"));
+    assert!(matches!(record.value(), TerminalValue::Refuted));
+    let Some(ReplayResult::Input(original)) = record.replay_result() else {
+        panic!("the independently reproduced input must be retained");
+    };
+    let charges = original.charges();
+    let source = BackendProviderSource {
+        backend_identity: "replay-backend".to_owned(),
+        items: vec![record],
+    };
+    let first =
+        read_backend_provider_envelope(&source, fsl_replay::ReplayLimits::default()).unwrap();
+    let serialized = fsl_replay::ProofResultEnvelope::to_source(&first).unwrap();
+    let second =
+        read_backend_provider_envelope(serialized, fsl_replay::ReplayLimits::default()).unwrap();
+    for envelope in [&first[0], &second[0]] {
+        assert_eq!(envelope.backend().as_str(), "replay-backend");
+        assert_eq!(envelope.record().request_index(), RequestIndex::new(7));
+        assert!(matches!(envelope.record().value(), TerminalValue::Refuted));
+        let Some(ReplayResult::Input(actual)) = envelope.record().replay_result() else {
+            panic!("readback must retain the original native input replay");
+        };
+        assert_eq!(
+            actual.settlement(),
+            fsl_replay::InputSettlement::ReproducedWithoutWitness
+        );
+        assert_eq!(actual.category(), Category::Violation);
+        assert_eq!(actual.value(), Some(EvaluatedValue::Boolean(false)));
+        assert_eq!(actual.charges(), charges);
+        assert!(actual.disagreement().is_none());
+        assert!(actual.limit().is_none());
+        assert!(actual.pre_call_limit().is_none());
+    }
+}
+
+/// Supplied witness observations retain their exact readback data without
+/// becoming a native terminal record.
+#[trace("TC-773", "FR-072-AC-2")]
+#[test]
+fn supplied_witness_observations_retain_their_readback_evidence() {
+    use fsl_replay_base::proof_result::{
+        BackendProviderSource, ProofResultEnvelope, TerminalRecord,
+    };
     let replay = violating_replay();
     let charges = replay.charges();
     let record = TerminalRecord::new(
@@ -98,7 +156,7 @@ fn refuted_record_requires_replay_and_backend_evidence() {
     );
     assert_range_violation_replay(first[0].record().replay_result(), charges);
 
-    let serialized = fsl_replay::ProofResultEnvelope::to_source(&first).unwrap();
+    let serialized = ProofResultEnvelope::to_source(&first).unwrap();
     let second =
         read_backend_provider_envelope(serialized, fsl_replay::ReplayLimits::default()).unwrap();
     assert!(matches!(second[0].record().value(), TerminalValue::Refuted));
@@ -106,11 +164,11 @@ fn refuted_record_requires_replay_and_backend_evidence() {
     assert_range_violation_replay(second[0].record().replay_result(), charges);
 }
 
-/// FR-289-AC-3 / TC-773 step 3: a replay that did not reproduce a violation
-/// cannot be relabelled as `refuted`.
-#[trace("TC-773", "FR-289-AC-3")]
+/// The observational constructor rejects a non-violation witness result.
+#[trace("TC-773", "FR-072-AC-2")]
 #[test]
 fn non_violating_replay_is_refused() {
+    use fsl_replay_base::proof_result::TerminalRecord;
     let replay = ReplayResult::Witness(WitnessArmResult::settle(
         fsl_replay::ReplayResultVerdict::from_category(Category::Success),
         fsl_replay::ReplayResultVerdict::from_category(Category::Success),
@@ -132,11 +190,11 @@ fn non_violating_replay_is_refused() {
     );
 }
 
-/// A violation category alone cannot turn an unsettled witness replay into
-/// refutation, whether parity failed or the replay completed no value.
-#[trace("TC-773", "FR-289-AC-3")]
+/// A violation category cannot change an observational parity disagreement.
+#[trace("TC-773", "FR-072-AC-2")]
 #[test]
 fn inconclusive_witness_replay_cannot_refute() {
+    use fsl_replay_base::proof_result::TerminalRecord;
     let violation = ReplayResultVerdict::from_category(Category::Violation);
     let success = ReplayResultVerdict::from_category(Category::Success);
     for (replayed, value) in [
@@ -160,11 +218,11 @@ fn inconclusive_witness_replay_cannot_refute() {
     }
 }
 
-/// An input arm can report a violation, but it cannot supply the witness
-/// settlement needed for a refuted backend record.
-#[trace("TC-773", "FR-289-AC-3")]
+/// The witness-observation constructor cannot accept an input-arm result.
+#[trace("TC-773", "FR-072-AC-2")]
 #[test]
 fn violating_input_arm_cannot_refute() {
+    use fsl_replay_base::proof_result::TerminalRecord;
     let violation = ReplayResultVerdict::from_category(Category::Violation);
     let replay = ReplayResult::Input(InputArmResult::settle(
         violation,
@@ -186,12 +244,7 @@ fn violating_input_arm_cannot_refute() {
 #[trace("TC-773", "FR-289-AC-3")]
 #[test]
 fn record_backend_must_match_provider_identity() {
-    let record = TerminalRecord::new(
-        RequestIndex::new(4),
-        BackendId::new("record-backend"),
-        violating_replay(),
-    )
-    .unwrap();
+    let record = native_refutation(RequestIndex::new(4), BackendId::new("record-backend"));
     let source = BackendProviderSource {
         backend_identity: "manifest-backend".to_owned(),
         items: vec![record],
@@ -433,7 +486,8 @@ fn plugin_result_claiming_a_fsl_only_cause_fails() {
             fsl_replay::PluginResultRefusal::FslOnlyCause(cause)
         );
         assert_eq!(cause.as_str(), kind);
-        let record: TerminalRecord = refusal.record(RequestIndex::new(2), BackendId::new("acme-prover"));
+        let record: TerminalRecord =
+            refusal.record(RequestIndex::new(2), BackendId::new("acme-prover"));
         assert!(matches!(
             record.value().native_value(),
             TerminalValue::Failed
@@ -570,7 +624,8 @@ fn refused_plugin_results_carry_pl7_diagnostics() {
     assert_eq!(missing.code(), "invalid_result");
     assert_eq!(missing.cause(), Some("missing-member"));
     assert!(missing.message().contains("/counterexample"));
-    let record: TerminalRecord = no_counterexample.record(RequestIndex::new(1), BackendId::new("acme-prover"));
+    let record: TerminalRecord =
+        no_counterexample.record(RequestIndex::new(1), BackendId::new("acme-prover"));
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Failed
