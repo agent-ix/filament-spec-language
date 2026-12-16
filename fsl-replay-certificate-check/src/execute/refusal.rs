@@ -75,6 +75,9 @@ pub enum ReplayRefusal {
     /// Original checked-package clause admission refusal and native ledger denial.
     #[error("native checked clause refused: {0}")]
     NativeClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
+    /// Original package-input refusal while preparing a selected clause's key.
+    #[error("native checked clause key refused: {0}")]
+    NativeClausePreparation(Box<fsl_eval::simulation::model::PendingPackageForm>),
     /// Original native mapping failure of an Initial query, including its
     /// row, object and evaluation allocation location.
     #[error("native Initial mapping stopped")]

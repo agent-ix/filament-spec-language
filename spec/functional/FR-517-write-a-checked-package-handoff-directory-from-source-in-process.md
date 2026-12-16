@@ -91,6 +91,7 @@ A new directory containing exactly:
 | Path | Content |
 | --- | --- |
 | `checked-package.json` | the exact bytes `package_inputs::emit` returns |
+| `verification-plans/<n>.json` | one separate `filament.verification-plan/v1` document per root-unit plan, in emitted source order with zero-based decimal indices; absent, including the directory, when the root has no plan |
 | `dependencies.json` | the required dependency artifact manifest, `filament.checked-handoff.dependencies/1`, as "The dependency artifact closure" states; present with an empty list when the root imports no library |
 | `dependencies/<n>/checked-package.json`, `dependencies/<n>/identities.json`, `dependencies/<n>/equality.json` | one checked package and its own FR-531 witness files per manifest row; no source is needed to admit these artifacts |
 | `sources/<role>/<name>` | the unit (`<role>` is `source`) and library (`<role>` is `library`) sources, exact bytes; "The source file name" maps the role and the request path to `<name>` |
@@ -100,6 +101,14 @@ A new directory containing exactly:
 | `identities.json` | the required identity file, `filament.checked-handoff.identities/7`: selected declaration/field rows and final-emission source-record, source-tuple, source-union, source-enum, source-operation and source-object rows, together with the model-enum, model-union and model-tuple channels, in the encoding FR-531 "The identity file" states; a bytes-only consumer reads it with the package (FR-531) |
 | `equality.json` | the equality file, `filament.checked-handoff.equality/1`: the equality application rows, equality fact rows and selected source-unit rows of the in-process unit, in the encoding FR-531 "The equality file" states, read by a bytes-only consumer with the package to evaluate a protocol slot whose walk holds an `==` or `!=` application (FR-533) |
 | `mutations/manifest.json`, `mutations/<case>.json` | present only for `corpus = Standard` (FR-518) |
+
+Each verification-plan document SHALL be the [FR-753](FR-753-build-check-emit-and-execute-a-verification-plan.md) emitter's document bound
+to the root's exact package-name String. Writing these documents SHALL NOT
+change `checked-package.json`. A package run selects one document explicitly
+through `verification_plan.document.file` (FR-1038); neither the file's index
+nor another plan's presence selects its declaration. These files participate in
+the handoff's existing all-or-nothing, new-directory publication and refusal
+on overwrite; they are not checked-package/v2 members.
 
 The sidecar holds, per temporal clause: the clause `NodeId`, declared name, the
 protocol requirement entries that name it (FR-449), its activation form
@@ -664,6 +673,7 @@ the three directories. The packages hold:
 | FR-517-AC-33 | An analyze request whose checked acquisition receives a caller-supplied Await clock selection preserves that exact selection in its source replay and handoff emission. Source recompilation and the package path use the same clock configuration and produce the same replay outcome; neither path silently substitutes empty selections or model-derived clocks for the supplied Await selection. | Test |
 | FR-517-AC-34 | Every file name the writer emits under `sources/` is `sources/<role>/<name>` in which no segment holds a raw `<`, `>`, `:`, `"`, `\`, U+007C, `?`, `*` or control character (U+0000 to U+001F, U+007F to U+009F), ends in `.` or a space, or names a Windows device, and every `%` is either the whole segment (an empty request-path segment) or the start of an escape of two upper-case hexadecimal digits. Over request paths `a:b?.`, `100%` and `CON.native` the segments are exactly `a%3Ab%3F%2E`, `100%25` and `%43ON.native`; `CON .native` gives `%43ON .native`, U+0085 gives `%C2%85`, `COM¹.native`, `lpt².txt` and `Com³` give `%43OM¹.native`, `%6Cpt².txt` and `%43om³`, and `CONSOLE.native`, `COM0`, `COM10` and `LPT¹¹` are written unchanged. A colon and the text `%3A` give different names (`%3A` and `%253A`). `compile` and `inspect --handoff` read a written directory back, and refuse as `handoff-label` the old `sources/source:<path>`, a name in the new layout the escape would not write (`%41` for `A`, `%3a`, `%2E` inside a segment, a raw colon, a `%` embedded in other text such as `a%` or `%a`) and a path with a `..` segment. The empty request-path segment is exactly `%`, and a literal percent is `%25`. | Test |
 | FR-517-AC-35 | A library whose caller-supplied source identity has no relation to its path (the file `lib.native` with source identity `test:lib`, and one with an identity that holds no colon) is written to `sources/library/<name>` derived from its path, its source identity is recorded in its sidecar row, and `compile` and `inspect --handoff` read the directory back and recompile to the written bytes. Two files of one handoff whose names differ only in letter case (libraries `A.native` and `a.native`) are refused `handoff-label` before any file or directory is written, as are libraries `Lib.native` and `lib.native/helper.native` in either order (a file name that is also a folded directory prefix), while libraries `d/a.native` and `d/b.native` that share a directory are written. | Test |
+| FR-517-AC-36 | A root with no verification plan writes no `verification-plans` directory. A root with plans `First` and `Second` writes exactly `verification-plans/0.json` and `verification-plans/1.json` in source order; each strictly reads against the root package name, and `checked-package.json` is byte-equal with and without those plans. Selecting only `document.file` for the second file runs `Second` with the program source removed. Writing again to the same directory refuses without changing any file. | Test |
 
 ## Dependencies
 

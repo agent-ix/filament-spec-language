@@ -70,8 +70,7 @@ and before `monitor`, with one public entry:
 
 ```rust
 pub fn execute_plan(
-    package: &fsl_package::CheckedPackage,
-    plan: &fsl_package::verification_plan::VerificationPlan,
+    plan: &ResolvedPlan<'_>,
     inputs: &PlanInputs<'_>,          // universe snapshot, initial snapshot per consuming step, seed, max_trace_length, max_value_bits
     engines: &Engines,
     negotiate: &dyn Negotiate,
@@ -80,7 +79,69 @@ pub fn execute_plan(
 ) -> Result<Staged<PlanOutcome>, StageFailure<PlanRefusal>>
 ```
 
-- `plan` is the admitted `filament.verification-plan/v1` document. Its
+- `ResolvedPlan::admit` SHALL resolve one admitted plan document against a
+  closed `PlanPackage` input, `Source(&CheckedPackage)` or
+  `Package(PackagePlanInput)`, before request input admission or dispatch.
+  `PackagePlanInput` borrows the admitted `BarePackage`, its exact bytes,
+  dependency and witness supply, and the invocation's original shared
+  native-join ledger. The resolved plan retains that input and one resolved
+  target per node, with the exact claim occurrence, domain declaration,
+  method semantics, bounds and original zero-based source index.
+- Source admission SHALL prepare its genuine `ModelCheckInput` once and
+  retain it with the original invocation's shared `ReferenceBudget`. A source
+  tester step SHALL pass that retained input through
+  `ModelBasedTestInput::Source(ModelCheckInput)`, preserving its actual owner
+  and remaining allowance rather than constructing another source input at
+  the tester entry. FR-752's source-owner refusal applies before any case.
+- Admission SHALL check document shape and package-name equality before node
+  resolution, and SHALL complete node resolution before runtime-input
+  admission; an identity mismatch retains its existing precedence over
+  missing generation bounds.
+- Admission SHALL check every node, including a node a prerequisite would
+  block, for an existing eligible claim occurrence and domain declaration,
+  applicable closed method tuple (name, kind, extent and evidence kind), and
+  valid positive bound when one is supplied. An absent bound SHALL retain the
+  method's unbounded extent; a `model_based_test` step without a bound SHALL
+  settle `unsupported_projection`/`unbounded-extent`, with no case or
+  negotiation, as FSpec FR-192 specifies. An invalid member SHALL refuse before any negotiation
+  or engine call, with `invalid_runtime_input`/`invalid-value` and that
+  member's document pointer. The command SHALL prefix it with
+  `/request/verification_plan/document`. A valid method lacking an available
+  engine remains an unsupported step, not a malformed-plan refusal.
+- `plan_consumers` and `execute_plan` SHALL read the same `ResolvedPlan`;
+  neither SHALL resolve an authored name again or accept a caller verdict.
+- Package occurrence resolution SHALL borrow the original funded canonical
+  key cache through `PackageModelInput::prepare_node_key(&self, declaring:
+  &BarePackage<'_>, declaration: &CheckedNodeId) ->
+  Result<NodeKey, PendingPackageForm>`, retaining its first unpaid charge or
+  cancellation. Each cache is bound to the actual admitted declaring document;
+  only that document's operand rows may interpret its index segments. The
+  root-only entry's existing callers SHALL name their actual root explicitly;
+  no old signature or compatibility alias remains. Dependency lookups and
+  body-to-callable association SHALL use their own declaring-document cache
+  on the same original ledger and cancellation. The exact admitted declaration
+  and occurrence SHALL be checked before accepting callable facts. A foreign
+  world, changed occurrence or same-index row of another document SHALL not
+  substitute a fact. The original-binding guard SHALL precede native work,
+  cached reuse or spending a replacement ledger.
+  Whole-plan admission and consumer
+  classification SHALL NOT use an unmetered node-key reconstruction in place
+  of that context. A native stop before dispatch SHALL be retained by
+  `PlanRefusal::PackageInput { package: String, failure:
+  Box<PendingPackageForm> }`, with the original typed input owner, catalog
+  category, counter, limit, consumption and locus; it is a whole-plan native
+  preparation stop, not a malformed document, invalid initial snapshot or tool
+  fault. The command SHALL use the existing package-input failure adapter.
+  No step or negotiator has run on this path.
+  Value-parameter consumers SHALL read FR-752's owning signature facts and
+  existing world/cache, without body projection, evaluation or a second
+  prepared-value path. Repeated `plan_consumers` calls SHALL borrow the retained
+  complete signature facts under the original context. A native denial or
+  cancellation during that signature read, after world acquisition but before
+  runtime-input admission, SHALL retain its own typed pre-dispatch stop and
+  make zero negotiator/provider calls. Missing generation input retains its existing request
+  closure precedence; unsupported bodies settle only their selected ready step.
+- `plan` retains the admitted `filament.verification-plan/v1` document. Its
   emitter and strict reader are in `fsl-package` (layer 4), beside S4, and
   the reader refuses a document whose `package` is not `package`'s identity
   (FSpec FR-192 "Package form").
@@ -88,6 +149,38 @@ pub fn execute_plan(
   FR-290 item, computes its candidates by FR-075 and asks the caller to
   settle it, exactly as `analyze` does, and never chooses an engine itself.
   A run request's existing `requirements.backend` selector and its options SHALL apply to that caller negotiation for every negotiated plan step.
+- The package route SHALL feed each resolved step to the existing package
+  analysis resolver and engine adapter with its original zero-based request
+  index, including index 0, exact occurrence, bound or its absence, expected evidence, backend/options and
+  effective certification. Each ready negotiated step SHALL negotiate once;
+  tester and blocked steps SHALL never negotiate. A one-item adaptation SHALL
+  NOT renumber a step or perform a second negotiation.
+- One retained package invocation context SHALL own the original native-join
+  ledger across whole-plan resolution, consumer classification, model testing,
+  negotiated steps, simulation and evidence conversion. Existing package
+  analysis preparation SHALL borrow that context instead of consuming a fresh
+  allowance for each step. No step SHALL default, reconstruct, reset, enlarge
+  or snapshot-and-restore the allowance; spend in a previous step remains
+  consumed when the next step starts.
+- A ready package tester step SHALL pass its exact resolved target and request
+  to FR-752's native input preparation before the sole tester. The existing
+  absent-bound `unsupported_projection`/`unbounded-extent` settlement SHALL
+  precede preparation, also for a ready step; blocked steps SHALL not prepare.
+  Native preparation failures SHALL retain their original typed owner at the
+  existing package/reference settlement boundary, not become a tester request
+  refusal or generic tool fault. This applies to package input preparation,
+  clause construction and use projection alike: native resource exhaustion
+  or cancellation settles `incomplete`, an unsupported projection settles
+  `unsupported`, a genuine input refusal settles `declined`, and only an
+  actual internal defect settles `failed`. Classification SHALL use the
+  failure owner's typed catalog/category, not a shortlist of Rust variants
+  or rendered text. A horizon or other clause-construction limit SHALL retain
+  its incomplete category just as a native work/storage denial does. Direct
+  and plan outputs SHALL retain the same code, cause and applicable original
+  counter, configured limit, consumed amount, first unpaid charge and typed
+  locus; the plan additionally retains its original source request index.
+  The coordinator SHALL continue independent siblings and apply the ordinary
+  blocking rule to prerequisites.
 - `PlanOutcome` holds one `PlanDisposition` per node in source order, with
   the closed status of FSpec FR-824 "Outcome document", the method, the
   evidence kind, `blocked_by` and the step's terminal record. `fsl-command`
@@ -106,6 +199,7 @@ pub fn execute_plan(
   direct caller: `None` is accepted when no step consumes the member.
 - `PlanRefusal` is a whole-plan refusal before any step runs: the plan
   document's reader refusal, the package-identity mismatch, a
+  retained original native package-input preparation stop, a
   `universe_snapshot` admission refusal, or an `initial`
   that no consuming step's model admits, or a `max_trace_length` or
   `max_value_bits` that is `None` while a step consumes it, which is
@@ -150,6 +244,10 @@ settles the same item outside a plan.
 | FR-753-AC-5 | `fsl_analyze::plan::execute_plan` over `Release` with engines holding no `temporal-satisfaction` engine returns `safe` `unsupported` with `unsupported_projection`/`unsupported-requested-capability`, `tested` `tested` from `fsl-eval`'s model-based test entry with `max_cases` 500, the given seed and `max_trace_length` 8 from `PlanInputs`, and `timely` `blocked` by `safe`; a recording `Negotiate` is asked for `safe` only, never for the blocked `timely` and never for `tested`, whose method is not negotiated; a plan document whose `package` is another identity refuses before any step, naming both identities, with `max_trace_length` `Some(8)` and with `None` alike, the identity mismatch being checked first. | Test (TC-3028) |
 | FR-753-AC-6 | Over `test/no-initial`'s `model_based_test` state-subject step, where class-P root `unbounded_cells: Population<UnboundedCell>` has an admitted `complete: false` row, `execute_plan` propagates FR-752's `ModelBasedTestRefusal {member:"subject",code:"requires_bound",cause:"requires-bound",details:{domains:[{key:DomainKey::Population{member_type:{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/UnboundedCell"],ordinal:0},ordinal:1},kind:Population(None)}]}}` into a `Declined` disposition whose result is `NotRun {refusal:{member:"subject",code:"requires_bound",cause:"requires-bound",details:{domains:[the same ordered root list]}}}`. The outcome document preserves those exact refusal fields and root key, has exit 20, and no case runs; the step is neither `unsupported` nor `failed`. | Test (TC-3018) |
 | FR-753-AC-7 | For a checked package with a state model declaring independent fields `x` and `y`, each `Int[0,1000]`, and an `attemptUpdate` operation that modifies both fields, use a complete two-object population with objects `root` and `child` and a holding invariant `Ready { true }`; compile `verify Release using v { check tested claim Ready method model_based_test domain Config::ConfigVersion bound 20; }` and run the plan with the initial snapshot and `max_trace_length` 8. The operation expansion has 2,004,002 candidate successors (two receivers × 1001 values for `x` × 1001 values for `y`). With no caller candidate setting, the step receives `AnalyzeLimits.expansion.max_candidates` 200000, `simulation.max_states` 10000000, `simulation.max_transitions` 100000000, `simulation.max_steps` 16777216 and `position_limit` 10000. Expansion stops before allocating a candidate whose charge would exceed 200000, returns no partial successor set, and settles `tested` `incomplete` with result cause `limit-reached{limit: max_candidates, value: 200000, setting: expansion.max_candidates}`; the plan's most severe category is `incomplete`, which FR-285 maps to exit 22. | Test (TC-3028) |
+| FR-753-AC-8 | A supplied plan of the correct package whose later node independently has a changed claim occurrence ordinal, missing domain node, inconsistent method tuple or zero bound refuses with `invalid_runtime_input`/`invalid-value` at that node's defective document member and makes zero negotiation/provider calls, also when the node would otherwise be blocked. With different app/library operand rows at the same index, an imported claim and its body-to-declaration link resolve against the library; a changed occurrence or foreign world cannot substitute app facts. A valid unsupported method retains its ordinary unsupported disposition and independent siblings run. | Test |
+| FR-753-AC-9 | In a three-node plan whose first node is a tester and second is a negotiated step, a recording negotiator observes the second node's original request index 1 and exact resolved occurrence, bounds, evidence and backend options exactly once; it observes neither the tester nor a third node blocked by an unsatisfied prerequisite. The step settles under the request's effective certification. Source and package dispositions agree. | Test |
+| FR-753-AC-10 | Two package steps that each complete alone under a measured finite native-join allowance share one ledger when executed together. A bound between the measured single-step spend and combined spend permits the first step and denies the second step's first unpaid charge, retaining the original counter, limit, consumed amount and typed refusal/incomplete locus; no second allowance is created. The same ledger also includes preflight and consumer-resolution charges. | Test |
+| FR-753-AC-11 | Exercise actual package-native preparation denial, cancellation and unsupported projection through both direct and plan commands, including `PendingPackageForm::Preparation` and a clause-construction horizon limit. Direct and plan rendered code/cause, applicable counter, original configured limit, consumption, first unpaid charge and typed locus agree; plan statuses are respectively `incomplete`, `incomplete`, `unsupported` and `incomplete`, preserving the exact original nonzero request index. A sibling still runs and a dependent blocks. A selected tester's actual `Fault` at original index 2 settles `failed` through the owned step-error path with that index and the original internal-failure category, stage, invariant and native named cause; it has no accepted model-test evidence, an independent later sibling is dispatched and its dependent is blocked. This selected-step handling is shared by Source and Package callers; only a plan-level fault aborts through `StageFailure::Fault`. Verify the original named cause before rendering and the existing outward catalog/category/stage/invariant separately; no new wire field is implied. An unbounded ready tester step returns `unsupported_projection`/`unbounded-extent` before any target preparation charge or case; a blocked tester also performs no target preparation. A denial or cancellation inside a parameter read after world acquisition is a whole-plan typed native stop before runtime input errors and with zero dispatch; successful signatures are reused by repeated consumers. A missing value bound precedes an unsupported body projection. | Test |
 
 ## Dependencies
 

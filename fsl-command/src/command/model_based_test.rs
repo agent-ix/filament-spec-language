@@ -11,6 +11,19 @@ use super::{
     RunCause,
 };
 
+#[implements("FR-1039-AC-20")]
+pub(super) fn initial_subject(
+    initial: Option<&fsl_semantics::model::observation::DocumentRef>,
+) -> fsl_analyze::analyze::document::SubjectSelection {
+    let selected = initial.map(fsl_analyze::analyze::document::DocumentSelection::of)
+        .into_iter().collect::<Vec<_>>();
+    fsl_analyze::analyze::document::SubjectSelection {
+        initial_states: selected.clone(),
+        universes: selected,
+        ..Default::default()
+    }
+}
+
 /// Limits and selection admitted by the direct model-based test member.
 pub(super) struct Request {
     pub(super) clause: ClauseSelector,
@@ -28,7 +41,7 @@ pub(super) enum ClauseSelector {
 }
 
 /// A refusal of the `model_based_test` member `member` with its catalog cause.
-fn refuse(member: &str, cause: &'static str) -> RunCause {
+pub(super) fn refuse(member: &str, cause: &'static str) -> RunCause {
     RunCause::ModelBasedTestRequest {
         code: Code::InvalidRuntimeInput,
         path: format!("/model_based_test/{member}"),
@@ -128,6 +141,7 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
 /// closure. A string remains package-local; it never falls through to an
 /// imported declaration with the same spelling.
 #[implements("FSpec-FR-190-AC-48")]
+#[implements("FR-752-AC-23")]
 fn resolve_clause<'a>(
     package: &'a fsl_package::CheckedPackage,
     selection: &ClauseSelector,
@@ -140,6 +154,8 @@ fn resolve_clause<'a>(
         ClauseSelector::Name(name) => {
             let graph = package.checker_record();
             if let Some(clause) = graph.checked().state_clause(name) {
+                Some((package, clause.identity().clone(), true))
+            } else if let Some(clause) = graph.checked().temporal_clauses().iter().find(|clause| clause.clause().name() == name) {
                 Some((package, clause.identity().clone(), true))
             } else {
                 graph
@@ -160,6 +176,10 @@ fn resolve_clause<'a>(
                     .find(|clause| clause.identity() == identity)
                 {
                     return Some((candidate, clause.identity().clone(), true));
+                }
+                if graph
+                    .checked().temporal_clauses().iter().any(|clause| clause.identity() == identity) {
+                    return Some((candidate, identity.clone(), true));
                 }
                 if graph
                     .checked()
@@ -206,11 +226,47 @@ struct SnapshotObject {
     key: String,
 }
 
-fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTestRefusal) -> RunCause {
+pub(super) fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTestRefusal) -> RunCause {
     RunCause::ModelBasedTestRequest {
         code: Code::from_code(error.code).unwrap_or(Code::RuntimeInvariant),
         path: format!("/model_based_test/{}", error.member),
         cause: error.cause,
+    }
+}
+
+#[implements("FR-752-AC-25", "FR-753-AC-11")]
+pub(super) fn model_input_error(original: fsl_eval::simulation::model::ModelBasedTestError) -> RunCause {
+    use fsl_analyze::analyze::document::{AnalyzeDocumentError, PackageRunError, PendingFamily, PendingPackageFamily};
+    use fsl_eval::simulation::model::{ModelBasedTestError as E, PendingClauseForm, PendingPackageForm};
+    use fsl_replay::ReferenceOutputError;
+    let reference = |error| super::analyze::analyze_document_cause(AnalyzeDocumentError::ReferenceOutput(Box::new(error)));
+    match original {
+        E::Fault(original) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
+        E::RequestRefused(original) => model_test_error(*original),
+        E::PackageValueInput { node, failure } => match *failure {
+            PendingPackageForm::World(original) => match *original {
+                fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(original)) =>
+                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
+                original => super::analyze::package_input_refusal(PendingPackageForm::World(Box::new(original)), node.package()),
+            },
+            original => super::analyze::package_input_refusal(original, node.package()),
+        },
+        E::PackageProjection { node, failure } => match *failure {
+            fsl_package::BareUseProjectionRefusal::Use(original) => reference(ReferenceOutputError::UseSource(Box::new(original))),
+            fsl_package::BareUseProjectionRefusal::Selection(original) => super::analyze::package_input_refusal(PendingPackageForm::World(Box::new(original)), node.package()),
+        },
+        E::PackageClause { node, failure } => match *failure {
+            PendingClauseForm::Use(original) => reference(ReferenceOutputError::UseForm(Box::new(original))),
+            PendingClauseForm::BudgetUnavailable => reference(ReferenceOutputError::BudgetUnavailable),
+            PendingClauseForm::Build(refusal) => super::analyze::package_run_cause(PackageRunError::ClauseBuild {
+                node: fsl_package::wire_id::structural_id(&node), refusal: Box::new(refusal),
+            }, node.package()),
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(original)) => super::analyze::package_input_refusal(PendingPackageForm::World(Box::new(original)), node.package()),
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending { fact, node: selected }) => super::analyze::package_run_cause(PackageRunError::Pending(Box::new(PendingPackageFamily {
+                item: None, family: PendingFamily::ClauseFact(fact), node: Some(selected), note: None,
+            })), node.package()),
+        },
+        _ => RunCause::AnalyzeFault,
     }
 }
 
@@ -841,14 +897,7 @@ pub(super) fn prepare(
             initial.clone(),
             initial_bytes,
         )]);
-        let reference =
-            serde_json::json!({"authority": initial.authority, "identity": initial.identity});
-        let universe_subject: fsl_analyze::analyze::document::SubjectSelection =
-            serde_json::from_value(serde_json::json!({
-                "initial_states": [reference],
-                "universes": [reference],
-                "proof_bounds": [],
-            }))?;
+        let universe_subject = initial_subject(Some(&initial));
         universe_subject
             .check_universes(&snapshots)
             .map_err(RunCause::AnalyzeUniverse)?;
@@ -907,12 +956,12 @@ pub(super) fn prepare(
         position_limit: published.position_limit,
     };
     let record = fsl_eval::simulation::model::run_model_based_test(
-        package,
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(package)),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
         &cancel,
     )
-    .map_err(model_test_error)?;
+    .map_err(model_input_error)?;
     let exit_code = record.exit_code();
     let record = result_record(&record, &package_name(source.source().identity()))?;
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
@@ -990,7 +1039,7 @@ mod tests {
     ) -> ModelBasedTestResult {
         let max_trace_length = subject.is_some().then_some(8);
         run_model_based_test(
-            package,
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(package)),
             &ModelBasedTestRequest {
                 clause: Some(clause),
                 profile: filament_semantic_value::selection::DefinitionRef::new(
