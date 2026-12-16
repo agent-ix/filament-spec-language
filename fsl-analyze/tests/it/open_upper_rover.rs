@@ -187,7 +187,7 @@ fn an_expired_request_deadline_stops_open_upper_rover_analysis() {
         assert_eq!(run.exit, 22, "{document}");
         assert_eq!(document["category"], "incomplete", "{document}");
         assert_eq!(
-            cancel.tripped(),
+            cancel.cause(),
             Some(CancelCause::Deadline),
             "{document}"
         );
