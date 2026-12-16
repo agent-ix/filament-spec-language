@@ -298,14 +298,14 @@ fn the_package_route_rebuilds_a_workload_over_text_and_decimal_parameters() {
     assert_equal_to_s3(&model, package.checked().probabilistic_model());
 }
 
-/// FR-740-AC-6: a parameter whose type a reader does not rebuild
-/// (`Rational`) leaves its operation out of the source package. A workload on
-/// another operation still rebuilds; a node that names the operation is
-/// refused at the row's node.
+/// FR-740-AC-6: a parameter whose type a reader does not rebuild (a float
+/// nested in an option) leaves its operation out of the source package. A
+/// workload on another operation still rebuilds; a node that names the
+/// operation is refused at the row's node.
 #[trace("TC-3012", "FR-740-AC-6")]
 #[test]
 fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
-    let unread = "object O { n: Integer; operation odd(r: Rational[0, 4; 1, 4]) modifies self.n; \
+    let unread = "object O { n: Integer; operation odd(r: Option<Float64[nearest-even]>) modifies self.n; \
                   operation plain(k: Int[1, 3]) modifies self.n; }\n";
     let kept = checked(&format!("{unread}random O::plain(k) ~ {{ 1: 1, 3: 3 }};\n"));
     let model = rebuilt("source-object-probabilistic", &kept)
@@ -676,21 +676,14 @@ fn a_rebuilt_parameter_type_equals_s3s_with_its_bounds() {
     }
 }
 
-/// FR-740-AC-6: a bounded parameter type the route does not rebuild leaves
-/// its operation out, inside a layer too; it is never rebuilt as its
-/// unbounded base.
+/// FR-740-AC-6: a float type nested in an option or collection is not rebuilt;
+/// its operation stays out rather than being widened to an unbounded base.
 #[trace("TC-3012", "FR-740-AC-6")]
 #[test]
 fn a_parameter_type_the_route_does_not_rebuild_is_never_widened() {
     for spelling in [
-        "Rational[0, 4; 1, 4]",
-        "Option<Rational[0, 4; 1, 4]>",
-        "Sequence<Rational[0, 4; 1, 4]>[0, 2]",
-        "Float32[exact]",
         "Option<Float64[nearest-even]>",
         "Sequence<Float32[toward-zero]>[0, 2]",
-        "Quantity<ms, Int[0, 10]>",
-        "Option<Quantity<ms, Int[0, 10]>>",
     ] {
         let package = with_parameter_type(spelling, None);
         through_the_route("source-object-probabilistic", &package, |bare| {
