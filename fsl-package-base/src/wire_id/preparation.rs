@@ -5,7 +5,7 @@ use ix_trace_rs::implements;
 
 use super::*;
 use filament_exact::{IntegerDecimalBudget, NodePathIter};
-use fsl_foundation::budget::DiagnosticPreparationBudget;
+use fsl_foundation::budget::{admit_value_funding_request, DiagnosticPreparationBudget};
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -224,7 +224,7 @@ pub(super) trait GraphProvision: KeyWork {
     fn reference(&mut self, key: &NodeKey) -> Result<NodeKey, Self::Error>;
     fn add_index(
         &mut self,
-        index: &mut HashMap<NodeKey, u64>,
+        index: &mut GraphIndex,
         _ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         position: u64,
@@ -322,12 +322,12 @@ impl GraphProvision for UnmeteredKey {
     #[implements("FR-226-AC-13")]
     fn add_index(
         &mut self,
-        index: &mut HashMap<NodeKey, u64>,
+        index: &mut GraphIndex,
         _ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         position: u64,
     ) -> Result<(), Self::Error> {
-        index.insert(key.clone(), position);
+        graph_index_insert_unmetered(index, key, position);
         Ok(())
     }
 }
@@ -546,30 +546,33 @@ impl<B: DiagnosticPreparationBudget + ?Sized> CallerKey<'_, B> {
             .work(amount)
             .map_err(|_| WireGraphPreparationError::Denied)
     }
-    // Native NodeKey's Hash reads its cached structural hash. Any Eq/Ord
-    // collision prefix is bounded by the candidate's token recipe; prepay all
-    // entries as potential collisions before the native map operation.
     #[implements("FR-226-AC-13")]
-    fn comparisons(
+    fn compare_keys(
         &mut self,
-        key: &NodeKey,
-        entries: usize,
-    ) -> Result<(), WireGraphPreparationError> {
-        if entries == 0 {
-            return Ok(());
-        }
-        let (one, _) = self.comparison_profile(key)?;
-        self.work_amount(
-            one.checked_mul(entries)
-                .ok_or(WireGraphPreparationError::SizeOverflow)?,
-        )
-    }
-    #[implements("FR-226-AC-13")]
-    fn comparison_profile(
-        &mut self,
-        key: &NodeKey,
-    ) -> Result<(usize, usize), WireGraphPreparationError> {
-        comparison_profile_with(key, self.budget)
+        left: &NodeKey,
+        right: &NodeKey,
+    ) -> Result<Ordering, WireGraphPreparationError> {
+        left.compare_with_funding(right, &mut |request| {
+            admit_value_funding_request(
+                request,
+                self.budget,
+                &mut || WireGraphPreparationError::Denied,
+                &mut || WireGraphPreparationError::SizeOverflow,
+            )
+        })
+        .map_err(|error| match error {
+            filament_exact::IdentityCopyError::Policy(error) => error,
+            filament_exact::IdentityCopyError::Allocation { requested } => {
+                WireGraphPreparationError::IdentityCopy(
+                    filament_exact::IdentityCopyError::Allocation { requested },
+                )
+            }
+            filament_exact::IdentityCopyError::Capacity { requested } => {
+                WireGraphPreparationError::IdentityCopy(
+                    filament_exact::IdentityCopyError::Capacity { requested },
+                )
+            }
+        })
     }
 }
 
@@ -683,16 +686,34 @@ impl<B: DiagnosticPreparationBudget + ?Sized> GraphProvision for CallerKey<'_, B
     #[implements("FR-226-AC-13")]
     fn add_index(
         &mut self,
-        index: &mut HashMap<NodeKey, u64>,
+        index: &mut GraphIndex,
         _ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         position: u64,
     ) -> Result<(), Self::Error> {
-        self.comparisons(key, index.len())?;
+        self.work()?;
+        let hash = graph_index_hash(key);
+        if let Some(bucket) = index.get_mut(&hash) {
+            for at in 0..bucket.len() {
+                if self.compare_keys(&bucket[at].0, key)?.is_eq() {
+                    self.work()?;
+                    bucket[at].1 = position;
+                    return Ok(());
+                }
+            }
+            let copy = self.reference(key)?;
+            self.storage(256)?;
+            self.room(bucket)?;
+            bucket.push((copy, position));
+            return Ok(());
+        }
         let copy = self.reference(key)?;
         self.storage(256)?;
+        let mut bucket = Vec::new();
+        self.room(&mut bucket)?;
+        bucket.push((copy, position));
         index.try_reserve(1)?;
-        index.insert(copy, position);
+        index.insert(hash, bucket);
         Ok(())
     }
 }
@@ -1321,6 +1342,163 @@ mod tests {
         assert!(budget.stopped.is_none());
         assert!(owner.usage().retained_bytes > 0);
         assert_eq!(cancel.tripped(), None);
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_wire_graph_insert_work_tracks_entries_in_both_orders() {
+        fn insertion_work(entries: usize, reverse: bool) -> (u64, GraphIndex) {
+            let cancel = Cancel::new();
+            let owner = DiagnosticBudget::new(1_000_000, limits(100_000_000), &cancel);
+            let mut budget = Admission {
+                owner: &owner,
+                stopped: None,
+            };
+            let keys = (0..entries)
+                .map(|at| {
+                    NodeKey::new(
+                        "paid-native-graph",
+                        vec![PathSegment::Text(format!("key-{at:04}"))],
+                        0,
+                    )
+                    .expect("fixed-size comparison key")
+                })
+                .collect::<Vec<_>>();
+            let mut provision = CallerKey {
+                budget: &mut budget,
+            };
+            let mut index = HashMap::new();
+            let mut ordered_index = Vec::new();
+            for position in 0..entries {
+                let at = if reverse {
+                    entries - position - 1
+                } else {
+                    position
+                };
+                let key = &keys[at];
+                provision
+                    .add_index(&mut index, &mut ordered_index, key, at as u64)
+                    .expect("sufficient comparison grant");
+            }
+            assert_eq!(ordered_index.len(), 0, "bucket map is the caller index");
+            assert_eq!(index.values().map(Vec::len).sum::<usize>(), entries);
+            (owner.usage().work_units, index)
+        }
+
+        let (sixteen, _) = insertion_work(16, false);
+        let (thirty_two, _) = insertion_work(32, false);
+        let (reverse_thirty_two, _) = insertion_work(32, true);
+        assert!(sixteen > 0);
+        assert!(thirty_two > sixteen);
+        assert!(
+            thirty_two < sixteen * 3,
+            "doubling entries should have proportional work, not quadratic movement: 16={sixteen}, 32={thirty_two}"
+        );
+        assert_eq!(
+            reverse_thirty_two, thirty_two,
+            "reverse insertion performs no ordered-Vec shifts"
+        );
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_wire_graph_funded_key_comparison_stops_before_unpaid_work() {
+        fn compare(
+            work_limit: u64,
+            cancelled: bool,
+        ) -> (
+            Result<Ordering, WireGraphPreparationError>,
+            Option<BudgetStop>,
+            fsl_foundation::budget::DiagnosticUsage,
+        ) {
+            let cancel = Cancel::new();
+            if cancelled {
+                cancel.cancel(CancelCause::Deadline);
+            }
+            let owner = DiagnosticBudget::new(1_000_000, limits(work_limit), &cancel);
+            let mut budget = Admission {
+                owner: &owner,
+                stopped: None,
+            };
+            let left = NodeKey::new(
+                "paid-native-graph",
+                vec![PathSegment::Text("shared-prefix-left".to_owned())],
+                0,
+            )
+            .expect("valid left key");
+            let right = NodeKey::new(
+                "paid-native-graph",
+                vec![PathSegment::Text("shared-prefix-right".to_owned())],
+                0,
+            )
+            .expect("valid right key");
+            let result = CallerKey {
+                budget: &mut budget,
+            }
+            .compare_keys(&left, &right);
+            let stopped = budget.stopped.clone();
+            drop(budget);
+            (result, stopped, owner.usage())
+        }
+
+        let (funded, funded_stop, measured) = compare(100_000, false);
+        assert!(matches!(funded, Ok(Ordering::Less)));
+        assert_eq!(funded_stop, None);
+        assert!(measured.work_units > 1);
+
+        let (one_short, short_stop, short_usage) = compare(measured.work_units - 1, false);
+        assert!(matches!(one_short, Err(WireGraphPreparationError::Denied)));
+        assert!(matches!(short_stop, Some(BudgetStop::Accounting(_))));
+        assert!(short_usage.work_units <= measured.work_units - 1);
+
+        let key = NodeKey::new(
+            "paid-native-graph",
+            vec![PathSegment::Text("s".repeat(128))],
+            0,
+        )
+        .expect("valid duplicate key");
+        let equal_compare_work = {
+            let cancel = Cancel::new();
+            let owner = DiagnosticBudget::new(1_000_000, limits(100_000), &cancel);
+            let mut budget = Admission {
+                owner: &owner,
+                stopped: None,
+            };
+            let comparison = CallerKey {
+                budget: &mut budget,
+            }
+            .compare_keys(&key, &key)
+            .expect("funded duplicate comparison");
+            assert_eq!(comparison, Ordering::Equal);
+            owner.usage().work_units
+        };
+        let cancel = Cancel::new();
+        // The insertion spends one work unit on its index entry before the
+        // comparator. This leaves the comparator exactly one unit short.
+        let owner = DiagnosticBudget::new(1_000_000, limits(equal_compare_work), &cancel);
+        let mut budget = Admission {
+            owner: &owner,
+            stopped: None,
+        };
+        let mut index = GraphIndex::from([(graph_index_hash(&key), vec![(key.clone(), 7)])]);
+        let mut provision = CallerKey {
+            budget: &mut budget,
+        };
+        let error = provision.add_index(&mut index, &mut Vec::new(), &key, 9);
+        assert!(matches!(error, Err(WireGraphPreparationError::Denied)));
+        drop(provision);
+        assert!(matches!(budget.stopped, Some(BudgetStop::Accounting(_))));
+        assert_eq!(index[&graph_index_hash(&key)][0].1, 7);
+        drop(budget);
+        assert!(owner.usage().work_units <= equal_compare_work);
+
+        let (cancelled, cancel_stop, cancel_usage) = compare(100_000, true);
+        assert!(matches!(cancelled, Err(WireGraphPreparationError::Denied)));
+        assert_eq!(
+            cancel_stop,
+            Some(BudgetStop::Cancelled(CancelCause::Deadline))
+        );
+        assert_eq!(cancel_usage.work_units, 0);
     }
 
     type PaidFixtureOutcome = (
