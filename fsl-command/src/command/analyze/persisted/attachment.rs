@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Projection of an original recording result into attachment identities.
+
+use std::{cell::RefCell, fmt::Write as _, io};
+
+use filament_canonical::{
+    Encode, Error, Limits, Reservation, ReservationDenied, ReservationRequest, Sink, Writer,
+};
+use filament_contract_model::{
+    NativeJoinChargeKind as Charge, NativeJoinLocus, NativeJoinLocusSource,
+};
+use fsl_analyze::analyze::document::AnalyzeSelection;
+use fsl_foundation::RequestIndex;
+use ix_trace_rs::implements;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use super::{AnalyzeReadContext, AnalyzeReadError, AnalyzeReadLimits, Package, RunResult};
+use crate::evidence_attachment::{RecordingAttachment, RecordingAttachmentError, RecordingNames};
+
+type Prefix = fsl_replay::NativeProtocolPrefixRefusal;
+
+impl AnalyzeReadContext<'_> {
+    /// Bind an item of the original source-backed native recording.
+    ///
+    /// An invocation and item index name one logical run. The artifact names
+    /// the original outcome's canonical content. The proof of custody borrows
+    /// the original result and the private session cannot be replaced.
+    ///
+    /// # Errors
+    /// Refuses a foreign session, unavailable recording context, or a stop
+    /// from the original reader. No partial attachment escapes.
+    #[implements("FR-621-AC-44", "FR-621-AC-45")]
+    pub fn recording_attachment<'result>(
+        &self,
+        result: &'result RunResult,
+        item: RequestIndex,
+    ) -> Result<RecordingAttachment<'result>, RecordingAttachmentError> {
+        let completion = self
+            .session
+            .completion
+            .get()
+            .and_then(|owner| owner.document.as_ref().map(|document| (owner, document)))
+            .ok_or(RecordingAttachmentError::WrongSession { item })?;
+        let (owner, document) = completion;
+        if !result
+            .value
+            .is_original_analyze_result(&self.session.identity)
+            || !std::ptr::eq(result.value.as_value(), document.value())
+        {
+            return Err(RecordingAttachmentError::WrongSession { item });
+        }
+
+        let ceiling = self
+            .selection
+            .recording_read_byte_ceiling()
+            .ok_or(AnalyzeReadError::NativePrefix(Prefix::MissingBudget))?;
+        let mut funding = ProjectionFunding::new(
+            &self.selection,
+            item,
+            ceiling,
+            "evidence-attachment-outcome-encode",
+        );
+        funding.charge(Charge::Work, 0)?;
+        if !matches!(self.inputs.package, Package::Source(_)) {
+            return Err(AnalyzeReadError::Unsupported("/package").into());
+        }
+        let request = self
+            .selection
+            .requests()
+            .get(item.get())
+            .filter(|request| request.get("recording").is_some())
+            .ok_or(AnalyzeReadError::Context("/items/request_index"))?;
+        for slot in &owner.recording_settlements {
+            funding.charge(Charge::Work, 1)?;
+            if slot.request_index() == item && slot.assessment().native_facts().is_some() {
+                return self
+                    .project_recording_attachment(
+                        result,
+                        request,
+                        document.value(),
+                        item,
+                        &mut funding,
+                    )
+                    .map_err(Into::into);
+            }
+        }
+        Err(AnalyzeReadError::Context("/items/native-owner").into())
+    }
+
+    fn project_recording_attachment<'result>(
+        &self,
+        result: &'result RunResult,
+        request: &Value,
+        document: &Value,
+        item: RequestIndex,
+        funding: &mut ProjectionFunding<'_, '_>,
+    ) -> Result<RecordingAttachment<'result>, AnalyzeReadError> {
+        funding.preflight(document)?;
+        let bytes = funding.encode(|writer| document.encode_into(writer))?;
+        let limits = AnalyzeReadLimits {
+            bytes: funding.ceiling,
+            items: self.selection.requests().len(),
+            replay_cases: 0,
+        };
+        let admitted = self.read_bound_recording_shape(&bytes, limits, funding.locus)?;
+        self.validate_bound_recording_document(&admitted, limits, funding.locus)?;
+        funding.locus.form = "evidence-attachment-artifact-hash";
+        let artifact = funding.digest(&bytes)?;
+        funding.locus.form = "evidence-attachment-identity-project";
+
+        let emission = self
+            .selection
+            .source_emission()
+            .ok_or(AnalyzeReadError::Context("/package"))?;
+        let reference = emission.artifact_identity();
+        let mut found_source = false;
+        for source in self.sources.as_slice() {
+            funding.compare_text(source.reference().authority(), reference.authority())?;
+            funding.compare_text(source.reference().identity(), reference.identity())?;
+            if source.reference() == reference {
+                found_source = true;
+                break;
+            }
+        }
+        if !found_source {
+            return Err(AnalyzeReadError::Context("/source"));
+        }
+        funding.charge(
+            Charge::Work,
+            reference.authority().len() as u128 + reference.identity().len() as u128,
+        )?;
+        let source = funding.name(|writer| {
+            writer.begin_object()?;
+            writer.name("authority")?;
+            writer.string(reference.authority())?;
+            writer.name("identity")?;
+            writer.string(reference.identity())?;
+            writer.end_object()
+        })?;
+        // The original retained package bytes bound the exact lock's source
+        // strings and sequences, including bytes of its nested member names.
+        funding.charge(Charge::Work, emission.package().bytes().len() as u128)?;
+        let package = funding.name(|writer| writer.serialize(emission.package().identity()))?;
+        let claim = request
+            .get("claim")
+            .ok_or(AnalyzeReadError::Context("/items/request/claim"))?;
+        let root = request
+            .get("assessed_root")
+            .ok_or(AnalyzeReadError::Context("/items/request/assessed_root"))?;
+        funding.preflight(claim)?;
+        let claim_name = funding.name(|writer| claim.encode_into(writer))?;
+        funding.preflight(claim)?;
+        funding.preflight(root)?;
+        let subject = funding.name(|writer| {
+            writer.begin_object()?;
+            writer.name("assessed_root")?;
+            root.encode_into(writer)?;
+            writer.name("claim")?;
+            claim.encode_into(writer)?;
+            writer.end_object()
+        })?;
+
+        let provider = self
+            .selection
+            .indexed_providers()
+            .find_map(|(index, provider)| (index == item).then_some(provider))
+            .ok_or(AnalyzeReadError::Context("/items/backend"))?;
+        let backend = provider.id().as_str();
+        let kind = request
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or(AnalyzeReadError::Context("/items/request/kind"))?;
+        funding.charge(Charge::Work, backend.len() as u128 + kind.len() as u128)?;
+        let method_provider = funding.name(|writer| {
+            writer.begin_object()?;
+            writer.name("backend")?;
+            writer.string(backend)?;
+            writer.name("kind")?;
+            writer.string(kind)?;
+            writer.end_object()
+        })?;
+        let invocation = self
+            .inputs
+            .invocation
+            .ok_or(AnalyzeReadError::Context("/invocation"))?;
+        for text in [
+            &invocation.authority,
+            &invocation.identity,
+            &invocation.revision_namespace,
+            &invocation.revision,
+        ] {
+            funding.charge(Charge::Work, text.len() as u128)?;
+        }
+        let mut index_bytes = [0; usize::BITS as usize];
+        funding.charge(Charge::Work, u128::from(usize::BITS))?;
+        let mut cursor = io::Cursor::new(&mut index_bytes[..]);
+        io::Write::write_fmt(&mut cursor, format_args!("{}", item.get()))
+            .map_err(|_| AnalyzeReadError::Context("/items/request_index"))?;
+        let index_end = usize::try_from(cursor.position())
+            .map_err(|_| AnalyzeReadError::Context("/items/request_index"))?;
+        let index = std::str::from_utf8(&index_bytes[..index_end])
+            .map_err(|_| AnalyzeReadError::Context("/items/request_index"))?;
+        let run = funding.name(|writer| {
+            writer.begin_object()?;
+            writer.name("invocation")?;
+            writer.begin_array()?;
+            writer.string(&invocation.authority)?;
+            writer.string(&invocation.identity)?;
+            writer.string(&invocation.revision_namespace)?;
+            writer.string(&invocation.revision)?;
+            writer.end_array()?;
+            writer.name("request_index")?;
+            writer.string(index)?;
+            writer.end_object()
+        })?;
+        funding.charge(Charge::Work, 0)?;
+        Ok(RecordingAttachment::from_projection(
+            result,
+            RecordingNames {
+                source,
+                package,
+                subject,
+                method_provider,
+                run,
+                artifact,
+                claim: claim_name,
+            },
+        ))
+    }
+}
+
+struct ProjectionFunding<'a, 'owner> {
+    owner: &'a AnalyzeSelection<'owner>,
+    locus: NativeJoinLocus,
+    ceiling: u64,
+    stop: RefCell<Option<Prefix>>,
+}
+
+impl<'a, 'owner> ProjectionFunding<'a, 'owner> {
+    fn new(
+        owner: &'a AnalyzeSelection<'owner>,
+        item: RequestIndex,
+        ceiling: u64,
+        form: &'static str,
+    ) -> Self {
+        Self {
+            owner,
+            locus: NativeJoinLocus {
+                source: NativeJoinLocusSource::AdapterRow(item.get()),
+                form,
+            },
+            ceiling,
+            stop: RefCell::new(None),
+        }
+    }
+
+    fn charge(&self, kind: Charge, amount: u128) -> Result<(), AnalyzeReadError> {
+        self.owner
+            .admit_recording_read(kind, amount, self.locus)
+            .map_err(AnalyzeReadError::NativePrefix)
+    }
+
+    fn canonical_charge(&self, kind: Charge, amount: usize) -> Result<(), ReservationDenied> {
+        self.owner
+            .admit_recording_read(kind, amount as u128, self.locus)
+            .map_err(|stop| {
+                self.stop.borrow_mut().get_or_insert(stop);
+                ReservationDenied
+            })
+    }
+
+    fn compare_text(&self, left: &str, right: &str) -> Result<(), AnalyzeReadError> {
+        self.charge(Charge::Work, left.len() as u128 + right.len() as u128)
+    }
+
+    fn allocation(requested: usize) -> AnalyzeReadError {
+        AnalyzeReadError::Canonical(Error::Allocation { requested })
+    }
+
+    fn preflight(&self, root: &Value) -> Result<(), AnalyzeReadError> {
+        let mut pending = Vec::new();
+        self.push(&mut pending, root)?;
+        while let Some(value) = pending.pop() {
+            self.charge(Charge::Work, 1)?;
+            match value {
+                Value::Array(items) => {
+                    for value in items {
+                        self.push(&mut pending, value)?;
+                    }
+                }
+                Value::Object(members) => {
+                    for (name, value) in members {
+                        self.charge(Charge::Work, name.len() as u128)?;
+                        self.push(&mut pending, value)?;
+                    }
+                }
+                Value::String(value) => self.charge(Charge::Work, value.len() as u128)?,
+                Value::Number(value) => {
+                    self.charge(Charge::Work, (value.as_str().len() as u128) * 5)?;
+                    let integer = value
+                        .as_i64()
+                        .map(i128::from)
+                        .or_else(|| value.as_u64().map(i128::from));
+                    if let Some(integer) = integer {
+                        if integer.unsigned_abs() > 9_007_199_254_740_991 {
+                            return Err(AnalyzeReadError::Canonical(
+                                Error::IntegerMagnitudeAboveMaximum(integer),
+                            ));
+                        }
+                    } else if !value.is_f64() || !value.as_f64().is_some_and(f64::is_finite) {
+                        return Err(AnalyzeReadError::Context("/outcome/number"));
+                    }
+                }
+                Value::Null | Value::Bool(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn push<'v>(
+        &self,
+        pending: &mut Vec<&'v Value>,
+        value: &'v Value,
+    ) -> Result<(), AnalyzeReadError> {
+        self.charge(Charge::Work, 1)?;
+        if pending.len() == pending.capacity() {
+            let capacity = pending
+                .capacity()
+                .max(4)
+                .checked_mul(2)
+                .ok_or_else(|| Self::allocation(usize::MAX))?;
+            let bytes = capacity
+                .checked_mul(std::mem::size_of::<&Value>())
+                .ok_or_else(|| Self::allocation(usize::MAX))?;
+            self.charge(Charge::Storage, bytes as u128)?;
+            pending
+                .try_reserve_exact(capacity - pending.len())
+                .map_err(|_| Self::allocation(bytes))?;
+        }
+        pending.push(value);
+        Ok(())
+    }
+
+    fn encode(
+        &self,
+        write: impl FnOnce(&mut Writer<'_, ProjectionSink<'_, 'a, 'owner>>) -> Result<(), Error>,
+    ) -> Result<Vec<u8>, AnalyzeReadError> {
+        let mut sink = ProjectionSink {
+            owner: self,
+            bytes: Vec::new(),
+        };
+        let mut reserve = ProjectionReservation(self);
+        let mut writer =
+            Writer::with_reservation(&mut sink, Limits::new(self.ceiling), &mut reserve);
+        let encoded = write(&mut writer).and_then(|()| writer.finish());
+        if let Some(stop) = self.stop.borrow_mut().take() {
+            return Err(AnalyzeReadError::NativePrefix(stop));
+        }
+        encoded?;
+        Ok(sink.bytes)
+    }
+
+    fn name(
+        &self,
+        write: impl FnOnce(&mut Writer<'_, ProjectionSink<'_, 'a, 'owner>>) -> Result<(), Error>,
+    ) -> Result<String, AnalyzeReadError> {
+        let bytes = self.encode(write)?;
+        self.charge(Charge::Work, bytes.len() as u128)?;
+        String::from_utf8(bytes).map_err(|_| AnalyzeReadError::Context("/attachment/name"))
+    }
+
+    fn digest(&self, bytes: &[u8]) -> Result<String, AnalyzeReadError> {
+        let mut digest = Sha256::new();
+        for chunk in bytes.chunks(8192) {
+            self.charge(Charge::Work, chunk.len() as u128)?;
+            digest.update(chunk);
+        }
+        const DIGEST_TEXT_BYTES: usize = 71;
+        self.charge(Charge::Work, 64 + DIGEST_TEXT_BYTES as u128)?;
+        self.charge(Charge::Storage, DIGEST_TEXT_BYTES as u128)?;
+        let mut text = String::new();
+        text.try_reserve_exact(DIGEST_TEXT_BYTES)
+            .map_err(|_| Self::allocation(DIGEST_TEXT_BYTES))?;
+        write!(&mut text, "sha256:{:x}", digest.finalize())
+            .map_err(|_| AnalyzeReadError::Context("/artifact"))?;
+        Ok(text)
+    }
+}
+
+struct ProjectionReservation<'p, 'a, 'owner>(&'p ProjectionFunding<'a, 'owner>);
+
+impl Reservation for ProjectionReservation<'_, '_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        self.0.canonical_charge(Charge::Storage, bytes)
+    }
+
+    fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationDenied> {
+        match request {
+            ReservationRequest::Work { units, .. } => self.0.canonical_charge(Charge::Work, units),
+            ReservationRequest::Initialized { bytes, .. }
+            | ReservationRequest::Capacity { bytes } => self.reserve(bytes),
+            _ => Err(ReservationDenied),
+        }
+    }
+}
+
+struct ProjectionSink<'p, 'a, 'owner> {
+    owner: &'p ProjectionFunding<'a, 'owner>,
+    bytes: Vec<u8>,
+}
+
+impl Sink for ProjectionSink<'_, '_, '_> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let required = self
+            .bytes
+            .len()
+            .checked_add(bytes.len())
+            .ok_or(Error::Allocation {
+                requested: usize::MAX,
+            })?;
+        let charge = |kind, requested| {
+            self.owner
+                .canonical_charge(kind, requested)
+                .map_err(|_| Error::ReservationDenied { requested })
+        };
+        charge(Charge::Work, bytes.len())?;
+        if required > self.bytes.capacity() {
+            let ceiling = usize::try_from(self.owner.ceiling).unwrap_or(usize::MAX);
+            let capacity = self
+                .bytes
+                .capacity()
+                .saturating_mul(2)
+                .max(required)
+                .min(ceiling);
+            charge(Charge::Work, self.bytes.len())?;
+            charge(Charge::Storage, capacity)?;
+            self.bytes
+                .try_reserve_exact(capacity - self.bytes.len())
+                .map_err(|_| Error::Allocation {
+                    requested: capacity,
+                })?;
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}

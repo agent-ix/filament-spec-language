@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Context-bound analyze persistence through the existing native result readers.
 
+mod attachment;
 mod induction;
 #[cfg(test)]
 mod recording_failure_tests;
