@@ -1288,7 +1288,7 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
                     assert!(format!("{refusal:?}").contains("/kind/where/locus"), "{refusal:?}");
                 }
             }
-            HybridAnswer { verdict: HybridVerdict::Refuted(Box::new(found)), certificate: None }
+            HybridAnswer { verdict: HybridVerdict::Refuted(found), certificate: None }
         }).0]
     };
     let (source, package) = from_source_and_package(
