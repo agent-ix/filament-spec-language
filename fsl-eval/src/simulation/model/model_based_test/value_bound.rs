@@ -8,6 +8,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use ix_trace_rs::implements;
 
+use super::super::domain::supports_carried_quantity;
 use super::super::{MemberDomainView, ModelSystem};
 use super::ModelBasedTestError;
 
@@ -32,7 +33,6 @@ pub fn model_based_test_types_need_value_bits(
 struct ValueBounds {
     required: bool,
     unsupported: Option<(NodeKey, Vec<u32>)>,
-    dense_quantity: Option<(NodeKey, Vec<u32>)>,
 }
 
 /// Admission of `max_value_bits` for a selected state tester.
@@ -42,8 +42,8 @@ pub enum ModelBasedTestValueBits {
     Unused,
     /// A class-S root needs the bound.
     Required,
-    /// Presence or absence leads to the same unsupported generation domain.
-    Optional,
+    /// The generation domain is unsupported independently of the bound.
+    Unsupported,
 }
 
 impl ModelSystem<'_> {
@@ -54,8 +54,8 @@ impl ModelSystem<'_> {
     #[implements("FR-1038-AC-4", "FSpec-FR-824-AC-7")]
     pub fn model_based_test_value_bits(&self) -> Result<ModelBasedTestValueBits, InternalFault> {
         let bounds = self.model_based_test_value_bounds()?;
-        Ok(if bounds.dense_quantity.is_some() {
-            ModelBasedTestValueBits::Optional
+        Ok(if bounds.unsupported.is_some() {
+            ModelBasedTestValueBits::Unsupported
         } else if bounds.required {
             ModelBasedTestValueBits::Required
         } else {
@@ -67,16 +67,13 @@ impl ModelSystem<'_> {
         let mut bounds = ValueBounds::default();
         for (node, path, value_type) in self.member_domains(MemberDomainView::ModelBasedTest) {
             let kind = classify(&value_type, self.types)?;
-            if kind.dense_quantity {
-                bounds.dense_quantity = Some((node, path));
+            if kind.unsupported_quantity
+                || (kind.class_s && !matches!(value_type, ValueType::Integer))
+            {
+                bounds.unsupported = Some((node, path));
                 break;
             }
-            if kind.class_s {
-                bounds.required = true;
-                if bounds.unsupported.is_none() && !matches!(value_type, ValueType::Integer) {
-                    bounds.unsupported = Some((node, path));
-                }
-            }
+            bounds.required |= kind.class_s;
         }
         Ok(bounds)
     }
@@ -119,7 +116,7 @@ pub(super) fn install_value_bits<'a>(
     } else {
         ValueBounds::default()
     };
-    if let Some((node, path)) = bounds.dense_quantity {
+    if let Some((node, path)) = bounds.unsupported {
         return Err(ModelBasedTestError::UnsupportedValueBound { node, path });
     }
     let needs_bound = bounds.required
@@ -130,9 +127,6 @@ pub(super) fn install_value_bits<'a>(
         (true, None) => return Err(ModelBasedTestError::MissingValueBits),
         (false, Some(_)) => return Err(ModelBasedTestError::UnknownValueBits),
         _ => {}
-    }
-    if let Some((node, path)) = bounds.unsupported {
-        return Err(ModelBasedTestError::UnsupportedValueBound { node, path });
     }
     let bits =
         u8::try_from(requested.unwrap_or(0)).map_err(|_| ModelBasedTestError::InvalidLimit {
@@ -151,7 +145,7 @@ pub(super) fn install_value_bits<'a>(
 #[derive(Default)]
 struct GenerationKind {
     class_s: bool,
-    dense_quantity: bool,
+    unsupported_quantity: bool,
 }
 
 fn classify(root: &ValueType, types: &TypeEnvironment) -> Result<GenerationKind, InternalFault> {
@@ -169,7 +163,7 @@ fn classify(root: &ValueType, types: &TypeEnvironment) -> Result<GenerationKind,
                 if let Some((lower, upper)) = quantity.min().zip(quantity.max()) {
                     // An interval of distinct exact rational magnitudes has no
                     // finite enumeration under an integer size bound.
-                    kind.dense_quantity |= lower != upper;
+                    kind.unsupported_quantity |= lower != upper;
                 } else {
                     kind.class_s = true;
                 }
@@ -212,13 +206,15 @@ fn classify(root: &ValueType, types: &TypeEnvironment) -> Result<GenerationKind,
                         .map(|member| (member, ancestors.clone())),
                 );
             }
+            ValueType::CarriedQuantity(carried) => {
+                kind.unsupported_quantity |= !supports_carried_quantity(carried);
+            }
             ValueType::Boolean
             | ValueType::Int(_)
             | ValueType::Rational(_)
             | ValueType::Decimal(_)
             | ValueType::Float(_)
             | ValueType::Text(_)
-            | ValueType::CarriedQuantity(_)
             | ValueType::Uuid
             | ValueType::Timestamp
             | ValueType::Enum(_)

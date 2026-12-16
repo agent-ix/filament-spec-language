@@ -407,9 +407,10 @@ pub struct PlanConsumers {
     pub seed: Vec<String>,
     /// Each `model_based_test` step whose claim's subject is a state model.
     pub max_trace_length: Vec<String>,
-    /// Each tester that requires the value bound, and blocked quantity
-    /// testers when the request supplies it.
+    /// Each tester that requires the value bound.
     pub max_value_bits: Vec<String>,
+    /// A tester whose generation domain is unsupported independently of the bound.
+    pub allows_unused_value_bits: bool,
 }
 
 /// The steps of `plan` that consume each request input, admitting each
@@ -477,13 +478,14 @@ pub fn plan_consumers(
                     let bound = system
                         .model_based_test_value_bits()
                         .map_err(StageFailure::Fault)?;
-                    let use_bound = match bound {
-                        ModelBasedTestValueBits::Required => true,
-                        ModelBasedTestValueBits::Optional => inputs.max_value_bits.is_some(),
-                        ModelBasedTestValueBits::Unused => false,
-                    };
-                    if use_bound {
-                        consumers.max_value_bits.push(node.name.clone());
+                    match bound {
+                        ModelBasedTestValueBits::Required => {
+                            consumers.max_value_bits.push(node.name.clone());
+                        }
+                        ModelBasedTestValueBits::Unsupported => {
+                            consumers.allows_unused_value_bits = true;
+                        }
+                        ModelBasedTestValueBits::Unused => {}
                     }
                 }
             }

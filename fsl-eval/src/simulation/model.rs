@@ -5457,7 +5457,12 @@ impl<'a> ModelSystem<'a> {
                 return;
             }
             let value_type =
-                if tester_quantities && matches!(value_type, ValueType::BoundedQuantity(_)) {
+                if tester_quantities
+                    && matches!(
+                        value_type,
+                        ValueType::BoundedQuantity(_) | ValueType::CarriedQuantity(_)
+                    )
+                {
                     value_type
                 } else {
                     root_classification_type(&value_type)

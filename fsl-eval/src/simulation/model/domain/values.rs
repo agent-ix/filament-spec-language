@@ -923,11 +923,24 @@ impl Values<'_> {
     }
 
     fn quantity_copy_room(&mut self, value: &filament_exact::Quantity) -> Option<()> {
-        use filament_exact::UnitId;
         self.work(1)?;
         self.rational_copy_room(value.magnitude())?;
+        self.unit_copy_room(value.unit())
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn copied_unit(
+        &mut self,
+        unit: &filament_exact::UnitId,
+    ) -> Option<filament_exact::UnitId> {
+        self.unit_copy_room(unit)?;
+        Some(unit.clone())
+    }
+
+    fn unit_copy_room(&mut self, unit: &filament_exact::UnitId) -> Option<()> {
+        use filament_exact::UnitId;
         self.work(1)?;
-        if let UnitId::Compound(terms) = value.unit() {
+        if let UnitId::Compound(terms) = unit {
             let Some(bytes) = terms
                 .len()
                 .checked_mul(std::mem::size_of::<(filament_exact::NodeKey, Integer)>())
@@ -941,10 +954,39 @@ impl Values<'_> {
                 self.node_copy_room(node)?;
                 self.integer_copy_room(exponent)?;
             }
-        } else if let UnitId::Declared(node) = value.unit() {
+        } else if let UnitId::Declared(node) = unit {
             self.node_copy_room(node)?;
         }
         Some(())
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn integral_rational(
+        &mut self,
+        integer: &Integer,
+    ) -> Option<filament_exact::Rational> {
+        use filament_exact::{Rational, RationalReserveError};
+        if self.stopped.is_some() {
+            return None;
+        }
+        let result = Rational::new_reserved(
+            integer,
+            &Integer::one(),
+            &mut IntegerFunding {
+                budget: self.budget,
+                stopped: &mut self.stopped,
+            },
+        );
+        match result {
+            Ok(value) => Some(value),
+            Err(RationalReserveError::Reserve(error)) => self.integer_failure(error),
+            Err(RationalReserveError::ZeroDenominator(_)) => {
+                self.stopped = Some(ModelKeyExpansionError::Expansion(super::super::walk::stop(
+                    super::super::BROKEN,
+                )));
+                None
+            }
+        }
     }
 
     #[implements("FR-226-AC-13")]
