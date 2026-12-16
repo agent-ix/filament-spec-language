@@ -69,8 +69,7 @@ pub(in crate::check) fn assemble(
     let tables = environment.model_tables;
     let roots = environment.model_roots;
     let time_sources = time_sources.into_time_sources();
-    let mut checked_syntheses = environment.checked_syntheses;
-    bind_plan_time_sources(&mut checked_syntheses, &time_sources);
+    let checked_syntheses = bind_plan_time_sources(environment.checked_syntheses, &time_sources);
     let task_sets = task_sets.into_task_sets();
     let checked_functions = checked_functions(
         functions.drafts,
@@ -370,8 +369,11 @@ fn retain_emission_keys(mut graph: SourceCheckedGraph) -> SourceCheckedGraph {
 
 /// Project each original time source only after its operation anchor is keyed.
 #[implements("FR-400-AC-74")]
-fn bind_plan_time_sources(syntheses: &mut [CheckedSynthesis], sources: &[ModelTimeSource]) {
-    for synthesis in syntheses {
+fn bind_plan_time_sources(
+    mut syntheses: Vec<CheckedSynthesis>,
+    sources: &[ModelTimeSource],
+) -> Vec<CheckedSynthesis> {
+    for synthesis in &mut syntheses {
         let Some(facts) = synthesis.plan_facts.as_mut() else {
             continue;
         };
@@ -379,6 +381,7 @@ fn bind_plan_time_sources(syntheses: &mut [CheckedSynthesis], sources: &[ModelTi
             facts.time_source = Some(sources[index].checked_ref());
         }
     }
+    syntheses
 }
 
 /// The checked function of each draft lowering gave an identity, in

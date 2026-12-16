@@ -46,6 +46,7 @@ use super::contracts::{conjunction, operation_conjunction, Conjunction};
 use super::domain::{Domain, Odometer};
 use super::encode::{self, value_enc, values_equal, Typing};
 use super::footprints::ReadCheck;
+use super::plan_native::plan_transition;
 use super::walk::{
     stop, Applied, CandidateCount, ContractFinding, FindingCase, Row, Selected, Walk,
 };
@@ -398,48 +399,6 @@ fn transition_of(
         text_limits(),
     )
     .map_err(|_| stop(BROKEN))
-}
-
-/// Construct the native invocation on the current plan's identity and scalar
-/// allowances before the visitor can begin the operation's semantic work.
-fn plan_transition(
-    system: &ModelSystem<'_>,
-    application: &Application,
-    receiver: &ObjectReference,
-    arguments: &[(String, Value)],
-) -> Result<ModelTransition, crate::automaton::PolicyStateError> {
-    use super::{ModelKeyError, SingleOwnerRunBudget};
-    use crate::automaton::{fund_plan_matrix, PolicyStateError};
-    use filament_semantic_value::model_transition::TransitionFundingRefusal;
-    use fsl_eval_kernel::policy_budget::Budget;
-
-    let identity = system.identity_limits();
-    let limits = CanonicalLimits::new(identity.input_bytes);
-    let (operation, mut texts) = {
-        let mut admitted = system.evaluation_meter();
-        let storage = Budget::<PolicyStateError>::new(&mut admitted);
-        let operation = storage.text(&application.text)?;
-        let mut texts = Vec::new();
-        storage.growth(&mut texts, arguments.len())?;
-        (operation, texts)
-    };
-    let result = fund_plan_matrix(system, |budget, cancel| {
-        let mut encoding = SingleOwnerRunBudget::new(budget);
-        let receiver = encode::bounded::reference_text(receiver, identity, &mut encoding, cancel)?;
-        for (_, value) in arguments {
-            texts.push(encode::bounded::value_text(
-                value, system.typing(), identity, &mut encoding, cancel,
-            )?);
-        }
-        ModelTransition::new_with_funding(operation, Some(receiver), texts, limits, &mut |requested| {
-            budget.permit_key_allocation(requested).map_err(|_| ModelKeyError::Denied)
-        }).map_err(|original| match original {
-            TransitionFundingRefusal::Caller(original) => original,
-            TransitionFundingRefusal::Invalid(original) => ModelKeyError::Transition(original),
-            TransitionFundingRefusal::Identity(original) => ModelKeyError::TransitionIdentity(original),
-        })
-    })?;
-    result.map_err(PolicyStateError::NativeKey)
 }
 
 /// The parameter domains of `application` over the objects of `walk`'s

@@ -2,6 +2,7 @@
 //! FR-026: construct typed JSON views of native outcomes and actual provenance.
 
 mod compile;
+mod plan;
 mod run_report;
 mod types;
 
@@ -332,43 +333,13 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 os_code: error.raw_os_error(),
             },
         ),
-        RunCause::PlanTimedPredicate(_) => (
+        RunCause::PlanTimedPredicate(_)
+        | RunCause::PlanEncoding(_)
+        | RunCause::PlanTransition(_)
+        | RunCause::PlanTransitionIdentity(_)
+        | RunCause::PlanStorageCapacity { .. } => (
             types::Stage::Native(fsl_foundation::Phase::Evaluate),
-            error.cause.plan_timed_predicate_details().map_or(types::Details::Empty {}, types::Details::Object),
-        ),
-        RunCause::PlanEncoding(original) => (
-            types::Stage::Native(fsl_foundation::Phase::Evaluate),
-            match original {
-                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
-                    let mut fields = super::package_read_limit_details(limit, None);
-                    if let Some(locus) = limit.locus() {
-                        fields.insert(
-                            "locus".to_owned(),
-                            serde_json::to_value(fsl_replay::OutcomeLocus::from(locus))?,
-                        );
-                    }
-                    types::Details::Object(fields)
-                }
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => {
-                    types::Details::Object(fsl_replay::outcome::native_allocation_details(
-                        *requested, None,
-                    ))
-                }
-                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => {
-                    types::Details::Empty {}
-                }
-            },
-        ),
-        RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => (
-            types::Stage::Native(fsl_foundation::Phase::Evaluate),
-            error.cause.plan_transition_details()?.map_or(types::Details::Empty {}, types::Details::Object),
-        ),
-        RunCause::PlanStorageCapacity { requested } => (
-            types::Stage::Native(fsl_foundation::Phase::Evaluate),
-            types::Details::Object(serde_json::Map::from_iter([(
-                "requested".to_owned(),
-                Value::String(requested.to_string()),
-            )])),
+            plan::details(&error.cause)?,
         ),
         RunCause::NativeConstruction {
             requested,

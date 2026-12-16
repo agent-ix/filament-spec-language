@@ -55,6 +55,7 @@ mod initial_domain;
 mod input;
 mod nested_shape;
 pub mod plan_ledger;
+mod plan_native;
 mod relation_input;
 pub use input::{
     BodyReads, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
@@ -2103,55 +2104,6 @@ impl ModelSystem<'_> {
             .lock()
             .expect("request cancellation lock")
             .clone()
-    }
-
-    /// Check the authentic initial state against the original selected plan's
-    /// authored population maxima, using the same constructor session.
-    ///
-    /// # Errors
-    /// A malformed cross-model bound or the original plan funding stop.
-    #[implements("FR-1013-AC-2", "FSpec-FR-806-AC-4")]
-    pub fn violated_plan_population_bound<'a>(
-        &self,
-        shape: &'a filament_checked::model::plan::PlanShape,
-        bounds: &[(filament_checked::key::DeclarationKey, u64)],
-        states: &[ModelSimState],
-    ) -> Result<Option<(&'a filament_checked::model::plan::PlanPopulation, usize, u64)>, crate::automaton::PolicyStateError> {
-        use crate::automaton::{fund_plan_matrix, PolicyStateError};
-        use filament_checked::key::DeclarationKey;
-
-        let same = |left: &DeclarationKey, right: &DeclarationKey| {
-            fund_plan_matrix(self, |admission, _| {
-                admission.work(1)?;
-                let compared = left.package.len().min(right.package.len())
-                    .saturating_add(left.node.len().min(right.node.len()));
-                admission.work(u64::try_from(compared).unwrap_or(u64::MAX))?;
-                Ok::<_, filament_exact::ReservationDenied>(left == right)
-            })?.map_err(|_| PolicyStateError::Invalid)
-        };
-        for (key, maximum) in bounds {
-            let mut declared = None;
-            for population in shape.populations() {
-                if same(population.key(), key)? {
-                    declared = Some(population);
-                    break;
-                }
-            }
-            let population = declared.ok_or(PolicyStateError::Invalid)?;
-            for state in states {
-                let mut count = 0;
-                for (present, objects) in &state.state().populations {
-                    if same(present, key)? {
-                        count = objects.len();
-                        break;
-                    }
-                }
-                if u64::try_from(count).unwrap_or(u64::MAX) > *maximum {
-                    return Ok(Some((population, count, *maximum)));
-                }
-            }
-        }
-        Ok(None)
     }
 
     /// Share cancellation with expansion and every evaluation charge.
@@ -5292,38 +5244,6 @@ impl<'a> ModelSystem<'a> {
             || self
                 .finite_native_result_values(package, declaring, operation, result_type)
                 .is_some())
-    }
-
-    /// The finite result set proved by the package's actual operation-bound
-    /// postcondition. Absence means this fragment proves no completeness.
-    pub fn finite_package_result_values(
-        &self,
-        declaring: &EffectiveId,
-        operation: &str,
-        result_type: &ValueType,
-    ) -> Result<Option<Vec<Value>>, PendingPackageForm> {
-        use crate::value::plan_nodes::ReaderNode;
-        let Some(input) = self.input.package_owner() else {
-            return Ok(None);
-        };
-        for entry in input.state_clauses() {
-            if entry.observation != Observation::Post
-                || !entry.operation.as_ref().is_some_and(|(owner, name)| {
-                    owner == declaring && name == operation
-                })
-            {
-                continue;
-            }
-            let projected = input.project_plan_postcondition(entry, &mut self.evaluation_meter())?;
-            let Some((_, result_slot)) = projected.parameters().iter().find(|(name, _)| name == "result") else {
-                continue;
-            };
-            let root = ReaderNode::root(projected.projection());
-            if let Some(values) = frames::finite_result_conjunct(root, *result_slot, result_type) {
-                return Ok(Some(values));
-            }
-        }
-        Ok(None)
     }
 
     /// Pull only the first member through the ORIGINAL initial generator.

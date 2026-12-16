@@ -245,52 +245,7 @@ impl<'a> CheckedPlanReader<'a> {
                 .ok_or_else(|| PlanReaderError::UnknownOperation(name.to_owned()))?;
             operations.insert(text.to_owned(), index);
         }
-        for operation in shape.operations() {
-            let declaration = facts
-                .scope()
-                .operations()
-                .declared_by(operation.declaring().clone())
-                .iter()
-                .find(|declaration| declaration.name() == operation.name())
-                .ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
-            if let Some(result) = declaration.result() {
-                if !system
-                    .has_complete_native_result_domain(
-                        package,
-                        operation.declaring(),
-                        operation.name(),
-                        result,
-                    )
-                    .map_err(PlanReaderError::Native)?
-                {
-                    let profile = synthesis
-                        .profile_identity()
-                        .ok_or_else(|| {
-                            PlanReaderError::UnknownOperation("synthesis profile".to_owned())
-                        })?
-                        .to_owned();
-                    return Err(PlanReaderError::UnsupportedResultDomain {
-                        operation: operation.name().to_owned(),
-                        result_type: fsl_semantics::model::spelling::fsl_spelling(
-                            &fsl_semantics::model::domain_package::ValueTypeRef::Resolved(
-                                Box::new(result.clone()),
-                            ),
-                            &Default::default(),
-                            None,
-                        ),
-                        location: Box::new(
-                            system
-                                .native_result_contract_locus(
-                                    package,
-                                    operation.declaring(),
-                                    operation.name(),
-                                )
-                                .unwrap_or_else(|| synthesis.satisfies().root().location().clone()),
-                        ),
-                        declaration: synthesis.name().to_owned(),
-                        profile,
-                    });
-                }
+        validate_finite_result_domains(package, synthesis, system, shape, facts.scope().operations())?;
             }
         }
         let native_operations = shape
@@ -2869,4 +2824,58 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         self.policy_letters = Vec::new();
         self.system.begin_plan_replay(self.limits);
     }
+}
+
+fn validate_finite_result_domains(
+    package: &CheckedPackage,
+    synthesis: &CheckedSynthesis,
+    system: &ModelSystem<'_>,
+    shape: &filament_checked::model::plan::PlanShape,
+    operations: &filament_checked::model::operation::OperationTable,
+) -> Result<(), PlanReaderError> {
+    for operation in shape.operations() {
+        let declaration = operations
+            .declared_by(operation.declaring().clone())
+            .iter()
+            .find(|declaration| declaration.name() == operation.name())
+            .ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
+        if let Some(result) = declaration.result() {
+            if !system
+                .has_complete_native_result_domain(
+                    package,
+                    operation.declaring(),
+                    operation.name(),
+                    result,
+                )
+                .map_err(PlanReaderError::Native)?
+            {
+                let profile = synthesis
+                    .profile_identity()
+                    .ok_or_else(|| {
+                        PlanReaderError::UnknownOperation("synthesis profile".to_owned())
+                    })?
+                    .to_owned();
+                return Err(PlanReaderError::UnsupportedResultDomain {
+                    operation: operation.name().to_owned(),
+                    result_type: fsl_semantics::model::spelling::fsl_spelling(
+                        &fsl_semantics::model::domain_package::ValueTypeRef::Resolved(
+                            Box::new(result.clone()),
+                        ),
+                        &Default::default(),
+                        None,
+                    ),
+                    location: Box::new(
+                        system
+                            .native_result_contract_locus(
+                                package,
+                                operation.declaring(),
+                                operation.name(),
+                            )
+                            .unwrap_or_else(|| synthesis.satisfies().root().location().clone()),
+                    ),
+                    declaration: synthesis.name().to_owned(),
+                    profile,
+                });
+            }
+    Ok(())
 }

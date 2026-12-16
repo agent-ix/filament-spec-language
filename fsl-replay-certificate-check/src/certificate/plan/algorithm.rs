@@ -248,39 +248,10 @@ pub(crate) fn check<R: PlanRules>(
     };
     for (index, entry) in entries.iter().enumerate() {
         meter.charge()?;
-        let clock_cell_matches = match &weighted {
-            Some((_, cells)) => cells[index].is_some() && entry.weighted_clock_cell.is_some(),
-            None => entry.weighted_clock_cell.is_none(),
-        };
-        if !clock_cell_matches {
-            return reject(CertificateRule::Closure, index);
-        }
-        // The entry's stored state is the state its key names, and (past
-        // entry 0) its parent record names an earlier entry that records
-        // the step into it.
-        if rules.probabilistic() {
-            let key_matches =
-                distribution_key(system, &entry.scenarios, limits)? == entry.key.state;
-            if !key_matches {
-                return reject(CertificateRule::Closure, index);
-            }
-            let representative_matches = match entry
-                .scenarios
-                .first()
-                .and_then(|scenario| scenario.outcomes.first())
-            {
-                Some(outcome) => {
-                    state_key(system, &outcome.state)? == state_key(system, &entry.state)?
-                }
-                None => false,
-            };
-            if !representative_matches {
-                return reject(CertificateRule::Closure, index);
-            }
-        } else if state_key(system, &entry.state)? != entry.key.state {
-            return reject(CertificateRule::Closure, index);
-        }
-        if index > 0 && !parent_records(entries, index) {
+        if !entry_has_valid_prefix(
+            system, rules, entries, index, limits,
+            weighted.as_ref().map(|(_, cells)| cells[index].is_some()),
+        )? {
             return reject(CertificateRule::Closure, index);
         }
         if let Some(regions) = &mut dense_regions {
@@ -442,6 +413,40 @@ pub(crate) fn check<R: PlanRules>(
         }
     }
     Ok(CertificateOutcome::Accepted)
+}
+
+/// Confirm that the entry names its actual state and an earlier parent.
+fn entry_has_valid_prefix<R: PlanRules>(
+    system: &ModelSystem<'_>,
+    rules: &R,
+    entries: &[Entry],
+    index: usize,
+    limits: PlanSearchLimits,
+    weighted: Option<bool>,
+) -> Result<bool, PlanStopCause> {
+    let entry = &entries[index];
+    let clock_matches = match weighted {
+        Some(admitted) => admitted && entry.weighted_clock_cell.is_some(),
+        None => entry.weighted_clock_cell.is_none(),
+    };
+    if !clock_matches {
+        return Ok(false);
+    }
+    if rules.probabilistic() {
+        if distribution_key(system, &entry.scenarios, limits)? != entry.key.state {
+            return Ok(false);
+        }
+        let Some(outcome) = entry.scenarios.first().and_then(|scenario| scenario.outcomes.first())
+        else {
+            return Ok(false);
+        };
+        if state_key(system, &outcome.state)? != state_key(system, &entry.state)? {
+            return Ok(false);
+        }
+    } else if state_key(system, &entry.state)? != entry.key.state {
+        return Ok(false);
+    }
+    Ok(index == 0 || parent_records(entries, index))
 }
 
 /// Re-derive one non-probabilistic entry's complete admissible successor set.
@@ -718,16 +723,10 @@ fn check_deterministic_successors<R: PlanRules>(
         // With no cost dominance the node keeps its accumulated value,
         // which the re-derived step must reproduce.
         let accumulated = entry.key.accumulated.as_ref().and(accumulated);
-        let names_node = successor.key.state == state_key
-            && rules
-                .compare_policy_states(&successor.key.monitors, &next_monitors)
-                .map_err(stop_cause)?
-                == std::cmp::Ordering::Equal
-            && successor.key.depth == entry.key.depth + 1
-            && successor.key.accumulated == accumulated
-            && (certificate.merges
-                || successor.parent.as_ref().map(|(parent, _)| *parent) == Some(index));
-        if !names_node {
+        if !successor_names_node(
+            rules, successor, &state_key, &next_monitors, entry.key.depth + 1,
+            accumulated.as_ref(), (!certificate.merges).then_some(index),
+        )? {
             return Ok(Some(CertificateRule::Closure));
         }
         if let Some(regions) = dense_regions.as_deref_mut() {
@@ -736,19 +735,10 @@ fn check_deterministic_successors<R: PlanRules>(
             }
             regions[*target] = region;
         }
-        if certificate.kind == CertificateKind::Potential {
-            // Rule `descent`: pi(n) <= cost(a) + pi(n').
-            let holds = match (&entry.value, &successor.value) {
-                (_, None) => true,
-                (None, Some(_)) => false,
-                (Some(pi), Some(rest)) => rules
-                    .add_objective_values(&cost, rest)
-                    .map_err(stop_cause)?
-                    .is_some_and(|through| *pi <= through),
-            };
-            if !holds {
-                return Ok(Some(CertificateRule::Descent));
-            }
+        if certificate.kind == CertificateKind::Potential
+            && !descent_holds(rules, &cost, entry, successor)?
+        {
+            return Ok(Some(CertificateRule::Descent));
         }
     }
     // Every record names a re-derived, admissible step.
@@ -1061,30 +1051,17 @@ fn check_probabilistic_successors<R: PlanRules>(
                 .and_then(|scenario| scenario.outcomes.first())
                 .map(|outcome| outcome.monitors.as_slice())
                 .unwrap_or_default();
-            let names_node = successor.key.state == state_key
-                && rules
-                    .compare_policy_states(&successor.key.monitors, next_monitors)
-                    .map_err(stop_cause)?
-                    == std::cmp::Ordering::Equal
-                && successor.key.depth == entry.key.depth + 1
-                && successor.key.accumulated == entry.key.accumulated.as_ref().and(accumulated)
-                && (certificate.merges
-                    || successor.parent.as_ref().map(|(parent, _)| *parent) == Some(index));
-            if !names_node {
+            if !successor_names_node(
+                rules, successor, &state_key, next_monitors, entry.key.depth + 1,
+                entry.key.accumulated.as_ref().and(accumulated.as_ref()),
+                (!certificate.merges).then_some(index),
+            )? {
                 return Ok(false);
             }
-            if certificate.kind == CertificateKind::Potential {
-                let holds = match (&entry.value, &successor.value) {
-                    (_, None) => true,
-                    (None, Some(_)) => false,
-                    (Some(pi), Some(rest)) => rules
-                        .add_objective_values(&cost, rest)
-                        .map_err(stop_cause)?
-                        .is_some_and(|through| *pi <= through),
-                };
-                if !holds {
-                    return Ok(false);
-                }
+            if certificate.kind == CertificateKind::Potential
+                && !descent_holds(rules, &cost, entry, successor)?
+            {
+                return Ok(false);
             }
             seen[record] = true;
             if let Some((_, cells)) = &mut weighted {
@@ -1099,6 +1076,40 @@ fn check_probabilistic_successors<R: PlanRules>(
         }
     }
     Ok(seen.into_iter().all(|matched| matched))
+}
+
+fn successor_names_node<R: PlanRules>(
+    rules: &mut R,
+    successor: &Entry,
+    state: &[u8],
+    monitors: &[Vec<u8>],
+    depth: u64,
+    accumulated: Option<&Rational>,
+    parent: Option<usize>,
+) -> Result<bool, PlanStopCause> {
+    Ok(successor.key.state == state
+        && rules.compare_policy_states(&successor.key.monitors, monitors).map_err(stop_cause)?
+            == std::cmp::Ordering::Equal
+        && successor.key.depth == depth
+        && successor.key.accumulated.as_ref() == accumulated
+        && parent.is_none_or(|index| successor.parent.as_ref().is_some_and(|(owner, _)| *owner == index)))
+}
+
+/// Rule descent: pi(n) is at most cost(a) + pi(n').
+fn descent_holds<R: PlanRules>(
+    rules: &mut R,
+    cost: &Rational,
+    entry: &Entry,
+    successor: &Entry,
+) -> Result<bool, PlanStopCause> {
+    Ok(match (&entry.value, &successor.value) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(pi), Some(rest)) => rules
+            .add_objective_values(cost, rest)
+            .map_err(stop_cause)?
+            .is_some_and(|through| *pi <= through),
+    })
 }
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]

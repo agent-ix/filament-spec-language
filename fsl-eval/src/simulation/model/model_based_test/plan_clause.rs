@@ -6,8 +6,29 @@ use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::Category;
 use ix_trace_rs::implements;
 
-use super::{ClauseReading, ModelBasedTestError};
+use super::{read_temporal_target, ClauseReading, ModelBasedTestError, TemporalTarget};
 use crate::simulation::model::{ClauseLetters, ModelSimState, ModelSystem};
+
+
+/// Read `node` over `states`, which is a prefix of an unknown continuation
+/// when `closed` is false and a plan ending in its last state, read with that
+/// state repeated forever, when `closed` is true. An open reading is
+/// `Violated` only when every continuation violates the clause. Every
+/// instance and read charges the caller's shared `meter`; an empty
+/// population holds vacuously.
+///
+/// # Errors
+/// [`ModelBasedTestError`] when an instance cannot be listed or the clause
+/// cannot be evaluated.
+pub fn read_clause(
+    system: &ModelSystem<'_>,
+    node: &CheckedTemporalClauseNode,
+    states: &[super::ModelSimState],
+    closed: bool,
+    meter: &mut Meter,
+) -> Result<ClauseReading, ModelBasedTestError> {
+    read_temporal_target(system, &TemporalTarget::Source(node), states, closed, meter)
+}
 
 /// Read a completed operation plan under its clause's original profile.
 /// Step-counting plans repeat their final state forever, even when another

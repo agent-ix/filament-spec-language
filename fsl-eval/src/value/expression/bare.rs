@@ -9,6 +9,8 @@
 //! `CheckedBody`, a source graph) reaches any step.
 
 mod join;
+mod plan;
+pub use plan::evaluate_bare_plan_node;
 mod refinement_history;
 pub(crate) use refinement_history::evaluate_bare_history_update;
 #[cfg(feature = "test-support")]
@@ -278,26 +280,6 @@ pub fn evaluate_bare_expression(
         &[],
     )
     .run_frame(ReaderNode::root(expression), frame)
-}
-
-/// Evaluate an original package plan node using the same plan operation mode
-/// as checked source, with the original world, local frame and meter.
-///
-/// # Errors
-/// The original evaluator's contract fault.
-#[implements("FSpec-FR-802-AC-7")]
-pub fn evaluate_bare_plan_node(
-    world: &BareWorld,
-    node: ReaderNode<'_>,
-    mut frame: Vec<Option<Value>>,
-    meter: &mut Meter,
-) -> Result<Evaluation, InternalFault> {
-    frame.resize(node.frame_slots(), None);
-    let objects = ObjectEnvironment::default();
-    let reads = BTreeMap::new();
-    Machine::with_world(World::Bytes(world), &objects, None, Some(&reads), meter, &[])
-        .for_plan_objective()
-        .run_frame(node, frame)
 }
 
 /// Evaluate an admitted refinement row over the existing model world's
