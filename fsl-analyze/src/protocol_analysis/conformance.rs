@@ -1782,7 +1782,7 @@ fn recording_owner_refusal_terminal<A: std::fmt::Debug>(
         assert!(header.set_u128("actual", limit.actual()));
         assert!(header.set_u128("bound", u128::from(limit.configured_bound())));
         assert!(header.set_static("setting", limit.setting().name()));
-        TerminalRecord::declined_with(
+        fsl_replay_base::proof_result::TerminalStorage::declined_with(
             index,
             backend,
             fsl_replay::ProofRefusalCause::IncompleteInput,
