@@ -445,3 +445,53 @@ impl Sink for ProjectionSink<'_, '_, '_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::recording_failure_tests::{caller_limits, fixture, NativeOnly};
+    use super::*;
+    use crate::command::{with_analyze_execution, RunLimits};
+    use filament_exact::Cancel;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-45")]
+    fn evidence_attachment_original_capacity_denial() {
+        let directory = fixture("source");
+        with_analyze_execution(
+            &directory.path().join("analyze.json"),
+            RunLimits::default(),
+            &caller_limits(),
+            &NativeOnly,
+            Vec::new(),
+            &Default::default(),
+            &Cancel::new(),
+            |execution| {
+                let (context, operation) = execution.into_parts();
+                let result = operation.execute().expect("genuine recording completed");
+                assert_eq!(
+                    result.value.as_value()["items"][0]["instance_recovery"][0]["outcome"],
+                    "recovered"
+                );
+                let funding = ProjectionFunding::new(
+                    context.selection(),
+                    RequestIndex::new(0),
+                    context.selection().recording_read_byte_ceiling().unwrap(),
+                    "evidence-attachment-outcome-encode",
+                );
+                let requested = usize::MAX;
+                assert!(ProjectionReservation(&funding).reserve(requested).is_err());
+                let first = funding.stop.borrow_mut().take().unwrap();
+                assert!(
+                    matches!(&first, Prefix::Budget { denied, consumed, limits, locus }
+                    if denied.kind == Charge::Storage && denied.amount == requested as u128
+                        && consumed.storage > 0 && limits.storage == 1_000_000_000
+                        && *locus == Some(funding.locus))
+                );
+                assert!(matches!(funding.charge(Charge::Work, 1),
+                    Err(AnalyzeReadError::NativePrefix(repeated)) if repeated == first));
+            },
+        )
+        .expect("original native input admitted");
+    }
+}

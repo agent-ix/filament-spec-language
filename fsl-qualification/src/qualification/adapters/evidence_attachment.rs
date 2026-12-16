@@ -135,3 +135,76 @@ fn refused(pair: CatalogCode, member: &str) -> Execution {
         partition: Partition::Result,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::qualification::{ConsumerType, Operation};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-350-AC-43", "FSpec-FR-310-AC-5")]
+    fn qualification_dispatches_original_recording_attachment() {
+        const ROOT: &str = "proposals/conformance-corpus-v1/drafts/recording/prepared/inputs/V1-PROT-022-recovered/source";
+        let files = [
+            (InputKind::Input, "analyze.json"),
+            (InputKind::Model, "model.json"),
+            (InputKind::Source, "program.fsl"),
+            (InputKind::Input, "recording.json"),
+            (InputKind::Population, "snapshot-0.json"),
+            (InputKind::Bytes, "attachment.json"),
+        ]
+        .map(|(kind, name)| super::super::InputFile {
+            kind,
+            path: name.into(),
+        });
+        let graph = br#"{"edges":[{"from":{"kind":"run","name":"r"},"provenance":"test","relation":"evaluates","scope":"claim","to":{"kind":"run","name":"r"}}],"format":"evidence-attachment/1","nodes":[{"kind":"run","name":"r"}]}"#;
+        let listed = files
+            .iter()
+            .map(|file| {
+                let bytes = if file.kind == InputKind::Bytes {
+                    graph.as_slice()
+                } else {
+                    filament_specification::published_file(&format!("{ROOT}/{}", file.path))
+                        .expect("published recording provision")
+                };
+                (file, bytes.to_vec())
+            })
+            .collect();
+        let inputs = Inputs {
+            files: listed,
+            unreadable_bytes: Vec::new(),
+        };
+        let fspec = crate::test_support::published_files_dir("proposals/");
+        let corpus = filament_specification::published_file(
+            "proposals/conformance-corpus-v1/fixtures/complete-v1.json",
+        )
+        .unwrap();
+        let schemas =
+            super::super::Schemas::new(fspec.path(), &serde_json::from_slice(corpus).unwrap())
+                .unwrap();
+        let limits = [
+            "i2.work_units=1000000000",
+            "i2.native_join_storage=1000000000",
+            "i2.read_storage_bytes=1000000000",
+        ];
+        let supplied = fsl_replay::CallerLimits::from_operands(limits).unwrap();
+        let actual = super::super::library_subjects::execute(
+            &inputs,
+            ConsumerType::Tool,
+            &Operation::Other("attach-evidence".into()),
+            &limits.map(str::to_owned),
+            super::super::Dispatch {
+                analysis: None,
+                cancel: &fsl_replay::Cancel::new(),
+            },
+            &schemas,
+            &supplied,
+        )
+        .expect("the tool subject has a dispatch arm")
+        .expect("original recording and product checker ran");
+        assert_eq!(actual.actual["code"], "invalid_evidence_attachment");
+        assert_eq!(actual.actual["cause"], "kind-mismatch");
+        assert_eq!(actual.actual["details"]["member"], "/edges/0/to");
+    }
+}
