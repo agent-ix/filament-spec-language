@@ -350,6 +350,7 @@ pub fn settle_step_records(
 
 /// Fold effective decisions only after the public entry has authenticated
 /// every original row and invariant. Original causes remain with that parent.
+#[implements("FR-146-AC-7", "FR-146-AC-8", "FR-1051-AC-43", "FR-1051-AC-44")]
 fn fold_selected_records(
     verdicts: &[StepRecordVerdict<'_>],
     mut certification: StepCertification<'_, '_>,
