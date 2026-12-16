@@ -10,8 +10,10 @@ use filament_exact::NodeKey;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use fsl_package_base::wire_id::{compare_node_ids_native, NativeWireGraphError};
 use fsl_semantics::check::{protocol_site, ProtocolSite, SourceUseBudget, SourceUseLocus};
+use ix_trace_rs::implements;
 use std::collections::HashMap;
 
+#[implements("FSpec-FR-464-AC-28", "FSpec-FR-464-AC-29", "FSpec-FR-464-AC-31")]
 pub(super) fn rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
@@ -72,6 +74,7 @@ pub(super) fn rows(
 }
 
 /// Preserve both legacy absence and admitted occurrence rows on re-emission.
+#[implements("FSpec-FR-464-AC-30")]
 pub(super) fn carried_rows(
     package: &CheckedPackageV2,
     budget: &mut UseEmissionBudget,

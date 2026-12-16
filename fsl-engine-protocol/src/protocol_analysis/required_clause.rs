@@ -16,6 +16,7 @@ use fsl_package_base::wire_id::{compare_node_ids_native, compare_node_keys_nativ
 use fsl_replay_base::proof_result::native_prefix_refusal::{
     admit_recording_read_charge, NativeProtocolPrefixRefusal,
 };
+use ix_trace_rs::implements;
 
 pub(super) enum RequiredRefusal {
     Broken,
@@ -37,6 +38,8 @@ pub(super) enum RequirementOrder {
 }
 
 /// Read the protocol's exact claims and run forms in the requested order.
+#[implements("FSpec-FR-464-AC-29", "FSpec-FR-464-AC-30")]
+#[implements("FR-895-AC-67", "FR-941-AC-4", "FR-850-AC-17")]
 pub(super) fn package_required_clauses(
     input: &ModelCheckInput<'_>,
     form: &ProtocolExecutionView<'_>,
@@ -183,6 +186,7 @@ pub(super) fn package_required_clauses(
 }
 
 /// Sort in place and stop before the next comparison or move on denial.
+#[implements("FR-941-AC-7")]
 fn canonical_order(
     requirements: &mut [PackageRequirement],
     preparation: &mut InputPreparation<'_>,

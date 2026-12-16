@@ -32,6 +32,7 @@ use super::source_facts::RequirementSite;
 use super::temporal_clause::TemporalDeclaration;
 use filament_checked::construct;
 use filament_checked::model::protocol::CheckedRequirement;
+use ix_trace_rs::implements;
 
 #[derive(Clone, Copy)]
 pub(crate) enum UnitDeclarationKind {
@@ -130,6 +131,7 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
 /// The requirements of the `index`-th protocol of `protocols`, each bound to
 /// its clause and in the order of each clause's first requirement, or the
 /// refusals in source order.
+#[implements("FR-218-AC-38", "FSpec-FR-464-AC-29")]
 pub(crate) fn check(
     index: usize,
     protocols: &[ProtocolDeclarationForm],
