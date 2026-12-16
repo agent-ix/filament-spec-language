@@ -682,7 +682,9 @@ mod dense_time {
     #[trace("FR-255-AC-51")]
     #[test]
     fn the_deep_dense_export_read_storage_bound_is_exact() {
-        use crate::export_deep_nesting::{assert_exact_read_bound_for_path, DENSE_PREDICATE as N};
+        use crate::export_deep_nesting::{
+            assert_exact_read_bound_for_path, ExpectedExportOutcome, DENSE_PREDICATE as N,
+        };
         crate::export_deep_nesting::on_a_small_stack(N, || {
             let conjunct = " and always holds(l.on or not l.on)";
             let body = format!("always holds(l.on or not l.on){}", conjunct.repeat(1_000));
@@ -693,7 +695,7 @@ mod dense_time {
                 &format!("when {{ self.on{} }}", " and self.on".repeat(1_000)),
             );
             std::fs::write(unit_path, unit).unwrap();
-            assert_exact_read_bound_for_path(N, &path, 0);
+            assert_exact_read_bound_for_path(N, &path, ExpectedExportOutcome::Exported);
         });
     }
 
@@ -702,7 +704,9 @@ mod dense_time {
     /// work charge for this route, so this test carries no trace tag.
     #[test]
     fn the_deep_dense_export_work_unit_bound_is_tight() {
-        use crate::export_deep_nesting::{assert_work_bound_is_tight, DENSE_PREDICATE as N};
+        use crate::export_deep_nesting::{
+            assert_work_bound_is_tight, ExpectedExportOutcome, DENSE_PREDICATE as N,
+        };
         crate::export_deep_nesting::on_a_small_stack(N, || {
             let conjunct = " and always holds(l.on or not l.on)";
             let body = format!("always holds(l.on or not l.on){}", conjunct.repeat(1_000));
@@ -713,7 +717,7 @@ mod dense_time {
                 &format!("when {{ self.on{} }}", " and self.on".repeat(1_000)),
             );
             std::fs::write(unit_path, unit).unwrap();
-            assert_work_bound_is_tight(N, &path, "dense/TLA");
+            assert_work_bound_is_tight(N, &path, "dense/TLA", ExpectedExportOutcome::Exported);
         });
     }
 
@@ -3410,7 +3414,9 @@ fn a_deep_tableau_conjunction_reaches_the_closure_limit_refusal() {
 #[test]
 #[trace("FR-255-AC-51")]
 fn the_deep_tableau_conjunction_read_storage_bound_is_exact() {
-    use crate::export_deep_nesting::{assert_exact_read_bound_for_path, TABLEAU_CONJUNCTION as N};
+    use crate::export_deep_nesting::{
+        assert_exact_read_bound_for_path, ExpectedExportOutcome, TABLEAU_CONJUNCTION as N,
+    };
     crate::export_deep_nesting::on_a_small_stack(N, || {
         let response = " and (always (holds(l.pending) implies eventually[1, 1] holds(l.ready)))";
         let formula = format!(
@@ -3418,7 +3424,11 @@ fn the_deep_tableau_conjunction_read_storage_bound_is_exact() {
             response.repeat(1_000)
         );
         let (_dir, path) = tableau_request_with_formula(Target::Tla, &["c"], &formula);
-        assert_exact_read_bound_for_path(N, &path, 21);
+        assert_exact_read_bound_for_path(
+            N,
+            &path,
+            ExpectedExportOutcome::TlaTemporalFormulaCapability,
+        );
     });
 }
 
@@ -3427,7 +3437,9 @@ fn the_deep_tableau_conjunction_read_storage_bound_is_exact() {
 /// charge for this route, so this test carries no trace tag.
 #[test]
 fn the_deep_tableau_conjunction_work_unit_bound_is_tight() {
-    use crate::export_deep_nesting::{assert_work_bound_is_tight, TABLEAU_CONJUNCTION as N};
+    use crate::export_deep_nesting::{
+        assert_work_bound_is_tight, ExpectedExportOutcome, TABLEAU_CONJUNCTION as N,
+    };
     crate::export_deep_nesting::on_a_small_stack(N, || {
         let response = " and (always (holds(l.pending) implies eventually[1, 1] holds(l.ready)))";
         let formula = format!(
@@ -3435,7 +3447,12 @@ fn the_deep_tableau_conjunction_work_unit_bound_is_tight() {
             response.repeat(1_000)
         );
         let (_dir, path) = tableau_request_with_formula(Target::Tla, &["c"], &formula);
-        assert_work_bound_is_tight(N, &path, "tableau/TLA");
+        assert_work_bound_is_tight(
+            N,
+            &path,
+            "tableau/TLA",
+            ExpectedExportOutcome::TlaTemporalFormulaCapability,
+        );
     });
 }
 
