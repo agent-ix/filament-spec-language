@@ -462,19 +462,13 @@ pub fn plan_consumers(
         if !state_subject {
             continue;
         }
-        use fsl_eval::simulation::model::ModelSystem;
-        let bounded_tester = tester && node.bound.is_some();
-        let simulation = crate::analyze::request::simulation(&input, binding, limits);
-        // Match the tester's initial-state mode when identifying its roots.
-        let system = match (bounded_tester, binding.initial.is_empty()) {
-            (true, true) => ModelSystem::new_for_initial_domain(simulation),
-            (true, false) => ModelSystem::new(simulation),
-            (false, _) => ModelSystem::over_model(simulation, &node.domain.package),
-        };
-        match system {
+        match fsl_eval::simulation::model::ModelSystem::over_model(
+            crate::analyze::request::simulation(&input, binding, limits),
+            &node.domain.package,
+        ) {
             Ok(system) => {
                 admitted_initial |= !binding.initial.is_empty();
-                if bounded_tester && system.model_based_test_needs_value_bits() {
+                if tester && consumes_value_bits(&system)? {
                     consumers.max_value_bits.push(node.name.clone());
                 }
             }
@@ -1295,6 +1289,23 @@ fn simulate(
         blocked_by: None,
         result: Some(PlanResult::Simulation(runs)),
     })
+}
+
+// FR-190's class S is distinct from requires-bound: a population without
+// a maximum consumes an admitted universe, and declared finite scalar
+// domains never consume max_value_bits. This classifies inputs only; it
+// does not generate cases or implement the FR-752 tester.
+fn consumes_value_bits(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+) -> Result<bool, StageFailure<PlanRefusal>> {
+    types_consume_value_bits(
+        system
+            .generation_domains()
+            .into_iter()
+            .map(|(_, _, ty)| ty)
+            .collect(),
+        system.input().types,
+    )
 }
 
 fn value_clause_consumes_bits(

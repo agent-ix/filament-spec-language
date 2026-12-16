@@ -5339,26 +5339,14 @@ impl<'a> ModelSystem<'a> {
     /// which the root sits (FSpec FR-331): empty for a population, `[0, f]`
     /// for a field, `[1, o, p]` for a parameter, `[2, o]` for a result.
     pub fn rooted_domains(&self) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
-        let size_bits = self
-            .max_value_bits
-            .load(std::sync::atomic::Ordering::Relaxed);
-        self.member_domains(false, size_bits)
-    }
-
-    /// Whether this model-based test subject has an Integer root that needs
-    /// a caller value bound, before applying any installed size bound.
-    #[implements("FR-752-AC-12", "FR-753-AC-5")]
-    pub fn model_based_test_needs_value_bits(&self) -> bool {
-        self.member_domains(false, 0)
-            .into_iter()
-            .any(|(_, _, value_type)| matches!(value_type, ValueType::Integer))
+        self.member_domains(false)
     }
 
     /// FR-190 bounded roots, retaining each declared value type rather than
     /// reducing non-enumerable domains to the requires-bound marker type.
     /// Includes operation results, which are computed rather than generated.
-    fn generation_domains(&self) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
-        self.member_domains(true, 0)
+    pub fn generation_domains(&self) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
+        self.member_domains(true)
     }
 
     #[implements("FSpec-FR-331-AC-50")]
@@ -5383,11 +5371,7 @@ impl<'a> ModelSystem<'a> {
 
     #[implements("FR-281-AC-22", "FR-120-AC-38")]
     #[implements("FSpec-FR-331-AC-50")]
-    fn member_domains(
-        &self,
-        preserve_types: bool,
-        size_bits: u8,
-    ) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
+    fn member_domains(&self, preserve_types: bool) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
         let mut roots = Vec::new();
         let mut root = |node: Option<NodeKey>, base: Vec<u32>, value_type: &ValueType| {
             let Some(node) = node else {
@@ -5409,6 +5393,9 @@ impl<'a> ModelSystem<'a> {
                 _ => value_type.clone(),
             };
             let value_type = root_classification_type(&value_type);
+            let size_bits = self
+                .max_value_bits
+                .load(std::sync::atomic::Ordering::Relaxed);
             let bounded = if matches!(&value_type, ValueType::Population(_))
                 || domain::enumerable(&value_type)
             {

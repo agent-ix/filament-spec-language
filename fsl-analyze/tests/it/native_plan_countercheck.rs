@@ -13,8 +13,8 @@ use fsl_analyze::analyze::{
     SubjectBinding,
 };
 use fsl_analyze::plan::{
-    execute_plan as execute_resolved_plan, plan_consumers, PlanInputs, PlanOutcome, PlanPackage,
-    PlanRefusal, PlanResult, PlanStatus, ResolvedPlan,
+    execute_plan as execute_resolved_plan, PlanInputs, PlanOutcome, PlanPackage, PlanRefusal,
+    PlanResult, PlanStatus, ResolvedPlan,
 };
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
@@ -99,7 +99,7 @@ fn checked(source: &str, packages: &ModelPackageInput) -> CheckedPackage {
     )
 }
 
-fn widget_documents(inspect: bool) -> (ModelDocuments, DocumentRef) {
+fn widget_documents() -> (ModelDocuments, DocumentRef) {
     let mut model: Value = serde_json::from_slice(MODEL).expect("the selected model is JSON");
     model["constructs"].as_array_mut().unwrap().push(json!({
         "kind": {"module": MODEL_ID, "name": "population"},
@@ -114,29 +114,27 @@ fn widget_documents(inspect: bool) -> (ModelDocuments, DocumentRef) {
         "origin": {"generated": {"generatorIdentity": WIDGETS,
             "generatorVersion": "1.0.0", "inputIdentities": [WIDGETS]}},
     }]);
-    if inspect {
-        let widget = model["types"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|node| node["identity"] == WIDGET)
-            .expect("the selected model declares Widget");
-        widget["operations"].as_array_mut().unwrap().push(json!({
-            "identity": "ix://acme/orders/Widget/inspect", "name": "inspect",
-            "params": [{
-                "identity": "ix://acme/orders/Widget/inspect/candidate", "name": "candidate",
-                "typeRef": "ix://filament/native/Integer", "presence": "required",
-                "nullable": false, "defaultKind": "none",
-                "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
-                "origin": {"generated": {"generatorIdentity": "ix://acme/orders/Widget/inspect",
-                    "generatorVersion": "1.0.0", "inputIdentities": [WIDGET]}},
-            }],
-            "pre": [], "post": [],
-            "origin": {"source": {"sourceIdentity": "ix://acme/orders/spec", "path": "spec.fspec",
-                "startLine": 1, "startColumn": 1}},
-            "frame": {"modifies": [], "creates": [], "deletes": []},
-        }));
-    }
+    let widget = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == WIDGET)
+        .expect("the selected model declares Widget");
+    widget["operations"].as_array_mut().unwrap().push(json!({
+        "identity": "ix://acme/orders/Widget/inspect", "name": "inspect",
+        "params": [{
+            "identity": "ix://acme/orders/Widget/inspect/candidate", "name": "candidate",
+            "typeRef": "ix://filament/native/Integer", "presence": "required",
+            "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": {"generated": {"generatorIdentity": "ix://acme/orders/Widget/inspect",
+                "generatorVersion": "1.0.0", "inputIdentities": [WIDGET]}},
+        }],
+        "pre": [], "post": [],
+        "origin": {"source": {"sourceIdentity": "ix://acme/orders/spec", "path": "spec.fspec",
+            "startLine": 1, "startColumn": 1}},
+        "frame": {"modifies": [], "creates": [], "deletes": []},
+    }));
     let mut documents = ModelDocuments::new(serde_json::to_vec(&model).unwrap());
     let initial = documents.write(
         "widget-start",
@@ -206,32 +204,6 @@ fn inputs(binding: SubjectBinding<'_>) -> PlanInputs<'_> {
     }
 }
 
-fn widget_inputs<'a>(
-    documents: &'a ModelDocuments,
-    initial: DocumentRef,
-    package: &CheckedPackage,
-    source: &str,
-) -> PlanInputs<'a> {
-    let mut inputs = inputs(SubjectBinding {
-        universe_selectors: Vec::new(),
-        packages: &documents.packages,
-        snapshots: &documents.snapshots,
-        initial: vec![initial],
-        universes: vec![fsl_eval::simulation::model::PopulationUniverse {
-            population: filament_checked::key::DeclarationKey {
-                package: MODEL_ID.to_owned(),
-                node: WIDGETS.to_owned(),
-            },
-            keys: vec!["widget".to_owned()],
-        }],
-    });
-    inputs.provision.insert(
-        package.checker_record().source(),
-        source.as_bytes().to_vec(),
-    );
-    inputs
-}
-
 fn assert_unknown_claim_refusal(failure: StageFailure<PlanRefusal>) {
     let StageFailure::Refused(refusal @ PlanRefusal::InvalidMember { .. }) = failure else {
         panic!("an unmatched claim is a preflight document refusal: {failure:?}");
@@ -249,7 +221,7 @@ fn assert_unknown_claim_refusal(failure: StageFailure<PlanRefusal>) {
 #[test]
 #[trace("FR-753-AC-5")]
 fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
-    let (documents, initial) = widget_documents(true);
+    let (documents, initial) = widget_documents();
     // The operation supplies a real unbounded argument root. Its guard keeps
     // the admitted Widget's positive-code state terminal.
     let source = SOURCE_WITH_PLAN.replacen(
@@ -261,7 +233,22 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     let plans = emit_verification_plans(&package).expect("checked plan emits");
     let bytes = fsl_package::write_verification_plan(&plans[0]).expect("emitted plan writes");
     let plan = read_verification_plan(&package, &bytes).expect("emitted plan reads");
-    let mut inputs = widget_inputs(&documents, initial, &package, &source);
+    let mut inputs = inputs(SubjectBinding {
+        universe_selectors: Vec::new(),
+        packages: &documents.packages,
+        snapshots: &documents.snapshots,
+        initial: vec![initial],
+        universes: vec![fsl_eval::simulation::model::PopulationUniverse {
+            population: filament_checked::key::DeclarationKey {
+                package: MODEL_ID.to_owned(),
+                node: WIDGETS.to_owned(),
+            },
+            keys: vec!["widget".to_owned()],
+        }],
+    });
+    inputs
+        .provision
+        .insert(package.checker_record().source(), source.into_bytes());
     let negotiate = SingleCandidate::default();
     inputs.max_trace_length = None;
     inputs.max_value_bits = None;
@@ -344,49 +331,6 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     assert_eq!(timely_step.blocked_by.as_deref(), Some("safe"));
     assert!(timely_step.result.is_none());
     assert_eq!(*negotiate.calls.borrow(), [0]);
-}
-
-#[test]
-#[trace("FR-753-AC-5")]
-fn a_passive_integer_in_a_supplied_snapshot_consumes_no_plan_value_bound() {
-    let (documents, initial) = widget_documents(false);
-    let package = checked(SOURCE_WITH_PLAN, &documents.packages);
-    let plans = emit_verification_plans(&package).expect("checked plan emits");
-    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let cancel = Cancel::new();
-    let plan = ResolvedPlan::admit(PlanPackage::Source(&package), &plans[0], &limits, &cancel)
-        .expect("the plan's references are admitted");
-    let mut inputs = widget_inputs(&documents, initial, &package, SOURCE_WITH_PLAN);
-    inputs.max_value_bits = None;
-    let consumers = plan_consumers(&plan, &inputs, &limits).expect("the subject is admitted");
-    assert_eq!(consumers.max_trace_length, ["tested"]);
-    assert!(consumers.max_value_bits.is_empty());
-    let negotiate = SingleCandidate::default();
-    let outcome = execute_resolved_plan(
-        &plan,
-        &inputs,
-        &Engines::default(),
-        &negotiate,
-        &limits,
-        &cancel,
-    )
-    .expect("the tester needs no size bound for stored values")
-    .into_value();
-    let (name, tested) = &outcome.dispositions[1];
-    assert_eq!(name, "tested");
-    let Some(PlanResult::ModelBasedTest(record)) = &tested.result else {
-        panic!("tested's FR-190 record: {tested:?}");
-    };
-    assert_eq!(tested.status, PlanStatus::Tested, "{record:?}");
-    assert_eq!(record.max_value_bits, None);
-    assert!(record.counts.passing > 0);
-
-    for binding in inputs.bindings.values_mut() {
-        binding.initial.clear();
-    }
-    let consumers =
-        plan_consumers(&plan, &inputs, &limits).expect("the initial domain is admitted");
-    assert_eq!(consumers.max_value_bits, ["tested"]);
 }
 
 #[test]
