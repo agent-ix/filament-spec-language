@@ -971,7 +971,7 @@ observations returned by an independent checker.
 - Each exception row group (S, P and O) SHALL have its own removal ticket and
   a named owner; a row group with no owned ticket is a defect of this
   requirement. The exception table below lists exactly the rows that remain:
-  S-1, S-5, S-6, S-9, S-12, P-11 and O-10. A row that is not in the table is
+  S-1, S-5, S-6, S-9, S-12, P-11 and P-12. A row that is not in the table is
   removed and SHALL NOT be named by checker code outside the trusted base.
 - The must-fix commits of QSL-3499 (QSL-3503, QSL-3506, QSL-3550, QSL-3551)
   remove no row through QSL-3501. QSL-3551 and QSL-3625 take the `dyn RefinementRead`
@@ -1045,19 +1045,15 @@ sites (AC-23).
 | S-12 | Shared semantics | `product_action.rs` | The canonical schedule and free-delay action keys, derived by the same functions for `fsl-analyze` exact analysis and the EN-5 checker | QSL-4067 (2026-12-02) |
 | P-11 | Producer call into checker | `hybrid_replay/**` | Residual native trace admission used by the replay arm (`execute.rs`), result wire code (`result/wire.rs`) and plugin-result reader (settling code); and the existing root `polynomial_class_gap` alias retained for the original external checker-class oracles. Producer model reading, class derivation, box arithmetic and flowpipe probing use the registered producer kernel. The exact-plan proof entry and its private derivation are checker code | QSL-4068 (2026-12-02) |
 | P-12 | Producer call into checker | `fsl_replay_certificate_check::certificate::subject::subject_simulation` | Only the unchanged held `CheckedSubject` to `ModelSimulationRequest` projection called at the three native contract report sites: it retains the original package or source read, existing reference-budget Arc and identity, held snapshots, initial, universes and limits. It derives no predicate, identity, query, result or verdict. The body is unchanged by QSL-4519 (visibility only); a later computation is outside this row. This is no check entry or codec, grants no module/file or base-row extent, and leaves `subject_input` private (coordinator ruling 02308e88) | QSL-4519 (2026-12-15) |
-| O-10 | Producer object | `step_safety.rs`, `planner/transfer.rs` | Only the five exact retained earlier-settlement premise paths below; these do not supply replay for the claim currently settled. Their record-construction authority remains a known finding. No type-wide exemption is granted | QSL-4519 (2026-12-14) |
 
 #### Retained earlier-settlement premise findings (O-10)
 
-The known findings are exactly:
-
-| Settlement entry | Retained type | Exact path |
-| --- | --- | --- |
-| `fsl_replay_planner::planner::transfer::settle_transfer` | `GraphReplayResult` | `premises.0.Native.1.replay.ModelGraph.0` |
-| `fsl_replay_planner::planner::transfer::settle_transfer` | `ProtocolReplayResult` | `premises.0.Native.1.replay.ProtocolAnalysis.0` |
-| `fsl_replay_planner::planner::transfer::settle_transfer` | `RefinementTraceSettlement` | `premises.0.Native.1.value.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
-| `fsl_replay_settle::model_check::step_safety::settle_step_records` | `RefinementTraceSettlement` | `hypotheses.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
-| `fsl_replay_settle::model_check::step_safety::settle_step_records` | `RefinementTraceSettlement` | `verdicts.Other.0.Shared.0.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
+QSL-4519 removes all five retained-premise exceptions. Transfer settlement
+receives only the closed effective decision and owner-bound context; step
+settlement receives only the selected hypothesis and row decisions. Original
+records and parity causes remain with their issuing owners outside these
+entries. No replay-result leaf exception remains. Exact-entry/path matching
+and full callback, trait and associated-type traversal remain unchanged.
 
 ### Routes
 
