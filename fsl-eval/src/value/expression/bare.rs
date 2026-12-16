@@ -3311,6 +3311,7 @@ mod tests {
         let fields = document["types"][1]["fields"]
             .as_array_mut()
             .expect("ConfigVersion fields");
+        let clock_position = fields.len();
         let mut clock = fields[0].clone();
         clock["identity"] = serde_json::json!("ix://example/config-version/ConfigVersion/x");
         clock["name"] = serde_json::json!("x");
@@ -3589,7 +3590,7 @@ mod tests {
             serde_json::to_vec(&snapshot).expect("snapshot JSON"),
         )]);
         let observation = if clock_field {
-            let failure = read
+            let projected = read
                 .admitted()
                 .project_selected_type_declarations(
                     bare.identities()
@@ -3598,14 +3599,35 @@ mod tests {
                     equality.source_units(),
                     &mut fsl_package_base::V2ReadLimits::fixture().native_join_budget(),
                 )
-                .expect_err(
-                    "the original Clock field has no selected exact object-field representation",
-                );
-            assert_eq!(
-                failure.code,
-                filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType,
-            );
-            assert_eq!(failure.form.as_deref(), Some("object_field_type"));
+                .expect("the original clock field has its own selected projection");
+            let identity = "ix://example/config-version/ConfigVersion";
+            let object = projected
+                .objects()
+                .iter()
+                .find(|object| object.original_identity() == identity)
+                .expect("the original ConfigVersion object");
+            assert!(object.declared_fields().iter().all(|field| field.name() != "x"));
+            let [clock] = object.declared_clock_fields() else {
+                panic!("ConfigVersion declares one clock");
+            };
+            let (node, member) = clock.clock_place();
+            let owner = read
+                .admitted()
+                .resolved_graph()
+                .nodes
+                .iter()
+                .find(|candidate| candidate.node_id == *node)
+                .expect("the original object node that declares the clock");
+            assert!(matches!(
+                owner.owner.as_ref(),
+                Some(filament_contract_model::CheckedNodeOwner::Model { node, .. })
+                    if node.as_ref() == identity
+            ));
+            assert_eq!(clock.name(), "x");
+            assert_eq!(clock.presence(), filament_exact::Presence::Required);
+            assert_eq!(clock.authored_position(), clock_position);
+            assert_eq!(member, "ix://example/config-version/ConfigVersion/x");
+            assert_eq!(clock.original_identity(), member);
             None
         } else {
             read.admitted()
