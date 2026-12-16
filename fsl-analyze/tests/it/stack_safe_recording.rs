@@ -79,11 +79,11 @@ fn stack_safe_recording_deep() {
             .expect("the deep recording is readable")
     });
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.node.as_deref() == Some(node.as_str())
                 && entry.verdict == RecordingVerdict::Satisfied
         }),
         "{} obligations",
-        assessed.obligations.len()
+        assessed.obligations().len()
     );
 }
