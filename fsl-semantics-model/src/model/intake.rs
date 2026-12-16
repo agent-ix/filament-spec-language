@@ -6361,6 +6361,7 @@ mod semantic_ir_preflight_tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    #[trace("FSpec-FR-208-AC-4")]
     #[test]
     fn package_shell_classification_uses_the_first_record_for_a_node() {
         let package = "test/preflight";
