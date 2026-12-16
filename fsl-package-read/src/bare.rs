@@ -587,6 +587,7 @@ impl<'p> BarePackage<'p> {
     /// "Observation admission"). A budget denial is the caller's; any other
     /// refusal is retained for admission.
     #[implements("FR-940-AC-30")]
+    #[implements("FR-1012-AC-18")]
     fn read_selected_objects(
         &mut self,
         budget: &mut NativeJoinBudget,

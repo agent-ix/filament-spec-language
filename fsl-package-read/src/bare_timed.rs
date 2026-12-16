@@ -301,6 +301,7 @@ impl BarePackage<'_> {
         self.direct_dense_tables_for_owner(state, operation_table, roots, keys, preparation, None)
     }
 
+    #[implements("FR-1012-AC-18", "FR-940-AC-67")]
     fn join_selected_model_clock_places(
         &self,
         root: &TimedModelNodes,
@@ -377,6 +378,7 @@ impl BarePackage<'_> {
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    #[implements("FR-1012-AC-18")]
     pub(crate) fn direct_dense_tables_for_owner(
         &self,
         state: &StateModel,
