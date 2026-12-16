@@ -1637,6 +1637,15 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         closed: bool,
     ) -> Result<bool, RuleStop> {
         use fsl_eval::temporal::TemporalOutcome;
+        if self.is_dense_policy(policy) {
+            return if closed {
+                Err(fsl_eval::automaton::AutomatonError::Invariant {
+                    invariant: "checker-dense-terminal-policy-uses-independent-schedule-proof",
+                }.into())
+            } else {
+                Ok(true)
+            };
+        }
         if self.policy_instances.is_none() {
             let _ = self.has_empty_policy_instance()?;
         }
@@ -1754,7 +1763,8 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     }
 
     fn reads_policy_time(&self, policy: usize) -> bool {
-        self.policies.get(policy).is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
+        !self.is_dense_policy(policy)
+            && self.policies.get(policy).is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
     }
 
     fn policy_stamps(&self, policy: usize, monitor: &[u8]) -> Result<Vec<Rational>, RuleStop> {
@@ -1971,6 +1981,62 @@ fn update_upper(upper: &mut Option<(Rational, bool)>, value: Rational, closed: b
 }
 
 impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
+    fn dense_policy_bounds(&self) -> impl Iterator<Item = &Rational> {
+        use filament_checked::model::temporal::{CheckedInterval, FormulaNode};
+        self.policies.iter().flat_map(|node| {
+            node.clause().formula().nodes().iter().filter_map(|node| {
+                match node {
+                    FormulaNode::Unary { interval: Some(CheckedInterval::Timed(interval)), .. }
+                    | FormulaNode::Binary { interval: Some(CheckedInterval::Timed(interval)), .. } => Some(interval),
+                    _ => None,
+                }
+            }).flat_map(|interval| std::iter::once(interval.lower()).chain(interval.upper()))
+        })
+    }
+
+    fn is_dense_policy(&self, policy: usize) -> bool {
+        self.dense_timed_system().is_some()
+            && self.policies.get(policy).is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
+    }
+
+    fn dense_policy_quiescent(&self, states: &[&ModelSimState]) -> Result<bool, RuleStop> {
+        let timed = self.dense_timed_system().ok_or(PolicyStateError::Invalid)?;
+        let last = states.last().copied().ok_or(PolicyStateError::Invalid)?;
+        fsl_eval::automaton::policy_plan_quiescence(timed, last)?
+            .map_err(RuleStop::NativeTimed)
+    }
+
+    fn dense_policy_instances(&mut self, policy: usize) -> Result<usize, RuleStop> {
+        if self.policy_instances.is_none() {
+            let _ = self.has_empty_policy_instance()?;
+        }
+        self.policy_instances.as_ref().and_then(|instances| instances.get(policy))
+            .and_then(Option::as_ref).map(Vec::len)
+            .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))
+    }
+
+    fn dense_policy_bad(
+        &mut self,
+        owner: &mut super::timed_regions::PlanZones<'_, '_>,
+        policy: usize,
+        instance: usize,
+        states: &[&ModelSimState],
+        cell: &crate::certificate::zone::Zone<Integer>,
+    ) -> Result<Vec<crate::certificate::zone::Zone<Integer>>, RuleStop> {
+        let cached = self.policy_instances.take().ok_or(PolicyStateError::Invalid)?;
+        let result = (|| {
+            let instance = cached.get(policy).and_then(Option::as_ref).and_then(|over| over.get(instance))
+                .ok_or(PolicyStateError::Invalid)?;
+            let node = self.policies.get(policy).copied().ok_or(PolicyStateError::Invalid)?;
+            let prepared = self.prepared_policy_letters(policy, node)?;
+            let result = crate::certificate::automaton::dense_plan::bad_schedules(owner, &prepared, instance, states, cell);
+            self.policy_letters[policy] = Some(prepared);
+            result
+        })();
+        self.policy_instances = Some(cached);
+        result.map_err(|stop| self.policy_temporal_stop(stop))
+    }
+
     fn dense_timed_system(&self) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
         CheckedPlanReader::dense_timed_system(self)
     }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independently reconstruct the exact cells of a native dense plan word.
 
+mod coverage;
+pub(super) mod policies;
+
 use filament_exact::{Cancel, Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::plan_zone::{JointClockZone};
@@ -301,9 +304,9 @@ fn broken() -> PlanRegionFailure {
 
 /// Native model cells at one cut, before any policy reads a state or capture.
 pub(super) struct Regions {
-    scale: Integer,
-    cut: usize,
-    phases: Vec<Zone<Integer>>,
+    pub(super) scale: Integer,
+    pub(super) cut: usize,
+    pub(super) phases: Vec<Zone<Integer>>,
 }
 
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
@@ -314,6 +317,7 @@ pub(super) fn native_regions<'a, 'state>(
     states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
     goals: &[(bool, Rational)],
+    policy_bounds: impl IntoIterator<Item = &'a Rational>,
 ) -> Result<Option<Regions>, PlanRegionFailure> {
     let initial = policy_timed_initial(timed)?.map_err(|stop| {
         PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
@@ -336,7 +340,7 @@ pub(super) fn native_regions<'a, 'state>(
     let Some(initial) = matched else {
         return Ok(None);
     };
-    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound))?;
+    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound).chain(policy_bounds))?;
     let cut = invocations.len();
     let mut owner = PlanZones {
         system,

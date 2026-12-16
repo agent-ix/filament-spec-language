@@ -318,9 +318,9 @@ fn refine_goal(
 /// Native model cells at one cut, before any policy reads a state or capture.
 #[derive(Clone, Debug)]
 pub(super) struct Regions {
-    scale: Integer,
-    cut: usize,
-    phases: Vec<Dbm>,
+    pub(super) scale: Integer,
+    pub(super) cut: usize,
+    pub(super) phases: Vec<Dbm>,
 }
 
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
@@ -331,6 +331,7 @@ pub(super) fn native_regions<'a, 'state>(
     states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
     goals: &[(bool, Rational)],
+    policy_bounds: impl IntoIterator<Item = &'a Rational>,
 ) -> Result<Option<Regions>, PlanRegionFailure> {
     let initial = policy_timed_initial(timed)?.map_err(|stop| {
         PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
@@ -353,7 +354,7 @@ pub(super) fn native_regions<'a, 'state>(
     let Some(initial) = matched else {
         return Ok(None);
     };
-    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound))?;
+    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound).chain(policy_bounds))?;
     let cut = invocations.len();
     let mut owner = PlanZones {
         system,

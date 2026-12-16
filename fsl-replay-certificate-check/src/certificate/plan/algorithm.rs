@@ -202,7 +202,7 @@ pub(crate) fn check<R: PlanRules>(
                 cancel,
                 &start,
                 goals,
-
+                rules.dense_policy_bounds(),
             )
             .map_err(|original| stop_cause(original.into()))?;
             let Some(claimed) = &first.weighted_clock_cell else {
@@ -1321,6 +1321,9 @@ fn goal_holds<R: PlanRules>(
         for scenario in scenarios {
             for outcome in &scenario.outcomes {
                 for (policy, monitor) in outcome.monitors.iter().enumerate() {
+                    if rules.is_dense_policy(policy) {
+                        continue;
+                    }
                     if !rules
                         .policy_accepts(policy, monitor, &view, &outcome.state)
                         .map_err(stop_cause)?
@@ -1332,6 +1335,9 @@ fn goal_holds<R: PlanRules>(
         }
     } else {
         for (policy, monitor) in monitors.iter().enumerate() {
+            if rules.is_dense_policy(policy) {
+                continue;
+            }
             if !rules
                 .policy_accepts(policy, monitor, &view, last)
                 .map_err(stop_cause)?
@@ -1377,16 +1383,20 @@ fn timed_value<R: PlanRules>(
         return Ok(entry.timed_cells.is_empty().then_some(None));
     }
     let minimizes_elapsed = rules.minimizes_elapsed();
+    let dense_policies = (0..rules.policy_count()).any(|policy| rules.is_dense_policy(policy));
     let schedules = if let Some((timing, (cell, _))) = weighted {
-        timing
-            .schedules(
-                system,
-                cancel,
-                cell,
-                minimizes_elapsed,
-                &entry.timed_cells,
-            )
-            .map_err(translate)?
+        if dense_policies {
+            let regions = timing.goal_regions(system, cancel, cell).map_err(translate)?;
+            let histories = super::timed_regions::policies::weighted_histories(system, &cell.support)
+                .map_err(translate)?;
+            super::timed_regions::policies::from_regions(
+                system, cancel, rules, regions, &histories, minimizes_elapsed, &entry.timed_cells,
+            ).map_err(stop_cause)?
+        } else {
+            timing
+                .schedules(system, cancel, cell, minimizes_elapsed, &entry.timed_cells)
+                .map_err(translate)?
+        }
     } else {
         let regions = if entry.key.depth == 0 {
             native_word_regions(system, rules, states, steps, None, &bounds, cancel)?
@@ -1396,14 +1406,15 @@ fn timed_value<R: PlanRules>(
         let Some(regions) = regions else {
             return Ok(entry.timed_cells.is_empty().then_some(None));
         };
-        super::timed_regions::schedules(
-            system,
-            cancel,
-            regions,
-            minimizes_elapsed,
-            &entry.timed_cells,
-        )
-        .map_err(translate)?
+        if dense_policies {
+            let history = super::timed_regions::policies::history(system, states.iter()).map_err(translate)?;
+            super::timed_regions::policies::from_regions(
+                system, cancel, rules, regions, &[history], minimizes_elapsed, &entry.timed_cells,
+            ).map_err(stop_cause)?
+        } else {
+            super::timed_regions::schedules(system, cancel, regions, minimizes_elapsed, &entry.timed_cells)
+                .map_err(translate)?
+        }
     };
     let Some(schedules) = schedules else {
         return Ok(None);
@@ -1505,7 +1516,7 @@ fn native_word_regions<R: PlanRules>(
         history.iter().copied(),
         calls.into_iter(),
         bounds,
-
+        rules.dense_policy_bounds(),
     )
     .map_err(|original| stop_cause(original.into()))
 }

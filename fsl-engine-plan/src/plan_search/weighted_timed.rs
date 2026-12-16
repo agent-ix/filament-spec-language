@@ -38,6 +38,28 @@ pub(super) struct Cell {
 }
 
 impl Timing {
+    pub(super) fn goal_regions(
+        &self,
+        system: &ModelSystem<'_>,
+        cancel: &Cancel,
+        cell: &Cell,
+    ) -> Result<super::timed_regions::Regions, PlanRegionFailure> {
+        let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
+        let mut owner = PlanZones { system, cancel, scale: &self.scale, cut };
+        let zone = owner.copy_zone(&cell.zone)?;
+        let mut phases = Vec::new();
+        partition_goal_comparisons(&mut owner, zone, cut, &self.goals, |owner, phase| {
+            owner.reserve(&mut phases, 1)?;
+            phases.push(phase);
+            Ok(())
+        })?;
+        let scale = fund_plan_matrix(system, |admission, _| {
+            admission.integer(&self.scale)?;
+            self.scale.add_reserved(&Integer::zero(), admission)
+        })?.map_err(|_| PolicyStateError::Invalid)?;
+        Ok(super::timed_regions::Regions { scale, cut, phases })
+    }
+
     #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
     pub(super) fn initial<'replay>(
         timed: &TimedSystem<'_, '_>,
@@ -236,7 +258,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             self.request.cancel,
             start,
             goals,
-            std::iter::empty(),
+            self.ops.dense_policy_bounds(self.rules),
         )
         .map_err(translate)?;
         let evidence = timing

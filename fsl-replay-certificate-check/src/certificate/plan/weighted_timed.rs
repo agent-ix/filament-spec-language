@@ -34,11 +34,12 @@ pub(super) struct Cell {
 
 impl Timing {
     #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-18")]
-    pub(super) fn initial(
+    pub(super) fn initial<'p>(
         timed: &TimedSystem<'_, '_>,
         cancel: &Cancel,
         discrete: &ModelSimState,
         goals: Vec<(bool, Rational)>,
+        policy_bounds: impl IntoIterator<Item = &'p Rational>,
         ) -> Result<(Self, Cell), PlanRegionFailure> {
         let system = timed.system();
         let mut matched = None;
@@ -54,7 +55,7 @@ impl Timing {
             }
         }
         let initial = matched.ok_or_else(broken)?;
-        let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound))?;
+        let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound).chain(policy_bounds))?;
         let mut owner = PlanZones {
             system,
             cancel,
@@ -178,6 +179,23 @@ impl Timing {
             schedules.push(witness);
         }
         Ok((rows.next().is_none()).then_some(schedules))
+    }
+
+    pub(super) fn goal_regions(
+        &self,
+        system: &ModelSystem<'_>,
+        cancel: &Cancel,
+        cell: &Cell,
+    ) -> Result<super::timed_regions::Regions, PlanRegionFailure> {
+        let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
+        let mut owner = PlanZones { system, cancel, scale: &self.scale, cut };
+        let zone = owner.copy_zone(&cell.zone)?;
+        let phases = owner.goal_cells(zone, &self.goals)?;
+        let scale = fund_plan_matrix(system, |admission, _| {
+            admission.integer(&self.scale)?;
+            self.scale.add_reserved(&Integer::zero(), admission)
+        })?.map_err(|_| PolicyStateError::Invalid)?;
+        Ok(super::timed_regions::Regions { scale, cut, phases })
     }
 }
 

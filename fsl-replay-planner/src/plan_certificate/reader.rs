@@ -1624,6 +1624,15 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         closed: bool,
     ) -> Result<bool, RuleStop> {
         use fsl_eval::temporal::TemporalOutcome;
+        if self.is_dense_policy(policy) {
+            return if closed {
+                Err(fsl_eval::automaton::AutomatonError::Invariant {
+                    invariant: "dense-terminal-policy-uses-original-schedule-product",
+                }.into())
+            } else {
+                Ok(true)
+            };
+        }
         if self.policy_instances.is_none() {
             let _ = self.has_empty_policy_instance()?;
         }
@@ -1730,7 +1739,8 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     }
 
     fn reads_policy_time(&self, policy: usize) -> bool {
-        self.policies.get(policy).is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
+        !self.is_dense_policy(policy)
+            && self.policies.get(policy).is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
     }
 
     fn policy_stamps(&self, policy: usize, monitor: &[u8]) -> Result<Vec<Rational>, RuleStop> {
