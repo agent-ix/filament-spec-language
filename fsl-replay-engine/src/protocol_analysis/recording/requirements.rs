@@ -3,6 +3,7 @@
 
 use super::{RecordingCause, RecordingRefusal, RecordingVerdict, RequirementVerdict};
 use fsl_replay_spine::spine::temporal_verdict::{TemporalUndefinedCause, TemporalVerdict};
+use ix_trace_rs::implements;
 
 pub(super) fn cancelled(cause: filament_exact::CancelCause) -> RecordingRefusal {
     RecordingRefusal::native_prefix_failure(super::NativeProtocolPrefixRefusal::Cancelled(cause))
@@ -34,6 +35,7 @@ fn non_temporal(name: &str, disposition: impl std::fmt::Display) -> RecordingRef
 ///
 /// # Errors
 /// Preserves sample admission, condition conversion, atom naming and cancellation order.
+#[implements("FR-895-AC-67", "FR-895-AC-68", "FR-895-AC-72", "FR-895-AC-73")]
 pub fn source_requirement(
     package: &fsl_package::CheckedPackage,
     name: &str,
@@ -124,6 +126,7 @@ pub fn source_requirement(
 }
 
 /// Interpret the native verdict after the route's original report diagnostics.
+#[implements("FR-895-AC-8", "FR-895-AC-67", "FR-895-AC-68", "FR-895-AC-72", "FR-895-AC-73")]
 pub fn temporal_verdict(
     name: &str,
     verdict: &TemporalVerdict,
