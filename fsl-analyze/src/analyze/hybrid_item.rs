@@ -345,11 +345,15 @@ fn run_item<'a>(
                                 fsl_replay::InconclusiveCause::ReplayParity(
                                     fsl_replay::DisagreementCause::HybridTrace(found),
                                 ),
-                            ) => counterexample_wire(&locate, model, found.counterexample()).ok(),
+                            ) => counterexample_wire(
+                                &locate, model, found.counterexample(), CounterexampleOrigin::Submitted,
+                            ).ok(),
                             _ => None,
                         };
                         let wire = match &settled.counterexample {
-                            Some(found) => counterexample_wire(&locate, model, found),
+                            Some(found) => counterexample_wire(
+                                &locate, model, found, CounterexampleOrigin::Reproduced,
+                            ),
                             None => Ok(Value::Null),
                         };
                         let value = if trusted {
@@ -567,28 +571,37 @@ fn plugin_trust(value: TerminalValue) -> Result<TerminalValue, Box<TerminalValue
     })
 }
 
-/// The reproduced counterexample in FR-286's spelling. A counterexample whose
+enum CounterexampleOrigin {
+    Submitted,
+    Reproduced,
+}
+
+/// The counterexample in FR-286's spelling. A counterexample whose
 /// locus the package cannot spell stays the item's counterexample with its
 /// spelling refused: the item never settles `failed` for it (FR-750).
 fn counterexample_wire(
     locate: &impl Fn(&fsl_replay::ExpressionLocus) -> Option<Value>,
     model: &CheckedHybridModel,
     found: &HybridCounterexample,
+    origin: CounterexampleOrigin,
 ) -> Result<Value, fsl_replay::CounterexampleWireError> {
     let unspelled = || fsl_replay::CounterexampleWireError::Unspelled("hybrid locus");
     match &found.kind {
         HybridCounterexampleKind::Formula => Ok(found.to_wire(model, &|_| Value::Null)),
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
-            // The checker already reproduced this use. An unresolved authored
-            // occurrence can be reported here, while submitted evidence still
-            // needs an exact occurrence in the provider result reader.
-            let locus = locate(&at.locus)
-                .filter(|locus| {
-                    locus.get("occurrence").is_some_and(|occurrence| {
-                        occurrence.is_object() || occurrence.as_str() == Some("ambiguous")
-                    })
-                })
-                .ok_or_else(unspelled)?;
+            let mut locus = locate(&at.locus).ok_or_else(unspelled)?;
+            let fields = locus.as_object_mut().ok_or_else(unspelled)?;
+            match fields.get("occurrence") {
+                Some(Value::Object(_)) => {}
+                Some(Value::String(marker)) if marker == "ambiguous"
+                    && matches!(origin, CounterexampleOrigin::Reproduced) =>
+                {
+                    if fields.get("region").is_some_and(Value::is_null) {
+                        fields.remove("region");
+                    }
+                }
+                _ => return Err(unspelled()),
+            }
             Ok(found.to_wire(model, &|_| locus.clone()))
         }
     }

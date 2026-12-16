@@ -1254,8 +1254,9 @@ fn package_hybrid_keeps_the_cause_when_a_transition_occurrence_is_ambiguous() {
 }
 
 #[test]
-#[trace("FR-447-AC-20")]
+#[trace("FR-447-AC-20", "FR-750-AC-25")]
 fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
+    use crate::analyze_cli_support::{package_selection_named, HANDOFF};
     use fsl_replay::{ExpressionSite, HybridCounterexampleKind, UndefinedCause};
 
     let ordinary = "transition to Stopped when { v = 0 } reset { v = 0 };";
@@ -1263,7 +1264,7 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
     let unit = braking(&claim("Bounded", "always holds(h.v < 30)"))
         .replace(ordinary, &format!("{undefined}\n{undefined}"));
     let source_locus = Arc::new(Mutex::new(None));
-    let providers = || {
+    let providers = |published: Option<Value>| {
         let source_locus = Arc::clone(&source_locus);
         vec![answering("hybrid-fixture", move |request| {
             let mut trace = point_counterexample().trace;
@@ -1283,34 +1284,74 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
             } else {
                 let exact = source_locus.lock().unwrap().clone().unwrap();
                 let ambiguous = json!({"node": exact["node"], "occurrence": "ambiguous"});
-                for locus in [exact, ambiguous] {
-                    let forged = found.to_wire(request.input.model(), &|_| locus.clone());
-                    let refusal = HybridAnswer::read_entry_for(
-                        &json!({"request_index": 0, "result": "refuted", "counterexample": 0}),
-                        &[forged], request.input, request.wire,
-                    ).unwrap_err();
+                let entry = json!({"request_index": 0, "result": "refuted", "counterexample": 0});
+                let refuses_locus = |wire| {
+                    let refusal = HybridAnswer::read_entry_for(&entry, &[wire], request.input, request.wire)
+                        .unwrap_err();
                     assert!(format!("{refusal:?}").contains("/kind/where/locus"), "{refusal:?}");
+                };
+                for locus in [exact, ambiguous] {
+                    refuses_locus(found.to_wire(request.input.model(), &|_| locus.clone()));
+                }
+                if let Some(wire) = &published {
+                    refuses_locus(wire.clone());
                 }
             }
             HybridAnswer { verdict: HybridVerdict::Refuted(found), certificate: None }
         }).0]
     };
-    let (source, package) = from_source_and_package(
-        "hybrid-ambiguous-refutation", &unit,
-        named("Bounded", "hybrid-fixture"), json!({}), providers,
+    let ws = Workspace::new("hybrid-ambiguous-refutation");
+    let source_path = request(&ws, &unit, named("Bounded", "hybrid-fixture"), json!({}));
+    let mut members = serde_json::from_slice::<Value>(&std::fs::read(&source_path).unwrap())
+        .unwrap()["request"].clone();
+    members["models"] = json!([]);
+    let (members, bytes) = package_selection_named(&ws, &members, "hybrid-unit");
+    let source = analyze_with_providers(&source_path, providers(None));
+    std::fs::remove_file(ws.path("unit.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let package_path = ws.write(
+        "package-analyze.json",
+        json!({"format": "native-analyze/1", "request": members}).to_string().as_bytes(),
     );
+    let package = analyze_with_providers(&package_path, providers(None));
     assert_eq!(source.exit, package.exit);
     let source = source.item(0);
     let package = package.item(0);
-    for item in [&source, &package] {
+    let counterexample = |item: &Value| {
         assert_eq!(item["record"]["result"], "refuted", "{item}");
-        assert!(item["counterexample"].to_string().contains("division-by-zero"), "{item}");
-    }
-    let source_locus = find(&source, "locus").unwrap();
-    let package_locus = find(&package, "locus").unwrap();
-    assert_eq!(source_locus["node"], package_locus["node"]);
+        let counterexample = &item["counterexample"];
+        assert_eq!(counterexample["kind"]["cause"], "division-by-zero", "{item}");
+        counterexample.clone()
+    };
+    let source = counterexample(&source);
+    let source_locus = &source["kind"]["where"]["locus"];
     assert!(source_locus["occurrence"].is_object());
-    assert_eq!(package_locus["occurrence"], "ambiguous");
+    let unknown = counterexample(&package);
+    assert_eq!(unknown["kind"]["where"]["locus"], json!({
+        "node": source_locus["node"], "occurrence": "ambiguous",
+    }));
+
+    // Keep the emitted graph and both authored transition rows. Co-locate
+    // the rows at one of their admitted regions to exercise known ambiguity.
+    let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+    let transition = wire["semantic_graph"]["nodes"].as_array().unwrap().iter()
+        .find(|node| node["semantic_form"] == "hybrid_transition")
+        .expect("the duplicated transition's structural node")["node_id"].clone();
+    let rows: Vec<_> = wire["source_map"].as_array_mut().unwrap().iter_mut()
+        .filter(|row| row["node_id"] == transition && row["role"] == "expression").collect();
+    let [first, second] = rows.try_into().unwrap_or_else(|rows: Vec<_>| {
+        panic!("expected two authored transition rows: {rows:?}")
+    });
+    let region = first["regions"][0].clone();
+    assert_ne!(second["regions"][0], region);
+    second["regions"] = first["regions"].clone();
+    ws.write(&format!("{HANDOFF}/checked-package.json"), &fsl_foundation::canonical_json::encode(&wire).unwrap());
+    let known = analyze_with_providers(&package_path, providers(Some(unknown))).item(0);
+    let known = counterexample(&known);
+    assert_eq!(known["kind"]["where"]["locus"], json!({
+        "node": source_locus["node"], "occurrence": "ambiguous", "region": region,
+    }));
+    assert_eq!(counterexample(&analyze_with_providers(&package_path, providers(Some(known.clone()))).item(0)), known);
 }
 
 /// FR-750-AC-1: a fixture's covering `delta-complete` `unsat` settles
