@@ -410,11 +410,12 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
         &cancel,
         Some(&mut budget),
     )
-    .expect("native package input admits");
-    let input = owner.input().with_reference_budget(
+    .expect("native package input admits")
+    .with_reference_budget(
         Arc::new(Mutex::new(budget)),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
+    let input = owner.input();
     let mut payload = document.clone();
     payload
         .as_object_mut()
@@ -1358,6 +1359,51 @@ fn a_conformance_recording_settles_as_the_source_route() {
         "{from_source:?}"
     );
     assert_eq!(causal(&package), from_source);
+}
+
+#[test]
+#[trace("FR-895-AC-67", "FR-850-AC-2", "FSpec-FR-464-AC-29")]
+fn authored_shared_node_requirements_publish_equal_closed_and_open_recordings() {
+    let temporal = |name| format!(
+        "temporal {name} using t0 over (a: Ack) clock \"model-steps\" \
+         on each (trigger: Ack) when (not trigger.ok) {{ always holds(a.ok) }}\n"
+    );
+    let protocol = format!(
+        "{}{}{}",
+        temporal("Never"),
+        temporal("Twin"),
+        recording_order_protocol().replace(
+            "run sequence Main {",
+            "requires temporal Never;\nrequires temporal Twin;\nrun sequence Main {",
+        ),
+    );
+    let checked = crate::litmus::package_called("analyze-unit", &protocol);
+    let clauses = checked.checked().temporal_clauses();
+    assert_eq!(clauses.len(), 2);
+    assert_eq!(clauses[0].identity(), clauses[1].identity());
+    assert_ne!(clauses[0].claim(), clauses[1].claim());
+    let mut recording = recording_document("Flow");
+    recording["lifecycle"] = order_recording_lifecycle(&mut recording, &checked, "Flow");
+    for (closure, exit, verdict) in [("closed", 0, "satisfied"), ("open", 22, "pending")] {
+        let mut recording = recording.clone();
+        if closure == "open" {
+            recording["closure"] = json!({"state":"open","premises":[]});
+        }
+        let (source, package) = both_routes_with_protocol_expect(
+            &format!("exact-requirement-recording-{closure}"),
+            &protocol,
+            json!([recording_item()]),
+            &[("recording.json", recording)],
+            exit,
+        );
+        assert_equal(&source, &package);
+        let item = package.item(0);
+        let rows = item["obligations"].as_array().unwrap().iter()
+            .filter(|row| row["obligation"]["kind"] == "requirement")
+            .map(|row| (row["obligation"]["node"].as_str().unwrap(), row["verdict"].as_str().unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(rows, [("temporal:0", verdict), ("temporal:1", verdict)], "{item}");
+    }
 }
 
 /// FR-205-AC-1: source and checked-package global conformance derive
