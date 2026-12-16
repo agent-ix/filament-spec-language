@@ -1077,7 +1077,8 @@ fn clock_size_spends_the_original_meter_at_the_shape_lookup() {
     use filament_exact::ChargeAdmission;
     use fsl_eval::simulation::{model::ModelKeyError, ExpansionLimit};
 
-    let world = dynamic_size_world(1, vec![timer(0, Some(0)), timer(1, Some(1))]);
+    let world = dynamic_size_world(1, vec![timer(0, Some(0)), timer(1, Some(1))], true)
+        .expect("the Source dynamically checks the index using the held size");
     with_routes(&world, true, |system, budget, cancel| {
         let timed = checked_subject(system);
         let state = timed
@@ -1191,18 +1192,28 @@ fn clock_size_spends_the_original_meter_at_the_shape_lookup() {
     });
 }
 
-fn dynamic_size_world(phase: u64, records: Vec<Json>) -> World {
-    world_holding(
+fn dynamic_size_world(
+    phase: u64,
+    records: Vec<Json>,
+    bounded: bool,
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    let condition = if bounded {
+        "self.phase < size(self.ts) and "
+    } else {
+        ""
+    };
+    try_world_of_mode(
         nested_document(),
         "",
         &only(
             &["work"],
-            "pre ReadSlot using v on M::Call::work { size(self.ts[self.phase].ys) = 1 }",
+            &format!("pre ReadSlot using v on M::Call::work {{ {condition}size(self.ts[self.phase].ys) = 1 }}"),
         ),
-        json!({
-            "phase": {"integer": phase.to_string()},
-            "t": timer(0, None), "ts": {"sequence": records},
-        }),
+        json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(json!({
+            "phase": {"integer": phase.to_string()}, "t": timer(0, None),
+            "ts": {"sequence": records},
+        }))}]),
+        if bounded { CheckMode::Linked } else { CheckMode::Kernel },
     )
 }
 
@@ -1212,9 +1223,10 @@ fn clock_size_reaches_an_absent_dynamic_outer_selection_on_both_routes() {
     use fsl_eval::temporal::UndefinedCause;
 
     for world in [
-        dynamic_size_world(0, vec![]),
-        dynamic_size_world(1, vec![timer(0, Some(1))]),
+        dynamic_size_world(0, vec![], false),
+        dynamic_size_world(1, vec![timer(0, Some(1))], false),
     ] {
+        let world = world.expect("Kernel retains a partial dynamic read for runtime");
         with_routes(&world, true, |system, budget, cancel| {
             let timed = checked_subject(system);
             let state = timed
