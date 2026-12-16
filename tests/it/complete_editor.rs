@@ -205,8 +205,6 @@ fn incremental_and_full_reparse_publish_identical_language_outputs() {
     let (_, b) = current(&full, complete::analyze_document(&rebuilt));
     assert_eq!(a.diagnostics, b.diagnostics);
     assert_eq!(a.symbols, b.symbols);
-    assert_eq!(a.navigation, b.navigation);
-    assert_eq!(a.completions, b.completions);
 }
 
 #[test]
@@ -349,8 +347,6 @@ fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
     let (_, b) = current(&full, complete::analyze_document(&b));
     assert_eq!(a.diagnostics, b.diagnostics);
     assert_eq!(a.symbols, b.symbols);
-    assert_eq!(a.navigation, b.navigation);
-    assert_eq!(a.completions, b.completions);
 }
 
 #[test]

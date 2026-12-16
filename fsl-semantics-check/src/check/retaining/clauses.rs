@@ -188,6 +188,14 @@ fn type_state_clauses(
             continue;
         }
         let clause = &state_clause_forms[index];
+        if let Some(query) = &environment.scope.authoring {
+            query.context(
+                clause.spans.declaration,
+                &clause.selection,
+                false,
+                &unit.profile_selections,
+            );
+        }
         let refusals_before = refusals.len();
         'clause: {
             let location = clause_location(index, &clause.name);

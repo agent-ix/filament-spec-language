@@ -1483,6 +1483,26 @@ fn check_finite(
     let body_location = Location::root(Origin::TypeDeclaration {
         name: format!("finite hyper {} body", form.name.name),
     });
+    if let Some(query) = scope.authoring.as_ref().filter(|query|
+        source.as_ref().unwrap_or(temporal.source) == query.source().reference()
+    ) {
+        if let Some(selected) = temporal.selections.iter()
+            .find(|selection| selection.alias == form.profile.alias && selection.profile == Some(profile))
+        {
+            let profile = &selected.identity;
+            query.direct_context(form.span, profile, profile);
+        }
+        for (index, quantifier) in form.quantifiers.iter().enumerate() {
+            if !query.admit_source_work() { break; }
+            query.hyper_binding(
+                &body_location,
+                &quantifier.variable,
+                super::HyperBindingSlot::Trace(index),
+                Some(value_type),
+                None,
+            );
+        }
+    }
     let mut typer = Typer::new(
         scope,
         declarations.signatures,
@@ -1492,6 +1512,7 @@ fn check_finite(
     )
     .with_cancel(declarations.cancel)
     .with_context(cx.reborrow(scope))
+    .with_authoring_spans(Some(&form.body.spans))
     .with_hyper(hyper_typing);
     let typed_body = typer
         .check_as(&form.body.expression, &ValueType::Boolean, &body_location)
@@ -1587,6 +1608,30 @@ fn check_behaviours<'a>(
     // A condition is lowered only when the clause's quantifiers and object
     // parameters resolved, and it checked clean before.
     let resolved = found.is_empty();
+    let source = declarations.clause_source.borrow();
+    let authoring = scope.authoring.as_ref().filter(|query|
+        source.as_ref().unwrap_or(temporal.source) == query.source().reference()
+    );
+    let claim = authoring.map(|_| lowering::hyper_location(clause_index, lowering::Site::Claim));
+    let authoring = authoring.zip(claim.as_ref());
+    if let Some((query, claim)) = authoring.filter(|_| resolved) {
+        if let Some(selected) = temporal.selections.iter()
+            .find(|selection| selection.alias == form.profile.alias && selection.profile == Some(profile))
+        {
+            query.direct_context(form.span, &selected.identity, &selected.identity);
+        }
+        for (index, (token, checked)) in form.quantifiers.iter().zip(&quantifiers).enumerate() {
+            if !query.admit_source_work() { break; }
+            query.hyper_binding(claim, &token.variable, super::HyperBindingSlot::Trace(index), None, Some(checked.model_alias()));
+        }
+        for (index, (token, checked)) in form.parameters.iter().zip(&parameters).enumerate() {
+            if !query.admit_source_work() { break; }
+            query.hyper_binding(
+                claim, &token.name, super::HyperBindingSlot::Parameter(index),
+                Some(&ValueType::Reference(checked.object().clone())), Some(checked.alias()),
+            );
+        }
+    }
     let typing = lowering::Typing {
         scope,
         signatures: declarations.signatures,
@@ -1640,6 +1685,7 @@ fn check_behaviours<'a>(
                 &parameters,
                 &variables,
                 &mut found,
+                authoring,
             );
             if resolved && found.len() == mark {
                 let location =
@@ -1653,7 +1699,8 @@ fn check_behaviours<'a>(
                     &slots,
                     (&parameter_names, &trace_names),
                     &first_trace,
-                    (&condition.expression, &locate),
+                    (&condition.expression, &condition.spans, &locate),
+                    authoring,
                 ) {
                     Ok(lowered) => {
                         atoms.insert(id.index(), lowered);
@@ -1680,7 +1727,7 @@ fn check_behaviours<'a>(
     let match_mark = found.len();
     let (match_expression, drafts) = match &form.match_block {
         Some(block) => {
-            let split = check_match(block, &variables, declarations, &mut found)?;
+            let split = check_match(block, &variables, declarations, &mut found, authoring)?;
             (Some(block.expression.clone()), split)
         }
         None => (None, (Vec::new(), Vec::new())),
@@ -2365,6 +2412,7 @@ fn check_atom(
     parameters: &[ObjectParameter],
     variables: &Variables<'_>,
     found: &mut Vec<Found>,
+    authoring: Option<(&super::AuthoringObservation, &Location)>,
 ) {
     let parameter = |name: &str| parameters.iter().find(|parameter| parameter.name() == name);
     let enclosing = lowering::enclosing_reads(expression);
@@ -2387,7 +2435,11 @@ fn check_atom(
                 found.push(Found::Hyper(HyperCause::StepLabelInBody { span }));
             }
             ExprNode::Indexed { trace, .. } => {
-                if variables.alias_of(trace).is_none() {
+                let alias = variables.alias_of(trace);
+                if let Some((query, claim)) = authoring {
+                    query.hyper_trace_use(claim, trace, span, alias);
+                }
+                if alias.is_none() {
                     found.push(Found::Hyper(HyperCause::UnknownTrace {
                         name: trace.clone(),
                         span,
@@ -2617,6 +2669,7 @@ fn check_match(
     variables: &Variables<'_>,
     declarations: &HyperDeclarations<'_>,
     found: &mut Vec<Found>,
+    authoring: Option<(&super::AuthoringObservation, &Location)>,
 ) -> Result<(Vec<ConjunctDraft>, Vec<ConjunctDraft>), StageFailure<SemanticCheckRefusal>> {
     let expression = &block.expression;
     let conjuncts = split_conjuncts(block);
@@ -2645,7 +2698,12 @@ fn check_match(
                 ExprNode::StepLabel { trace, label } => {
                     note_variable(&mut variable_names, trace);
                     match step_read(trace, label, variables, declarations, at) {
-                        Ok(read) => reads.push(read),
+                        Ok(read) => {
+                            if let Some((query, claim)) = authoring {
+                                query.hyper_trace_use(claim, trace, at, variables.alias_of(trace));
+                            }
+                            reads.push(read);
+                        }
                         Err(cause) => found.push(Found::Hyper(cause)),
                     }
                     if matches!(label, StepLabelForm::Operation)
@@ -3809,6 +3867,13 @@ fn check_relation(
 ) -> Result<RelationDraft, StageFailure<SemanticCheckRefusal>> {
     let temporal = &declarations.temporal;
     let scope = temporal.scope;
+    let body_location = Location::root(Origin::TypeDeclaration {
+        name: format!("relation {} body", form.name.name),
+    });
+    let source = declarations.clause_source.borrow();
+    let authoring = scope.authoring.as_ref().filter(|query|
+        source.as_ref().unwrap_or(temporal.source) == query.source().reference()
+    );
     let mut found: Vec<Found> = Vec::new();
     let mut executions = Vec::with_capacity(form.executions.len());
     let mut execution_aliases = Vec::with_capacity(form.executions.len());
@@ -3852,6 +3917,12 @@ fn check_relation(
         let mut fields = BTreeMap::new();
         let self_slot = body_parameters.len();
         let self_type = ValueType::Reference(operation.declaring_type());
+        if let Some(query) = authoring {
+            query.hyper_binding(
+                &body_location, &binding.variable, super::HyperBindingSlot::Execution(executions.len()),
+                Some(&self_type), None,
+            );
+        }
         fields.insert("self".to_owned(), (self_slot, self_type.clone()));
         body_parameters.push((format!("{}.self", binding.variable.name), self_type));
         if let Some(result) = declaration.result() {
@@ -3904,9 +3975,6 @@ fn check_relation(
         executions: execution_fields,
         ..HyperTyping::default()
     };
-    let body_location = Location::root(Origin::TypeDeclaration {
-        name: format!("relation {} body", form.name.name),
-    });
     let typed_body = Typer::new(
         scope,
         declarations.signatures,
@@ -3920,6 +3988,7 @@ fn check_relation(
     .with_model_family(true)
     .with_cancel(declarations.cancel)
     .with_context(cx.reborrow(scope))
+    .with_authoring_spans(Some(&form.body.spans))
     .with_hyper(hyper_typing)
     .check_as(&form.body.expression, &ValueType::Boolean, &body_location)
     .map_err(|refusal| {

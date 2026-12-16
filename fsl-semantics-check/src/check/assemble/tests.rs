@@ -4214,17 +4214,9 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
         units: BTreeMap::from([("ms".to_owned(), local_unit.clone())]),
         ..super::Names::default()
     };
-    let local_and_linked_names = super::UnitNames {
-        names: &local_names,
-        spellings: &spellings,
-        unit: Some(&linked_source),
-    };
+    let local_and_linked_names = local_names.in_unit(&spellings, Some(&linked_source));
     let names = super::Names::default();
-    let linked_names = super::UnitNames {
-        names: &names,
-        spellings: &spellings,
-        unit: Some(&linked_source),
-    };
+    let linked_names = names.in_unit(&spellings, Some(&linked_source));
     let type_use_start = linked_text.find("Quantity<ms>").expect("type use") + "Quantity<".len();
     let type_use_span = at(type_use_start);
     let target = fsl_forms::TypeForm {
