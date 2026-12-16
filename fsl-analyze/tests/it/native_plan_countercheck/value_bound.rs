@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
+use fsl_analyze::plan::plan_consumers;
 use fsl_eval::simulation::model::{
     run_model_based_test, run_model_based_test_in_model, ModelBasedTestError,
     ModelBasedTestEvidence, ModelBasedTestInput, ModelBasedTestRecord, ModelBasedTestRequest,
