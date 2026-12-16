@@ -2960,7 +2960,6 @@ baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFuncti
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolParameter::name
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolParameter::node
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolParameter::value_type
-baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolProjection::nodes
 baseline	fsl-package-read	field	reader_protocol_projection::preparation::caller::PreparationCaller::meter
 baseline	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::artifact_ref_versions
 baseline	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::required_features
@@ -9306,7 +9305,6 @@ baseline	fsl-package-read	function	read::strict_read_count
 baseline	fsl-package-read	function	read::test_support::admitted_fixture
 baseline	fsl-package-read	function	read::test_support::admitted_fixture_graph
 baseline	fsl-package-read	function	read::test_support::read_fixture_graph
-baseline	fsl-package-read	function	read::wire_graph_build_count
 baseline	fsl-package-read	function	source_model_read::collection_wrapper
 baseline	fsl-package-read	function	source_read::clause_root::emitted_identity
 baseline	fsl-package-read	function	source_read::hybrid::value_type_of
@@ -9364,7 +9362,6 @@ baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_forms_w
 baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_profile
 baseline	fsl-package-read	method	bare_term::BarePackage::visit_temporal_atom_sources_with_budget
 baseline	fsl-package-read	method	bare_term::BareStateClause::binders
-baseline	fsl-package-read	method	bare_term::BareStateClause::observation
 baseline	fsl-package-read	method	bare_term::BareStateClause::owner_index
 baseline	fsl-package-read	method	bare_term_aggregate::BarePackage::project_aggregate_component
 baseline	fsl-package-read	method	bare_term_aggregate::BarePackage::project_aggregate_component_for_use
@@ -9514,7 +9511,6 @@ baseline	fsl-package-read	reexport	BareProtocolProof::value_type
 baseline	fsl-package-read	reexport	BareSlot::frame_len
 baseline	fsl-package-read	reexport	BareSource::level
 baseline	fsl-package-read	reexport	BareStateClause::binders
-baseline	fsl-package-read	reexport	BareStateClause::observation
 baseline	fsl-package-read	reexport	BareStateClause::owner_index
 baseline	fsl-package-read	reexport	BareSynthesis::candidate
 baseline	fsl-package-read	reexport	BareSynthesis::candidate_slot
@@ -9594,7 +9590,6 @@ baseline	fsl-package-read	reexport	internal::read::read_checked_package_v2
 baseline	fsl-package-read	reexport	internal::read::read_checked_package_v2_at
 baseline	fsl-package-read	reexport	internal::read::read_v2
 baseline	fsl-package-read	reexport	internal::read::strict_read_count
-baseline	fsl-package-read	reexport	internal::read::wire_graph_build_count
 baseline	fsl-package-read	reexport	internal::test_support::reader_fixtures::admitted_fixture_graph
 baseline	fsl-package-read	reexport	internal::test_support::reader_fixtures::read_fixture_graph
 baseline	fsl-package-read	reexport	read_checked_package_v2
@@ -9644,7 +9639,6 @@ baseline	fsl-package-read	reexport	timed_model::ResolvedClockPathStep::member_ty
 baseline	fsl-package-read	reexport	timed_model::ResolvedClockPathStep::minimum
 baseline	fsl-package-read	reexport	timed_model::ResolvedClockPathStep::path_step
 baseline	fsl-package-read	reexport	timed_model::error::TimedModelError::invariant
-baseline	fsl-package-read	reexport	wire_graph_build_count
 baseline	fsl-package-read	struct	checked_views::subject::ArenaHandle
 baseline	fsl-package-read	struct	checked_views::subject::ClauseBodies
 baseline	fsl-package-read	struct	checked_views::subject::ClauseBody
