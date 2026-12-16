@@ -21,6 +21,7 @@ use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
 use fsl_replay_base::witness::{DecodeRefusal, WitnessBinding, WitnessField, WitnessSlot, WitnessValueType};
 use fsl_semantics::model::observation::SnapshotValue;
 use fsl_replay_spine::object_reference_witness::{object_reference_witness, ObjectReferenceError};
+use fsl_replay_spine::spine::lifecycle::AdmittedModelsExt as _;
 use filament_checked::key::DeclarationKey;
 pub(crate) use crate::graph_fixture::{domain_document, PACKAGE};
 use crate::graph_fixture::identity;
@@ -96,7 +97,7 @@ impl Graph {
         let graph = self.compiled.package.checker_record();
         population_universe_for(
             graph.checked().model_selections(),
-            &self.packages,
+            self.compiled.models.packages(),
             SpineLimits::default().model,
             object_type.clone(),
         )

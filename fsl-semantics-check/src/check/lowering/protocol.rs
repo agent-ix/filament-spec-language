@@ -751,7 +751,7 @@ impl Lowering<'_> {
     /// declaration node becomes the clause's `owner_model` (FSpec FR-464 and
     /// FR-727). A non-object `over` type reaches no object and has no edge.
     fn owner_model_object(&self, protocol: &ProtocolInput<'_>) -> Option<EffectiveId> {
-        let context = object_type(&protocol.checked.slots.binders.first()?.value_type())?;
+        let context = object_type(protocol.checked.slots.binders.first()?.value_type())?;
         self.models
             .iter()
             .any(|model| model.object_types().any(|(_, object)| object == *context))
@@ -767,8 +767,8 @@ impl Lowering<'_> {
         level: usize,
         location: &Location,
     ) -> Result<Binder, SemanticCheckRefusal> {
-        let semantic_type = self.binder_type(&binder.value_type(), None, location)?;
-        let parameter = self.parameter(&binder.name(), level, semantic_type.clone(), location)?;
+        let semantic_type = self.binder_type(binder.value_type(), None, location)?;
+        let parameter = self.parameter(binder.name(), level, semantic_type.clone(), location)?;
         // The checked key `parameter` just appended names the protocol node
         // that introduced this binder.
         if let Some(keys) = self
@@ -931,7 +931,7 @@ impl Lowering<'_> {
             .checked
             .relationships
             .iter()
-            .map(|relationship| self.model_node(&relationship.key(), location))
+            .map(|relationship| self.model_node(relationship.key(), location))
             .collect::<Result<Vec<_>, _>>()?;
         let (channels, queues, named_channels) = self.channel_nodes(
             protocol,
@@ -1206,7 +1206,7 @@ impl Lowering<'_> {
         }
         let mut records = Vec::with_capacity(checked.len());
         for capture in checked {
-            let location = protocol_location(name, ProtocolSite::Capture(&capture.name()));
+            let location = protocol_location(name, ProtocolSite::Capture(capture.name()));
             let slot = readable.len();
             let declared = slots
                 .binders
@@ -1216,7 +1216,7 @@ impl Lowering<'_> {
             let stage = declared_names
                 .get(..slot)
                 .ok_or_else(|| fault(&location, KeyFault::UncheckedProtocolFact))?;
-            let slot_names = checked_slot_names(&capture.slot_names(), stage, &location)?;
+            let slot_names = checked_slot_names(capture.slot_names(), stage, &location)?;
             let mut binders = Binders::new(slot_names, readable);
             let initializer = self.expression(capture.initializer().root(), &mut binders)?;
             readable.push(binder.clone());
@@ -1245,7 +1245,7 @@ impl Lowering<'_> {
         let name = protocol.form.name.name.as_str();
         let mut roles = Vec::with_capacity(protocol.checked.roles.len());
         for (index, role) in protocol.checked.roles.iter().enumerate() {
-            let location = protocol_location(name, ProtocolSite::Role(&role.name()));
+            let location = protocol_location(name, ProtocolSite::Role(role.name()));
             let unchecked = || fault(&location, KeyFault::UncheckedProtocolFact);
             let model = match role.context() {
                 Some(context) => LeafTerm::reference(self.object_node(context.clone(), &location)?),
@@ -1275,7 +1275,7 @@ impl Lowering<'_> {
             let declaration = vec![
                 identifier(name, &location)?,
                 identifier("role", &location)?,
-                identifier(&role.name(), &location)?,
+                identifier(role.name(), &location)?,
             ];
             let mut bindings = vec![
                 MemberTerm::bound("model", model),
@@ -1337,7 +1337,7 @@ impl Lowering<'_> {
             .ok_or_else(unchecked)?;
         let semantic_type = self.binder_type(&ValueType::Reference(context), None, location)?;
         let parameter = self.parameter(
-            &role.name(),
+            role.name(),
             readable.len(),
             semantic_type.clone(),
             location,
@@ -1449,7 +1449,7 @@ impl Lowering<'_> {
             .compensations()
             .get(index)
             .ok_or_else(|| fault(&protocol.location(), KeyFault::UncheckedProtocolFact))?;
-        let location = protocol_location(name, ProtocolSite::Compensation(&checked.name()));
+        let location = protocol_location(name, ProtocolSite::Compensation(checked.name()));
         let unchecked = || fault(&location, KeyFault::UncheckedProtocolFact);
         let source = protocol
             .form
@@ -1488,13 +1488,13 @@ impl Lowering<'_> {
         }
         binder_levels.insert(checked.forward().name().to_owned(), next_level);
         next_level += 1;
-        for (capture, _) in self.capture_entries(protocol, &checked.registration_captures())? {
+        for (capture, _) in self.capture_entries(protocol, checked.registration_captures())? {
             binder_levels.insert(capture, next_level);
             next_level += 1;
         }
         binder_levels.insert(trigger.name().to_owned(), next_level);
         next_level += 1;
-        for (capture, _) in self.capture_entries(protocol, &checked.activation_captures())? {
+        for (capture, _) in self.capture_entries(protocol, checked.activation_captures())? {
             binder_levels.insert(capture, next_level);
             next_level += 1;
         }
@@ -1572,7 +1572,7 @@ impl Lowering<'_> {
 
         let mut trigger_entries = vec![(trigger.name().to_owned(), trigger.value_type().clone())];
         trigger_entries.extend(self.protocol_capture_entries(protocol));
-        trigger_entries.extend(self.capture_entries(protocol, &checked.registration_captures())?);
+        trigger_entries.extend(self.capture_entries(protocol, checked.registration_captures())?);
         let trigger_scope = self.compensation_scope(
             &trigger_entries,
             &binder_levels,
@@ -1582,7 +1582,7 @@ impl Lowering<'_> {
         let guard = self.expression(
             checked.guard().root(),
             &mut Binders::new(
-                checked_slot_names(&checked.guard_slot_names(), &trigger_scope.0, &location)?,
+                checked_slot_names(checked.guard_slot_names(), &trigger_scope.0, &location)?,
                 &trigger_scope.1,
             ),
         )?;
@@ -1608,7 +1608,7 @@ impl Lowering<'_> {
             let mut entries = vec![(trigger.name().to_owned(), trigger.value_type().clone())];
             entries.extend(self.protocol_input_entries(protocol));
             entries.extend(self.protocol_capture_entries(protocol));
-            entries.extend(self.capture_entries(protocol, &checked.registration_captures())?);
+            entries.extend(self.capture_entries(protocol, checked.registration_captures())?);
             entries.extend(
                 self.capture_entries(protocol, &checked.activation_captures()[..position])?,
             );
@@ -1642,7 +1642,7 @@ impl Lowering<'_> {
                 ),
             ])),
         ));
-        let attempt_type = self.type_node(&checked.attempt_type(), &location)?;
+        let attempt_type = self.type_node(checked.attempt_type(), &location)?;
         args.push(MemberTerm::binding(
             "attempts",
             BindingValue::Group(GroupTerm::new(vec![
@@ -1665,8 +1665,8 @@ impl Lowering<'_> {
             ),
         ];
         retry_entries.extend(self.protocol_capture_entries(protocol));
-        retry_entries.extend(self.capture_entries(protocol, &checked.registration_captures())?);
-        retry_entries.extend(self.capture_entries(protocol, &checked.activation_captures())?);
+        retry_entries.extend(self.capture_entries(protocol, checked.registration_captures())?);
+        retry_entries.extend(self.capture_entries(protocol, checked.activation_captures())?);
         let retry_scope = self.compensation_scope(
             &retry_entries,
             &binder_levels,
@@ -1676,7 +1676,7 @@ impl Lowering<'_> {
         let relation = self.expression(
             checked.retry().relation().root(),
             &mut Binders::new(
-                checked_slot_names(&checked.retry().slot_names(), &retry_scope.0, &location)?,
+                checked_slot_names(checked.retry().slot_names(), &retry_scope.0, &location)?,
                 &retry_scope.1,
             ),
         )?;
@@ -1710,8 +1710,8 @@ impl Lowering<'_> {
             recover.binder().value_type().clone(),
         )];
         recovery_entries.extend(self.protocol_capture_entries(protocol));
-        recovery_entries.extend(self.capture_entries(protocol, &checked.registration_captures())?);
-        recovery_entries.extend(self.capture_entries(protocol, &checked.activation_captures())?);
+        recovery_entries.extend(self.capture_entries(protocol, checked.registration_captures())?);
+        recovery_entries.extend(self.capture_entries(protocol, checked.activation_captures())?);
         let recovery_scope = self.compensation_scope(
             &recovery_entries,
             &binder_levels,
@@ -1721,7 +1721,7 @@ impl Lowering<'_> {
         let predicate = self.expression(
             recover.predicate().root(),
             &mut Binders::new(
-                checked_slot_names(&recover.slot_names(), &recovery_scope.0, &location)?,
+                checked_slot_names(recover.slot_names(), &recovery_scope.0, &location)?,
                 &recovery_scope.1,
             ),
         )?;
@@ -1742,7 +1742,7 @@ impl Lowering<'_> {
             vec![
                 identifier(name, &location)?,
                 identifier("compensate", &location)?,
-                identifier(&checked.name(), &location)?,
+                identifier(checked.name(), &location)?,
             ],
             None,
             BodyTerm::temporal_application(
@@ -1770,7 +1770,7 @@ impl Lowering<'_> {
         let (names, mut scope) = self.compensation_scope(entries, levels, parameters, location)?;
         let binder = scope.pop().ok_or_else(unchecked)?;
         let (_, readable) = names.split_last().ok_or_else(unchecked)?;
-        let slot_names = checked_slot_names(&capture.slot_names(), readable, location)?;
+        let slot_names = checked_slot_names(capture.slot_names(), readable, location)?;
         let initializer = self.expression(
             capture.initializer().root(),
             &mut Binders::new(slot_names, &scope),
@@ -1895,7 +1895,7 @@ impl Lowering<'_> {
                     checked.trigger().value_type().clone(),
                 ));
                 entries.extend(self.protocol_capture_entries(protocol));
-                entries.extend(self.capture_entries(protocol, &checked.registration_captures())?);
+                entries.extend(self.capture_entries(protocol, checked.registration_captures())?);
                 entries.extend(
                     self.capture_entries(protocol, &checked.activation_captures()[..position])?,
                 );
@@ -1924,7 +1924,7 @@ impl Lowering<'_> {
         let mut channels = Vec::with_capacity(protocol.checked.channels.len());
         let mut queues = Vec::with_capacity(protocol.checked.channels.len());
         for channel in &protocol.checked.channels {
-            let location = protocol_location(name, ProtocolSite::Channel(&channel.name()));
+            let location = protocol_location(name, ProtocolSite::Channel(channel.name()));
             let end = |role: &str| {
                 roles
                     .iter()
@@ -1932,15 +1932,15 @@ impl Lowering<'_> {
                     .map(|(_, key)| LeafTerm::reference(key.clone()))
                     .ok_or_else(|| fault(&location, KeyFault::UncheckedProtocolFact))
             };
-            let from = end(&channel.from())?;
-            let to = end(&channel.to())?;
-            let carries = self.type_node(&channel.carries(), &location)?;
+            let from = end(channel.from())?;
+            let to = end(channel.to())?;
+            let carries = self.type_node(channel.carries(), &location)?;
             let ordering = self.ordering(channel, carries.clone(), readable, &location)?;
             let delivery = self.text_literal(&delivery_text(channel.delivery()), &location)?;
             let declaration = vec![
                 identifier(name, &location)?,
                 identifier("channel", &location)?,
-                identifier(&channel.name(), &location)?,
+                identifier(channel.name(), &location)?,
             ];
             let mut channel_members = vec![
                 MemberTerm::bound("from", from),
@@ -2113,7 +2113,7 @@ impl Lowering<'_> {
             .map(|binder| binder.name().to_owned())
             .collect();
         let body = protocol.finish_body().ok_or_else(unchecked)?;
-        let slot_names = checked_slot_names(&body.slot_names(), &stage, &location)?;
+        let slot_names = checked_slot_names(body.slot_names(), &stage, &location)?;
         let mut binders = Binders::new(slot_names, &scope);
         let constraint = self.expression(body.body().root(), &mut binders)?;
         let declaration = vec![

@@ -429,13 +429,13 @@ fn assert_strict_clock_route(
         panic!("strict admission of this source's real emission: {refusal:?}; omissions: {omissions:?}");
     });
     let identities = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("actual emitted identity rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )

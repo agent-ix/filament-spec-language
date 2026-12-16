@@ -716,10 +716,6 @@ impl std::ops::Deref for Refinement<'_> {
 }
 
 impl<'g> Refinement<'g> {
-    pub(crate) fn facts(&self) -> &'g RefinementFacts {
-        self.facts
-    }
-
     pub(crate) fn class_catalog(&self) -> Option<&'g fsl_semantics::check::RefinementClassCatalog> {
         self.facts.class_catalog()
     }
@@ -823,10 +819,6 @@ impl<'g> Refinement<'g> {
 
     pub(crate) fn history(&self) -> &'g [filament_checked::model::refinement::CheckedHistoryRow] {
         self.record.history()
-    }
-
-    pub(crate) fn spelling(&self, step: usize) -> &'g str {
-        self.record.steps()[step].spelling()
     }
 }
 
@@ -937,7 +929,7 @@ fn the_counter_refinement_checks_to_one_population_and_one_object_row() {
     assert_eq!(object.abstract_type(), &spec_key("Counter"));
     assert_eq!(object.concrete_type(), &cas_key("Counter"));
     assert!(object.hidden().is_empty(), "{:?}", object.hidden());
-    let [field] = &object.fields()[..] else {
+    let [field] = object.fields() else {
         panic!("one field row: {:?}", object.fields());
     };
     assert_eq!(field.field(), &spec_key("Counter/value"));
@@ -1897,7 +1889,7 @@ fn a_field_row_changes_the_refinement_node_body_and_not_its_key() {
             panic!("one object row: {:?}", refinement.objects());
         };
         assert!(object.hidden().is_empty(), "{:?}", object.hidden());
-        let [field] = &object.fields()[..] else {
+        let [field] = object.fields() else {
             panic!("one field row: {:?}", object.fields());
         };
         assert_eq!(field.field(), &spec_key("Counter/value"));

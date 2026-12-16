@@ -2,11 +2,15 @@
 //! Original source, denial, wire parity and funded semantic deduplication.
 
 use super::*;
+#[cfg(test)]
 use crate::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
+#[cfg(test)]
 use crate::{RequestIndex, UnavailabilityCause};
 use fsl_foundation::budget::OutputAdmissionLimits;
+#[cfg(test)]
 use ix_trace_rs::trace;
 
+/// Create the fixture's cumulative work and output-byte owner.
 pub fn owner(work: u64, bytes: u64) -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
         work_units: work,
@@ -14,6 +18,7 @@ pub fn owner(work: u64, bytes: u64) -> OutputAdmission {
     })
 }
 
+/// Build a named transition for retained warning identity checks.
 pub fn transition(name: &str) -> ModelTransition {
     ModelTransition::new(
         format!("\"{name}\""),
@@ -24,6 +29,7 @@ pub fn transition(name: &str) -> ModelTransition {
     .unwrap()
 }
 
+/// Build the fixture's original load-buffering warning pair.
 pub fn warnings() -> RecordWarnings {
     vec![crate::RecordWarning::LoadBufferingShape {
         load: transition("load"),

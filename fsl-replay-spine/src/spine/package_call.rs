@@ -481,7 +481,6 @@ mod tests {
     use filament_exact::Cancel;
     use filament_semantic_value::supplied_stop::SuppliedLimits;
     use fsl_foundation::SourceIdentity;
-    use fsl_model_intake::package_input;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use std::collections::BTreeMap;
 
@@ -613,7 +612,7 @@ mod tests {
 
         let mut aligned_budget = read_limits.native_join_budget();
         let equality =
-            fsl_package_read::source_read::equality_witness(&emitted.emission(), &admitted, &mut aligned_budget)
+            fsl_package_read::source_read::equality_witness(emitted.emission(), &admitted, &mut aligned_budget)
                 .expect("the genuine emission supplies its equality witness");
         let aligned_identities = fsl_package_read::ReadIdentityRows::of_rows(
             &admitted,

@@ -60,6 +60,21 @@ type TimedStepsWithFindings = Result<
 >;
 use filament_checked::model::timed::ClockSlotRef;
 
+struct TimedTransitionStates<'s, 'p> {
+    state: &'s ModelSimState,
+    post: &'p ModelSimState,
+}
+
+struct GuardReadContext<'s, 'v> {
+    state: &'s ModelSimState,
+    vector: &'v super::frames::EnabledVector,
+}
+
+struct TimedCandidateInput<'v, 'i> {
+    vector: &'v super::frames::EnabledVector,
+    instance: &'i [(usize, usize)],
+}
+
 use filament_checked::key::DeclarationKey;
 use fsl_semantics::model::object_environment::PlacePresences;
 use fsl_semantics::model::state::ModelState;
@@ -3112,8 +3127,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let mut steps = Vec::new();
         for instance in self.instances(&vector, state, &before) {
             if let Some(step) = self.guarded_step_for_candidate(
-                &vector,
-                &instance,
+                TimedCandidateInput { vector: &vector, instance: &instance },
                 state,
                 invocation,
                 post,
@@ -3132,14 +3146,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
     fn guarded_step_for_candidate(
         &self,
-        vector: &super::frames::EnabledVector,
-        instance: &[(usize, usize)],
+        candidate: TimedCandidateInput<'_, '_>,
         state: &ModelSimState,
         transition: &ModelTransition,
         post: &ModelSimState,
         (before, after): (&Layout, &Layout),
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<Option<GuardedStep>, TimedStop> {
+        let TimedCandidateInput { vector, instance } = candidate;
         if !self.bits_follow(vector, instance, state, post) {
             return Ok(None);
         }
@@ -3178,8 +3192,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         continue;
                     };
                     clause_parts.extend(self.instantiated(
-                        state,
-                        vector,
+                        GuardReadContext { state, vector },
                         part.families(),
                         base,
                         before,
@@ -3204,8 +3217,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let (whole, unwritten) = (resets.len(), {
             self.matched(
                 &vector.receiver,
-                state,
-                post,
+                TimedTransitionStates { state, post },
                 &mut resets,
                 &mut carries,
                 (before, after),
@@ -3355,8 +3367,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let after = self.within_max_clocks(post, key_policy)?;
                 for instance in &instances {
                     if let Some(step) = self.guarded_step_for_candidate(
-                        &vector,
-                        instance,
+                        TimedCandidateInput { vector: &vector, instance },
                         state,
                         transition,
                         post,
@@ -3908,14 +3919,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     #[implements("FR-231-AC-5", "FR-230-AC-78")]
     fn instantiated(
         &self,
-        state: &ModelSimState,
-        vector: &super::frames::EnabledVector,
+        context: GuardReadContext<'_, '_>,
         families: &[CheckedClockFamily],
         base: Vec<PlaceConstraint>,
         layout: &Layout,
         site: &dyn Fn() -> TimedSite,
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<Vec<Vec<PlaceConstraint>>, TimedStop> {
+        let GuardReadContext { state, vector } = context;
         let receiver = &vector.receiver;
         let mut alternatives = vec![base];
         let mut budget = super::walk::CandidateCount::new(self.system.limits.max_candidates);

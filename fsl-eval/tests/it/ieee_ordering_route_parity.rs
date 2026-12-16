@@ -17,7 +17,6 @@ use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
@@ -249,9 +248,9 @@ fn package_routes(
     .expect("the reader admits the package");
     let v2 = read.admitted();
     let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, v2, &mut budget())
+    let identities = fsl_package::identity_rows(emission, v2, &mut budget())
         .expect("the identity rows materialize");
-    let equality = fsl_package::equality_witness(&emission, v2, &mut budget())
+    let equality = fsl_package::equality_witness(emission, v2, &mut budget())
         .expect("the equality witness materializes");
     let bare = fsl_package::BarePackage::new(v2)
         .with_supply(

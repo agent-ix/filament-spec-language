@@ -50,7 +50,7 @@ fn copied_assumption_safety(outcome: &SafetyOutcome) -> SafetyOutcome {
         cause: fsl_replay::SafetyUndecided::ProtocolAssumptionNotEstablished(Box::new(
             (**witness).clone(),
         )),
-        stats: stats.clone(),
+        stats: *stats,
     }
 }
 
@@ -148,7 +148,7 @@ fn replay_request<'p, 'r>(
         world.concrete_request(UNLIMITED),
         fsl_replay::RefinementRead::name(&world.refinement()),
         vec![world.abstract_initial()],
-        protocol_binding(&world),
+        protocol_binding(world),
         cancel,
     )
 }
@@ -4220,7 +4220,7 @@ fn counter_protocol_systems(world: &World) -> fsl_replay::RefinementSystems<'_> 
         &world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
-        protocol_binding(&world).over,
+        protocol_binding(world).over,
         &[],
     )
     .expect("the compensating protocol opens")

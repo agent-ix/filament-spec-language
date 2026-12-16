@@ -3041,6 +3041,10 @@ fn mean_time_included_keys(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 fn timed_mean_configuration(
     decided: Option<bool>,
     system: &fsl_eval::simulation::model::ModelSystem<'_>,

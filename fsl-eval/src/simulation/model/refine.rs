@@ -31,6 +31,9 @@ use crate::simulation::key;
 use crate::simulation::subject::InitialStateRefusal;
 use crate::temporal::UndefinedCause;
 
+type InitialProjections<'s> =
+    Box<dyn Iterator<Item = Result<(Vec<u8>, InitialRecipe<'s>), InitialStateRefusal>> + 's>;
+
 struct Factor {
     stage: usize,
     population: DeclarationKey,
@@ -535,8 +538,7 @@ impl ModelSystem<'_> {
         &'s self,
         symmetry: Option<&'s crate::simulation::SymmetryGroup>,
         identity: IdentityLimits,
-    ) -> Box<dyn Iterator<Item = Result<(Vec<u8>, InitialRecipe<'s>), InitialStateRefusal>> + 's>
-    {
+    ) -> InitialProjections<'s> {
         if self.initial_domain {
             return Box::new(super::initial_domain::recipes(self).map(move |recipe| {
                 let recipe = recipe.map_err(InitialStateRefusal::Expansion)?;

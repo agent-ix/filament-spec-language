@@ -111,6 +111,7 @@ impl ByteProvision {
 
 
 
+    #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// The domain package documents among them: every document that is no
     /// state document.

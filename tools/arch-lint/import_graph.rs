@@ -95,7 +95,7 @@ impl ScanError {
     }
 }
 
-fn parse_file(workspace_root: &Path, relative: &str) -> Result<std::sync::Arc<syn::File>> {
+fn parse_file(workspace_root: &Path, relative: &str) -> Result<std::rc::Rc<syn::File>> {
     let path = workspace_root.join(relative);
     if let Some(parsed) = crate::workspace::shared_syntax_path(&path) {
         return parsed.map_err(|error| ScanError::Parse {
@@ -105,7 +105,7 @@ fn parse_file(workspace_root: &Path, relative: &str) -> Result<std::sync::Arc<sy
     }
     let source = fs::read_to_string(&path).map_err(|source| ScanError::io(&path, source))?;
     syn::parse_file(&source)
-        .map(std::sync::Arc::new)
+        .map(std::rc::Rc::new)
         .map_err(|source| ScanError::Parse { path, source })
 }
 

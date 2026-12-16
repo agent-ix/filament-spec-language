@@ -44,7 +44,6 @@ use crate::model_check::replay::{
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };
-use crate::request::decoder::ReplayRequestWire;
 use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::written_operation::OperationIdentities;
@@ -73,19 +72,34 @@ impl AsRef<(ReplayRequest, crate::limits::CallerLimits)> for GraphInput<'_> {
     }
 }
 
+/// Original native resources, identity bounds and cancellation for graph replay.
+pub struct GraphReplayControls<'cancel> {
+    /// The same optional native reference budget supplied by the caller.
+    pub reference_budget: Option<ReferenceBudget>,
+    /// The original structural-identity limits.
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
+    /// The caller's effective replay bounds.
+    pub replay_limits: ReplayLimits,
+    /// The original invocation cancellation handle.
+    pub cancel: &'cancel Cancel,
+}
+
 /// Validate the graph envelope before the producer recompiles the request.
 #[implements("FR-170-AC-4")]
 pub fn preflight_graph<'a>(
-    wire: ReplayRequestWire,
-    packages: &'a ModelPackageInput,
+    request_input: crate::model_check::replay::ReplayRequestInput<'a>,
     subject: &'a ModelTraceSubject,
     provision: &'a PackageProvision,
     expected: Option<&'a crate::model_check::state_graph::StateGraphInstanceOutcome>,
-    reference_budget: Option<ReferenceBudget>,
-    identity: filament_semantic_value::identity_limits::IdentityLimits,
-    replay_limits: ReplayLimits,
-    cancel: &'a Cancel,
+    controls: GraphReplayControls<'a>,
 ) -> Result<GraphInput<'a>, ReplayRefusal> {
+    let crate::model_check::replay::ReplayRequestInput { wire, packages } = request_input;
+    let GraphReplayControls {
+        reference_budget,
+        identity,
+        replay_limits,
+        cancel,
+    } = controls;
     let request = crate::request::decoder::decode(wire, replay_limits)?;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
         return Err(ReplayRefusal::WrongModelGraphSource);
@@ -390,16 +404,19 @@ pub fn check_graph(
 #[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 #[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_from_package(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
+    request_input: crate::model_check::replay::ReplayRequestInput<'_>,
     supply: crate::HandoffSupply<'_>,
     subject: &ModelTraceSubject,
     expected: Option<&crate::model_check::state_graph::StateGraphInstanceOutcome>,
-    reference_budget: Option<ReferenceBudget>,
-    identity: filament_semantic_value::identity_limits::IdentityLimits,
-    replay_limits: ReplayLimits,
-    cancel: &Cancel,
+    controls: GraphReplayControls<'_>,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    let crate::model_check::replay::ReplayRequestInput { wire, packages } = request_input;
+    let GraphReplayControls {
+        reference_budget,
+        identity,
+        replay_limits,
+        cancel,
+    } = controls;
     crate::model_check::replay::poll_cancel(cancel)?;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
     let request = crate::request::decoder::decode_package_route(wire, replay_limits)?;
@@ -606,7 +623,7 @@ fn state_graph_truth<S>(
 ) -> Result<Option<Result<bool, ReachedLimit>>, ReplayRefusal> {
     Ok(if let Some(stored) = envelope.zone_certificate() {
         let certificate =
-            read_stored_certificate(&stored).map_err(|_| ReplayRefusal::ModelGraphMismatch {
+            read_stored_certificate(stored).map_err(|_| ReplayRefusal::ModelGraphMismatch {
                 member: "zone_certificate",
             })?;
         let reading =

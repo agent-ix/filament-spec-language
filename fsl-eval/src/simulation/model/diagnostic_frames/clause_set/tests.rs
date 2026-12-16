@@ -30,9 +30,9 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
     )
     .expect("strict package with two claims on one structural node");
     let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&read.emission(), read.admitted(), &mut budget)
+    let identities = fsl_package::identity_rows(read.emission(), read.admitted(), &mut budget)
         .expect("original identity rows");
-    let equality = fsl_package::equality_witness(&read.emission(), read.admitted(), &mut budget)
+    let equality = fsl_package::equality_witness(read.emission(), read.admitted(), &mut budget)
         .expect("original equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(

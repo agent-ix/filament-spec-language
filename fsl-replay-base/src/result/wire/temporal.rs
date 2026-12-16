@@ -550,7 +550,7 @@ pub fn replay_outcome_wire(
             retained_family_wire(cause, owner.as_deref_mut())?
         }
         TemporalOutcome::FamilyIncompleteShared(cause) => {
-            retained_family_wire(cause, owner.as_deref_mut())?
+            retained_family_wire(cause, owner)?
         }
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
             limit: MAX_WINDOW_VALUES,

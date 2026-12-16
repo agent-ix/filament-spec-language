@@ -1665,7 +1665,7 @@ where
             for transition in &graph.transitions {
                 writer.unit(|| format!("Transition: {transition:?}\n"))?;
             }
-            writer.unit(|| format!("Completion: {}\n", completion_json(&graph.outcome).kind))
+            writer.unit(|| format!("Completion: {}\n", completion_json(graph.outcome).kind))
         }
         View::ModelCheckStateGraph(graph) => {
             writer.unit(|| format!("State graph (partial: {})\n", graph.partial))?;

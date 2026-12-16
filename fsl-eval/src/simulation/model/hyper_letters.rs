@@ -12,12 +12,12 @@
 //! absent-key reading of FR-125 Instancing. Each slot is read independently.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CheckedHyperClause;
-use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_eval::CallFailure;
 use filament_exact::{Meter, ObjectReference, Value};
 use fsl_package_base::CheckedPackage;
@@ -58,6 +58,7 @@ pub struct CheckedHyperLetters<'s, 'a> {
     /// For each atom slot, the populations of its component's system that
     /// overlap the type of its object parameter.
     overlapping: Vec<BTreeSet<DeclarationKey>>,
+    package_components: BTreeMap<usize, Vec<usize>>,
     /// The last state of each component observed, by its canonical key.
     observed: Vec<RefCell<Cached>>,
 }
@@ -98,7 +99,10 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
             let extended = package.hyper_reference_bindings(clause, system)?;
             reference_bindings.push(extended);
         }
-        let literals = package.hyper_reference_literals(clause)?;
+        let mut package_components = BTreeMap::new();
+        let components = (clause.profile() == TemporalProfile::EventPositionFalseExtension)
+            .then_some(&mut package_components);
+        let literals = package.hyper_reference_literals(clause, components)?;
         for (object_type, identity) in &literals {
             let mut first_declaring: Option<(usize, String)> = None;
             for (component, (system, bindings)) in
@@ -152,6 +156,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
             systems,
             reference_bindings,
             overlapping,
+            package_components,
         })
     }
 
@@ -284,6 +289,13 @@ fn parameter_type(
 
 /// A broken invariant of the letters.
 impl HyperLetters for CheckedHyperLetters<'_, '_> {
+    #[implements("FR-173-AC-6", "FR-940-AC-17")]
+    fn package_atom_components(&self, atom: FormulaNodeId) -> Option<&[usize]> {
+        self.package_components
+            .get(&atom.index())
+            .map(Vec::as_slice)
+    }
+
     /// # Errors
     ///
     /// [`AtomStop::Incomplete`] when the meter runs out in the evaluation;

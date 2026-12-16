@@ -67,16 +67,6 @@ fn record_hidden_field_key_comparison() {
 #[inline(always)]
 fn record_hidden_field_key_comparison() {}
 
-#[cfg(test)]
-fn reset_hidden_field_key_comparisons() {
-    HIDDEN_FIELD_KEY_COMPARISONS.with(|count| count.set(0));
-}
-
-#[cfg(test)]
-fn hidden_field_key_comparisons() -> usize {
-    HIDDEN_FIELD_KEY_COMPARISONS.with(std::cell::Cell::get)
-}
-
 #[implements("FR-630-AC-13")]
 fn selected<'a, 'p>(
     package: &'a BarePackage<'p>,

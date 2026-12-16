@@ -827,7 +827,7 @@ fn scan_file(
     };
     let parsed = match arch_lint::workspace::shared_syntax_path(path) {
         Some(parsed) => parsed?,
-        None => std::sync::Arc::new(
+        None => std::rc::Rc::new(
             syn::parse_file(&text).map_err(|source| Error::source_parse(path, source))?,
         ),
     };
@@ -914,7 +914,7 @@ pub(crate) fn scan_ambient(fsl_root: &Path, policy: &Policy) -> Result<Vec<Ambie
                     None => {
                         let text =
                             fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
-                        std::sync::Arc::new(
+                        std::rc::Rc::new(
                             syn::parse_file(&text)
                                 .map_err(|source| Error::source_parse(file, source))?,
                         )

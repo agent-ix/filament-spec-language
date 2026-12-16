@@ -521,44 +521,6 @@ fn route_target(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{require_target_protocol, ProtocolRouteName};
-    use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
-    use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-    use ix_trace_rs::trace;
-
-    fn make_target(protocol: &str) -> CheckedProtocolFairness {
-        filament_checked::construct::checked_protocol_fairness(
-            protocol.to_owned(),
-            CheckedProtocolTarget::Root,
-            FairnessKind::Weak,
-            FairnessGranularity::Whole,
-        )
-    }
-
-    #[test]
-    #[trace("FR-212-AC-3")]
-    fn authored_protocol_targets_must_match_on_both_routes() {
-        for (route, expected) in [
-            (ProtocolRouteName::Source("SourceFlow"), "SourceFlow"),
-            (ProtocolRouteName::Package("PackageFlow"), "PackageFlow"),
-        ] {
-            let target = make_target("OtherFlow");
-
-            assert!(
-                require_target_protocol(route, &target).is_err(),
-                "{route:?} route accepted a target qualified for another protocol"
-            );
-            let matching = make_target(expected);
-            assert!(
-                require_target_protocol(route, &matching).is_ok(),
-                "{route:?} route rejected its matching protocol target"
-            );
-        }
-    }
-}
-
 /// The source and package scheduler members under the same FR-212 rule.
 #[implements("FR-212-AC-3", "FR-940-AC-74")]
 fn route_scheduler(
@@ -782,5 +744,43 @@ impl<M: MemoryModel> ClauseConstraints for ProtocolSystem<'_, M> {
             step,
             identity_bytes,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{require_target_protocol, ProtocolRouteName};
+    use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
+    use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+    use ix_trace_rs::trace;
+
+    fn make_target(protocol: &str) -> CheckedProtocolFairness {
+        filament_checked::construct::checked_protocol_fairness(
+            protocol.to_owned(),
+            CheckedProtocolTarget::Root,
+            FairnessKind::Weak,
+            FairnessGranularity::Whole,
+        )
+    }
+
+    #[test]
+    #[trace("FR-212-AC-3")]
+    fn authored_protocol_targets_must_match_on_both_routes() {
+        for (route, expected) in [
+            (ProtocolRouteName::Source("SourceFlow"), "SourceFlow"),
+            (ProtocolRouteName::Package("PackageFlow"), "PackageFlow"),
+        ] {
+            let target = make_target("OtherFlow");
+
+            assert!(
+                require_target_protocol(route, &target).is_err(),
+                "{route:?} route accepted a target qualified for another protocol"
+            );
+            let matching = make_target(expected);
+            assert!(
+                require_target_protocol(route, &matching).is_ok(),
+                "{route:?} route rejected its matching protocol target"
+            );
+        }
     }
 }

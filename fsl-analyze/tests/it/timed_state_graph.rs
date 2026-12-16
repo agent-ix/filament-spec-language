@@ -2556,7 +2556,7 @@ impl Fr852GapRun {
 fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
     use fsl_analyze::analyze::{
         test_support_state_graph_item, AnalyzeLimits, DeadlineSupply, Engines, RunInput,
-        SourceProvision, StateGraphItemTarget, SubjectBinding, TemporalItem,
+        SourceProvision, StateGraphItemSource, StateGraphItemTarget, SubjectBinding, TemporalItem,
     };
     use fsl_foundation::RequestIndex;
 
@@ -2658,8 +2658,10 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                 &engines,
                 &input,
                 &binding,
-                limits,
-                &provision,
+                StateGraphItemSource {
+                    limits,
+                    provision: &provision,
+                },
                 &StateGraphItemTarget {
                     key,
                     index: RequestIndex::new(index),

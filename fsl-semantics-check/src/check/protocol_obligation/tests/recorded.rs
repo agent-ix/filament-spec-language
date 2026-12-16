@@ -121,7 +121,7 @@ fn a_template_shares_the_operations_anchor_and_frame() {
     assert_eq!(bound.anchor(), attempt.anchor());
     assert_eq!(bound.frame(), attempt.frame());
     assert_ne!(bound.anchor(), bound.frame());
-    assert_eq!(frame_records(&graph, &bound.frame()), 1);
+    assert_eq!(frame_records(&graph, bound.frame()), 1);
 
     // The same template on another operation than the attempt's: its own
     // anchor and frame, each with its one frame record.
@@ -139,8 +139,8 @@ fn a_template_shares_the_operations_anchor_and_frame() {
     };
     assert_ne!(bound.anchor(), attempt.anchor());
     assert_ne!(bound.frame(), attempt.frame());
-    assert_eq!(frame_records(&graph, &bound.frame()), 1);
-    assert_eq!(frame_records(&graph, &attempt.frame()), 1);
+    assert_eq!(frame_records(&graph, bound.frame()), 1);
+    assert_eq!(frame_records(&graph, attempt.frame()), 1);
 }
 
 /// FR-381-AC-6: two templates for one effect check and give two

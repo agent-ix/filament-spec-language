@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::ser::{CompactFormatter, Formatter};
 
 use crate::verification_plan::{
-    self, VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey,
+    VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey,
     VerificationPlanEdge, VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
     VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanSource,
     VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,

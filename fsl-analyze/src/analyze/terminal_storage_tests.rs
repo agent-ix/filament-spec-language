@@ -110,27 +110,22 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
         usage: owner.usage(),
     };
     owner.cancel(CancelCause::Deadline);
-    let native = match record.try_map_terminal(|terminal| {
+    let native = record.map_terminal(|terminal| {
         // Moving from the original Box frees it. No native replacement Box is
         // created, and no main-record/point/native-cause clone runs after stop.
-        let terminal = match (*terminal).try_map_load_buffering_diagnostics(|previous| {
+        (*terminal).map_load_buffering_diagnostics(|previous| {
             assert!(previous.is_none());
-            Ok::<
-                _,
-                (
-                    Option<fsl_replay::RecordedDiagnosticStream>,
-                    core::convert::Infallible,
-                ),
-            >(Some(original))
-        }) {
-            Ok(terminal) => terminal,
-            Err((_, never)) => match never {},
-        };
-        Ok::<_, (Box<TerminalRecord>, core::convert::Infallible)>(terminal)
-    }) {
-        Ok(record) => record,
-        Err((_, never)) => match never {},
-    };
+            Some(original)
+        })
+    });
+    struct NonCloneTerminal(TerminalRecord<OriginalStream>);
+    let conversions = std::cell::Cell::new(0);
+    let native = native.map_terminal(|terminal| {
+        conversions.set(conversions.get() + 1);
+        NonCloneTerminal(terminal)
+    });
+    assert_eq!(conversions.get(), 1);
+    let native = native.map_terminal(|NonCloneTerminal(terminal)| terminal);
     let native = match native.try_map_terminal::<TerminalRecord, _>(|terminal| {
         let later = owner.retain(1).expect_err("actual later projection denial");
         Err((terminal, later))
@@ -150,16 +145,13 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
             .expect("the original inline source"),
     );
     let mut item = None;
-    let record = match native.try_map_terminal(|terminal| {
+    let record = native.map_terminal(|terminal| {
         let (terminal, moved, previous) =
             fsl_replay::move_load_buffering_diagnostics_to_outcome(terminal, outcome);
         assert!(previous.is_none());
         item = Some(moved);
-        Ok::<_, (TerminalRecord<OriginalStream>, core::convert::Infallible)>(terminal)
-    }) {
-        Ok(record) => record,
-        Err((_, never)) => match never {},
-    };
+        terminal
+    });
     let terminal = record
         .terminal_holder()
         .expect("the original native terminal");
@@ -424,6 +416,9 @@ fn original_disposition_moves_without_running_a_terminal_converter() {
             panic!("a disposition has no terminal to convert")
         })
         .expect("the original disposition is unchanged");
+    let moved = moved.map_terminal::<TerminalRecord<OriginalStream>>(|_| {
+        panic!("an infallible disposition transfer has no terminal to convert")
+    });
     assert!(moved.terminal_holder().is_none());
     let AnalysisSettlement::Disposed(actual) = moved.settlement else {
         panic!("preserve the original disposition arm");

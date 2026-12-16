@@ -850,7 +850,7 @@ impl AdmittedModel {
         else {
             return None;
         };
-        let declaring_key = self.declarations.types.get(&operation.declaring())?;
+        let declaring_key = self.declarations.types.get(operation.declaring())?;
         let declaring_form = match self.declarations.records.get(declaring_key)? {
             DomainPackageRecord::ObjectType(object) if object.interface_features.is_some() => {
                 DeclaringForm::SystemsInterface
@@ -995,7 +995,7 @@ impl AdmittedModel {
         &self,
         operation: &filament_checked::model::operation::ClauseOperation,
     ) -> Option<&DeclarationKey> {
-        let owner = self.declarations.types.get(&operation.declaring())?;
+        let owner = self.declarations.types.get(operation.declaring())?;
         self.index
             .operations()
             .find(|record| {
@@ -1126,7 +1126,7 @@ impl AdmittedModel {
 
         let (Some(context_key), Some(operation_owner)) = (
             self.declarations.types.get(&context),
-            self.declarations.types.get(&operation.declaring()),
+            self.declarations.types.get(operation.declaring()),
         ) else {
             return Ok(BTreeMap::new());
         };
@@ -1932,19 +1932,6 @@ impl AdmittedModel {
     ) -> Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> {
         self.declarations
             .populations_of(&target, &self.population_bounds, conforms)
-    }
-
-    /// FR-336: every population whose member type overlaps `target` by
-    /// subtyping, for temporal requirement records. A population can overlap
-    /// from either direction; this is broader than `populations_of`, whose
-    /// coverage direction is used by state-clause resolution.
-    pub(crate) fn populations_overlapping(
-        &self,
-        target: EffectiveId,
-        conforms: impl Fn(EffectiveId, EffectiveId) -> bool,
-    ) -> Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> {
-        self.declarations
-            .populations_overlapping(&target, &self.population_bounds, conforms)
     }
 
     /// FR-391: every population of this package as a population position

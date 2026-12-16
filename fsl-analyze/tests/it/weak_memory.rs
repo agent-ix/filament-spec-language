@@ -39,7 +39,7 @@ use fsl_eval::temporal::AtomReading;
 use fsl_replay::{
     IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember, MemoryCause,
     ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
-    ModelTraceRefusal, ModelTraceReplayResult, ReachedLimit, ReductionCause, ReplayLimits,
+    ModelTraceRefusal, ModelTraceReplayResult, ReachedLimit, ReplayLimits,
     ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity, TemporalCounterexample,
     TerminalValue, UndecidedCause,
 };
@@ -84,7 +84,7 @@ fn protocol_of<'g>(
 #[test]
 fn the_request_selects_the_model_of_an_outermost_parallel() {
     let case = Case::new(&nested_unit(""));
-    let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "SB");
+    let (protocol, _protocol_facts) = protocol_of(case.checked.checker_record(), "SB");
     let models = |selection: &[MemorySelection]| {
         let resolved = case.subject(selection).memory;
         let governing = resolved.governing(protocol).expect("governs");

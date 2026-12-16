@@ -47,10 +47,18 @@ impl<'a> SubjectDocuments<'a> {
 pub enum UniverseSelectionRefusal {
     /// A selected entry has no provisioned snapshot of the required shape.
     #[error("universe entry {position} {entry:?} names no provisioned snapshot")]
-    Unprovisioned { position: usize, entry: DocumentRef },
+    Unprovisioned {
+        /// Position in the original explicit selection.
+        position: usize,
+        /// The selected snapshot without a provision.
+        entry: DocumentRef,
+    },
     /// A selected snapshot marks a population incomplete.
     #[error("population {population} of a universe snapshot is incomplete")]
-    Incomplete { population: String },
+    Incomplete {
+        /// The population named by the incomplete snapshot.
+        population: String,
+    },
 }
 
 /// Admit every explicit selector before population binding can filter rows.

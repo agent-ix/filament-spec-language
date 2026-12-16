@@ -2,7 +2,7 @@
 //! The completed statistical verdict, its basis, provenance and sampled
 //! witness (FR-191 to FR-193): the values a result envelope carries.
 
-use filament_exact::{CancelCause, Integer, Rational};
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::{Draw, SampleEnd, SampledStep};

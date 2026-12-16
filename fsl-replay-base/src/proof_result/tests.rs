@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+#[cfg(test)]
 use crate::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 
 #[test]
@@ -157,9 +158,13 @@ fn a_punctual_item_settles_unsupported_naming_the_interval() {
     );
 }
 
+#[cfg(test)]
 use crate::bounds::DEFAULT_INPUT_BYTES;
+#[cfg(test)]
 use crate::result::ReplayResultVerdict;
+#[cfg(test)]
 use filament_contract_model::std001_code;
+#[cfg(test)]
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use ix_trace_rs::trace;
 
@@ -245,6 +250,7 @@ fn a_disposition_an_engine_refused_names_the_engine() {
     }
 }
 
+/// Place the supplied terminal items in the fixture's backend source.
 pub fn source<A>(items: Vec<TerminalStorage<A>>) -> BackendProviderSource<A> {
     BackendProviderSource {
         backend_identity: "kani-backend-1".to_owned(),
@@ -725,6 +731,7 @@ fn tc_178_refuses_an_oversized_envelope() {
     assert!(matches!(result, Err(ProofResultRefusal::BoundExceeded(_))));
 }
 
+#[cfg(test)]
 fn refuted_source_with_region(authority: &str, identity: String) -> BackendProviderSource {
     let source_ref = RawSourceRef::new(authority, identity).unwrap();
     let region = SourceRegion::new(source_ref, 0, 1).unwrap();

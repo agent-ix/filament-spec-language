@@ -2086,7 +2086,8 @@ fn an_ir_wrong_snapshot_refusal_maps_to_the_wrong_snapshot_code() {
     }
 }
 
-pub fn fspec_directory() -> tempfile::TempDir {
+/// Write the published proposal files into a temporary directory for reader tests.
+pub(crate) fn fspec_directory() -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("a temporary FSpec view is available");
     for (path, bytes) in filament_specification::published_files("proposals/") {
         let target = directory.path().join(path);

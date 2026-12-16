@@ -16,7 +16,7 @@ use crate::limits::CallerLimits;
 use crate::model_check::counterexample::{ModelStep, StepSite};
 use crate::outcome::{ProtocolCounterexampleWire, ProtocolWire};
 use crate::ModelCounterexampleWire;
-use filament_exact::{EffectiveId, ObjectReference};
+use filament_exact::ObjectReference;
 use fsl_eval::simulation::protocol::ProtocolState;
 use fsl_eval::simulation::StateKey;
 use fsl_replay_base::outcome::counterexample::ModelCounterexampleWireExt as _;
@@ -71,24 +71,6 @@ fn native(pointer: impl Into<String>) -> ReplayRefusal {
     refused(ModelTraceRefusal::NativeWire {
         pointer: pointer.into(),
     })
-}
-
-/// Canonical structural text for an effective declaration, streamed through
-/// the caller's existing output reservation rather than materialized first.
-fn encode_effective_id_text<S: filament_canonical::Sink + ?Sized>(
-    effective: &EffectiveId,
-    writer: &mut filament_canonical::Writer<'_, S>,
-) -> Result<(), filament_canonical::Error> {
-    writer.begin_array()?;
-    for original in effective.owner_chain() {
-        writer.begin_object()?;
-        writer.name("node")?;
-        writer.string(original.node())?;
-        writer.name("package")?;
-        writer.string(original.package())?;
-        writer.end_object()?;
-    }
-    writer.end_array()
 }
 
 /// A post-state mismatch from typed replay is an invalid supplied wire value
@@ -430,7 +412,7 @@ impl WireRun<'_> {
         let wire = self.wire;
         let initial = system
             .try_initial()
-            .map_err(|error| refused(ModelTraceRefusal::Protocol(error.into())))?;
+            .map_err(|error| refused(ModelTraceRefusal::Protocol(error)))?;
         let count = initial.len();
         let mut current = initial
             .into_iter()
@@ -2097,33 +2079,6 @@ pub fn project_native_protocol_node_text<M: MemoryModel>(
     scope.work(bytes.len())?;
     let text = String::from_utf8(bytes).map_err(|_| {
         NativeProtocolPrefixRefusal::Fault("the original structural node writer emits UTF8")
-    })?;
-    scope.poll()?;
-    Ok(text)
-}
-/// Fund the existing effective-declaration text owner, using its audited plain
-/// node/package field table rather than a foreign structural-ID serializer.
-#[implements("FR-895-AC-58", "FR-896-AC-12")]
-pub(crate) fn project_native_protocol_effective_text<M: MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    original: &ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    effective: &filament_exact::EffectiveId,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<String, NativeProtocolPrefixRefusal> {
-    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
-    let scope = NativeProtocolPrefixScope {
-        original,
-        cancel: &actual_cancel,
-        position: std::cell::Cell::new(0),
-        form: std::cell::Cell::new(locus.form),
-        source: locus.source,
-        refused: std::cell::RefCell::new(None),
-    };
-    let bytes = scope.encoded(|writer| encode_effective_id_text(effective, writer))?;
-    scope.work(bytes.len())?;
-    let text = String::from_utf8(bytes).map_err(|_| {
-        NativeProtocolPrefixRefusal::Fault("the original effective-id writer emits UTF8")
     })?;
     scope.poll()?;
     Ok(text)

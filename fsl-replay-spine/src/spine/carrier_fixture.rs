@@ -3,7 +3,6 @@ use crate::reference_codec::tests::Budget;
 pub(crate) fn with_carrier_codec(
     check: impl FnOnce(&crate::reference_codec::ReferenceCodec<'_, '_, '_>),
 ) {
-    use fsl_model_intake::package_input;
     use fsl_semantics::model::observation::{
         admit_current_snapshot, DocumentRef, ObservationLimits,
     };

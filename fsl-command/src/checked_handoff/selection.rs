@@ -642,8 +642,7 @@ impl CheckedHandoffSelection {
                         .find(|held| {
                             let (_, _, _, span, trace) =
                                 fsl_package_base::internal::temporal_clock_selection_fields(held);
-                            span == hyper_facts.span()
-                                && trace.map(Box::as_ref) == Some(quantifier.variable())
+                            span == hyper_facts.span() && trace == Some(quantifier.variable())
                         })
                         .map(|held| {
                             let (clock, _, _, _, _) =

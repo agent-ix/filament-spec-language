@@ -14,6 +14,10 @@ pub(crate) mod support;
 /// The package name test fixtures assemble under.
 const TEST_PACKAGE_NAME: &str = "fsl-eval-integration-tests";
 
+#[macro_use]
+#[path = "support/cause_assertions.rs"]
+mod cause_assertions;
+
 mod child_composite;
 mod clock_reference_v2;
 mod deep_values;

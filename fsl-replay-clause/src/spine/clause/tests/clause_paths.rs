@@ -8,7 +8,6 @@ use super::frame_replay::{config_version_unit, unit_for, Unit};
 use super::*;
 use crate::clause_request_fixture::at_most_one;
 use crate::spine::clause::ClauseRunReport;
-use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
 use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
@@ -104,7 +103,7 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
     let parent = path("H", &child, vec![member("parent")]);
     assert_path_list(
         &(read_paths(&evaluation)),
-        &(vec![
+        &[
             Some(parent.clone()),
             Some(parent),
             Some(path(
@@ -121,7 +120,7 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
                 ],
             )),
             Some(path("H", &child, vec![member("versionNumber")])),
-        ]),
+        ],
         &mut comparison_owner,
     );
     let locations: Vec<_> = evaluation.reads().iter().map(|r| &r.location).collect();
@@ -132,7 +131,7 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
     let evaluation = evaluate(&unit, "ParentOrder", &absent, UNLIMITED);
     assert_path_list(
         &(read_paths(&evaluation)),
-        &(vec![Some(path("A", &object(&absent), vec![member("parent")]))]),
+        &[Some(path("A", &object(&absent), vec![member("parent")]))],
         &mut comparison_owner,
     );
 
@@ -164,10 +163,10 @@ fn a_read_under_pre_is_located_in_the_pre_observation() {
     let evaluation = evaluate(&unit, "VersionUnchanged", &observations, UNLIMITED);
     assert_path_list(
         &(read_paths(&evaluation)),
-        &(vec![
+        &[
             Some(path("changed-post", &child, vec![member("versionNumber")])),
             Some(path("changed-pre", &child, vec![member("versionNumber")])),
-        ]),
+        ],
         &mut comparison_owner,
     );
 }
@@ -257,7 +256,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
     );
     assert_path_list(
         &(read_paths(&evaluation)),
-        &(vec![
+        &[
             Some(own.clone()),
             Some(path(
                 "W",
@@ -272,7 +271,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
                 },
                 vec![ValuePathStep::Reference(b.clone()), member("versionNumber")],
             )),
-        ]),
+        ],
         &mut comparison_owner,
     );
 
@@ -284,7 +283,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
     );
     assert_path_list(
         &(read_paths(&evaluation)),
-        &(vec![Some(own), None]),
+        &[Some(own), None],
         &mut comparison_owner,
     );
 }

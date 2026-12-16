@@ -17,7 +17,6 @@ use filament_checked::model::probabilistic::{
     BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm, ReachTarget,
 };
 use filament_exact::NodeKey;
-use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Span;
 

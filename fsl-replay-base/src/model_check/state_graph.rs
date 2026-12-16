@@ -7,16 +7,11 @@
 
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
-use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use filament_exact::{NodeKey, ObjectReference, ScalarLimits};
-use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::simulation::SampleProvenance;
-use fsl_eval::simulation::StateKey;
-use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::BackendId;
 use fsl_foundation::ReductionKind;
@@ -31,8 +26,6 @@ use crate::model_check::counterexample::ModelStep;
 use crate::model_check::outcome::AppliedReduction;
 use crate::model_check::state_graph_certificate::StateGraphCertificate;
 use crate::model_check::subject_identity::SubjectIdentity;
-use crate::result::terminal_data::IncompleteCause;
-use crate::result::terminal_data::ReachedLimit;
 
 /// A path of the subject's state graph (ADR-022 GX-1): an initial state and
 /// the steps taken from it.
@@ -377,6 +370,7 @@ impl GraphEvidenceEnvelope {
     }
 
     #[cfg(feature = "test-support")]
+    /// Return the fixture's retained graph measurement.
     pub fn fixture_measured_bytes(&self) -> usize {
         self.measured_bytes()
     }
@@ -589,9 +583,11 @@ impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
 #[cfg(test)]
 mod shared_run_end_tests {
     use super::*;
+    use crate::result::terminal_data::{IncompleteCause, ReachedLimit};
     use fsl_foundation::budget::OutputAdmissionLimits;
     use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use ix_trace_rs::trace;
+    use std::sync::Arc;
 
     fn family_cause() -> Box<SemanticIncomplete> {
         Box::new(SemanticIncomplete {

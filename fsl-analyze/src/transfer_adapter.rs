@@ -6,7 +6,9 @@ use filament_checked::model::temporal::{CheckedTemporalClauseNode, TemporalProfi
 use filament_exact::Cancel;
 use filament_exact::ValueType;
 use fsl_foundation::Code;
-use fsl_replay::planner::{read_premise_item, ItemKey, SuppliedTransferPremise, TransferPremise};
+use fsl_replay::planner::{
+    read_premise_item, ItemKey, SuppliedTransferPremise, TransferClauseSelection, TransferPremise,
+};
 use fsl_replay::planner::{PlannerValue, StepForStep};
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CertificationPolicy, TerminalRecord};
@@ -34,10 +36,15 @@ pub(crate) struct SelectedTransfer<'g> {
     pub(crate) clauses: Vec<&'g CheckedTemporalClauseNode>,
 }
 
+enum TransferSelectionStage {
+    Select,
+    Admit,
+}
+
 /// A refused checked refinement-transfer selection.
 pub struct TransferSelectionRefusal {
     /// The selection stage.
-    stage: &'static str,
+    stage: TransferSelectionStage,
     /// The request member at fault.
     member: String,
     /// Stable refusal cause.
@@ -53,7 +60,10 @@ pub struct TransferSelectionRefusal {
 impl TransferSelectionRefusal {
     /// Selection stage that refused the request.
     pub fn stage(&self) -> &'static str {
-        self.stage
+        match self.stage {
+            TransferSelectionStage::Select => "select",
+            TransferSelectionStage::Admit => "admit",
+        }
     }
     /// Request member at fault.
     pub fn member(&self) -> &str {
@@ -84,7 +94,7 @@ fn selection_refusal(
     message: impl Into<String>,
 ) -> TransferSelectionRefusal {
     TransferSelectionRefusal {
-        stage: "select",
+        stage: TransferSelectionStage::Select,
         member: member.into(),
         cause,
         code,
@@ -1019,8 +1029,10 @@ pub fn execute_transfer(
         };
         let result: fsl_replay::planner::SettledTransfer = fsl_replay::planner::settle_transfer(
             package,
-            &refinement_node,
-            &claim_key.claim,
+            TransferClauseSelection {
+                refinement: &refinement_node,
+                clause: &claim_key.claim,
+            },
             [refinement_input, claim_input],
             &admitted_subjects,
             budget,
@@ -1078,7 +1090,7 @@ fn transfer_binding_refusal(
 ) -> TransferExecutionFailure {
     let record = ambiguity.admission_record();
     TransferExecutionFailure::Selection(TransferSelectionRefusal {
-        stage: "admit",
+        stage: TransferSelectionStage::Admit,
         member: format!("/refinement_transfer/{side}/initial"),
         cause: record.catalog.cause(),
         code: Code::AmbiguousDeclaration,
@@ -1104,7 +1116,7 @@ fn transfer_subject_refusal(
         } => match source {
             AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
                 TransferExecutionFailure::Selection(TransferSelectionRefusal {
-                    stage: "admit",
+                    stage: TransferSelectionStage::Admit,
                     member: format!("/refinement_transfer/{side}/initial/{index}"),
                     cause: record.catalog.cause(),
                     code: Code::from_code(record.catalog.code())
@@ -1121,7 +1133,7 @@ fn transfer_subject_refusal(
         },
         TransferSettlementRefusal::SelectedUniverse { side, source } => {
             TransferExecutionFailure::Selection(TransferSelectionRefusal {
-                stage: "admit",
+                stage: TransferSelectionStage::Admit,
                 member: format!("/refinement_transfer/{side}/universes"),
                 code: Code::InvalidRuntimeInput,
                 cause: match &source {

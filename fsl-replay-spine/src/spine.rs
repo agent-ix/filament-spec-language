@@ -237,7 +237,7 @@ mod composition_fixture;
 mod source_owner_tests;
 #[cfg(test)]
 pub(crate) use composition_fixture::{
-    compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit,
+    compose, compose_in_mode, ComposeModes, ComposedUnit,
 };
 
 pub mod bind;
@@ -251,10 +251,6 @@ pub mod identity_form;
 pub mod package_call;
 pub mod run_value;
 pub use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
-#[cfg(test)]
-pub(crate) use call::run_compiled;
-#[cfg(test)]
-pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
     run, Call, CallArgument, CallExecution, CallOutcome, CallSnapshot, CallValue, RunRefusal,
     RunRequest, UnsupportedResultReason, WireArgument, DEFAULT_LIVE_OCCURRENCES,

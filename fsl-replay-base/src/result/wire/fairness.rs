@@ -321,7 +321,9 @@ impl EffectiveIdRead {
         Self { owner_effective_type: Some(Box::new(self)), original }
     }
 
+    /// Borrow the fixture's original effective owner, when present.
     pub fn fixture_owner(&self) -> Option<&Self> { self.owner_effective_type.as_deref() }
+    /// Borrow the original declaration identity retained by the fixture.
     pub fn fixture_original(&self) -> &DeclarationKeyWire {
         &self.original
     }

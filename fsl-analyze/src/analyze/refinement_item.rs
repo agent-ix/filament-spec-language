@@ -25,7 +25,6 @@ use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     settle_refinement, settle_refinement_refusal, AbstractInitial,
     RefinementReplayRequest, RefinementTraceSettlement, SimulationCertificateRequest,
-    TemporalCounterexample,
 };
 use fsl_semantics::check::AbstractSide;
 use fsl_semantics::model::state::ModelState;

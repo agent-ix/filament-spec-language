@@ -31,7 +31,7 @@ use filament_checked::model::probabilistic::{
     CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
 };
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
@@ -903,6 +903,11 @@ struct ProbabilisticParts<'p> {
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
 }
 
+struct ProbabilisticPackageInputs<'p, 'i> {
+    package: &'p BarePackage<'p>,
+    packages: &'i fsl_semantics::model::intake::ModelPackageInput,
+}
+
 impl<'p> ProbabilisticParts<'p> {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
@@ -915,8 +920,7 @@ impl<'p> ProbabilisticParts<'p> {
         "FR-940-AC-77"
     )]
     fn read(
-        package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        inputs: ProbabilisticPackageInputs<'p, '_>,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         source_objects: bool,
@@ -924,6 +928,7 @@ impl<'p> ProbabilisticParts<'p> {
         mut native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Self, PendingPackageForm> {
+        let ProbabilisticPackageInputs { package, packages } = inputs;
         let mut world = if let Some(budget) = native_budget.as_deref_mut() {
             if source_objects {
                 package.world_with_source_objects_and_native_budget(budget)
@@ -1026,7 +1031,7 @@ impl<'p> ProbabilisticParts<'p> {
                 },
             )));
         }
-        unavailable_sources.retain_available(&mut nodes, native_budget.as_deref_mut(), cancel)?;
+        unavailable_sources.retain_available(&mut nodes, native_budget, cancel)?;
         let (probabilistic, _) =
             package_probabilistic_model(&model, &operations, &nodes, Vec::new())
                 .map_err(PendingPackageForm::Probabilistic)?;
@@ -1782,8 +1787,7 @@ impl<'p> PackageModelInput<'p> {
             unit_names,
             clock_declarations,
         } = ProbabilisticParts::read(
-            package,
-            packages,
+            ProbabilisticPackageInputs { package, packages },
             normalization,
             cancel,
             source_objects,
@@ -2034,8 +2038,7 @@ impl<'p> PackageModelInput<'p> {
             });
         }
         Ok(ProbabilisticParts::read(
-            package,
-            packages,
+            ProbabilisticPackageInputs { package, packages },
             normalization,
             &filament_exact::Cancel::new(),
             true,
@@ -2923,12 +2926,15 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     ) -> Result<super::ReferenceBindings, super::LettersRefusal>;
 
     /// Literal identities whose bindings must agree across components.
+    /// Optionally retains each package atom's trace components from the
+    /// same projection for closed tuple evaluation.
     ///
     /// # Errors
     /// Refuses package literal forms without an authenticated binding projection.
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
+        package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal>;
 
     /// Evaluate a hyper atom with the component's admitted reference bindings.
@@ -4007,6 +4013,7 @@ impl ModelEvaluator for CheckedPackage {
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
+        _package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
         Ok(
             super::hyper_letters::reference_literals(self.checked(), clause)
@@ -4466,10 +4473,11 @@ type HyperLiteralRestrictions = (
     BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
 );
 
-#[implements("FR-487-AC-13", "FR-1000-AC-10")]
+#[implements("FR-487-AC-13", "FR-1000-AC-10", "FR-940-AC-17")]
 fn package_hyper_literal_restrictions(
     package: &BarePackage<'_>,
     clause: &CheckedHyperClause,
+    mut package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
 ) -> Result<HyperLiteralRestrictions, super::LettersRefusal> {
     let claim = clause
         .occurrence()
@@ -4487,6 +4495,10 @@ fn package_hyper_literal_restrictions(
         let term = package
             .project_hyper_holds(&claim, index)
             .map_err(super::LettersRefusal::PackageHyperReferenceProjection)?;
+        if let Some(components) = package_components.as_deref_mut() {
+            let reads: BTreeSet<_> = term.component_reads().values().copied().collect();
+            components.insert(index, reads.into_iter().collect());
+        }
         let mut index = 0;
         while let Some(kind) = term.projection().kind(index) {
             if let filament_checked::node::NodeKind::ReferenceLiteral {
@@ -4915,7 +4927,7 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &CheckedHyperClause,
         system: &super::ModelSystem<'_>,
     ) -> Result<super::ReferenceBindings, super::LettersRefusal> {
-        let (mut literals, mut barred) = package_hyper_literal_restrictions(self, clause)?;
+        let (mut literals, mut barred) = package_hyper_literal_restrictions(self, clause, None)?;
         literals.retain(|(object_type, _)| system.model.type_key(object_type.clone()).is_some());
         barred.retain(|literal| system.model.type_key(literal.object_type.clone()).is_some());
         super::ReferenceBindings::with_literals(
@@ -4937,8 +4949,10 @@ impl ModelEvaluator for BarePackage<'_> {
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
+        package_components: Option<&mut BTreeMap<usize, Vec<usize>>>,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
-        package_hyper_literal_restrictions(self, clause).map(|(literals, _)| literals)
+        package_hyper_literal_restrictions(self, clause, package_components)
+            .map(|(literals, _)| literals)
     }
 
     #[implements("FR-487-AC-13", "FR-940-AC-72")]

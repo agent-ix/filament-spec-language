@@ -2000,7 +2000,7 @@ mod tests {
             [UPD_A],
         );
         assert_eq!(
-            fair_component_vertices(&graph, &selected, &[strong.clone()], &Cancel::new()),
+            fair_component_vertices(&graph, &selected, std::slice::from_ref(&strong), &Cancel::new()),
             Ok([Vertex::new(2)].into_iter().collect())
         );
         assert_eq!(
@@ -2033,7 +2033,7 @@ mod tests {
             Ok(true)
         );
         assert_eq!(
-            has_fair_cycle(&graph, &selected, &[strong.clone()], &Cancel::new()),
+            has_fair_cycle(&graph, &selected, std::slice::from_ref(&strong), &Cancel::new()),
             Ok(false)
         );
         let graph = literal_cycle_graph(
@@ -2042,7 +2042,7 @@ mod tests {
             &[],
         );
         assert_eq!(
-            has_fair_cycle(&graph, &selected, &[strong.clone()], &Cancel::new()),
+            has_fair_cycle(&graph, &selected, std::slice::from_ref(&strong), &Cancel::new()),
             Ok(true)
         );
         let second = crate::certificate::fairness::enablement_constraint(
@@ -2068,7 +2068,7 @@ mod tests {
         let selected = [Vertex::new(0)].into_iter().collect();
         let graph = literal_cycle_graph(&[&[]], &[(0, 0, EdgeLabel::Transition(UPD_A))], &[]);
         assert_eq!(
-            has_fair_cycle(&graph, &selected, &[visibility.clone()], &Cancel::new()),
+            has_fair_cycle(&graph, &selected, std::slice::from_ref(&visibility), &Cancel::new()),
             Ok(false)
         );
         let graph = literal_cycle_graph(
@@ -2177,7 +2177,7 @@ mod tests {
                 .set(cancel.clone())
                 .expect("one actual caller handle");
             assert_eq!(
-                has_fair_cycle(&graph, &selected, &[strong.clone()], &cancel),
+                has_fair_cycle(&graph, &selected, std::slice::from_ref(&strong), &cancel),
                 Err(FairnessError::Cancelled)
             );
             assert_eq!(cancel.tripped(), Some(cause));
