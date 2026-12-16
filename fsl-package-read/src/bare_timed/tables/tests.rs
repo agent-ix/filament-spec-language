@@ -164,6 +164,7 @@ fn assert_original_work_stop(
     failure: BareTimedModelFailure,
     preparation: &mut InputPreparation<'_>,
     allowance: u64,
+    expected_locus: NativeJoinLocus,
 ) {
     let BareTimedModelFailure::Stopped(original) = failure else {
         panic!("expected the original preparation stop, got {failure:?}");
@@ -179,7 +180,7 @@ fn assert_original_work_stop(
     };
     assert_eq!(denied.kind, NativeJoinChargeKind::Work);
     assert_eq!(bound, allowance);
-    assert_eq!(original_locus, locus());
+    assert_eq!(original_locus, expected_locus);
     assert!(u128::from(paid.work) + denied.amount > u128::from(allowance));
     assert_eq!(preparation.first_stop(), Some(original));
     assert_eq!(preparation.work(0), Err(original));
@@ -230,7 +231,7 @@ fn shared_time_source_pays_the_later_source_identity_comparison() {
         let mut preparation = InputPreparation::new(Some(&mut ledger), &cancel, locus());
         let failure =
             shared_time_source_region(&rows, &roots[0], &source, &mut preparation).unwrap_err();
-        assert_original_work_stop(failure, &mut preparation, allowance);
+        assert_original_work_stop(failure, &mut preparation, allowance, locus());
         assert_eq!(ledger.consumed().work, allowance);
         assert_eq!(ledger.first_unpaid().unwrap().amount, 1);
     }
@@ -274,7 +275,15 @@ fn shared_time_source_pays_occurrence_insertion_and_lookup_comparisons() {
             } else {
                 let failure = operation(&mut entries, &other_occurrence, insert, &mut preparation)
                     .unwrap_err();
-                assert_original_work_stop(failure, &mut preparation, allowance);
+                let comparison_locus = if insert {
+                    locus()
+                } else {
+                    NativeJoinLocus {
+                        source: NativeJoinLocusSource::Package,
+                        form: "model-input-graph",
+                    }
+                };
+                assert_original_work_stop(failure, &mut preparation, allowance, comparison_locus);
                 assert_eq!(entries.0.len(), 1, "unpaid ownership is not published");
             }
         }
