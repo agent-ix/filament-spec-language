@@ -148,8 +148,11 @@ without claiming a certificate route:
 The separate native settlement-decision inventory in FR-1051-AC-39 checks
 existence and settling class for `settle_hyper_check_with`,
 `settle_contract_outcome` and `settle_closed` at their declared replay-settle
-paths. Those decisions may be private; their inventory does not grant a
-public checked-input boundary or apply the producer-object input contract.
+paths, and `settle_protocol_projection`, `settle_protocol_realizability` and
+`settle_recording_native` in `fsl_replay_settle::settle::protocol_analysis`.
+Those decisions may be private; their inventory grants no independent checker
+or certified standing, does not grant a public checked-input boundary, and
+does not apply the producer-object input contract.
 
 ### Classes of code
 
