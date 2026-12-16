@@ -3,14 +3,14 @@
 
 use filament_checked::model::temporal::{CaptureSite, CheckedFormula, FormulaNodeId};
 use filament_exact::Value;
-use fsl_eval::simulation::model::ClauseSource;
+use fsl_eval::simulation::model::{ClauseSource, PreparedClauseLetters};
 use ix_trace_rs::implements;
 
 use super::{
     grow_policy_storage, invariant, native, undefined, visit, Activation, AtomReading, Bounds,
     CaptureReading, ClauseLetters, LetterTruth, Meter, ModelInstance, ModelLetters, ModelSimState,
-    PlanClock, PlanFormula, PreparedClauseLetters, RuleStop, TemporalOutcome, TemporalPosition,
-    TemporalRefusal, Truth, UndefinedCause, Values,
+    PlanClock, PlanFormula, RuleStop, TemporalOutcome, TemporalPosition, TemporalRefusal, Truth,
+    UndefinedCause, Values,
 };
 
 fn origin_horizon(
@@ -324,12 +324,13 @@ pub(super) fn read(
     } else {
         for (index, &atom) in formula.lowered.atoms.iter().enumerate() {
             visit(meter)?;
-            let reads_captures = match prepared.source() {
+            let reads_captures = match PreparedClauseLetters::source(prepared) {
                 ClauseSource::Source(node) => node.atom_reads_captures(atom),
-                ClauseSource::Package { .. } => prepared
-                    .package_capture_atoms()
-                    .binary_search(&atom.index())
-                    .is_ok(),
+                ClauseSource::Package { .. } => {
+                    PreparedClauseLetters::package_capture_atoms(prepared)
+                        .binary_search(&atom.index())
+                        .is_ok()
+                }
             };
             if reads_captures {
                 deferred |= 1u64 << index;

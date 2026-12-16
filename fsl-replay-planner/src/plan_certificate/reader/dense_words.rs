@@ -277,7 +277,7 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 .and_then(|prepared| prepared.programs.get(policy))
                 .and_then(Option::as_ref)
                 .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
-            if prefix && !negation.is_plan_safety() {
+            if prefix && !TimedClaim::is_plan_safety(negation) {
                 return Ok(Vec::new());
             }
             let letters = self.prepared_policy_letters(policy, node)?;

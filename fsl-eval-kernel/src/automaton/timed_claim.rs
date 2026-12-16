@@ -119,6 +119,7 @@ use crate::automaton::state::StateId;
 use crate::automaton::translate::{translate_position_negation, PropertyAutomaton};
 
 mod branches;
+mod prefix;
 
 /// Clausal endpoints were validated by the checked formula owner. Copying
 /// their owned representation need not reconstruct or revalidate an interval.
@@ -1571,18 +1572,7 @@ impl TimedClaim {
                 NestingDepth::Shallow
             },
         )?;
-        let mut plan_safety = explicit_each_activation;
-        if plan_safety {
-            for node in &lowering.nodes {
-                funding.work(1)?;
-                if let Node::Release { window, .. } = node {
-                    if window.as_ref().is_none_or(open) {
-                        plan_safety = false;
-                        break;
-                    }
-                }
-            }
-        }
+        let plan_safety = explicit_each_activation && prefix::safety_body(&lowering.nodes, funding)?;
         let when = match clause.activation() {
             Activation::Each { guarded } if guarded || explicit_each_activation => {
                 Some(Atom::new(lowering.atoms.len())?)
@@ -1859,18 +1849,6 @@ impl TimedClaim {
     /// The state numbered `index`, once reached.
     pub fn reached_state(&self, index: usize) -> Option<StateId> {
         (index < self.states.len()).then(|| StateId::new(index))
-    }
-
-    /// Whether the original plan body can be refuted on a finite prefix.
-    pub fn is_plan_safety(&self) -> bool {
-        self.plan_safety
-    }
-
-    /// Whether this reached negation run has completed its witness.
-    pub fn refutes_plan_prefix(&self, state: StateId) -> bool {
-        self.plan_safety && self.states.get(state.index()).is_some_and(|config| {
-            config.started && config.pending.is_empty() && config.blocks.is_empty()
-        })
     }
 
     fn intern(&mut self, config: Config) -> Result<StateId, AutomatonError> {

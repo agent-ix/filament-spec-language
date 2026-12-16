@@ -7650,7 +7650,6 @@ baseline	fsl-eval	method	simulation::model::input::task_selection::ModelCheckInp
 baseline	fsl-eval	method	simulation::model::input::task_selection::PackageModelInput::prepare_task_selection
 baseline	fsl-eval	method	simulation::model::letters::ClauseLetters::observations
 baseline	fsl-eval	method	simulation::model::letters::ModelSystem::prepare_clause_letters_with_meter
-baseline	fsl-eval	method	simulation::model::letters::PreparedClauseLetters::reader
 baseline	fsl-eval	method	simulation::model::model_based_test::ModelBasedTestEvidence::exit_code
 baseline	fsl-eval	method	simulation::model::operation_coverage::ModelOperationCoverageLimit::stopped_by
 baseline	fsl-eval	method	simulation::model::packed::PackedLayout::pack
