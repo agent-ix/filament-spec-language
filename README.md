@@ -237,10 +237,18 @@ FSL is a set of library crates. The `fsl` command line is built from them in
 | `export` | an export request file | Writes a TLA+ or Lean export for the retained targets; `--output` names the file. |
 | `analyze` | a `native-analyze/1` request file | Decides claims with the in-process engines. |
 | `monitor` | a `native-monitor/1` request file and `--input` | Monitors temporal clauses over a record stream. |
-| `prove` | a `native-prove/1` request file | Runs proof providers. |
+| `prove` | a `native-prove/1` request file | Runs configured proof providers when the requested backend and evidence route are supported. A Kani-produced BACK-006 replay capture is published; the remaining Verus unmapped-element check is deferred to IR-32. |
 | `replay` | a `native-replay/1` request file | Replays a counterexample. |
 | `generate` | a `native-generate/1` request file | Generates artifacts when a linked backend supports the selected target; unsupported items retain typed results and produce no artifact. `--output` names the directory. |
 | `inspect` | `--handoff <directory>` | Verifies a checked-package handoff. |
+
+**Release boundaries.** Current main has public routes for bounded synthesis,
+timed planning, the language server and JIT execution. The timed-planning slice
+landed after the published FSL `v0.3.1` tag, so it is not included in that
+release. AOT remains deferred. Runtime-monitor artifact generation is still
+design-only; `generate` does not produce that target. Package execution covers
+record results, frames and state machines, while complete package-side results
+remain pending the FSpec #1107 and FSL #6185 changes.
 
 Every verb takes `--format text|json`, and its exit code is one of the
 [outcomes](#outcomes). `fsl <verb> --help` lists a verb's options.
