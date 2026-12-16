@@ -44,6 +44,7 @@ use super::{
 };
 use fsl_replay_certificate_check::model_check::replay::{ModelTraceEnd, ModelTraceRun};
 use fsl_replay_engine::model_check::trace_engine::evaluate_model_trace;
+use fsl_replay_engine::package_finite_subject::PackageSubjectContext;
 
 pub use fsl_replay_engine::package_finite_subject::PackageSelectionNotRead;
 
@@ -98,7 +99,7 @@ fn report(disposition: ClauseDisposition, usage: ClauseRunUsage) -> ClauseRunRep
 /// reports its failure.
 #[implements("FR-531-AC-65", "FR-531-AC-69")]
 fn named_populations(
-    context: &super::package_window::Context<'_, '_>,
+    context: &PackageSubjectContext<'_, '_>,
     clause: &CheckedTemporalClause,
 ) -> Result<Vec<String>, PackageSelectionNotRead> {
     let mut named = BTreeSet::new();
@@ -219,7 +220,7 @@ fn evaluate_snapshots(
     let native_join_budget = input
         .reference_budget()
         .map(|(budget, _)| std::sync::Arc::clone(budget));
-    let context = super::package_window::Context::new(
+    let context = PackageSubjectContext::new(
         package,
         input.evaluator,
         clause,
@@ -414,14 +415,14 @@ fn evaluate_snapshots(
     let (disposition, refused_at) = match observed.stopped {
         Some(fsl_eval::temporal::HoldsStop::Use(reason)) => return Err(context.use_failure(reason)),
         Some(fsl_eval::temporal::HoldsStop::Refused { at, evaluation }) => {
-            (context.refused(evaluation, &mut meter)?, Some(at.index()))
+            (context.refused(evaluation, &mut meter).map(ClauseDisposition::Evaluate)?, Some(at.index()))
         }
         Some(fsl_eval::temporal::HoldsStop::RefusedUse {
             at,
             evaluation,
             slot,
         }) => (
-            context.refused_at_slot(evaluation, &slot, &mut meter)?,
+            context.refused_at_slot(evaluation, &slot, &mut meter).map(ClauseDisposition::Evaluate)?,
             Some(at.index()),
         ),
         Some(fsl_eval::temporal::HoldsStop::UseAt { failure, slot }) => {
@@ -526,7 +527,7 @@ fn run_model(
         ..
     } = *request;
     let input = input.as_inner();
-    let context = super::package_window::Context::new(
+    let context = PackageSubjectContext::new(
         request.package,
         input.evaluator,
         clause,
@@ -752,7 +753,7 @@ fn decisive_fault(invariant: &'static str) -> Box<ClauseDisposition> {
 #[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7", "FR-531-AC-65", "FR-531-AC-69")]
 pub(super) fn decisive_over(
-    context: &super::package_window::Context<'_, '_>,
+    context: &PackageSubjectContext<'_, '_>,
     atom: DecisiveAtom,
     over: &filament_exact::ObjectReference,
     objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
