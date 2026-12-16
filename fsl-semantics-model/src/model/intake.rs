@@ -5064,6 +5064,12 @@ enum DocumentNode<'a> {
     Population(&'a Value, usize, String),
 }
 
+fn document_node_label(node: &DocumentNode<'_>) -> &str {
+    match node {
+        DocumentNode::Type(_, _, label) | DocumentNode::Population(_, _, label) => label,
+    }
+}
+
 /// Reads an admitted Semantic IR 2.0.0 document's `types[]` and
 /// `populations[]` into [`DomainPackageRecord`]s under `package_identity`.
 /// Reads every node -- ascending by its own declaration key -- and collects
@@ -6478,14 +6484,7 @@ fn read_nodes_partial(
         let label = node_identity_label(population, &at);
         nodes.push(DocumentNode::Population(population, position, label));
     }
-    nodes.sort_by(|a, b| {
-        let label = |node: &DocumentNode<'_>| match node {
-            DocumentNode::Type(_, _, label) | DocumentNode::Population(_, _, label) => {
-                label.as_str()
-            }
-        };
-        label(a).cmp(&label(b))
-    });
+    nodes.sort_by(|a, b| document_node_label(a).cmp(document_node_label(b)));
 
     let mut records = Vec::new();
     let mut refusals = unresolved_package_references(package_identity, document);
