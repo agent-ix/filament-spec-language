@@ -2617,9 +2617,21 @@ fn admit_value<'a: 'w, 'w>(
                         FieldValue::Absent | FieldValue::Null => None,
                     })
                     .collect();
-                done.push(FieldValue::Present(form_collection_value(
-                    collection, elements, &path,
-                )?));
+                let positional_capture = !clock_shapes.is_empty()
+                    && !collection.kind().is_ordered()
+                    && matches!(path.as_slice(), [] | [PathStep::OptionValue]);
+                let original = positional_capture.then(|| elements.clone());
+                let value = form_collection_value(collection, elements, &path)?;
+                if let (Some(original), Value::Collection(formed)) = (&original, &value) {
+                    let permutation = formed.elements().iter()
+                        .map(|record| clock_size::occurrence_index(record, original))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(|| refuse_at("invalid-value", &path))?;
+                    for capture in &mut *clock_shapes {
+                        capture.align(&permutation);
+                    }
+                }
+                done.push(FieldValue::Present(value));
             }
             Admit::Value {
                 form,

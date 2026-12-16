@@ -2,8 +2,8 @@
 //! The size of an admitted clock slot domain in its original observation.
 
 use super::{
-    invariant, native_allocation_halt, retain_scalar, Halt, Machine, NodeKind, NodeSource, Stop,
-    Task, Undefined,
+    invariant, native_allocation_halt, retain_scalar, Halt, Machine, NativeFunding, NodeKind,
+    NodeSource, Stop, Task, Undefined,
 };
 use filament_eval::FamilyResult;
 use filament_exact::{
@@ -73,20 +73,82 @@ impl CatalogCoded for MissingClockSizeShape {
     }
 }
 
-fn funded_work(meter: &mut Meter, request: ValueFundingRequest) -> Result<(), Halt> {
-    let units = match request {
-        ValueFundingRequest::Work { units } => units,
-        ValueFundingRequest::InitializePayload { initialized_bytes } => initialized_bytes as u64,
-        ValueFundingRequest::Reserve { bytes } => bytes as u64,
-        ValueFundingRequest::InitializeInteger {
-            initialized_limbs32,
-            ..
-        } => initialized_limbs32 as u64,
-    };
+fn charge_work(meter: &mut Meter, units: u64) -> Result<(), Halt> {
     meter
         .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(units)))
         .map_err(Stop::from)?;
     Ok(())
+}
+
+fn compare_work(meter: &mut Meter, request: ValueFundingRequest) -> Result<(), Halt> {
+    let ValueFundingRequest::Work { units } = request else {
+        return Err(invariant(
+            "a-borrowed-clock-identity-comparison-needs-only-work",
+        ));
+    };
+    charge_work(meter, units)
+}
+
+fn compare_scalar_keys(
+    left: &Value,
+    right: &Value,
+    meter: &mut Meter,
+    funding: &mut NativeFunding<'_>,
+) -> Result<bool, Halt> {
+    let bytes = match (left, right) {
+        (Value::Bytes(left), Value::Bytes(right)) => Some((left.as_slice(), right.as_slice())),
+        (Value::String(left), Value::String(right)) => Some((left.as_bytes(), right.as_bytes())),
+        (Value::Text(left), Value::Text(right)) => {
+            Some((left.retained().as_bytes(), right.retained().as_bytes()))
+        }
+        _ => None,
+    };
+    if let Some((left, right)) = bytes {
+        return filament_exact::compare_bytes_with_funding(left, right, &mut |request| {
+            compare_work(meter, request)
+        })
+        .map(|order| order.is_eq())
+        .map_err(funding_failure);
+    }
+    if let (Value::Float(left), Value::Float(right)) = (left, right) {
+        super::charge_visit(meter)?;
+        return Ok(
+            left.width() == right.width() && left.total_order_key() == right.total_order_key()
+        );
+    }
+    filament_exact::compare_keys_with_funding(left, right, &mut |request| {
+        if let ValueFundingRequest::Work { units } = request {
+            charge_work(meter, units)?;
+        }
+        match funding {
+            NativeFunding::OrdinaryNoQuota(allocation) => ordinary_request(allocation, request),
+            NativeFunding::BorrowedOrdinary(allocation) => ordinary_request(*allocation, request),
+            NativeFunding::Diagnostic { allocation, denied } => {
+                super::super::diagnostic::reservation_request(*allocation, *denied, request)
+                    .map_err(Halt::Diagnostic)
+            }
+        }
+    })
+    .map_err(funding_failure)
+    .map(|order| order.is_some_and(|order| order.is_eq()))
+}
+
+fn ordinary_request(
+    allocation: &mut dyn filament_exact::Reservation,
+    request: ValueFundingRequest,
+) -> Result<(), Halt> {
+    match request {
+        ValueFundingRequest::Work { units } => allocation.mechanical_work(units),
+        ValueFundingRequest::Reserve { bytes } => allocation.reserve(bytes),
+        ValueFundingRequest::InitializePayload { initialized_bytes } => {
+            allocation.initialize_payload(initialized_bytes)
+        }
+        ValueFundingRequest::InitializeInteger {
+            previous_limbs32,
+            initialized_limbs32,
+        } => allocation.initialize_integer(previous_limbs32, initialized_limbs32),
+    }
+    .map_err(|_| invariant("ordinary-no-quota-reservation-never-denies"))
 }
 
 fn funding_failure(error: ValueFundingError<Halt>) -> Halt {
@@ -102,6 +164,7 @@ fn select_shape<'a>(
     mut shape: &'a ClockSizeShape,
     selectors: &[Value],
     meter: &mut Meter,
+    funding: &mut NativeFunding<'_>,
 ) -> Result<Option<&'a ClockSizeShape>, Halt> {
     for selector in selectors {
         super::charge_visit(meter)?;
@@ -113,20 +176,7 @@ fn select_shape<'a>(
             (ClockSizeShape::Entries(entries), selector) => {
                 let mut selected = None;
                 for (held, value) in entries {
-                    let same = match (held, selector) {
-                        (Value::Float(left), Value::Float(right)) => {
-                            super::charge_visit(meter)?;
-                            left.total_order_key() == right.total_order_key()
-                        }
-                        _ => filament_exact::compare_keys_with_funding(
-                            held,
-                            selector,
-                            &mut |request| funded_work(meter, request),
-                        )
-                        .map_err(funding_failure)?
-                        .is_some_and(|order| order.is_eq()),
-                    };
-                    if same {
+                    if compare_scalar_keys(held, selector, meter, funding)? {
                         selected = Some(value);
                         break;
                     }
@@ -185,17 +235,15 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
         let objects = self.objects_for(size.operand)?;
         // The slot table lookup compares only the control key's variant.
         // Admit a complete visit over its bounded table before the lookup.
-        funded_work(
+        charge_work(
             self.meter,
-            ValueFundingRequest::Work {
-                units: objects.clock_slot_rows().saturating_add(1) as u64,
-            },
+            objects.clock_slot_rows().saturating_add(1) as u64,
         )?;
         for row in objects.clock_size_observations() {
             super::charge_visit(self.meter)?;
             if !row
                 .owner
-                .compare_with_funding(owner, &mut |request| funded_work(self.meter, request))
+                .compare_with_funding(owner, &mut |request| compare_work(self.meter, request))
                 .map_err(funding_failure)?
                 .is_eq()
             {
@@ -204,14 +252,18 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
             if !row
                 .place
                 .compare_with_funding(size.place.as_ref(), &mut |request| {
-                    funded_work(self.meter, request)
+                    compare_work(self.meter, request)
                 })
                 .map_err(funding_failure)?
                 .is_eq()
             {
                 continue;
             }
-            let count = match select_shape(&row.shape, selectors, self.meter)? {
+            let funding = self
+                .native_funding
+                .as_mut()
+                .ok_or_else(|| invariant("a-clock-size-comparison-has-its-native-funding-owner"))?;
+            let count = match select_shape(&row.shape, selectors, self.meter, funding)? {
                 Some(ClockSizeShape::Count(count)) => Integer::from(*count),
                 Some(ClockSizeShape::OptionalSlots(slots)) => Integer::from(slots.len()),
                 Some(ClockSizeShape::MapKeys(keys)) => Integer::from(keys.len()),

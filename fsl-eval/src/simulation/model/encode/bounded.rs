@@ -21,7 +21,7 @@ use ix_trace_rs::implements;
 
 use super::super::{ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelKeyResultBudget};
 use super::projection::{self, ArrayOrder, Scalar, StructuralSink, ValueSink};
-use super::Typing;
+use super::{Enc, Typing};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 mod prepared;
@@ -1524,6 +1524,16 @@ pub(super) fn value_bytes_normalized(
         normalize_decimal,
         |_, sink| sink.finish_bytes(),
     )
+}
+
+pub(super) fn projected_order_bytes(
+    value: &Enc,
+    identity: IdentityLimits,
+    budget: &mut dyn super::RunValueBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    Scope::admitted(identity, AdmittedBudget::Run(budget), cancel)
+        .canonical(|writer| value.encode_into(writer))
 }
 
 fn value_bytes_using(

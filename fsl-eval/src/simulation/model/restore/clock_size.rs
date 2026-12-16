@@ -5,6 +5,7 @@ use super::{
     bad, DeclarationKey, MapType, ModelKeyError, ModelRestoreError, NodeRef, Restore, Value,
     ValueType,
 };
+use crate::simulation::model::clock_size::{collection_kind, collection_tag};
 use filament_checked::model::timed::ClockCollectionShape;
 use filament_exact::{
     CardinalityBound, Integer, IntegerInterval, ValueFundingError, ValueFundingRequest,
@@ -144,6 +145,7 @@ fn native_type(native: NativeValueType) -> Option<ValueType> {
         NativeValueType::Text | NativeValueType::String => Some(ValueType::String),
         NativeValueType::Uuid => Some(ValueType::Uuid),
         NativeValueType::Timestamp => Some(ValueType::Timestamp),
+        NativeValueType::Bytes => Some(ValueType::Bytes),
         _ => None,
     }
 }
@@ -213,7 +215,7 @@ impl Restore<'_, '_, '_> {
         let ValueType::Composite(expected) = collection.element() else {
             return Err(bad());
         };
-        tagged(raw, "sequence")?;
+        tagged(raw, collection_tag(collection.kind()))?;
         let mut data = Vec::new();
         for item in self.array(member(raw, "elements")?)? {
             tagged(item, "record")?;
@@ -257,7 +259,8 @@ impl Restore<'_, '_, '_> {
                 };
                 self.tick(rows.len())?;
                 let raw = field_value(&rows, name)?;
-                tagged(raw, "sequence")?;
+                let kind = collection_kind(*slot);
+                tagged(raw, collection_tag(kind))?;
                 let clocks = self.array(member(raw, "elements")?)?;
                 let length =
                     u64::try_from(clocks.len()).map_err(|_| ModelKeyError::SizeOverflow)?;
@@ -270,7 +273,7 @@ impl Restore<'_, '_, '_> {
                         let bit = self.clock_bit(clock)?;
                         self.push(&mut bits, bit)?;
                     }
-                    self.shape_sequence(ValueType::Boolean, bits)?
+                    self.shape_collection(kind, ValueType::Boolean, bits)?
                 } else {
                     self.clock_length(&clocks)?
                 };
@@ -284,17 +287,70 @@ impl Restore<'_, '_, '_> {
             .map_err(value_failure)?;
             self.push(&mut data, record)?;
         }
-        for (selected, values) in shapes {
+        let mut original = Vec::new();
+        if !collection.kind().is_ordered() {
+            for record in &data {
+                self.tick(1)?;
+                self.push(&mut original, record.clone())?;
+            }
+        }
+        let formed = if collection.kind() == CollectionKind::Bag {
+            completed(filament_exact::form_grouped(
+                collection,
+                data,
+                self.budget.meter(),
+            ))?
+        } else {
+            completed(filament_exact::form(collection, data, self.budget.meter()))?
+        };
+        let Value::Collection(records) = &formed else {
+            return Err(bad());
+        };
+        let mut permutation = Vec::new();
+        if !collection.kind().is_ordered() {
+            if records.elements().len() != original.len() {
+                return Err(bad());
+            }
+            for record in records.elements() {
+                let Value::Composite(record) = record else {
+                    return Err(bad());
+                };
+                self.tick(original.len())?;
+                let index = original
+                    .iter()
+                    .position(|candidate| {
+                        matches!(candidate,
+                    Value::Composite(candidate) if std::ptr::eq(&**candidate, &**record))
+                    })
+                    .ok_or_else(bad)?;
+                self.push(&mut permutation, index)?;
+            }
+        }
+        for (selected, mut values) in shapes {
+            if values.len() != records.elements().len() {
+                return Err(bad());
+            }
             let element = if selected.field.presence_bit() {
+                let [_, _, _, ClockPlaceStep::Slot(slot)] = selected.field.path() else {
+                    return Err(bad());
+                };
                 ValueType::collection(CollectionType::new(
-                    CollectionKind::Sequence,
+                    collection_kind(*slot),
                     ValueType::Boolean,
                     None,
                 ))
             } else {
                 ValueType::Integer
             };
-            let shape = self.shape_sequence(element, values)?;
+            if !permutation.is_empty() {
+                let mut ordered = Vec::new();
+                for source in &permutation {
+                    let value = std::mem::replace(&mut values[*source], Value::Boolean(false));
+                    self.push(&mut ordered, value)?;
+                }
+                values = ordered;
+            }
+            let shape = self.shape_collection(CollectionKind::Sequence, element, values)?;
             self.retain(
                 std::mem::size_of::<(DeclarationKey, Value)>() * 4
                     + selected.cell.package.len()
@@ -302,23 +358,16 @@ impl Restore<'_, '_, '_> {
             )?;
             cells.insert(selected.cell.clone(), shape);
         }
-        Ok(Some(completed(filament_exact::form(
-            collection,
-            data,
-            self.budget.meter(),
-        ))?))
+        Ok(Some(formed))
     }
 
-    fn shape_sequence(
+    fn shape_collection(
         &mut self,
+        kind: filament_exact::CollectionKind,
         element: ValueType,
         values: Vec<Value>,
     ) -> Result<Value, ModelRestoreError> {
-        let ty = filament_exact::CollectionType::new(
-            filament_exact::CollectionKind::Sequence,
-            element,
-            None,
-        );
+        let ty = filament_exact::CollectionType::new(kind, element, None);
         filament_exact::from_admitted_with_funding(ty, values, &mut |request| {
             self.clock_shape_funding(request)
         })

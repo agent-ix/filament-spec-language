@@ -2,11 +2,11 @@
 //! Canonical projection of selected shapes at their original typed members.
 
 use super::{
-    project_clock_row, project_clock_shell, project_value, tagged, ArrayOrder, ClockPlaceStep,
-    CompositeShape, FieldValue, Placeholder, Scalar, StateField, StateObject, Typing, Value,
-    ValueSink,
+    project_clock_shell, project_value, tagged, ArrayOrder, ClockPlaceStep, CompositeShape,
+    FieldValue, Placeholder, Scalar, StateField, StateObject, Typing, Value, ValueSink,
 };
-use filament_exact::{CollectionKind, MapValue};
+use crate::simulation::model::clock_size::collection_kind;
+use filament_exact::MapValue;
 use ix_trace_rs::implements;
 
 pub(super) fn has_sized_records<S: ValueSink>(
@@ -41,9 +41,11 @@ pub(super) fn project_sized_records<S: ValueSink>(
             "a selected clock sequence holds no records",
         ));
     };
-    tagged(sink, "sequence", |sink| {
+    let (tag, order) = super::collection_order(records.collection_type().kind());
+    let unordered = !records.collection_type().kind().is_ordered();
+    tagged(sink, tag, |sink| {
         sink.name("elements")?;
-        sink.begin_array(ArrayOrder::Retained)?;
+        sink.begin_array(order)?;
         for (index, value) in records.elements().iter().enumerate() {
             sink.visit()?;
             let Value::Composite(record) = value else {
@@ -80,7 +82,7 @@ pub(super) fn project_sized_records<S: ValueSink>(
                         sink.name("value")?;
                         match &record.slots()[position] {
                             FieldValue::Present(value) => {
-                                project_value(sink, value, typing, placeholder, false)?
+                                project_value(sink, value, typing, placeholder, unordered)?
                             }
                             FieldValue::Absent | FieldValue::Null => sink.scalar(Scalar::Null)?,
                         }
@@ -89,7 +91,7 @@ pub(super) fn project_sized_records<S: ValueSink>(
                     }
                     for selected in typing.clock_sizes {
                         sink.visit()?;
-                        let [_, _, ClockPlaceStep::Field(member), ClockPlaceStep::Slot(_)] =
+                        let [_, _, ClockPlaceStep::Field(member), ClockPlaceStep::Slot(slot)] =
                             selected.field.path()
                         else {
                             continue;
@@ -116,7 +118,7 @@ pub(super) fn project_sized_records<S: ValueSink>(
                         sink.name("name")?;
                         sink.text(name)?;
                         sink.name("value")?;
-                        project_row(sink, row)?;
+                        project_row(sink, row, *slot)?;
                         sink.end_object()?;
                         break;
                     }
@@ -128,27 +130,43 @@ pub(super) fn project_sized_records<S: ValueSink>(
     })
 }
 
-fn project_row<S: ValueSink>(sink: &mut S, row: &Value) -> Result<(), S::Error> {
+fn project_row<S: ValueSink>(
+    sink: &mut S,
+    row: &Value,
+    shape: filament_checked::model::timed::ClockCollectionShape,
+) -> Result<(), S::Error> {
+    let (tag, order) = super::collection_order(collection_kind(shape));
     match row {
-        Value::Integer(count) => project_clock_row(sink, count),
-        Value::Collection(bits) if bits.collection_type().kind() == CollectionKind::Sequence => {
-            tagged(sink, "sequence", |sink| {
+        Value::Integer(count) => {
+            let Some(count) = count.to_u64() else {
+                return sink.scalar(Scalar::Unencodable("an invalid clock collection count"));
+            };
+            tagged(sink, tag, |sink| {
                 sink.name("elements")?;
                 sink.begin_array(ArrayOrder::Retained)?;
-                for bit in bits.elements() {
+                for _ in 0..count {
                     sink.visit()?;
-                    tagged(sink, "option", |sink| {
-                        sink.name("value")?;
-                        match bit {
-                            Value::Boolean(true) => project_clock_shell(sink),
-                            Value::Boolean(false) => sink.scalar(Scalar::Null),
-                            _ => sink.scalar(Scalar::Unencodable("an invalid clock occupancy bit")),
-                        }
-                    })?;
+                    project_clock_shell(sink)?;
                 }
                 sink.end_array()
             })
         }
+        Value::Collection(bits) => tagged(sink, tag, |sink| {
+            sink.name("elements")?;
+            sink.begin_array(order)?;
+            for bit in bits.elements() {
+                sink.visit()?;
+                tagged(sink, "option", |sink| {
+                    sink.name("value")?;
+                    match bit {
+                        Value::Boolean(true) => project_clock_shell(sink),
+                        Value::Boolean(false) => sink.scalar(Scalar::Null),
+                        _ => sink.scalar(Scalar::Unencodable("an invalid clock occupancy bit")),
+                    }
+                })?;
+            }
+            sink.end_array()
+        }),
         _ => sink.scalar(Scalar::Unencodable(
             "an invalid selected clock collection shape",
         )),

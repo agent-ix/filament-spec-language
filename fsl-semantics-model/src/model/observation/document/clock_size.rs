@@ -45,6 +45,13 @@ impl<'a> Capture<'a> {
         .then_some(self.member)
     }
 
+    pub(super) fn align(&mut self, original: &[usize]) {
+        self.elements = original
+            .iter()
+            .map(|index| self.elements[*index].clone())
+            .collect();
+    }
+
     #[implements("FR-106-AC-15", "FR-230-AC-67")]
     pub(super) fn record(
         &mut self,
@@ -92,6 +99,18 @@ impl<'a> Capture<'a> {
     }
 }
 
+/// Each completed record owns one occurrence. Sorting the collection moves
+/// that occurrence's backing with it, even when two bag members compare equal.
+pub(super) fn occurrence_index(value: &Value, input: &[Value]) -> Option<usize> {
+    let Value::Composite(record) = value else {
+        return None;
+    };
+    input.iter().position(|candidate| {
+        matches!(candidate, Value::Composite(original)
+        if std::ptr::eq(&**original, &**record))
+    })
+}
+
 #[implements("FR-106-AC-84", "FR-230-AC-67")]
 fn collection(
     form: RawForm<'_>,
@@ -116,6 +135,15 @@ fn collection(
         .and_then(|max| CardinalityBound::new(shape.min(), max).ok());
     let ty = CollectionType::new(kind, ValueType::Boolean, bound);
     let count = items.iter().len();
+    if shape.max().is_none() && filament_exact::length_amount(count) < shape.min() {
+        return Err(
+            admission_record(Code::CardinalityOutOfBound, "below-minimum")
+                .with("collection", super::collection_tag(kind))
+                .with("count", count.to_string())
+                .with("minimum", shape.min().to_string())
+                .at(path),
+        );
+    }
     if let Some(refusal) = bound_refusal(&ty, count) {
         return Err(refusal.at(path));
     }

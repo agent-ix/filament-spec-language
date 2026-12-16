@@ -6,7 +6,7 @@ use super::walk::stop;
 use super::{DeclarationKey, ModelCheckInput, ModelSystem, BROKEN};
 use crate::simulation::ExpansionStop;
 use filament_checked::model::timed::{CheckedClockField, ClockCollectionShape, ClockPlaceStep};
-use filament_exact::{NodeKey, Value};
+use filament_exact::{CollectionKind, NodeKey, Value};
 use fsl_semantics::model::object_environment::{
     ClockSizeObservation, ClockSizeShape, ClockSlotKey, ClockSlotObservation,
 };
@@ -15,6 +15,24 @@ use ix_trace_rs::implements;
 use std::sync::Arc;
 
 pub(super) const SHAPE_CELL_PACKAGE: &str = "\0clock-size";
+
+pub(super) fn collection_kind(shape: ClockCollectionShape) -> CollectionKind {
+    match (shape.ordered(), shape.unique()) {
+        (true, false) => CollectionKind::Sequence,
+        (true, true) => CollectionKind::OrderedSet,
+        (false, true) => CollectionKind::Set,
+        (false, false) => CollectionKind::Bag,
+    }
+}
+
+pub(super) fn collection_tag(kind: CollectionKind) -> &'static str {
+    match kind {
+        CollectionKind::Sequence => "sequence",
+        CollectionKind::Set => "set",
+        CollectionKind::Bag => "bag",
+        CollectionKind::OrderedSet => "ordered-set",
+    }
+}
 
 pub(super) struct SelectedPlace<'a> {
     pub(super) key: &'a NodeKey,
@@ -78,7 +96,7 @@ pub(super) fn selected_places<'a>(input: &ModelCheckInput<'a>) -> Vec<SelectedPl
 }
 
 impl ModelSystem<'_> {
-    #[implements("FR-230-AC-67", "FR-226-AC-13")]
+    #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
     pub(super) fn clock_size_observations(
         &self,
         state: &ModelState,
@@ -151,7 +169,7 @@ impl ModelSystem<'_> {
     }
 }
 
-#[implements("FR-230-AC-67", "FR-226-AC-13")]
+#[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
 fn observed(
     value: &Value,
     path: &[ClockPlaceStep],
@@ -348,6 +366,26 @@ impl ModelSystem<'_> {
 }
 
 impl ModelSystem<'_> {
+    #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13")]
+    pub(super) fn selected_clock_map<'a>(
+        &self,
+        field: &CheckedClockField,
+        object: &'a StateObject,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<Option<&'a filament_exact::MapValue>, ExpansionStop> {
+        for selected in &self.clock_size_places {
+            work(policy)?;
+            if std::ptr::eq(selected.field, field) && selected.needs_snapshot_map() {
+                return match object.fields.get(&selected.cell) {
+                    Some(Value::Map(map)) => Ok(Some(map)),
+                    None => Ok(None),
+                    _ => Err(stop(BROKEN)),
+                };
+            }
+        }
+        Ok(None)
+    }
+
     #[implements("FR-230-AC-67", "FR-230-AC-78")]
     pub(super) fn selected_record_clock_shape<'a>(
         &self,

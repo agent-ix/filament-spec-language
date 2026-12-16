@@ -267,6 +267,169 @@ fn nested_document() -> Vec<u8> {
     )
 }
 
+fn nested_shapes_document(inner: Json, outer: Option<Json>) -> Vec<u8> {
+    let mut document: Json = serde_json::from_slice(&nested_document()).unwrap();
+    let types = document["types"].as_array_mut().unwrap();
+    if let Some(outer) = outer {
+        let ts = types[1]["fields"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|field| field["name"] == "ts")
+            .unwrap();
+        ts["multiplicity"] = outer;
+    }
+    let timer = types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Timer"))
+        .unwrap();
+    let ys = timer["fields"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|field| field["name"] == "ys")
+        .unwrap();
+    ys["multiplicity"] = inner;
+    serde_json::to_vec(&document).unwrap()
+}
+
+#[test]
+#[trace("FR-106-AC-15", "FR-230-AC-67", "FSpec-FR-772-AC-4")]
+fn clock_size_selected_inner_lower_bound_without_maximum() {
+    let document =
+        nested_shapes_document(json!({"lower": 1, "ordered": true, "unique": false}), None);
+    let world = |count| {
+        world_holding(
+            document.clone(),
+            "",
+            &guards("size(self.ts[0].ys)", "size(self.ts) >= 1 and "),
+            json!({"t": timer(0, None), "ts": {"sequence": [timer(1, Some(count))]}}),
+        )
+    };
+    let empty = world(0);
+    let cancel = Cancel::new();
+    let refuse = |result| {
+        let Err(AdmissionFailure::Refused(record)) = result else {
+            panic!("the declared minimum rejects the original snapshot");
+        };
+        assert_eq!(
+            record.catalog,
+            CatalogCode::new("cardinality_out_of_bound", "below-minimum")
+        );
+        assert_eq!(record.fields.get("minimum").map(String::as_str), Some("1"));
+        assert_eq!(record.fields.get("count").map(String::as_str), Some("0"));
+        assert!(record.path.ends_with(&[
+            PathStep::Field("ts".into()),
+            PathStep::Index(0),
+            PathStep::Field("ys".into()),
+        ]));
+    };
+    refuse(ModelSystem::new_with_cancel(
+        model_request(&empty, &["c"], 1_000_000, METER),
+        &cancel,
+    ));
+    with_bare(&empty, |bare| {
+        let input = fsl_eval::simulation::model::PackageModelInput::of(
+            &bare,
+            &empty.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .unwrap();
+        refuse(ModelSystem::new_with_cancel(
+            ModelSimulationRequest {
+                input: input.input(),
+                ..model_request(&empty, &["c"], 1_000_000, METER)
+            },
+            &cancel,
+        ));
+    });
+    with_routes(&world(1), true, |system, budget, cancel| {
+        let timed = checked_subject(system);
+        let state = timed
+            .initial_with_budget(IdentityLimits::default(), budget, cancel)
+            .unwrap()
+            .remove(0);
+        let _ = exact_size_step(&timed, &state, 1, budget, cancel);
+        let key = model_key(system, state.discrete(), budget, cancel);
+        let restored = system
+            .restore_state_key_with_budget(&key, IdentityLimits::default(), budget, cancel)
+            .unwrap();
+        assert_eq!(model_key(system, &restored, budget, cancel), key);
+        let mut malformed: Json = serde_json::from_slice(&key).unwrap();
+        let inner = nested_key_fields(&mut malformed)[0]["fields"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|field| field["name"] == "ys")
+            .unwrap();
+        inner["value"]["elements"] = json!([]);
+        assert!(matches!(
+            system.restore_state_key_with_budget(
+                &canonical(&malformed),
+                IdentityLimits::default(),
+                budget,
+                cancel,
+            ),
+            Err(fsl_eval::simulation::model::ModelRestoreError::Malformed(_))
+        ));
+        key
+    });
+}
+
+#[test]
+#[trace("FR-120-AC-42", "FSpec-FR-181-AC-25", "FSpec-FR-772-AC-4")]
+fn clock_size_round_trips_kind_and_record_shape_association() {
+    let document = nested_shapes_document(
+        shape(Some(2), true, true),
+        Some(shape(Some(3), true, false)),
+    );
+    let row = |number, count| {
+        let mut row = timer(number, None);
+        row["record"]["fields"]["ys"] = json!({"ordered-set": vec![raw_clock(); count]});
+        row
+    };
+    let world = world_holding(
+        document,
+        "",
+        &guards("size(self.ts[0].ys)", "size(self.ts) >= 1 and "),
+        json!({"t": timer(0, None), "ts": {"sequence": [row(2, 1), row(1, 2)]}}),
+    );
+    with_routes(&world, true, |system, budget, cancel| {
+        let timed = checked_subject(system);
+        let state = timed
+            .initial_with_budget(IdentityLimits::default(), budget, cancel)
+            .unwrap()
+            .remove(0);
+        let _ = exact_size_step(&timed, &state, 1, budget, cancel);
+        let original = model_key(system, state.discrete(), budget, cancel);
+        let mut decoded: Json = serde_json::from_slice(&original).unwrap();
+        let rows = nested_key_fields(&mut decoded);
+        for (record, (number, count)) in rows.iter().zip([(2, 1), (1, 2)]) {
+            let members = record["fields"].as_array().unwrap();
+            let n = members.iter().find(|field| field["name"] == "n").unwrap();
+            let ys = members.iter().find(|field| field["name"] == "ys").unwrap();
+            assert_eq!(n["value"]["value"], number.to_string());
+            assert_eq!(ys["value"]["type"], "ordered-set");
+            assert_eq!(ys["value"]["elements"].as_array().unwrap().len(), count);
+        }
+        let restored = system
+            .restore_state_key_with_budget(&original, IdentityLimits::default(), budget, cancel)
+            .unwrap();
+        assert_eq!(model_key(system, &restored, budget, cancel), original);
+        assert_eq!(
+            timed.live_clocks(&restored),
+            timed.live_clocks(state.discrete())
+        );
+        let steps = timed
+            .guarded_steps_with_budget(&restored, IdentityLimits::default(), budget, cancel)
+            .unwrap()
+            .unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_operation(&steps[0], "tick");
+        original
+    });
+}
+
 fn key_fields(key: &mut Json) -> &mut Vec<Json> {
     key.pointer_mut("/semantic/entries/0/value/entries/0/value/fields")
         .and_then(Json::as_array_mut)
@@ -433,12 +596,21 @@ fn clock_size_missing_selected_record_shape_refuses_at_the_nested_member() {
     });
 }
 
-fn map_document() -> Vec<u8> {
+fn map_owner_document() -> Json {
     let mut document: Json = serde_json::from_slice(&rpc_document(true)).unwrap();
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field["name"] != "x");
+    document
+}
+
+fn map_document_with_key(native: &str) -> Vec<u8> {
+    let mut document = map_owner_document();
     let mut map = wire_type(
         &ident("ClockMap"),
         "unused",
-        json!({"keys": "ix://filament/native/Text", "values": CLOCK, "bound": {"lower": 0, "upper": 2}}),
+        json!({"keys": format!("ix://filament/native/{native}"), "values": CLOCK, "bound": {"lower": 0, "upper": 2}}),
     );
     map["kind"] = json!("map");
     document["types"].as_array_mut().unwrap().push(map);
@@ -448,8 +620,12 @@ fn map_document() -> Vec<u8> {
         .push(wire_field("keyed", &ident("ClockMap")));
     ungranted(
         document.to_string().into_bytes(),
-        &["phase", "inflight", "late", "x"],
+        &["phase", "inflight", "late"],
     )
+}
+
+fn map_document() -> Vec<u8> {
+    map_document_with_key("Text")
 }
 
 fn canonical(value: &Json) -> Vec<u8> {
@@ -474,7 +650,10 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
     // Seed the unchanged owner row from a real model key. The canonical
     // restoration API supplies the typed map to each route under its caller.
     let base = world_over(
-        ungranted(rpc_document(true), &["phase", "inflight", "late", "x"]),
+        ungranted(
+            map_owner_document().to_string().into_bytes(),
+            &["phase", "inflight", "late"],
+        ),
         "",
         &only(&[], ""),
     );
@@ -531,6 +710,35 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
                 .restore_state_key_with_budget(&key, IdentityLimits::default(), budget, cancel)
                 .expect("the model's native Text keys and Clock shells restore");
             assert_eq!(model_key(system, &state, budget, cancel), key);
+            assert_eq!(timed.live_clocks(&state), names.len() as u64);
+            assert_eq!(
+                timed
+                    .places()
+                    .iter()
+                    .filter(|place| timed.live(place, &state))
+                    .count(),
+                names.len()
+            );
+            if names.len() == 2 {
+                use std::num::NonZeroU64;
+                let model = system.input().timed_models[0].model();
+                let exact =
+                    TimedSystem::with_max_clocks(system, model, NonZeroU64::new(2).unwrap())
+                        .unwrap();
+                let exact_steps = exact
+                    .guarded_steps_with_budget(&state, IdentityLimits::default(), budget, cancel)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(exact_steps.len(), 1);
+                let short = TimedSystem::with_max_clocks(system, model, NonZeroU64::MIN).unwrap();
+                let refused = short
+                    .guarded_steps_with_budget(&state, IdentityLimits::default(), budget, cancel)
+                    .unwrap();
+                assert!(matches!(
+                    refused,
+                    Err(TimedStop::MaxClocks { max_clocks: 1 })
+                ));
+            }
             let steps = timed
                 .guarded_steps_with_budget(&state, IdentityLimits::default(), budget, cancel)
                 .expect("original caller admission")
@@ -572,6 +780,57 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
             );
         }
         readings
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-154-AC-48", "FSpec-FR-772-AC-4")]
+fn clock_size_restores_actual_bytes_map_keys_on_both_routes() {
+    let seed = world_over(
+        ungranted(
+            map_owner_document().to_string().into_bytes(),
+            &["phase", "inflight", "late"],
+        ),
+        "",
+        &only(&[], ""),
+    );
+    let held = system(&seed);
+    let mut budget = CallerBudget::new(&WorkScope::new(METER));
+    let cancel = Cancel::new();
+    let initial = TimedSystem::new(&held, "M")
+        .unwrap()
+        .initial_with_budget(IdentityLimits::default(), &mut budget, &cancel)
+        .unwrap()
+        .remove(0);
+    let mut key: Json =
+        serde_json::from_slice(&model_key(&held, initial.discrete(), &mut budget, &cancel))
+            .unwrap();
+    key_fields(&mut key).push(json!({"name": "keyed", "value": {
+        "type": "map", "entries": [
+            {"key": {"type": "bytes", "value": "0001"}, "value": clock_shell()},
+            {"key": {"type": "bytes", "value": "ff00"}, "value": clock_shell()}
+        ]
+    }}));
+    let bytes = canonical(&key);
+    let world = world_over(
+        map_document_with_key("Bytes"),
+        "",
+        &guards("size(self.keyed)", ""),
+    );
+    with_routes(&world, false, |system, budget, cancel| {
+        let restored = system
+            .restore_state_key_with_budget(&bytes, IdentityLimits::default(), budget, cancel)
+            .unwrap();
+        let timed = checked_subject(system);
+        assert_eq!(timed.live_clocks(&restored), 2);
+        assert_eq!(model_key(system, &restored, budget, cancel), bytes);
+        let steps = timed
+            .guarded_steps_with_budget(&restored, IdentityLimits::default(), budget, cancel)
+            .unwrap()
+            .unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_operation(&steps[0], "reply");
+        steps[0].transition().clone()
     });
 }
 
@@ -817,60 +1076,49 @@ fn clock_size_reads_the_frame_granted_successor_on_both_routes() {
 }
 
 #[test]
-#[trace("FR-226-AC-13", "FSpec-FR-772-AC-4")]
+#[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
 fn clock_size_spends_the_original_meter_at_the_shape_lookup() {
     use filament_exact::ChargeAdmission;
-    let world = world_holding(
-        ungranted(
-            cells_document(
-                vec![],
-                vec![("q", CLOCK.to_owned(), Some(shape(Some(2), true, false)))],
-                &[],
-                &[],
-            ),
-            &["phase", "inflight", "late", "x"],
-        ),
-        "",
-        &only(
-            &["work"],
-            "pre ReadSlots using v on M::Call::work { self.x <= 1 ms and size(self.q) = 1 }",
-        ),
-        json!({"t": timer(0, None)}),
-    );
+    use fsl_eval::simulation::{model::ModelKeyError, ExpansionLimit};
+
+    let world = dynamic_size_world(1, vec![timer(0, Some(0)), timer(1, Some(1))]);
     with_routes(&world, true, |system, budget, cancel| {
         let timed = checked_subject(system);
-        let initial = timed
+        let state = timed
             .initial_with_budget(IdentityLimits::default(), budget, cancel)
-            .unwrap();
-        let state = initial.iter().find(|state| {
-            matches!(field_of(state, "c", "q"), Value::Integer(count) if count.to_u64() == Some(1))
-        }).expect("an existing one-slot state");
-        let events = |limits, signal: &Cancel| {
+            .unwrap()
+            .remove(0);
+        let events = |limits, signal: &Cancel, budget: &mut CallerBudget| {
             system.cancel_plan_with(signal);
             system.share_evaluation_meter(limits);
             system
                 .evaluation_meter()
                 .enable_charge_capture(16_384, 32_768);
-            let result = timed.guarded_expansion(state.discrete());
-            let events = system
+            let result = timed.guarded_expansion_with_budget(
+                state.discrete(),
+                IdentityLimits::default(),
+                budget,
+                signal,
+            );
+            let charges = system
                 .evaluation_meter()
                 .take_charge_capture()
                 .unwrap()
                 .unwrap();
-            (result, events)
+            (result, charges)
         };
-        let (completed, charges) = events(METER, &Cancel::new());
-        assert_eq!(completed.unwrap().steps.len(), 1);
-        let before_lookup = charges
+        let (completed, charges) = events(METER, &Cancel::new(), budget);
+        assert_eq!(completed.unwrap().unwrap().steps.len(), 1);
+        let at_selection = charges
             .events()
             .iter()
-            .take_while(|event| event.point != ChargePoint::CollectionVisit);
-        let first = charges
-            .events()
+            .rposition(|event| event.point == ChargePoint::CollectionVisit)
+            .expect("the dynamic selector after the owner and place lookup");
+        assert!(charges.events()[..at_selection]
             .iter()
-            .position(|event| event.point == ChargePoint::CollectionVisit)
-            .expect("a metered clock shape lookup");
-        let work_units: u64 = before_lookup
+            .any(|event| event.point == ChargePoint::CollectionVisit));
+        let work_units = charges.events()[..at_selection]
+            .iter()
             .map(|event| event.work_units.to_u64().unwrap())
             .sum();
         let short = ScalarLimits {
@@ -879,21 +1127,27 @@ fn clock_size_spends_the_original_meter_at_the_shape_lookup() {
         };
         let counting = Cancel::new();
         let count = counting.count_charges();
-        let (limited, attempted) = events(short, &counting);
+        let (limited, attempted) = events(short, &counting, budget);
         let at_lookup = counting.charges();
         drop(count);
         assert!(
-            limited.is_err()
-                || limited
-                    .as_ref()
-                    .is_ok_and(|expansion| expansion.steps.is_empty())
+            matches!(limited, Ok(Err(TimedStop::Expansion(stop)))
+            if stop.limit == Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+                && stop.allocation_requested.is_none()),
+            "{limited:?}"
         );
         assert_eq!(
-            attempted.events()[first].point,
+            attempted.events()[at_selection].point,
             ChargePoint::CollectionVisit
         );
-        assert_eq!(attempted.events()[first].admission, ChargeAdmission::Denied);
-        assert_eq!(&attempted.events()[..first], &charges.events()[..first]);
+        assert_eq!(
+            attempted.events()[at_selection].admission,
+            ChargeAdmission::Denied
+        );
+        assert_eq!(
+            &attempted.events()[..at_selection],
+            &charges.events()[..at_selection]
+        );
 
         let holder = std::sync::Arc::new(std::sync::OnceLock::<Cancel>::new());
         let observer = std::sync::Arc::downgrade(&holder);
@@ -908,21 +1162,85 @@ fn clock_size_spends_the_original_meter_at_the_shape_lookup() {
         });
         assert!(holder.set(signal.clone()).is_ok());
         let _count = signal.count_charges();
-        let (interrupted, attempted) = events(METER, &signal);
+        let (interrupted, attempted) = events(METER, &signal, budget);
         assert!(
-            interrupted.is_err()
-                || interrupted
-                    .as_ref()
-                    .is_ok_and(|expansion| expansion.steps.is_empty())
+            matches!(
+                interrupted,
+                Err(ModelKeyError::Cancelled(
+                    filament_exact::CancelCause::Requested
+                ))
+            ),
+            "{interrupted:?}"
         );
         assert_eq!(
-            signal.tripped(),
-            Some(filament_exact::CancelCause::Requested)
-        );
-        assert_eq!(
-            attempted.events()[first].point,
+            attempted.events()[at_selection].point,
             ChargePoint::CollectionVisit
         );
-        assert_eq!(attempted.events()[first].admission, ChargeAdmission::Denied);
+        assert_eq!(
+            attempted.events()[at_selection].admission,
+            ChargeAdmission::Denied
+        );
+
+        let signal = Cancel::new();
+        let mut storage = CallerBudget::new(&WorkScope::new(METER));
+        let initial_bytes = storage.remaining_bytes;
+        let (successful, _) = events(METER, &signal, &mut storage);
+        assert_eq!(successful.unwrap().unwrap().steps.len(), 1);
+        let needed = initial_bytes - storage.remaining_bytes;
+        assert!(needed > 0);
+        let mut storage = CallerBudget::new(&WorkScope::new(METER));
+        storage.remaining_bytes = needed - 1;
+        let (denied, _) = events(METER, &signal, &mut storage);
+        assert!(matches!(denied, Err(ModelKeyError::Denied)), "{denied:?}");
     });
+}
+
+fn dynamic_size_world(phase: u64, records: Vec<Json>) -> World {
+    world_holding(
+        nested_document(),
+        "",
+        &only(
+            &["work"],
+            "pre ReadSlot using v on M::Call::work { size(self.ts[self.phase].ys) = 1 }",
+        ),
+        json!({
+            "phase": {"integer": phase.to_string()},
+            "t": timer(0, None), "ts": {"sequence": records},
+        }),
+    )
+}
+
+#[test]
+#[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+fn clock_size_reaches_an_absent_dynamic_outer_selection_on_both_routes() {
+    use fsl_eval::temporal::UndefinedCause;
+
+    for world in [
+        dynamic_size_world(0, vec![]),
+        dynamic_size_world(1, vec![timer(0, Some(1))]),
+    ] {
+        with_routes(&world, true, |system, budget, cancel| {
+            let timed = checked_subject(system);
+            let state = timed
+                .initial_with_budget(IdentityLimits::default(), budget, cancel)
+                .unwrap()
+                .remove(0);
+            let result = timed
+                .guarded_steps_with_budget(
+                    state.discrete(),
+                    IdentityLimits::default(),
+                    budget,
+                    cancel,
+                )
+                .unwrap();
+            let Err(TimedStop::Undecided(reading)) = result else {
+                panic!("the evaluated selector has no element: {result:?}");
+            };
+            assert_eq!(
+                reading.cause,
+                Some(UndefinedCause::Kernel(filament_exact::Undefined::NoElement))
+            );
+            assert_eq!(reading.object.as_ref().unwrap().object().as_str(), "c");
+        });
+    }
 }

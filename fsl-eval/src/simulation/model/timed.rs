@@ -1181,6 +1181,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 live = live.saturating_add(super::clock_size::held_clock_count(shape, policy)?);
                 continue;
             }
+            if let Some(map) = self.system.selected_clock_map(field, stored, policy)? {
+                for (_, occupancy) in map.entries() {
+                    visit(policy, 1)?;
+                    if !matches!(occupancy, filament_exact::Value::Boolean(true)) {
+                        return Err(stop(BROKEN));
+                    }
+                    live = live.saturating_add(1);
+                    if stop_at_excess && live > self.max_clocks.get() {
+                        break;
+                    }
+                }
+                continue;
+            }
             // The steps through the innermost collection: the clock below
             // it is no data component to read.
             let through = field
@@ -1834,6 +1847,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         };
         if let Some(shape) = self.system.selected_record_clock_shape(field, stored, policy)? {
             return super::clock_size::held_clock_at(shape, &place.slots, policy);
+        }
+        if let Some(map) = self.system.selected_clock_map(field, stored, policy)? {
+            let [coordinate] = place.slots.as_slice() else {
+                return Ok(false);
+            };
+            // A coordinate addresses a held typed entry. It never supplies
+            // the key of a Map or makes an absent key live.
+            visit(policy, 1)?;
+            return Ok(map.entries().get(*coordinate).is_some_and(|(_key, occupancy)| {
+                matches!(occupancy, filament_exact::Value::Boolean(true))
+            }));
         }
         // An `Option<Clock>` place is live while its presence bit is set
         // (FR-230 "Presence bit").
