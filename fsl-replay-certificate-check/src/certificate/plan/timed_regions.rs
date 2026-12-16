@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independently reconstruct the exact cells of a native dense plan word.
 
-use filament_exact::{Cancel, Integer, ObjectReference, Rational, Value};
+use filament_exact::{Cancel, Integer, ObjectReference, Rational, ReservationDenied, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::plan_zone::{JointClockZone};
 use fsl_eval::automaton::{
@@ -9,7 +9,7 @@ use fsl_eval::automaton::{
     policy_timed_initial, AutomatonError, PolicyStateError,
 };
 use fsl_eval::simulation::model::{
-    native_plan_regions, ModelSimState, ModelSystem, PlanRegionFailure, TimedSystem,
+    native_plan_regions, ModelKeyError, ModelSimState, ModelSystem, PlanRegionFailure, TimedSystem,
 };
 use crate::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
@@ -97,7 +97,7 @@ impl PlanZones<'_, '_> {
                         admission.integer(expected)?;
                         admission.work(expected.magnitude_bits().min(actual.magnitude_bits()).div_ceil(32).max(1))?;
                         Ok::<_, filament_exact::ReservationDenied>(actual == *expected)
-                    })?.map_err(PolicyStateError::from)?;
+                    })?.map_err(reservation_denied)?;
                     if !same {
                         return Ok(false);
                     }
@@ -155,7 +155,7 @@ impl PlanZones<'_, '_> {
             strict,
             |zone| {
                 fund_plan_matrix(self.system, |admission, _| admission.work(cells as u64))?
-                    .map_err(PolicyStateError::from)?;
+                    .map_err(reservation_denied)?;
                 self.copy_zone(zone)
             },
             shape,
@@ -211,7 +211,7 @@ impl PlanZones<'_, '_> {
                         admission.work(1)?;
                         admission.integer(next)
                     })?
-                    .map_err(PolicyStateError::from)
+                    .map_err(reservation_denied)
                 })?;
                 *scale = scale.mul(&two);
                 sum
@@ -243,7 +243,7 @@ impl JointClockZone for PlanZones<'_, '_> {
 
     fn visit(&mut self) -> Result<(), Self::Stop> {
         fund_plan_matrix(self.system, |admission, _| admission.work(1))?
-            .map_err(PolicyStateError::from)?;
+            .map_err(reservation_denied)?;
         Ok(())
     }
 
@@ -280,6 +280,11 @@ impl JointClockZone for PlanZones<'_, '_> {
     }
 }
 
+
+#[implements("FR-1012-AC-19", "FR-1051")]
+fn reservation_denied(ReservationDenied: ReservationDenied) -> PolicyStateError {
+    PolicyStateError::NativeKey(ModelKeyError::Denied)
+}
 
 fn capacity() -> PlanRegionFailure {
     PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Capacity {
