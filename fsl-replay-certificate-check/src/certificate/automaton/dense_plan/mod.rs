@@ -42,15 +42,20 @@ pub(in crate::certificate) fn bad_schedules(
         let reader = prepared.reader();
         let mut meter = system.evaluation_meter();
         native(&reader, reader.begin_position(state))?;
-        if matches!(prepared.clause().activation(), Activation::Each { guarded: true })
-            && !boolean(index, native(&reader, reader.activation(instance, state, &mut meter))?)?
-        {
+        if matches!(
+            prepared.clause().activation(),
+            Activation::Each { guarded: true }
+        ) && !boolean(
+            index,
+            native(&reader, reader.activation(instance, state, &mut meter))?,
+        )? {
             continue;
         }
         let values = if prepared.clause().captures().is_empty() {
             Vec::new()
         } else {
-            let (reading, values) = native(&reader, reader.capture_values(instance, state, &mut meter))?;
+            let (reading, values) =
+                native(&reader, reader.capture_values(instance, state, &mut meter))?;
             if let CaptureReading::Undefined { cause, .. } = reading {
                 return Err(RuleStop::TemporalOutcome(undefined(index as i128, cause)?));
             }
@@ -59,7 +64,8 @@ pub(in crate::certificate) fn bad_schedules(
         drop(meter);
         let letters = word(owner, &program, &reader, instance, states, index, &values)?;
         let initial = program.initial(owner)?;
-        let bad = product::violating_word(owner, &mut program, initial, &letters, schedules, &bound)?;
+        let bad =
+            product::violating_word(owner, &mut program, initial, &letters, schedules, &bound)?;
         owner.reserve(&mut result, bad.len())?;
         result.extend(bad);
     }
@@ -79,14 +85,20 @@ fn word(
 ) -> Result<Vec<Letter>, RuleStop> {
     let mut letters = Vec::new();
     owner.reserve(&mut letters, states.len())?;
-    let gate = program.each.then(|| Atom::new(program.atoms.len())).transpose()?;
+    let gate = program
+        .each
+        .then(|| Atom::new(program.atoms.len()))
+        .transpose()?;
     let mut meter = owner.system.evaluation_meter();
     for (index, &state) in states.iter().enumerate() {
         native(reader, reader.begin_position(state))?;
         let mut letter = Letter::default();
         for (bit, &atom) in program.atoms.iter().enumerate() {
             owner.visit()?;
-            let truth = native(reader, reader.atom_under(atom, instance, state, captures, &mut meter))?;
+            let truth = native(
+                reader,
+                reader.atom_under(atom, instance, state, captures, &mut meter),
+            )?;
             if boolean(index, truth)? {
                 letter = letter.with(Atom::new(bit)?);
             }

@@ -11,6 +11,8 @@
 //! undefined does not reach the goal and ranks no plan (FSpec FR-800, FR-802);
 //! one the meter denies stops the search `incomplete` (FSpec FR-801).
 
+mod dense_words;
+
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::timed::CheckedTimeSourceRef;
 use filament_semantic_value::declaration::TypeEnvironment;

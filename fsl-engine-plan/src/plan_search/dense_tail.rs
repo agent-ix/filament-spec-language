@@ -261,22 +261,23 @@ fn grid(owner: &mut PlanZones<'_, '_>, original: Dbm, max: &Integer) -> Result<V
     Ok(result)
 }
 
-fn native_guard(
+fn clock_guard(
     owner: &mut PlanZones<'_, '_>,
     zone: &mut Dbm,
     guard: &PlaceConstraint,
+    later: usize,
+    earlier: usize,
 ) -> Result<(), Stop> {
     let (_, _, value) = plan_clock_bound(owner.system, owner.scale, 0, 0, 0, guard.bound())?;
-    let clock = guard.place().checked_add(1).ok_or_else(broken)?;
     match guard.op() {
-        ClockOp::Less => limit(owner, zone, clock, 0, value, true),
-        ClockOp::LessOrEqual => limit(owner, zone, clock, 0, value, false),
+        ClockOp::Less => limit(owner, zone, later, earlier, value, true),
+        ClockOp::LessOrEqual => limit(owner, zone, later, earlier, value, false),
         ClockOp::Equal => {
-            limit(owner, zone, 0, clock, value.neg(), false)?;
-            limit(owner, zone, clock, 0, value, false)
+            limit(owner, zone, earlier, later, value.neg(), false)?;
+            limit(owner, zone, later, earlier, value, false)
         }
-        ClockOp::GreaterOrEqual => limit(owner, zone, 0, clock, value.neg(), false),
-        ClockOp::Greater => limit(owner, zone, 0, clock, value.neg(), true),
+        ClockOp::GreaterOrEqual => limit(owner, zone, earlier, later, value.neg(), false),
+        ClockOp::Greater => limit(owner, zone, earlier, later, value.neg(), true),
     }
 }
 
@@ -351,7 +352,8 @@ fn divergent_run(
             let mut held = owner.copy_zone(&after_delay)?;
             for guard in &transition.guard {
                 owner.visit()?;
-                native_guard(owner, &mut held, guard)?;
+                let clock = guard.place().checked_add(1).ok_or_else(broken)?;
+                clock_guard(owner, &mut held, guard, clock, 0)?;
             }
             if held.is_empty() {
                 continue;
@@ -485,4 +487,137 @@ pub(super) fn bad_prefixes(
         }
     }
     Ok(bad)
+}
+
+struct LivePrefix {
+    state: StateId,
+    resets: Vec<usize>,
+    schedules: Dbm,
+}
+
+/// Enter the producer automaton at each real model position in its authored
+/// order. Substitute original timestamp coordinates for its clock guards.
+pub(super) fn word_violations(
+    owner: &mut PlanZones<'_, '_>,
+    native: &mut TimedClaim,
+    letters: &[Letter],
+    schedules: &Dbm,
+    maximum: &Integer,
+) -> Result<Vec<Dbm>, Stop> {
+    if schedules.dim() != letters.len() || letters.len().checked_sub(1) != Some(owner.cut) {
+        return Err(broken());
+    }
+    let final_letter = *letters.last().ok_or_else(broken)?;
+    let mut resets = Vec::new();
+    owner.reserve(&mut resets, native.clock_count())?;
+    resets.resize(native.clock_count(), 0);
+    let initial = LivePrefix {
+        state: native.initial()?,
+        resets,
+        schedules: owner.copy_zone(schedules)?,
+    };
+    let mut frontier = Vec::new();
+    owner.reserve(&mut frontier, 1)?;
+    frontier.push(initial);
+    for (position, &letter) in letters.iter().enumerate() {
+        let mut next = Vec::new();
+        for prefix in frontier {
+            owner.visit()?;
+            for edge in native.successors(prefix.state, letter)? {
+                let mut piece = owner.copy_zone(&prefix.schedules)?;
+                for guard in &edge.guard {
+                    owner.visit()?;
+                    let reset = prefix
+                        .resets
+                        .get(guard.place())
+                        .copied()
+                        .ok_or_else(broken)?;
+                    clock_guard(owner, &mut piece, guard, position, reset)?;
+                }
+                if piece.is_empty() {
+                    continue;
+                }
+                let mut resets = Vec::new();
+                owner.reserve(&mut resets, prefix.resets.len())?;
+                resets.extend_from_slice(&prefix.resets);
+                for clock in edge.resets {
+                    *resets.get_mut(clock).ok_or_else(broken)? = position;
+                }
+                owner.reserve(&mut next, 1)?;
+                next.push(LivePrefix {
+                    state: edge.target,
+                    resets,
+                    schedules: piece,
+                });
+            }
+        }
+        frontier = next;
+    }
+    let mut result = Vec::new();
+    for prefix in frontier {
+        let pieces = bad_prefixes(
+            owner,
+            native,
+            final_letter,
+            prefix.state,
+            &prefix.resets,
+            &prefix.schedules,
+            maximum,
+        )?;
+        owner.reserve(&mut result, pieces.len())?;
+        result.extend(pieces);
+    }
+    Ok(result)
+}
+
+/// Subtract a union of violating prefix cells from one undecided producer
+/// cell. Return the matching parts as they are removed so all labels are
+/// disjoint even when several counterexamples share schedules.
+pub(super) fn partition(
+    owner: &mut PlanZones<'_, '_>,
+    mut undecided: Vec<Dbm>,
+    violations: &[Dbm],
+    rejected: &mut Vec<Dbm>,
+) -> Result<Vec<Dbm>, Stop> {
+    for violation in violations {
+        let mut pending = Vec::new();
+        for cell in undecided {
+            let mut matching = cell;
+            for left in 0..violation.dim() {
+                for right in 0..violation.dim() {
+                    owner.visit()?;
+                    if matching.is_empty() {
+                        break;
+                    }
+                    let constraint = violation.bound(left, right).map_err(|_| broken())?;
+                    if let Bound::Finite { strict, .. } = constraint {
+                        let mut outside = owner.copy_zone(&matching)?;
+                        let negation = owner.copy_bound(constraint)?;
+                        let Bound::Finite {
+                            value: negation, ..
+                        } = negation
+                        else {
+                            return Err(broken());
+                        };
+                        let opposite = Bound::Finite {
+                            value: -negation,
+                            strict: !strict,
+                        };
+                        narrow(owner, &mut outside, right, left, &opposite)?;
+                        if !outside.is_empty() {
+                            owner.reserve(&mut pending, 1)?;
+                            pending.push(outside);
+                        }
+                        narrow(owner, &mut matching, left, right, constraint)?;
+                    }
+                }
+            }
+            if !matching.is_empty() {
+                owner.reserve(rejected, 1)?;
+                rejected.push(matching);
+            }
+        }
+        undecided = pending;
+    }
+    Ok(undecided)
 }

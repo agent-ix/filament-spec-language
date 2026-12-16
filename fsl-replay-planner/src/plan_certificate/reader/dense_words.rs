@@ -7,7 +7,9 @@ use fsl_eval::automaton::{
     grow_policy_storage, Atom, AutomatonError, Letter, PolicyStateError, TimedClaim,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, ModelSystem, PreparedClauseLetters};
+use fsl_eval::simulation::model::{
+    ClauseLetters, ModelSimState, ModelSystem, PreparedClauseLetters,
+};
 use fsl_eval::temporal::{
     AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, UndefinedCause,
     UndefinedEvaluation,
@@ -47,7 +49,6 @@ where
     let mut activations = Vec::new();
     grow_policy_storage(&mut activations, states.len(), meter)?;
     for (index, state) in states.clone().enumerate() {
-            original_letter::<_, E>(&letters, letters.begin_position(state))?;
         original_letter::<_, E>(&letters, letters.begin_position(state))?;
         let position = TemporalPosition::new(index as u64);
         let active = match clause.activation() {
@@ -157,4 +158,103 @@ fn native_boolean(
 
 fn undefined(at: TemporalPosition, cause: UndefinedCause) -> TemporalOutcome {
     TemporalOutcome::Undefined(UndefinedEvaluation { at, cause })
+}
+
+use filament_checked::model::temporal::{CheckedInterval, FormulaNode, TemporalProfile};
+
+use super::{CheckedPlanReader, PlanRules, RuleStop};
+
+impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
+    /// Original dense policy endpoints for the producer's exact time scale.
+    pub fn dense_policy_bounds(&self) -> impl Iterator<Item = &filament_exact::Rational> {
+        self.policies.iter().flat_map(|policy| {
+            policy
+                .clause()
+                .formula()
+                .nodes()
+                .iter()
+                .filter_map(|node| {
+                    let interval = match node {
+                        FormulaNode::Unary { interval, .. }
+                        | FormulaNode::Binary { interval, .. } => interval,
+                        _ => return None,
+                    };
+                    match interval {
+                        Some(CheckedInterval::Timed(interval)) => Some(interval),
+                        _ => None,
+                    }
+                })
+                .flat_map(|interval| std::iter::once(interval.lower()).chain(interval.upper()))
+        })
+    }
+
+    /// Whether a selected policy uses the producer's dense product.
+    pub fn is_dense_policy(&self, policy: usize) -> bool {
+        self.dense_timed_system().is_some()
+            && self
+                .policies
+                .get(policy)
+                .is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
+    }
+
+    /// Read the original count of the ordered instances.
+    ///
+    /// # Errors
+    /// Original instance preparation or policy binding failure.
+    pub fn dense_policy_instances(&mut self, policy: usize) -> Result<usize, RuleStop> {
+        if self.policy_instances.is_none() {
+            let _ = self.has_empty_policy_instance()?;
+        }
+        self.policy_instances
+            .as_ref()
+            .and_then(|instances| instances.get(policy))
+            .and_then(Option::as_ref)
+            .map(Vec::len)
+            .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))
+    }
+
+    /// Read producer automata and native letters for the next original instance.
+    ///
+    /// # Errors
+    /// Original clause preparation, capture, atom, or automaton refusal.
+    pub fn dense_policy_words(
+        &mut self,
+        policy: usize,
+        instance: usize,
+        states: &[&ModelSimState],
+        maximum: u64,
+    ) -> Result<Vec<(TimedClaim, Vec<Letter>)>, RuleStop> {
+        if !self.is_dense_policy(policy) {
+            return Err(self.policy_stop(PolicyStateError::Invalid));
+        }
+        let cached = self
+            .policy_instances
+            .take()
+            .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
+        let result = (|| {
+            let instance = cached
+                .get(policy)
+                .and_then(Option::as_ref)
+                .and_then(|instances| instances.get(instance))
+                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
+            let node = self
+                .policies
+                .get(policy)
+                .copied()
+                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
+            let letters = self.prepared_policy_letters(policy, node)?;
+            let result = timed_plan_negation_words(
+                self.system,
+                &letters,
+                instance,
+                states.iter().copied(),
+                maximum,
+                &mut self.system.evaluation_meter(),
+            );
+            self.policy_letters[policy] = Some(letters);
+            result
+        })();
+        self.policy_instances = Some(cached);
+        result
+    }
 }
