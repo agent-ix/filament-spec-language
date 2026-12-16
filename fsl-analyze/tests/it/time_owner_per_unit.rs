@@ -131,13 +131,15 @@ fn time_owner_uses_the_declaring_units_package_for_a_repeated_alias() {
 #[test]
 fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_alias() {
     use fsl_analyze::analyze::document::{
-        resolve_items, settle_run, AnalyzeRun, ItemKindSelection, ItemSelection, SubjectSelection,
-        TemporalSelection,
+        resolve_items, settle_package_run, settle_run, AnalyzeRun, ItemKindSelection,
+        ItemSelection, PackageRun, SubjectSelection, TemporalSelection,
     };
     use fsl_analyze::analyze::{
         AnalyzeLimits, DeadlineSupply, Engines, SourceProvision, SubjectBinding,
     };
     use fsl_eval::simulation::model::{ModelCheckInput, PopulationUniverse};
+    use fsl_package::{AnalysisEmission, BarePackage, BareSupply};
+    use fsl_replay::HandoffSupply;
     use fsl_replay::spine::{
         admit_parsed_unit_list, check_units, parse, select_units, DependencyInput, ParseRequest,
         SpineLimits, UnitCheckOptions,
@@ -191,6 +193,11 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             10,
         ),
     ] {
+        let selected = selected.replacen(
+            timed_world::DENSE,
+            "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n",
+            1,
+        );
         let cancel = Cancel::new();
         let syntax = fsl_cst::SyntaxLimits::default();
         let parsed = [("sibling", sibling.as_bytes()), ("selected", selected.as_bytes())]
@@ -299,5 +306,53 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             assert_eq!(item["counterexample"]["kind"], "time-lock", "{item}");
             assert_eq!(item["replay"]["reproduced"], true, "{item}");
         }
+        let provided = fsl_package::provide_package(package, &[], limits.subject.emit, &cancel)
+            .expect("the original source compiler provides its package");
+        let AnalysisEmission::Complete(emission) = provided.emission else {
+            panic!("the two timed roots must be emitted");
+        };
+        let bytes = emission.package().bytes();
+        let admitted = fsl_package::admit_checked_package(bytes, &packages, limits.read)
+            .expect("strict reader admits both timed roots");
+        let mut budget = limits.read.native_join_budget();
+        let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+            .expect("original identity witnesses");
+        let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+            .expect("original equality witnesses");
+        let bare = BarePackage::new(&admitted)
+            .with_supply(
+                BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut budget,
+            )
+            .expect("original admitted witnesses join");
+        let by_package = settle_package_run(
+            PackageRun {
+                package: &bare,
+                package_bytes: bytes,
+                supply: HandoffSupply {
+                    dependencies: &[],
+                    identities: &identities.to_bytes(&admitted).expect("identity bytes"),
+                    equality: Some(&equality.to_bytes(&admitted).expect("equality bytes")),
+                    definition_catalog: &Default::default(),
+                },
+                subject: SubjectSelection::default(),
+                binding: binding.clone(),
+                items: Some(&selections),
+                engines: &engines,
+                limits,
+                budget,
+                certification: Default::default(),
+                invocation: None,
+                source_observation: None,
+            },
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+        )
+        .expect("the named package item settles from its bytes and witnesses");
+        assert_eq!(by_package.exit_code, exit, "{}", by_package.document);
+        assert_eq!(by_package.items, settled.items);
     }
 }

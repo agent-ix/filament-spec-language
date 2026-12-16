@@ -1572,8 +1572,7 @@ fn two_units_timing_two_packages_under_one_alias_emit_their_own_clock_places() {
 
 /// FR-480-AC-22 (QSL-1638), FR-322 "Timed-model nodes": AC-22's two units
 /// each time `Config` bound to a different package, and the package emits.
-/// Each package's timed model is its own node, so the two roots named
-/// `Config::Timed` are two nodes with their own clock places.
+/// Each package's timed model has its own name and clock places.
 #[trace("FR-480-AC-22")]
 #[test]
 fn two_packages_timed_under_one_alias_emit_two_timed_roots() {
@@ -1599,12 +1598,19 @@ fn two_packages_timed_under_one_alias_emit_two_timed_roots() {
     assert_eq!(places, [1, 2], "two timed roots, one per package");
 }
 
-fn two_packages_timed_under_one_alias() -> fsl_semantics::check::SourceCheckedGraph {
-    const OTHER: &str = "example/other-config-version";
+const OTHER: &str = "example/other-config-version";
+
+fn two_packages_timed_documents() -> [Vec<u8>; 2] {
     let first = clocked_document();
     let second = String::from_utf8(clocked_document_with(false))
         .expect("the document is UTF-8")
-        .replace("example/config-version", OTHER);
+        .replace("example/config-version", OTHER)
+        .into_bytes();
+    [first, second]
+}
+
+fn two_packages_timed_under_one_alias() -> fsl_semantics::check::SourceCheckedGraph {
+    let [first, second] = two_packages_timed_documents();
     let a = clocked_unit("unit s : Time = rational(1000, 1) * ms;\n");
     let b = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n\
@@ -1613,7 +1619,7 @@ fn two_packages_timed_under_one_alias() -> fsl_semantics::check::SourceCheckedGr
         + &format!("model Config = {OTHER:?};\ntime Config dense unit s;\n");
     assemble_units_with_models(
         &[("a", &a), ("b", &b)],
-        &[first.as_slice(), second.as_bytes()],
+        &[first.as_slice(), second.as_slice()],
     )
     .expect("the units assemble")
     .check(
@@ -1631,11 +1637,72 @@ fn shared_alias_preserves_checked_owner_bytes() {
         include!("checked_owner_bytes/shared_alias.rs");
     }
     let graph = two_packages_timed_under_one_alias();
-    for (index, expected_ordinal) in [0, 1].into_iter().enumerate() {
+    for (index, source) in graph.time_sources().iter().enumerate() {
         let key = graph.time_source_root_key(index).unwrap().unwrap();
-        assert_eq!(key.ordinal(), expected_ordinal);
+        assert_eq!(key.ordinal(), 0);
+        assert_eq!(
+            key.path(),
+            [
+                filament_exact::PathSegment::Text(
+                    fsl_foundation::identifier_mangling::module_name(source.model_node.package()),
+                ),
+                filament_exact::PathSegment::Text("Timed".to_owned()),
+            ]
+        );
     }
     super::emission::assert_checked_owner_bytes(&CheckedPackage::link(graph), old::BYTES);
+}
+
+#[test]
+fn the_strict_reader_still_refuses_two_timed_roots_with_the_same_declared_name() {
+    let graph = two_packages_timed_under_one_alias();
+    let package = CheckedPackage::link(graph);
+    let emission = emit_checked(&package).expect("both timed models emit");
+    let mut wire = wire(&emission);
+    let mut evidence = read_evidence(&emission);
+    for document in two_packages_timed_documents() {
+        evidence
+            .insert_domain_package_document(package_identity(&document), document)
+            .expect("the distinct selected domain packages");
+    }
+    read_checked_package_v2(
+        emission.package().bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .expect("the owner-named package admits");
+    let roots: Vec<_> = nodes(&wire)
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node["semantic_form"] == "timed_model")
+        .map(|(index, node)| (index, node["node_id"].clone()))
+        .collect();
+    let [(_, first), (second_index, second)] = roots.as_slice() else {
+        panic!("two timed roots");
+    };
+    let mut duplicate = first.clone();
+    duplicate["ordinal"] = json!(1);
+    wire["semantic_graph"]["nodes"][*second_index]["declaration"]["qualified_name"] =
+        duplicate["path"].clone();
+    let wire = serde_json::to_string(&wire).expect("the structural fixture serializes");
+    let wire = wire.replace(
+        &serde_json::to_string(second).unwrap(),
+        &serde_json::to_string(&duplicate).unwrap(),
+    );
+    let wire: Value = serde_json::from_str(&wire).expect("the replaced references decode");
+    let result = filament_contract_model::read_checked_package(
+        &wire_bytes(&wire).expect("canonical duplicate fixture bytes"),
+        V2ReadLimits::fixture().for_ir(),
+        &evidence,
+    );
+    let filament_contract_model::CheckedPackageDispatchResult::Refused(failure) = result else {
+        panic!("the repeated declaration name remains ambiguous");
+    };
+    assert_eq!(
+        failure.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::AmbiguousName)
+    );
 }
 
 /// FR-230-AC-60 (TC-1334), FSpec FR-322 "Population references": a time

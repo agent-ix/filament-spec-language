@@ -92,7 +92,7 @@ fn public_timed_root_rejects_a_changed_declaration_under_the_admitted_id() {
             .iter()
             .map(|part| part.as_ref())
             .collect::<Vec<_>>(),
-        ["Config", "Timed"]
+        ["M_example_u2F_config_u2D_version", "Timed"]
     );
     declaration.qualified_name[0] = "Other".into();
     assert_eq!(root.metadata.node_id, admitted_id);
@@ -103,6 +103,43 @@ fn public_timed_root_rejects_a_changed_declaration_under_the_admitted_id() {
         }
         Ok(_) => panic!("a changed declaration under an admitted root ID must be refused"),
     }
+}
+
+#[test]
+fn changing_only_the_source_alias_preserves_the_timed_package_bytes() {
+    let document = super::clock_places::clocked_document_with(false);
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let unit = super::clock_places::clocked_unit("");
+    let renamed = unit
+        .replace("model Config ", "model Sensor ")
+        .replace("Config::", "Sensor::")
+        .replace("time Config ", "time Sensor ");
+    let emit = |source: &str, alias: &str| {
+        let graph = assemble_with_models(source.as_bytes(), &packages)
+            .expect("the source assembles")
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .expect("the timed source checks");
+        let [timed] = graph.time_sources() else {
+            panic!("one timed model");
+        };
+        assert_eq!(timed.model, alias);
+        emit_checked(&CheckedPackage::link(graph)).expect("the package emits")
+    };
+    let renamed = emit(&renamed, "Sensor");
+    let original = emit(&unit, "Config");
+    assert_eq!(renamed.package().bytes(), original.package().bytes());
+    let wire = wire(&original);
+    let root = nodes(&wire)
+        .iter()
+        .find(|node| node["semantic_form"] == "timed_model")
+        .expect("the timed root is emitted");
+    let expected = json!(["M_example_u2F_config_u2D_version", "Timed"]);
+    assert_eq!(root["declaration"]["qualified_name"], expected);
+    assert_eq!(root["node_id"]["path"], expected);
 }
 
 #[trace("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120")]

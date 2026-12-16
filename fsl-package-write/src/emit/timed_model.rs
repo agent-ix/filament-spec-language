@@ -22,8 +22,7 @@ pub(crate) fn from_checked_time_source(
     owner: CheckedNodeOwner,
     text_type: CheckedNodeId,
     rational_type: CheckedNodeId,
-    source_alias: &str,
-) -> Option<TimedModelNodes> {
+) -> Result<TimedModelNodes, EmitRefusal> {
     let model = checked_id(&source.model_node);
     let source_metadata = TimedNodeMetadata {
         node_id: source_id.clone(),
@@ -45,7 +44,9 @@ pub(crate) fn from_checked_time_source(
         filament_checked::model::temporal::TimeSourceKind::Tick { period, .. } => (
             CheckedTimeSourceKind::Tick,
             Some(model.clone()),
-            Some(checked_id(source.tick_operation_anchor.as_ref()?)),
+            Some(checked_id(source.tick_operation_anchor.as_ref().ok_or(
+                EmitRefusal::TimedModelWriterInvariant("checked tick source has no operation anchor"),
+            )?)),
             Some(format!("{}/{}", period.numerator(), period.denominator())),
             Some(rational_type),
         ),
@@ -70,14 +71,17 @@ pub(crate) fn from_checked_time_source(
         }],
         recursion_group: None,
         declaration: Some(CheckedDeclaration {
-            qualified_name: fsl_semantics::value::node_path::timed_root_name(source_alias)
-                .into_iter()
-                .map(Into::into)
-                .collect(),
+            qualified_name: fsl_semantics::value::node_path::timed_root_name(
+                source.model_node.package(),
+            )
+            .map_err(encoding)?
+            .into_iter()
+            .map(Into::into)
+            .collect(),
         }),
         owner: Some(owner),
     };
-    Some(TimedModelNodes {
+    Ok(TimedModelNodes {
         metadata: root_metadata,
         model: model.clone(),
         time_dimension: checked_id(&source.time_dimension),

@@ -258,11 +258,20 @@ pub fn clock_place_path() -> Result<NodePath, InvalidNodeKey> {
     declared_path(["timed_model".to_owned(), "clock_place".to_owned()])
 }
 
-/// The qualified name of a timed model's root declaration: its source alias
-/// and `Timed` (FSL FR-850, FR-940).
-#[must_use]
-pub fn timed_root_name(source_alias: &str) -> [String; 2] {
-    [source_alias.to_owned(), "Timed".to_owned()]
+/// A timed model's root name uses the domain package's FR-814 module name
+/// followed by `Timed` (FSL FR-850, FR-940).
+///
+/// # Errors
+///
+/// [`InvalidNodeKey::Allocation`] if the name cannot be allocated.
+pub fn timed_root_name(model_owner: &str) -> Result<[String; 2], InvalidNodeKey> {
+    let module = fsl_foundation::identifier_mangling::try_module_name(model_owner)?;
+    let mut timed = String::new();
+    timed
+        .try_reserve_exact("Timed".len())
+        .map_err(|_| InvalidNodeKey::Allocation { requested: "Timed".len() })?;
+    timed.push_str("Timed");
+    Ok([module, timed])
 }
 
 /// The path of a timed model's root node.
@@ -270,8 +279,8 @@ pub fn timed_root_name(source_alias: &str) -> [String; 2] {
 /// # Errors
 ///
 /// [`InvalidNodeKey::Allocation`] when the storage cannot be reserved.
-pub fn timed_root_path(source_alias: &str) -> Result<NodePath, InvalidNodeKey> {
-    declared_path(timed_root_name(source_alias))
+pub fn timed_root_path(model_owner: &str) -> Result<NodePath, InvalidNodeKey> {
+    declared_path(timed_root_name(model_owner)?)
 }
 
 /// The path of the member `member` of the union declared at `declaration`
