@@ -2174,9 +2174,9 @@ impl RecordingHeaderStorage {
 
     /// Fill an original non-proof terminal from pre-reserved header storage.
     #[implements("FR-621-AC-42")]
-    fn into_original_partial(
+    fn into_original_partial<A>(
         self,
-        record: &TerminalRecord,
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         original: recording_accounting::RecordedRecordingAccounting,
         row: SharedRecordingOutput,
     ) -> Option<OutcomeItem> {
@@ -2627,9 +2627,9 @@ impl RecordingFailureStorage {
     /// Retain a matching original partial terminal and its accounting result.
     /// Returns `false` if the prepared item cannot accept the record.
     #[implements("FR-621-AC-42")]
-    pub fn retain_original_partial_record(
+    pub fn retain_original_partial_record<A>(
         &mut self,
-        record: &TerminalRecord,
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         original: recording_accounting::RecordedRecordingAccounting,
     ) -> bool {
         let Some(at) = self

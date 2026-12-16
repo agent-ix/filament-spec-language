@@ -374,11 +374,36 @@ fn native_stream_capture_preserves_first_denial_and_the_previously_admitted_stat
         let admitted = session
             .take_native_completion()
             .expect("funded genuine admitted capture");
-        let (terminal, _) = settle_recording_native(admitted, None);
+        let (mut terminal, _) = settle_recording_native(admitted, None);
         assert!(!matches!(
             terminal.as_ref().unwrap().value(),
             TerminalValue::Refuted
         ));
+        let native = terminal.as_mut().unwrap();
+        let observation_owner = (Arc::clone(&original), input.reference_budget().unwrap().1);
+        let prepared = fsl_replay_base::proof_result::RecordingObservationStorage::prepare(
+            &observation_owner,
+            &cancel,
+            native.backend().map(BackendId::as_str),
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::AdapterRow(0),
+                form: "recording_result_observation",
+            },
+        )
+        .unwrap();
+        let observed: fsl_replay_base::proof_result::TerminalRecord = native
+            .clone_recording_observation(prepared)
+            .expect("the original owner funds an observation without cloning native standing");
+        assert!(
+            std::ptr::eq(native.value(), observed.value()),
+            "the original value owner stays shared"
+        );
+        assert_eq!(native.backend(), observed.backend());
+        assert_eq!(
+            std::mem::size_of::<TerminalRecord>(),
+            std::mem::size_of::<fsl_replay_base::proof_result::TerminalRecord>(),
+            "authority erasure does not alter the already-funded record footprint"
+        );
         let before = serde_json::to_value(session.assessment()).unwrap();
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::AdapterRow(0),

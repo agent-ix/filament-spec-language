@@ -493,7 +493,10 @@ impl<'a> AnalyzeSelection<'a> {
         &self,
         record: &mut fsl_replay::TerminalRecord,
         prepared: fsl_replay::outcome::RecordingObservationStorage,
-    ) -> Result<fsl_replay::TerminalRecord, fsl_replay::NativeProtocolPrefixRefusal> {
+    ) -> Result<
+        fsl_replay_base::proof_result::TerminalRecord,
+        fsl_replay::NativeProtocolPrefixRefusal,
+    > {
         record.clone_recording_observation(prepared)
     }
 

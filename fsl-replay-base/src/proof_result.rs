@@ -3372,7 +3372,7 @@ impl<A> TerminalStorage<A> {
     pub fn clone_recording_observation(
         &mut self,
         prepared: RecordingObservationStorage,
-    ) -> Result<Self, NativeProtocolPrefixRefusal> {
+    ) -> Result<TerminalRecord, NativeProtocolPrefixRefusal> {
         use NativeProtocolPrefixRefusal as P;
         let proof_box =
             match &self.value {
@@ -3451,7 +3451,7 @@ impl<A> TerminalStorage<A> {
             self.value = TerminalValue::Shared(std::sync::Arc::clone(&shared));
             TerminalValue::Shared(shared)
         };
-        Ok(Self {
+        Ok(TerminalStorage {
             authority: std::marker::PhantomData,
             request_index: self.request_index,
             backend,

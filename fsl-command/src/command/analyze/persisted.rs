@@ -149,7 +149,7 @@ struct OriginalAnalyzeCompletion {
         fsl_foundation::RequestIndex,
         fsl_replay::outcome::RecordingObservationStorage,
     )>,
-    observation_records: Vec<TerminalRecord>,
+    observation_records: Vec<fsl_replay_base::proof_result::TerminalRecord>,
     recording_settlements: Vec<fsl_analyze::analyze::RecordingSettlement>,
     records: Vec<TerminalRecord>,
     origins: Vec<Option<ProviderOrigin>>,
@@ -189,7 +189,7 @@ type PreparedObservations = (
         fsl_foundation::RequestIndex,
         fsl_replay::outcome::RecordingObservationStorage,
     )>,
-    Vec<TerminalRecord>,
+    Vec<fsl_replay_base::proof_result::TerminalRecord>,
 );
 
 /// The original computation and funded item storage, private to command.
@@ -331,7 +331,6 @@ impl<'a> AnalyzeCompute<'a> {
             }
         }
         let records = std::mem::take(&mut owner.records);
-        owner.records = std::mem::take(&mut owner.observation_records);
         let origins = std::mem::take(&mut owner.origins);
         let category = owner.category;
         let contains_wall_time = owner.contains_wall_time;
@@ -517,7 +516,9 @@ impl<'a> AnalyzeCompute<'a> {
                 ))
             })?;
         let record_bytes = count
-            .checked_mul(std::mem::size_of::<TerminalRecord>())
+            .checked_mul(std::mem::size_of::<
+                fsl_replay_base::proof_result::TerminalRecord,
+            >())
             .ok_or_else(|| {
                 AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
@@ -773,8 +774,8 @@ struct ReadItem {
 /// Finalize from actual retained engine owners before exposing a command failure.
 /// The caller prepared `storage` before executing the original computation.
 #[implements("FR-621-AC-42")]
-fn retain_recording_failure_items(
-    records: &[TerminalRecord],
+fn retain_recording_failure_items<A>(
+    records: &[fsl_replay_base::proof_result::TerminalStorage<A>],
     settlements: &[fsl_analyze::analyze::RecordingSettlement],
     error: &AnalyzeReadError,
     mut storage: fsl_replay::outcome::RecordingFailureStorage,
@@ -828,12 +829,21 @@ fn retain_bound_recording_read_error(
         .borrow_mut()
         .take()
         .expect("one original acquisition owns its prepared failure storage");
-    let items = retain_recording_failure_items(
-        &owner.records,
-        &owner.recording_settlements,
-        &error,
-        storage,
-    )
+    let items = if owner.records.is_empty() {
+        retain_recording_failure_items(
+            &owner.observation_records,
+            &owner.recording_settlements,
+            &error,
+            storage,
+        )
+    } else {
+        retain_recording_failure_items(
+            &owner.records,
+            &owner.recording_settlements,
+            &error,
+            storage,
+        )
+    }
     .ok();
     Box::new(RunError {
         operation: fsl_replay::Operation::Analyze,

@@ -73,6 +73,28 @@ pub use settling::hybrid_plugin_proof_record;
 ///
 /// Raw observations have a different, non-promotable owner.
 ///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::RecordingObservationStorage;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn promote(record: &mut TerminalRecord, prepared: RecordingObservationStorage) {
+///     let _: TerminalRecord = record.clone_recording_observation(prepared).unwrap();
+/// }
+/// ```
+///
+/// ```
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::RecordingObservationStorage;
+/// use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observe(record: &mut TerminalRecord, prepared: RecordingObservationStorage)
+///     -> Result<fsl_replay_base::proof_result::TerminalRecord, NativeProtocolPrefixRefusal> {
+///     record.clone_recording_observation(prepared)
+/// }
+/// ```
+///
 /// Direct and shared raw refutations are refused by the provider's
 /// nonrefuting transport; genuine nonrefuting values retain their backend.
 ///
