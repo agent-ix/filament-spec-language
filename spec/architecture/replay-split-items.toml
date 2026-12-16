@@ -1002,6 +1002,28 @@ also_called_by = ["fsl-replay"]
 item = "fsl_replay_base::result::wire::CauseWire::of"
 widened = "fsl-replay-settle"
 
+# These raw types form CauseWire's public payload closure, retained by
+# settlement's wire fields; the higher crate names CauseWire itself.
+[[item]]
+item = "fsl_replay_base::result::wire::FailureWire"
+widened = "fsl-replay-settle"
+
+[[item]]
+item = "fsl_replay_base::result::wire::HybridDisagreementWire"
+widened = "fsl-replay-settle"
+
+[[item]]
+item = "fsl_replay_base::result::wire::ReasonWire"
+widened = "fsl-replay-settle"
+
+[[item]]
+item = "fsl_replay_base::result::wire::StepName"
+widened = "fsl-replay-settle"
+
+[[item]]
+item = "fsl_replay_base::result::wire::VerdictWire"
+widened = "fsl-replay-settle"
+
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::CallLocationExt"
 widened = "fsl-replay-spine"

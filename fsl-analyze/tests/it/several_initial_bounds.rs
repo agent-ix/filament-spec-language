@@ -501,7 +501,7 @@ fn qsl4498_long_run_exact_entries_keep_both_roots_in_both_modes() {
                 for (phase, value) in order.iter().zip(&values) {
                     let alone = fractions(scheduler, &[*phase]);
                     let record = run(&alone, name, |_| {});
-                    assert_entries(proved(&record).0, &[value.clone()], value, true);
+                    assert_entries(proved(&record).0, std::slice::from_ref(value), value, true);
                 }
             }
         }

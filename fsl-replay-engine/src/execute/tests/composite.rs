@@ -1236,7 +1236,7 @@ fn tc_906_a_replayed_value_beyond_a_unit_bound_refuses_before_the_call() {
     let fixture = Fixture {
         source: model.source,
         compiled,
-        provision: vec![model.document],
+        provision: vec![model._document],
     };
     let declared = fixture.declared("span");
     let ValueType::Composite(span) = &declared else {

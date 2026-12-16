@@ -5,7 +5,6 @@
 //! fixture package (`crate::model_operations`).
 
 use filament_checked::model::capability::Capability;
-use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Identifier, NodeKey, PathSegment};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckMode;

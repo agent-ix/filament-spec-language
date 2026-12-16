@@ -10,7 +10,6 @@
 use super::*;
 use filament_checked::model::population::PopulationDomain as ProviderPopulation;
 use filament_checked::model::task::ClockOp;
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_semantic_value::bound::DomainKind as ProviderDomainKind;
 
 /// The provider's spelling of an FSL unbounded-domain kind.

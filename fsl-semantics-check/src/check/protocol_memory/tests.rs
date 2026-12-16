@@ -23,7 +23,7 @@ use crate::model::normalize::{normalize, NormalizeOutcome};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
-use filament_checked::model::protocol::{AccessClass, CheckedAccess};
+use filament_checked::model::protocol::AccessClass;
 
 #[allow(dead_code)]
 mod attempt_fixture {
@@ -330,7 +330,7 @@ fn each_fence_ordering_is_recorded() {
             "sequence Main {{ fence Barrier ordering {written}; }}"
         )));
         let memory = &graph.checked().protocol("Flow").expect("checked").memory();
-        let [fence] = &memory.fences()[..] else {
+        let [fence] = memory.fences() else {
             panic!("one fence: {memory:?}");
         };
         assert_eq!(fence.ordering(), expected, "{written}");

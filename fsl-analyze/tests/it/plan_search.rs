@@ -191,10 +191,10 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     fn begin_replay(&self, rules: &mut R) {
         PlanRules::begin_replay(rules)
     }
-    fn from_transition(&self, invocation: ModelTransition) -> Self::Step {
+    fn wrap_transition(&self, invocation: ModelTransition) -> Self::Step {
         PlanStep::from(invocation)
     }
-    fn from_native(
+    fn retain_native_step(
         &self,
         invocation: ModelTransition,
         ordinal: Option<u64>,
@@ -204,7 +204,7 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     ) -> Result<Self::Step, Self::Stop> {
         PlanStep::from_native(invocation, ordinal, receiver, arguments, system)
     }
-    fn from_action(
+    fn retain_action_step(
         &self,
         action: &Action,
         draw: &Draw,
@@ -227,7 +227,7 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     fn scheduled_identity<'s>(&self, step: &'s Self::Step) -> Option<&'s ScheduledIdentity> {
         step.scheduled_identity()
     }
-    fn into_certificate_step(&self, step: Self::Step) -> CertificateStep {
+    fn certificate_step(&self, step: Self::Step) -> CertificateStep {
         step.into_certificate_step()
     }
     fn accounting_stop(&self, counter: &'static str, value: u64) -> Self::Stop {

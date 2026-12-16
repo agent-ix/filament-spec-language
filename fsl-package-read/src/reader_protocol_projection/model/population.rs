@@ -131,10 +131,8 @@ impl ReaderBuilder<'_, '_> {
     ) -> Result<bool, BuildError> {
         for ty in types {
             self.work(1)?;
-            let same = match self.preparation {
-                Some(caller) => caller
-                    .effective_equal(ty, wanted)
-                    .map_err(|_| BuildError::Preparation)?,
+            let same = match self.map_funding() {
+                Some(caller) => caller.effective_equal(ty, wanted)?,
                 None => *ty == wanted,
             };
             if same {

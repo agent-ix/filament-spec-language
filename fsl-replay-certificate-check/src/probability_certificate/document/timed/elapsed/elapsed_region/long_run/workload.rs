@@ -1488,10 +1488,13 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             1,
             "data post identity alone does not establish PM3"
         );
-        let effects = [left, right]
+        let mut effects = [left, right]
             .iter()
             .map(|post| post.reset(point.clocks()).values().to_vec())
-            .collect::<BTreeSet<_>>();
+            .collect::<Vec<_>>();
+        // There are exactly two effects: adjacent dedup keeps the same distinct
+        // count without using cached Exact numbers as ordered collection keys.
+        effects.dedup();
         assert!(
             effects.len() > 1,
             "actual physical effects differ at the same current point"

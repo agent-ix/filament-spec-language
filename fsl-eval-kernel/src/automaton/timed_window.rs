@@ -960,7 +960,7 @@ mod tests {
             .expect("no overflow on a 512 KiB stack");
     }
 
-    /// Deterministic choices for the derived-debug comparison corpus.
+    // Deterministic choices for the derived-debug comparison corpus.
     // The recursive bodies the walks replaced, kept as their oracle.
 
     /// A state predicate's value under the position's atom `values`.

@@ -969,10 +969,7 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
         (key(0), None, vec![vec![(key(1), int(1))]]),
         (key(1), None, vec![vec![(key(0), int(1))]]),
     ]);
-    assert_eq!(
-        (absorbing(&closed, &mut meter(), &Cancel::new())).unwrap(),
-        false
-    );
+    assert!(!(absorbing(&closed, &mut meter(), &Cancel::new())).unwrap());
     let leaky = graph_of(vec![
         (
             key(0),
@@ -981,10 +978,7 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
         ),
         (key(1), Some(true), Vec::new()),
     ]);
-    assert_eq!(
-        (absorbing(&leaky, &mut meter(), &Cancel::new())).unwrap(),
-        true
-    );
+    assert!((absorbing(&leaky, &mut meter(), &Cancel::new())).unwrap());
     // A choice that stays in a closed pair keeps its state out, though
     // another choice exits.
     let partly = graph_of(vec![
@@ -996,10 +990,7 @@ fn checker_refuses_a_graph_that_is_not_absorbing() {
         (key(1), None, vec![vec![(key(0), int(1))]]),
         (key(2), Some(false), Vec::new()),
     ]);
-    assert_eq!(
-        (absorbing(&partly, &mut meter(), &Cancel::new())).unwrap(),
-        false
-    );
+    assert!(!(absorbing(&partly, &mut meter(), &Cancel::new())).unwrap());
 }
 
 /// FR-921-AC-22: a member of a zero-time end component with no exit is

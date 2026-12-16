@@ -355,7 +355,7 @@ impl Entry {
 }
 
 /// What covers a class.
-enum Need {
+pub(crate) enum Need {
     /// A row of its own.
     Row,
     /// A row of its own, or the row of this concrete operation.
@@ -492,7 +492,7 @@ fn entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel) -> Vec<Entry> 
     node_entries(clause, concrete, &mut entries);
     let obligations = &clause.checked.obligations;
     for template in obligations.compensations() {
-        let operation = concrete.operation_key(&template.operation()).cloned();
+        let operation = concrete.operation_key(template.operation()).cloned();
         entries.push(Entry {
             class: CheckedStepClass::CompensationAttempt(template.name().to_owned()),
             keyword: None,

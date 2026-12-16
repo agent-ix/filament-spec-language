@@ -10,7 +10,7 @@ mod tests {
     use super::*;
     use filament_canonical::Limits;
     use filament_semantic_value::checking::CheckMode;
-    use filament_semantic_value::declaration::{EnvironmentFailure, FieldDeclaration};
+    use filament_semantic_value::declaration::FieldDeclaration;
     use ix_trace_rs::trace;
 
     fn package() -> CheckedPackage {

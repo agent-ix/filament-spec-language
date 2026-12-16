@@ -37,6 +37,78 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 
 include!("../../../fsl-engine-statistical/src/statistical/tests/sampler_fixtures.rs");
 
+/// A bounded batch seam that returns the highest trace index first. The
+/// completion order is intentionally different from the logical merge order.
+struct WorkerSampler {
+    service: Service,
+    workers: usize,
+    balanced_p95: bool,
+    completion_batches: Vec<Vec<u64>>,
+}
+
+impl WorkerSampler {
+    fn service(workers: usize, threshold: i64) -> Self {
+        Self {
+            service: Service::new(threshold),
+            workers,
+            balanced_p95: false,
+            completion_batches: Vec::new(),
+        }
+    }
+
+    fn balanced_p95(workers: usize) -> Self {
+        Self {
+            service: Service::new(5),
+            workers,
+            balanced_p95: true,
+            completion_batches: Vec::new(),
+        }
+    }
+}
+
+impl BehaviourSampler for WorkerSampler {
+    type Walk = NoWalk;
+
+    fn sample_batch_width(&self) -> usize {
+        self.workers
+    }
+
+    fn sample(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
+        let sample = if self.balanced_p95 {
+            let holds = trace % 20 != 19;
+            Sample::Measured {
+                holds,
+                value: MeasureValue::Value(int(if holds { 5 } else { 12 })),
+            }
+        } else {
+            self.service.read(test, seed, trace)?
+        };
+        Ok(Drawn {
+            sample,
+            steps: Vec::new(),
+            end: None,
+        })
+    }
+
+    fn sample_batch(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        traces: &[u64],
+    ) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
+        let completion_order: Vec<_> = traces.iter().rev().copied().collect();
+        self.completion_batches.push(completion_order.clone());
+        completion_order
+            .into_iter()
+            .map(|trace| (trace, self.sample(test, seed, trace)))
+            .collect()
+    }
+
+    fn walk(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> NoWalk {
+        NoWalk
+    }
+}
+
 fn settle(outcome: StatisticalOutcome) -> fsl_replay::statistical::StatisticalRecord {
     let meter = filament_exact::ScalarLimits {
         integer_bits: 64,

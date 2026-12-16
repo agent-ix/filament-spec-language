@@ -33,12 +33,12 @@ fn with_source<'model, S: Scenario<'model>>(
     let system = original
         .scoped_probability_worker(work.clone(), &cancel)
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let mut limits = scenario.exact_limits();
     limits.document.storage_bytes = 1 << 28;
     let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()
@@ -349,10 +349,10 @@ fn general_ready_source_qualification_keeps_original_spent_storage_and_late_canc
                         Err(Error::Document(ProbabilityDocumentError::Accounting(_)))
                     ));
                 } else {
-                    assert!(matches!(result, Err(Error::Product(ProductRefusal::Stopped(
+                    assert!(matches!(result, Err(Error::Product(error)) if matches!(error.as_ref(), ProductRefusal::Stopped(
                         crate::exact_probabilistic::ProductStop::Limit {
                             limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes, value,
-                        }))) if value == paid));
+                        }) if *value == paid)));
                 }
                 assert_eq!(*storage, paid);
                 assert_eq!(source.product.decided.len(), decisions);

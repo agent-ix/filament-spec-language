@@ -2163,7 +2163,7 @@ fn an_unbounded_event_is_refused_and_a_windowed_one_has_its_horizon() {
         .position(|node| {
             matches!(
                 node,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             )
         })
         .expect("one holds atom");
@@ -2612,7 +2612,7 @@ fn an_unbounded_event_under_the_infinite_profile_is_a_reach_form() {
             ..
         }
     ));
-    let [constraint] = &fair.fairness()[..] else {
+    let [constraint] = fair.fairness() else {
         panic!("one fairness constraint: {:?}", fair.fairness());
     };
     assert_eq!(
@@ -3212,7 +3212,7 @@ fn the_normal_form_ignores_declaration_order_and_binds_the_over_type() {
                 .replace("probabilistic C", "probabilistic D"),
         ),
     ));
-    let model = graph.checked().probabilistic_model();
+    let _model = graph.checked().probabilistic_model();
     assert_eq!(
         facts_of(&graph, "C").normal_form(),
         facts_of(&graph, "D").normal_form()

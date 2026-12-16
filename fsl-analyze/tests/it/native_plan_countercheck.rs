@@ -11,7 +11,7 @@ use fsl_analyze::analyze::{
     AnalyzeLimits, ClaimItem, DeadlineSupply, DispositionDiagnostic, Engines, SourceProvision,
     SubjectBinding,
 };
-use fsl_analyze::plan::{execute_plan, PlanInputs, PlanRefusal, PlanResult, PlanStatus};
+use fsl_analyze::plan::{execute_plan as execute_resolved_plan, PlanInputs, PlanRefusal, PlanResult, PlanStatus, PlanPackage, ResolvedPlan, PlanOutcome};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
     emit_verification_plans, read_verification_plan, CheckedPackage, VerificationPlan,
@@ -21,6 +21,15 @@ use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::trace;
+
+fn execute_plan(
+    package: &CheckedPackage, document: &VerificationPlan,
+    inputs: &PlanInputs<'_>, engines: &Engines, negotiate: &dyn Negotiate,
+    limits: &AnalyzeLimits, cancel: &Cancel,
+) -> Result<fsl_foundation::diagnostic::Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
+    let plan = ResolvedPlan::admit(PlanPackage::Source(package), document, limits, cancel)?;
+    execute_resolved_plan(&plan, inputs, engines, negotiate, limits, cancel)
+}
 
 // Identical source/model/identity fixture to the package-native reader proof.
 const SOURCE_WITH_PLAN: &str = "language \"ix:native\" edition \"1-draft\";\n\

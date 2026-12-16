@@ -6,8 +6,12 @@ use ix_trace_rs::implements;
 
 #[implements("FR-620-AC-21")]
 #[implements("FR-940-AC-83", "FR-254-AC-16", "FR-254-AC-17")]
+#[implements("FR-753-AC-11")]
 pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
+        PackageRunError::ModelTestPreparation(error) => {
+            crate::command::model_based_test::model_input_error(*error)
+        }
         PackageRunError::Policy(policy) => RunCause::AnalyzeNotYetImplemented {
             member: "package",
             detail: format!(": {policy}"),
@@ -34,7 +38,7 @@ pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &
             locus: pending.locus(),
             item: pending.item.map(Box::new),
         },
-        PackageRunError::Document(error) => document_cause(*error),
+        PackageRunError::Document(error) => document_cause(error),
         PackageRunError::Composition { node, refusal } => {
             package_composition_cause(&node, &refusal)
         }
@@ -45,12 +49,15 @@ pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &
 /// refusal or a preparation failure is final, including codec errors that
 /// have no native stop.
 #[implements("FR-531-AC-69", "FR-940-AC-67", "FR-940-AC-65")]
+#[implements("FR-752-AC-25")]
 pub(super) fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
     use fsl_eval::simulation::model::PendingPackageForm;
     match failure {
         PackageRunError::Pending(_) | PackageRunError::Policy(_) => true,
         PackageRunError::Input(
-            PendingPackageForm::ImportedUse(_) | PendingPackageForm::Preparation(_),
+            PendingPackageForm::InvalidBinding
+            | PendingPackageForm::ImportedUse(_)
+            | PendingPackageForm::Preparation(_),
         ) => false,
         PackageRunError::Input(PendingPackageForm::World(failure)) => !matches!(
             failure.as_ref(),
@@ -63,7 +70,9 @@ pub(super) fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
 
 /// Retain the original admission, limit or invariant class of an input that
 /// could not rebuild from the admitted package.
-#[implements("FR-1044-AC-16", "FR-940-AC-76", "FR-531-AC-69")]
+#[implements("FR-1044-AC-16", "FR-940-AC-76")]
+#[implements("FR-753-AC-11")]
+#[implements("FR-531-AC-69")]
 pub(in crate::command) fn package_input_refusal(
     refusal: fsl_eval::simulation::model::PendingPackageForm,
     package: &str,
@@ -71,6 +80,12 @@ pub(in crate::command) fn package_input_refusal(
     use fsl_eval::simulation::model::PendingPackageForm;
     let message = refusal.to_string();
     match refusal {
+        PendingPackageForm::InvalidBinding => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::InvalidModelBinding,
+            cause: Some("malformed-declaration".to_owned()),
+            pointer: Some("/package".to_owned()),
+            message,
+        },
         PendingPackageForm::ImportedUse(failure) => reference_output_cause(Box::new(
             fsl_replay::ReferenceOutputError::UseSource(failure),
         )),

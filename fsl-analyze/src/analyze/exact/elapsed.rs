@@ -705,6 +705,10 @@ pub(super) fn run(
     )
 }
 
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 fn route_configuration(
     system: &ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,

@@ -684,7 +684,7 @@ impl RaComponent {
                 let (owner, name) = field
                     .node
                     .rsplit_once('/')
-                    .map_or((field.node.as_str(), field.node.as_str()), |pair| pair);
+                    .unwrap_or((field.node.as_str(), field.node.as_str()));
                 writer.name("object_type")?;
                 writer.string(owner)?;
                 writer.name("field")?;

@@ -737,7 +737,7 @@ fn a_meter_stop_is_no_rejection_and_another_package_is_stale() {
     };
     request.item = fsl_replay::CertifiedItem::Refinement {
         refinement,
-        abstract_package: Ok(refinement_provisions(&other).1),
+        abstract_package: Ok(Box::new(refinement_provisions(&other).1)),
         abstract_initial,
     };
     let refusal = check_with(&world, request, &certificate).expect_err("a stale certificate");

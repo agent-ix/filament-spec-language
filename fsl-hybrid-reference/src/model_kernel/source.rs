@@ -100,7 +100,7 @@ pub(super) enum Entered<'a> {
 
 /// The root after lexical substitution and nonrecursive call entry.
 pub(super) enum Head<'a> {
-    Node(Cursor<'a>, Instruction<'a>),
+    Node(Instruction<'a>),
     Recursive(Vec<Cursor<'a>>),
 }
 
@@ -194,7 +194,7 @@ impl<'a> Source<'a> {
                     Entered::Body(body) => cursor = body,
                     Entered::Recursive { arguments, .. } => return Ok(Head::Recursive(arguments)),
                 },
-                instruction => return Ok(Head::Node(cursor, instruction)),
+                instruction => return Ok(Head::Node(instruction)),
             }
         }
     }

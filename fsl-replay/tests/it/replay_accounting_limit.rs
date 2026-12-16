@@ -16,7 +16,6 @@ use fsl_replay::{
     StateEnvironment, WitnessValue,
 };
 use ix_trace_rs::trace;
-use serde_json::json;
 
 mod function_observation;
 

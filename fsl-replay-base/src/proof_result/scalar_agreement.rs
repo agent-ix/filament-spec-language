@@ -37,7 +37,7 @@ pub enum ScalarOperator {
 pub enum ScalarOutcome {
     /// The evaluation completed this value. An operator claim's is a
     /// `Value::Integer`.
-    Value(Value),
+    Value(Box<Value>),
     /// The result is outside the declared result range (an integer, a
     /// decimal, a rational, a text length or a collection cardinality
     /// outside its declared bounds, or a division member outside the
@@ -149,11 +149,13 @@ impl ScalarOperand {
         }
     }
 
+    /// Return the exact integer represented by this operand.
     #[implements("FR-357-AC-7")]
     pub fn exact(&self) -> Integer {
         Integer::from(self.value)
     }
 
+    /// Whether the exact operand lies within its admitted interval.
     #[implements("FR-357-AC-9")]
     pub fn admitted(&self) -> bool {
         self.range.contains(&self.exact())
@@ -441,7 +443,9 @@ impl ScalarAgreement {
         let same = match &claim {
             ScalarClaim::Function(value) => value.generated.same_as(&outcome),
             ScalarClaim::Operator(operator) => match (&operator.generated, &outcome) {
-                (NativeOutcome::Completed(generated), ScalarOutcome::Value(Value::Integer(exact))) => generated == exact,
+                (NativeOutcome::Completed(generated), ScalarOutcome::Value(exact)) => {
+                    matches!(exact.as_ref(), Value::Integer(exact) if generated == exact)
+                }
                 (NativeOutcome::Undefined, ScalarOutcome::Undefined)
                 | (NativeOutcome::RefusedOutOfRange, ScalarOutcome::OutOfRange) => true,
                 _ => false,
@@ -499,5 +503,97 @@ impl ScalarAgreementView for ScalarAgreement {
     #[implements("FR-357-AC-10")]
     fn outcome(&self) -> Option<&ScalarOutcome> {
         Some(&self.0.outcome)
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn function_claim(generated: ScalarOutcome) -> ScalarClaim {
+        ScalarClaim::Function(Box::new(ValueIdentity {
+            obligation: ObligationIdentity::new(crate::test_support::fixture_node(1), None, 0),
+            package: crate::request::package::ReplayPackage::read(b"{}", 2)
+                .expect("raw claim metadata is readable"),
+            function: Some(
+                QualifiedName::new(vec![filament_exact::Identifier::new("f").unwrap()]).unwrap(),
+            ),
+            occurrence_key: None,
+            source: ReplaySource::Input(Vec::new()),
+            limits: ScalarLimits {
+                integer_bits: 1,
+                decimal_digits: 1,
+                scale_expansion: 1,
+                text_input_bytes: 1,
+                text_scalars: 1,
+                normalized_scalars: 1,
+                unit_edges: 1,
+                value_occurrences: 1,
+                work_units: 1,
+                result_units: 1,
+                projection_bytes: 1,
+            },
+            supplied: SuppliedLimits::default(),
+            generated,
+        }))
+    }
+
+    #[test]
+    #[trace("FR-357-AC-10")]
+    fn boxed_value_agreement_retains_value_and_counts_content_bytes() {
+        // Six UTF-8 bytes per repetition; this is content, not a Box pointer.
+        let outcome = ScalarOutcome::Value(Box::new(Value::String("Aλ雪".repeat(16))));
+        assert_eq!(outcome.measured_bytes(), 96);
+        let equal = ScalarOutcome::Value(Box::new(Value::String("Aλ雪".repeat(16))));
+        let unequal = ScalarOutcome::Value(Box::new(Value::String("Aλ雪".repeat(16) + "!")));
+        assert!(outcome.same_as(&equal));
+        assert_eq!(outcome, equal);
+        assert!(!outcome.same_as(&unequal));
+        assert_ne!(outcome, unequal);
+
+        let ScalarOutcome::Value(value) = &outcome else {
+            panic!("the fixture must retain a real value");
+        };
+        let original = std::ptr::from_ref(value.as_ref());
+        let claim = function_claim(equal);
+        let ScalarClaim::Function(identity) = &claim else {
+            panic!("the fixture must retain its function claim");
+        };
+        let claim_bytes = identity.measured_bytes();
+        let agreement =
+            ScalarAgreement::compare(claim, outcome).expect("equal value contents must agree");
+        assert_eq!(agreement.measured_bytes(), claim_bytes + 96);
+        let Some(ScalarOutcome::Value(value)) = agreement.outcome() else {
+            panic!("the agreement must retain the exact value");
+        };
+        assert!(std::ptr::eq(value.as_ref(), original));
+        assert!(matches!(value.as_ref(), Value::String(text) if text == &"Aλ雪".repeat(16)));
+
+        let copied = agreement.clone();
+        assert_eq!(copied.outcome(), agreement.outcome());
+        assert_eq!(copied.measured_bytes(), agreement.measured_bytes());
+    }
+
+    #[test]
+    #[trace("FR-357-AC-10")]
+    fn boxed_value_divergence_returns_the_original_unequal_outcome() {
+        let generated = ScalarOutcome::Value(Box::new(Value::String("Aλ雪".repeat(16))));
+        let outcome = ScalarOutcome::Value(Box::new(Value::String("Aλ雪".repeat(16) + "!")));
+        let ScalarOutcome::Value(value) = &outcome else {
+            panic!("the fixture must retain a real value");
+        };
+        let original = std::ptr::from_ref(value.as_ref());
+        let returned = ScalarAgreement::compare(function_claim(generated.clone()), outcome)
+            .expect_err("unequal value contents must not construct an agreement");
+        assert_ne!(returned, generated);
+        assert_eq!(returned.measured_bytes(), 97);
+        let ScalarOutcome::Value(value) = returned else {
+            panic!("divergence must return its original value");
+        };
+        assert!(std::ptr::eq(value.as_ref(), original));
+        assert!(
+            matches!(value.as_ref(), Value::String(text) if text == &("Aλ雪".repeat(16) + "!"))
+        );
     }
 }

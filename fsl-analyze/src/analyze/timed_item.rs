@@ -20,7 +20,7 @@ use fsl_eval::simulation::NotSimulated;
 use fsl_foundation::{RequestIndex, Setting, SettingLimits};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ModelTraceSubject, ReplayTargetMembers,
+    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ReplayTargetMembers,
     RequestTargetWire, TimedReplay, ZoneCertificateRequest,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -31,8 +31,7 @@ use fsl_route::Mode;
 use ix_trace_rs::implements;
 
 use super::clause_item::{
-    clause_name, replay_over, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
-    WireParts, CLAUSE_TRANSCRIPT,
+    clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT,
 };
 use super::items::{
     admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,

@@ -29,9 +29,7 @@ use fsl_replay_certificate_check::certificate::zone_certificate::{
     NonZeno, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateVerdict,
 };
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
-use fsl_replay_certificate_check::model_check::replay::{
-    ModelTraceObservation, ModelTraceReplayResult,
-};
+use fsl_replay_certificate_check::model_check::replay::ModelTraceObservation;
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
@@ -370,7 +368,7 @@ fn refinement_inputs<'a>(
         max_clocks: request.proof.max_clocks,
         item: CertifiedItem::Refinement {
             refinement,
-            abstract_package: request.proof.abstract_package,
+            abstract_package: request.proof.abstract_package.map(Box::new),
             abstract_initial,
         },
     };
@@ -1070,9 +1068,12 @@ fn violated(
 }
 
 #[implements("FR-235-AC-3", "FR-144-AC-4")]
+#[implements("FR-1051-AC-43")]
 fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let refusal = match refusal {
-        original @ (ReplayRefusal::NativeClause(_) | ReplayRefusal::InitialMapping(_)) => {
+        original @ (ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::NativeClausePreparation(_)
+        | ReplayRefusal::InitialMapping(_)) => {
             return Err(ZoneSettleRefusal::ReplayMaterialization(Box::new(original)))
         }
         ReplayRefusal::NativeExpansion(stop) if stop.allocation_requested.is_some() => {
@@ -1216,7 +1217,7 @@ mod tests {
 
     #[test]
     fn replay_materialization_denial_keeps_its_native_owner_failure() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        let owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: 0,
         });

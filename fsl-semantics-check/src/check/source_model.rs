@@ -1048,11 +1048,17 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
 pub trait SourceRowFunding {
     /// The caller's original stop.
     type Error;
+    /// Admit the next source-row traversal step before performing it.
     fn step(&mut self) -> Result<(), Self::Error>;
+    /// Admit copying the supplied text pieces before joining them.
     fn text(&mut self, pieces: &[&str]) -> Result<(), Self::Error>;
+    /// Admit constructing a key from the supplied identity and path.
     fn key(&mut self, identity: &str, path: &[&str]) -> Result<(), Self::Error>;
+    /// Admit copying the supplied value-type reference.
     fn value_type(&mut self, value: &ValueTypeRef) -> Result<(), Self::Error>;
+    /// Admit copying the supplied operation effect.
     fn effect(&mut self, value: &OperationEffect) -> Result<(), Self::Error>;
+    /// Admit growing the supplied output vector before appending a row.
     fn room<T>(&mut self, values: &mut Vec<T>) -> Result<(), Self::Error>;
 }
 

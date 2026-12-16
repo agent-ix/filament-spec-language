@@ -308,10 +308,12 @@ pub(super) fn check<'a>(
                     instances: &|| {
                         request.item.instances_for_with_limits(
                             fsl_package::provide_package,
-                            &request.subject,
-                            &system,
-                            request.temporal_clock_selections,
-                            cancel,
+                            fsl_replay_base::model_check::item::ModelCheckInstanceContext {
+                                subject: &request.subject,
+                                system: &system,
+                                temporal_clock_selections: request.temporal_clock_selections,
+                                cancel,
+                            },
                             SubjectKind::Ordinary,
                             &request.limits,
                         )
@@ -482,10 +484,12 @@ where
                 instances: &|| {
                     item.instances_for_with_limits(
                         fsl_package::provide_package,
-                        &subject.model,
-                        model,
-                        temporal_clock_selections,
-                        cancel,
+                        fsl_replay_base::model_check::item::ModelCheckInstanceContext {
+                            subject: &subject.model,
+                            system: model,
+                            temporal_clock_selections,
+                            cancel,
+                        },
                         SubjectKind::Protocol,
                         &options.limits,
                     )

@@ -60,7 +60,7 @@ fn checked(concrete: (&str, &[u8]), body: &str) -> SourceCheckedGraph {
 }
 
 fn the_refinement(graph: &SourceCheckedGraph) -> Refinement<'_> {
-    let all = refinements(&graph);
+    let all = refinements(graph);
     let [refinement] = all[..] else {
         panic!("one refinement: {:?}", graph.checked().refinements());
     };

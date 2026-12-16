@@ -197,37 +197,42 @@ fn package_time_owner_membership_observes_the_original_seventeenth_poll() {
             }
         });
         retained.set(cancel.clone()).unwrap();
-        let before = original.consumed();
-        let mut preparation = InputPreparation::new(Some(original), &cancel, locus());
-        let keys = keys(bare.package(), &mut preparation);
-        let models = projection(bare.package(), &mut preparation).unwrap();
-        armed.store(true, Ordering::SeqCst);
-        let context = TimedReadContext {
-            roots: &models,
-            keys: &keys,
-            preparation: std::cell::RefCell::new(&mut preparation),
-        };
-        let subject = package_subject(bare);
-        let mut first = None;
-        for _ in 0..2 {
-            let failure = bare.probability_timed_root(&subject, &context).unwrap_err();
-            let stop = original_stop(failure);
-            let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-                cause: CancelCause::Deadline,
-                ..
-            }) = stop
-            else {
-                panic!("the original deadline")
+        let before;
+        let keys;
+        let models;
+        let subject;
+        let mut first;
+        {
+            before = original.consumed();
+            let mut preparation = InputPreparation::new(Some(original), &cancel, locus());
+            keys = self::keys(bare.package(), &mut preparation);
+            models = projection(bare.package(), &mut preparation).unwrap();
+            armed.store(true, Ordering::SeqCst);
+            let context = TimedReadContext {
+                roots: &models,
+                keys: &keys,
+                preparation: std::cell::RefCell::new(&mut preparation),
             };
-            assert_eq!(*first.get_or_insert(stop), stop);
-            assert_eq!(
-                polls.load(Ordering::SeqCst),
-                17,
-                "no eighteenth poll or fallback"
-            );
+            subject = package_subject(bare);
+            first = None;
+            for _ in 0..2 {
+                let failure = bare.probability_timed_root(&subject, &context).unwrap_err();
+                let stop = original_stop(failure);
+                let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+                    cause: CancelCause::Deadline,
+                    ..
+                }) = stop
+                else {
+                    panic!("the original deadline")
+                };
+                assert_eq!(*first.get_or_insert(stop), stop);
+                assert_eq!(
+                    polls.load(Ordering::SeqCst),
+                    17,
+                    "no eighteenth poll or fallback"
+                );
+            }
         }
-        drop(context);
-        drop(preparation);
         let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled { paid, .. }) =
             first.unwrap()
         else {
@@ -245,105 +250,124 @@ fn package_time_owner_membership_rejects_foreign_ambiguous_and_missing_witnesses
     let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
     membership_fixture(&mut original, |bare, original| {
         let cancel = Cancel::new();
-        let mut preparation = InputPreparation::new(Some(original), &cancel, locus());
-        let keys = keys(bare.package(), &mut preparation);
-        let models = projection(bare.package(), &mut preparation).unwrap();
-        let subject = package_subject(bare);
-        let context = TimedReadContext {
-            roots: &models,
-            keys: &keys,
-            preparation: std::cell::RefCell::new(&mut preparation),
-        };
-        let selected = bare
-            .probability_timed_root(&subject, &context)
-            .unwrap()
-            .unwrap();
-        let selected = selected.clone();
-        let without = BarePackage::new(bare.package());
-        assert!(matches!(
-            without.probability_timed_root(&subject, &context),
-            Err(ProbabilityReadFailure::Form(
-                crate::BareClauseRefusal::Selection(crate::BareSelectionFailure::Identity(
-                    crate::IdentityWitnessRefusal::Missing
-                ))
-            ))
-        ));
-        assert_eq!(
-            without
-                .probability_timed_root(&selected.model, &context)
-                .unwrap(),
-            Some(&selected)
-        );
-        drop(context);
+        let keys;
+        let models;
+        let subject;
+        let selected;
+        let without;
+        let mut reversed;
+        let foreign: Vec<_>;
+        let duplicate;
+        {
+            let mut preparation = InputPreparation::new(Some(original), &cancel, locus());
+            keys = self::keys(bare.package(), &mut preparation);
+            models = projection(bare.package(), &mut preparation).unwrap();
+            subject = package_subject(bare);
+            selected = {
+                let context = TimedReadContext {
+                    roots: &models,
+                    keys: &keys,
+                    preparation: std::cell::RefCell::new(&mut preparation),
+                };
+                let selected = bare
+                    .probability_timed_root(&subject, &context)
+                    .unwrap()
+                    .unwrap();
+                let selected = selected.clone();
+                without = BarePackage::new(bare.package());
+                assert!(matches!(
+                    without.probability_timed_root(&subject, &context),
+                    Err(ProbabilityReadFailure::Form(
+                        crate::BareClauseRefusal::Selection(crate::BareSelectionFailure::Identity(
+                            crate::IdentityWitnessRefusal::Missing
+                        ))
+                    ))
+                ));
+                assert_eq!(
+                    without
+                        .probability_timed_root(&selected.model, &context)
+                        .unwrap(),
+                    Some(&selected)
+                );
+                selected
+            };
+            reversed = models.clone();
+            reversed.reverse();
+            {
+                let context = TimedReadContext {
+                    roots: &reversed,
+                    keys: &keys,
+                    preparation: std::cell::RefCell::new(&mut preparation),
+                };
+                assert_eq!(
+                    bare.probability_timed_root(&subject, &context).unwrap(),
+                    Some(&selected)
+                );
+            }
 
-        let mut reversed = models.clone();
-        reversed.reverse();
-        let context = TimedReadContext {
-            roots: &reversed,
-            keys: &keys,
-            preparation: std::cell::RefCell::new(&mut preparation),
-        };
-        assert_eq!(
-            bare.probability_timed_root(&subject, &context).unwrap(),
-            Some(&selected)
-        );
-        drop(context);
+            foreign = models
+                .iter()
+                .filter(|root| root.model != selected.model)
+                .cloned()
+                .collect();
+            assert!(
+                !foreign.is_empty(),
+                "a distinct authenticated source owner exists"
+            );
+            {
+                let context = TimedReadContext {
+                    roots: &foreign,
+                    keys: &keys,
+                    preparation: std::cell::RefCell::new(&mut preparation),
+                };
+                assert!(
+                    bare.probability_timed_root(&subject, &context)
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(matches!(
+                    without.probability_timed_root(&selected.model, &context),
+                    Err(ProbabilityReadFailure::Form(
+                        crate::BareClauseRefusal::Selection(crate::BareSelectionFailure::Identity(
+                            crate::IdentityWitnessRefusal::Missing
+                        ))
+                    ))
+                ));
+            }
 
-        let foreign: Vec<_> = models
-            .iter()
-            .filter(|root| root.model != selected.model)
-            .cloned()
-            .collect();
-        assert!(
-            !foreign.is_empty(),
-            "a distinct authenticated source owner exists"
-        );
-        let context = TimedReadContext {
-            roots: &foreign,
-            keys: &keys,
-            preparation: std::cell::RefCell::new(&mut preparation),
-        };
-        assert!(bare
-            .probability_timed_root(&subject, &context)
-            .unwrap()
-            .is_none());
-        assert!(matches!(
-            without.probability_timed_root(&selected.model, &context),
-            Err(ProbabilityReadFailure::Form(
-                crate::BareClauseRefusal::Selection(crate::BareSelectionFailure::Identity(
-                    crate::IdentityWitnessRefusal::Missing
-                ))
-            ))
-        ));
-        drop(context);
-
-        // Duplicate offered projections are an internal seam, not a newly admitted wire.
-        let duplicate = [selected.clone(), selected.clone()];
-        let context = TimedReadContext {
-            roots: &duplicate,
-            keys: &keys,
-            preparation: std::cell::RefCell::new(&mut preparation),
-        };
-        assert!(bare
-            .probability_timed_root(&subject, &context)
-            .unwrap()
-            .is_none());
-        assert!(without
-            .probability_timed_root(&selected.model, &context)
-            .unwrap()
-            .is_none());
-        drop(context);
-        let context = TimedReadContext {
-            roots: &[],
-            keys: &keys,
-            preparation: std::cell::RefCell::new(&mut preparation),
-        };
-        assert!(bare
-            .probability_timed_root(&subject, &context)
-            .unwrap()
-            .is_none());
-        drop(context);
-        drop(preparation);
+            // Duplicate offered projections are an internal seam, not a newly admitted wire.
+            duplicate = [selected.clone(), selected.clone()];
+            {
+                let context = TimedReadContext {
+                    roots: &duplicate,
+                    keys: &keys,
+                    preparation: std::cell::RefCell::new(&mut preparation),
+                };
+                assert!(
+                    bare.probability_timed_root(&subject, &context)
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(
+                    without
+                        .probability_timed_root(&selected.model, &context)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+            {
+                let context = TimedReadContext {
+                    roots: &[],
+                    keys: &keys,
+                    preparation: std::cell::RefCell::new(&mut preparation),
+                };
+                assert!(
+                    bare.probability_timed_root(&subject, &context)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
 
         // Untrusted in-process rows must fail their join, never become authority.
         let supplied = bare.supply().unwrap().identities;
@@ -428,11 +452,6 @@ fn probability_constraints_preserve_over_slots_and_collection_boundaries() {
     let CheckedConstraintTarget::Place { owner, .. } = &constraint.target else {
         unreachable!()
     };
-    let context = TimedReadContext {
-        roots: &models,
-        keys: &keys,
-        preparation: std::cell::RefCell::new(&mut preparation),
-    };
     let assert_pending = |failure: ProbabilityReadFailure| {
         let ProbabilityReadFailure::Form(crate::BareClauseRefusal::Pending { fact, node }) =
             failure
@@ -442,16 +461,22 @@ fn probability_constraints_preserve_over_slots_and_collection_boundaries() {
         assert_eq!(fact, "probabilistic-clock-predicate");
         assert_eq!(node, constraint.metadata.node_id);
     };
-    assert_pending(
-        bare.probability_clock_constraint(
-            &root.model,
-            &root.model,
-            &constraint.metadata.node_id,
-            &context,
-        )
-        .unwrap_err(),
-    );
-    drop(context);
+    {
+        let context = TimedReadContext {
+            roots: &models,
+            keys: &keys,
+            preparation: std::cell::RefCell::new(&mut preparation),
+        };
+        assert_pending(
+            bare.probability_clock_constraint(
+                &root.model,
+                &root.model,
+                &constraint.metadata.node_id,
+                &context,
+            )
+            .unwrap_err(),
+        );
+    }
     let mut with_slots = models.clone();
     let CheckedConstraintTarget::Place { slots, .. } =
         &mut with_slots[root_index].constraints[constraint_index].target
@@ -459,21 +484,22 @@ fn probability_constraints_preserve_over_slots_and_collection_boundaries() {
         unreachable!()
     };
     slots.push(owner.clone());
-    let context = TimedReadContext {
-        roots: &with_slots,
-        keys: &keys,
-        preparation: std::cell::RefCell::new(&mut preparation),
-    };
-    assert_pending(
-        bare.probability_clock_constraint(
-            &root.model,
-            owner,
-            &constraint.metadata.node_id,
-            &context,
-        )
-        .unwrap_err(),
-    );
-    drop(context);
+    {
+        let context = TimedReadContext {
+            roots: &with_slots,
+            keys: &keys,
+            preparation: std::cell::RefCell::new(&mut preparation),
+        };
+        assert_pending(
+            bare.probability_clock_constraint(
+                &root.model,
+                owner,
+                &constraint.metadata.node_id,
+                &context,
+            )
+            .unwrap_err(),
+        );
+    }
     let collection = root
         .clock_places
         .iter()

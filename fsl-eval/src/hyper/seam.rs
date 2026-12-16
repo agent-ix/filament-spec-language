@@ -50,6 +50,13 @@ pub enum StepLabel<'a> {
 /// Reads the `holds` atoms of a hyper clause's body at a joint position
 /// (ADR-023 HM-4).
 pub trait HyperLetters {
+    /// Trace components read by a package atom over a closed tuple. Each
+    /// atom names its own reads, so a different trace ending does not make
+    /// this atom false.
+    fn package_atom_components(&self, _atom: FormulaNodeId) -> Option<&[usize]> {
+        None
+    }
+
     /// The `holds` atom `atom` for `instance` at the joint position whose
     /// component states are `states`, one per trace variable in quantifier
     /// order, charging `meter`. A member `e @ t` reads component `t`'s state

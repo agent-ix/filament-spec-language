@@ -1505,12 +1505,10 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
             panic!("the actual native run settles one terminal");
         };
         let mut original_stream = None;
-        let terminal = terminal
-            .try_map_load_buffering_diagnostics(|original| {
-                original_stream = original;
-                Ok::<_, (Option<_>, ())>(None::<fsl_replay::RecordedDiagnosticStream>)
-            })
-            .expect("moving the original stream does not refuse or allocate");
+        let terminal = terminal.map_load_buffering_diagnostics(|original| {
+            original_stream = original;
+            None::<fsl_replay::RecordedDiagnosticStream>
+        });
         (
             terminal,
             original_stream

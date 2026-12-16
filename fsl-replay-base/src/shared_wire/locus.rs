@@ -25,6 +25,7 @@ impl WireNodeExt for WireNode {
 
 impl WireNode {
     #[cfg(any(test, feature = "test-support"))]
+    /// Move out the original structural node key without reconstruction.
     pub fn into_key(self) -> NodeKey {
         self.0
     }

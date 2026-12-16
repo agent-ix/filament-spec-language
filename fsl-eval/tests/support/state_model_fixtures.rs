@@ -5,7 +5,6 @@
 //! tests (`it/state_model_family.rs`) re-exports it.
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{EffectiveId, FieldValue, ObjectId, ObjectReference, Value, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};

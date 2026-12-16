@@ -68,7 +68,7 @@ fn identity() -> SourceIdentity {
 fn temporal_selection_partition_uses_the_exact_source_reference() {
     use fsl_foundation::source::provenance::RawSourceRef;
     use fsl_foundation::Span;
-    use fsl_package::{ClockConfiguration, TemporalClockSelection};
+    use fsl_package::ClockConfiguration;
 
     let root = RawSourceRef::new("test-authority", "root.native").expect("valid source");
     let library = RawSourceRef::new("test-authority", "library.native").expect("valid source");
@@ -2188,7 +2188,7 @@ fn aggregate_model_selection_admits_selections_from_every_unit() {
 #[test]
 fn aggregate_package_accepts_temporal_selection_from_later_source() {
     use fsl_forms::DeclarationForm;
-    use fsl_package::{ClockConfiguration, TemporalClockSelection};
+    use fsl_package::ClockConfiguration;
 
     static SOURCE_A: OnceLock<SourceIdentity> = OnceLock::new();
     static SOURCE_B: OnceLock<SourceIdentity> = OnceLock::new();

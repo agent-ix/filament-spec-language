@@ -5584,11 +5584,11 @@ fn a_whole_model_role_on_a_shared_alias_selects_its_own_units_package() {
         let [role] = protocol.roles() else {
             panic!("{name} has one role: {:?}", protocol.roles());
         };
-        role.model_selection().clone()
+        role.model_selection()
     };
-    assert_eq!(selection("Pa").as_deref(), Some("example/config-version"));
+    assert_eq!(selection("Pa"), Some("example/config-version"));
     assert_eq!(
-        selection("Pb").as_deref(),
+        selection("Pb"),
         Some("example/alternate-config-version")
     );
 }

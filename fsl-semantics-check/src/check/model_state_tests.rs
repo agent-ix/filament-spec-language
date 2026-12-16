@@ -3,7 +3,6 @@
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_owner_tests {
-    use super::*;
     use crate::model::accounting::{
         ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
     };

@@ -28,12 +28,12 @@ fn constant<'a>(
         resources.poll()?;
         match task {
             ConstantTask::Read(cursor) => match source.head(cursor, resources)? {
-                Head::Node(_, Instruction::Number(value)) => values.push(Some(value)),
-                Head::Node(_, Instruction::Negate(value)) => {
+                Head::Node(Instruction::Number(value)) => values.push(Some(value)),
+                Head::Node(Instruction::Negate(value)) => {
                     pending.push(ConstantTask::Negate);
                     pending.push(ConstantTask::Read(value));
                 }
-                Head::Node(_, Instruction::Arithmetic(op, left, right)) => {
+                Head::Node(Instruction::Arithmetic(op, left, right)) => {
                     pending.push(ConstantTask::Binary(op));
                     pending.push(ConstantTask::Read(right));
                     pending.push(ConstantTask::Read(left));
@@ -74,20 +74,20 @@ fn dependencies<'a>(
     let mut result = BTreeSet::new();
     while let Some(cursor) = pending.pop() {
         match source.head(cursor, resources)? {
-            Head::Node(_, Instruction::Number(_)) => {}
-            Head::Node(_, Instruction::Variable(index)) => {
+            Head::Node(Instruction::Number(_)) => {}
+            Head::Node(Instruction::Variable(index)) => {
                 result.insert(index);
             }
-            Head::Node(_, Instruction::Negate(value) | Instruction::Ranged(value, ..)) => {
+            Head::Node(Instruction::Negate(value) | Instruction::Ranged(value, ..)) => {
                 pending.push(value)
             }
-            Head::Node(_, Instruction::Arithmetic(ArithmeticOp::Div, left, right)) => {
+            Head::Node(Instruction::Arithmetic(ArithmeticOp::Div, left, right)) => {
                 if !constant(source, right, resources)?.is_some_and(|value| !value.is_zero()) {
                     return Ok(None);
                 }
                 pending.push(left);
             }
-            Head::Node(_, Instruction::Arithmetic(_, left, right)) => pending.extend([left, right]),
+            Head::Node(Instruction::Arithmetic(_, left, right)) => pending.extend([left, right]),
             _ => return Ok(None),
         }
     }
@@ -123,20 +123,20 @@ fn poly_of_inner<'a>(
         resources.poll()?;
         match task {
             PolyTask::Read(cursor) => match source.head(cursor, resources)? {
-                Head::Node(_, Instruction::Number(value)) => {
+                Head::Node(Instruction::Number(value)) => {
                     values.push(Some(polynomial::canonical(vec![value])))
                 }
-                Head::Node(_, Instruction::Variable(index)) => {
+                Head::Node(Instruction::Variable(index)) => {
                     values.push(solved.get(index).cloned().flatten())
                 }
-                Head::Node(_, Instruction::Negate(value)) => {
+                Head::Node(Instruction::Negate(value)) => {
                     pending.push(PolyTask::Negate);
                     pending.push(PolyTask::Read(value));
                 }
-                Head::Node(_, Instruction::Ranged(value, ..)) => {
+                Head::Node(Instruction::Ranged(value, ..)) => {
                     pending.push(PolyTask::Read(value))
                 }
-                Head::Node(_, Instruction::Arithmetic(ArithmeticOp::Div, left, right)) => {
+                Head::Node(Instruction::Arithmetic(ArithmeticOp::Div, left, right)) => {
                     let Some(divisor) = constant(source, right, resources)? else {
                         values.push(None);
                         continue;
@@ -148,7 +148,7 @@ fn poly_of_inner<'a>(
                     pending.push(PolyTask::Divide(inverse));
                     pending.push(PolyTask::Read(left));
                 }
-                Head::Node(_, Instruction::Arithmetic(op, left, right)) => {
+                Head::Node(Instruction::Arithmetic(op, left, right)) => {
                     pending.push(PolyTask::Binary(op));
                     pending.push(PolyTask::Read(right));
                     pending.push(PolyTask::Read(left));
@@ -267,7 +267,7 @@ fn guard_instants_inner<'a>(
     let mut pending = vec![guard];
     let mut result = Vec::new();
     while let Some(cursor) = pending.pop() {
-        let Head::Node(_, instruction) = source.head(cursor, resources)? else {
+        let Head::Node(instruction) = source.head(cursor, resources)? else {
             continue;
         };
         match instruction {

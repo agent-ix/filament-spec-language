@@ -2,9 +2,7 @@
 //! TC-190 collection query and conversion algebra over the real `value`
 //! checker and evaluator boundary (FR-145).
 
-#[macro_use]
-#[path = "support/cause_assertions.rs"]
-mod cause_assertions;
+use crate::cause_assertions;
 
 use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::node::CollectionLoss;

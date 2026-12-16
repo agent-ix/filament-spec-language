@@ -29,7 +29,7 @@ use filament_checked::construct;
 use filament_checked::model::operation::{OperationLookup, OperationTable};
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::probabilistic::{
-    CheckedProbabilisticModel, CheckedRandomParameter, SupportValue,
+    CheckedProbabilisticModel, CheckedRandomParameter,
 };
 use filament_checked::model::task::{ProbabilisticOperation, Workload};
 

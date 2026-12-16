@@ -416,7 +416,7 @@ fn check_roots(
             continue;
         }
         let mut files = Vec::new();
-        let source_root = workspace_root.join(&root);
+        let source_root = workspace_root.join(root);
         production_files(&source_root, &mut files)?;
         if let Some(error) = empty_root_error(&source_root, &files) {
             return Err(error);

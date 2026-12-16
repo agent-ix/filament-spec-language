@@ -59,7 +59,7 @@ pub(crate) enum Evaluated {
 #[deny(clippy::wildcard_enum_match_arm)]
 pub(crate) fn evaluated(outcome: Outcome<Value>) -> Result<Evaluated, InternalFault> {
     Ok(match outcome {
-        Outcome::Completed(value) => Evaluated::Outcome(ScalarOutcome::Value(value)),
+        Outcome::Completed(value) => Evaluated::Outcome(ScalarOutcome::Value(Box::new(value))),
         Outcome::Undefined(_) => Evaluated::Outcome(ScalarOutcome::Undefined),
         Outcome::Refused(refusal) => match refusal {
             Refusal::DecimalOutOfDomain { .. }

@@ -325,6 +325,39 @@ pub struct VerificationPlanMethod {
     pub evidence_kind: Vec<String>,
 }
 
+impl VerificationPlanMethod {
+    /// The closed linked-plan method metadata for a supplied or absent bound.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-753-AC-8")]
+    pub fn named(name: &str, bounded: bool) -> Option<Self> {
+        let (kind, evidence): (&str, &[&str]) = match name {
+            "model_check" | "schedulability" => (
+                if name == "schedulability" {
+                    "schedulability"
+                } else {
+                    "temporal-satisfaction"
+                },
+                &["proof", "refutation"],
+            ),
+            "contract_check" => ("operation-contract", &["proof", "refutation"]),
+            "value_check" => ("value-validity", &["proof", "refutation"]),
+            "probabilistic_exact" => ("probabilistic-satisfaction", &["exact"]),
+            "probabilistic_statistical" => ("probabilistic-satisfaction", &["statistical"]),
+            "hybrid_solver" => ("temporal-satisfaction", &["solver-result"]),
+            "model_based_test" => ("temporal-satisfaction", &["tested", "refutation"]),
+            "simulate" => ("temporal-satisfaction", &["simulation-runs"]),
+            "replay" => ("finite-replay", &["replay-disposition"]),
+            _ => return None,
+        };
+        Some(Self {
+            name: name.into(),
+            kind: kind.into(),
+            extent: if bounded { "bounded" } else { "unbounded" }.into(),
+            evidence_kind: evidence.iter().map(|value| (*value).into()).collect(),
+        })
+    }
+}
+
 /// Resolved checked declaration key for a plan domain.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -347,4 +380,3 @@ pub struct VerificationPlanEdge {
     #[serde(rename = "type")]
     pub edge_type: String,
 }
-

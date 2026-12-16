@@ -1726,7 +1726,7 @@ fn the_atom(clause: &Clause) -> FormulaNodeId {
     let atoms: Vec<_> = nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
+        .filter(|(_, node)| matches!(node, FormulaNode::Holds))
         .collect();
     let [(index, _)] = atoms[..] else {
         panic!("one holds atom");

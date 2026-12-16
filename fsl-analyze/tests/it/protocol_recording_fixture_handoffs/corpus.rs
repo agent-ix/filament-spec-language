@@ -103,9 +103,11 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
                         authority: "test".into(),
                         identity: "recording".into(),
                     },
-                    &Default::default(),
-                    Some(&selected),
-                    None,
+                    fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                        compensation_limits: &Default::default(),
+                        execution_instance: Some(&selected),
+                        workflow_bindings: None,
+                    },
                     budget,
                     cancel,
                     NativeJoinLocus {
@@ -277,9 +279,11 @@ fn source_and_package_empty_origin_candidate_uses_actual_initial_selection() {
                 authority: "test".into(),
                 identity: "recording".into(),
             },
-            &Default::default(),
-            Some(&selected),
-            None,
+            fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                compensation_limits: &Default::default(),
+                execution_instance: Some(&selected),
+                workflow_bindings: None,
+            },
             budget,
             cancel,
             NativeJoinLocus {
@@ -364,9 +368,11 @@ fn source_and_package_inactive_registration_candidates_close_actual_native_lifet
                         authority: "test".into(),
                         identity: "recording".into(),
                     },
-                    &Default::default(),
-                    Some(&selected),
-                    None,
+                    fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                        compensation_limits: &Default::default(),
+                        execution_instance: Some(&selected),
+                        workflow_bindings: None,
+                    },
                     budget,
                     cancel,
                     NativeJoinLocus {
@@ -616,9 +622,11 @@ fn source_and_package_pending_candidate_keeps_real_successful_attempt_and_live_t
                 authority: "test".into(),
                 identity: "recording".into(),
             },
-            &Default::default(),
-            Some(&selected),
-            None,
+            fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                compensation_limits: &Default::default(),
+                execution_instance: Some(&selected),
+                workflow_bindings: None,
+            },
             budget,
             cancel,
             NativeJoinLocus {
@@ -698,9 +706,11 @@ fn source_and_package_retry_candidate_preserves_distinct_outcomes_and_replay_ind
                 authority: "test".into(),
                 identity: "recording".into(),
             },
-            &Default::default(),
-            Some(&selected),
-            None,
+            fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                compensation_limits: &Default::default(),
+                execution_instance: Some(&selected),
+                workflow_bindings: None,
+            },
             budget,
             cancel,
             NativeJoinLocus {
@@ -864,9 +874,11 @@ fn source_and_package_mixed_candidates_prepare_complete_independent_oracles() {
                         authority: "test".into(),
                         identity: "recording".into(),
                     },
-                    &Default::default(),
-                    Some(&selected),
-                    None,
+                    fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                        compensation_limits: &Default::default(),
+                        execution_instance: Some(&selected),
+                        workflow_bindings: None,
+                    },
                     budget,
                     cancel,
                     NativeJoinLocus {
@@ -946,9 +958,11 @@ fn source_and_package_recovery_candidates_preserve_authored_indices_and_real_pre
                     authority: "test".into(),
                     identity: "recording".into(),
                 },
-                &Default::default(),
-                Some(&selected),
-                None,
+                fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                    compensation_limits: &Default::default(),
+                    execution_instance: Some(&selected),
+                    workflow_bindings: None,
+                },
                 budget,
                 cancel,
                 NativeJoinLocus {

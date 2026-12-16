@@ -34,7 +34,7 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
     let over = claim.over().expect("the claim has an over parameter");
     assert!(matches!(&over.1, ValueType::Reference(_)));
     assert!(system
-        .instances(&over.1)
+        .instances(over.1)
         .expect("the bounded population can enumerate its instances")
         .is_empty());
     assert_eq!(
@@ -78,7 +78,7 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     let claim = world.claim("Likely");
     let over = claim.over().expect("the claim has an over parameter");
     assert!(matches!(
-        system.claim_instances(&over.1),
+        system.claim_instances(over.1),
         Err(fsl_eval::simulation::model::NoClaimInstances::NoInitialState)
     ));
     assert_eq!(
