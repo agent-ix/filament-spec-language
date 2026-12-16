@@ -6481,7 +6481,7 @@ fn read_nodes_partial(
     nodes.sort_by(|a, b| {
         let label = |node: &DocumentNode<'_>| match node {
             DocumentNode::Type(_, _, label) | DocumentNode::Population(_, _, label) => {
-                label.clone()
+                label.as_str()
             }
         };
         label(a).cmp(&label(b))

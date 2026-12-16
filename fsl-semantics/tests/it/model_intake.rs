@@ -1818,6 +1818,120 @@ fn composite_cycle_document(package_identity: &str, count: usize) -> ModelPackag
     ))
 }
 
+fn composite_edges_document(
+    package_identity: &str,
+    type_count: usize,
+    edges: &[(usize, usize, bool, &str)],
+) -> ModelPackageDocument {
+    let mut relationships = vec![Vec::new(); type_count];
+    for (ordinal, (owner, target, composite, direction)) in edges.iter().enumerate() {
+        relationships[*owner].push(serde_json::json!({
+            "category": "structural",
+            "composite": composite,
+            "direction": direction,
+            "identity": format!("ix://{package_identity}/relationship/C{owner}-has{ordinal}-C{target}"),
+            "origin": {"generated": {
+                "generatorIdentity": "ix://acme/orders/generator",
+                "generatorVersion": "1.0.0",
+                "inputIdentities": ["ix://acme/orders/generator"],
+            }},
+            "sourceEnd": {
+                "role": "has",
+                "type": format!("ix://{package_identity}/C{owner}"),
+                "multiplicity": {"lower": 0, "ordered": false, "unique": false},
+            },
+            "targetEnd": {
+                "role": "part_of",
+                "type": format!("ix://{package_identity}/C{target}"),
+                "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false},
+            },
+        }));
+    }
+    let types = (0..type_count)
+        .map(|position| {
+            let identity = format!("ix://{package_identity}/C{position}");
+            wire_type(
+                &identity,
+                serde_json::json!({"module": package_identity, "name": "object_type"}),
+                serde_json::json!({
+                    "supertypes": [],
+                    "fields": [],
+                    "operations": [],
+                    "relationships": relationships[position],
+                }),
+            )
+        })
+        .collect();
+    ModelPackageDocument::from_value(wire_envelope(
+        package_identity,
+        serde_json::json!([wire_construct(
+            package_identity,
+            "object_type",
+            meaning::OBJECT_TYPE,
+            serde_json::json!({}),
+        )]),
+        Value::Array(types),
+    ))
+}
+
+fn malformed_composite_document(
+    package_identity: &str,
+    composite: Option<Value>,
+) -> ModelPackageDocument {
+    let relationship_identity = format!("ix://{package_identity}/relationship/C0-has-C1");
+    let mut relationship = serde_json::json!({
+        "category": "structural",
+        "direction": "source-to-target",
+        "identity": relationship_identity,
+        "origin": {"source": {
+            "sourceIdentity": "ix://acme/orders/spec",
+            "path": "orders.md",
+            "startLine": 17,
+            "startColumn": 4,
+            "endLine": 17,
+            "endColumn": 31,
+        }},
+        "sourceEnd": {
+            "role": "has",
+            "type": format!("ix://{package_identity}/C0"),
+            "multiplicity": {"lower": 0, "ordered": false, "unique": false},
+        },
+        "targetEnd": {
+            "role": "part_of",
+            "type": format!("ix://{package_identity}/C1"),
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false},
+        },
+    });
+    if let Some(composite) = composite {
+        relationship["composite"] = composite;
+    }
+    let types = (0..2)
+        .map(|position| {
+            let identity = format!("ix://{package_identity}/C{position}");
+            wire_type(
+                &identity,
+                serde_json::json!({"module": package_identity, "name": "object_type"}),
+                serde_json::json!({
+                    "supertypes": [],
+                    "fields": [],
+                    "operations": [],
+                    "relationships": if position == 0 { vec![relationship.clone()] } else { Vec::new() },
+                }),
+            )
+        })
+        .collect();
+    ModelPackageDocument::from_value(wire_envelope(
+        package_identity,
+        serde_json::json!([wire_construct(
+            package_identity,
+            "object_type",
+            meaning::OBJECT_TYPE,
+            serde_json::json!({}),
+        )]),
+        Value::Array(types),
+    ))
+}
+
 fn assert_composite_cycle_refusal(
     refusals: &[fsl_semantics::model::normalize::ModelRefusal],
     count: usize,
@@ -1865,15 +1979,23 @@ fn a_composite_cycle_of_any_length_is_refused_by_the_readers_rule() {
         for count in [300_usize, 100_000] {
             let document = composite_cycle_document(package_identity, count);
             let started = std::time::Instant::now();
+            let records_started = std::time::Instant::now();
             let refusals = read_records(package_identity, &document)
                 .expect_err("the independent neutral reader refuses a composite cycle");
+            let records_elapsed = records_started.elapsed();
             assert_composite_cycle_refusal(&refusals, count);
             let selection = DomainPackageRef {
                 identity: package_identity.to_owned(),
             };
+            let package_started = std::time::Instant::now();
             let refusals = read_domain_package(selection, &document)
                 .expect_err("the domain-package neutral reader refuses a composite cycle");
+            let package_elapsed = package_started.elapsed();
             assert_composite_cycle_refusal(&refusals, count);
+            eprintln!(
+                "composite-cycle count={count} read_records={records_elapsed:?} read_domain_package={package_elapsed:?} total={:?}",
+                started.elapsed()
+            );
             assert!(
                 started.elapsed() < std::time::Duration::from_secs(60),
                 "both neutral reader routes took {:?} for {count} types",
@@ -1881,6 +2003,126 @@ fn a_composite_cycle_of_any_length_is_refused_by_the_readers_rule() {
             );
         }
     });
+}
+
+#[trace("FR-260-AC-3")]
+#[test]
+fn composite_cycle_walk_uses_only_true_owner_to_target_edges() {
+    let package = "acme/orders";
+    let all_false = composite_edges_document(
+        package,
+        4,
+        &[
+            (0, 1, false, "source-to-target"),
+            (1, 2, false, "source-to-target"),
+            (2, 3, false, "source-to-target"),
+            (3, 0, false, "source-to-target"),
+        ],
+    );
+    let records =
+        read_records(package, &all_false).expect("ordinary reference cycles remain valid");
+    let retained: Vec<_> = records
+        .iter()
+        .filter_map(|record| match record {
+            fsl_semantics::model::domain_package::DomainPackageRecord::Relationship(link) => {
+                Some(link.composite)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(retained, [false, false, false, false]);
+
+    let mixed = composite_edges_document(
+        package,
+        4,
+        &[
+            (0, 1, true, "source-to-target"),
+            (1, 2, false, "source-to-target"),
+            (2, 3, true, "source-to-target"),
+            (3, 0, true, "source-to-target"),
+        ],
+    );
+    let records = read_records(package, &mixed).expect("the false edge breaks the owned cycle");
+    let retained: Vec<_> = records
+        .iter()
+        .filter_map(|record| match record {
+            fsl_semantics::model::domain_package::DomainPackageRecord::Relationship(link) => {
+                Some(link.composite)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(retained, [true, false, true, true]);
+
+    let acyclic = composite_edges_document(
+        package,
+        5,
+        &[
+            (0, 1, true, "source-to-target"),
+            (1, 2, true, "source-to-target"),
+            (2, 3, true, "source-to-target"),
+            (3, 4, true, "source-to-target"),
+        ],
+    );
+    assert!(
+        read_records(package, &acyclic).is_ok(),
+        "a composite chain is acyclic"
+    );
+
+    let diamond = composite_edges_document(
+        package,
+        4,
+        &[
+            (0, 1, true, "undirected"),
+            (0, 2, true, "undirected"),
+            (1, 3, true, "undirected"),
+            (2, 3, true, "undirected"),
+        ],
+    );
+    assert!(
+        read_records(package, &diamond).is_ok(),
+        "a finished shared target and undirected navigation do not make an ownership cycle"
+    );
+}
+
+#[trace("FR-260-AC-3", "FR-056-AC-5", "FR-056-AC-33")]
+#[test]
+fn inline_relationship_composite_is_required_boolean_at_its_origin() {
+    let package = "acme/orders";
+    for composite in [
+        None,
+        Some(Value::Null),
+        Some(Value::String("true".to_owned())),
+    ] {
+        let document = malformed_composite_document(package, composite);
+        let selection = DomainPackageRef {
+            identity: package.to_owned(),
+        };
+        let records_refusals = read_records(package, &document)
+            .expect_err("the typed reader requires Boolean composite ownership");
+        let package_refusals = read_domain_package(selection, &document)
+            .expect_err("the package reader stops on malformed composite ownership");
+        for refusals in [&records_refusals, &package_refusals] {
+            assert_eq!(refusals.len(), 1, "{refusals:?}");
+            let fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration {
+                node,
+                artifact,
+                span,
+                member,
+            } = &refusals[0].cause
+            else {
+                panic!("expected a typed malformed-declaration: {refusals:?}");
+            };
+            assert_eq!(node, "ix://acme/orders/relationship/C0-has-C1");
+            assert_eq!(artifact.as_deref(), Some("ix://acme/orders/spec"));
+            assert_eq!(span.unwrap().start.line.get(), 17);
+            assert_eq!(span.unwrap().start.column.get(), 4);
+            assert_eq!(
+                member.to_string(),
+                "TypeDefinition.relationships[0].composite"
+            );
+        }
+    }
 }
 
 /// ADR-010 OBS-006 / ADR-013 O-03 (#213 S-2's own adverse test, named but not
