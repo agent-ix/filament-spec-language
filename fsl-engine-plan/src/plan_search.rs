@@ -1224,11 +1224,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                             }
                         }
                         ClauseOutcome::Incomplete(incomplete) => {
-                            Err(Stop::Cause(PlanStopCause::LimitReached {
-                                limit: incomplete.limit_kind.as_str(),
-                                value: incomplete.limit,
-                                setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
-                            }))
+                            Err(Stop::Cause(PlanStopCause::MeterIncomplete(incomplete.clone())))
                         }
                         ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
                             self.ops
@@ -1236,17 +1232,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                                 .map(PlanStopCause::RetainedFamilySemanticIncomplete)
                                 .expect("family-incomplete outcome maps to a semantic stop"),
                         )),
-                        ClauseOutcome::Allocation { .. } => Err(Stop::Error(
-                            PlanSearchError::RetainedNativeEvaluation(outcome),
-                        )),
-                        ClauseOutcome::KernelRefused(_)
+                        ClauseOutcome::Allocation { .. }
+                        | ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::FamilyRefused(_)
                         | ClauseOutcome::NotBoolean
-                        | ClauseOutcome::Stopped(_) => {
-                            Err(Stop::Error(PlanSearchError::ReplayRejected(
-                                "a native operation did not produce a defined runtime outcome",
-                            )))
-                        }
+                        | ClauseOutcome::Stopped(_) => Err(Stop::Error(
+                            PlanSearchError::RetainedNativeEvaluation(outcome),
+                        )),
                     },
                 };
                 match result {
@@ -1261,10 +1253,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             Some(guards) => system.visit_timed_plan_candidates(state, &operations, &guards, Some(cancel), &mut visit),
             None => system.visit_plan_candidates(state, &operations, Some(cancel), &mut visit),
         };
-        visited.map_err(|original| self.candidate_stop(original))?;
         if let Some(stop) = stopped {
             return Err(stop);
         }
+        visited.map_err(|original| self.candidate_stop(original))?;
         fsl_eval::automaton::retain_complete_plan_actions(system, actions)
             .map(Some)
             .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop.into())))

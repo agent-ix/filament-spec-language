@@ -386,6 +386,16 @@ fn a_two_instance_capture_keeps_the_original_default_work_denial() {
     "FSpec-FR-809-AC-2"
 )]
 fn a_weighted_dense_plan_preserves_the_common_delay_of_every_positive_draw() {
+    common_native_clock_guard(true);
+}
+
+#[test]
+#[trace("FR-1012-AC-19", "FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+fn a_weighted_source_plan_preserves_the_common_native_clock_guard() {
+    common_native_clock_guard(false);
+}
+
+fn common_native_clock_guard(include_package: bool) {
     let model = r#"language "ix:native" edition "1-draft";
         domain "test/plan-time";
         object Machine {
@@ -433,20 +443,7 @@ fn a_weighted_dense_plan_preserves_the_common_delay_of_every_positive_draw() {
                 "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis
             }),
         );
-        compile(directory.path(), &unit, json!({"models":models}));
-        assert!(!directory.path().join("unit.native").exists());
-        let package_result = run(
-            directory.path(),
-            json!({
-                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis
-            }),
-        );
         assert_eq!(source_result.0, exit, "{}", source_result.1);
-        assert_eq!(package_result.0, exit, "{}", package_result.1);
-        assert_eq!(
-            without_package_name(source_result.1.clone()),
-            without_package_name(package_result.1),
-        );
         let outcome = &source_result.1["synthesis"];
         assert_eq!(outcome["status"], status, "{outcome}");
         assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
@@ -459,6 +456,74 @@ fn a_weighted_dense_plan_preserves_the_common_delay_of_every_positive_draw() {
             assert_eq!(outcome["objective"]["value"]["numerator"], "2", "{outcome}");
             assert_eq!(outcome["replay"]["outcome"], "reproduced", "{outcome}");
         } else {
+            assert!(outcome["plan"].is_null(), "{outcome}");
+        }
+        if include_package {
+            compile(directory.path(), &unit, json!({"models":models}));
+            assert!(!directory.path().join("unit.native").exists());
+            let package_result = run(directory.path(), json!({
+                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis
+            }));
+            assert_eq!(package_result.0, exit, "{}", package_result.1);
+            assert_eq!(
+                without_package_name(source_result.1),
+                without_package_name(package_result.1),
+            );
+        }
+    }
+}
+
+/// Use the original timed policy to constrain a shared delay after two draws.
+#[test]
+#[trace("FR-1012-AC-18", "FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+fn a_dense_policy_requires_one_schedule_for_every_weighted_history() {
+    let model = r#"language "ix:native" edition "1-draft";
+        domain "test/plan-time";
+        object Machine {
+            done: Boolean;
+            mark: Int[0,1];
+            operation flip(ok: Boolean) modifies self.done, self.mark {
+                pre Unflipped { not self.done };
+                post Chosen { self.done and ((ok and self.mark = 0) or (not ok and self.mark = 1)) };
+            }
+        }
+        population machines: Machine;
+    "#;
+    for (right_through, right_at, expected_exit) in [(1, 2, 0), (2, 3, 10)] {
+        let formula = format!(
+            "(always[0 s,1 s] holds(not c.done) and eventually[2 s,2 s] holds(c.done and c.mark = 0)) \
+             or (always[0 s,{right_through} s] holds(not c.done) \
+                 and eventually[{right_at} s,{right_at} s] holds(c.done and c.mark = 1))",
+        );
+        let (directory, unit, models, mut synthesis) =
+            timed_plan_request(model, &formula, "on origin", 1);
+        let unit = unit.replace("satisfies { true }", "satisfies { Reach.final.done }")
+            + "\nrandom M::Machine::flip(ok) ~ { true: 1, false: 1 };";
+        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+        synthesis["i2"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(directory.path(), json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }));
+        compile(directory.path(), &unit, json!({"models":models}));
+        assert!(!directory.path().join("unit.native").exists());
+        let from_package = run(directory.path(), json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }));
+        assert_eq!(from_source.0, expected_exit, "{}", from_source.1);
+        assert_eq!(from_package.0, expected_exit, "{}", from_package.1);
+        assert_eq!(
+            without_package_name(from_source.1.clone()),
+            without_package_name(from_package.1),
+        );
+        let outcome = &from_source.1["synthesis"];
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
+        if expected_exit == 0 {
+            assert_eq!(outcome["status"], "optimal", "{outcome}");
+            assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "2", "{outcome}");
+            assert_eq!(outcome["replay"]["outcome"], "reproduced", "{outcome}");
+        } else {
+            assert_eq!(outcome["status"], "infeasible", "{outcome}");
             assert!(outcome["plan"].is_null(), "{outcome}");
         }
     }
@@ -722,7 +787,7 @@ fn a_package_plan_preserves_the_original_policy_selection_and_malformed_row_refu
     );
     let (directory, unit, mut models, mut synthesis) = timed_plan_request(
         &model,
-        "eventually[2 s,2 s] holds(c.done)",
+        "eventually[0,1] holds(c.done)",
         "on origin",
         1,
     );
@@ -737,10 +802,12 @@ fn a_package_plan_preserves_the_original_policy_selection_and_malformed_row_refu
     }));
     let unit = unit
         .replace("model M = \"test/plan-time\";", "model M = \"test/plan-time\"; model Other = \"test/foreign-plan-time\";")
-        .replace("time M dense unit s;", "time M dense unit s; time Other dense unit s;")
+        .replace("filament.temporal.timed/v1", "filament.temporal.infinite-trace/v1")
+        .replace("time M dense unit s;", "")
+        .replace("clock \"model-time\"", "clock \"model-steps\"")
         + r#"
-        temporal Foreign using t over (c: Other::Machine) clock "model-time" on origin {
-            eventually[2 s,2 s] holds(c.done)
+        temporal Foreign using t over (c: Other::Machine) clock "model-steps" on origin {
+            eventually[0,1] holds(c.done)
         }
     "#;
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
@@ -802,79 +869,111 @@ fn a_package_plan_preserves_the_original_policy_selection_and_malformed_row_refu
     assert!(original.get("synthesis").is_none(), "{original}");
 }
 
-/// An impossible native clock guard leaves no word on which to read the
-/// policy's undefined arithmetic. Both closures must retain that distinction.
+/// An empty native clock region leaves no word on which to read an atom.
+/// A reachable region still reports the atom's original accounting stop.
 #[test]
 #[trace("FR-1012-AC-19")]
 fn an_empty_native_delay_region_does_not_read_a_timed_policy_atom() {
+    empty_native_delay_region(true);
+}
+
+#[test]
+#[trace("FR-1012-AC-19")]
+fn an_empty_source_delay_region_does_not_read_a_timed_policy_atom() {
+    empty_native_delay_region(false);
+}
+
+fn empty_native_delay_region(include_package: bool) {
     let model = GO_MODEL
         .replace("mark: Int[0,1];", "mark: Int[0,1]; x: Clock;")
         .replace("pre Enabled { not self.done };", "");
-    let (directory, unit, models, synthesis) =
-        timed_plan_request(&model, "holds(6 mod c.mark = 0)", "on origin", 1);
-    let unit = unit.replacen(
-        "profile v",
-        "profile ops_profile = \"filament.model.complete/v1\"; profile v",
-        1,
-    )
-        + r#"
-        pre Unreachable using ops_profile on M::Machine::go {
-            not self.done and self.x < 1 s and self.x > 2 s
-        }
-    "#;
-    std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
-    let from_source = run(
-        directory.path(),
-        json!({
+    let atom = "holds(100 * 100 > 1 and c.done)";
+    for (guard, expected) in [("self.x < 1 s and self.x > 2 s", 10), ("self.x = 2 s", 22)] {
+        let (directory, unit, models, mut synthesis) =
+            timed_plan_request(&model, atom, "on origin", 1);
+        synthesis["accounting"] = json!({"integer_bits": 12});
+        let unit = unit.replacen(
+            "profile v",
+            "profile ops_profile = \"filament.model.complete/v1\"; profile v",
+            1,
+        ) + &format!(
+            "\npre Enabled using ops_profile on M::Machine::go {{ not self.done and {guard} }}"
+        );
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(directory.path(), json!({
             "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis
-        }),
-    );
-    compile(directory.path(), &unit, json!({"models":models}));
-    assert!(!directory.path().join("unit.native").exists());
-    let from_package = run(
-        directory.path(),
-        json!({
-            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis
-        }),
-    );
-    for (exit, result) in [from_source, from_package] {
-        let outcome = &result["synthesis"];
-        assert_eq!(exit, 10, "{result}");
-        assert_eq!(outcome["status"], "infeasible", "{outcome}");
-        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
+        }));
+        let from_package = include_package.then(|| {
+            compile(directory.path(), &unit, json!({"models":models}));
+            assert!(!directory.path().join("unit.native").exists());
+            run(directory.path(), json!({
+                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis
+            }))
+        });
+        for (exit, result) in std::iter::once(from_source).chain(from_package) {
+            let outcome = &result["synthesis"];
+            assert_eq!(exit, expected, "{guard}: {result}");
+            if expected == 10 {
+                assert_eq!(outcome["status"], "infeasible", "{outcome}");
+                assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
+            } else {
+                assert_eq!(outcome["status"], "incomplete", "{outcome}");
+                assert_eq!(outcome["cause"]["setting"], "accounting.integer_bits", "{outcome}");
+            }
+        }
     }
 }
 
 /// A discrete post-state reached only through an empty dense region cannot
-/// contribute the undefined precondition of a later invocation.
+/// contribute the accounting stop of a later invocation.
 #[test]
-#[trace("FR-1012-AC-9", "FR-1012-AC-19")]
-fn an_impossible_dense_prefix_cannot_reach_a_later_undefined_contract() {
+#[trace("FR-1012-AC-19")]
+fn an_impossible_dense_prefix_cannot_reach_a_later_stopped_contract() {
+    impossible_native_dense_prefix(true);
+}
+
+#[test]
+#[trace("FR-1012-AC-19")]
+fn an_impossible_source_prefix_cannot_reach_a_later_stopped_contract() {
+    impossible_native_dense_prefix(false);
+}
+
+fn impossible_native_dense_prefix(include_package: bool) {
+    const MARK: &str = "9223372036854775807";
     let model = r#"language "ix:native" edition "1-draft";
         domain "test/plan-time";
         object Machine {
             done: Boolean;
-            mark: Int[0,2];
+            mark: Int[0,9223372036854775807];
+            ready: Boolean;
             x: Clock;
             operation go() modifies self.done {
                 post Gone { self.done };
             }
-            operation engage() modifies self.done, self.mark {
+            operation engage() modifies self.done, self.ready {
                 pre Ready { not self.done };
-                post Engaged { self.done and self.mark = 2 };
+                post Engaged { self.done and self.ready };
             }
-            operation finish() modifies self.done {
+            operation finalize_step() modifies self.done {
                 post Finished { not self.done };
             }
         }
         population machines: Machine;
     "#;
-    for (clock_guard, reaches_undefined) in [
+    for (clock_guard, reaches_accounting_stop) in [
         ("self.x < 1 s and self.x > 2 s", false),
         ("self.x < 1 s", true),
     ] {
-        let (directory, unit, models, synthesis) =
-            timed_plan_request(model, "always[0 s,4 s] holds(c.mark >= 0)", "on origin", 1);
+        let (directory, unit, models, mut synthesis) =
+            timed_plan_request(model, "eventually[0 s,4 s] holds(c.ready)", "on origin", 1);
+        synthesis["accounting"] = json!({"integer_bits": 63});
+        let snapshot_path = directory.path().join("initial.json");
+        let mut snapshot: Value =
+            serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+        let fields = &mut snapshot["populations"][0]["objects"][0]["fields"];
+        fields["mark"] = json!({"integer":MARK});
+        fields["ready"] = json!({"boolean":false});
+        std::fs::write(snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
         let unit = unit.replace("Int[1,1]", "Int[2,2]").replacen(
             "profile v",
             "profile ops_profile = \"filament.model.complete/v1\"; profile v",
@@ -885,8 +984,8 @@ fn an_impossible_dense_prefix_cannot_reach_a_later_undefined_contract() {
                 pre GoClock using ops_profile on M::Machine::go {{
                     not self.done and {clock_guard}
                 }}
-                pre FinishReady using ops_profile on M::Machine::finish {{
-                    if self.done then 5 mod self.mark = 1 else false
+                pre FinalizeReady using ops_profile on M::Machine::finalize_step {{
+                    self.done and (self.ready or self.mark + self.mark > 0)
                 }}
                 "#,
             );
@@ -897,28 +996,28 @@ fn an_impossible_dense_prefix_cannot_reach_a_later_undefined_contract() {
                 "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis
             }),
         );
-        compile(directory.path(), &unit, json!({"models":models}));
-        assert!(!directory.path().join("unit.native").exists());
-        let from_package = run(
-            directory.path(),
-            json!({
+        let from_package = include_package.then(|| {
+            compile(directory.path(), &unit, json!({"models":models}));
+            assert!(!directory.path().join("unit.native").exists());
+            run(directory.path(), json!({
                 "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis
-            }),
-        );
+            }))
+        });
 
-        for (route, (exit, result)) in [("source", from_source), ("package", from_package)] {
+        let routes = std::iter::once(("source", from_source))
+            .chain(from_package.map(|result| ("package", result)));
+        for (route, (exit, result)) in routes {
             let outcome = &result["synthesis"];
             let context = format!("{route}, {clock_guard}: {result}");
-            if reaches_undefined {
+            if reaches_accounting_stop {
                 assert_eq!(exit, 22, "{context}");
                 assert_eq!(outcome["status"], "incomplete", "{context}");
                 assert_eq!(
-                    outcome["cause"],
-                    json!({"type":"contract-undefined", "clause":"FinishReady"}),
+                    outcome["cause"]["setting"],
+                    "accounting.integer_bits",
                     "{context}"
                 );
-                assert!(outcome["plan"].is_null(), "{context}");
-                assert!(outcome["certificate"].is_null(), "{context}");
+                assert_ne!(outcome["certificate"]["outcome"], "accepted", "{context}");
             } else {
                 assert_eq!(exit, 0, "{context}");
                 assert_eq!(outcome["status"], "optimal", "{context}");
@@ -927,7 +1026,7 @@ fn an_impossible_dense_prefix_cannot_reach_a_later_undefined_contract() {
                 assert_eq!(outcome["replay"]["outcome"], "reproduced", "{context}");
                 assert_eq!(outcome["plan"]["length"], 2, "{context}");
                 assert_eq!(outcome["plan"]["steps"][0]["operation"], "engage", "{context}");
-                assert_eq!(outcome["plan"]["steps"][1]["operation"], "finish", "{context}");
+                assert_eq!(outcome["plan"]["steps"][1]["operation"], "finalize_step", "{context}");
             }
         }
     }

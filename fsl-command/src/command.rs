@@ -881,9 +881,9 @@ pub enum RunCause {
     /// The original operation identity refusal after transition construction.
     #[error(transparent)]
     PlanTransitionIdentity(filament_semantic_value::semantic_node::IdentityRefusal),
-    /// An original native clock predicate stopped without a Boolean reading.
-    #[error("native timed predicate reading failed: {0:?}")]
-    PlanTimedPredicate(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
+    /// An original native plan predicate stopped without a Boolean reading.
+    #[error("native plan predicate reading failed: {0:?}")]
+    PlanTimedPredicate(fsl_eval::simulation::model::SharedClauseOutcome),
     /// A native plan buffer's requested layout is not representable.
     #[error("resource_exhausted/reservation-size-overflow: {requested} bytes")]
     PlanStorageCapacity {
@@ -1534,7 +1534,7 @@ impl RunCause {
         let Self::PlanTimedPredicate(original) = self else {
             return None;
         };
-        Some(match original.as_ref() {
+        Some(match &**original {
             ClauseOutcome::KernelRefused(refusal) => refusal.code().zip(refusal.cause())
                 .map_or(CatalogCode::new("runtime_invariant", "established-invariant-broken"), |(code, cause)| CatalogCode::new(code, cause)),
             ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => *code,
@@ -1548,7 +1548,7 @@ impl RunCause {
         let Self::PlanTimedPredicate(original) = self else {
             return None;
         };
-        let ClauseOutcome::KernelRefused(refusal) = original.as_ref() else {
+        let ClauseOutcome::KernelRefused(refusal) = &**original else {
             return None;
         };
         let record = fsl_foundation::diagnostic::kernel_refusal_record(refusal, None)?;

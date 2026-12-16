@@ -880,7 +880,9 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
             };
             return match &*original {
                 ClauseOutcome::Allocation { .. } => RunCause::NativeConstructionShared(original),
-                _ => RunCause::PlanTimedPredicate(original),
+                _ => RunCause::PlanTimedPredicate(
+                    fsl_eval::simulation::model::SharedClauseOutcome::from_reading(original),
+                ),
             };
         }
         PlanSearchError::RuleStopped(stop) if matches!(
@@ -916,6 +918,12 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
             ) =>
         {
             return RunCause::NativeConstructionRetained(original);
+        }
+        PlanSearchError::RetainedNativeEvaluation(original)
+            if matches!(&*original, ClauseOutcome::KernelRefused(_) | ClauseOutcome::FamilyRefused(_) |
+                ClauseOutcome::Stopped(_)) =>
+        {
+            return RunCause::PlanTimedPredicate(original);
         }
         other => other,
     };
@@ -1455,6 +1463,55 @@ mod tests {
             assert_eq!(rendered["code"], "resource_exhausted");
             assert_eq!(rendered["cause"], "allocation-failed");
             assert_eq!(rendered["details"], document["diagnostics"][0]["details"]);
+        }
+    }
+
+    #[test]
+    #[trace("FR-1012-AC-19", "FR-286-AC-43")]
+    fn plan_predicate_refusals_keep_original_kernel_fields_on_both_wire_routes() {
+        use filament_exact::{NodeKey, PathSegment, Refusal, UniverseId};
+        use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome, TimedStop};
+        use std::sync::Arc;
+
+        let key = |name: &str| {
+            NodeKey::new("plan", vec![PathSegment::Text(name.to_owned())], 0).unwrap()
+        };
+        let required = key("required");
+        let supplied = key("supplied");
+        let refusal = Arc::new(ClauseOutcome::KernelRefused(Refusal::ForeignReference {
+            required: UniverseId::new(required.clone()),
+            supplied: UniverseId::new(supplied.clone()),
+        }));
+        let stopped = [
+            PlanSearchError::RetainedNativeEvaluation(SharedClauseOutcome::from_shared(
+                "pre".to_owned(), Arc::clone(&refusal),
+            )),
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(
+                TimedStop::PredicateReadingRefused(Arc::clone(&refusal)),
+            ))),
+        ];
+        for native in stopped {
+            let error = super::super::RunError {
+                operation: fsl_replay::Operation::Analyze,
+                recording_retained: None,
+                cause: plan_failure(native),
+                sources: crate::Sources::default(),
+            };
+            let RunCause::PlanTimedPredicate(original) = &error.cause else {
+                panic!("the native predicate refusal must survive: {error:?}");
+            };
+            assert!(std::ptr::eq(&**original, Arc::as_ptr(&refusal)));
+            let legacy = error.value().unwrap();
+            assert_eq!(legacy["code"], "foreign_reference", "{legacy}");
+            assert_eq!(legacy["cause"], "foreign-universe", "{legacy}");
+            assert_eq!(legacy["details"]["required"], required.to_string());
+            assert_eq!(legacy["details"]["supplied"], supplied.to_string());
+            let document =
+                crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+            let diagnostic = &document["diagnostics"][0];
+            assert_eq!(diagnostic["code"], legacy["code"]);
+            assert_eq!(diagnostic["cause"], legacy["cause"]);
+            assert_eq!(diagnostic["details"], legacy["details"]);
         }
     }
 

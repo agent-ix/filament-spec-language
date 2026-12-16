@@ -5888,10 +5888,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             Some(selected) => self.same_key(selected, &record_key)?,
             None => false,
         };
-        if !matches_selected {
-            // With no selected identity row for the field's declaring node,
-            // its checked record declaration key must be the exact operand
-            // identity; equal field shape is never evidence.
+        let source_presence = if !matches_selected {
+            // A source record, such as the isolated plan state record, can
+            // have a distinct Exact type key and admitted declaration node.
             let declaration_key = self.key(field_declaration)?;
             let declaration = self
                 .lookup_node(field_declaration)?
@@ -5903,10 +5902,17 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                         | CheckedNodeKind::CompositeType(CompositeTypeForm::Record)
                 )
             );
-            if !record_form || !self.same_key(&declaration_key, &record_key)? {
+            if !record_form {
                 return Err(fault("reader-record-field-exact-type-matches-operand").into());
             }
-        }
+            if self.same_key(&declaration_key, &record_key)? {
+                None
+            } else {
+                Some(self.source_record_presence(id, field_declaration, &record_key, field_name)?)
+            }
+        } else {
+            None
+        };
         // Selected model records retain field presence independently from
         // member-type projection, so nested option and collection types do not
         // require projecting the record's complete Exact type.
@@ -5945,7 +5951,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 })
             }
         };
-        let presence = match selected_presence {
+        let presence = match selected_presence.or(source_presence) {
             Some(presence) => presence,
             None => {
                 let mut from_view = None;
@@ -5998,6 +6004,45 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             },
             self.copy_indices(&[child])?,
         ))
+    }
+
+    fn source_record_presence(
+        &self,
+        use_node: &CheckedNodeId,
+        declaration: &CheckedNodeId,
+        record: &NodeKey,
+        field: &str,
+    ) -> Result<filament_exact::Presence, BuildError> {
+        for row in self.index.identities.source_record_rows() {
+            self.work(1)?;
+            let same = match self.preparation {
+                Some(caller) => caller.compare_ids(&row.structural_node, declaration)
+                    .map_err(BuildError::from)?.is_eq(),
+                None => match self.index.native {
+                    Some(native) => native.compare_ids(&row.structural_node, declaration)
+                        .map_err(BuildError::from)?.is_eq(),
+                    None => row.structural_node == *declaration,
+                },
+            };
+            if !same || !self.same_key(&row.record_key, record)? {
+                continue;
+            }
+            for member in &row.members {
+                self.work(1)?;
+                if self.same_text(&member.admitted_name, field)? {
+                    return if member.value_type.is_some() {
+                        Ok(member.presence)
+                    } else {
+                        Err(BuildError::Unsupported {
+                            reason: UnsupportedReason::MissingTypeRepresentation,
+                            node: self.copy_id(use_node)?,
+                        })
+                    };
+                }
+            }
+            break;
+        }
+        Err(fault("reader-record-field-exact-type-matches-operand").into())
     }
 
     /// The presence of record member `field` as the admitted record

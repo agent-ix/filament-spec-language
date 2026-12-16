@@ -7,7 +7,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     Action, ClauseOutcome, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::ExpansionStop;
 use ix_trace_rs::implements;
 
 use super::types::{PlanOutcome, PlanScenario, RetainedPlanSemanticIncomplete};
@@ -156,6 +156,7 @@ pub(crate) fn actions_at_with_guards(
     let mut denied = None;
     let mut family_incomplete = None;
     let mut native_failure = None;
+    let mut native_accounting = None;
     let mut visit = |event: Event<'_>| match event {
         Event::Begin(_) | Event::Disabled(_) => Control::Continue,
         Event::Completed {
@@ -193,15 +194,7 @@ pub(crate) fn actions_at_with_guards(
                 Control::Stop
             }
             ClauseOutcome::Incomplete(incomplete) => {
-                denied = Some(ExpansionStop {
-                    cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                    limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
-                    allocation_requested: None,
-                });
-                Control::Stop
-            }
-            ClauseOutcome::Allocation { .. } => {
-                native_failure = Some(outcome);
+                native_accounting = Some(incomplete.clone());
                 Control::Stop
             }
             ClauseOutcome::FamilyIncomplete(_) => {
@@ -214,15 +207,12 @@ pub(crate) fn actions_at_with_guards(
                 };
                 Control::Stop
             }
-            ClauseOutcome::KernelRefused(_)
+            ClauseOutcome::Allocation { .. }
+            | ClauseOutcome::KernelRefused(_)
             | ClauseOutcome::FamilyRefused(_)
             | ClauseOutcome::NotBoolean
             | ClauseOutcome::Stopped(_) => {
-                denied = Some(ExpansionStop {
-                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                    limit: None,
-                    allocation_requested: None,
-                });
+                native_failure = Some(outcome);
                 Control::Stop
             }
         },
@@ -233,6 +223,21 @@ pub(crate) fn actions_at_with_guards(
         }
         None => system.visit_plan_candidates(state, operations, Some(cancel), &mut visit),
     };
+    if let Some(original) = encoding_failure {
+        return Err(AdvanceError::StateKey(original));
+    }
+    if let Some(original) = native_failure {
+        return Err(AdvanceError::RetainedNativeEvaluation(original));
+    }
+    if let Some(original) = native_accounting {
+        return Err(AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Accounting(original)));
+    }
+    if let Some(error) = family_incomplete {
+        return Err(error);
+    }
+    if let Some(stop) = denied {
+        return Err(AdvanceError::Expansion(stop));
+    }
     native.map_err(|original| match original {
         fsl_eval::simulation::model::NativeCandidateError::Expansion(original) => {
             AdvanceError::Expansion(original)
@@ -244,18 +249,6 @@ pub(crate) fn actions_at_with_guards(
             AdvanceError::Preparation(original)
         }
     })?;
-    if let Some(original) = encoding_failure {
-        return Err(AdvanceError::StateKey(original));
-    }
-    if let Some(original) = native_failure {
-        return Err(AdvanceError::RetainedNativeEvaluation(original));
-    }
-    if let Some(error) = family_incomplete {
-        return Err(error);
-    }
-    if let Some(stop) = denied {
-        return Err(AdvanceError::Expansion(stop));
-    }
     if let Some((state, clause)) = undecided {
         return Err(AdvanceError::Undecided { state, clause });
     }
