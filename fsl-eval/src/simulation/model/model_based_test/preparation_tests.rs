@@ -199,7 +199,7 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
         let paid = budget.lock().unwrap().consumed();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
         input
-            .model_test_cancel()
+            .preparation_cancel()
             .cancel(filament_exact::CancelCause::Deadline);
         let ModelBasedTestError::PackageValueInput { failure, .. } = input
             .prepare_selected_model_based_target(&request, &selected)

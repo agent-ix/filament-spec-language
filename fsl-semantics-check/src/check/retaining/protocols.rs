@@ -761,7 +761,7 @@ fn check_protocol<'a>(
                 &declarations,
                 content_refused,
             );
-            check_controls(typing, protocol, &mut checked, &declarations);
+            check_controls(typing, protocol, &mut checked, &declarations, context.profile);
             if typing.refusals.len() > refusals_before {
                 found.refused.insert(protocol.name.name.as_str());
                 protocol_check_refusals.push(refused(typing.refusals.split_off(refusals_before)));
@@ -813,7 +813,7 @@ fn check_declared_parts(
         &unit.temporal_clauses,
         &context.unit_declarations,
     ) {
-        Ok(found) => (checked.requirements, checked.requirement_spans) = found,
+        Ok(found) => (checked.requirements, checked.requirement_sites) = found,
         Err(requirement_refusals) => refusals.extend(requirement_refusals),
     }
     match protocol_memory::check_models(protocol, &checked.controls) {
@@ -895,6 +895,7 @@ fn check_slots<'d>(
             &mut slot_cx,
             context.regions,
             context.profile,
+            &unit.profile_selections,
         )
     };
     match slots {
@@ -925,6 +926,7 @@ fn check_controls(
     protocol: &ProtocolDeclarationForm,
     checked: &mut protocol_clause::ProtocolDraft,
     declarations: &state_clause::ClauseDeclarations<'_>,
+    profile: Option<&str>,
 ) {
     let unit = typing.unit;
     let environment = typing.environment;
@@ -944,6 +946,7 @@ fn check_controls(
             &environment.models,
             &control_declarations,
             &mut control_cx,
+            profile,
         )
     };
     match controls {

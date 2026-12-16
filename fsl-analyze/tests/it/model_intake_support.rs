@@ -152,6 +152,7 @@ pub(crate) fn replay_model_graph_from_package(
         supply,
         subject,
         None,
+        None,
         fsl_replay::GraphReplayControls {
             reference_budget: None,
             identity: fsl_replay::ModelCheckLimits::default().identity,

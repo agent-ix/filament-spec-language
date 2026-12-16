@@ -52,7 +52,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Rational};
-use fsl_engine_kernel::model_check::refinement_kernel::{
+use fsl_replay_engine::contract_execution::refinement_kernel::{
     check_initial, check_step, open_systems, physical_clock_block_count, RefinementSystems,
 };
 use fsl_eval::simulation::model::{

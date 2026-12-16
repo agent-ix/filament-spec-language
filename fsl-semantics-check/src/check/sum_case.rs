@@ -100,6 +100,9 @@ pub(crate) struct UnionRef<'a> {
 }
 
 impl<'a> UnionRef<'a> {
+    pub(crate) fn member_names(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.members.iter().map(UnionMemberDeclaration::identifier)
+    }
     /// The union a `case` scrutinee of static type `scrutinee` ranges over,
     /// or `None` when the type is no declared union.
     pub(crate) fn of(types: &'a TypeEnvironment, scrutinee: &ValueType) -> Option<Self> {
@@ -181,6 +184,9 @@ pub(crate) struct UnionMember<'a> {
 }
 
 impl<'a> UnionMember<'a> {
+    pub(crate) fn authoring_target(&self) -> super::authoring::Target {
+        super::authoring::Target::UnionMember(self.declaration.clone(), self.position)
+    }
     /// The member at `position` of `union`, or `None` when it has none.
     pub(crate) fn of(union: UnionRef<'a>, position: usize) -> Option<Self> {
         Some(Self {

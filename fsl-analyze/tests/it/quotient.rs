@@ -1027,37 +1027,36 @@ fn a_symmetry_refutation_settles_as_the_unreduced_refutation_does() {
 
     let record = world.settle_clause(0, at_two(), reduced, &mut output_owner);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(record.label, ResultLabel::Refuted);
-    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
+    assert_eq!(record.label(), ResultLabel::Refuted);
+    assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
     let counterexample = record
-        .counterexample
-        .as_ref()
+        .counterexample()
         .expect("a retained counterexample");
 
     let plain = world.settle_clause(0, at_two(), unreduced, &mut output_owner);
-    assert!(matches!(plain.value.native_value(), TerminalValue::Refuted));
+    assert!(matches!(plain.value().native_value(), TerminalValue::Refuted));
     // The exploration counts are the quotient's own (asserted smaller
     // above); every other member names no reduction.
-    assert_ne!(record.exploration, plain.exploration);
-    assert!(record.canonical_refusal.is_none());
-    assert!(plain.canonical_refusal.is_none());
-    assert_eq!(record.label, plain.label);
-    assert_eq!(record.basis, plain.basis);
-    assert_eq!(record.execution, plain.execution);
-    assert_eq!(record.truth, plain.truth);
-    assert_eq!(record.method, plain.method);
-    assert_eq!(record.depth, plain.depth);
-    assert_eq!(record.limits, plain.limits);
-    assert_eq!(record.limit_reached, plain.limit_reached);
-    assert_eq!(record.counterexample, plain.counterexample);
-    assert_eq!(record.hints, plain.hints);
-    assert!(record.warnings.is_empty());
-    assert!(plain.warnings.is_empty());
-    assert!(record.load_buffering_diagnostics.is_none());
-    assert!(plain.load_buffering_diagnostics.is_none());
+    assert_ne!(record.exploration(), plain.exploration());
+    assert!(record.canonical_refusal().is_none());
+    assert!(plain.canonical_refusal().is_none());
+    assert_eq!(record.label(), plain.label());
+    assert_eq!(record.basis(), plain.basis());
+    assert_eq!(record.execution(), plain.execution());
+    assert_eq!(record.truth(), plain.truth());
+    assert_eq!(record.method(), plain.method());
+    assert_eq!(record.depth(), plain.depth());
+    assert_eq!(record.limits(), plain.limits());
+    assert_eq!(record.limit_reached(), plain.limit_reached());
+    assert_eq!(record.counterexample(), plain.counterexample());
+    assert_eq!(record.hints(), plain.hints());
+    assert!(record.warnings().is_empty());
+    assert!(plain.warnings().is_empty());
+    assert!(record.load_buffering_diagnostics().is_none());
+    assert!(plain.load_buffering_diagnostics().is_none());
     assert_eq!(
         record
             .verdict_cancellation()
@@ -1066,10 +1065,10 @@ fn a_symmetry_refutation_settles_as_the_unreduced_refutation_does() {
             .verdict_cancellation()
             .map(|snapshot| snapshot.cause())
     );
-    assert_eq!(record.memory_bound, plain.memory_bound);
-    assert_eq!(record.instance_bound, plain.instance_bound);
-    assert_eq!(record.checker, plain.checker);
-    assert_eq!(Some(counterexample), plain.counterexample.as_ref());
+    assert_eq!(record.memory_bound(), plain.memory_bound());
+    assert_eq!(record.instance_bound(), plain.instance_bound());
+    assert_eq!(record.checker(), plain.checker());
+    assert_eq!(Some(counterexample), plain.counterexample());
 
     let states = world.positions(counterexample);
     assert_eq!(values(&states[0]), (0, 0, 0));

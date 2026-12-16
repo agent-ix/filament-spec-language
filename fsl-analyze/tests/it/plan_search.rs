@@ -3642,22 +3642,18 @@ impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
 }
 
 fn lambda_objective_world(objective: &str, types: &str) -> World {
-    lambda_objective_world_for_goal(objective, types, "Reach.length >= 1")
+    lambda_objective_world_for_goal(objective, types, "Reach.length >= 1", (0, 3))
 }
 
-fn lambda_objective_world_for_goal(objective: &str, types: &str, goal: &str) -> World {
-    lambda_objective_world_for_domain(objective, types, goal, "Int[0,3]")
-}
-
-fn lambda_objective_world_for_domain(
+fn lambda_objective_world_for_goal(
     objective: &str,
     types: &str,
     goal: &str,
-    domain: &str,
+    length_interval: (u64, u64),
 ) -> World {
     native_plan_world(
         "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; type Amount = Int[0,3]; object Counter { number: Amount; operation inc() modifies self.number; } population counters: Counter;",
-        &format!("{types}\npost Inc using v on M::Counter::inc {{ (pre(self.number) = 0 and self.number = 1) or (pre(self.number) = 1 and self.number = 2) or (pre(self.number) = 2 and self.number = 3) }}\ntype Lengths = {domain}; synthesis Reach using v grammar M::Counter domain Lengths {objective} satisfies {{ {goal} }};"),
+        &format!("{types}\npost Inc using v on M::Counter::inc {{ (pre(self.number) = 0 and self.number = 1) or (pre(self.number) = 1 and self.number = 2) or (pre(self.number) = 2 and self.number = 3) }}\ntype Lengths = Int[{},{}]; synthesis Reach using v grammar M::Counter domain Lengths {objective} satisfies {{ {goal} }};", length_interval.0, length_interval.1),
         &[("c",json!({"number":{"integer":"0"}}))],
     )
 }
@@ -3722,11 +3718,11 @@ fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
 fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     use fsl_engine_plan::plan_search::StepTotal;
     use fsl_replay::plan_certificate::CheckedPlanReader;
-    let world = lambda_objective_world_for_domain(
+    let world = lambda_objective_world_for_goal(
         "minimize Reach.steps.sum(s => convert<Cost>(0.10)) + 0.05",
         "type Cost = Decimal[0,10000;2,2;exact];",
         "Reach.length >= 1",
-        "Int[2,2]",
+        (2, 2),
     );
     let system = world_system(&world);
     let synthesis = &world.package.checker_record().syntheses()[0];
@@ -3737,7 +3733,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
         &system,
         &mut rules,
         PlanSearchRequest {
-            lengths: PlanLengths::new(2, 2).unwrap(),
+            lengths: fsl_analyze::plan_adapter::plan_lengths(synthesis).unwrap(),
             limits: PlanSearchLimits::default(),
             cancel: &Cancel::new(),
             fault: None,
@@ -3829,6 +3825,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
         "minimize Reach.steps.sum(s => convert<Cost>(0.10)) + 0.05",
         "type Cost = Decimal[0,10000;2,2;exact];",
         "Reach.final.number = 3",
+        (0, 3),
     );
     let system = world_system(&world);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {

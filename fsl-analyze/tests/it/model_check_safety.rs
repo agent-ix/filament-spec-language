@@ -1910,7 +1910,7 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Proved {
             basis: fsl_replay::ProofBasis::Exhaustive,
             certification: fsl_replay::Certification::Certified,

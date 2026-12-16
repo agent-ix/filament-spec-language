@@ -419,6 +419,7 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
         &subject,
         &provision,
         None,
+        None,
         crate::GraphReplayControls {
             reference_budget: None,
             identity,
@@ -450,6 +451,7 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
         },
         &subject,
         &provision,
+        None,
         None,
         crate::GraphReplayControls {
             reference_budget: None,

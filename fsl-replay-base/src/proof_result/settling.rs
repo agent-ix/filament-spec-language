@@ -39,6 +39,11 @@ pub enum SettlementWrite {
     Warnings(RecordWarnings),
     /// A solver report.
     CrossCheck(CrossCheckRun),
+    /// The completed native protocol's shared structural key and decisive root.
+    ProtocolMetadata(
+        std::sync::Arc<super::protocol_key::ProtocolAnalysisKey>,
+        Option<filament_semantic_value::value_path::RuntimeValuePath>,
+    ),
     /// Original checked transfer premise and its unchanged settlement value.
     TransferContext(std::sync::Arc<super::transfer_context::TransferContextInput>),
 }
@@ -72,7 +77,7 @@ impl<A> TerminalStorage<A> {
             }
             SettlementWrite::Disagreement(cause) => {
                 let mut disagreement =
-                    Self::from_value(self.request_index, TerminalValue::Inconclusive(cause));
+                    Self::without_backend(self.request_index, TerminalValue::Inconclusive(cause));
                 disagreement.backend = self.backend.take();
                 disagreement.warnings = std::mem::replace(&mut self.warnings, Vec::new().into());
                 disagreement.load_buffering_diagnostics = self.load_buffering_diagnostics.take();
@@ -80,6 +85,10 @@ impl<A> TerminalStorage<A> {
                 *self = disagreement;
             }
             SettlementWrite::CrossCheck(run) => self.cross_check = Some(run),
+            SettlementWrite::ProtocolMetadata(key, root) => {
+                self.protocol_analysis_key = Some(key);
+                self.protocol_analysis_root = root;
+            }
             SettlementWrite::TransferContext(context) => {
                 let context = super::transfer_context::TransferContext::new(context);
                 self.transfer_context =

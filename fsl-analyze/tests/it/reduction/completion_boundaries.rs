@@ -198,7 +198,7 @@ fn a_false_initial_letter_refutes_before_the_initial_constraint_cuts() {
     assert_eq!(outcome.stats().product_edges, 0);
     let record = world.settle_clause(0, vec![atom(|v| Some(v == 1))], outcome, &mut output_owner);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Refuted
     ));
 }

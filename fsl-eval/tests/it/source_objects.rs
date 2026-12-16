@@ -5,6 +5,7 @@
 //! its model twin gives. Fixture S declares the object types in the unit;
 //! fixture D, its twin, is the domain package `test/orders` selected as `M`.
 
+mod imported_dispatch_locations;
 mod reader_dispatch;
 mod temporal_dispatch;
 

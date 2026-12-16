@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Corpus consumers for the evidence and lineage contracts decided in STD-778.
+//! Corpus consumers for the counterexample lineage and view contracts decided in STD-778.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ix_trace_rs::implements;
@@ -11,211 +11,12 @@ use serde_json::{json, Value};
 use super::{Execution, Failure, Inputs, Partition};
 use crate::qualification::InputKind;
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Identity {
-    kind: String,
-    name: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Edge {
-    relation: String,
-    from: Identity,
-    to: Identity,
-    scope: String,
-    provenance: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Attachment {
-    format: String,
-    nodes: Vec<Identity>,
-    edges: Vec<Edge>,
-}
-
-type Key = (String, String);
-
-fn key(identity: &Identity) -> Key {
-    (identity.kind.clone(), identity.name.clone())
-}
-
-fn pair_allowed(relation: &str, from: &str, to: &str) -> bool {
-    match relation {
-        "derived-from" => {
-            matches!(from, "claim" | "evidence" | "package")
-                && matches!(
-                    to,
-                    "assumption" | "claim" | "clause" | "source-document" | "artifact" | "evidence"
-                )
-        }
-        "evaluates" => from == "run" && to == "semantic-subject",
-        "implements" => from == "implementation" && matches!(to, "clause" | "claim"),
-        "generated-by" => {
-            (from == "run" && to == "method-provider")
-                || (matches!(from, "artifact" | "evidence") && to == "run")
-        }
-        "replays" => from == "run" && to == "run",
-        "supports" | "contradicts" => from == "evidence" && to == "claim",
-        "decides" => from == "decision" && to == "claim",
-        _ => false,
-    }
-}
-
 fn refusal(code: &'static str, cause: &'static str, member: String) -> Value {
     json!({"code":code,"cause":cause,"member":member})
 }
 
 fn decode_refusal(member: impl Into<String>) -> Value {
     refusal("qualification_input", "corpus-decode", member.into())
-}
-
-fn derived_path(start: &Key, target: &Key, edges: &BTreeMap<Key, Vec<Key>>) -> bool {
-    let mut pending = vec![start.clone()];
-    let mut visited = BTreeSet::new();
-    while let Some(current) = pending.pop() {
-        if &current == target {
-            return true;
-        }
-        if visited.insert(current.clone()) {
-            pending.extend(edges.get(&current).into_iter().flatten().cloned());
-        }
-    }
-    false
-}
-
-/// Evaluate one strict evidence attachment and preserve the standard's
-/// document-order refusal point.
-#[implements("FSpec-FR-310-AC-4", "FSpec-FR-310-AC-5", "FSpec-FR-310-AC-6")]
-fn attach(request: Attachment) -> Value {
-    if request.format != "evidence-attachment/1" {
-        return decode_refusal("/format");
-    }
-    const KINDS: &[&str] = &[
-        "source-document",
-        "package",
-        "model-binding",
-        "clause",
-        "claim",
-        "assumption",
-        "semantic-subject",
-        "implementation",
-        "method-provider",
-        "run",
-        "artifact",
-        "evidence",
-        "decision",
-    ];
-    let mut nodes = BTreeSet::new();
-    let mut claims = BTreeMap::new();
-    for (index, node) in request.nodes.iter().enumerate() {
-        if !KINDS.contains(&node.kind.as_str()) || node.name.trim().is_empty() {
-            return decode_refusal(format!("/nodes/{index}"));
-        }
-        let identity = key(node);
-        if !nodes.insert(identity.clone()) {
-            return refusal(
-                "invalid_evidence_attachment",
-                "duplicate-identity",
-                format!("/nodes/{index}"),
-            );
-        }
-        if node.kind == "claim" {
-            claims.insert(node.name.clone(), identity);
-        }
-    }
-
-    let mut derived = BTreeMap::<Key, Vec<Key>>::new();
-    let mut generated = BTreeSet::<Key>::new();
-    let mut supported = BTreeMap::<Key, BTreeSet<Key>>::new();
-    let mut decided = BTreeMap::<Key, BTreeSet<Key>>::new();
-    for (index, edge) in request.edges.iter().enumerate() {
-        const RELATIONS: &[&str] = &[
-            "derived-from",
-            "evaluates",
-            "implements",
-            "generated-by",
-            "replays",
-            "supports",
-            "contradicts",
-            "decides",
-        ];
-        if !RELATIONS.contains(&edge.relation.as_str()) {
-            return refusal(
-                "invalid_evidence_attachment",
-                "unsupported-relation",
-                format!("/edges/{index}/relation"),
-            );
-        }
-        for (identity, member) in [(&edge.from, "from"), (&edge.to, "to")] {
-            if !nodes.contains(&key(identity)) {
-                return refusal(
-                    "invalid_evidence_attachment",
-                    "unknown-identity",
-                    format!("/edges/{index}/{member}"),
-                );
-            }
-        }
-        if !pair_allowed(&edge.relation, &edge.from.kind, &edge.to.kind) {
-            return refusal(
-                "invalid_evidence_attachment",
-                "kind-mismatch",
-                format!("/edges/{index}/to"),
-            );
-        }
-        if edge.scope.trim().is_empty() || edge.provenance.trim().is_empty() {
-            return refusal(
-                "qualification_input",
-                "corpus-decode",
-                format!("/edges/{index}"),
-            );
-        }
-        let from = key(&edge.from);
-        let to = key(&edge.to);
-        match edge.relation.as_str() {
-            "derived-from" => derived.entry(from).or_default().push(to),
-            "generated-by" if edge.from.kind == "evidence" && edge.to.kind == "run" => {
-                generated.insert(from);
-            }
-            "supports" => {
-                supported.entry(to).or_default().insert(from);
-            }
-            "decides" => {
-                decided.entry(to).or_default().insert(from);
-            }
-            _ => {}
-        }
-    }
-
-    let claims = claims
-        .into_iter()
-        .map(|(name, claim)| {
-            let evidence = supported
-                .get(&claim)
-                .into_iter()
-                .flatten()
-                .filter(|identity| {
-                    generated.contains(*identity) && !derived_path(identity, &claim, &derived)
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            if evidence.is_empty() {
-                return json!({"claim":{"kind":"claim","name":name},"state":"unresolved","reason":"no-independent-evidence"});
-            }
-            let Some(decision) = decided.get(&claim).and_then(|items| items.first()) else {
-                return json!({"claim":{"kind":"claim","name":name},"state":"unresolved","reason":"no-decision"});
-            };
-            json!({
-                "claim":{"kind":"claim","name":name},
-                "state":"discharged",
-                "decision":{"kind":"decision","name":decision.1},
-                "evidence":evidence.iter().map(|item| json!({"kind":"evidence","name":item.1})).collect::<Vec<_>>(),
-            })
-        })
-        .collect::<Vec<_>>();
-    json!({"format":"evidence-attachment-result/1","claims":claims})
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -352,15 +153,6 @@ fn parse_input<'a, T: for<'de> Deserialize<'de>>(
     let request = serde_json::from_slice(bytes)
         .map_err(|error| Failure::decode(&file.path, error.to_string()))?;
     Ok((&file.path, request))
-}
-
-pub(super) fn attach_evidence(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
-    let (_, request) = parse_input::<Attachment>(inputs)?;
-    Ok(Execution {
-        actual: fsl_foundation::unique_json::Deep::new(attach(request)),
-        bytes: None,
-        partition: Partition::Result,
-    })
 }
 
 pub(super) fn counterexample_lineage(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
@@ -523,7 +315,7 @@ pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<E
 
 #[cfg(test)]
 mod tests {
-    use super::{attach, lineage, view, Attachment, Lineage};
+    use super::{lineage, view, Lineage};
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -569,55 +361,6 @@ mod tests {
             unreadable_bytes: Vec::new(),
         };
         view(&inputs, &fsl_replay::Cancel::new())
-    }
-
-    fn attachment(cycle: bool, mismatch: bool) -> Attachment {
-        let mut value = json!({
-            "format":"evidence-attachment/1",
-            "nodes":[
-                {"kind":"claim","name":"c1"},
-                {"kind":"claim","name":"r1"},
-                {"kind":"evidence","name":"e1"},
-                {"kind":"run","name":"r1"},
-                {"kind":"decision","name":"d1"}
-            ],
-            "edges":[
-                {"relation":"generated-by","from":{"kind":"evidence","name":"e1"},"to":{"kind":"run","name":"r1"},"scope":"c1","provenance":"fixture"},
-                {"relation":"supports","from":{"kind":"evidence","name":"e1"},"to":{"kind":"claim","name":"c1"},"scope":"c1","provenance":"fixture"},
-                {"relation":"decides","from":{"kind":"decision","name":"d1"},"to":{"kind":"claim","name":"c1"},"scope":"c1","provenance":"fixture"}
-            ]
-        });
-        if cycle {
-            value["nodes"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({"kind":"artifact","name":"a1"}));
-            value["edges"].as_array_mut().unwrap().push(json!({"relation":"derived-from","from":{"kind":"evidence","name":"e1"},"to":{"kind":"claim","name":"c1"},"scope":"c1","provenance":"fixture"}));
-        }
-        if mismatch {
-            value["edges"][0]["to"]["kind"] = Value::String("claim".to_owned());
-        }
-        serde_json::from_value(value).unwrap()
-    }
-
-    #[test]
-    #[trace("FSpec-FR-310-AC-4")]
-    fn attachment_discharges_only_independently_generated_evidence() {
-        let result = attach(attachment(false, false));
-        assert_eq!(result["format"], "evidence-attachment-result/1");
-        assert_eq!(result["claims"][0]["state"], "discharged");
-        assert_eq!(result["claims"][0]["evidence"][0]["name"], "e1");
-        let unresolved = attach(attachment(true, false));
-        assert_eq!(unresolved["claims"][0]["reason"], "no-independent-evidence");
-    }
-
-    #[test]
-    #[trace("FSpec-FR-310-AC-5", "FSpec-FR-310-AC-6")]
-    fn attachment_refuses_first_bad_endpoint_pair() {
-        let result = attach(attachment(false, true));
-        assert_eq!(result["code"], "invalid_evidence_attachment");
-        assert_eq!(result["cause"], "kind-mismatch");
-        assert_eq!(result["member"], "/edges/0/to");
     }
 
     fn lineage_request(redact: bool, invalid_domain: bool, changed_failure: bool) -> Lineage {

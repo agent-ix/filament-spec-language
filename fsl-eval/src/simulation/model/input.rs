@@ -1269,9 +1269,7 @@ impl<'p> PackageModelInput<'p> {
                     form: "timed-model-input",
                 },
             );
-            self.timed_keys
-                .try_key_native(declaration, &mut preparation)
-                .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)
+            self.prepare_local_node_key(declaration, &mut preparation)
         };
         match &self.reference_budget {
             Some((original, _)) => {
@@ -1281,6 +1279,18 @@ impl<'p> PackageModelInput<'p> {
             }
             None => run(None).map_err(PendingPackageForm::from),
         }
+    }
+
+    /// Resolve an admitted local node under the caller's borrowed preparation
+    /// context, returning a native stop without allocating a model refusal.
+    pub fn prepare_local_node_key(
+        &self,
+        declaration: &CheckedNodeId,
+        preparation: &mut fsl_package_read::input_preparation::InputPreparation<'_>,
+    ) -> Result<NodeKey, fsl_package_read::input_preparation::InputPreparationFailure> {
+        self.timed_keys
+            .try_key_native(declaration, preparation)
+            .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)
     }
 
     /// Read a probability form with the retained projection and original context.
@@ -1419,8 +1429,14 @@ impl<'p> PackageModelInput<'p> {
             })
     }
 
-    pub(in crate::simulation::model) fn model_test_cancel(&self) -> &filament_exact::Cancel {
+    /// The cancellation handle retained from the original package admission.
+    pub fn preparation_cancel(&self) -> &filament_exact::Cancel {
         &self.preparation_cancel
+    }
+
+    /// Borrow the actual preparation allowance after checking its original binding.
+    pub fn original_preparation_budget(&self) -> Option<&ReferenceBudget> {
+        self.reference_budget.as_ref().filter(|_| self.original_binding_valid())
     }
 
     pub(in crate::simulation::model) fn model_test_reference_budget(&self) -> Option<&ReferenceBudget> {

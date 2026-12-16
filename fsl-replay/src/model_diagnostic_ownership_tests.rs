@@ -105,35 +105,35 @@ fn bound_depth(value: &crate::TerminalValue) -> Option<u64> {
 }
 
 fn assert_same_bound_model(actual: &ModelCheckRecord, expected: &ModelCheckRecord) {
-    assert!(actual.canonical_refusal.is_none());
-    assert!(expected.canonical_refusal.is_none());
-    assert_eq!(bound_depth(&actual.value), Some(0));
-    assert_eq!(bound_depth(&actual.value), bound_depth(&expected.value));
-    assert_eq!(actual.label, expected.label);
-    assert_eq!(actual.basis, expected.basis);
-    assert_eq!(actual.execution, expected.execution);
-    assert_eq!(actual.truth, expected.truth);
-    assert_eq!(actual.method, expected.method);
-    assert_eq!(actual.depth, expected.depth);
-    assert_eq!(actual.limits, expected.limits);
-    assert_eq!(actual.limit_reached, expected.limit_reached);
-    assert!(actual.counterexample.is_none());
-    assert!(expected.counterexample.is_none());
-    assert!(actual.hints.is_empty());
-    assert!(expected.hints.is_empty());
-    assert!(actual.warnings.is_empty());
-    assert!(expected.warnings.is_empty());
-    assert!(actual.load_buffering_diagnostics.is_none());
-    assert!(expected.load_buffering_diagnostics.is_none());
+    assert!(actual.canonical_refusal().is_none());
+    assert!(expected.canonical_refusal().is_none());
+    assert_eq!(bound_depth(actual.value()), Some(0));
+    assert_eq!(bound_depth(actual.value()), bound_depth(expected.value()));
+    assert_eq!(actual.label(), expected.label());
+    assert_eq!(actual.basis(), expected.basis());
+    assert_eq!(actual.execution(), expected.execution());
+    assert_eq!(actual.truth(), expected.truth());
+    assert_eq!(actual.method(), expected.method());
+    assert_eq!(actual.depth(), expected.depth());
+    assert_eq!(actual.limits(), expected.limits());
+    assert_eq!(actual.limit_reached(), expected.limit_reached());
+    assert!(actual.counterexample().is_none());
+    assert!(expected.counterexample().is_none());
+    assert!(actual.hints().is_empty());
+    assert!(expected.hints().is_empty());
+    assert!(actual.warnings().is_empty());
+    assert!(expected.warnings().is_empty());
+    assert!(actual.load_buffering_diagnostics().is_none());
+    assert!(expected.load_buffering_diagnostics().is_none());
     assert!(actual.verdict_cancellation().is_none());
     assert!(expected.verdict_cancellation().is_none());
-    assert!(actual.memory_bound.is_none());
-    assert!(expected.memory_bound.is_none());
-    assert!(actual.instance_bound.is_none());
-    assert!(expected.instance_bound.is_none());
-    assert_eq!(actual.exploration, expected.exploration);
-    assert!(actual.checker.is_none());
-    assert!(expected.checker.is_none());
+    assert!(actual.memory_bound().is_none());
+    assert!(expected.memory_bound().is_none());
+    assert!(actual.instance_bound().is_none());
+    assert!(expected.instance_bound().is_none());
+    assert_eq!(actual.exploration(), expected.exploration());
+    assert!(actual.checker().is_none());
+    assert!(expected.checker().is_none());
 }
 
 fn assert_same_bound_terminal(actual: &crate::TerminalRecord, expected: &crate::TerminalRecord) {
@@ -233,8 +233,8 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
         assert!(previous.is_none());
         Ok::<_, (Option<_>, core::convert::Infallible)>(Some(stream))
     })
-    .unwrap_or_else(|(_, never)| match never {});
-    assert_original_denial(model.load_buffering_diagnostics.as_ref().unwrap());
+    .expect("move original native stream without a shared allocation");
+    assert_original_denial(model.load_buffering_diagnostics().unwrap());
 
     owner.cancel(CancelCause::Deadline);
     #[expect(
@@ -252,7 +252,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
         Err((model, BudgetStop::Cancelled(CancelCause::Deadline))) => model,
         _ => panic!("the separate projection refusal returns the same original native record"),
     };
-    assert_original_denial(model.load_buffering_diagnostics.as_ref().unwrap());
+    assert_original_denial(model.load_buffering_diagnostics().unwrap());
 
     let mut native = None;
     let model = try_map_model_diagnostics(model, |original| {
@@ -330,29 +330,29 @@ fn projected_record_capabilities_and_absence_are_preserved() {
         crate::TerminalRecord::load_buffering_diagnostics;
 
     let expected = settled();
-    assert!(expected.load_buffering_diagnostics.is_none());
+    assert!(expected.load_buffering_diagnostics().is_none());
     let recovered = try_map_model_diagnostics(settled(), |original| {
         assert!(original.is_none());
         Ok::<_, (Option<_>, core::convert::Infallible)>(original)
     })
-    .unwrap_or_else(|(_, never)| match never {});
-    assert!(recovered.load_buffering_diagnostics.is_none());
-    assert_eq!(recovered.label, expected.label);
-    assert_eq!(recovered.basis, expected.basis);
-    assert_eq!(recovered.execution, expected.execution);
-    assert_eq!(recovered.truth, expected.truth);
-    assert_eq!(recovered.method, expected.method);
-    assert_eq!(recovered.depth, expected.depth);
-    assert_eq!(recovered.limits, expected.limits);
-    assert_eq!(recovered.limit_reached, expected.limit_reached);
+    .expect("absence remains absence with the same projected type");
+    assert!(recovered.load_buffering_diagnostics().is_none());
+    assert_eq!(recovered.label(), expected.label());
+    assert_eq!(recovered.basis(), expected.basis());
+    assert_eq!(recovered.execution(), expected.execution());
+    assert_eq!(recovered.truth(), expected.truth());
+    assert_eq!(recovered.method(), expected.method());
+    assert_eq!(recovered.depth(), expected.depth());
+    assert_eq!(recovered.limits(), expected.limits());
+    assert_eq!(recovered.limit_reached(), expected.limit_reached());
     let bound_depth = |value: &crate::TerminalValue| match value {
         crate::TerminalValue::Inconclusive(crate::InconclusiveCause::BoundReached { depth }) => {
             Some(*depth)
         }
         _ => None,
     };
-    assert_eq!(bound_depth(&recovered.value), Some(0));
-    assert_eq!(bound_depth(&recovered.value), bound_depth(&expected.value));
+    assert_eq!(bound_depth(recovered.value()), Some(0));
+    assert_eq!(bound_depth(recovered.value()), bound_depth(expected.value()));
 }
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FR-226-AC-16")]

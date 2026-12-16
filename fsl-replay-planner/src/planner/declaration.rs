@@ -13,7 +13,8 @@ use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
 
 use super::key::{OperationRef, SlotKey};
-use super::mismatch::InterfaceMismatch;
+use super::InterfaceMismatch;
+pub(crate) use fsl_replay_settle::settle::mismatch::strength_implies;
 
 /// The role of the planner-local item a request settles (FSpec FR-492
 /// `item.role`).
@@ -331,22 +332,4 @@ impl EnvSupplies {
                 (needed.kind(), needed.granularity()),
             )
     }
-}
-
-/// FSpec FR-380 "Fairness implication", the kind and granularity half: a
-/// `strong` supplied constraint implies a `weak` or `strong` one and a `weak`
-/// one only a `weak` one, and the granularity is equal or the needed
-/// constraint is the `whole` form of a supplied `strong each` constraint. The
-/// operation match is the caller's.
-#[implements("FR-529-AC-3", "FR-1030-AC-13", "FSpec-FR-362-AC-9")]
-pub(crate) fn strength_implies(
-    (supplied_kind, supplied_granularity): (FairnessKind, FairnessGranularity),
-    (needed_kind, needed_granularity): (FairnessKind, FairnessGranularity),
-) -> bool {
-    let kind_ok = supplied_kind == FairnessKind::Strong || needed_kind == FairnessKind::Weak;
-    let granularity_ok = supplied_granularity == needed_granularity
-        || (needed_granularity == FairnessGranularity::Whole
-            && supplied_granularity == FairnessGranularity::Each
-            && supplied_kind == FairnessKind::Strong);
-    kind_ok && granularity_ok
 }

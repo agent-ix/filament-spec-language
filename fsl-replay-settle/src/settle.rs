@@ -7,6 +7,12 @@ use fsl_replay_base::proof_result::{ValueCheckUnsupported};
 use ix_trace_rs::implements;
 
 pub mod cross_check;
+pub mod closed_form;
+pub mod composition;
+pub mod hybrid;
+pub mod mismatch;
+pub mod premise;
+pub mod protocol_analysis;
 pub mod entry;
 pub mod plugin;
 pub mod plugin_replay;
@@ -22,6 +28,7 @@ pub use crate::statistical::settle::{
 };
 
 mod contract_check;
+pub use contract_check::{settle_contract_report, ContractRecordRefusal};
 pub mod exact_probabilistic;
 mod value_check;
 
@@ -47,7 +54,7 @@ pub fn settle_value_outcome(
 /// Settle one operation-contract engine outcome or unsupported disposition.
 #[implements("FR-483-AC-1", "FR-483-AC-2", "FR-483-AC-3", "FR-483-AC-4")]
 #[allow(clippy::type_complexity)]
-pub fn settle_contract_outcome(
+pub(crate) fn settle_contract_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
     outcome: fsl_replay_base::outcome::engine::ContractOutcome<

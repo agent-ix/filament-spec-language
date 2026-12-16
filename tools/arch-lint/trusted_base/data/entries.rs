@@ -22,36 +22,6 @@ const fn call(row: &'static str, item: &'static str) -> Entry {
 }
 
 pub(super) const ENTRIES: &[Entry] = &[
-    Entry {
-        row: "O-10",
-        rule: Rule::ProducerObject,
-        item: "fsl_replay_planner::planner::transfer::settle_transfer",
-        takes: "GraphReplayResult through premises.0.Native.1.replay.ModelGraph.0",
-    },
-    Entry {
-        row: "O-10",
-        rule: Rule::ProducerObject,
-        item: "fsl_replay_planner::planner::transfer::settle_transfer",
-        takes: "ProtocolReplayResult through premises.0.Native.1.replay.ProtocolAnalysis.0",
-    },
-    Entry {
-        row: "O-10",
-        rule: Rule::ProducerObject,
-        item: "fsl_replay_planner::planner::transfer::settle_transfer",
-        takes: "RefinementTraceSettlement through premises.0.Native.1.value.Inconclusive.0.RetainedRefinementReplayParity.0.original",
-    },
-    Entry {
-        row: "O-10",
-        rule: Rule::ProducerObject,
-        item: "fsl_replay_settle::model_check::step_safety::settle_step_records",
-        takes: "RefinementTraceSettlement through hypotheses.Inconclusive.0.RetainedRefinementReplayParity.0.original",
-    },
-    Entry {
-        row: "O-10",
-        rule: Rule::ProducerObject,
-        item: "fsl_replay_settle::model_check::step_safety::settle_step_records",
-        takes: "RefinementTraceSettlement through verdicts.Other.0.Shared.0.Inconclusive.0.RetainedRefinementReplayParity.0.original",
-    },
     shared(
         "S-1",
         "fsl_eval_kernel::automaton::translate::PropertyAutomaton",
@@ -144,5 +114,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     call(
         "P-11",
         "fsl_replay_certificate_check::hybrid_replay::class::polynomial_class_gap",
+    ),
+    call(
+        "P-12",
+        "fsl_replay_certificate_check::certificate::subject::subject_simulation",
     ),
 ];

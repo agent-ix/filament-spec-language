@@ -85,7 +85,7 @@ impl<'a> ValueTarget<'a> {
             })?;
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
                 Some(&mut budget),
-                input.model_test_cancel(),
+                input.preparation_cancel(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "model-test-value-body",

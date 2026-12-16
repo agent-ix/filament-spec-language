@@ -32,7 +32,7 @@ use super::{AnalyzeItem, DeadlineSupply, EngineReport, HybridItem, Refusal};
 /// counterexample with its FR-286 spelling.
 #[derive(Debug)]
 pub(crate) struct HybridReport {
-    pub(crate) value: TerminalValue,
+    pub(crate) terminal: fsl_replay::TerminalRecord,
     pub(crate) counterexample: Option<Box<HybridCounterexample>>,
     pub(crate) wire: Result<Value, fsl_replay::CounterexampleWireError>,
     pub(crate) certificate: Option<fsl_replay::CertificateRecord>,
@@ -268,21 +268,38 @@ fn run_item<'a>(
                         party: engine.descriptor().party(),
                     };
                     let composed = match &subject {
-                        HybridSubject::Source { package, spelling, .. } => {
-                            let Some(dependencies) = super::request::dependency_packages(package, spelling.emit) else {
+                        HybridSubject::Source {
+                            package, spelling, ..
+                        } => {
+                            let Some(dependencies) =
+                                super::request::dependency_packages(package, spelling.emit)
+                            else {
                                 return Ok(broken());
                             };
-                            super::hybrid_process::compose(&call, ProcessPackages::Source(dependencies), cancel)
+                            super::hybrid_process::compose(
+                                &call,
+                                ProcessPackages::Source(dependencies),
+                                cancel,
+                            )
                         }
-                        HybridSubject::Package { selected, native_budget, supply, .. } => {
+                        HybridSubject::Package {
+                            selected,
+                            native_budget,
+                            supply,
+                            ..
+                        } => {
                             let Ok(mut budget) = native_budget.lock() else {
                                 return Ok(broken());
                             };
-                            super::hybrid_process::compose(&call, ProcessPackages::Selected {
-                                claim: selected,
-                                dependencies: supply.dependencies,
-                                budget: &mut budget,
-                            }, cancel)
+                            super::hybrid_process::compose(
+                                &call,
+                                ProcessPackages::Selected {
+                                    claim: selected,
+                                    dependencies: supply.dependencies,
+                                    budget: &mut budget,
+                                },
+                                cancel,
+                            )
                         }
                     };
                     use fsl_replay::HybridProcessRequestRefusal as Failure;
@@ -305,7 +322,7 @@ fn run_item<'a>(
                         CatalogCode::new("unsupported_projection", "tool-unavailable"),
                     )));
                 };
-                let trusted = engine.descriptor().party() == fsl_route::ProviderParty::ThirdParty;
+                let party = engine.descriptor().party();
                 let certificate = match answer.read_certificate_for(input) {
                     Ok(certificate) => certificate,
                     Err(refusal) => {
@@ -318,66 +335,77 @@ fn run_item<'a>(
                     }
                 };
                 let mut meter = HybridReplayMeter::new(work_units).with_cancel(cancel);
-                let settled = match answer.verdict {
-                    HybridVerdict::Solved(result) => result.settle_certified_for(
-                        input,
-                        certificate.as_ref(),
-                        &mut meter,
-                        output_admission,
-                    ),
-                    HybridVerdict::Refuted(claimed) => {
-                        HybridSettlement::from_provider_certified_for(
-                            input,
-                            *claimed,
-                            certificate.as_ref(),
-                            &mut meter,
-                            output_admission,
-                        )
-                    }
-                    HybridVerdict::Unsupported(construct) => {
-                        return Ok(unsupported_construct(&locate, model, &construct));
+                use fsl_replay_settle::settle::hybrid::{
+                    HybridTerminalRefusal as R, HybridTerminalSubject,
+                };
+                let native_subject = match &subject {
+                    HybridSubject::Source { package, .. } => HybridTerminalSubject::Source(package),
+                    HybridSubject::Package { selected, .. } => {
+                        HybridTerminalSubject::Package(selected)
                     }
                 };
+                let settled = fsl_replay_settle::settle::hybrid::settle_hybrid_answer(
+                    request_index,
+                    engine.descriptor().id().clone(),
+                    native_subject,
+                    claim,
+                    answer.verdict,
+                    certificate.as_ref(),
+                    party,
+                    &mut meter,
+                    output_admission,
+                );
                 match settled {
-                    Ok(mut settled) => {
-                        let disagreement = match settled.value.native_value() {
+                    Ok((terminal, counterexample, certificate)) => {
+                        let disagreement = match terminal.value().native_value() {
                             TerminalValue::Inconclusive(
                                 fsl_replay::InconclusiveCause::ReplayParity(
                                     fsl_replay::DisagreementCause::HybridTrace(found),
                                 ),
                             ) => counterexample_wire(
-                                &locate, model, found.counterexample(), CounterexampleOrigin::Submitted,
-                            ).ok(),
+                                &locate,
+                                model,
+                                found.counterexample(),
+                                CounterexampleOrigin::Submitted,
+                            )
+                            .ok(),
                             _ => None,
                         };
-                        let wire = match &settled.counterexample {
+                        let wire = match &counterexample {
                             Some(found) => counterexample_wire(
-                                &locate, model, found, CounterexampleOrigin::Reproduced,
+                                &locate,
+                                model,
+                                found,
+                                CounterexampleOrigin::Reproduced,
                             ),
                             None => Ok(Value::Null),
                         };
-                        let value = if trusted {
-                            match plugin_trust(settled.value) {
-                                Ok(value) => value,
-                                Err(original) => {
-                                    settled.value = *original;
-                                    return Err(super::AnalyzeRefusal::HybridCertificationPhase(
-                                        Box::new(settled),
-                                    ));
-                                }
-                            }
-                        } else {
-                            settled.value
-                        };
                         Ok(EngineReport::Hybrid(Box::new(HybridReport {
                             disagreement,
-                            value,
-                            counterexample: settled.counterexample.map(Box::new),
-                            certificate: settled.certificate,
+                            terminal,
+                            counterexample: counterexample.map(Box::new),
+                            certificate,
                             wire,
                         })))
                     }
-                    Err(refusal) => fault_of(refusal, work_units),
+                    Err(refusal) => match refusal {
+                        R::Native(refusal) => fault_of(refusal, work_units),
+                        R::Unsupported(construct) => {
+                            Ok(unsupported_construct(&locate, model, &construct))
+                        }
+                        R::CertificationPhase(original) => Err(
+                            super::AnalyzeRefusal::HybridCertificationPhase(Box::new(original)),
+                        ),
+                        R::Retention(original, failure) => {
+                            Err(super::AnalyzeRefusal::HybridTerminalRetention {
+                                original: Box::new(original),
+                                failure,
+                            })
+                        }
+                        R::ForeignClaim(_) | R::MissingCounterexample(_) => {
+                            Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)))
+                        }
+                    },
                 }
             })();
             report.map(|report| report.with_accounting(accounting))
@@ -504,7 +532,7 @@ fn package_locus(
         // The admitted default initial condition has no retained term slot.
         return (matches!(locus.site, fsl_replay::ExpressionSite::Initial { entry: 0 })
             && locus.term.term.is_empty())
-            .then_some(Value::Null);
+        .then_some(Value::Null);
     };
     let node = wire.wire_value(&place.node).ok()?;
     match place.occurrence {
@@ -542,35 +570,6 @@ fn emitted_bytes(package: &CheckedPackage, spelling: Spelling<'_>) -> Option<Vec
     }
 }
 
-/// A third-party provider's `proved` word without an accepted certificate is
-/// `trusted`, not the first-party `uncertified` (FR-290, FSpec FR-331
-/// "Certification"); a `certified` proof stays so. The registered party
-/// decides, never the transport.
-#[implements("FR-290-AC-18", "FR-290-AC-22")]
-fn plugin_trust(value: TerminalValue) -> Result<TerminalValue, Box<TerminalValue>> {
-    if matches!(&value, TerminalValue::Shared(_))
-        && matches!(
-            value.native_value(),
-            TerminalValue::Proved {
-                certification: Certification::Uncertified,
-                ..
-            }
-        )
-    {
-        return Err(Box::new(value));
-    }
-    Ok(match value {
-        TerminalValue::Proved {
-            basis,
-            certification: Certification::Uncertified,
-        } => TerminalValue::Proved {
-            basis,
-            certification: Certification::Trusted,
-        },
-        other => other,
-    })
-}
-
 enum CounterexampleOrigin {
     Submitted,
     Reproduced,
@@ -594,8 +593,9 @@ fn counterexample_wire(
             let fields = locus.as_object_mut().ok_or_else(unspelled)?;
             match fields.get("occurrence") {
                 Some(Value::Object(_)) => {}
-                Some(Value::String(marker)) if marker == "ambiguous"
-                    && matches!(origin, CounterexampleOrigin::Reproduced) =>
+                Some(Value::String(marker))
+                    if marker == "ambiguous"
+                        && matches!(origin, CounterexampleOrigin::Reproduced) =>
                 {
                     if fields.get("region").is_some_and(Value::is_null) {
                         fields.remove("region");
@@ -616,53 +616,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    #[trace("FR-290-AC-18")]
-    fn plugin_trust_preserves_inline_policy_and_returns_a_premature_shared_proof() {
-        use fsl_replay::{ProofBasis, SolverMethod};
-        let proof = |certification| TerminalValue::Proved {
-            basis: ProofBasis::InductiveSolver {
-                method: SolverMethod::InductiveEnclosure,
-            },
-            certification,
-        };
-        assert!(matches!(
-            plugin_trust(proof(Certification::Uncertified)),
-            Ok(TerminalValue::Proved {
-                certification: Certification::Trusted,
-                basis: ProofBasis::InductiveSolver {
-                    method: SolverMethod::InductiveEnclosure
-                }
-            })
-        ));
-        assert!(matches!(
-            plugin_trust(proof(Certification::Certified)),
-            Ok(TerminalValue::Proved {
-                certification: Certification::Certified,
-                ..
-            })
-        ));
-        assert!(matches!(
-            plugin_trust(TerminalValue::Refuted),
-            Ok(TerminalValue::Refuted)
-        ));
-        let original = std::sync::Arc::new(proof(Certification::Uncertified));
-        let returned = plugin_trust(TerminalValue::Shared(std::sync::Arc::clone(&original)))
-            .expect_err("a proof shared before the owning trust phase retains its exact source");
-        let TerminalValue::Shared(source) = *returned else {
-            panic!("the original source is preserved");
-        };
-        assert!(std::sync::Arc::ptr_eq(&source, &original));
-        assert!(matches!(
-            source.native_value(),
-            TerminalValue::Proved {
-                certification: Certification::Uncertified,
-                basis: ProofBasis::InductiveSolver {
-                    method: SolverMethod::InductiveEnclosure
-                }
-            }
-        ));
-    }
 
     fn failed(report: EngineReport) -> (CatalogCode, Map<String, Value>) {
         match report {

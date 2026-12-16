@@ -5,7 +5,7 @@
 # A module that moves to its owning crate leaves this list; a new root module needs a line.
 it::abstraction_relation_inert	cross-crate: drives fsl-cst, fsl-package, fsl-route, fsl-replay, fsl-eval, fsl-semantics; no single owning crate and others
 it::architecture_fixture_spine	cross-crate: drives fsl-package, fsl-replay, fsl-semantics, fsl-foundation, fsl-model_intake; no single owning crate
-it::authoring_lifecycle	root-surface: exercises the root crate's AuthoringDocument lifecycle across current and stale analysis, edits and formatting (FSpec-FR-303)
+it::authoring_lifecycle	root-surface: exercises the root crate's AuthoringDocument lifecycle across current and stale analysis, checked position queries, edits and formatting (FSpec-FR-303)
 it::bare_equality	cross-crate: helper for the one checked-handoff test in package_run_route; loads the TC-1070 fixture with its one fixture test
 it::checked_clause_kind_unique	dev-cycle: needs xtask, which depends on the owning crate
 it::checked_package_state_core	cross-crate: drives fsl-cst, fsl-replay, fsl-eval, fsl-semantics, fsl-forms, fsl-foundation; no single owning crate and others

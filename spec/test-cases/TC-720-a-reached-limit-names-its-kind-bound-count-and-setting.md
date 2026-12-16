@@ -15,8 +15,8 @@ the limit, its configured value, the count reached and the setting that
 raises it, that the rendered diagnostic says how to raise it, and that each
 limits type maps its fields to the table.
 
-Scope: FR-255-AC-1, FR-255-AC-2, FR-255-AC-3, FR-255-AC-21, FR-255-AC-26
-and FR-255-AC-68.
+Scope: FR-255-AC-1, FR-255-AC-2, FR-255-AC-3, FR-255-AC-21, FR-255-AC-26,
+FR-255-AC-68 and FR-255-AC-72.
 
 ## Test Procedure
 
@@ -41,9 +41,16 @@ and FR-255-AC-68.
 7. For replay refusals carrying a work or output-byte denial, compare the
    typed failure's limit, consumed count and requested amount with the
    original denial. Inspect the diagnostic details on the wire separately.
+8. Open a valid native document without imports and request navigation at a
+   bound parameter use and completion in its body. Keep the owner, position
+   and profile fixed. Repeat each query with `accounting.work_units=0` and
+   with `emit.output_bytes=0` in independent retained requests. Receive each
+   answer while current. Edit the owner and receive another denied answer
+   captured on the original revision.
 
 Tag the tests `#[trace("TC-720", "FR-255-AC-26")]` and
 `#[trace("TC-720", "FR-255-AC-68")]`.
+Tag the authoring limit test `#[trace("TC-720", "FR-255-AC-72")]`.
 
 Tag the tests `#[trace("TC-720", "FR-255-AC-1")]`, `#[trace("TC-720", "FR-255-AC-2")]`, `#[trace("TC-720", "FR-255-AC-3")]` and `#[trace("TC-720", "FR-255-AC-21")]`.
 
@@ -73,3 +80,11 @@ Tag the tests `#[trace("TC-720", "FR-255-AC-1")]`, `#[trace("TC-720", "FR-255-AC
   `details` object contains exactly `kind`, `bound`, `actual` and `setting`.
   The decimal strings `bound` and `actual` give the original limit and
   the full sum of consumed and requested amounts, even above `u64::MAX`.
+- Step 8 succeeds with the default limits. A zero work limit returns
+  `OutputLimit` carrying `OutputAdmissionFailure::Work` at the query point.
+  A zero materialization limit returns `OutputLimit` carrying
+  `OutputAdmissionFailure::OutputBytes` at that same point. Each bound and
+  consumed amount is zero, the requested amount is positive, and the
+  catalog reports that amount as `actual` with the selected setting. No
+  denied answer carries a partial result. After editing, the prior query's
+  receipt is `Stale` with the full requested tuple and current revision.

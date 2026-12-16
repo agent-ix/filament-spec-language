@@ -10,8 +10,6 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
-use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
-use crate::proof_result::{SettlementBasis, TerminalValue};
 use crate::result::terminal_data::IncompleteCause;
 use crate::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
@@ -105,42 +103,4 @@ impl GraphUndefined {
         crate::shared_wire::diagnostic::undefined_reason(&self.cause)
             == crate::shared_wire::diagnostic::undefined_reason(found)
     }
-}
-
-/// One state-graph item instance's terminal record (FR-169 Outputs).
-#[derive(Debug)]
-pub struct StateGraphRecord {
-    /// The terminal value.
-    pub value: TerminalValue,
-    /// Whether the run applied the state constraint selected in its request
-    /// (FR-621-AC-25(k); the request member is specified by FR-160).
-    pub state_constraint: bool,
-    /// Its FSpec FR-360 label.
-    pub label: ResultLabel,
-    /// Its FSpec FR-243 basis.
-    pub basis: SettlementBasis,
-    /// The execution status.
-    pub execution: Execution,
-    /// The truth.
-    pub truth: Truth,
-    /// The settlement method: `EXPLICIT_STATE`.
-    pub method: &'static str,
-    /// The search horizon, a method parameter and never a limit (FSpec
-    /// FR-392).
-    pub max_depth: Option<u64>,
-    /// Each limit of the run with the value it used.
-    pub limits: [(ModelCheckLimit, u64); 3],
-    /// The limit the run, its replay or the certificate check reached.
-    pub limit_reached: Option<ReachedLimit>,
-    /// Phase 0's seed.
-    pub seed: u64,
-    /// Phase 0's walks per initial state.
-    pub witness_samples: u64,
-    /// The phase 0 walks `max_walk_steps` stopped (FR-166).
-    pub walks_stopped: u64,
-    /// How the run ended, which a `WellDefinednessUnchecked` record states.
-    pub end: Option<RunEnd>,
-    /// Where and why a claim predicate has no value, which a refuted
-    /// `Undefined` record states (ADR-022 GV-7).
-    pub undefined: Option<GraphUndefined>,
 }

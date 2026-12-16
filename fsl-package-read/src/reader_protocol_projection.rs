@@ -736,6 +736,7 @@ impl ReaderProtocolProjection {
 
     #[implements("FR-226-AC-13")]
     #[implements("FR-752-AC-26")]
+    #[implements("FSpec-FR-322-AC-678", "FR-390-AC-41")]
     fn locate_function_bodies_using(
         &mut self,
         admitted: &CheckedPackageV2,
@@ -2023,7 +2024,6 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, funding)?;
         }
-        projection.retain_dispatch_locations(self.admitted.name(), funding)?;
         Ok(projection)
     }
 
@@ -2098,7 +2098,6 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, funding)?;
         }
-        projection.retain_dispatch_locations(self.admitted.name(), funding)?;
         Ok(projection)
     }
 }
@@ -3857,7 +3856,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 key: self.key(id)?,
                 body: usize::MAX,
                 body_location: None,
-                dispatch_refusal: None,
                 slots: parameter_count,
                 parameters: projected,
                 result_type: None,
@@ -8014,7 +8012,6 @@ impl ReaderProjectedNode {
 }
 
 struct ReaderFunction {
-    dispatch_refusal: Option<model::DispatchRefusal>,
     node: CheckedNodeId,
     name: String,
     key: NodeKey,

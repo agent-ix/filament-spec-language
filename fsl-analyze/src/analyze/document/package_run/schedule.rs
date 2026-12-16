@@ -32,6 +32,7 @@ use super::{ClaimReads, PackageRunError, Resolution};
 pub(super) struct ScheduleRoute<'a> {
     pub(super) task_product: Option<fsl_eval::simulation::model::TaskProductSelection<'a>>,
     name: String,
+    claim: OccurrenceKey,
     admitted: Option<CheckedSchedule>,
     read: Option<Result<(ScheduleSubject, String), TaskSetRefusal>>,
 }
@@ -42,6 +43,7 @@ impl ScheduleRoute<'_> {
         match self.read {
             Some(Ok((subject, unit))) => schedule_item::subject_item(
                 index,
+                self.claim,
                 subject,
                 self.admitted,
                 self.name,
@@ -255,7 +257,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             .and_then(|temporal| temporal.limits);
         let item = ClaimItem {
             request_index: index,
-            claim,
+            claim: claim.clone(),
             kind: Capability::Schedulability,
             extent,
             backend: named,
@@ -290,6 +292,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 unrouted: selection.unrouted(),
             }),
             ScheduleRoute {
+                claim,
                 task_product: prepared_task,
                 name: name.to_owned(),
                 admitted: if prepared_task.is_some() {

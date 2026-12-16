@@ -335,7 +335,7 @@ fn recording_payload_publication_preserves_original_rows_and_actual_recovery_sum
                 ]),
                 "{route}"
             );
-            let mut expected_rows = serde_json::to_value(&assessment.obligations).unwrap();
+            let mut expected_rows = serde_json::to_value(assessment.obligations()).unwrap();
             for row in expected_rows.as_array_mut().unwrap() {
                 row["basis"] = json!("observed");
                 // Existing public obligation spellings differ from the assessment's kinds.
@@ -391,7 +391,7 @@ fn recording_payload_publication_preserves_original_rows_and_actual_recovery_sum
             assert_eq!(item["obligations"], expected_rows, "{route}: {item}");
             assert_eq!(
                 item["closure"],
-                serde_json::to_value(&assessment.closure).unwrap(),
+                serde_json::to_value(assessment.closure()).unwrap(),
                 "{route}: {item}"
             );
             assert_eq!(item["recording"], recording["identity"], "{route}: {item}");
@@ -404,7 +404,7 @@ fn recording_payload_publication_preserves_original_rows_and_actual_recovery_sum
             );
             // These recordings have an open logical closure. Complete native
             // coverage of their actions does not prove global conformance.
-            assert_eq!(assessment.closure.state, "open");
+            assert_eq!(assessment.closure().state, "open");
             assert_eq!(item["global"]["complete"], false, "{route}: {item}");
             assert_ne!(item["global"]["label"], "proved", "{route}: {item}");
         }

@@ -7,7 +7,6 @@ use filament_exact::{Cancel, Integer, IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{BackendId, SourceIdentity};
-use fsl_replay::settle::plugin_counterexample_record;
 use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
@@ -529,7 +528,8 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             wire.replay_target.occurrence_key.as_ref(),
             Some(member.occurrence())
         );
-        let replayed = crate::support::replay_with_model_input(wire, ReplayLimits::default());
+        let replayed =
+            crate::support::replay_with_model_input(wire.clone(), ReplayLimits::default());
         let ReplayResult::Input(result) = replayed.as_ref().expect("request replays") else {
             panic!("input replay")
         };
@@ -548,7 +548,12 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             Some(EvaluatedValue::Boolean(true)),
             "{function} replay value"
         );
-        let terminal = plugin_counterexample_record(member.request_index(), plugin, replayed);
+        let terminal = crate::support::settle_plugin_request(
+            wire,
+            member.request_index(),
+            plugin,
+            ReplayLimits::default(),
+        );
         assert_eq!(
             terminal.backend(),
             Some(&BackendId::new("acme")),

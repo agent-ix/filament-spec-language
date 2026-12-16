@@ -11,30 +11,10 @@ use ix_trace_rs::trace;
 #[trace("FR-621-AC-33", "FR-621-AC-35")]
 fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
 ) -> Result<(), fsl_replay_base::NativeProtocolPrefixRefusal> {
-    use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
-    let record = fsl_replay_base::proof_result::state_graph_record::StateGraphRecord {
-        value: fsl_replay_base::proof_result::TerminalValue::Refuted,
-        state_constraint: false,
-        label: ResultLabel::Refuted,
-        basis: fsl_replay_base::proof_result::SettlementBasis::DecisiveCounterexample,
-        execution: Execution::Completed,
-        truth: Truth::Violated,
-        method: fsl_replay_settle::model_check::settle::EXPLICIT_STATE,
-        max_depth: None,
-        limits: [
-            (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates, 0),
-            (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxTransitions, 0),
-            (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxAutomatonStates, 0),
-        ],
-        limit_reached: None,
-        seed: 0,
-        witness_samples: 0,
-        walks_stopped: 0,
-        end: None,
-        undefined: None,
-    };
-    let mut terminal = fsl_replay_settle::TerminalRecord::from_value(
+    // This reader fixture supplies wire observations, not a native graph run.
+    let mut terminal = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(
         fsl_foundation::RequestIndex::new(0),
+        fsl_foundation::BackendId::new("ordinary-fixture"),
         fsl_replay_base::proof_result::TerminalValue::Refuted,
     );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
@@ -44,8 +24,9 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
         },
     );
     let item =
-        crate::outcome::OutcomeItem::from_state_graph_using(&mut terminal, &record, &mut output_owner)
-            .expect("the test owner admits the ordinary state-graph item");
+        crate::outcome::OutcomeItem::from_analyze_using(
+            &mut terminal, Some(serde_json::json!({})), None, &mut output_owner,
+        ).expect("the test owner admits the ordinary observed item");
     let document = crate::outcome::OutcomeDocument::settled(fsl_replay_base::outcome::label::Operation::Analyze, None, vec![item])
         .with_empty_analyze_members();
     let original = serde_json::json!({

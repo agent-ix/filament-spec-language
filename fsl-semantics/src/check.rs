@@ -4,6 +4,8 @@
 pub use fsl_semantics_check::check::{admit_package_plan, PackagePlanAdmissionFailure};
 pub use fsl_semantics_check::check::admit_with_original_union_keys;
 pub use fsl_semantics_check::check::{
+    AuthoringDeclarationIdentity, AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput,
+    CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile, ResolvedDeclarationType,
     admit_confidence, admit_integer_division, admit_integer_division_with,
     builtin_boolean_type_key, builtin_integer_type_key, builtin_rational_type_key,
     builtin_scalar_type_key, builtin_string_type_key, builtin_text_type_key,

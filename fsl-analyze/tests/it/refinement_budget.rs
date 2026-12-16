@@ -238,7 +238,7 @@ fn a_run_over_the_budget_stops_and_settles_incomplete() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        &record.value,
+        record.value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter {
                 counter: filament_exact::LimitKind::WorkUnits,
@@ -247,8 +247,8 @@ fn a_run_over_the_budget_stops_and_settles_incomplete() {
             required: None,
         }) if *value == b
     ));
-    assert_eq!(record.execution, Execution::ResourceIncomplete);
-    assert_eq!(record.limit_reached, Some(reached));
+    assert_eq!(record.execution(), Execution::ResourceIncomplete);
+    assert_eq!(record.limit_reached(), Some(reached));
 }
 
 /// FR-149-AC-5 (TC-556 step 6): a `HeavyEnq` certificate built under a meter
@@ -406,7 +406,7 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        &record.value,
+        record.value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter {
                 counter: filament_exact::LimitKind::WorkUnits,
@@ -415,7 +415,7 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
             required: None,
         }) if *value == b
     ));
-    assert_eq!(record.execution, Execution::ResourceIncomplete);
+    assert_eq!(record.execution(), Execution::ResourceIncomplete);
 }
 
 /// FR-126-AC-26 (TC-521): `check_refinement` keys its initial set one state at

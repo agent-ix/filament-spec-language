@@ -187,13 +187,13 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
     .expect("the fixture native construction succeeds");
     assert!(
         matches!(
-            settled.value,
+            settled.value(),
             fsl_replay::TerminalValue::Inconclusive(
                 fsl_replay::InconclusiveCause::CertificateRejected { .. }
             )
         ),
         "{:?}",
-        settled.value
+        settled.value()
     );
 }
 
