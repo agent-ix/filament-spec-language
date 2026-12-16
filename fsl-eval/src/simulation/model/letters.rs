@@ -536,6 +536,11 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
 }
 
 impl ClauseLetters<'_, '_> {
+    /// The exact canonical identity of a capture on the original plan subject.
+    pub(super) fn plan_capture_key(&self, value: &Value) -> Result<Vec<u8>, AtomStop> {
+        self.preparation.system.value_key(value).map_err(AtomStop::Encoding)
+    }
+
     /// Take the original checked-package call failure after the letter engine
     /// stops. Its admission diagnostic and package locus are kept intact.
     #[implements("FR-1012-AC-19")]
@@ -925,7 +930,7 @@ impl ClauseLetters<'_, '_> {
                     .preparation
                     .system
                     .value_key(other)
-                    .map_err(|_| fault("a-capture-value-has-a-canonical-key"))?;
+                    .map_err(AtomStop::Encoding)?;
                 key.extend_from_slice(&(typed.len() as u64).to_le_bytes());
                 key.extend(typed);
             }

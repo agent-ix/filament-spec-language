@@ -48,6 +48,81 @@ pub fn is_field<'a, N: PlanNode<'a>>(root: N, record: &NodeKey, name: &str) -> b
         if field.name() == name && &field.declaration() == record)
 }
 
+/// Direct original time comparisons whose truth is uniform within a cell.
+/// `false` selects total elapsed time and `true` selects step delays.
+/// An original read outside those comparisons has no proof from these bounds.
+///
+/// # Errors
+/// The original evaluation session refused retaining or scanning the bounds.
+pub fn plan_time_boundaries<'a, N: PlanNode<'a>>(
+    root: N,
+    plan: &NodeKey,
+    step: &NodeKey,
+    unit: &filament_exact::UnitId,
+    system: &crate::simulation::model::ModelSystem<'_>,
+) -> Result<Option<Vec<(bool, filament_exact::Rational)>>, crate::automaton::PolicyStateError> {
+    use crate::automaton::{copy_policy_delay, grow_policy_storage};
+    use filament_exact::{Charge, ChargePoint};
+
+    let time_field = |node| {
+        if is_field(node, plan, "elapsed") {
+            Some(false)
+        } else if is_field(node, step, "delay") {
+            Some(true)
+        } else {
+            None
+        }
+    };
+    let mut output = Vec::new();
+    let mut pending = Vec::new();
+    let mut meter = system.evaluation_meter();
+    grow_policy_storage(&mut pending, 1, &mut meter)?;
+    pending.push(root);
+    while let Some(node) = pending.pop() {
+        meter
+            .charge(Charge::new(ChargePoint::ModelCandidate).work(filament_exact::Integer::one()))
+            .map_err(crate::automaton::PolicyStateError::Accounting)?;
+        let operands = match node.kind() {
+            NodeKind::Order(_, _, left, right) | NodeKind::Equality(_, _, left, right) => {
+                Some((node.at(*left), node.at(*right)))
+            }
+            _ => None,
+        };
+        if let Some((left, right)) = operands {
+            let candidate = match (time_field(left), time_field(right)) {
+                (Some(field), None) => Some((field, left, right)),
+                (None, Some(field)) => Some((field, right, left)),
+                _ => None,
+            };
+            if let Some((field, time, literal)) = candidate {
+                let NodeKind::Literal(value) = literal.kind() else {
+                    return Ok(None);
+                };
+                let Value::Quantity(quantity) = N::literal(value) else {
+                    return Ok(None);
+                };
+                if quantity.unit() != unit {
+                    return Ok(None);
+                }
+                let bound = copy_policy_delay(system, quantity.magnitude(), &mut meter)?;
+                grow_policy_storage(&mut output, 1, &mut meter)?;
+                output.push((field, bound));
+                let children = time.children();
+                grow_policy_storage(&mut pending, children.len(), &mut meter)?;
+                pending.extend(children.rev());
+                continue;
+            }
+        }
+        if time_field(node).is_some() {
+            return Ok(None);
+        }
+        let children = node.children();
+        grow_policy_storage(&mut pending, children.len(), &mut meter)?;
+        pending.extend(children.rev());
+    }
+    Ok(Some(output))
+}
+
 /// Whether the original objective is a sum of independent step costs.
 #[implements("FSpec-FR-802-AC-7")]
 pub fn is_step_sum<'a, N: PlanNode<'a>>(root: N, plan: &NodeKey) -> bool {

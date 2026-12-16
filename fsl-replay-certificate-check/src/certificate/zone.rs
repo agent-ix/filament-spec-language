@@ -26,9 +26,9 @@
 //! harnesses run that same code over a machine integer, where every
 //! addition is checked for overflow.
 
-use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 pub use super::zone_certificate::vocabulary::LuBounds;
 use filament_exact::{Integer, NonZeroInteger};
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 
 /// Seals [`Exact`]: only this module chooses the integers a zone may hold.
@@ -122,6 +122,26 @@ impl Exact for i64 {
 type Cell<W> = Option<W>;
 
 impl Zone<Integer> {
+    /// Refine the integral scale by two, keeping strict inequalities strict.
+    /// The caller supplies the original admission for the new bound.
+    pub(crate) fn double_scale<E>(
+        &mut self,
+        mut admit: impl FnMut(&Integer) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let one = Integer::one();
+        for cell in self.cells.iter_mut().flatten() {
+            let doubled = cell.add(cell);
+            let next = if cell.is_even() {
+                doubled
+            } else {
+                doubled.sub(&one)
+            };
+            admit(&next)?;
+            *cell = next;
+        }
+        Ok(())
+    }
+
     #[implements("FR-204-AC-45")]
     fn copy_bound(
         value: &Integer,
@@ -297,7 +317,9 @@ impl Zone<Integer> {
                         filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
                         filament_exact::IntegerReserveError::Allocation { requested } => {
                             ModelKeyError::Encoding(
-                                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                    requested,
+                                },
                             )
                         }
                     })?;

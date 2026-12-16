@@ -29,7 +29,7 @@ mod plan_clause;
 mod timed_plan_clause;
 use plan_clause::{read_clause_with_boundary, ClauseBoundary, ModelTemporalLetters};
 pub use plan_clause::{read_plan_clause, read_prepared_plan_clause};
-pub use timed_plan_clause::read_timed_plan_clause;
+pub use timed_plan_clause::{read_timed_plan_clause, timed_plan_negation_words};
 
 use crate::simulation::order::Expanded;
 use crate::simulation::{

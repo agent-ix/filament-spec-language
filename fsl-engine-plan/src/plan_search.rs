@@ -13,6 +13,7 @@
 pub mod certificate;
 mod distribution;
 pub mod replay;
+mod timed_regions;
 
 use std::collections::BTreeMap;
 
@@ -408,10 +409,19 @@ pub(crate) struct Node<K, S> {
     /// The node's goal verdict and objective value, when it was evaluated
     /// and holds.
     pub(crate) goal: Option<Rational>,
+    timed_witness: Option<TimedWitness<K, S>>,
     /// Successor records in step order: step, successor node index and the
     /// step's cost (zero for a general objective).
     pub(crate) successors: Vec<(S, usize, Rational)>,
     pub(crate) expanded: bool,
+}
+
+#[derive(Clone, Debug)]
+struct TimedWitness<K, S> {
+    steps: Vec<S>,
+    keys: Vec<(K, Option<u64>)>,
+    elapsed: Rational,
+    attained: bool,
 }
 
 /// The search's internal state, shared with the certificate writer.
@@ -763,6 +773,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             parent: None,
             prefix: Vec::new(),
             goal: None,
+            timed_witness: None,
             successors: Vec::new(),
             expanded: false,
         });
@@ -1508,6 +1519,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             parent: Some((parent, step.clone())),
             prefix,
             goal: None,
+            timed_witness: None,
             successors: Vec::new(),
             expanded: false,
         });
@@ -1551,6 +1563,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             return Ok(());
         }
         self.charge(PlanLimit::MaxWork)?;
+        if self.ops.dense_timed_system(self.rules).is_some() {
+            return self.evaluate_timed_goal(index);
+        }
         if !self.goal_holds(index)? {
             return Ok(());
         }
@@ -1562,10 +1577,19 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     fn goal_holds(&mut self, index: usize) -> Result<bool, Stop<O::Stop, O::Retained>> {
         let (states, steps) = self.prefix_of(index);
         let scenarios = self.nodes[index].scenarios.clone();
+        self.goal_holds_for(&states, &steps, &scenarios)
+    }
+
+    fn goal_holds_for(
+        &mut self,
+        states: &[ModelSimState],
+        steps: &[O::Step],
+        scenarios: &[PlanScenario],
+    ) -> Result<bool, Stop<O::Stop, O::Retained>> {
         let view = PlanPrefix {
-            states: &states,
-            steps: &steps,
-            scenarios: &scenarios,
+            states,
+            steps,
+            scenarios,
             probability: None,
         };
         if !self
@@ -1575,8 +1599,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         {
             return Ok(false);
         }
-        let scenarios = self.nodes[index].scenarios.clone();
-        for scenario in &scenarios {
+        for scenario in scenarios {
             for outcome in &scenario.outcomes {
                 for (policy, monitor) in outcome.monitors.iter().enumerate() {
                     if !self
@@ -1592,64 +1615,202 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         Ok(true)
     }
 
-    fn evaluate_goal_value(&mut self, index: usize) -> Result<(), Stop<O::Stop, O::Retained>> {
-        let value = match self.kind {
-            ObjectiveKind::StepSum => {
-                let (states, steps) = self.prefix_of(index);
-                let scenarios = self.nodes[index].scenarios.clone();
-                self.ops
-                    .step_sum_objective(
-                        self.rules,
-                        PlanPrefix {
-                            states: &states,
-                            steps: &steps,
-                            scenarios: &scenarios,
-                            probability: None,
-                        },
-                        &self.nodes[index].accumulated.value,
-                    )
-                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
-                    .map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value)
-            }
-            ObjectiveKind::General => {
-                let (states, steps) = self.prefix_of(index);
-                let scenarios = self.nodes[index].scenarios.clone();
-                self.ops
-                    .objective_evaluation(
-                        self.rules,
-                        PlanPrefix {
-                            states: &states,
-                            steps: &steps,
-                            scenarios: &scenarios,
-                            probability: None,
-                        },
-                    )
-                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
-            }
+    fn evaluate_timed_goal(&mut self, index: usize) -> Result<(), Stop<O::Stop, O::Retained>> {
+        use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
+        let (states, steps) = self.prefix_of(index);
+        let scenarios = self.nodes[index].scenarios.clone();
+        if !self
+            .ops
+            .goal(
+                self.rules,
+                PlanPrefix {
+                    states: &states,
+                    steps: &steps,
+                    scenarios: &scenarios,
+                    probability: None,
+                },
+            )
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
+        {
+            return Ok(());
+        }
+        let timed_stop = |failure| Stop::Cause(self.ops.timed_region_stop(failure));
+        let mut calls = Vec::new();
+        grow_policy_storage(&mut calls, steps.len(), &mut self.system.evaluation_meter())
+            .map_err(|original| timed_stop(original.into()))?;
+        let bad = || {
+            timed_stop(
+                AutomatonError::Invariant {
+                    invariant: "dense-plan-word-retains-original-native-invocations",
+                }
+                .into(),
+            )
         };
+        for step in &steps {
+            let (receiver, arguments) = self.ops.native_values(step).ok_or_else(bad)?;
+            calls.push((self.ops.invocation(step), receiver, arguments));
+        }
+        let maximum = self.request.limits.get(PlanLimit::MaxStates);
+        let mut words = self
+            .ops
+            .timed_negations(self.rules, &states, maximum)
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+        let timed = self.ops.dense_timed_system(self.rules).ok_or_else(bad)?;
+        let minimizes_elapsed = self.ops.minimizes_elapsed(self.rules);
+        let schedules = timed_regions::schedules(
+            self.system,
+            self.request.cancel,
+            timed,
+            &states,
+            calls.into_iter(),
+            &mut words,
+            minimizes_elapsed,
+        )
+        .map_err(timed_stop)?;
+        for (delays, elapsed, attained) in schedules {
+            let mut retained = Vec::new();
+            grow_policy_storage(
+                &mut retained,
+                steps.len(),
+                &mut self.system.evaluation_meter(),
+            )
+            .map_err(|original| Stop::Cause(self.ops.timed_region_stop(original.into())))?;
+            retained.extend(
+                steps
+                    .iter()
+                    .zip(delays)
+                    .map(|(step, delay)| self.ops.with_delay(step, delay)),
+            );
+            if !self.goal_holds_for(&states, &retained, &scenarios)? {
+                continue;
+            }
+            self.charge(PlanLimit::MaxWork)?;
+            let value = self.goal_value(index, &states, &retained, &scenarios)?;
+            let Some(value) = self.completed_value(value) else {
+                continue;
+            };
+            let mut keys = Vec::new();
+            grow_policy_storage(
+                &mut keys,
+                retained.len(),
+                &mut self.system.evaluation_meter(),
+            )
+            .map_err(|original| Stop::Cause(self.ops.timed_region_stop(original.into())))?;
+            for step in &retained {
+                let key = self
+                    .ops
+                    .step_key(self.rules, step)
+                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+                keys.push((key, self.ops.outcome_ordinal(step)));
+            }
+            let node = &self.nodes[index];
+            let keep = match (&node.goal, &node.timed_witness) {
+                (Some(goal), Some(witness)) => {
+                    if minimizes_elapsed && elapsed != witness.elapsed {
+                        elapsed < witness.elapsed
+                    } else if minimizes_elapsed && attained != witness.attained {
+                        attained
+                    } else if &value != goal {
+                        self.better(&value, goal)
+                    } else {
+                        keys < witness.keys
+                    }
+                }
+                _ => true,
+            };
+            if keep {
+                self.nodes[index].goal = Some(value);
+                self.nodes[index].timed_witness = Some(TimedWitness {
+                    steps: retained,
+                    keys,
+                    elapsed,
+                    attained,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn evaluate_goal_value(&mut self, index: usize) -> Result<(), Stop<O::Stop, O::Retained>> {
+        let (states, steps) = self.prefix_of(index);
+        let scenarios = self.nodes[index].scenarios.clone();
+        let value = self.goal_value(index, &states, &steps, &scenarios)?;
+        self.nodes[index].goal = self.completed_value(value);
+        Ok(())
+    }
+
+    fn goal_value(
+        &mut self,
+        index: usize,
+        states: &[ModelSimState],
+        steps: &[O::Step],
+        scenarios: &[PlanScenario],
+    ) -> Result<ObjectiveEvaluation, Stop<O::Stop, O::Retained>> {
+        let view = PlanPrefix {
+            states,
+            steps,
+            scenarios,
+            probability: None,
+        };
+        Ok(match self.kind {
+            ObjectiveKind::StepSum => self
+                .ops
+                .step_sum_objective(self.rules, view, &self.nodes[index].accumulated.value)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
+                .map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value),
+            ObjectiveKind::General => self
+                .ops
+                .objective_evaluation(self.rules, view)
+                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?,
+        })
+    }
+
+    fn completed_value(&mut self, value: ObjectiveEvaluation) -> Option<Rational> {
         match value {
-            ObjectiveEvaluation::Value(value) => self.nodes[index].goal = Some(value),
+            ObjectiveEvaluation::Value(value) => return Some(value),
             ObjectiveEvaluation::Undefined => self.explored.undefined_objectives += 1,
             ObjectiveEvaluation::NaN => self.explored.nan_objectives += 1,
         }
-        Ok(())
+        None
     }
 
     /// The best goal node in FSpec FR-804's plan order: objective, then
     /// length, then the steps.
     pub(crate) fn best(&self) -> Option<usize> {
         let direction = self.ops.direction(self.rules);
+        let minimizes_elapsed = self.ops.minimizes_elapsed(self.rules);
         (0..self.nodes.len())
             .filter(|index| self.nodes[*index].goal.is_some())
             .min_by(|left, right| {
                 let (left, right) = (&self.nodes[*left], &self.nodes[*right]);
+                if let (Some(left), Some(right)) = (&left.timed_witness, &right.timed_witness) {
+                    if minimizes_elapsed {
+                        let elapsed = left
+                            .elapsed
+                            .cmp(&right.elapsed)
+                            .then_with(|| right.attained.cmp(&left.attained));
+                        if !elapsed.is_eq() {
+                            return elapsed;
+                        }
+                    }
+                }
                 let by_value = match direction {
                     Direction::Minimize => left.goal.cmp(&right.goal),
                     Direction::Maximize => right.goal.cmp(&left.goal),
                 };
                 by_value
                     .then_with(|| left.depth.cmp(&right.depth))
-                    .then_with(|| left.prefix.cmp(&right.prefix))
+                    .then_with(|| {
+                        let left = left
+                            .timed_witness
+                            .as_ref()
+                            .map_or(&left.prefix, |witness| &witness.keys);
+                        let right = right
+                            .timed_witness
+                            .as_ref()
+                            .map_or(&right.prefix, |witness| &witness.keys);
+                        left.cmp(right)
+                    })
             })
     }
 
@@ -1713,6 +1874,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             )?,
             _ => {
                 let (states, steps) = self.prefix_of(index);
+                let steps = self.nodes[index]
+                    .timed_witness
+                    .as_ref()
+                    .map_or(steps, |witness| witness.steps.clone());
                 let plan = ReportedPlan {
                     states,
                     scenarios: self.nodes[index].scenarios.clone(),
@@ -1793,7 +1958,15 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             Some(PlanFault::ReportPlan(_)) | None => {}
         }
         let entries = written.entries();
-        let goal_value = best.and_then(|index| self.nodes[index].goal.clone());
+        let goal_value = best.and_then(|index| {
+            let node = &self.nodes[index];
+            if self.ops.minimizes_elapsed(self.rules) {
+                if let Some(witness) = &node.timed_witness {
+                    return Some(witness.elapsed.clone());
+                }
+            }
+            node.goal.clone()
+        });
         let transport = certificate::transport::<R, O>(
             self.ops,
             written,
@@ -1870,13 +2043,22 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             Err(error) => return Err(error),
         };
         let objective = Some(value);
-        let plan_bound = self.ops.objective_bound(self.rules, plan.view());
+        let independently_bounded =
+            self.ops.minimizes_elapsed(self.rules) && self.nodes[best].timed_witness.is_some();
+        let plan_bound = if independently_bounded {
+            self.nodes[best]
+                .timed_witness
+                .as_ref()
+                .map(|witness| (witness.elapsed.clone(), witness.attained))
+        } else {
+            self.ops.objective_bound(self.rules, plan.view())
+        };
         let unattained = plan_bound.as_ref().is_some_and(|(bound, attained)| {
             self.ops.direction(self.rules) == Direction::Minimize
                 && !attained
                 && objective.as_ref().is_some_and(|value| bound < value)
         });
-        let bound = unattained.then(|| {
+        let bound = (unattained && (!independently_bounded || accepted)).then(|| {
             let (value, attained) = plan_bound.expect("unattained plan has a bound");
             PlanBound { value, attained }
         });
@@ -1891,7 +2073,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             plan: Some(plan),
             objective,
             bound,
-            certificate: (!unattained).then_some(report),
+            certificate: (!unattained || independently_bounded).then_some(report),
             certified: accepted && !unattained,
             explored: self.explored,
             cause: None,

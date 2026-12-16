@@ -87,6 +87,7 @@ pub use model_based_test::{
     read_clause, read_plan_clause, read_prepared_plan_clause, read_timed_plan_clause,
     run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
     run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
+    timed_plan_negation_words,
     ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,
     ModelBasedCounterexample, ModelBasedCoverage, ModelBasedFirstValueBoundCut,
     ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
@@ -395,6 +396,7 @@ pub use timed::admission::{
     EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
 pub use timed::{
+    native_plan_regions, PlanRegionFailure,
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, AtOrigin,
     BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, DelaySet,
     DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, ScheduledWindow, TaskArrivalKind,

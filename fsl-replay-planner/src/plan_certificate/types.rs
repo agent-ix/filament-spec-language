@@ -318,6 +318,56 @@ impl From<fsl_eval::value::TemporalUseFailure> for RuleStop {
     }
 }
 
+impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
+    fn from(original: fsl_eval::model_subject::AtomStop) -> Self {
+        use fsl_eval::model_subject::AtomStop;
+        match original {
+            AtomStop::Encoding(original) => {
+                Self::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original))
+            }
+            AtomStop::Incomplete(original) => {
+                Self::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original))
+            }
+            AtomStop::FamilyIncomplete(original) => Self::FamilyIncomplete(original),
+            AtomStop::Refused(original) => Self::NativeEvaluation(original),
+            AtomStop::Unobservable(original) => Self::NativeConstruction(Box::new(original)),
+            AtomStop::Fault(original) => Self::Fault(original),
+        }
+    }
+}
+
+impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
+    fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
+        Self::NativePolicy(original)
+    }
+}
+
+impl From<fsl_eval::automaton::AutomatonError> for RuleStop {
+    fn from(original: fsl_eval::automaton::AutomatonError) -> Self {
+        match original {
+            fsl_eval::automaton::AutomatonError::Cancelled(cause) => Self::Cancelled(cause),
+            other => Self::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(other)),
+        }
+    }
+}
+
+impl From<fsl_eval::temporal::TemporalOutcome> for RuleStop {
+    fn from(original: fsl_eval::temporal::TemporalOutcome) -> Self {
+        Self::TemporalOutcome(original)
+    }
+}
+
+impl From<fsl_eval::simulation::model::PlanRegionFailure> for RuleStop {
+    fn from(original: fsl_eval::simulation::model::PlanRegionFailure) -> Self {
+        use fsl_eval::simulation::model::PlanRegionFailure;
+        match original {
+            PlanRegionFailure::Automaton(original) => original.into(),
+            PlanRegionFailure::Accounting(original) => original.into(),
+            PlanRegionFailure::Native(original) => Self::NativeTimed(original),
+        }
+    }
+}
+
 /// A semantic-incomplete cause retained in the producer's original
 /// conjunction table, including that table's selected entry authority.
 #[derive(Debug)]
@@ -413,6 +463,33 @@ pub trait PlanRules {
     ) -> Result<Option<PlanStep>, RuleStop> {
         let prepared = self.prepare_step(prefix, step, post)?;
         Ok(prepared.filter(|step| step.delay() == delay))
+    }
+
+    /// Lend the plan's original dense timed subject.
+    fn dense_timed_system(&self) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
+        None
+    }
+    /// Whether the original declaration minimizes exact elapsed time.
+    fn minimizes_elapsed(&self) -> bool {
+        false
+    }
+
+    /// Build the original timed negations for a discrete plan word.
+    ///
+    /// # Errors
+    /// A native preparation, state reading or translation stop.
+    fn timed_negations(
+        &mut self,
+        _states: &[ModelSimState],
+        _max_states: u64,
+    ) -> Result<
+        Vec<(
+            fsl_eval::automaton::TimedClaim,
+            Vec<fsl_eval::automaton::Letter>,
+        )>,
+        RuleStop,
+    > {
+        Ok(Vec::new())
     }
 
     /// A lower bound on the completed plan's objective, and whether a plan

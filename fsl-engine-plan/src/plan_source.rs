@@ -8,7 +8,8 @@ use crate::plan_search::{
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
+    Action, Draw, ModelSimState, ModelSystem, PlanRegionFailure, ScheduledIdentity,
+    SharedClauseOutcome, TimedSystem,
 };
 use fsl_replay_base::plan_certificate_transport::CertificateStep;
 use ix_trace_rs::implements;
@@ -73,6 +74,45 @@ pub trait PlanOperations<R> {
         let prepared = self.prepare_step(rules, prefix, step, post)?;
         Ok(prepared.filter(|step| self.delay(step) == self.delay(recorded)))
     }
+    /// Read the already admitted dense native time source.
+    fn dense_timed_system<'s>(&self, _rules: &'s R) -> Option<&'s TimedSystem<'s, 's>> {
+        None
+    }
+    /// Read original letters for the timed negations in this plan word.
+    fn timed_negations(
+        &self,
+        _rules: &mut R,
+        _states: &[ModelSimState],
+        _max_states: u64,
+    ) -> Result<
+        Vec<(
+            fsl_eval::automaton::TimedClaim,
+            Vec<fsl_eval::automaton::Letter>,
+        )>,
+        Self::Stop,
+    > {
+        Ok(Vec::new())
+    }
+    /// Read the original native receiver and argument values of a step.
+    fn native_values<'s>(
+        &self,
+        _step: &'s Self::Step,
+    ) -> Option<(&'s ObjectReference, &'s [Value])> {
+        None
+    }
+    /// Attach a solver's exact dense delay under the original plan request.
+    fn with_delay(&self, step: &Self::Step, _delay: Rational) -> Self::Step {
+        step.clone()
+    }
+    /// Whether the original objective minimizes the dense elapsed time.
+    fn minimizes_elapsed(&self, _rules: &R) -> bool {
+        false
+    }
+    /// Preserve a dense-region refusal in the caller's original stop union.
+    fn timed_region_stop(
+        &self,
+        original: PlanRegionFailure,
+    ) -> PlanStopCause<Self::Stop, Self::Retained>;
     /// Read an exact objective bound and its attainment.
     fn objective_bound(
         &self,

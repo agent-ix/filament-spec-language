@@ -1103,6 +1103,28 @@ impl TimedClaim {
     /// [`AutomatonError::PastOverFuture`]; [`AutomatonError::AtomOutOfRange`]
     /// when the letter needs more atoms than it holds.
     pub fn new(clause: &CheckedTemporalClause, max_states: u64) -> Result<Self, AutomatonError> {
+        Self::build(clause, max_states, false)
+    }
+
+    /// Build the original negation with an explicit atom for each activation.
+    /// The plan caller sets it exactly when the original guard holds and
+    /// the position's actual captures equal the fixed environment of this
+    /// automaton. Unguarded `Each` clauses still need the capture test.
+    ///
+    /// # Errors
+    /// As for [`Self::new`], including the extra activation atom's capacity.
+    pub fn with_each_activation_atom(
+        clause: &CheckedTemporalClause,
+        max_states: u64,
+    ) -> Result<Self, AutomatonError> {
+        Self::build(clause, max_states, true)
+    }
+
+    fn build(
+        clause: &CheckedTemporalClause,
+        max_states: u64,
+        explicit_each_activation: bool,
+    ) -> Result<Self, AutomatonError> {
         if clause.profile() != TemporalProfile::Timed {
             return Err(AutomatonError::ProfileNotTranslated {
                 profile: clause.profile(),
@@ -1138,7 +1160,9 @@ impl TimedClaim {
             },
         )?;
         let when = match clause.activation() {
-            Activation::Each { guarded: true } => Some(Atom::new(lowering.atoms.len())?),
+            Activation::Each { guarded } if guarded || explicit_each_activation => {
+                Some(Atom::new(lowering.atoms.len())?)
+            }
             _ => None,
         };
         let root = if each {

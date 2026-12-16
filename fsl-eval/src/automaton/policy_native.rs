@@ -44,6 +44,84 @@ pub fn copy_policy_delay(
     })
 }
 
+/// Subtract exact time magnitudes on the original plan evaluation session.
+///
+/// # Errors
+/// Original accounting, cancellation or native numeric storage failure.
+pub fn subtract_policy_times(
+    system: &ModelSystem<'_>,
+    left: &Rational,
+    right: &Rational,
+) -> Result<Rational, PolicyStateError> {
+    let mut meter = system.evaluation_meter();
+    let cancel = cancellation(system, &meter);
+    let budget = Budget::new(&mut meter);
+    left.sub_with_funding(right, &mut |event| stamp_funding(&budget, &cancel, event))
+        .map_err(stamp_native_failure)
+}
+
+/// Lend the original plan session to a producer or checker timestamp matrix.
+/// The loan acquires the ledger only for each primitive admission.
+///
+/// # Errors
+/// The original native denial is retained before the matrix's unwind result.
+pub fn fund_plan_matrix<T, E>(
+    system: &ModelSystem<'_>,
+    apply: impl FnOnce(&mut dyn ModelKeyBudget, &Cancel) -> Result<T, E>,
+) -> Result<Result<T, E>, PolicyStateError> {
+    let stopped = std::cell::RefCell::new(None);
+    let mut admission = SystemAdmission::new(system, &stopped)?;
+    let cancel = {
+        let meter = system.evaluation_meter();
+        cancellation(system, &meter)
+    };
+    let result = apply(&mut admission, &cancel);
+    if let Some(original) = stopped.take() {
+        return Err(original);
+    }
+    Ok(result)
+}
+
+/// The exact integral coordinate of a rational comparison in the original
+/// model/policy scale. Idle timestamps retain a common physical cut index.
+///
+/// # Errors
+/// Original scalar admission or a comparison missing from the admitted scale.
+pub fn plan_clock_bound(
+    system: &ModelSystem<'_>,
+    scale: &Integer,
+    cut: usize,
+    position: usize,
+    start: usize,
+    bound: &Rational,
+) -> Result<(usize, usize, Integer), PolicyStateError> {
+    let Some(denominator) = filament_exact::NonZeroInteger::try_from(bound.denominator()).ok()
+    else {
+        return Err(PolicyStateError::Invalid);
+    };
+    fund_plan_matrix(system, |admission, _| {
+        admission.integer(scale)?;
+        admission.integer(bound.numerator())?;
+        admission.integer(bound.denominator())?;
+        admission.work(1)
+    })?
+    .map_err(|_| PolicyStateError::Invalid)?;
+    let (factor, remainder) = scale.div_rem_truncating(denominator);
+    if !remainder.is_zero() {
+        return Err(PolicyStateError::Invalid);
+    }
+    let tail_position = Integer::from(position.saturating_sub(cut) as u64);
+    let tail_start = Integer::from(start.saturating_sub(cut) as u64);
+    // The dense idle tail advances one native time unit at each position.
+    let value = bound
+        .numerator()
+        .mul(&factor)
+        .sub(&tail_position.sub(&tail_start).mul(scale));
+    fund_plan_matrix(system, |admission, _| admission.integer(&value))?
+        .map_err(|_| PolicyStateError::Invalid)?;
+    Ok((position.min(cut), start.min(cut), value))
+}
+
 /// Read the original tick operation and exact period on the plan session.
 /// Dense-time and non-tick operations retain their native zero increment.
 ///
@@ -319,6 +397,24 @@ pub fn append_policy_stamp(
     Ok(())
 }
 
+/// Reconstruct actual dense stamps after a plan region has fixed its path.
+///
+/// # Errors
+/// Original accounting or native storage refusal.
+pub fn plan_stamps<'a>(
+    system: &ModelSystem<'_>,
+    delays: impl IntoIterator<Item = &'a Rational>,
+) -> Result<Vec<Rational>, PolicyStateError> {
+    let mut meter = system.evaluation_meter();
+    let zero = Rational::from_integer(Integer::zero());
+    let mut stamps = Vec::new();
+    append_policy_stamp(system, &mut stamps, &zero, &mut meter)?;
+    for delay in delays {
+        append_policy_stamp(system, &mut stamps, delay, &mut meter)?;
+    }
+    Ok(stamps)
+}
+
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 fn compare_policy_stamps(
     budget: &Budget<'_, PolicyStateError>,
@@ -562,4 +658,83 @@ impl ModelKeyBudget for SystemAdmission<'_, '_> {
         }
         self.with_original(|original| original.owned_storage(units))
     }
+}
+
+/// The common denominator of native and policy clock comparisons and the
+/// first whole dense-tail age beyond every original policy comparison.
+///
+/// # Errors
+/// Original work, storage or scalar admission failure.
+pub fn plan_clock_grid(
+    timed: &crate::simulation::model::TimedSystem<'_, '_>,
+    words: &[(super::TimedClaim, Vec<super::Letter>)],
+    extra: &[Rational],
+) -> Result<(Integer, usize), PolicyStateError> {
+    let system = timed.system();
+    let mut scale = Integer::one();
+    let mut expiry = Integer::one();
+    let mut include = |bound: &Rational, policy: bool| -> Result<(), PolicyStateError> {
+        let denominator = bound.denominator();
+        let common = scale.gcd(denominator);
+        let divisor = filament_exact::NonZeroInteger::try_from(&common)
+            .map_err(|_| PolicyStateError::Invalid)?;
+        scale = scale.exact_div(divisor).mul(denominator);
+        if policy {
+            let divisor = filament_exact::NonZeroInteger::try_from(denominator)
+                .map_err(|_| PolicyStateError::Invalid)?;
+            let floor = bound.numerator().div_mod_floor(divisor).0;
+            expiry = expiry.clone().max(floor.add(&Integer::one()));
+        }
+        fund_plan_matrix(system, |admission, _| {
+            admission.work(1)?;
+            admission.integer(&scale)?;
+            admission.integer(&expiry)
+        })?
+        .map_err(|_| PolicyStateError::Invalid)
+    };
+    let mut parts = Vec::new();
+    for guard in timed.model().guards() {
+        grow_policy_storage(
+            &mut parts,
+            guard.parts().len(),
+            &mut system.evaluation_meter(),
+        )?;
+        parts.extend(guard.parts());
+    }
+    while let Some(part) = parts.pop() {
+        for constraint in part.clocks() {
+            include(constraint.bound(), false)?;
+        }
+        for family in part.families() {
+            grow_policy_storage(
+                &mut parts,
+                family.parts().len(),
+                &mut system.evaluation_meter(),
+            )?;
+            parts.extend(family.parts());
+        }
+    }
+    for invariant in timed.model().invariants() {
+        for bound in invariant.bounds() {
+            include(bound.bound(), false)?;
+        }
+    }
+    for reset in timed.model().resets() {
+        for assignment in reset.resets() {
+            include(assignment.value(), false)?;
+        }
+    }
+    for (word, _) in words {
+        for bound in word.all_constants() {
+            include(&bound, true)?;
+        }
+    }
+    for bound in extra {
+        include(bound, false)?;
+    }
+    let expiry = expiry
+        .to_u64()
+        .and_then(|value| usize::try_from(value).ok())
+        .unwrap_or(usize::MAX);
+    Ok((scale, expiry))
 }

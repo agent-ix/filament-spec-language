@@ -158,12 +158,18 @@ impl<'a> CheckedPlanReader<'a> {
                 TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension,
                 "model-steps",
             ) => true,
-            (TemporalProfile::Timed, "model-time") => time_source.is_some_and(|source| {
-                matches!(
-                    source.source(),
-                    filament_checked::model::temporal::TimeSourceKind::Tick { .. }
-                )
-            }),
+            (TemporalProfile::Timed, "model-time") => {
+                time_source.is_some_and(|source| match source.source() {
+                    filament_checked::model::temporal::TimeSourceKind::Tick { .. } => true,
+                    filament_checked::model::temporal::TimeSourceKind::Dense => {
+                        fsl_eval::automaton::TimedClaim::with_each_activation_atom(
+                            node.clause(),
+                            u64::MAX,
+                        )
+                        .is_ok()
+                    }
+                })
+            }
             _ => false,
         }
     }
@@ -445,6 +451,21 @@ impl<'a> CheckedPlanReader<'a> {
                 filament_checked::model::temporal::TimeSourceKind::Dense
             )
         }) {
+            if policies
+                .iter()
+                .any(|policy| policy.clause().profile() == TemporalProfile::Timed)
+            {
+                let goal = synthesis.satisfies().root();
+                if plan_nodes::reads_field(goal, shape.plan(), "elapsed")
+                    || plan_nodes::reads_field(goal, shape.step(), "delay")
+                    || facts.probability().is_some()
+                {
+                    return Err(PlanReaderError::UnsupportedForm {
+                        form: "the dense plan has continuous goal or weighted timing constraints outside the admitted region product".to_owned(),
+                        location: goal.location().clone(),
+                    });
+                }
+            }
             if let Some(body) = synthesis.objective() {
                 let root = body.root();
                 let reads_continuous_time = plan_nodes::reads_field(root, shape.plan(), "elapsed")
@@ -524,9 +545,86 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         Some((step.delay().clone(), source.unit()))
     }
 
+    /// The original dense native subject selected by the admitted plan.
+    pub fn dense_timed_system(&self) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
+        let timed = self.timed.as_ref()?;
+        if self.has_probability
+            || !self
+                .policies
+                .iter()
+                .any(|node| node.clause().profile() == TemporalProfile::Timed)
+        {
+            return None;
+        }
+        self.time_source.filter(|source| {
+            matches!(
+                source.source(),
+                filament_checked::model::temporal::TimeSourceKind::Dense
+            )
+        })?;
+        Some(timed)
+    }
+
+    /// Read the selected timed clauses' original capture environments.
+    ///
+    /// # Errors
+    /// The first native policy, preparation or automaton failure.
+    pub fn timed_negations(
+        &mut self,
+        states: &[ModelSimState],
+        max_states: u64,
+    ) -> Result<
+        Vec<(
+            fsl_eval::automaton::TimedClaim,
+            Vec<fsl_eval::automaton::Letter>,
+        )>,
+        RuleStop,
+    > {
+        use fsl_eval::simulation::model::timed_plan_negation_words;
+
+        if self.policy_instances.is_none() {
+            let _ = self.has_empty_policy_instance()?;
+        }
+        let Some(instances) = self.policy_instances.take() else {
+            return Err(self.policy_stop(PolicyStateError::Invalid));
+        };
+        let result = (|| {
+            let mut words = Vec::new();
+            for (policy, over) in instances.iter().enumerate() {
+                let node = self.policies[policy];
+                if node.clause().profile() != TemporalProfile::Timed {
+                    continue;
+                }
+                let Some(over) = over.as_deref() else {
+                    return Err(self.policy_stop(PolicyStateError::Invalid));
+                };
+                let letters = self.prepared_policy_letters(policy, node)?;
+                let result = (|| -> Result<(), RuleStop> {
+                    for instance in over {
+                        let read = timed_plan_negation_words::<RuleStop>(
+                            node,
+                            &letters,
+                            instance,
+                            states,
+                            max_states,
+                            &mut self.system.evaluation_meter(),
+                        )?;
+                        self.policy_capacity(&mut words, read.len())?;
+                        words.extend(read);
+                    }
+                    Ok(())
+                })();
+                self.policy_letters[policy] = Some(letters);
+                result?;
+            }
+            Ok(words)
+        })();
+        self.policy_instances = Some(instances);
+        result
+    }
+
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    #[implements("FR-262-AC-14")]
-    #[implements("FR-1012-AC-19")]
+    #[implements("FR-262-AC-14", "FR-1012-AC-19")]
     fn timed_state_of_prefix(
         &self,
         prefix: &PlanView<'_>,
@@ -1616,7 +1714,9 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             &mut self.system.evaluation_meter(),
         );
         appended.map_err(|error| self.policy_stop(error))?;
-        if !self.history_reading(policy, &prefix, &mut stamps, false, None)? {
+        let deferred = self.dense_timed_system().is_some()
+            && self.policies[policy].clause().profile() == TemporalProfile::Timed;
+        if !deferred && !self.history_reading(policy, &prefix, &mut stamps, false, None)? {
             return Ok(MonitorStep::Reject);
         }
         let retained = fsl_eval::automaton::retain_policy_trace(
@@ -1843,6 +1943,28 @@ fn update_upper(upper: &mut Option<(Rational, bool)>, value: Rational, closed: b
 }
 
 impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
+    fn dense_timed_system(&self) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
+        CheckedPlanReader::dense_timed_system(self)
+    }
+
+    fn minimizes_elapsed(&self) -> bool {
+        self.objective_is_elapsed && self.direction == Direction::Minimize
+    }
+
+    fn timed_negations(
+        &mut self,
+        states: &[ModelSimState],
+        max_states: u64,
+    ) -> Result<
+        Vec<(
+            fsl_eval::automaton::TimedClaim,
+            Vec<fsl_eval::automaton::Letter>,
+        )>,
+        RuleStop,
+    > {
+        CheckedPlanReader::timed_negations(self, states, max_states)
+    }
+
     type StepKey = (
         Option<Rational>,
         usize,
@@ -1933,6 +2055,9 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 Some((Rational::from_integer(Integer::zero()), elapsed, true))
             }
             filament_checked::model::temporal::TimeSourceKind::Dense => {
+                if self.dense_timed_system().is_some() {
+                    return Ok(Some(step.clone()));
+                }
                 let current = self.timed_state_of_prefix(prefix)?;
                 let Some(current) = current else {
                     self.fault
@@ -2212,7 +2337,10 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             .policies
             .get(policy)
             .is_some_and(|node| node.clause().profile() == TemporalProfile::Timed);
-        let mut stamps = if timed {
+        let mut stamps = if timed && self.dense_timed_system().is_some() {
+            fsl_eval::automaton::plan_stamps(self.system, plan.steps.iter().map(PlanStep::delay))
+                .map_err(|original| self.policy_stop(original))?
+        } else if timed {
             fsl_eval::automaton::copy_policy_stamps(
                 self.system,
                 policy,

@@ -66,6 +66,41 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     ) -> Result<Option<PlanStep>, RuleStop> {
         PlanRules::prepare_replayed_step(rules, &native_view(prefix), step, post, recorded.delay())
     }
+    fn dense_timed_system<'s>(
+        &self,
+        rules: &'s CheckedPlanReader<'a>,
+    ) -> Option<&'s fsl_eval::simulation::model::TimedSystem<'s, 's>> {
+        rules.dense_timed_system()
+    }
+    fn timed_negations(
+        &self,
+        rules: &mut CheckedPlanReader<'a>,
+        states: &[ModelSimState],
+        max_states: u64,
+    ) -> Result<
+        Vec<(
+            fsl_eval::automaton::TimedClaim,
+            Vec<fsl_eval::automaton::Letter>,
+        )>,
+        RuleStop,
+    > {
+        rules.timed_negations(states, max_states)
+    }
+    fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
+        step.native_values()
+    }
+    fn with_delay(&self, step: &PlanStep, delay: Rational) -> PlanStep {
+        step.clone().with_delay(delay)
+    }
+    fn minimizes_elapsed(&self, rules: &CheckedPlanReader<'a>) -> bool {
+        rules.minimizes_elapsed()
+    }
+    fn timed_region_stop(
+        &self,
+        original: fsl_eval::simulation::model::PlanRegionFailure,
+    ) -> PlanStopCause<Self::Stop, Self::Retained> {
+        self.stop_cause(original.into())
+    }
     fn objective_bound(
         &self,
         rules: &CheckedPlanReader<'a>,

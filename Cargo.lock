@@ -1491,6 +1491,7 @@ dependencies = [
  "filament-semantic-value",
  "filament-specification-qualification",
  "fsl-cst",
+ "fsl-engine-kernel",
  "fsl-eval",
  "fsl-forms",
  "fsl-foundation",

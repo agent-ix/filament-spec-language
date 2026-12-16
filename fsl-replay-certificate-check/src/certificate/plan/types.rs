@@ -191,6 +191,11 @@ impl PlanStep {
         &self.delay
     }
 
+    pub(crate) fn with_delay(mut self, delay: Rational) -> Self {
+        self.delay = delay;
+        self
+    }
+
     /// Retain the values supplied by the native runtime's Completed event.
     /// The runtime constructs the transition from these same admitted values.
     pub(crate) fn from_native(
@@ -382,6 +387,56 @@ impl From<fsl_eval::value::TemporalUseFailure> for RuleStop {
     }
 }
 
+impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
+    fn from(original: fsl_eval::model_subject::AtomStop) -> Self {
+        use fsl_eval::model_subject::AtomStop;
+        match original {
+            AtomStop::Encoding(original) => {
+                Self::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original))
+            }
+            AtomStop::Incomplete(original) => {
+                Self::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original))
+            }
+            AtomStop::FamilyIncomplete(original) => Self::FamilyIncomplete(original),
+            AtomStop::Refused(original) => Self::NativeEvaluation(original),
+            AtomStop::Unobservable(original) => Self::NativeConstruction(original),
+            AtomStop::Fault(original) => Self::Fault(original),
+        }
+    }
+}
+
+impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
+    fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
+        Self::NativePolicy(original)
+    }
+}
+
+impl From<fsl_eval::automaton::AutomatonError> for RuleStop {
+    fn from(original: fsl_eval::automaton::AutomatonError) -> Self {
+        match original {
+            fsl_eval::automaton::AutomatonError::Cancelled(cause) => Self::Cancelled(cause),
+            other => Self::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(other)),
+        }
+    }
+}
+
+impl From<fsl_eval::temporal::TemporalOutcome> for RuleStop {
+    fn from(original: fsl_eval::temporal::TemporalOutcome) -> Self {
+        Self::TemporalOutcome(original)
+    }
+}
+
+impl From<fsl_eval::simulation::model::PlanRegionFailure> for RuleStop {
+    fn from(original: fsl_eval::simulation::model::PlanRegionFailure) -> Self {
+        use fsl_eval::simulation::model::PlanRegionFailure;
+        match original {
+            PlanRegionFailure::Automaton(original) => original.into(),
+            PlanRegionFailure::Accounting(original) => original.into(),
+            PlanRegionFailure::Native(original) => Self::NativeTimed(original),
+        }
+    }
+}
+
 /// A semantic-incomplete cause retained in the producer's original
 /// conjunction table, including that table's selected entry authority.
 #[derive(Debug)]
@@ -440,6 +495,31 @@ pub(crate) trait PlanRules {
     /// FSpec FR-804's step order key: operation declaration order, then the
     /// arguments in their canonical value order.
     type StepKey: Ord + Clone;
+
+    /// Lend the checker-owned dense timed subject.
+    fn dense_timed_system(&self) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
+        None
+    }
+
+    /// Read the checker subject's original negations and captures.
+    fn timed_negations(
+        &mut self,
+        _states: &[ModelSimState],
+        _max_states: u64,
+    ) -> Result<
+        Vec<(
+            fsl_eval::automaton::TimedClaim,
+            Vec<fsl_eval::automaton::Letter>,
+        )>,
+        RuleStop,
+    > {
+        Ok(Vec::new())
+    }
+
+    /// Whether the original objective minimizes dense elapsed time.
+    fn minimizes_elapsed(&self) -> bool {
+        false
+    }
 
     /// The objective's direction.
     fn direction(&self) -> Direction;

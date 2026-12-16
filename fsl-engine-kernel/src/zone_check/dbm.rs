@@ -244,6 +244,41 @@ impl Dbm {
         self.dim
     }
 
+    /// Initialize an already reserved matrix with the nonnegative universe.
+    /// Returns `None` when the reserved buffer cannot hold it.
+    pub fn admitted_universe(dim: usize, mut bounds: Vec<Bound>) -> Option<Self> {
+        let count = dim.checked_mul(dim)?;
+        if bounds.capacity() < count {
+            return None;
+        }
+        bounds.resize(count, Bound::Infinite);
+        for k in 0..dim {
+            bounds[k * dim + k] = Bound::zero_le();
+            bounds[k] = Bound::zero_le();
+        }
+        Some(Self { dim, bounds })
+    }
+
+    /// Copy a closed matrix, using the caller's reserved original buffer and
+    /// admitting the limbs of each bound before its clone.
+    pub fn copy_admitted<E>(
+        &self,
+        mut storage: Vec<Bound>,
+        mut copy: impl FnMut(&Bound) -> Result<Bound, E>,
+    ) -> Result<Option<Self>, E> {
+        if storage.capacity() < self.bounds.len() {
+            return Ok(None);
+        }
+        storage.clear();
+        for bound in &self.bounds {
+            storage.push(copy(bound)?);
+        }
+        Ok(Some(Self {
+            dim: self.dim,
+            bounds: storage,
+        }))
+    }
+
     /// Close a nonempty canonical cell without changing its numerical bounds.
     /// Empty strict cells have no closure edge. The caller reserves the whole
     /// destination matrix, then `admit` checks each scalar before copying it.

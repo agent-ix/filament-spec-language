@@ -256,11 +256,26 @@ pub(crate) fn check<R: PlanRules>(
     }
     // The goal-dependent rules re-evaluate the goal at every entry whose
     // step count is in the domain.
+    let timed = rules.dense_timed_system().is_some();
+    let elapsed = timed && rules.minimizes_elapsed();
+    let mut witnessed_bound = false;
     for (index, entry) in entries.iter().enumerate() {
         let (states, steps) = prefix(entries, index);
-        let mut goal = lengths.contains(entry.key.depth)
-            && goal_holds(rules, &states, &steps, &entry.monitors, &entry.scenarios)?;
-        let value = if goal {
+        let value = if !lengths.contains(entry.key.depth) {
+            None
+        } else if timed {
+            timed_value(
+                system,
+                rules,
+                certificate.objective,
+                entry,
+                &states,
+                &steps,
+                &mut meter,
+                limits,
+                cancel,
+            )?
+        } else if goal_holds(rules, &states, &steps, &entry.monitors, &entry.scenarios)? {
             objective_value(
                 rules,
                 certificate.objective,
@@ -271,7 +286,11 @@ pub(crate) fn check<R: PlanRules>(
         } else {
             None
         };
-        goal = value.is_some();
+        let goal = value.is_some();
+        witnessed_bound |= elapsed
+            && value
+                .as_ref()
+                .is_some_and(|value| Some(value) == plan_value);
         match certificate.kind {
             CertificateKind::Potential => {
                 // Rule `goal`: pi(n) <= 0 at every node whose length is in
@@ -299,6 +318,9 @@ pub(crate) fn check<R: PlanRules>(
                 }
             }
         }
+    }
+    if elapsed && plan_value.is_some() && !witnessed_bound {
+        return reject(CertificateRule::Improvement, 0);
     }
     if certificate.kind == CertificateKind::Potential {
         let offset = rules
@@ -1010,6 +1032,91 @@ fn goal_holds<R: PlanRules>(
         }
     }
     Ok(true)
+}
+
+fn timed_value<R: PlanRules>(
+    system: &ModelSystem<'_>,
+    rules: &mut R,
+    kind: ObjectiveKind,
+    entry: &Entry,
+    states: &[ModelSimState],
+    steps: &[PlanStep],
+    meter: &mut CheckMeter<'_>,
+    limits: PlanSearchLimits,
+    cancel: &Cancel,
+) -> Result<Option<Rational>, PlanStopCause> {
+    use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
+    let view = PlanView {
+        states,
+        steps,
+        scenarios: &entry.scenarios,
+        probability: None,
+    };
+    if !rules.goal(&view).map_err(stop_cause)? {
+        return Ok(None);
+    }
+    let bad = || {
+        stop_cause(
+            AutomatonError::Invariant {
+                invariant: "checker-dense-word-retains-original-native-invocations",
+            }
+            .into(),
+        )
+    };
+    let mut calls = Vec::new();
+    grow_policy_storage(&mut calls, steps.len(), &mut system.evaluation_meter())
+        .map_err(|original| stop_cause(original.into()))?;
+    for step in steps {
+        let (receiver, arguments) = step.native_values().ok_or_else(bad)?;
+        calls.push((step.invocation(), receiver, arguments));
+    }
+    let mut words = rules
+        .timed_negations(states, limits.get(PlanLimit::MaxCheckWork))
+        .map_err(stop_cause)?;
+    let timed = rules.dense_timed_system().ok_or_else(bad)?;
+    let minimizes_elapsed = rules.minimizes_elapsed();
+    let schedules = super::timed_regions::schedules(
+        system,
+        cancel,
+        timed,
+        states,
+        calls.into_iter(),
+        &mut words,
+        minimizes_elapsed,
+    )
+    .map_err(|original| stop_cause(original.into()))?;
+    let mut best = None;
+    for (delays, elapsed, _) in schedules {
+        meter.charge()?;
+        let mut scheduled = Vec::new();
+        grow_policy_storage(&mut scheduled, steps.len(), &mut system.evaluation_meter())
+            .map_err(|original| stop_cause(original.into()))?;
+        scheduled.extend(
+            steps
+                .iter()
+                .cloned()
+                .zip(delays)
+                .map(|(step, delay)| step.with_delay(delay)),
+        );
+        if !goal_holds(rules, states, &scheduled, &entry.monitors, &entry.scenarios)? {
+            continue;
+        }
+        let Some(value) = objective_value(rules, kind, states, &scheduled, &entry.scenarios)?
+        else {
+            continue;
+        };
+        let value = if minimizes_elapsed { elapsed } else { value };
+        let replace = best
+            .as_ref()
+            .is_none_or(|previous| match rules.direction() {
+                Direction::Minimize => &value < previous,
+                Direction::Maximize => &value > previous,
+            });
+        if replace {
+            best = Some(value);
+        }
+    }
+    Ok(best)
 }
 
 /// The representative prefix of entry `index`, read from the entries. The

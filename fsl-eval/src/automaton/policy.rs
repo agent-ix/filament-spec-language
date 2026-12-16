@@ -89,6 +89,9 @@ pub enum PolicyStateError {
     /// Original cancellation cause.
     #[error("policy operation cancelled: {0:?}")]
     Cancelled(CancelCause),
+    /// The original timed policy translation or automaton stop.
+    #[error(transparent)]
+    Automaton(#[from] super::AutomatonError),
     /// Malformed, noncanonical, unreachable or foreign policy state.
     #[error("invalid canonical policy state")]
     Invalid,
@@ -137,7 +140,7 @@ impl PolicyStateError {
         match self {
             Self::Accounting(_) => PolicyStateCode::Accounting,
             Self::Cancelled(_) => PolicyStateCode::Cancelled,
-            Self::Invalid => PolicyStateCode::Invalid,
+            Self::Invalid | Self::Automaton(_) => PolicyStateCode::Invalid,
             Self::Instances(_) => PolicyStateCode::Instances,
             Self::IdentityLimit { .. } => PolicyStateCode::IdentityLimit,
             Self::NativeKey(crate::simulation::model::ModelKeyError::Cancelled(_)) => {
