@@ -262,7 +262,7 @@ fn receipt_binding_preserves_actual_source_outcome_and_model_truth() {
 }
 
 #[test]
-#[trace("FSpec-FR-822-AC-3", "FR-1046-AC-1", "FR-1046-AC-3", "FR-1046-AC-12")]
+#[trace("FR-1046-AC-1", "FR-1046-AC-3", "FR-1046-AC-12")]
 fn caller_grant_controls_the_mock_effect_without_changing_the_fsl_verdict() {
     struct Grant {
         operation: &'static str,
