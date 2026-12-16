@@ -127,10 +127,8 @@ fn read(emission: &Emission, bytes: &[u8]) -> CheckedPackageDispatchResult {
 #[test]
 #[trace(
     "FR-218-AC-38",
-    "FSpec-FR-464-AC-28",
     "FSpec-FR-464-AC-29",
-    "FSpec-FR-464-AC-30",
-    "FSpec-FR-464-AC-31"
+    "FSpec-FR-464-AC-30"
 )]
 fn sibling_requirements_preserve_occurrences_and_both_positions() {
     let forward = checked("temporal-requirements", [0, 1, 2]);

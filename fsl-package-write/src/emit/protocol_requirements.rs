@@ -13,7 +13,7 @@ use fsl_semantics::check::{protocol_site, ProtocolSite, SourceUseBudget, SourceU
 use ix_trace_rs::implements;
 use std::collections::HashMap;
 
-#[implements("FSpec-FR-464-AC-28", "FSpec-FR-464-AC-29", "FSpec-FR-464-AC-31")]
+#[implements("FSpec-FR-464-AC-29")]
 pub(super) fn rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
