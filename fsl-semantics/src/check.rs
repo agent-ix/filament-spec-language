@@ -2,6 +2,8 @@
 //! Explicit facade for ADR-041 rank-3 `check` paths.
 
 pub use fsl_semantics_check::check::{
+    AuthoringDeclarationIdentity, AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput,
+    CheckedCompletion, CompletionAnswer, PositionProfile, ResolvedDeclarationType,
     admit_confidence, admit_integer_division, admit_integer_division_with,
     builtin_boolean_type_key, builtin_integer_type_key, builtin_rational_type_key,
     builtin_scalar_type_key, builtin_string_type_key, builtin_text_type_key,

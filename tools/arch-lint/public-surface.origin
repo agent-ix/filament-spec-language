@@ -13352,3 +13352,41 @@ origin	fsl-replay-base	method	request::package::ReplayPackage::admit_bounded
 origin	fsl-replay-base	trait-item	result::ReplaySourceExt::measured_bytes_with
 # Existing original codec caller: fsl-replay-certificate-check/src/proof_result/plugin_read.rs:988.
 origin	fsl-replay-base	method	witness::value_text::WitnessValue::from_wire_bytes
+# QSL-4854 coordinator 79c228ea and QSL-4855 ef71bd94, named registration 9d9177ce.
+# Root lifecycle: tests/it/authoring_lifecycle.rs::one_host_lifecycle_drives_the_registered_authoring_boundary.
+# Command overlay control: fsl-command/tests/it/check_imports.rs::in_memory_check_uses_configured_paths_limits_and_cancellation.
+# Formatter control: fsl-cst/src/format.rs::formatting_uses_the_original_cancellation_handle; Driver fsl-lsp/src/native.rs@9ea69b8beb consumes check and format.
+origin	filament-spec-language	enum	complete::editor::NavigationAnswer
+origin	filament-spec-language	enum	complete::editor::PositionResult
+origin	filament-spec-language	field	complete::editor::CheckedSourceSpan::source
+origin	filament-spec-language	field	complete::editor::CheckedSourceSpan::span
+origin	filament-spec-language	field	complete::editor::PositionBinding::profile
+origin	filament-spec-language	field	complete::editor::PositionBinding::revision
+origin	filament-spec-language	field	complete::editor::PositionBinding::source
+origin	filament-spec-language	function	complete::editor::complete_document
+origin	filament-spec-language	function	complete::editor::navigate_document
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::open_prepared
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::position_request
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::receive_position
+origin	filament-spec-language	struct	complete::editor::CheckedSourceSpan
+origin	filament-spec-language	struct	complete::editor::DocumentPositionRequest
+origin	filament-spec-language	struct	complete::editor::PositionAnswer
+origin	filament-spec-language	struct	complete::editor::PositionBinding
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::AmbiguousPositionProfiles
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::InvalidPosition
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::NoCheckedView
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::OutputLimit
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::PositionPreparation
+origin	filament-spec-language	variant	complete::editor::NavigationAnswer::Bound
+origin	filament-spec-language	variant	complete::editor::NavigationAnswer::Unbound
+origin	filament-spec-language	variant	complete::editor::PositionResult::Current
+origin	filament-spec-language	variant	complete::editor::PositionResult::Stale
+origin	fsl-command	function	command::check_outcome_with_source
+origin	fsl-command	function	command::prepare_check_position
+origin	fsl-cst	function	format::format_with_limits_and_cancel
+origin	fsl-semantics-check	field	check::authoring::CheckedCompletion::declaration
+origin	fsl-semantics-check	field	check::authoring::CheckedCompletion::owner
+origin	fsl-semantics-check	field	check::authoring::CheckedCompletion::resolved_type
+origin	fsl-semantics-check	field	check::authoring::CheckedCompletion::spelling
+origin	fsl-semantics-check	field	check::authoring::CompletionAnswer::candidates
+origin	fsl-semantics-check	field	check::authoring::CompletionAnswer::replacement

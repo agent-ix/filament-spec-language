@@ -29,7 +29,6 @@
 # QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::timed::UnavailableSourceModels::prepare_timed_models ; shipped consumer fsl-eval/src/simulation/model/input.rs:1703
 # QSL-4755 coordinator d4d89322 known over-count: fsl-package-read / method / source_model_availability::timed::UnavailableSourceModels::timed_model_nodes ; shipped consumer fsl-eval/src/simulation/model/input.rs:1722
 # category: used only by tests; gate it behind test-support (5205 items)
-baseline	filament-spec-language	enum	complete::editor::CompletionKind
 baseline	filament-spec-language	enum	complete::editor::DocumentFailure
 baseline	filament-spec-language	enum	complete::editor::DocumentResult
 baseline	filament-spec-language	field	complete::edit::SourceEdit::range
@@ -53,19 +52,13 @@ baseline	filament-spec-language	module	complete
 baseline	filament-spec-language	struct	complete::CompleteParser
 baseline	filament-spec-language	struct	complete::edit::SourceEdit
 baseline	filament-spec-language	struct	complete::editor::AuthoringDocument
-baseline	filament-spec-language	struct	complete::editor::CompletionItem
 baseline	filament-spec-language	struct	complete::editor::DocumentAnswer
 baseline	filament-spec-language	struct	complete::editor::DocumentBinding
-baseline	filament-spec-language	struct	complete::editor::DocumentNavigation
 baseline	filament-spec-language	struct	complete::editor::DocumentRequest
 baseline	filament-spec-language	struct	complete::editor::DocumentRevision
 baseline	filament-spec-language	struct	complete::editor::DocumentSnapshot
 baseline	filament-spec-language	struct	complete::editor::DocumentSymbol
 baseline	filament-spec-language	struct	complete::editor::FormatResponse
-baseline	filament-spec-language	variant	complete::editor::CompletionKind::GrammarToken
-baseline	filament-spec-language	variant	complete::editor::CompletionKind::ImportAlias
-baseline	filament-spec-language	variant	complete::editor::CompletionKind::ModelAlias
-baseline	filament-spec-language	variant	complete::editor::CompletionKind::ProfileAlias
 baseline	filament-spec-language	variant	complete::editor::DocumentFailure::Compiler
 baseline	filament-spec-language	variant	complete::editor::DocumentFailure::Cst
 baseline	filament-spec-language	variant	complete::editor::DocumentFailure::FormatCandidate
@@ -5126,18 +5119,11 @@ baseline	filament-spec-language	const	population_fixtures::VARIANTS
 baseline	filament-spec-language	enum	population_fixtures::Error
 baseline	filament-spec-language	enum	population_fixtures::RetargetRefusal
 baseline	filament-spec-language	enum	population_fixtures::Variant
-baseline	filament-spec-language	field	complete::editor::CompletionItem::kind
-baseline	filament-spec-language	field	complete::editor::CompletionItem::spelling
 baseline	filament-spec-language	field	complete::editor::DocumentBinding::profile
 baseline	filament-spec-language	field	complete::editor::DocumentBinding::revision
 baseline	filament-spec-language	field	complete::editor::DocumentBinding::source
-baseline	filament-spec-language	field	complete::editor::DocumentNavigation::identity
-baseline	filament-spec-language	field	complete::editor::DocumentNavigation::production
-baseline	filament-spec-language	field	complete::editor::DocumentNavigation::span
 baseline	filament-spec-language	field	complete::editor::DocumentSnapshot::binding
-baseline	filament-spec-language	field	complete::editor::DocumentSnapshot::completions
 baseline	filament-spec-language	field	complete::editor::DocumentSnapshot::diagnostics
-baseline	filament-spec-language	field	complete::editor::DocumentSnapshot::navigation
 baseline	filament-spec-language	field	complete::editor::DocumentSnapshot::symbols
 baseline	filament-spec-language	field	complete::editor::DocumentSymbol::production
 baseline	filament-spec-language	field	complete::editor::DocumentSymbol::span
@@ -13102,3 +13088,41 @@ baseline	fsl-command	variant	replay_request::ReplayLeafReadError::Request
 baseline	fsl-replay-base	method	request::package::ReplayPackage::admit_bounded
 baseline	fsl-replay-base	trait-item	result::ReplaySourceExt::measured_bytes_with
 baseline	fsl-replay-base	method	witness::value_text::WitnessValue::from_wire_bytes
+# QSL-4854 coordinator 79c228ea and QSL-4855 ef71bd94, named registration 9d9177ce.
+# Root lifecycle: tests/it/authoring_lifecycle.rs::one_host_lifecycle_drives_the_registered_authoring_boundary.
+# Command overlay control: fsl-command/tests/it/check_imports.rs::in_memory_check_uses_configured_paths_limits_and_cancellation.
+# Formatter control: fsl-cst/src/format.rs::formatting_uses_the_original_cancellation_handle; Driver fsl-lsp/src/native.rs@9ea69b8beb consumes check and format.
+baseline	filament-spec-language	enum	complete::editor::NavigationAnswer
+baseline	filament-spec-language	enum	complete::editor::PositionResult
+baseline	filament-spec-language	field	complete::editor::CheckedSourceSpan::source
+baseline	filament-spec-language	field	complete::editor::CheckedSourceSpan::span
+baseline	filament-spec-language	field	complete::editor::PositionBinding::profile
+baseline	filament-spec-language	field	complete::editor::PositionBinding::revision
+baseline	filament-spec-language	field	complete::editor::PositionBinding::source
+baseline	filament-spec-language	function	complete::editor::complete_document
+baseline	filament-spec-language	function	complete::editor::navigate_document
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::open_prepared
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::position_request
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::receive_position
+baseline	filament-spec-language	struct	complete::editor::CheckedSourceSpan
+baseline	filament-spec-language	struct	complete::editor::DocumentPositionRequest
+baseline	filament-spec-language	struct	complete::editor::PositionAnswer
+baseline	filament-spec-language	struct	complete::editor::PositionBinding
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::AmbiguousPositionProfiles
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::InvalidPosition
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::NoCheckedView
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::OutputLimit
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::PositionPreparation
+baseline	filament-spec-language	variant	complete::editor::NavigationAnswer::Bound
+baseline	filament-spec-language	variant	complete::editor::NavigationAnswer::Unbound
+baseline	filament-spec-language	variant	complete::editor::PositionResult::Current
+baseline	filament-spec-language	variant	complete::editor::PositionResult::Stale
+baseline	fsl-command	function	command::check_outcome_with_source
+baseline	fsl-command	function	command::prepare_check_position
+baseline	fsl-cst	function	format::format_with_limits_and_cancel
+baseline	fsl-semantics-check	field	check::authoring::CheckedCompletion::declaration
+baseline	fsl-semantics-check	field	check::authoring::CheckedCompletion::owner
+baseline	fsl-semantics-check	field	check::authoring::CheckedCompletion::resolved_type
+baseline	fsl-semantics-check	field	check::authoring::CheckedCompletion::spelling
+baseline	fsl-semantics-check	field	check::authoring::CompletionAnswer::candidates
+baseline	fsl-semantics-check	field	check::authoring::CompletionAnswer::replacement

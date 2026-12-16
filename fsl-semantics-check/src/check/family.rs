@@ -1335,6 +1335,27 @@ impl<'a> Application<'a> {
         }
     }
 
+    pub(crate) fn authoring_target(
+        &self,
+        typer: &Typer<'_>,
+        spelling: &str,
+    ) -> Option<super::authoring::Target> {
+        use super::authoring::Target;
+        match self {
+            Self::Function { function, .. } => Some(Target::Function(*function)),
+            Self::Imported { callee, .. } => {
+                let (qualifier, _) = spelling.split_once("::")?;
+                let import = typer.imported(qualifier)?;
+                Some(Target::Imported(
+                    import.graph.source().clone(),
+                    callee.clone(),
+                ))
+            }
+            Self::Tuple { declaration, .. } => Some(Target::Declaration(declaration.clone())),
+            Self::Ieee { .. } => None,
+        }
+    }
+
     /// The type the argument at `index` is checked against.
     pub(crate) fn parameter(&self, index: usize) -> Option<ValueType> {
         match self {
@@ -1618,6 +1639,7 @@ pub(crate) fn check_declaration_body(
     .with_source_owner(input.source_owner.clone())
     .with_cancel(input.cancel)
     .with_complete_value(input.complete_value)
+    .with_authoring_spans(form.spans().map(|spans| &spans.body))
     .with_context(cx.reborrow(input.scope))
     .with_model_family(input.derived_model_family);
     if let Some(model_scope) = &input.model_scope {
@@ -1657,6 +1679,7 @@ pub(crate) fn check_declaration_body(
             .with_source_owner(input.source_owner.clone())
             .with_cancel(input.cancel)
             .with_complete_value(input.complete_value)
+            .with_authoring_spans(form.spans().and_then(|spans| spans.measure.as_ref()))
             .with_context(cx.reborrow(input.scope));
             bind_parameters(&mut measure_typer, parameters, input.measure_location)?;
             let measure = measure_typer.infer(measure, None, input.measure_location)?;
@@ -2472,7 +2495,7 @@ pub(super) mod fixtures {
         cases
     }
     use super::*;
-    use crate::family::{CheckContext, DiagnosticSink, ScopeStack, FamilyContractStageLimits};
+    use crate::family::{CheckContext, DiagnosticSink, FamilyContractStageLimits, ScopeStack};
     use filament_exact::Meter;
     use filament_semantic_value::location::ExpressionOwner as CheckOrigin;
 
@@ -2675,7 +2698,9 @@ pub(crate) mod checking_tests {
         empty_scope, fill_key, limits, measure_resolved, root_location,
     };
     use super::*;
-    use crate::family::{CheckContext, DiagnosticSink, FamilyContract, ScopeStack, FamilyContractStageLimits};
+    use crate::family::{
+        CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
+    };
     use filament_exact::Meter;
     use ix_trace_rs::trace;
 
@@ -4237,7 +4262,9 @@ mod locus_tests {
     use super::*;
     use crate::check::refusal::{CheckingLimitKind, StageLimitCause};
     use crate::check::PackageDeclarations;
-    use crate::family::{CheckContext, DiagnosticSink, FamilyContract, ScopeStack, FamilyContractStageLimits};
+    use crate::family::{
+        CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
+    };
     use filament_exact::{Meter, ScalarLimits};
     use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
     use filament_semantic_value::location::ExpressionOwner as CheckOrigin;

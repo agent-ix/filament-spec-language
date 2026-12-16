@@ -136,6 +136,10 @@ impl Relationships {
             .map(|relationship| relationship.end(side).object.clone())
     }
 
+    pub(crate) fn roles(&self) -> impl Iterator<Item = &str> {
+        self.by_role.keys().map(String::as_str)
+    }
+
     /// The relationship ends `name` names that a value of the object type
     /// `receiver` navigates: those whose near end's type `receiver` conforms
     /// to.
@@ -145,10 +149,21 @@ impl Relationships {
         receiver: EffectiveId,
         name: &str,
     ) -> impl Iterator<Item = Navigable<'a>> {
+        self.navigable_while(types, receiver, name, || true)
+    }
+
+    pub(crate) fn navigable_while<'a, F: FnMut() -> bool>(
+        &'a self,
+        types: &'a TypeEnvironment,
+        receiver: EffectiveId,
+        name: &str,
+        mut before: F,
+    ) -> impl Iterator<Item = Navigable<'a>> + use<'a, F> {
         self.by_role
             .get_key_value(name)
             .into_iter()
             .flat_map(|(role, ends)| ends.iter().map(move |end| (role.as_str(), end)))
+            .take_while(move |_| before())
             .filter_map(move |(role, &(position, near))| {
                 let relationship = self.declared.get(position)?;
                 types

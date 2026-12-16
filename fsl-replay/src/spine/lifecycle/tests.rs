@@ -3,9 +3,9 @@
 //! operations over a caller-owned handle, and compose to a checked,
 //! emitted package.
 
-use fsl_replay_spine::spine::lifecycle::CheckedUnitExt as _;
-use fsl_replay_base::limits::CallerLimitsExt as _;
 use fsl_package_base::EmitLimits;
+use fsl_replay_base::limits::CallerLimitsExt as _;
+use fsl_replay_spine::spine::lifecycle::CheckedUnitExt as _;
 use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::Edge;
 use std::collections::BTreeMap;
@@ -36,20 +36,19 @@ use ix_trace_rs::trace;
 mod kept_refusal;
 
 use super::{
-    admit_parsed_unit_list, check_units_controlled, failure_of,
-    parse, preflight_unit_list, refusal_or_fault, select,
-    select_units, temporal_selections_for_source, AdmittedModels, CheckedUnit, EmittedUnit,
-    FrontEndFailure, PackageEmissionLimits, ParseRequest, ParsedUnitSource, UnitCheckOptions,
+    admit_parsed_unit_list, check_units_controlled, failure_of, parse, preflight_unit_list,
+    refusal_or_fault, select, select_units, temporal_selections_for_source, AdmittedModels,
+    CheckedUnit, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest,
+    ParsedUnitSource, UnitCheckOptions,
 };
 use crate::bounds::ReplayLimits;
+use crate::limits::spine_limits::StageLimits;
 use crate::limits::CallerLimits;
 use crate::outcome::OutcomeDocument;
-use crate::limits::spine_limits::StageLimits;
 use crate::spine::RunRefusal;
 use crate::spine::{
-    check, check_units, package, package_with_temporal_selections,
-    default_accounting, CompileRefusal, DependencyInput, SpineLimits, SpineStage, SuppliedLibrary,
-    DEFAULT_WORK_UNITS,
+    check, check_units, default_accounting, package, package_with_temporal_selections,
+    CompileRefusal, DependencyInput, SpineLimits, SpineStage, SuppliedLibrary, DEFAULT_WORK_UNITS,
 };
 
 const FIXTURE: &str = include_str!("../../../../tests/fixtures/spine-compile.native");
@@ -58,6 +57,203 @@ const MODEL_DOCUMENT: &[u8] = spine_model::DOCUMENT;
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     profile Complete = \"filament.protocol.finite-global/v1\";\n";
+
+#[test]
+#[trace("FSpec-TC-223", "FSpec-FR-303-AC-5", "FR-255-AC-72")]
+fn authoring_observes_one_check_without_changing_stage_work_or_emission() {
+    let types = format!("{HEADER}type Small = Int[0, 9]; function f using v(x: Small): Small pure {{ x }}");
+    let (_, answer) = authoring_completion_preserves_check(
+        &types,
+        types.find("x: Small").unwrap() + "x: ".len(),
+    );
+    let [small] = answer.candidates.as_slice() else { panic!("one admitted alias: {answer:?}"); };
+    assert_eq!(small.spelling, "Small");
+    assert!(matches!(
+        small.resolved_type,
+        fsl_semantics::check::ResolvedDeclarationType::AdmittedValue(filament_exact::ValueType::Int(_))
+    ));
+
+    let model = format!("{HEADER}profile m = \"filament.model.complete/v1\";
+        object Order identity (total) {{
+            total: Int[0, 9]; population orders;
+            operation size(): Integer; operation count(): Integer;
+        }}
+        body Size using m on Order::size() {{ 1 }}
+        body Count using m on Order::count() {{ 2 }}
+        invariant Check using m on Order at current {{ self.size() = 1 }}");
+    let point = model.find("self.size()").unwrap() + "self.".len();
+    let (_, answer) = authoring_completion_preserves_check(&model, point);
+    let [count, size] = answer.candidates.as_slice() else { panic!("both admitted dispatch families: {answer:?}"); };
+    assert_eq!((&*count.spelling, &*size.spelling), ("count", "size"));
+    assert_eq!(answer.replacement.start, point);
+    assert_eq!(answer.replacement.end, point + "size".len());
+}
+
+fn authoring_completion_preserves_check(
+    bytes: &str,
+    point: usize,
+) -> (Option<fsl_semantics::check::PositionProfile>, fsl_semantics::check::CompletionAnswer) {
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use fsl_semantics::check::{AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput};
+
+    let cancel = Cancel::new();
+    let identity = identity();
+    let parsed = parse(
+        &ParseRequest {
+            source: &identity,
+            path: "authoring.native",
+            bytes: bytes.as_bytes(),
+        },
+        SourceLimits::default(),
+        &cancel,
+    )
+    .unwrap()
+    .into_value();
+    let inputs = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let models = select(&parsed, &inputs, SpineLimits::default().model, &cancel)
+        .unwrap()
+        .into_value();
+    let options = || {
+        UnitCheckOptions::new(
+            "fixture".into(),
+            &models,
+            &dependencies,
+            SpineLimits::default(),
+            &cancel,
+        )
+    };
+    let query = |limits| {
+        AuthoringObservation::new(
+            parsed.source().clone(),
+            point,
+            AuthoringQueryKind::Completion,
+            limits,
+            cancel.clone(),
+        )
+    };
+
+    let dormant = query(OutputAdmissionLimits {
+        work_units: 0,
+        output_bytes: 0,
+    });
+    super::UNIT_FINISHES.with(|finishes| finishes.set(0));
+    let ordinary = check(&parsed, options()).unwrap();
+    assert_eq!(super::UNIT_FINISHES.with(std::cell::Cell::get), 1);
+    assert!(matches!(
+        dormant.finish().unwrap().1,
+        AuthoringQueryOutput::Unavailable
+    ));
+
+    let observed = query(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 16_777_216,
+    });
+    super::UNIT_FINISHES.with(|finishes| finishes.set(0));
+    let actual = super::check_for_authoring::<fsl_package::UseEmissionBudget>(
+        crate::spine::CheckSubject::from(&parsed),
+        options(),
+        &observed,
+    )
+    .unwrap();
+    assert_eq!(super::UNIT_FINISHES.with(std::cell::Cell::get), 1);
+    assert_eq!(ordinary.work(), actual.work());
+    let (profile, output) = observed.finish().unwrap();
+    let AuthoringQueryOutput::Completion(answer) = output else {
+        panic!("the original check supplies the completion view: {output:?}");
+    };
+    let original = package(
+        &ordinary.into_value(),
+        PackageEmissionLimits::default(),
+        &cancel,
+    )
+    .unwrap()
+    .into_value();
+    let observed = package(
+        &actual.into_value(),
+        PackageEmissionLimits::default(),
+        &cancel,
+    )
+    .unwrap()
+    .into_value();
+    assert_eq!(original.package().bytes(), observed.package().bytes());
+    (profile, answer)
+}
+
+#[test]
+#[trace("FSpec-TC-223", "FR-255-AC-72")]
+fn authoring_capture_polls_the_original_cancel_without_starting_s3() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    use filament_exact::CancelCause;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use fsl_semantics::check::{AuthoringObservation, AuthoringQueryKind};
+
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let source = format!("{HEADER}function f using v(x: Boolean): Boolean pure {{ x }}");
+        let name = identity();
+        let armed = Arc::new(AtomicBool::new(false));
+        let probe = Arc::clone(&armed);
+        let owner = Arc::new(OnceLock::<Cancel>::new());
+        let owner_ref = Arc::downgrade(&owner);
+        let polls = AtomicUsize::new(0);
+        let cancel = Cancel::observing(move || {
+            if probe.load(Ordering::Relaxed) && polls.fetch_add(1, Ordering::Relaxed) == 8 {
+                owner_ref.upgrade().unwrap().get().unwrap().cancel(cause);
+            }
+        });
+        owner.set(cancel.clone()).unwrap();
+        let parsed = parse(
+            &ParseRequest {
+                source: &name,
+                path: "authoring.native",
+                bytes: source.as_bytes(),
+            },
+            SourceLimits::default(),
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        let models = select(
+            &parsed,
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            SpineLimits::default().model,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        let dependencies = DependencyInput::default();
+        let options = UnitCheckOptions::new(
+            "fixture".into(),
+            &models,
+            &dependencies,
+            SpineLimits::default(),
+            &cancel,
+        );
+        let observation = AuthoringObservation::new(
+            parsed.source().clone(),
+            source.rfind('x').unwrap(),
+            AuthoringQueryKind::Navigation,
+            OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 16_777_216,
+            },
+            cancel.clone(),
+        );
+        super::UNIT_FINISHES.with(|finishes| finishes.set(0));
+        armed.store(true, Ordering::Relaxed);
+        let result = super::check_for_authoring::<fsl_package::UseEmissionBudget>(
+            crate::spine::CheckSubject::from(&parsed),
+            options,
+            &observation,
+        );
+        assert!(
+            matches!(result, Err(fsl_foundation::diagnostic::StageFailure::Cancelled(actual)) if actual == cause)
+        );
+        assert_eq!(super::UNIT_FINISHES.with(std::cell::Cell::get), 0);
+    }
+}
 
 fn identity() -> SourceIdentity {
     SourceIdentity::new("agent-ix", "test:lifecycle")
@@ -3496,7 +3692,8 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
             },
             &ObjectEnvironment::default(),
             cancel,
-        )).map(|execution| execution.outcome)
+        ))
+        .map(|execution| execution.outcome)
     };
     let front_end = charges_of(|cancel| {
         let limits = SpineLimits::default();
@@ -5012,9 +5209,9 @@ fn library_packages_are_charged_as_each_is_emitted() {
             let total = spent.get().saturating_add(length as u128);
             spent.set(total);
             match bound {
-                Some(max) if total > u128::from(max) => Err(LimitExceeded::new(
-                    Setting::ReplayInputBytes, max, total,
-                )),
+                Some(max) if total > u128::from(max) => {
+                    Err(LimitExceeded::new(Setting::ReplayInputBytes, max, total))
+                }
                 _ => Ok(()),
             }
         };
@@ -5046,7 +5243,8 @@ fn library_packages_are_charged_as_each_is_emitted() {
                 &cancel,
             ),
             super::CheckControls {
-                external_package_bytes: bound.map(|_| &charge as &dyn Fn(usize) -> Result<(), LimitExceeded>),
+                external_package_bytes: bound
+                    .map(|_| &charge as &dyn Fn(usize) -> Result<(), LimitExceeded>),
                 ..Default::default()
             },
         )
@@ -5069,9 +5267,7 @@ fn library_packages_are_charged_as_each_is_emitted() {
     assert!(first < total);
 
     super::UNIT_FINISHES.with(|finishes| finishes.set(0));
-    let Err(StageFailure::Limit(limit)) =
-        run(Some(0))
-    else {
+    let Err(StageFailure::Limit(limit)) = run(Some(0)) else {
         panic!("the allowance refuses the first library package");
     };
     assert_eq!(limit.setting(), Setting::ReplayInputBytes);
@@ -5088,6 +5284,5 @@ fn library_packages_are_charged_as_each_is_emitted() {
     );
 
     // Room for exactly the closure's packages admits it.
-    run(Some(total as u64))
-    .expect("an allowance equal to the packages admits the closure");
+    run(Some(total as u64)).expect("an allowance equal to the packages admits the closure");
 }

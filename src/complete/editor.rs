@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Revision-bound formatter and editor snapshot over the lossless CST.
-use fsl_foundation::{Phase, Source, SourceIdentity, Span};
+use fsl_foundation::{
+    budget::OutputAdmissionFailure, source::provenance::SourceRegion, Phase, Source,
+    SourceIdentity, Span,
+};
 use ix_trace_rs::implements;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 mod authoring;
 mod checking;
 
 use authoring::{CompilerInputs, Snapshot};
+use fsl_replay::spine::PreparedPositionInputs;
+pub use fsl_semantics::check::{
+    AuthoringDeclarationIdentity, CheckedCompletion, CompletionAnswer, PositionProfile,
+    ResolvedDeclarationType,
+};
 
 /// Owner-issued identity of one immutable authoring snapshot.
 #[derive(Clone)]
@@ -81,6 +88,8 @@ pub enum DocumentFailure {
     Cst(Box<CompleteDiagnostic>),
     /// Original compiler stage failure, with every retained payload intact.
     Compiler(Box<fsl_replay::spine::FrontEndFailure>),
+    /// The original stage failure already retained by the prepared input.
+    PositionPreparation(Arc<fsl_replay::spine::FrontEndFailure>),
     /// A failure in the candidate's source, never relabelled as original offsets.
     FormatCandidate {
         /// Exact formatted source whose coordinates the failure names.
@@ -88,12 +97,34 @@ pub enum DocumentFailure {
         /// The original source/compiler failure in that candidate.
         refusal: Box<DocumentFailure>,
     },
+    /// A position outside the retained UTF-8 coordinate space.
+    InvalidPosition {
+        /// The offered zero-based byte offset.
+        byte_offset: usize,
+    },
+    /// The checker has no admitted semantic view at this position.
+    NoCheckedView {
+        /// Any existing source diagnostics for the requested snapshot.
+        diagnostics: Vec<CompleteDiagnostic>,
+    },
+    /// Several distinct admitted profile contexts can supply this position.
+    AmbiguousPositionProfiles {
+        /// All actual candidates in stable order.
+        candidates: Vec<PositionProfile>,
+    },
+    /// The request's output owner refused the next charge.
+    OutputLimit {
+        /// The original work or materialization denial.
+        cause: OutputAdmissionFailure,
+        /// The query point in the exact requested source.
+        region: SourceRegion,
+    },
 }
 
 use super::SourceEdit;
 use fsl_cst::{
-    CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, NodeIdentity, ParsedSource,
-    Production, SyntaxLimits, TokenClass,
+    CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, ParsedSource, Production,
+    SyntaxLimits, TokenClass,
 };
 use fsl_foundation::selection::ProfileCatalog;
 
@@ -117,37 +148,76 @@ pub struct DocumentSymbol {
     pub span: Span,
 }
 
-/// One revision-bound syntax navigation entry for language-server consumers.
+/// A position in the exact source of an owner-issued authoring request.
+pub struct DocumentPositionRequest {
+    snapshot: Arc<Snapshot>,
+    inputs: Arc<PreparedPositionInputs>,
+    byte_offset: usize,
+    admission: Option<Box<CompleteDiagnostic>>,
+}
+
+/// A position answer sealed to its originating immutable source revision.
+#[derive(Debug)]
+#[must_use]
+pub struct PositionAnswer<T> {
+    binding: PositionBinding,
+    outcome: Result<T, DocumentFailure>,
+}
+
+/// The immutable source and checker context carried by a position receipt.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DocumentNavigation {
-    /// Grammar production owning the navigable region.
-    pub production: Production,
-    /// Exact half-open source region.
+pub struct PositionBinding {
+    /// The exact requesting document identity.
+    pub source: SourceIdentity,
+    /// The private identity of the snapshot requested.
+    pub revision: DocumentRevision,
+    /// The checker-selected context, when the position supplies one.
+    pub profile: Option<PositionProfile>,
+}
+
+/// The owner's publication decision for a checked position answer.
+#[derive(Debug)]
+#[must_use]
+pub enum PositionResult<T> {
+    /// The answer belongs to the current snapshot.
+    Current {
+        /// The retained source, revision and context.
+        requested: PositionBinding,
+        /// The original success or typed failure.
+        outcome: Result<T, DocumentFailure>,
+    },
+    /// The answer belongs to an obsolete snapshot or a different owner.
+    Stale {
+        /// The retained source, revision and context of the old answer.
+        requested: PositionBinding,
+        /// The owner's current immutable revision.
+        current: DocumentRevision,
+    },
+}
+
+/// The checker's binding at the requested position.
+#[derive(Debug)]
+pub enum NavigationAnswer {
+    /// The checked source position has no binding.
+    Unbound,
+    /// The declaration and its authored uses in the requested document.
+    Bound {
+        /// The exact identity reached by the checker.
+        declaration: AuthoringDeclarationIdentity,
+        /// The original declaration token in its own source.
+        definition: CheckedSourceSpan,
+        /// Reference tokens ordered by position in the requested source.
+        references: Vec<CheckedSourceSpan>,
+    },
+}
+
+/// A checked byte range under the exact source that owns those coordinates.
+#[derive(Debug)]
+pub struct CheckedSourceSpan {
+    /// The admitted source snapshot, including a library's own source for an import.
+    pub source: Source,
+    /// The original half-open UTF-8 byte range.
     pub span: Span,
-    /// Exchange identity bound to the exact document bytes and revision.
-    pub identity: NodeIdentity,
-}
-
-/// Typed origin of one deterministic completion spelling.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum CompletionKind {
-    /// Closed base complete-V1 grammar spelling.
-    GrammarToken,
-    /// Selected profile alias.
-    ProfileAlias,
-    /// Selected import alias.
-    ImportAlias,
-    /// Selected model alias.
-    ModelAlias,
-}
-
-/// One bounded completion candidate from the same parsed document authority.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CompletionItem {
-    /// Exact insertion spelling.
-    pub spelling: String,
-    /// Typed origin used for deterministic client presentation.
-    pub kind: CompletionKind,
 }
 
 /// Versioned diagnostics and symbols returned by the shared parser service.
@@ -159,10 +229,6 @@ pub struct DocumentSnapshot {
     pub diagnostics: Vec<CompleteDiagnostic>,
     /// Document symbols in source order.
     pub symbols: Vec<DocumentSymbol>,
-    /// Revision-bound CST navigation index in source order.
-    pub navigation: Vec<DocumentNavigation>,
-    /// Closed grammar and selected package aliases in spelling order.
-    pub completions: Vec<CompletionItem>,
 }
 
 /// Deterministic, non-overlapping formatting edits for an exact revision.
@@ -199,6 +265,37 @@ pub fn analyze_document(request: &DocumentRequest) -> DocumentAnswer<DocumentSna
     }
 }
 
+/// Resolve the retained position through the ordinary checker.
+#[implements("FSpec-FR-303-AC-4")]
+pub fn navigate_document(request: &DocumentPositionRequest) -> PositionAnswer<NavigationAnswer> {
+    position_answer(request, checking::navigate)
+}
+
+/// Complete the retained position from its checker-admitted scope.
+#[implements("FSpec-FR-303-AC-5")]
+pub fn complete_document(request: &DocumentPositionRequest) -> PositionAnswer<CompletionAnswer> {
+    position_answer(request, checking::complete)
+}
+
+fn position_answer<T>(
+    request: &DocumentPositionRequest,
+    run: impl FnOnce(
+        &DocumentPositionRequest,
+        &mut Option<PositionProfile>,
+    ) -> Result<T, DocumentFailure>,
+) -> PositionAnswer<T> {
+    let mut profile = None;
+    let outcome = run(request, &mut profile);
+    PositionAnswer {
+        binding: PositionBinding {
+            source: request.snapshot.source.identity().clone(),
+            revision: request.snapshot.revision.clone(),
+            profile,
+        },
+        outcome,
+    }
+}
+
 #[implements("FSpec-FR-303-AC-2")]
 fn syntax_snapshot(
     parsed: &ParsedSource,
@@ -224,57 +321,10 @@ fn syntax_snapshot(
         })
         .collect();
     symbols.sort_by_key(|symbol| (symbol.span.start, symbol.span.end, symbol.production));
-    let mut navigation: Vec<_> = parsed
-        .cst()
-        .nodes()
-        .iter()
-        .map(|node| DocumentNavigation {
-            production: node.production(),
-            span: node.span(),
-            identity: *node.identity(),
-        })
-        .collect();
-    navigation.sort_by_key(|entry| (entry.span.start, entry.span.end, entry.production));
-    let mut completion_set = BTreeSet::new();
-    completion_set.extend(
-        fsl_cst::grammar::base_reserved_spellings()
-            .into_iter()
-            .map(|spelling| (spelling.to_string(), CompletionKind::GrammarToken)),
-    );
-    completion_set.extend(
-        fsl_cst::grammar::contextual_spellings()
-            .into_iter()
-            .map(|spelling| (spelling.to_string(), CompletionKind::GrammarToken)),
-    );
-    completion_set.extend(parsed.selections().profiles.iter().map(|selection| {
-        (
-            selection.selection.alias.clone(),
-            CompletionKind::ProfileAlias,
-        )
-    }));
-    completion_set.extend(parsed.selections().imports.iter().filter_map(|selection| {
-        selection
-            .alias
-            .clone()
-            .map(|alias| (alias, CompletionKind::ImportAlias))
-    }));
-    completion_set.extend(
-        parsed
-            .selections()
-            .models
-            .iter()
-            .map(|selection| (selection.alias.clone(), CompletionKind::ModelAlias)),
-    );
-    let completions = completion_set
-        .into_iter()
-        .map(|(spelling, kind)| CompletionItem { spelling, kind })
-        .collect();
     Ok(DocumentSnapshot {
         binding,
         diagnostics,
         symbols,
-        navigation,
-        completions,
     })
 }
 

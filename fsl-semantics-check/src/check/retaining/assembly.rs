@@ -64,7 +64,8 @@ pub(in crate::check) fn assemble(
         protocols,
         claims,
     } = recorded;
-    let scope = environment.scope.into_scope();
+    let mut scope = environment.scope.into_scope();
+    let authoring = scope.authoring.take();
     let tables = environment.model_tables;
     let roots = environment.model_roots;
     let time_sources = time_sources.into_time_sources();
@@ -335,6 +336,9 @@ pub(in crate::check) fn assemble(
         run,
         &mut budget.contract_meter,
     )?;
+    if let Some(authoring) = authoring {
+        authoring.settle(&graph);
+    }
     Ok(retain_emission_keys(graph))
 }
 

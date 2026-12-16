@@ -28,16 +28,17 @@
 //! composition `parse`, `select`, `check`, `package` over a source returns
 //! the same bytes, stage and cause code the CLI's `compile` writes for it.
 
-use crate::spine::DependencyInputExt as _;
-use fsl_replay_base::outcome::front_end_refusal::CompileRefusalExt as _;
-use fsl_replay_base::outcome::front_end_values::ParseReportExt as _;
 pub(crate) use crate::limits::spine_limits::PackageEmissionLimits;
 pub(crate) use crate::outcome::front_end_values::ParseReport;
+use crate::spine::DependencyInputExt as _;
 use filament_semantic_value::checking::CheckMode;
-use fsl_semantics::check::capability_wire;
+use fsl_replay_base::outcome::front_end_refusal::CompileRefusalExt as _;
+use fsl_replay_base::outcome::front_end_values::ParseReportExt as _;
+use fsl_semantics::check::{capability_wire, AuthoringObservation};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use super::SourceWriter;
 use filament_checked::model::correspondence::CorrespondenceConflict;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
@@ -53,10 +54,11 @@ use fsl_foundation::Setting;
 use fsl_foundation::SyntaxLimit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package_base as pkg;
-use fsl_package_base::Import;
-use fsl_package_base::internal::source::{ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolProvision};
-use super::SourceWriter;
+use fsl_package_base::internal::source::{
+    ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolProvision,
+};
 use fsl_package_base::Emission;
+use fsl_package_base::Import;
 use fsl_package_read::{AdmittedPackages, ImportViewRefusal};
 use fsl_semantics::check::{
     resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, KeyFault,
@@ -77,6 +79,9 @@ use super::{
     SuppliedLibrary, UnitListRefusal,
 };
 use super::{BuildProvenance, CheckRefusals, StaticSubject, SubjectUnavailable};
+
+mod prepared_position;
+pub use prepared_position::{PositionCheckOptions, PreparedPositionInputs};
 
 /// What a front-end operation returns when it produces no output: the
 /// stage's refusal, a reached limit, a cancellation or a fault.
@@ -196,6 +201,24 @@ fn charged<T>(cancel: &Cancel, counter: &mut u64, run: impl FnOnce() -> T) -> T 
     let before = cancel.charges();
     let output = run();
     *counter = counter.saturating_add(u64::from(cancel.charges().saturating_sub(before)));
+    output
+}
+
+/// Keep output-owner cancellation polls out of the compiler's own stage count.
+fn charged_check<T>(
+    cancel: &Cancel,
+    counter: &mut u64,
+    authoring: Option<&AuthoringObservation>,
+    run: impl FnOnce() -> T,
+) -> T {
+    let Some(query) = authoring else {
+        return charged(cancel, counter, run);
+    };
+    let before = query.counted_polls();
+    let mut combined = 0;
+    let output = charged(cancel, &mut combined, run);
+    let observed = query.counted_polls().saturating_sub(before);
+    *counter = counter.saturating_add(combined.saturating_sub(observed));
     output
 }
 
@@ -860,7 +883,6 @@ impl AdmittedModels {
     pub fn selected_models(&self) -> &SelectedModels {
         &self.models
     }
-
 }
 
 /// Internal operations on [`AdmittedModels`] used by higher replay layers.
@@ -976,7 +998,6 @@ impl CheckedUnit {
     pub fn admitted_libraries(&self) -> &AdmittedPackages {
         &self.library_admissions
     }
-
 }
 
 /// Internal operations on [`CheckedUnit`] used by higher replay layers.
@@ -985,9 +1006,7 @@ pub trait CheckedUnitExt: Sized {
     /// Share the checked package with its retained execution closure.
     fn retained_package(&self) -> &Arc<pkg::CheckedPackage>;
     /// The retained v2 bytes of every resolved library, shared not copied.
-    fn shared_library_packages(
-        &self,
-    ) -> &Arc<BTreeMap<LibraryName, pkg::EmittedPackage>>;
+    fn shared_library_packages(&self) -> &Arc<BTreeMap<LibraryName, pkg::EmittedPackage>>;
     /// The source `check` resolved for the library `identity`, if it
     /// resolved one.
     fn library_source(&self, identity: &LibraryName) -> Option<&Source>;
@@ -998,9 +1017,7 @@ impl CheckedUnitExt for CheckedUnit {
         self.shared_package()
     }
 
-    fn shared_library_packages(
-        &self,
-    ) -> &Arc<BTreeMap<LibraryName, pkg::EmittedPackage>> {
+    fn shared_library_packages(&self) -> &Arc<BTreeMap<LibraryName, pkg::EmittedPackage>> {
         &self.library_packages
     }
     fn library_source(&self, identity: &LibraryName) -> Option<&Source> {
@@ -1679,40 +1696,45 @@ fn parse_operation(
                 context,
             )
         });
-        let parsed = parsed?;
-        if !continue_protocol_refusals
-            && parsed.protocol_results.iter().any(|result| {
-                matches!(
-                    result,
-                    super::ProtocolResult::Refused { .. }
-                        | super::ProtocolResult::Incomplete { .. }
-                )
-            })
-        {
-            let refusal = source_diagnostics_refusal(parsed.syntax.diagnostics())
-                .or_else(|| {
-                    parsed.protocol_forms_refusal.clone().map(|failure| {
-                        Box::new(CompileRefusal::Forms {
-                            region: failure
-                                .span
-                                .and_then(|span| region(parsed.source().reference(), span)),
-                            failure,
-                        })
+        settle_parsed_unit(parsed?, continue_protocol_refusals)
+    })
+}
+
+fn settle_parsed_unit(
+    parsed: ParsedUnitSource,
+    continue_protocol_refusals: bool,
+) -> Result<ParsedUnitSource, StageError> {
+    if !continue_protocol_refusals
+        && parsed.protocol_results.iter().any(|result| {
+            matches!(
+                result,
+                super::ProtocolResult::Refused { .. } | super::ProtocolResult::Incomplete { .. }
+            )
+        })
+    {
+        let refusal = source_diagnostics_refusal(parsed.syntax.diagnostics())
+            .or_else(|| {
+                parsed.protocol_forms_refusal.clone().map(|failure| {
+                    Box::new(CompileRefusal::Forms {
+                        region: failure
+                            .span
+                            .and_then(|span| region(parsed.source().reference(), span)),
+                        failure,
                     })
                 })
-                .ok_or_else(|| {
-                    Box::new(CompileRefusal::Emit(
-                        fsl_package_base::EmitRefusal::ProtocolResultInvariant,
-                        None,
-                    ))
-                })?;
-            return Err(StageError::with_protocol_results(
-                refusal,
-                parsed.protocol_results.clone(),
-            ));
-        }
-        Ok(parsed)
-    })
+            })
+            .ok_or_else(|| {
+                Box::new(CompileRefusal::Emit(
+                    fsl_package_base::EmitRefusal::ProtocolResultInvariant,
+                    None,
+                ))
+            })?;
+        return Err(StageError::with_protocol_results(
+            refusal,
+            parsed.protocol_results.clone(),
+        ));
+    }
+    Ok(parsed)
 }
 
 /// I1: admit each domain package `parsed`'s `model` declarations select,
@@ -1777,13 +1799,15 @@ pub(super) fn select_inventory_clause(
         let models = charged(cancel, &mut work.i1, || {
             admit_models(parsed, packages, limits, cancel)
         })?;
-        Ok::<_, Box<CompileRefusal>>(models
-            .with_inventory_clause(owner, clause_id, expression)
-            .map(|models| AdmittedModels {
-                limits,
-                models,
-                packages: packages.clone(),
-            }))
+        Ok::<_, Box<CompileRefusal>>(
+            models
+                .with_inventory_clause(owner, clause_id, expression)
+                .map(|models| AdmittedModels {
+                    limits,
+                    models,
+                    packages: packages.clone(),
+                }),
+        )
     })
 }
 
@@ -2124,6 +2148,7 @@ pub fn check_units_controlled<W: SourceWriter>(
             integer_division,
             check_mode: check_mode.unwrap_or(CheckMode::Linked),
             function_modes: controls.function_modes,
+            authoring: None,
             extension_catalog: controls.extension_catalog,
             external_package_bytes: controls.external_package_bytes,
             active: Vec::new(),
@@ -2260,6 +2285,30 @@ pub fn check_controlled<W: SourceWriter>(
     options: UnitCheckOptions<'_>,
     controls: CheckControls<'_>,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+    check_observed::<W>(subject, options, controls, None)
+}
+
+/// Check a source normally and settle the request's optional authoring observations.
+pub fn check_for_authoring<W: SourceWriter>(
+    subject: CheckSubject<'_>,
+    options: UnitCheckOptions<'_>,
+    observation: &AuthoringObservation,
+) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+    observe_source_tokens(subject.parsed, observation);
+    check_observed::<W>(
+        subject,
+        options,
+        CheckControls::default(),
+        Some(observation),
+    )
+}
+
+fn check_observed<W: SourceWriter>(
+    subject: CheckSubject<'_>,
+    options: UnitCheckOptions<'_>,
+    controls: CheckControls<'_>,
+    authoring: Option<&AuthoringObservation>,
+) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
     let CheckSubject {
         parsed,
         execution_points,
@@ -2314,6 +2363,7 @@ pub fn check_controlled<W: SourceWriter>(
             external_package_bytes,
             check_mode: check_mode.unwrap_or(CheckMode::Linked),
             function_modes,
+            authoring,
             active: Vec::new(),
             compiled: BTreeMap::new(),
             import_edges: 0,
@@ -2452,7 +2502,8 @@ pub fn package_with_temporal_selections_and_probe(
                     .selections(selections)
                     .cancel(cancel)
                     .probe(&probe)
-                    .protocol_results())?;
+                    .protocol_results(),
+            )?;
             if let Some(emission) = produced.emission() {
                 let source_output = (
                     package.checker_record().source_use_identity(),
@@ -2525,7 +2576,14 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
             let mut owner = W::begin(limits.emit(), cancel);
             let output = std::sync::OnceLock::new();
             let protocol_emission = charged(cancel, &mut work.e4, || {
-                produce(&mut owner, &checked.package, &own, limits.emit(), cancel, &output)
+                produce(
+                    &mut owner,
+                    &checked.package,
+                    &own,
+                    limits.emit(),
+                    cancel,
+                    &output,
+                )
             })
             .map_err(emit_refusal)?;
             let results = merge_emission_results(
@@ -2736,6 +2794,13 @@ pub(crate) fn parse_unit(
         ),
     }
     .map_err(|diagnostic| Box::new(CompileRefusal::Source(diagnostic)))?;
+    build_parsed_unit(parsed, held)
+}
+
+fn build_parsed_unit(
+    parsed: fsl_cst::ParsedSource,
+    held: &HeldExtensions,
+) -> Result<ParsedUnitSource, StageError> {
     let raw = parsed.source().reference().clone();
     let (unit, forms_refusals) = match fsl_forms::build_unit_with_protocol_results(&parsed) {
         Ok(built) => built,
@@ -2773,6 +2838,27 @@ pub(crate) fn parse_unit(
         protocol_results,
         protocol_forms_refusal,
     })
+}
+
+fn observe_source_tokens(parsed: &ParsedUnitSource, observation: &AuthoringObservation) {
+    if !observation.admit_source_work() {
+        return;
+    }
+    let tokens = parsed.syntax().cst().tokens();
+    let point = observation.byte_offset();
+    let index = tokens.partition_point(|token| token.span().end <= point);
+    if let Some(token) = tokens.get(index).filter(|token| {
+        token.class() == fsl_cst::TokenClass::Token && token.span().start <= point
+    }) {
+        observation.token_at_query(token.span());
+        if token.kind() == fsl_cst::TokenKind::Identifier {
+            observation.identifier_at_query();
+        }
+    }
+    authoring_member_tokens(parsed.syntax().cst(), observation);
+    if observation.kind() == fsl_semantics::check::AuthoringQueryKind::Navigation {
+        authoring_function_tokens(std::slice::from_ref(parsed), observation, None);
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -3396,7 +3482,8 @@ fn admit_models(
                 region: region(raw, refusal.span),
                 refusal,
             })
-        })
+        },
+    )
 }
 
 /// FR-366: parses the text of each type-level `Invariant` and `Guard` of `model`
@@ -3603,6 +3690,7 @@ struct Resolution<'a, W> {
     continuation_source: RawSourceRef,
     check_mode: CheckMode,
     function_modes: Option<&'a BTreeMap<String, CheckMode>>,
+    authoring: Option<&'a AuthoringObservation>,
     limits: SpineLimits,
     cancel: &'a Cancel,
     temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
@@ -3634,6 +3722,162 @@ struct Resolution<'a, W> {
     /// The charges each stage made, over the unit and every library it
     /// compiled.
     work: StageWork,
+}
+
+fn authoring_member_tokens(cst: &fsl_cst::LosslessCst, observation: &AuthoringObservation) {
+    use fsl_cst::{CstElement, CstNode, Production, TokenKind};
+
+    let name = |node: &CstNode| {
+        for element in node.children() {
+            if !observation.admit_source_work() {
+                return None;
+            }
+            if let CstElement::Token(index) = element {
+                if let Some(token) = cst.tokens().get(*index) {
+                    if token.kind() == TokenKind::Identifier {
+                        return Some(token.span());
+                    }
+                }
+            }
+        }
+        None
+    };
+    for node in cst.nodes() {
+        if !observation.admit_source_work() {
+            return;
+        }
+        let (record, field_kind) = match node.production() {
+            Production::Postfix | Production::ScrutineePostfix | Production::HyperPostfix => {
+                authoring_dispatch_tokens(cst, node, observation);
+                continue;
+            }
+            Production::RecordDeclaration
+                if observation.kind() == fsl_semantics::check::AuthoringQueryKind::Navigation =>
+            {
+                (name(node), Production::Field)
+            }
+            Production::RecordValue => {
+                let mut qualified = None;
+                for element in node.children() {
+                    if !observation.admit_source_work() {
+                        return;
+                    }
+                    if let CstElement::Node(index) = element {
+                        if let Some(node) = cst.nodes().get(*index).filter(|node| node.production() == Production::QualifiedName) {
+                            qualified = Some(node.span());
+                            break;
+                        }
+                    }
+                }
+                (qualified, Production::FieldValue)
+            }
+            _ => continue,
+        };
+        let Some(record) = record else { continue };
+        let mut position = 0;
+        for element in node.children() {
+            if !observation.admit_source_work() {
+                return;
+            }
+            let CstElement::Node(index) = element else { continue };
+            let Some(field) = cst.nodes().get(*index).filter(|field| field.production() == field_kind) else { continue };
+            if let Some(token) = name(field) {
+                observation.record_field_token(record, position, token);
+            }
+            position += 1;
+        }
+    }
+}
+
+fn authoring_dispatch_tokens(
+    cst: &fsl_cst::LosslessCst,
+    postfix: &fsl_cst::CstNode,
+    observation: &AuthoringObservation,
+) {
+    enum Suffix {
+        Other,
+        Dot,
+        Member(fsl_foundation::Span),
+        Call(fsl_foundation::Span),
+    }
+    let mut suffix = Suffix::Other;
+    for element in postfix.children() {
+        if !observation.admit_source_work() {
+            return;
+        }
+        let fsl_cst::CstElement::Token(index) = element else { continue };
+        let Some(token) = cst.tokens().get(*index)
+            .filter(|token| token.class() == fsl_cst::TokenClass::Token)
+        else { continue };
+        suffix = match (suffix, token.spelling()) {
+            // The parsed postfix grammar has already admitted this token as
+            // MemberName, which includes words such as `size`.
+            (Suffix::Dot, _) => Suffix::Member(token.span()),
+            (Suffix::Member(member), b"(") => Suffix::Call(member),
+            (Suffix::Call(member), b")") => {
+                observation.dispatch_token(
+                    fsl_foundation::Span { start: postfix.span().start, end: token.span().end },
+                    member,
+                );
+                Suffix::Other
+            }
+            (call @ Suffix::Call(_), b",") => call,
+            (_, b".") => Suffix::Dot,
+            _ => Suffix::Other,
+        };
+    }
+}
+
+fn authoring_function_tokens(
+    units: &[ParsedUnitSource],
+    observation: &AuthoringObservation,
+    imported: Option<&fsl_semantics::check::SourceCheckedGraph>,
+) {
+    let mut function = 0;
+    for unit in units {
+        let tokens = unit.syntax.cst().tokens();
+        for form in unit.unit().forms() {
+            if !observation.admit_source_work() {
+                return;
+            }
+            let fsl_forms::DeclarationForm::Function(declaration) = form.form() else {
+                continue;
+            };
+            let index = function;
+            function += 1;
+            let Some(spans) = declaration.spans() else {
+                continue;
+            };
+            let start =
+                tokens.partition_point(|token| token.span().start < spans.declaration.start);
+            for token in &tokens[start..] {
+                if token.span().end > spans.declaration.end || !observation.admit_source_work() {
+                    break;
+                }
+                if token.kind() == fsl_cst::TokenKind::Identifier || token.spelling() == b"Text" {
+                    if let Some(graph) = imported {
+                        observation.imported_function_definition(graph, index, token.span());
+                    } else {
+                        observation.function_definition(index, token.span());
+                    }
+                    break;
+                }
+            }
+            if imported.is_none() {
+                for (slot, span) in declaration.parameter_spans().into_iter().flatten().enumerate() {
+                    if !observation.admit_source_work() {
+                        return;
+                    }
+                    let start = tokens.partition_point(|token| token.span().start < span.start);
+                    if let Some(token) = tokens.get(start) {
+                        if token.kind() == fsl_cst::TokenKind::Identifier && token.span().end <= span.end {
+                            observation.formal_definition(index, slot, token.span());
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// One unit whose imports the resolution is walking: the unit itself, or a
@@ -3779,10 +4023,12 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         let Some(charge) = self.external_package_bytes else {
             return Ok(());
         };
-        charge(length).map_err(|limit| Box::new(CompileRefusal::Import {
-            refusal: ImportRefusal::Limit(limit),
-            region: None,
-        }))
+        charge(length).map_err(|limit| {
+            Box::new(CompileRefusal::Import {
+                refusal: ImportRefusal::Limit(limit),
+                region: None,
+            })
+        })
     }
 
     /// Compile supplied libraries with their own internal-list input even
@@ -3983,7 +4229,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 )
             })
             .collect();
-        let mut declarations = charged(cancel, &mut self.work.s3, || {
+        let mut declarations = charged_check(cancel, &mut self.work.s3, self.authoring, || {
             if source_units.len() > 1 {
                 PackageDeclarations::assemble_units(
                     package_name,
@@ -3995,6 +4241,23 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     admitted,
                     limits.assembly,
                     cancel,
+                )
+            } else if let Some(authoring) = self
+                .authoring
+                .filter(|_| frame.raw == self.continuation_source)
+            {
+                PackageDeclarations::assemble_for_authoring(
+                    raw.clone(),
+                    package_name,
+                    unit,
+                    models,
+                    admitted,
+                    limits.assembly,
+                    fsl_semantics::check::AssemblyRun {
+                        cancel,
+                        execution_points,
+                    },
+                    authoring.clone(),
                 )
             } else {
                 PackageDeclarations::assemble_with_execution_points_and_cancel(
@@ -4049,6 +4312,9 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             if let Some(modes) = self.function_modes {
                 declarations.function_modes = modes.clone();
             }
+            if let Some(observation) = self.authoring {
+                declarations = PackageDeclarations::with_authoring(declarations, observation.clone());
+            }
         }
         // FR-354: the extensions the package's units were parsed against are
         // the ones S3 checks their forms with.
@@ -4067,7 +4333,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         // limits, before `check` types the calls against them. A family
         // that did not link is reported if the check cannot resolve a call
         // for want of it.
-        let pending = charged(cancel, &mut self.work.s3, || {
+        let pending = charged_check(cancel, &mut self.work.s3, self.authoring, || {
             declarations.link_dispatch(limits.model)
         })
         .map_err(|refusals| {
@@ -4088,7 +4354,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             .filter(|_| self.temporal_selections_for(&frame.raw).is_empty());
         let mut source_use = W::begin(limits.package.emit(), cancel);
         let mut checked = None;
-        let graph = match charged(cancel, &mut self.work.s3, || {
+        let graph = match charged_check(cancel, &mut self.work.s3, self.authoring, || {
             source_use.prepare(fsl_semantics::check::SourcePreparation::new(
                 declarations,
                 self.check_mode,
@@ -4112,9 +4378,10 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 let mut refusals = pending.report(refusals);
                 if let Some(clocks) = by_name_clocks {
                     super::clocks::normalize_check_clock_refusals(clocks, &mut refusals);
-                    if let Some(refusal) = refusals.first().and_then(|refusal| {
-                        super::clocks::check_clock_refusal(refusal, &regions)
-                    }) {
+                    if let Some(refusal) = refusals
+                        .first()
+                        .and_then(|refusal| super::clocks::check_clock_refusal(refusal, &regions))
+                    {
                         return Err(refusal);
                     }
                 }
@@ -4168,6 +4435,12 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     })
                 })?
         };
+        if let Some(observation) = self
+            .authoring
+            .filter(|_| frame.raw != self.continuation_source)
+        {
+            authoring_function_tokens(&frame.source_units, observation, Some(&graph));
+        }
         let original = graph.source_use_identity();
         charged(cancel, &mut self.work.s4, || {
             let package = source_use.link(graph, links, self.limits.package.emit())?;

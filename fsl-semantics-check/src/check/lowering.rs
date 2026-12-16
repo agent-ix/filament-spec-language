@@ -2471,7 +2471,7 @@ impl<'a> Lowering<'a> {
             .collect();
         // Only each node's own occurrences' order decides which one a site's
         // span goes to, so the nodes may come in any order.
-        let parameter_spans = self
+        let parameter_spans: BTreeMap<_, _> = self
             .occurrences
             .iter_any_order()
             .filter_map(|(key, origin, location)| {
@@ -2482,6 +2482,36 @@ impl<'a> Lowering<'a> {
                     .map(|span| ((key, origin), span))
             })
             .collect();
+        if let Some(query) = &self.scope.authoring {
+            query.with_state(|state| {
+                for (binder, key) in &self.binders {
+                    if !state.charge(
+                        1,
+                        core::mem::size_of::<(
+                            BinderSite,
+                            filament_semantic_value::provenance::OccurrenceKey,
+                        )>(),
+                    ) {
+                        return;
+                    }
+                    let Some(origin) = self.occurrences.first_origin(key, OccurrenceRole::Expression, |location| location == &binder.binder) else { continue };
+                    state.binders.insert(
+                        binder.clone(),
+                        filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), origin),
+                    );
+                    if self.parameter_spans.contains_key(binder) {
+                        if let filament_semantic_value::location::ExpressionOwner::Body { index, .. } = &binder.binder.origin {
+                            if let Some(span) = state.formal_tokens.get(&(*index, binder.slot)).copied() {
+                                if !state.charge(1, core::mem::size_of::<(super::authoring::Target, fsl_foundation::Span)>()) {
+                                    return;
+                                }
+                                state.definitions.insert(super::authoring::Target::Binder(binder.clone()), span);
+                            }
+                        }
+                    }
+                }
+            });
+        }
         let protocol_members = self
             .protocol_members
             .into_iter()

@@ -93,6 +93,11 @@ use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 mod abstraction;
 mod assemble;
+mod authoring;
+pub use authoring::{
+    AuthoringDeclarationIdentity, AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput,
+    CheckedCompletion, CompletionAnswer, PositionProfile, ResolvedDeclarationType,
+};
 mod call_target;
 mod capability;
 #[allow(clippy::module_inception)]
