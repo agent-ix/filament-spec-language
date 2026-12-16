@@ -1234,7 +1234,7 @@ pub use model_check::replay::{
     ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint,
 };
 pub use model_check::settle::{
-    cancelled_model_terminal, map_model_diagnostics, model_terminal, model_terminal_with_owner,
+    cancelled_model_terminal, model_terminal, model_terminal_with_owner,
     move_model_diagnostics_to_terminal, retain_model_terminal, settle_global_conformance,
     settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
     settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,

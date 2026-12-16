@@ -13,9 +13,7 @@ use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
 use fsl_replay_base::proof_result::RecordWarning;
 use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
-use fsl_replay_settle::model_check::settle::{
-    map_model_diagnostics, model_terminal, try_map_model_diagnostics,
-};
+use fsl_replay_settle::model_check::settle::{model_terminal, try_map_model_diagnostics};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::trace;
 
@@ -231,10 +229,11 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
         },
         usage: owner.usage(),
     };
-    let mut model = map_model_diagnostics(settled(), |previous| {
+    let mut model = try_map_model_diagnostics(settled(), |previous| {
         assert!(previous.is_none());
-        Some(stream)
-    });
+        Ok::<_, (Option<_>, core::convert::Infallible)>(Some(stream))
+    })
+    .unwrap_or_else(|(_, never)| match never {});
     assert_original_denial(model.load_buffering_diagnostics.as_ref().unwrap());
 
     owner.cancel(CancelCause::Deadline);
@@ -256,10 +255,11 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
     assert_original_denial(model.load_buffering_diagnostics.as_ref().unwrap());
 
     let mut native = None;
-    let model = map_model_diagnostics(model, |original| {
+    let model = try_map_model_diagnostics(model, |original| {
         native = original;
-        None::<crate::RecordedDiagnosticStream>
-    });
+        Ok::<_, (Option<_>, core::convert::Infallible)>(None::<crate::RecordedDiagnosticStream>)
+    })
+    .unwrap_or_else(|(_, never)| match never {});
     assert_same_bound_model(&model, &expected_model);
 
     let terminal = model_terminal(model, RequestIndex::new(0), BackendId::new("en-1"))
@@ -331,10 +331,11 @@ fn projected_record_capabilities_and_absence_are_preserved() {
 
     let expected = settled();
     assert!(expected.load_buffering_diagnostics.is_none());
-    let recovered = map_model_diagnostics(settled(), |original| {
+    let recovered = try_map_model_diagnostics(settled(), |original| {
         assert!(original.is_none());
-        original
-    });
+        Ok::<_, (Option<_>, core::convert::Infallible)>(original)
+    })
+    .unwrap_or_else(|(_, never)| match never {});
     assert!(recovered.load_buffering_diagnostics.is_none());
     assert_eq!(recovered.label, expected.label);
     assert_eq!(recovered.basis, expected.basis);
@@ -417,10 +418,11 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
         usage: owner.usage(),
     };
     owner.cancel(CancelCause::Deadline);
-    let model = map_model_diagnostics(model, |previous| {
+    let model = try_map_model_diagnostics(model, |previous| {
         assert!(previous.is_none());
-        Some(stream)
-    });
+        Ok::<_, (Option<_>, core::convert::Infallible)>(Some(stream))
+    })
+    .unwrap_or_else(|(_, never)| match never {});
     let (model, terminal, previous) = super::move_model_diagnostics_to_terminal(model, terminal);
     assert!(matches!(
         previous.expect("return the terminal's previous stream").native(),

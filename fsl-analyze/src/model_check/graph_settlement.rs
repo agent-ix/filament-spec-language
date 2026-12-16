@@ -74,7 +74,6 @@ struct GraphRunSettlementRequest<'a, 's, 'p> {
 }
 );
 
-test_support_public!(pub(crate),
 /// Settle each native instance by executing the independent checker itself.
 ///
 /// # Errors
@@ -84,7 +83,7 @@ test_support_public!(pub(crate),
     reason = "retain the original native instance on refusal"
 )]
 #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
-fn settle_state_graph_run(
+pub fn settle_state_graph_run(
     mut run: StateGraphRun,
     request: GraphRunSettlementRequest<'_, '_, '_>,
     owner: &mut OutputAdmission,
@@ -183,4 +182,3 @@ fn settle_state_graph_run(
     }
     Ok(SettledStateGraphRun { run, records })
 }
-);
