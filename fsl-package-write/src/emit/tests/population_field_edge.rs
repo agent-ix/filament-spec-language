@@ -400,7 +400,7 @@ fn ir_reads_each_field_edge_package_and_selects_its_population() {
 /// covers the operand's type, is not walked.
 #[trace("TC-1054", "FR-380-AC-16")]
 #[test]
-fn a_population_covering_only_the_operand_type_is_not_linked() {
+fn a_population_covering_only_the_operand_type_has_a_clause_bound() {
     let lowered = lower(
         &Populations::RushesInstead,
         &format!("bound RushesBound on M::rushes [4]\n{RUSH_TRAIL}"),
@@ -413,7 +413,36 @@ fn a_population_covering_only_the_operand_type_is_not_linked() {
             "name": "trail",
         })
     );
-    assert_eq!(population_nodes(&lowered.wire), Vec::<&Value>::new());
+    let populations = population_nodes(&lowered.wire);
+    let [bound] = populations.as_slice() else {
+        panic!("expected one bounded population: {populations:?}");
+    };
+    population_bound::assert_population_node_for_member(&lowered.wire, bound, "Rush", "4");
+    assert_eq!(type_occurrences(&lowered, bound).len(), 1);
+    let rows = lowered.wire["checked_term_data"]["clause_population_bounds"]
+        .as_array()
+        .unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("expected one clause bound group: {rows:?}");
+    };
+    let group: filament_contract_model::CheckedClausePopulationBounds =
+        serde_json::from_value(row.clone()).unwrap();
+    let admitted = lowered.ir.as_ref().unwrap_or_else(|refusal| panic!("strict reader refused: {refusal}"));
+    let bounds: Vec<_> = admitted
+        .clause_population_bounds(&group.clause, &group.occurrence)
+        .expect("clause bound group")
+        .collect();
+    let [entry] = bounds.as_slice() else {
+        panic!("the context is the only finite population");
+    };
+    assert_eq!(entry.population, "ix://acme/orders/rushes");
+    assert_eq!(entry.maximum, 4);
+    let position = lowered.wire["semantic_graph"]["nodes"].as_array().unwrap()
+        .iter().position(|node| node == *bound);
+    assert_eq!(
+        admitted.structural_key(entry.bound),
+        admitted.structural_key_at(position.expect("bounded population is a graph node")),
+    );
 }
 
 /// Row 25 (FR-380-AC-17): the clause is admitted, and its only population

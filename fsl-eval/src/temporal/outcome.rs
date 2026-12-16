@@ -281,6 +281,14 @@ pub enum TemporalRefusal {
         /// The position of the refused condition.
         at: TemporalPosition,
     },
+    /// An authored bound was exceeded at a live position before letter evaluation.
+    #[error("a live population exceeded its bound at {at:?}: {refusal:?}")]
+    PopulationRefused {
+        /// The first affected position.
+        at: TemporalPosition,
+        /// The original cardinality refusal.
+        refusal: filament_exact::Refusal,
+    },
     /// An invariant of the checked clause or the evaluator broke.
     #[error("temporal evaluation broke invariant {0:?}")]
     Fault(InternalFault),
@@ -324,6 +332,7 @@ impl TemporalRefusal {
             Self::ConditionRefused { .. } => {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken")
             }
+            Self::PopulationRefused { .. } => CatalogCode::new("cardinality_out_of_bound", "above-maximum"),
             Self::Encoding(error) => match error {
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
                     filament_semantic_value::catalog::CatalogCoded::catalog_code(limit)

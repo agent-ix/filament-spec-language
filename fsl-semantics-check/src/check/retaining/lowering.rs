@@ -41,6 +41,7 @@ pub(in crate::check) struct Lowered {
         BTreeMap<(NodeKey, Location), ir::EqualityProducerIdentity>,
     pub(in crate::check) dispatch_producer_decisions:
         BTreeMap<(NodeKey, Location), ir::DispatchProducerDecision>,
+    pub(in crate::check) clause_populations: BTreeMap<Location, (bool, Vec<ClausePopulationDraft>)>,
     pub(in crate::check) model_correspondence:
         filament_checked::model::correspondence::ModelCorrespondence,
     pub(in crate::check) identities: Vec<Option<NodeKey>>,
@@ -404,6 +405,7 @@ fn lower_imported_operation_clauses(
             body: clause.body().root(),
             body_slots: &facts.slot_names,
             population_types: &facts.population_types,
+            claims: &[],
             execution_point: None,
             imported_operation_position: Some(position),
         };
@@ -1500,6 +1502,7 @@ fn lower_clauses_and_attempts(
                     body: typed.body.root(),
                     body_slots: &typed.slot_names,
                     population_types: &typed.population_types,
+                    claims: &typed.claims,
                     execution_point: form.execution_point.clone(),
                     imported_operation_position: None,
                 };
@@ -2603,6 +2606,7 @@ fn settle(
         mut equality_producer_data,
         mut equality_producer_identities,
         mut dispatch_producer_decisions,
+        clause_populations,
         model_correspondence,
         identities,
         binders,
@@ -2614,6 +2618,7 @@ fn settle(
         lowered.equality_producer_data,
         lowered.equality_producer_identities,
         lowered.dispatch_producer_decisions,
+        lowered.clause_populations,
         lowered.correspondence,
         lowered.functions,
         lowered.binders,
@@ -2702,6 +2707,7 @@ fn settle(
         equality_producer_data,
         equality_producer_identities,
         dispatch_producer_decisions,
+        clause_populations,
         model_correspondence,
         identities,
         operation_frames,

@@ -9,6 +9,13 @@ use crate::spine::clause::{NativeConstructionFailure, ProgressRefusal};
 /// Why a carried clause state refused a call; the state is unchanged.
 #[derive(Debug)]
 pub enum ClauseRefusal {
+    /// The proposed observation exceeded an authored bound and was not accepted.
+    PopulationRefused {
+        /// The position that did not advance the state.
+        position: u64,
+        /// The original cardinality refusal.
+        refusal: filament_exact::Refusal,
+    },
     /// The original physical allocation failure; no partially advanced state is retained.
     NativeConstruction(NativeConstructionFailure),
     /// The caller cancelled the call.

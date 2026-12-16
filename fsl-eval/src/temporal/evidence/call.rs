@@ -2390,6 +2390,7 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
             ),
         ),
         TemporalRefusal::NativeConstruction(_)
+        | TemporalRefusal::PopulationRefused { .. }
         | TemporalRefusal::Fault(_)
         | TemporalRefusal::ConditionRefused { .. } => ("fault", Vec::new()),
     }
