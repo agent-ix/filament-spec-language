@@ -122,7 +122,7 @@ fn single_in(
         &Cancel::new(),
     )
     .expect("settled");
-    (outcome, format!("{:?}", record.record.label))
+    (outcome, format!("{:?}", record.record.label()))
 }
 
 /// The outcome is `Undefined` at `position` along `steps` steps, naming the
@@ -271,10 +271,10 @@ fn settled(world: &World) -> Result<SettledHyperCheck, ModelCheckRefusal> {
 /// Only holding outcomes have a source slot.
 fn refuted(settlement: SettledHyperCheck) -> (fsl_replay::HyperUndefined, [usize; 2]) {
     let record = settlement.into_record();
-    assert_eq!(record.label, ResultLabel::Refuted, "{:?}", record.basis);
-    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
-    assert!(matches!(record.value, TerminalValue::Refuted));
-    let counterexample = record.counterexample.expect("reproduced tuple");
+    assert_eq!(record.label(), ResultLabel::Refuted, "{:?}", record.basis());
+    assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
+    assert!(matches!(record.value(), TerminalValue::Refuted));
+    let counterexample = record.into_counterexample().expect("reproduced tuple");
     let HyperCounterexampleKind::Undefined(undefined) = counterexample.kind else {
         panic!("expected undefined, got {:?}", counterexample.kind);
     };
@@ -371,7 +371,7 @@ fn a_state_no_matched_universal_tuple_reaches_is_outside_the_clause() {
         &[(0, 0)],
     )
     .expect("not refused");
-    assert_eq!(run.record().label, ResultLabel::Proved);
+    assert_eq!(run.record().label(), ResultLabel::Proved);
     let outcome = run.into_source().expect("holding source");
     assert!(matches!(outcome, HyperOutcome::Holds { .. }), "{outcome:?}");
 }
@@ -386,7 +386,7 @@ fn a_state_no_matched_partner_reaches_is_outside_the_clause() {
         &[(0, 0)],
     )
     .expect("not refused");
-    assert_eq!(run.record().label, ResultLabel::Proved);
+    assert_eq!(run.record().label(), ResultLabel::Proved);
     let outcome = run.into_source().expect("holding source");
     assert!(matches!(outcome, HyperOutcome::Holds { .. }), "{outcome:?}");
 }
