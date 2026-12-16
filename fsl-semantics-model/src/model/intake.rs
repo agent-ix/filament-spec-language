@@ -5076,7 +5076,7 @@ fn document_node_label<'a, 'value>(node: &'a DocumentNode<'value>) -> &'a str {
 /// every refusal rather than stopping at the first (FR-154,
 /// `model-complete.md`:74-83): `Ok` only when every node read cleanly,
 /// `Err` with every node's refusal, in that same ascending order, otherwise.
-#[implements("FR-056-AC-2", "FR-260-AC-1")]
+#[implements("FR-056-AC-2", "FR-260-AC-1", "FR-260-AC-3")]
 pub fn read_records(
     package_identity: &str,
     document: &ModelPackageDocument,
@@ -5104,7 +5104,7 @@ pub fn read_records(
     "FSpec-FR-208-AC-4",
     "FSpec-FR-208-AC-12"
 )]
-#[implements("FR-056-AC-5")]
+#[implements("FR-056-AC-5", "FR-260-AC-3")]
 pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,
@@ -6519,6 +6519,7 @@ fn read_nodes(
     read_nodes_with_semantic(package_identity, document, None)
 }
 
+#[implements("FR-260-AC-3")]
 fn read_nodes_with_semantic(
     package_identity: &str,
     document: &Value,
